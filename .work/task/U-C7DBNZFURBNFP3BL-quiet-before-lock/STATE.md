@@ -48,7 +48,7 @@ CI on task/quiet-before-lock, then review and merge by the lead. The first `mise
 - Criterion 4 (CI green): run 48231345404 on 23af39ed, linux and windows jobs green (exit 0). An earlier run, 48231293426, on the commit before a comment-only reflow, was cancelled by this unit, against the drive's rule (the lead's brief) never to cancel a run in flight.
 - shellcheck (as check.sh runs it) clean on budget.sh, test.sh, stamp-test.sh, mise-tasks/test, world.sh, deploy.sh.
 - B-AHDLGENGYCIIONZC: left simpler. Its target-side wait can be `budget_wait_quiet … "$MORK_MEASURE_LOCK" take` inside the bundle's run instead of deploy's `locked exclusive` wrapper, since budget_lock_held now sees a lock a run took on its own descriptor (Harvest: its own backlog line).
-- Review fixes (Fable): one shared take, `budget_lock_shared <who> <lock file>` in budget.sh on descriptor 9, called by test.sh and deploy.sh; AGENTS.md's test line closes its parentheses; budget_judge's comment reflowed; task/suite-stamp's criteria 4 and 5, Next and wait context say `mise run test --measured`, bare, and the line under the lock.
+- Review fixes (Fable): one shared take, `budget_lock_shared <who> <lock file>` in budget.sh on descriptor 9, called by test.sh and deploy.sh; AGENTS.md's test line closes its parentheses; budget_judge's comment reflowed; task/suite-stamp's criteria 4 and 5, Next and wait context say `mise run test --measured`, bare, and the line under the lock. CI 48232951005 at 5347b443: green (linux 7m25s, windows 3m59s); shellcheck clean and stamp-test exit 0 locally.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
