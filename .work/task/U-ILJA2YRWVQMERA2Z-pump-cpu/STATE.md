@@ -1,16 +1,16 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - agent (drive coder, opus)
 created: 2026-12-09
 success_criteria:
   - 'capi/src/state.rs#pump and #pump_actors record the API thread''s CPU (core/src/thread_cpu.rs), not the wall clock, and `MorkTiming::clock` names `thread_cpu::CLOCK` for Pump and ActorsPump; no wall reading is kept beside them, as no use of one is named'
-  - 'core/src/workers.rs records worker-job, mesh-job and column-job from the worker thread''s CPU; worker-latency and edit-shown stay wall; `MorkTiming::clock` and every variant''s doc comment name the clock each is read on'
-  - 'What a scope does when `thread_cpu::used` answers None is stated where it is timed (the pump, the actors'' pump and a worker''s job are then not counted, as the server''s tick is not), and one helper reads a span of the thread''s CPU for the tick, the pumps and the workers'
+  - core/src/workers.rs records worker-job, mesh-job and column-job from the worker thread's CPU; worker-latency and edit-shown stay wall; `MorkTiming::clock` and every variant's doc comment name the clock each is read on
+  - What a scope does when `thread_cpu::used` answers None is stated where it is timed (the pump, the actors' pump and a worker's job are then not counted, as the server's tick is not), and one helper reads a span of the thread's CPU for the tick, the pumps and the workers
   - 'A test holds the timings to D-NBONQOCRU2UWE2FN: the frame interval and the latencies alone are wall, every other non-GPU timing thread CPU'
-  - 'server/tests/world.rs''s PUMP_P99_LIMIT says it holds the pump''s thread CPU, and the lines the tests print for the timings that moved name their clock'
-  - 'CI (ci.yml) green on task/pump-cpu'
+  - server/tests/world.rs's PUMP_P99_LIMIT says it holds the pump's thread CPU, and the lines the tests print for the timings that moved name their clock
+  - CI (ci.yml) green on task/pump-cpu
 ---
 
 # task/pump-cpu
@@ -59,15 +59,15 @@ The lead merges; finalize harvests the lines below.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-NBONQOCRU2UWE2FN's Consequences, replacing "B-3NCM2M2I7ER7NRNT changes which scopes use the clock." with "The core's own work is timed the same way: the pump and the actors' pump on the API thread's CPU, and the workers' jobs (worker-job, mesh-job, column-job) on the worker thread's, each span read by `thread_cpu::since`, as the tick is; a span whose CPU the system will not tell is left uncounted, never counted on another clock (task/pump-cpu)." and add the refs `core/src/thread_cpu.rs#since`, `capi/src/state.rs#pump` and `core/src/workers.rs#work`.
-- [ ] perf: performance work done: the pump, actors' pump, worker-job, mesh-job and column-job now read their thread's CPU, so a figure on a loaded or throttled host reads the code. Not done: no budget was re-set; PUMP_P99_LIMIT keeps its 3 ms (release) and one frame (debug), now on the pump's CPU, which can only read at or below the wall figure it held before. Gap: every earlier pump, actors-pump and job figure (evidence, learnings, the founding remesh spikes) was wall and is not comparable with the new ones; B-34HS's re-judge on the reference machine reads them anew. Windows' readings are tick-coarse (about 15.6 ms), so a sub-millisecond pump there reads 0 or a tick, as D-NBONQOCRU2UWE2FN accepts, so there only a pump's mean means anything, not its percentiles. What the pump figure lost: the API thread's waits for the pool's locks, which nothing holds apart yet (B-JYU2O6CFKXEM5CLF); the frame interval alone shows them. The actors' pump keeps its call count in the actors' view (`MorkActorsView::pumps`), now held to its timing's count.
-- [ ] decision: D-CBCY4M2MH23FPM7A: after the first sentence of its Consequences add "The pump's and the actors' pump's CPU likewise leave out the API thread's waits for the pool's locks (`core/src/workers.rs#Pool`), which nothing holds apart yet (B-JYU2O6CFKXEM5CLF measures them); the frame interval alone shows them." Add ref capi/src/state.rs#pump.
-- [ ] backlog: B-JYU2O6CFKXEM5CLF note: "Since task/pump-cpu, `timing pump` is thread CPU and no longer contains this lock wait."
-- [ ] backlog: B-MR7P4MBYNIWF7MO2: its line 12 becomes "Both figures were wall time; since task/pump-cpu `timing pump` is the API thread's CPU: re-measure before looking for a cause in the code."
-- [ ] backlog: B-3FGUTOQCAHMLI2S6: its line 12 becomes "The client's 2.4 ms was wall time; since task/pump-cpu `timing actors-pump` is the API thread's CPU: re-measure it against the bench first."
-- [ ] backlog: B-3NBAIFL3WAMWLEHR note: "The 2.94 to 3.52 ms figures are wall time, taken before task/pump-cpu; re-read on thread CPU."
-- [ ] backlog: B-34HS2RYG4D2XUCKU note: "The pump, actors' pump and worker-job figures are thread CPU from task/pump-cpu on; earlier ones were wall and do not compare."
-- [ ] backlog: (new, perf) the server's generation work (`world_work`, server/src/generation.rs) is timed on the generation thread's CPU through `thread_cpu::since`, wall beside if the load deadline needs it; WORLD_WORK_P99_LIMIT follows.
+- [x] decision: amend D-NBONQOCRU2UWE2FN's Consequences, replacing "B-3NCM2M2I7ER7NRNT changes which scopes use the clock." with "The core's own work is timed the same way: the pump and the actors' pump on the API thread's CPU, and the workers' jobs (worker-job, mesh-job, column-job) on the worker thread's, each span read by `thread_cpu::since`, as the tick is; a span whose CPU the system will not tell is left uncounted, never counted on another clock (task/pump-cpu)." and add the refs `core/src/thread_cpu.rs#since`, `capi/src/state.rs#pump` and `core/src/workers.rs#work`.
+- [x] perf: performance work done: the pump, actors' pump, worker-job, mesh-job and column-job now read their thread's CPU, so a figure on a loaded or throttled host reads the code. Not done: no budget was re-set; PUMP_P99_LIMIT keeps its 3 ms (release) and one frame (debug), now on the pump's CPU, which can only read at or below the wall figure it held before. Gap: every earlier pump, actors-pump and job figure (evidence, learnings, the founding remesh spikes) was wall and is not comparable with the new ones; B-34HS's re-judge on the reference machine reads them anew. Windows' readings are tick-coarse (about 15.6 ms), so a sub-millisecond pump there reads 0 or a tick, as D-NBONQOCRU2UWE2FN accepts, so there only a pump's mean means anything, not its percentiles. What the pump figure lost: the API thread's waits for the pool's locks, which nothing holds apart yet (B-JYU2O6CFKXEM5CLF); the frame interval alone shows them. The actors' pump keeps its call count in the actors' view (`MorkActorsView::pumps`), now held to its timing's count.
+- [x] decision: D-CBCY4M2MH23FPM7A: after the first sentence of its Consequences add "The pump's and the actors' pump's CPU likewise leave out the API thread's waits for the pool's locks (`core/src/workers.rs#Pool`), which nothing holds apart yet (B-JYU2O6CFKXEM5CLF measures them); the frame interval alone shows them." Add ref capi/src/state.rs#pump.
+- [x] backlog: B-JYU2O6CFKXEM5CLF note: "Since task/pump-cpu, `timing pump` is thread CPU and no longer contains this lock wait."
+- [x] backlog: B-MR7P4MBYNIWF7MO2: its line 12 becomes "Both figures were wall time; since task/pump-cpu `timing pump` is the API thread's CPU: re-measure before looking for a cause in the code."
+- [x] backlog: B-3FGUTOQCAHMLI2S6: its line 12 becomes "The client's 2.4 ms was wall time; since task/pump-cpu `timing actors-pump` is the API thread's CPU: re-measure it against the bench first."
+- [x] backlog: B-3NBAIFL3WAMWLEHR note: "The 2.94 to 3.52 ms figures are wall time, taken before task/pump-cpu; re-read on thread CPU."
+- [x] backlog: B-34HS2RYG4D2XUCKU note: "The pump, actors' pump and worker-job figures are thread CPU from task/pump-cpu on; earlier ones were wall and do not compare."
+- [x] backlog: (new, perf) the server's generation work (`world_work`, server/src/generation.rs) is timed on the generation thread's CPU through `thread_cpu::since`, wall beside if the load deadline needs it; WORLD_WORK_P99_LIMIT follows.
 
 ## Log
 - 2026-12-09 initialized
@@ -75,3 +75,5 @@ The lead merges; finalize harvests the lines below.
 - 2026-12-09 pump, actors' pump and worker jobs on thread CPU through `thread_cpu::since`; the tick reads its span the same way
 - 2026-12-09 CI 48243124315 green; evidence written
 - 2026-12-09 Fable review (approve with changes): uncounted spans made visible by count assertions, actors' pump timed when done, PUMP_P99_LIMIT names its platform, nit fixes, harvest lines added; merged origin/main
+- 2026-12-09 harvested: D-NBON and D-CBCY amended; B-JYU2, B-MR7P, B-3FGU, B-3NBA and B-34HS noted; backlog B-V6UF4E36PVWV4WAG; perf line in the closing commit
+- 2026-12-09 phase execute → finalize

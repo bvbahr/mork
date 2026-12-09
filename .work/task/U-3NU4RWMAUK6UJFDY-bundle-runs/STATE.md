@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - agent (drive coder)
@@ -54,12 +54,14 @@ Ready for the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a bundle ships what a built checkout holds, by rule (every script under scripts/, every file the linux build made), never a list kept per run; a run bundle-run.sh offers finds what its script finds in a checkout, where the suite runs it, and its proof on the target is its deploy. Rejected: a check reading each run's needs from script text, and a table of needs per run, a second statement of what the scripts say (refs scripts/bundle.sh, scripts/bundle-run.sh, scripts/build.sh; related D-ZPKOLVF6FK4D3ZIK)
-- [ ] learning: what a shell script needs cannot be read reliably from its text: a check that followed our conventions (sourced scripts, env.sh's *_binary helpers, content_dir <literal>) missed sets passed as arguments (frames_run crowd trial-actors), the unpacked assets and measure.env while its own test passed. Prove a run by running it.
-- [ ] perf: no runtime surface. The bundle gains client-other-digest, ui-test, unit-test and window-close: 214M against 174M; deploy client-test 102 s start to logs back at 2678adb5, but with a cold cargo release build after the merge of main (about 70 s of it), so not comparable with the warm 22 s at 4ee4dbe5. The suite gains no step. No gap.
+- [x] decision: a bundle ships what a built checkout holds, by rule (every script under scripts/, every file the linux build made), never a list kept per run; a run bundle-run.sh offers finds what its script finds in a checkout, where the suite runs it, and its proof on the target is its deploy. Rejected: a check reading each run's needs from script text, and a table of needs per run, a second statement of what the scripts say (refs scripts/bundle.sh, scripts/bundle-run.sh, scripts/build.sh; related D-ZPKOLVF6FK4D3ZIK)
+- [x] learning: what a shell script needs cannot be read reliably from its text: a check that followed our conventions (sourced scripts, env.sh's *_binary helpers, content_dir <literal>) missed sets passed as arguments (frames_run crowd trial-actors), the unpacked assets and measure.env while its own test passed. Prove a run by running it.
+- [x] perf: no runtime surface. The bundle gains client-other-digest, ui-test, unit-test and window-close: 214M against 174M; deploy client-test 102 s start to logs back at 2678adb5, but with a cold cargo release build after the merge of main (about 70 s of it), so not comparable with the warm 22 s at 4ee4dbe5. The suite gains no step. No gap.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 bundle.sh ships client-other-digest and refuses a bundle bundle-check.sh fails; bundle-test.sh in the suite
 - 2026-12-09 review: bundle-check.sh and its suite step dropped; bundle.sh ships every script and every file of the linux build by rule; build.sh clears its variant folder's files and floor-checks every program in it
+- 2026-12-09 harvested: decision D-PWALBU6IOERJVPIA, learning L-WUH27DMKJD4YXURQ; perf: the bundle 214M against 174M; the suite gains no step
+- 2026-12-09 phase execute → finalize
