@@ -21,13 +21,13 @@ In: the actors, view and players trials, each stepping one dimension until a D-C
 Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the owner's deferred call (D-I3IQ65MTM54VNXKW)); the standing frame scenario's own window.
 
 ## Context & constraints
-- Builds on task/reference-machine (deploy's locks, the `power` stamp part); merges main after that lands. The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
+- Uses deploy's locks and the `power` stamp part (task/reference-machine, merged). The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
 - Two units in sequence: task/trial-instruments merges before harness-language step 1 starts (it touches frames.sh, env.sh and bundle-run.sh, which step 1 waits on); task/trial-driver, harness code, goes in harness-language's crate after step 1.
 - Measurement rules reused, not re-implemented: the stamp, budget.sh's quiet, wait, measured and powersave rules, frames_run's gates; each number has one home (DESIGN.md, One home per number).
 
 
 ## Next
-Now: task/trial-instruments (the first unit of DESIGN.md's ordering). Then task/trial-driver in the harness crate after harness-language step 1.
+Trial instruments merged. After harness-language step 1, continue with task/trial-driver in the harness crate.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,7 +41,7 @@ Now: task/trial-instruments (the first unit of DESIGN.md's ordering). Then task/
 -->
 - [ ] backlog (perf): an edits trial: builds a second shown, the windowed client building in its own view at rungs of whole server ticks between builds (break and place every 15, 8, 4, 2, 1 ticks, the last one build a tick, the most one client may ask; the server's desk cap bounds the rest, D-6SOY4R5SXJMLFWWL); judged on the frame's budgets, edit-shown, mesh-job and terrain-upload p99 reported; the server's whole-run tick reported, not judged. Reuses dig.sh with its rates as arguments and the trial driver
 - [ ] backlog: the trials' software checks in CI's Scenarios step: each drawn trial's first rung under llvmpipe and players' first rung headless, after B-ZMJ5UBTQ43G7MLIE's frame run joins that step, so a broken trial shows before a deploy; never a limit
-- [ ] backlog: note on B-RETNLXFQNLMZ63M3 that its "count included" is declined: the crowd's framing, kind and default count move into the `trial-actors` content set, and the count stays a run argument (`--actors`), as it drives the client's own measuring load, not the game's
+- [x] backlog: note on B-RETNLXFQNLMZ63M3 that its "count included" is declined: the crowd's framing, kind and default count move into the `trial-actors` content set, and the count stays a run argument (`--actors`), as it drives the client's own measuring load, not the game's
 - [ ] backlog (perf): the standing frame scenario reads its figures over a measured window, as the trials do; it moves every baseline, so it is its own change
 
 ## Log
@@ -50,3 +50,4 @@ Now: task/trial-instruments (the first unit of DESIGN.md's ordering). Then task/
 - 2026-12-09 DESIGN.md: four fixtures over today's step runs, the steady window, one report, the bundle by deploy and by hand; six owner calls
 - 2026-12-09 DESIGN.md revised after the lead's Fable review: trials and rungs for fixtures and steps; three trials (edits and CI checks to Harvest); two units, the instruments before harness-language step 1; the void verdict in the rung run; players a fresh process a rung, host-bound apart; one home per number; the window ends the visit; verdict states breaks-at-floor and capped-memory; the display settled
 - 2026-12-09 owner (sheet limits/limits.ask.json): words=trial-rung, when=split, composited=lower-bound (and every stamp records whether a compositor runs; the owner's machine runs none, as far as they know), rules-elsewhere=measured-only, windows=linux-first, ui-trial=defer, return=scp. The owner also wants to watch a trial run and say whether it feels OK: a trial on the owner's machine is watched in its window, and the report keeps a line for the owner's feel per trial.
+- 2026-12-09 overarching review 10: the players trial's text follows the scenario (walkers and one viewer at the centre, seats raised to the rung, CPU attributed as the process clock allows); the scenario was right, the design text the lead's

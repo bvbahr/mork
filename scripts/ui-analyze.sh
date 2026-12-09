@@ -11,15 +11,15 @@ cd "$here"
 
 luau=$(dep_dir luau)
 # The analyzer is kept in the third-party store (env.sh), in a folder keyed by all it is built from:
-# the pinned Luau, cmake, the C++ compiler, which cmake is told so that the key names the one it
-# uses, the configuration and this script, which lays the folder out.
+# Luau's sources (env.sh's dep_identity), cmake, the C++ compiler, which cmake is told so that the
+# key names the one it uses, the configuration and this script, which lays the folder out.
 compiler=$(command -v c++) || { echo "ui-analyze: no c++ to build the analyzer with" >&2; exit 1; }
 configuration="-DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF -DCMAKE_CXX_COMPILER=$compiler"
-luau_commit=$(dep_pin luau)
+luau_identity=$(dep_identity luau)
 cmake_version=$(cmake --version)
 compiler_version=$(compiler_identity "$compiler")
 recipe=$(cksum < "$0")
-description=$(printf '%s\n' "$luau_commit" "$cmake_version" "$compiler_version" "$configuration" "$recipe")
+description=$(printf '%s\n' "$luau_identity" "$cmake_version" "$compiler_version" "$configuration" "$recipe")
 analyzer_dir=$third_party/luau-analyze/$(printf '%s\n' "$description" | store_key)
 analyzer=$analyzer_dir/luau-analyze
 

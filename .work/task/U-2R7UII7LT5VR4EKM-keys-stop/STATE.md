@@ -27,7 +27,7 @@ The visit was a timed probe in both mains: once playable and its ticks heard (co
 
 
 ## Next
-Awaiting the owner's play at 58300c2 (shelf demo/client-manual.md, What to judge): keys keep working past 10-20 m until the window closes, and the visit ends clean. Then read the demo server's counters into Evidence, finalize and close.
+Awaiting the owner's play on the demo at 57817a6 (shelf demo/client-manual.md, What to judge): keys keep working past 10-20 m until the window closes, and the visit ends clean. Then read the demo server's counters into Evidence, finalize and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

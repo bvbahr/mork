@@ -170,3 +170,8 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 9 done at 5dcdad3 (report review-overarching-2026-12-09d.md; owner calls on shelf review-9); merge 0 of 3 since the review at 5dcdad3
 - 2026-12-09 drive: origin is now bvbahr/mork (owner); CI dispatched there through mise x -- gh; secret-guard merged in agentic-tools; digest-first's merge CI moved to bvbahr; sheets open: review-9, digest-gate
 - 2026-12-09 drive: merged and closed ci-no-pr, quad-bound, build-compiles-content, trial-instruments and digest-first (merge/batch3, CI 48224739858 green); merges 1 to 5 since the review at 031ee3d, so overarching review 10 is due
+- 2026-12-09 drive: overarching review 10 done (report review-overarching-2026-12-09e.md): 8 findings, all the lead's; 3 backlog items, 5 record fixes. Merges count from here.
+- 2026-12-09 drive: merged readable-font (awaits the owner's play) and door-height (closed); merge 2 of 3 since the review at ff1c1b3
+- 2026-12-09 drive: steady-ticks-flake merged and closed; merge 3 of 3 since the review at ff1c1b3, so overarching review 11 is due
+- 2026-12-09 drive: overarching review 11 done (review-overarching-2026-12-09f.md): 6 findings, all the lead's; 1 backlog item, 5 record fixes. Demo at 57817a6 (new data folder) for the owner's play: font, doors, keys-stop, play-in-eyes. Merges count from here.
+- 2026-12-09 drive: stamp-identity merged and closed (a build identity needs the real index); merge 1 of 3 since the review at edcc285

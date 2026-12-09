@@ -33,5 +33,5 @@ Quiet (others' share 0.0 to 0.9 % over every counted run there), the owner's own
 
 ## Consequences
 - The budgets set on rob1's numbers are re-judged on the reference machine, the GPU and memory ones after the deferred call.
-- Nothing yet voids a deploy run on load, governor or power (B-AHDLGENGYCIIONZC); a reader checks the stamp until then.
+- Frame runs on a real display and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh); bench, ui-screen and shot are only stamped, and the starting power profile and supply are not judged (B-AHDLGENGYCIIONZC).
 - rob1's lock no longer gates measurements, only builds and the suite's timing.

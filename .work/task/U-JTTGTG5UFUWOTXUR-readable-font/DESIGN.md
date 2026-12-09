@@ -1,8 +1,9 @@
 # task/readable-font: design
 
-The owner cannot read the client's text (2026-12-09) and asked for Intel One Mono. Today the client
-draws text two ways: the window's status text and crosshair through sokol debugtext's 8x8 KC85/3
-bitmap font (client/src/window_main.c), the UI through Dear ImGui on its default bitmap font.
+The owner cannot read the client's text (2026-12-09) and asked for Intel One Mono. Before this task, the
+status text and crosshair used sokol debugtext (its 8x8 KC85/3 bitmap font) and the UI used Dear ImGui's
+default font. At the owner's request, both now use Intel One Mono through Dear ImGui. Readability in play
+awaits the owner's judgement.
 
 ## 1. One way of drawing text: Dear ImGui
 
