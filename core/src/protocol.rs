@@ -1415,7 +1415,12 @@ mod tests {
             assert_eq!(decodes(|a| a.asset_packs[0][0] = byte), printable, "an asset pack name's byte {byte:#04x}");
         }
         assert!(decodes(|a| a.build_id.fill(0)), "an empty build id");
-        assert!(!decodes(|a| a.build_id[5] = 0), "text after padding");
+        assert!(!decodes(|a| a.build_id[5] = 0), "a build id after padding");
+        assert!(!decodes(|a| a.asset_packs[0][5] = b'x'), "an asset pack name after padding");
+        assert!(
+            !decodes(|a| a.asset_packs[1][MORK_ASSET_PACK_NAME_BYTES - 1] = b'z'),
+            "an asset pack name with no end"
+        );
         // From one block kind to as many as a 16-bit id names.
         for (kinds, holds) in [(0, false), (1, true), (65_536, true), (65_537, false)] {
             assert_eq!(decodes(|a| a.block_kinds = kinds), holds, "{kinds} block kinds");

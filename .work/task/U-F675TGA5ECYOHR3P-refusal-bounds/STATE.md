@@ -40,7 +40,7 @@ Done in execute: awaits the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- is_well_formed and for_kinds: new `an_announcement_decodes_within_bounds_named_by_value` in core/src/protocol.rs: bytes 0x20 and 0x7f refused, `!` and `~` accepted, in a build id and in an asset pack name; an empty build id accepted; text after padding refused; block_kinds 0 and 65537 refused, 1 and 65536 accepted; 8 asset packs accepted, 9 refused. The block_kinds 0 case moved here from `an_announce_with_an_announcement_no_build_makes_is_refused`.
+- is_well_formed and for_kinds: new `an_announcement_decodes_within_bounds_named_by_value` in core/src/protocol.rs: bytes 0x20 and 0x7f refused, `!` and `~` accepted, in a build id and in an asset pack name; an empty build id accepted; a build id or an asset pack name after padding refused, and an asset pack name with no end; block_kinds 0 and 65537 refused, 1 and 65536 accepted; 8 asset packs accepted, 9 refused. The block_kinds 0 case moved here from `an_announce_with_an_announcement_no_build_makes_is_refused`.
 - pitch: `a_pitch_past_straight_up_or_down_is_refused` now tables 16384, -16384 (decode), 16385, -16385, i16::MIN (refused), in an Input and an Actors; MAX_PITCH stays only in the samples the golden pin folds.
 - Local `cargo test -p mork-core --lib protocol`: 23 passed. Mutations, each reverted: for_kinds' upper bound to 0x1_0001 fails "65537 block kinds"; padded_text taking a space, and pitch_is_valid widened by one, fail the two tests.
 - PROTOCOL_SOURCES unchanged (`git diff origin/main -- core/src/protocol.rs` touches only `mod tests`).
@@ -53,7 +53,8 @@ Done in execute: awaits the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-4Y4EBIKXBMFBDA77's third consequence ends "reviews hold the rest (backlog)"; with this unit every bound of the three is named by value in protocol.rs, so it can read "…moves the digest through refusal tests in protocol.rs that name each of their bounds by value (`an_announcement_decodes_within_bounds_named_by_value`, `a_pitch_past_straight_up_or_down_is_refused`); a new rule judged outside the four files needs its own, which reviews hold". Look::new (core/src/build.rs, a look of zeros refused) is a fourth such judge the decision does not list; its one refusal is already named by value in `an_input_that_names_what_its_build_does_not_is_refused`, so the list in the consequence and in read_if could add it.
+- [ ] decision: D-4Y4EBIKXBMFBDA77: the read_if line becomes "you change what a decoder accepts of a message (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), or judge it anywhere else outside the four files"; the consequence "The pin holds the bytes a message is written as…" becomes "- The pin holds the bytes a message is written as, not the bytes a decoder accepts. Part of that is judged outside the four files (is_well_formed, pitch_is_valid, VoxelWidth::for_kinds, Look::new), so a change there moves the digest through the refusal tests in protocol.rs that name each of their bounds by value (an_announce_with_an_announcement_no_build_makes_is_refused, an_announcement_decodes_within_bounds_named_by_value, a_pitch_past_straight_up_or_down_is_refused, an_input_that_names_what_its_build_does_not_is_refused). A rule added to one of them, or a judge added outside the four files, needs its own case there; reviews hold that."
+- [ ] perf: none: tests only.
 
 ## Log
 - 2026-12-09 initialized
