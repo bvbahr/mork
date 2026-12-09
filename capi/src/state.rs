@@ -786,14 +786,16 @@ impl CoreApi {
     }
 
     /// Advances and composes the actors relative to `camera`, timed as the actors' pump on this
-    /// thread's CPU; uncounted when the system will not tell it (`thread_cpu::since`).
+    /// thread's CPU. A pump is timed when it is done, as the actors' view counts it
+    /// (`MorkActorsView::pumps`), and left uncounted when the system will not tell the CPU
+    /// (`thread_cpu::since`).
     pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
         let started = thread_cpu::used();
         let pumped = match self.actors() {
             Ok(actors) => actors.pump(dt, camera),
             Err(error) => return error,
         };
-        if let Some(took) = thread_cpu::since(started) {
+        if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
             self.timings.record_actors_pump(took);
         }
         pumped

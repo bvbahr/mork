@@ -204,6 +204,7 @@ impl Scenario {
             MorkTiming::WorkerJob.clock(),
             MorkTiming::WorkerLatency.clock()
         );
+        assert_eq!(service.count(), latency.count(), "a worker's CPU went unread on some jobs");
         Measured { edits, applied, refetches, differing, steady, streamed_in }
     }
 }
@@ -1320,7 +1321,7 @@ const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// No system of the main thread takes more of its CPU in a frame (D-CBCY4M2MH23FPM7A), which the
 /// pump, timed on that CPU (`MorkTiming::Pump`), is held to here whole; a debug build is held to a
-/// frame.
+/// frame. Judged on Linux; Windows counts this clock per scheduler tick (D-NBONQOCRU2UWE2FN).
 const PUMP_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
 
@@ -1388,7 +1389,10 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
         assert!(walk_started.elapsed() < STEP_LIMIT, "the view distance did not arrive after the walk");
     }
 
-    let (world, workers) = (client.view().world, client.view().workers);
+    let (world, workers, pumps) = {
+        let view = client.view();
+        (view.world, view.workers, view.pumps)
+    };
     let (pump, mesh, column) = (client.pump_timing(), client.mesh_timing(), client.column_timing());
     let walking = Latency::of(client.take_input_latency());
     let stats = server.stop();
@@ -1422,6 +1426,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     assert_eq!(world.wants_refused, 0, "the server follows what the client's view distance wants");
     assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
     assert!(world.chunks_let_go > 0, "the walk left chunks behind");
+    assert_eq!(pump.count, pumps, "the API thread's CPU went unread on some pumps: {pump}");
     let pump_p99 = Duration::from_micros(pump.p99_high_us);
     assert!(pump_p99 <= PUMP_P99_LIMIT, "the pump's p99 is {pump_p99:?}: {pump}");
     assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view distance walked");
