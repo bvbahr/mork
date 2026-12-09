@@ -2,7 +2,7 @@
 # The standing UI scenario: the windowed client held on the screen of a join the server declines,
 # which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
 # UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
-# budget is judged on (D-CBCY4M2MH23FPM7A). The server's content packs differ from the client's, so
+# budget is judged on (D-CBCY4M2MH23FPM7A). The server's asset packs differ from the client's, so
 # it declines every join (D-4YGMDV6C6WHJW46H); the client presses quit once the screen has been up
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
 # its key is up as long before it.
@@ -15,9 +15,10 @@ if [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ]; then
     echo "ui-screen measures a drawing client: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
     exit 2
 fi
-[ -f "$assets_dir/.unpacked" ] || { echo "ui-screen: no unpacked assets in $assets_dir" >&2; exit 1; }
+assets_needed ui-screen
 mkdir -p "$run_dir"
 cd "$here"
+frames_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
 "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
@@ -35,14 +36,26 @@ fail() {
 }
 status=0
 window_client "$log" "$guard" --ui-clicks trust,quit --ui-hold "$frames" "$address" || status=$?
-[ "$status" -eq 0 ] || fail "the client ended with status $status"
-grep -q '^declined: ' "$log" || fail "the server did not decline the join"
-grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
-wait "$server_pid" || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+frames_server_end "$status"
 reported='memory ui frozen:
 timing frame [
 timing ui [
 timing ui-script ['
+
+# The numbers are reported under the stamp, and the run is judged void before anything fails it, as
+# a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
+run_status=$status
+[ "$frames_server_status" -eq 0 ] || run_status=1
+budget_stamp_end "$stamp" $$ "$run_status" "$log" "$render_path"
+cat "$stamp"
+grep -E '^display: ' "$log" || true
+grep -F -- "$reported" "$log" || true
+frames_verdict ui-screen "$stamp" ""
+
+[ "$status" -eq 0 ] || fail "the client ended with status $status"
+[ "$frames_server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+grep -q '^declined: ' "$log" || fail "the server did not decline the join"
+grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 old_ifs=$IFS
 IFS='
 '
@@ -50,8 +63,3 @@ for wanted in $reported; do
     grep -qF -- "$wanted" "$log" || fail "the client did not report '$wanted'"
 done
 IFS=$old_ifs
-
-# The numbers are reported only under a complete stamp.
-"$here/scripts/stamp.sh" end "$stamp" $$ draws "$log" "$render_path"
-cat "$stamp"
-grep -F -- "$reported" "$log"

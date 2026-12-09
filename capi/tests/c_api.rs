@@ -13,29 +13,36 @@ use std::time::{Duration, Instant};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
-    MORK_API_VERSION, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint, MorkResult,
-    MorkSessionState, MorkTrustVerdict, MorkView,
+    MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkFootprint,
+    MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
+use mork_capi::timings::{MORK_TIMINGS, MorkTiming, MorkTimingInfo};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_chunk, mork_core_connect,
-    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_disconnect,
-    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers, mork_core_load_settings,
-    mork_core_load_ui, mork_core_look_from, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_trust, mork_core_unwant_chunk,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_check_digest, mork_core_chunk,
+    mork_core_connect, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
+    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_known_servers,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
     mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, WorldContent};
+use mork_core::content::{
+    ActorsContent, ClientContent, Content, MAX_DRAWN_ACTORS, MorkHabitus, MorkRemoteEasing, WorldContent,
+};
+use mork_core::folders;
+use mork_core::metrics::MorkSummary;
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
+use mork_core::thread_cpu;
 use mork_test_support::Scratch;
 use tokio::runtime::{Builder, Runtime};
 
@@ -54,7 +61,8 @@ fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(&content_folder()).expect("the test content announces")
 }
 
-/// The test pack under the shipped local files, which the core's mechanisms are tested on.
+/// The test content pack under the local files every set has (common.libsonnet), which the core's
+/// mechanisms are tested on.
 fn content_folder() -> std::path::PathBuf {
     mork_test_support::content::compiled("test")
 }
@@ -85,7 +93,7 @@ impl Player {
 
 fn config() -> MorkConfig {
     MorkConfig {
-        api_version: MORK_API_VERSION,
+        api_digest: MORK_API_DIGEST,
         net_threads: 1,
         worker_threads: 1,
         link_latency_ms: 0,
@@ -94,12 +102,11 @@ fn config() -> MorkConfig {
         local: announcement().content,
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
-        remote_blend_per_second: 12,
-        remote_carry_ms: 250,
+        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
         blocks: world().table(),
         worldgen: world().worldgen,
         pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,
-        habitus: ActorsContent::load(&content_folder()).expect("the test pack's actors load").player_habitus(),
+        habitus: ActorsContent::load(&content_folder()).expect("the test content pack's actors load").player_habitus(),
     }
 }
 
@@ -214,9 +221,9 @@ fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time()
             MorkResult::BadArgument,
         ),
         (
-            "another API version",
-            init(first.0, first.1.size(), &MorkConfig { api_version: MORK_API_VERSION + 1, ..config() }),
-            MorkResult::VersionMismatch,
+            "another API digest",
+            init(first.0, first.1.size(), &MorkConfig { api_digest: MORK_API_DIGEST.wrapping_add(1), ..config() }),
+            MorkResult::DigestMismatch,
         ),
     ] {
         assert_eq!(result, expected, "{what}");
@@ -651,11 +658,12 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         // SAFETY: the handle is null or live; the pointers are null or references.
         (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
     };
-    let send_jumping = |jump: u8, build: *const MorkBuild| {
+    let send_pitched = |pitch: i16, jump: u8, build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, jump, build, &raw mut seq) }, seq)
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, build, &raw mut seq) }, seq)
     };
+    let send_jumping = |jump: u8, build: *const MorkBuild| send_pitched(0, jump, build);
     let send = |build: *const MorkBuild| send_jumping(0, build);
     assert_eq!(aim(null_mut(), ahead.as_ptr()), (MorkResult::BadArgument, untouched));
     assert_eq!(aim(core, ahead.as_ptr()), (MorkResult::BadState, untouched), "no world yet");
@@ -687,12 +695,17 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
     }
     assert_eq!(send_jumping(2, null()), (MorkResult::BadArgument, 0), "a jump is 1 or 0");
+    for past in [MORK_MAX_PITCH + 1, -MORK_MAX_PITCH - 1, i16::MIN] {
+        assert_eq!(send_pitched(past, 0, null()), (MorkResult::BadArgument, 0), "a pitch past straight up or down");
+    }
     assert_eq!(send(null()), (MorkResult::Ok, 1));
     let (placing, breaking) = (place(placed, 1), place(u16::MAX, 0));
     assert_eq!(send(&raw const placing), (MorkResult::Ok, 2));
     assert_eq!(send(&raw const breaking), (MorkResult::Ok, 3), "a break reads no block");
+    assert_eq!(send_pitched(MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 4), "straight up");
+    assert_eq!(send_pitched(-MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 5), "straight down");
     // SAFETY: the handle is live; the pointers are references but for the null `seq`.
-    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, null(), null_mut()) };
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, null(), null_mut()) };
     assert_eq!(no_seq, MorkResult::BadArgument);
 
     // SAFETY: the handle is live.
@@ -733,6 +746,27 @@ fn an_unusable_player_folder_is_an_error_at_init() {
 }
 
 #[test]
+fn the_player_folder_crosses_whole_or_not_at_all() {
+    let mut named = [0 as c_char; 4096];
+    let Some(folder) = folders::player_folder() else {
+        // SAFETY: `named` holds its length.
+        let result = unsafe { mork_core_player_folder(named.as_mut_ptr(), named.len()) };
+        assert_eq!(result, MorkResult::NoPlayerFolder, "the system names no folder here");
+        return;
+    };
+    let folder = folder.to_str().expect("the test's environment names its folders in text").to_owned();
+    let whole = folder.len() + 1;
+    // SAFETY: a null `out` is refused before anything is written.
+    assert_eq!(unsafe { mork_core_player_folder(null_mut(), whole) }, MorkResult::BadArgument);
+    // SAFETY: `named` holds at least `whole` bytes.
+    assert_eq!(unsafe { mork_core_player_folder(named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
+    assert_eq!(named[0], 0, "an error writes nothing");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_player_folder(named.as_mut_ptr(), whole) }, MorkResult::Ok);
+    assert_eq!(text_of(&named), folder);
+}
+
+#[test]
 fn a_join_no_server_answers_can_be_given_up() {
     // A socket that takes datagrams and answers none: a QUIC handshake to it never ends.
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a local socket");
@@ -752,9 +786,20 @@ fn a_join_no_server_answers_can_be_given_up() {
 }
 
 #[test]
-fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
+fn the_digest_check_takes_only_this_cores_digest() {
+    assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok);
+    for other in [MORK_API_DIGEST.wrapping_add(1), !MORK_API_DIGEST] {
+        assert_eq!(mork_core_check_digest(other), MorkResult::DigestMismatch, "digest {other}");
+    }
+}
+
+#[test]
+fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
-    assert_eq!(footprint(&MorkConfig { api_version: 0, ..config() }).err(), Some(MorkResult::VersionMismatch));
+    assert_eq!(
+        footprint(&MorkConfig { api_digest: !MORK_API_DIGEST, ..config() }).err(),
+        Some(MorkResult::DigestMismatch)
+    );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
     let reaching = |reach| MorkConfig { habitus: MorkHabitus { reach, ..config().habitus }, ..config() };
     assert_eq!(footprint(&reaching(f32::NAN)).err(), Some(MorkResult::BadArgument), "the habitus is checked");
@@ -768,7 +813,7 @@ fn the_footprint_tells_a_version_mismatch_from_a_bad_config() {
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }
 
-/// The unpacked assets in the build folder; `mise run test` unpacks them first.
+/// The unpacked assets in the build folder, which the suite unpacks first (`mork_test_support::assets`).
 fn assets_dir() -> CString {
     let dir = mork_test_support::assets::unpacked();
     CString::new(dir.to_str().expect("a UTF-8 path")).expect("no NUL in a path")
@@ -817,11 +862,11 @@ fn the_content_footprint_explains_an_error() {
     assert!(reason.contains("actors.json"), "the reason names the file: {reason}");
 }
 
-/// The test content with only `packs` listed and its actor kinds changed by `change`, in a folder of its own, and the
-/// key `change` returns.
+/// The test content with only `asset_packs` listed and its actor kinds changed by `change`, in a folder of its own,
+/// and the key `change` returns.
 fn content_with(
     scratch: &mork_test_support::Scratch,
-    packs: &[&str],
+    asset_packs: &[&str],
     change: impl FnOnce(&mut serde_json::Value) -> String,
 ) -> (CString, String) {
     let content = content_folder();
@@ -829,9 +874,9 @@ fn content_with(
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
     let mut assets = read("assets.json");
-    assets["packs"] = serde_json::json!(packs);
+    assets["asset_packs"] = serde_json::json!(asset_packs);
     std::fs::write(scratch.path().join("assets.json"), assets.to_string()).expect("writes assets.json");
-    std::fs::write(scratch.path().join("figures.json"), read("figures.json").to_string()).expect("writes figures.json");
+    std::fs::write(scratch.path().join("dolls.json"), read("dolls.json").to_string()).expect("writes dolls.json");
     let mut actors = read("actors.json");
     let key = change(&mut actors);
     std::fs::write(scratch.path().join("actors.json"), actors.to_string()).expect("writes actors.json");
@@ -853,9 +898,9 @@ fn refused(content: &CString) -> String {
 
 #[test]
 fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_model() {
-    let reason_with = |model: &str, packs: &[&str]| {
+    let reason_with = |model: &str, asset_packs: &[&str]| {
         let scratch = mork_test_support::Scratch::new("capi-kind-model");
-        let (content, key) = content_with(&scratch, packs, |actors| {
+        let (content, key) = content_with(&scratch, asset_packs, |actors| {
             let (key, kind) = actors["kinds"].as_object_mut().expect("kinds").iter_mut().next().expect("a kind");
             kind["model"] = serde_json::json!(model);
             key.clone()
@@ -870,13 +915,15 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
     );
     let (key, why) = reason("skelly.body/bogling");
     assert!(
-        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in pack skelly.bestiary")),
+        why.starts_with(&format!("actor kind {key}: model skelly.body/bogling is in asset pack skelly.bestiary")),
         "{why}"
     );
     let (key, why) = reason_with("skelly.body/player", &["skelly.bestiary"]);
     assert_eq!(
         why,
-        format!("actor kind {key}: model skelly.body/player is in pack skelly.body, which the assets do not list")
+        format!(
+            "actor kind {key}: model skelly.body/player is in asset pack skelly.body, which the assets do not list"
+        )
     );
 }
 
@@ -892,12 +939,11 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
         key
     });
     let base = mork_test_support::content::compiled("base");
-    let figures: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(base.join("figures.json")).expect("shipped figures"))
-            .expect("JSON");
-    let doll = figures["kinds"].as_object().expect("kinds").values().next().expect("doll figure");
-    std::fs::write(scratch.path().join("figures.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
-        .expect("test doll figure");
+    let dolls: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(base.join("dolls.json")).expect("base dolls")).expect("JSON");
+    let doll = dolls["kinds"].as_object().expect("kinds").values().next().expect("a doll entry");
+    std::fs::write(scratch.path().join("dolls.json"), serde_json::json!({"kinds": {&key: doll}}).to_string())
+        .expect("writes the test dolls");
     let why = refused(&content);
     assert!(
         why.starts_with(&format!("actor kind {key}: its eye_height 1.6000 m is 0.1079 m from doll player's")),
@@ -907,7 +953,7 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 
 #[test]
 fn doll_clip_content_is_validated_through_the_content_footprint() {
-    let scratch = mork_test_support::Scratch::new("capi-figure-clips");
+    let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
     for file in ["actors.json", "assets.json"] {
         std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy shared content");
@@ -916,16 +962,16 @@ fn doll_clip_content_is_validated_through_the_content_footprint() {
         serde_json::from_str(&std::fs::read_to_string(base.join("actors.json")).expect("actors")).expect("JSON");
     let player = actors["player"].as_str().expect("player kind");
     let original: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(base.join("figures.json")).expect("figures")).expect("JSON");
+        serde_json::from_str(&std::fs::read_to_string(base.join("dolls.json")).expect("dolls")).expect("JSON");
     let content = CString::new(scratch.path().to_str().expect("UTF-8 path")).expect("no NUL");
     let mut missing = original.clone();
     missing["kinds"][player]["clips"].as_object_mut().expect("clips").remove("rising");
-    std::fs::write(scratch.path().join("figures.json"), missing.to_string()).expect("figures");
+    std::fs::write(scratch.path().join("dolls.json"), missing.to_string()).expect("dolls");
     let why = refused(&content);
-    assert!(why.contains("figures.json") && why.contains("rising"), "{why}");
+    assert!(why.contains("dolls.json") && why.contains("rising"), "{why}");
     let mut unknown = original;
     unknown["kinds"][player]["clips"]["placing"] = serde_json::json!("doll_melee/no_such_clip");
-    std::fs::write(scratch.path().join("figures.json"), unknown.to_string()).expect("figures");
+    std::fs::write(scratch.path().join("dolls.json"), unknown.to_string()).expect("dolls");
     let why = refused(&content);
     assert!(why.contains("placing") && why.contains("no_such_clip") && why.contains("no such clip"), "{why}");
 }
@@ -950,6 +996,37 @@ fn the_settings_are_loaded_or_explained() {
     let (result, reason) = load(&elsewhere);
     assert_eq!(result, MorkResult::BadContent);
     assert!(!reason.is_empty(), "an error says why");
+}
+
+#[test]
+fn every_timing_code_is_named_with_its_clock_and_no_other_code_is() {
+    let info = |code: u32| {
+        let mut out = MaybeUninit::<MorkTimingInfo>::zeroed();
+        // SAFETY: `out` is valid for a write.
+        let result = unsafe { mork_core_timing_info(code, out.as_mut_ptr()) };
+        // SAFETY: zeroed, and written only whole.
+        (result, unsafe { out.assume_init() })
+    };
+    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
+    let mut seen = Vec::new();
+    for code in 0..codes {
+        let (result, texts) = info(code);
+        assert_eq!(result, MorkResult::Ok, "timing {code}");
+        let (name, clock) = (text_of(&texts.name.chars), text_of(&texts.clock.chars));
+        assert!(!name.is_empty() && !clock.is_empty(), "timing {code} is named {name:?} on {clock:?}");
+        assert!(!seen.contains(&name), "{name:?} names two timings");
+        seen.push(name);
+    }
+    let (result, frame) = info(MorkTiming::Frame as u32);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(text_of(&frame.name.chars), "frame");
+    assert_eq!(text_of(&frame.clock.chars), thread_cpu::CLOCK, "the clock the core itself reads by");
+    let (past_the_end, untouched) = info(codes);
+    assert_eq!(past_the_end, MorkResult::BadArgument, "a code that names no timing");
+    let zeroed = |text: &[c_char]| text.iter().all(|&char| char == 0);
+    assert!(zeroed(&untouched.name.chars) && zeroed(&untouched.clock.chars), "and leaves `out` as it was");
+    // SAFETY: a null `out` is the error under test.
+    assert_eq!(unsafe { mork_core_timing_info(0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
 }
 
 #[test]
@@ -1033,7 +1110,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let mut kinds = 0;
     // SAFETY: the handle is live and `kinds` valid for a write.
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
-    let actors = ActorsContent::load(&content_folder()).expect("the test pack's actors load");
+    let actors = ActorsContent::load(&content_folder()).expect("the test content pack's actors load");
     assert_eq!(kinds as usize, actors.kinds.len());
     let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
     // SAFETY: as above.
@@ -1096,6 +1173,12 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     // SAFETY: written on Ok.
     let view = unsafe { view.assume_init() };
     assert_eq!((view.rows, view.kind_count, view.pumps), (2, kinds, 1));
+    let mut timed = MaybeUninit::<MorkSummary>::uninit();
+    // SAFETY: the handle is live and `timed` valid for a write.
+    let result = unsafe { mork_core_timing_summary(core, MorkTiming::ActorsPump as u32, timed.as_mut_ptr()) };
+    assert_eq!(result, MorkResult::Ok);
+    // SAFETY: written on Ok.
+    assert_eq!(unsafe { timed.assume_init() }.count, view.pumps, "the actors' pump done is the one timed");
     // SAFETY: the view's arrays hold `rows` entries until the next actor call.
     let placement = unsafe { *view.placements };
     assert!(placement.offset.iter().all(|metres| metres.abs() < 1.0), "placed at the camera: {placement:?}");

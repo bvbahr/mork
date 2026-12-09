@@ -8,7 +8,8 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     ActorsContent, BlocksContent, ClientContent, Content, ContentError, DeclineContent, MS_PER_SECOND, MorkHabitus,
-    MorkPumpLimits, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent, WorldContent,
+    MorkPumpLimits, MorkRemoteEasing, StartFailure, StartFailureContent, UiContent, UiLookContent, ViewContent,
+    WorldContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::protocol::Decline;
@@ -23,8 +24,8 @@ use crate::state::MorkDecline;
 // The sizes of the arrays in the core's records, named again here because the header takes
 // constants from this crate alone, and as literals. The assertions below hold each to the core's.
 pub const MORK_BUILD_ID_BYTES: usize = 20;
-pub const MORK_MAX_PACKS: usize = 8;
-pub const MORK_PACK_NAME_BYTES: usize = 33;
+pub const MORK_MAX_ASSET_PACKS: usize = 8;
+pub const MORK_ASSET_PACK_NAME_BYTES: usize = 33;
 pub const MORK_TEXT_BYTES: usize = 256;
 
 /// How many entries the decline texts hold: one per decline code, which start at 1, and the
@@ -42,12 +43,18 @@ pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
+/// The least memory the UI may be drawn in: ui-test draws in exactly this at `MORK_UI_MAX_TEXT_PX`.
+pub const MORK_UI_MIN_DRAW_HEAP_KIB: u32 = 2048;
+/// The largest text the UI may be drawn at, which the draw heap's floor is sized for.
+pub const MORK_UI_MAX_TEXT_PX: u32 = 48;
 /// `MorkSettings::actor_kind` for a mix of the kinds: a number no kind has, as none reaches
 /// `MORK_MAX_ACTOR_KINDS`; no assertion holds it there, as clippy refuses one that cannot fail.
 pub const MORK_ACTOR_KIND_MIXED: u32 = u32::MAX;
 
 const _: () = {
     assert!(MORK_UI_MAX_WINDOW_FRAMES == mork_core::content::MAX_UI_WINDOW_FRAMES);
+    assert!(MORK_UI_MIN_DRAW_HEAP_KIB == mork_core::content::MIN_UI_DRAW_HEAP_KIB);
+    assert!(MORK_UI_MAX_TEXT_PX == mork_core::content::MAX_UI_TEXT_PX);
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
@@ -56,8 +63,8 @@ const _: () = {
     assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
-    assert!(MORK_MAX_PACKS == mork_core::announcement::MORK_MAX_PACKS);
-    assert!(MORK_PACK_NAME_BYTES == mork_core::announcement::MORK_PACK_NAME_BYTES);
+    assert!(MORK_MAX_ASSET_PACKS == mork_core::announcement::MORK_MAX_ASSET_PACKS);
+    assert!(MORK_ASSET_PACK_NAME_BYTES == mork_core::announcement::MORK_ASSET_PACK_NAME_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
     assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
@@ -97,7 +104,8 @@ const _: () = {
     }
 };
 
-/// A text the client shows the player, NUL-terminated.
+/// A text the core hands the client, NUL-terminated: words the client shows the player, or a
+/// label its reports print.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkText {
@@ -107,8 +115,9 @@ pub struct MorkText {
 impl MorkText {
     const EMPTY: Self = Self { chars: [0; MORK_TEXT_BYTES] };
 
-    /// `text` and its NUL; the content check has bounded it to fit.
-    fn of(text: &str) -> Self {
+    /// `text` and its NUL; the content check, or the test of the core's own labels, has bounded it
+    /// to fit.
+    pub(crate) fn of(text: &str) -> Self {
         let mut chars = [0; MORK_TEXT_BYTES];
         for (char, byte) in chars.iter_mut().zip(text.bytes()) {
             *char = c_char::from_ne_bytes([byte]);
@@ -131,9 +140,8 @@ pub struct MorkSettings {
     /// The room for other players' actors the session's table needs besides its own actors, for a
     /// client that draws them: the client adds it to `session.actors`.
     pub remote_actors: u32,
-    /// How the other players' actors follow the server: goes into `MorkConfig`.
-    pub remote_blend_per_second: u32,
-    pub remote_carry_ms: u32,
+    /// How the other players' actors follow the server: goes into `MorkConfig::remote_easing`.
+    pub remote_easing: MorkRemoteEasing,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
     /// The player's habitus: how it walks, and where its eyes are, which the camera looks out from.
@@ -185,6 +193,16 @@ pub struct MorkViewpoint {
     pub hold_ms: u32,
 }
 
+/// The window a measured viewpoint's figures are read over (`content::MeasureContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkMeasure {
+    pub warmup_ms: u32,
+    pub window_ms: u32,
+    pub least_frames: u32,
+    pub longest_ms: u32,
+}
+
 /// How the client shows the world (`content::ViewContent`), its colours sRGB from 0 to 1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,6 +236,9 @@ pub struct MorkViewSettings {
     pub travel_ms: u32,
     pub viewpoint_count: u32,
     pub viewpoints: [MorkViewpoint; MORK_MAX_VIEWPOINTS],
+    /// 1 when the last viewpoint is measured, over `measure`; 0, and `measure` all zero, when none is.
+    pub measured: u8,
+    pub measure: MorkMeasure,
     /// The mark where the eyes aim, while a block is in reach and while none is.
     pub crosshair_aimed: [f32; 3],
     pub crosshair_unaimed: [f32; 3],
@@ -242,6 +263,12 @@ impl MorkViewSettings {
             hold_ms: 0,
         };
         let mut viewpoints = [unset; MORK_MAX_VIEWPOINTS];
+        let measure = content.camera.viewpoints.last().and_then(|last| last.measure).map(|measure| MorkMeasure {
+            warmup_ms: measure.warmup_ms,
+            window_ms: measure.window_ms,
+            least_frames: measure.least_frames,
+            longest_ms: measure.longest_ms,
+        });
         for (viewpoint, point) in viewpoints.iter_mut().zip(&content.camera.viewpoints) {
             for (char, byte) in viewpoint.name.iter_mut().zip(point.name.bytes()) {
                 *char = c_char::from_ne_bytes([byte]);
@@ -273,6 +300,8 @@ impl MorkViewSettings {
             viewpoint_count: u32::try_from(content.camera.viewpoints.len())
                 .expect("the content check bounded the viewpoints"),
             viewpoints,
+            measured: u8::from(measure.is_some()),
+            measure: measure.unwrap_or_default(),
             crosshair_aimed: srgb(content.crosshair.aimed),
             crosshair_unaimed: srgb(content.crosshair.unaimed),
         }
@@ -319,8 +348,7 @@ impl MorkSettings {
             worker_threads: content.worker_threads,
             session: content.world.session(),
             remote_actors: content.world.remote_actors,
-            remote_blend_per_second: content.world.remote_blend_per_second,
-            remote_carry_ms: content.world.remote_carry_ms,
+            remote_easing: content.world.remote_easing,
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
@@ -366,11 +394,13 @@ pub struct MorkUiSettings {
     pub look: MorkUiLook,
 }
 
-/// What the client draws around the script's drawing (`content::UiLookContent`), in pixels, its
-/// colour sRGB from 0 to 1.
+/// How the client draws text, and what it draws around the script's drawing
+/// (`content::UiLookContent`), in pixels, its colour sRGB from 0 to 1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkUiLook {
+    /// The height of every text the client draws.
+    pub text: f32,
     pub first_window: f32,
     pub window_cascade: f32,
     pub error_margin: f32,
@@ -384,6 +414,7 @@ impl MorkUiLook {
     fn from_content(content: &UiLookContent) -> Self {
         let px = |px: u32| px as f32;
         Self {
+            text: px(content.text_px),
             first_window: px(content.first_window_px),
             window_cascade: px(content.window_cascade_px),
             error_margin: px(content.error_margin_px),
@@ -426,9 +457,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shipped_ui_names_its_script_and_hands_over_its_text() {
+    fn the_base_ui_names_its_script_and_hands_over_its_text() {
         let folder = mork_test_support::content::compiled("base");
-        let (settings, source) = MorkUiSettings::load(&folder).expect("the shipped UI content loads");
+        let (settings, source) = MorkUiSettings::load(&folder).expect("the base UI content loads");
         assert_eq!(settings.script_bytes as usize, source.len());
         assert!(settings.script_keeps_bytes < settings.script_heap_bytes);
         let name: Vec<u8> =
@@ -436,21 +467,21 @@ mod tests {
         assert!(name.ends_with(b".luau"));
     }
 
-    fn shipped() -> MorkSettings {
+    fn base() -> MorkSettings {
         let folder = mork_test_support::content::compiled("base");
-        MorkSettings::load(&folder).expect("the shipped client content loads")
+        MorkSettings::load(&folder).expect("the base client content loads")
     }
 
     #[test]
-    fn the_shipped_content_becomes_settings() {
-        let settings = shipped();
+    fn the_base_content_becomes_settings() {
+        let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
         assert_ne!(settings.local, MorkContentIdentity::default());
     }
 
     #[test]
     fn the_base_actors_mix_their_kinds_and_the_doll_close_up_names_the_players() {
-        assert_eq!(shipped().actor_kind, MORK_ACTOR_KIND_MIXED);
+        assert_eq!(base().actor_kind, MORK_ACTOR_KIND_MIXED);
         let folder = mork_test_support::content::compiled("doll-close");
         let settings = MorkSettings::load(&folder).expect("the doll close-up's client content loads");
         let actors = ActorsContent::load(&folder).expect("the doll close-up's actors load");
@@ -466,7 +497,7 @@ mod tests {
 
     #[test]
     fn every_decline_code_indexes_its_own_nul_terminated_text() {
-        let settings = shipped();
+        let settings = base();
         assert_eq!(settings.decline_texts[0], MorkText::EMPTY);
         for decline in Decline::all() {
             let text = &settings.decline_texts[MorkDecline::from(decline) as usize];
@@ -477,7 +508,7 @@ mod tests {
 
     #[test]
     fn every_start_failure_code_indexes_its_own_nul_terminated_text() {
-        let settings = shipped();
+        let settings = base();
         assert_eq!(settings.start_failure_texts[0], MorkText::EMPTY);
         for failure in StartFailure::all() {
             let text = &settings.start_failure_texts[MorkStartFailure::from_start(failure) as usize];

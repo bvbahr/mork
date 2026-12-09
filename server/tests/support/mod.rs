@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::{
-    self, CoreApi, MORK_API_VERSION, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
+    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
     MorkView,
 };
 use mork_capi::timings::MorkTiming;
@@ -31,13 +31,13 @@ use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
-use mork_core::thread_cpu;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::hash::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::Scratch;
@@ -55,7 +55,7 @@ fn crash_log_path() -> PathBuf {
 
 /// The content the scenarios run on: the set the test binary chose (`choose_content`), which wins over
 /// the run's `MORK_CONTENT`; else that folder, as `scripts/world.sh` has its budgets measured on the base
-/// content; else the checkout's test set (D-4YGMDV6C6WHJW46H).
+/// set; else the checkout's test set (D-4YGMDV6C6WHJW46H).
 fn content_folder() -> PathBuf {
     CONTENT
         .get_or_init(|| {
@@ -207,7 +207,7 @@ impl ScriptedClient {
         let client = ClientContent::load(&content_folder()).expect("the client content loads");
         let folder = player.folder();
         let config = MorkConfig {
-            api_version: MORK_API_VERSION,
+            api_digest: MORK_API_DIGEST,
             net_threads: 1,
             worker_threads: 2,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
@@ -218,8 +218,7 @@ impl ScriptedClient {
             local: content_announcement().content,
             crash_log_path: std::ptr::null(),
             player_dir: folder.as_ptr(),
-            remote_blend_per_second: client.world.remote_blend_per_second,
-            remote_carry_ms: client.world.remote_carry_ms,
+            remote_easing: client.world.remote_easing,
             blocks: world().table(),
             worldgen: world().worldgen,
             pump: client.pump,
@@ -489,17 +488,17 @@ impl ScriptedClient {
         self.session_block.as_ref().map_or(0, |lent| lent.layout.size())
     }
 
-    /// How long the client's pumps took on the thread that calls them.
+    /// The CPU the client's pumps used on the thread that calls them.
     pub fn pump_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::Pump as u32).expect("a timing the core keeps")
     }
 
-    /// How long the workers' mesh jobs took.
+    /// The CPU the workers' mesh jobs used on their threads.
     pub fn mesh_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::MeshJob as u32).expect("a timing the core keeps")
     }
 
-    /// How long the workers' column jobs took.
+    /// The CPU the workers' column jobs used on their threads.
     pub fn column_timing(&mut self) -> MorkSummary {
         self.core().timing_summary(MorkTiming::ColumnJob as u32).expect("a timing the core keeps")
     }
@@ -690,7 +689,7 @@ pub fn tick_p99_limit(tick_hz: u32) -> Duration {
 /// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on, and
 /// the wall clock beside it.
 pub fn tick_busy(stats: &ServerStats) -> String {
-    format!("tick busy [{}] {}, [wall] {}", thread_cpu::CLOCK, stats.busy_cpu, stats.busy_wall)
+    format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
 }
 
 /// Holds the ticks of a server ticking at `tick_hz` to the budget (D-CBCY4M2MH23FPM7A) on the sim
@@ -699,9 +698,11 @@ pub fn tick_busy(stats: &ServerStats) -> String {
 ///
 /// That clock leaves out the sim's own waits, so they are held apart (owner, 2026-12-08): a wait for
 /// a load the generation threads had not finished when it fell due (`load_overruns`,
-/// `Residency::keep`) is held to none, and no tick may be skipped (`missed_ticks`). A wait for the
-/// desk's lock is held only under that threshold, a tick ending a whole period late, and is short
-/// by construction: `Desk::take` is a `try_lock`, and `Desk::reply` waits only on callers' pushes.
+/// `Residency::keep`) is held to none, and no tick may be skipped (`missed_ticks`). Other waits
+/// have no bound of their own here: the desk's lock when the sim replies (`Desk::reply`; a caller
+/// holds it to put its request in and to look for its reply) and the generation queue's lock when
+/// the sim sends a load (`Jobs::push`); `missed_ticks` catches them only when a tick ends a whole
+/// period late. Taking a desk request never waits: `Desk::take` is a `try_lock`.
 ///
 /// No load overrun is the bound for every scenario, the walkers and the join storms too, as the
 /// threads keep ahead of the loads: the content's loads a tick across its generation threads,
@@ -713,7 +714,7 @@ pub fn tick_busy(stats: &ServerStats) -> String {
 ///
 /// The wall clock of the tick's work is reported, not judged in its percentile: beside the
 /// scenario's own clients it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6). The budget
-/// itself is judged on rob1's Linux (D-NBONQOCRU2UWE2FN), where the thread CPU clock is fine;
+/// itself is judged on the reference machine's Linux (D-NBONQOCRU2UWE2FN), where the thread CPU clock is fine;
 /// Windows counts it only at each scheduler tick.
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     assert_eq!(

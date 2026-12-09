@@ -59,9 +59,9 @@ impl<'a> Kind<'a> {
     fn load(arena: &Arena<'a>, files: &KindFiles) -> Result<Self, LoadError> {
         match files {
             KindFiles::Mob(files) => Self::load_mob(arena, files),
-            KindFiles::Doll { kind, files, figure, eye_height } => {
-                let doll = Doll::load(arena, files, figure)?;
-                doll.check_eye(kind, *eye_height)?;
+            KindFiles::Doll { kind, files, doll_content, eye_height } => {
+                let doll = Doll::load(arena, files, doll_content)?;
+                doll.validate_eye_height(kind, *eye_height)?;
                 let mesh = assemble(arena, files, &doll.rig)?;
                 Ok(Self { name: doll.name, figure: Figure::Doll(doll), mesh })
             }

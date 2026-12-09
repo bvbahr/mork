@@ -1,6 +1,6 @@
 //! The player doll loads from the pinned release: its rig, its eye and the clips a role map names, and every
 //! fault in those files is an error at load naming the file. Its kind assembles its mesh on the rig and checks its
-//! eye against the kind's. Reader tests own their role map; kind tests read the shipped figures content.
+//! eye against the kind's. Reader tests own their role map; kind tests read the base dolls content.
 
 mod fixtures;
 
@@ -8,19 +8,21 @@ use std::path::Path;
 use std::time::Instant;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
-use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, RIG_REVISION, RoleMap};
+use mork_core::actors::doll::{Airborne, ClipName, Doll, EYE_SLACK_METRES, PitchShare, RIG_REVISION, RoleMap};
 use mork_core::actors::manifest::{DollFiles, Drawn, KindFiles, Manifest};
 use mork_core::actors::pose::BoneXform;
 use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
-use mork_core::content::{ActorsContent, AssetsContent, Content, FigureContent, FiguresContent, KindModel};
+use mork_core::content::{
+    ActorsContent, AssetsContent, Content, DollContent, DollsContent, KindModel, PitchSharesContent,
+};
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
 fn files() -> DollFiles {
     let assets = mork_test_support::assets::unpacked();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let model = KindModel::try_from("skelly.body/player".to_owned()).expect("pack/name");
+    let model = KindModel::try_from("skelly.body/player".to_owned()).expect("<asset pack>/<name>");
     let Ok(Drawn::Doll(doll)) = manifest.resolve(&model, &["skelly.body".to_owned()]) else {
         panic!("the player is a doll of skelly.body");
     };
@@ -43,31 +45,31 @@ fn roles() -> RoleMap {
     }
 }
 
-/// The base set's player figure with `roles`.
-fn figure(roles: &RoleMap) -> FigureContent {
-    FigureContent { clips: roles.clone(), ..fixtures::doll_figure() }
+/// The base set's player doll entry with `roles`.
+fn doll_content_with(roles: &RoleMap) -> DollContent {
+    DollContent { clips: roles.clone(), ..fixtures::player_doll() }
 }
 
 fn load<T>(files: &DollFiles, roles: &RoleMap, check: impl for<'a> FnOnce(Doll<'a>) -> T) -> Result<T, String> {
-    load_figure(files, &figure(roles), check)
+    load_with(files, &doll_content_with(roles), check)
 }
 
-fn load_figure<T>(
+fn load_with<T>(
     files: &DollFiles,
-    figure: &FigureContent,
+    doll_content: &DollContent,
     check: impl for<'a> FnOnce(Doll<'a>) -> T,
 ) -> Result<T, String> {
-    let bytes = Doll::footprint(files, figure).map_err(|error| error.to_string())?;
+    let bytes = Doll::footprint(files, doll_content).map_err(|error| error.to_string())?;
     let mut block = OwnedBlock::new(bytes);
     let arena: Arena<'_> = block.arena();
-    Doll::load(&arena, files, figure).map(check).map_err(|error| error.to_string())
+    Doll::load(&arena, files, doll_content).map(check).map_err(|error| error.to_string())
 }
 
 #[test]
 fn the_player_doll_loads_its_rig_eye_and_named_clips() {
     let (files, roles) = (files(), roles());
     let started = Instant::now();
-    let bytes = Doll::footprint(&files, &figure(&roles)).expect("the player doll loads");
+    let bytes = Doll::footprint(&files, &doll_content_with(&roles)).expect("the player doll loads");
     println!("the player doll measured in {:?}: {bytes} bytes", started.elapsed());
     load(&files, &roles, |doll| {
         assert_eq!(doll.name, "player");
@@ -280,19 +282,61 @@ fn an_airborne_role_plays_a_clip_once_and_a_looping_one_is_refused() {
 #[test]
 fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn() {
     let files = files();
-    let base = fixtures::doll_figure();
-    let lower_body = load_figure(&files, &base, |doll| doll.lower_body).expect("the base figure loads");
+    let base = fixtures::player_doll();
+    let lower_body = load_with(&files, &base, |doll| doll.lower_body).expect("the base doll loads");
     assert_eq!(lower_body.yaw_limit, f64::from(base.lower_body.yaw_limit_degrees).to_radians());
     let with = |counter_bone: &str, yaw_limit_degrees| {
-        let mut figure = base.clone();
-        figure.lower_body.counter_bone = counter_bone.to_owned();
-        figure.lower_body.yaw_limit_degrees = yaw_limit_degrees;
-        load_figure(&files, &figure, |_| ()).expect_err("refused")
+        let mut doll_content = base.clone();
+        doll_content.lower_body.counter_bone = counter_bone.to_owned();
+        doll_content.lower_body.yaw_limit_degrees = yaw_limit_degrees;
+        load_with(&files, &doll_content, |_| ()).expect_err("refused")
     };
     assert_names(&with("tail", 60), &files.rig, "lower_body.counter_bone tail: no bone of the rig");
     assert_names(&with("head", 60), &files.rig, "lower_body.counter_bone head: not a child of the rig's root");
     assert_names(&with("pelvis", 60), &files.rig, "not a child of the rig's root");
     assert_names(&with("spine", 85), &files.rig, "short of lower_body.yaw_limit_degrees 85");
+}
+
+#[test]
+fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
+    fn named(doll: &Doll<'_>, shares: &[PitchShare]) -> Vec<(String, f64)> {
+        shares.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect()
+    }
+    let files = files();
+    let base = fixtures::player_doll();
+    let (up, down) = load_with(&files, &base, |doll| (named(&doll, doll.pitch.up), named(&doll, doll.pitch.down)))
+        .expect("the base doll loads");
+    let expected = |content: &PitchSharesContent| {
+        content
+            .share_percent
+            .iter()
+            .map(|(bone, &percent)| (bone.clone(), f64::from(percent) / 100.0))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((up, down), (expected(&base.pitch.up), expected(&base.pitch.down)));
+    let with = |direction: &str, bone: &str| {
+        let mut doll_content = base.clone();
+        let shares = if direction == "up" { &mut doll_content.pitch.up } else { &mut doll_content.pitch.down };
+        shares.share_percent = [(bone.to_owned(), 100)].into();
+        load_with(&files, &doll_content, |doll| {
+            let shares = if direction == "up" { doll.pitch.up } else { doll.pitch.down };
+            let joint = doll.rig.body.bones[shares[0].bone].joint.expect("a pitch bone is a framed joint");
+            (named(&doll, shares), joint.pronates)
+        })
+    };
+    for direction in ["up", "down"] {
+        assert_names(
+            &with(direction, "tail").expect_err("refused"),
+            &files.rig,
+            &format!("pitch.{direction}.share_percent.tail: no bone of the rig"),
+        );
+        // A bone that twists last bends in its own order (core/tests/doll_gaits.rs), so it is a pitch bone as any
+        // other joint is.
+        assert_eq!(
+            with(direction, "forearm.L").expect("a pronating bone is taken"),
+            (vec![("forearm.L".to_owned(), 1.0)], true)
+        );
+    }
 }
 
 #[test]
@@ -314,7 +358,7 @@ fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
 
 /// The player kind's files as content would give them, with `eye_height`.
 fn kind_files(eye_height: f64) -> KindFiles {
-    KindFiles::Doll { kind: "player".to_owned(), files: files(), figure: fixtures::doll_figure(), eye_height }
+    KindFiles::Doll { kind: "player".to_owned(), files: files(), doll_content: fixtures::player_doll(), eye_height }
 }
 
 fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T) -> Result<T, String> {
@@ -326,7 +370,7 @@ fn load_kinds<T>(files: &[KindFiles], check: impl for<'a> FnOnce(Rigs<'a>) -> T)
     rigs
 }
 
-/// The standing eye of the shipped doll: the reference's figure, within 1 mm.
+/// The standing eye of the base doll: the reference's figure, within 1 mm.
 const STANDING_EYE: f64 = 1.7079;
 
 /// Every vertex the assembler seats lies in the box the rig ships for its bone's part, and every triangle still
@@ -384,8 +428,12 @@ fn a_kind_whose_eye_is_two_centimetres_off_the_dolls_fails_at_load() {
 
 /// The player kind of `files`, refused at load: its error.
 fn kind_refused(files: DollFiles) -> String {
-    let kind =
-        KindFiles::Doll { kind: "player".to_owned(), files, figure: fixtures::doll_figure(), eye_height: STANDING_EYE };
+    let kind = KindFiles::Doll {
+        kind: "player".to_owned(),
+        files,
+        doll_content: fixtures::player_doll(),
+        eye_height: STANDING_EYE,
+    };
     load_kinds(&[kind], |_| ()).expect_err("the kind is refused")
 }
 
@@ -554,18 +602,19 @@ fn a_bind_the_assembler_cannot_seat_is_refused_naming_the_rig_and_fault() {
     }
 }
 
-/// The shipped content's kinds load, the player as the doll at the eye it states.
+/// The base set's kinds load, the player as the doll at the eye it states.
 #[test]
-fn the_shipped_set_loads() {
+fn the_base_set_loads() {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
+    let actors = ActorsContent::load(&content).expect("the base actors content loads");
+    let assets_content = AssetsContent::load(&content).expect("the base assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let figures = FiguresContent::load(&content).expect("shipped figures");
-    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
+    let dolls = DollsContent::load(&content).expect("base dolls");
+    let files =
+        manifest.kind_files(&assets, &actors, &assets_content, &dolls).expect("every base kind is in the release");
     let started = Instant::now();
-    let bytes = Rigs::footprint(&files).expect("the shipped kinds load");
-    println!("the shipped kinds measured in {:?}: {bytes} bytes", started.elapsed());
+    let bytes = Rigs::footprint(&files).expect("the base kinds load");
+    println!("the base kinds measured in {:?}: {bytes} bytes", started.elapsed());
     let player = usize::from(actors.player_kind());
     load_kinds(&files, |rigs| {
         let Figure::Doll(doll) = rigs.kinds[player].figure else { panic!("the player is drawn as the doll") };
@@ -573,5 +622,5 @@ fn the_shipped_set_loads() {
         assert!((eye - doll.standing_eye_height()).abs() <= EYE_SLACK_METRES, "{eye}");
         assert_eq!(rigs.max_bones, doll.rig.body.bones.len(), "the doll is the largest rig");
     })
-    .expect("the shipped kinds load");
+    .expect("the base kinds load");
 }

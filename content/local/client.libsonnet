@@ -12,8 +12,7 @@ local ids = import '../packs.libsonnet';
     // They mix every kind; a scenario of one kind names it here.
     "actor_kind": null,
     "remote_actors": 16,
-    "remote_blend_per_second": 12,
-    "remote_carry_ms": 250,
+    "remote_easing": { "blend_per_s": 12, "carry_ms": 250 },
     "mesh_pages_per_column": [72, 21, 13]
   },
   "controls": { "full_turn_ms": 2850, "place_block": ids.buildingBlocks + ":brick" },
@@ -21,9 +20,9 @@ local ids = import '../packs.libsonnet';
     "events": 256,
     "completions": 256,
     "held_changes": 128,
-    "view_distance_looks": 4096,
-    "held_looks": 4096,
-    "mesh_looks": 512,
+    "view_distance_checks": 4096,
+    "held_checks": 4096,
+    "mesh_checks": 512,
     "retries": 256
   }
 }

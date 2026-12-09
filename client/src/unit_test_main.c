@@ -1,0 +1,12 @@
+/* The client's unit tests, headless, in every build (unit_test.h):
+     unit-test
+   each subject's checks in turn, then one summary line. */
+
+#include "test_check.h"
+#include "unit_test.h"
+
+int main(void)
+{
+    display_line_checks();
+    return check_summary("unit-test", "");
+}

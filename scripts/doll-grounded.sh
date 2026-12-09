@@ -6,6 +6,5 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
-frames_set=doll-grounded
 frames_watched=1
-frames_run doll-grounded 300 synced
+frames_run doll-grounded doll-grounded 300 synced

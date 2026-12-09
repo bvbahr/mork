@@ -9,6 +9,7 @@ mod support;
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
+use mork_capi::timings::MorkTiming;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -28,7 +29,7 @@ const STEP_LIMIT: Duration = Duration::from_secs(30);
 const RADIUS: u32 = 3;
 const VIEW_DISTANCE_CHUNKS: u32 = (2 * RADIUS + 1).pow(3);
 const VIEW_DISTANCE_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
-/// Meshed at every level, each over a share of the view distance like the shipped one's, so that
+/// Meshed at every level, each over a share of the view distance like the base set's, so that
 /// each step meshes chunks again at the level they come to, and keeps others at theirs across a
 /// border.
 const VIEW_DISTANCE: MorkViewDistance = MorkViewDistance { coarse_beyond: [1, 2], ..MorkViewDistance::cube(RADIUS) };
@@ -194,7 +195,7 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
     println!(
         "a view distance of {} chunks walked {WALKED_CHUNKS} chunks in {walk_took:?} and leapt {LEAPS} times: {} pumps made \
          {} allocations; the most held was {:?} of {SPEC:?}; {} chunks let go ({let_go_walking} walking), {} jobs \
-         orphaned; the server served {} chunks and dropped {} answers; mesh jobs {}",
+         orphaned; the server served {} chunks and dropped {} answers; mesh jobs [{}] {}",
         world.view_distance_chunks,
         walker.pumps,
         walker.allocations,
@@ -203,6 +204,7 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
         world.jobs_orphaned,
         stats.chunks_served - served_before,
         stats.answers_dropped,
+        MorkTiming::MeshJob.clock(),
         walker.client.mesh_timing(),
     );
     assert_eq!(walker.allocations, 0, "the client's pumps allocated");

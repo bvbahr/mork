@@ -1,23 +1,45 @@
 #!/bin/sh
-# Builds the core, its header, the server and the clients: `build.sh [linux|asan|windows]`.
+# Builds the core, its header, the server and the clients: `build.sh [linux|asan|windows] [--bundle]`.
 #   linux    zig cc, glibc floor from env.sh
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
 #            link the ASan runtime
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
-# Client outputs: `client` (headless) and `ui-test` in every variant, `client-window` (sokol) except
-# under asan, and the server's `world-test` under linux. The build also records the code it was
-# made from beside the client and the server, which the stamps of the runs name (stamp.sh); a build
-# that does not finish leaves none.
+# Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
+# header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
+# beside them, the licence of the font the client draws its text in; with linux, `window-close`,
+# which closes a window as a window manager does (window-play.sh). --bundle, with linux only, adds
+# the server's optimised world scenarios, `world-test`, which only a bundle runs, not the suite.
+# The top of the variant's folder holds this build's files alone, which a bundle ships whole.
+# The build also records the code it was made from beside the client and the server, and
+# beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
+# does not finish leaves none.
 set -eu
 . "$(dirname "$0")/env.sh"
+usage="usage: build.sh [linux|asan|windows] [--bundle]"
 variant=${1:-linux}
+for_bundle=no
+case "${2:-}" in
+    "") ;;
+    --bundle) for_bundle=yes ;;
+    *) echo "build: $usage" >&2; exit 2 ;;
+esac
+[ "$#" -le 2 ] || { echo "build: $usage" >&2; exit 2; }
+[ "$for_bundle" = no ] || [ "$variant" = linux ] \
+    || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
-headless_sources="platform crash_log launch visit report headless_main"
-window_sources="platform crash_log launch visit report window_main shot png gpu camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
+headless_sources="platform core_digest crash_log launch visit report walk headless_main"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window screen_text"
 # The UI host, which the windowed client runs and ui-test tests in every variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render"
+# What unit-test tests of the windowed client, compiled once and linked into both.
+unit_tested_sources="display_line"
+# The client's tests that need no display and no server (unit_test.h): the runner and each subject's
+# checks, linked with the sources they test.
+unit_sources="unit_test_main display_line_test"
+# The checks every test binary counts (test_check.h), ui-test's and unit-test's.
+check_sources="test_check"
 build_window=yes
-sokol=$deps_dir/sokol
+sokol=$(dep_dir sokol)
 
 case "$variant" in
     linux)
@@ -37,6 +59,12 @@ case "$variant" in
             window_cflags="$window_cflags -idirafter ${include#-I}"
         done
         window_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11 xi xcursor gl)
+        # window-close needs X alone, its headers searched last as above.
+        x11_cflags=""
+        for include in $(PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --cflags-only-I x11); do
+            x11_cflags="$x11_cflags -idirafter ${include#-I}"
+        done
+        x11_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11)
         exe_suffix=""
         ;;
     asan)
@@ -71,21 +99,32 @@ case "$variant" in
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
 
-# What is built is what the stamps of its runs name: the checkout must not move while it builds.
+# What is built is what the stamps of its runs name: the checkout must not move while it builds. The
+# identity is sampled once, here: the build id the core announces and the identity files it leaves
+# are both this one.
 built_from=$("$here/scripts/stamp.sh" identity)
-# A build that fails part way leaves no identity to be mistaken for the one before it.
-rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity "$variant")"
+# A build that fails part way leaves no identity to be mistaken for the one before it, and one
+# without --bundle leaves no world-test identity, so a world-test left from an earlier build fails
+# stamp.sh's `built` in bundle.sh and world.sh rather than ship or run as this build's.
+rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity linux)"
 
 "$here/scripts/header.sh"
 "$here/scripts/deps.sh"
 
+# The only release cargo environment: the tools run in the dev profile (`cargo run -p`). The
+# variables below are part of what cargo checks a crate's freshness against, so a second release
+# caller without them would rebuild this tree, and this build that one's, on every run.
 # The linker wrapper and the C compiler cargo's build scripts use for ring's C and assembly.
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (
     cd "$here"
-    # The build announces the checkout's name as its build id (core/build.rs).
-    MORK_BUILD_ID=$("$here/scripts/stamp.sh" name)
+    # The build announces the name of the identity it records as its build id (core/build.rs).
+    MORK_BUILD_ID=$(printf '%s\n' "$built_from" | "$here/scripts/stamp.sh" part - name)
     export MORK_BUILD_ID
+    # The library carries the digest of the header just generated beside it (capi/build.rs).
+    MORK_API_DIGEST=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
+    [ -n "$MORK_API_DIGEST" ] || { echo "build: the header carries no MORK_API_DIGEST" >&2; exit 1; }
+    export MORK_API_DIGEST
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/scripts/zig-cc-linux.sh"
     export CC_x86_64_unknown_linux_gnu="$here/scripts/zig-cc-linux.sh"
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$here/scripts/zig-cc-windows.sh"
@@ -94,35 +133,43 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     export AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh"
     cargo build --release $cargo_target -p mork-capi -p mork-server
     # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`).
-    if [ "$variant" = linux ]; then
+    if [ "$for_bundle" = yes ]; then
         cargo test --release -p mork-server --test world --no-run --message-format=json > "$out/world-test.json"
     fi
 )
 
 dir=$(variant_dir "$variant")
 mkdir -p "$dir/obj"
+# The files at the top of the variant's folder are this build's alone: one an earlier build made and
+# this one no longer does would otherwise ship in a bundle (bundle.sh) under this build's identity.
+find "$dir" -maxdepth 1 -type f -exec rm -f {} +
 
 # The UI host's third-party code, in every variant: Luau's compiler and VM, Dear ImGui through
 # dcimgui's C bindings, and TLSF, which manages the UI's block. TLSF is never instrumented: under
 # ASan its bookkeeping lives in memory the pool poisons.
-luau=$deps_dir/luau dcimgui=$deps_dir/dcimgui tlsf=$deps_dir/tlsf
+luau=$(dep_dir luau) dcimgui=$(dep_dir dcimgui) tlsf=$(dep_dir tlsf)
 luau_sources=$(ls "$luau"/Common/src/*.cpp "$luau"/Ast/src/*.cpp "$luau"/Bytecode/src/*.cpp \
     "$luau"/Compiler/src/*.cpp "$luau"/VM/src/*.cpp)
 luau_includes="-I$luau/Common/include -I$luau/Ast/include -I$luau/Bytecode/include -I$luau/Compiler/include \
 -I$luau/VM/include -I$luau/VM/src"
-# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets.
-imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS"
-# A dependency's commit, as client/deps.pin names it.
-pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
+# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets; the
+# fonts Dear ImGui carries are left out, as the client draws its own alone.
+imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS -DIMGUI_DISABLE_DEFAULT_FONT"
+# The client's one font, which every binary that draws text carries: Dear ImGui reads it in place.
+font=$(dep_dir intel-one-mono)/fonts/intel-one-mono-ttf
+font_source=$("$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf)
 luau_config=$here/client/vendor/luau_config.h
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
-vendor_objects="$("$here/scripts/vendor.sh" "$dir/vendor/luau" "$(pin luau) $(cksum < "$luau_config")" \
+vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_identity luau) $(cksum < "$luau_config")" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize -include $luau_config $luau_includes" $luau_sources)
-$("$here/scripts/vendor.sh" "$dir/vendor/imgui" "$(pin dcimgui)" \
+$("$here/scripts/vendor.sh" "$variant" imgui "$(dep_identity dcimgui)" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
-$("$here/scripts/vendor.sh" "$dir/vendor/tlsf" "$(pin tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)"
+$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_identity tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)
+$("$here/scripts/vendor.sh" "$variant" font "$(dep_identity intel-one-mono)" "$cc -std=c23 -w $opt" "$font_source")"
+# Its licence asks to travel with it: beside the binaries that carry it.
+cp "$font/OFL.txt" "$dir/IntelOneMono-OFL.txt"
 # Third-party headers are system headers to the strict warnings.
 ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
 
@@ -143,13 +190,37 @@ for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; do
 $cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$dir/client$exe_suffix"
 
+# The headless client again, against a copy of the header that carries another digest, linked with
+# the same core: client-test.sh shows that it stops before the core writes anything.
+other_include=$dir/other-digest-include
+mkdir -p "$other_include"
+digest=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
+sed -E "s/^#define MORK_API_DIGEST [0-9]+u$/#define MORK_API_DIGEST $(((digest + 1) % 4294967296))u/" \
+    "$include_dir/mork_core.h" > "$other_include/mork_core.h"
+if cmp -s "$include_dir/mork_core.h" "$other_include/mork_core.h"; then
+    echo "build: the header's copy for the other digest carries the same one" >&2
+    exit 1
+fi
+for name in $headless_sources; do compile "$here/client/src/$name.c" "other-digest-$name" -I"$other_include"; done
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$(other_digest_client_binary "$variant")" $(objects $(printf 'other-digest-%s ' $headless_sources)) \
+    "$target_dir/libmork_capi.a" $ldflags
+built="$built, $(other_digest_client_binary "$variant")"
+
+for name in $check_sources; do compile "$here/client/src/$name.c" "$name"; done
+
 # shellcheck disable=SC2086
 for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
 # Linked as C++, which Luau and Dear ImGui are written in.
 # shellcheck disable=SC2046,SC2086
-$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main platform $ui_sources) $vendor_objects \
-    "$target_dir/libmork_capi.a" $ldflags
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main $check_sources platform core_digest $ui_sources) \
+    $vendor_objects "$target_dir/libmork_capi.a" $ldflags
 built="$built, $dir/ui-test$exe_suffix"
+
+for name in $unit_tested_sources $unit_sources; do compile "$here/client/src/$name.c" "$name"; done
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources) $ldflags
+built="$built, $dir/unit-test$exe_suffix"
 
 if [ "$build_window" = yes ]; then
     # sokol is third-party: its own relaxed flags, compiled once, never with -Werror, and its
@@ -162,24 +233,41 @@ if [ "$build_window" = yes ]; then
         compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
     done
     # shellcheck disable=SC2046,SC2086
-    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $ui_sources) "$dir/obj/sokol_impl.o" \
-        $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
+    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $unit_tested_sources $ui_sources) \
+        "$dir/obj/sokol_impl.o" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
 
-[ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
-    || { echo "build: the checkout changed while it was built; build again" >&2; exit 1; }
-
+# The window's close as a window manager sends it, for the scripts that end a played window the way
+# its player does: X's, so Linux's alone.
 if [ "$variant" = linux ]; then
-    # The test binary the build just made names itself in the build's messages, among the binaries
-    # it built for it.
-    world_test=$(sed -n '/"kind":\["test"\]/s/.*"executable":"\([^"]*\)".*/\1/p' "$out/world-test.json")
-    [ -f "$world_test" ] || { echo "build: the world scenarios were not built" >&2; exit 1; }
-    cp "$world_test" "$dir/world-test"
-    "$here/scripts/glibc-floor.sh" "$dir/client" "$dir/client-window" "$target_dir/mork-server" "$dir/world-test"
+    # shellcheck disable=SC2086
+    compile "$here/client/src/window_close_main.c" window_close_main $x11_cflags
+    # shellcheck disable=SC2086
+    $cc $cflags -o "$dir/window-close" "$dir/obj/window_close_main.o" $x11_ldflags
+    built="$built, $dir/window-close"
+fi
+
+# The checkout must not have moved while it was built.
+"$here/scripts/stamp.sh" unmoved "$built_from"
+
+built="$built and $target_dir/mork-server$exe_suffix"
+if [ "$variant" = linux ]; then
+    if [ "$for_bundle" = yes ]; then
+        # The test binary the build just made names itself in the build's messages, among the
+        # binaries it built for it.
+        world_test=$(sed -n '/"kind":\["test"\]/s/.*"executable":"\([^"]*\)".*/\1/p' "$out/world-test.json")
+        [ -f "$world_test" ] || { echo "build: the world scenarios were not built" >&2; exit 1; }
+        cp "$world_test" "$dir/world-test"
+        built="$built, for the bundle $dir/world-test"
+    fi
+    # Every program the build leaves at the top of the variant's folder ships in a bundle
+    # (bundle.sh), so each is held to the floor, as is the server.
+    # shellcheck disable=SC2046 # the paths have no spaces
+    "$here/scripts/glibc-floor.sh" $(find "$dir" -maxdepth 1 -type f -perm -u+x) "$target_dir/mork-server"
 fi
 # Last, so that a build that fails any check leaves no identity.
 printf '%s\n' "$built_from" | tee "$(client_identity "$variant")" > "$(server_identity "$variant")"
-[ "$variant" != linux ] || printf '%s\n' "$built_from" > "$(world_identity linux)"
+[ "$for_bundle" = no ] || printf '%s\n' "$built_from" > "$(world_identity linux)"
 
-echo "built $built and $target_dir/mork-server$exe_suffix"
+echo "built $built"

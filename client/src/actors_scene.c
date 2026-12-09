@@ -80,6 +80,16 @@ static bool start(ActorsScene *scene, MorkPosition corner)
     return true;
 }
 
+void actors_scene_report(const ActorsScene *scene)
+{
+    if (!scene->started) {
+        return;
+    }
+    ActorsLoad load = actors_render_load(&scene->renderer);
+    printf("actors: %" PRIu64 " drawn, %" PRIu64 " triangles, %" PRIu64 " bones\n", load.actors, load.triangles,
+           load.bones);
+}
+
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye)
 {
     if (!scene->started && !start(scene, corner)) {

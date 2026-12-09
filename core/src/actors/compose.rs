@@ -1,13 +1,16 @@
 //! A figure's pose from its game inputs. A mob's is layered in skelly's order: the walk cross-faded into the
 //! stance idle, then the attack overlay, the head yaw, and the hit flinch. A doll's is its gaits blended by speed
-//! into its idle, faded to its airborne pose off the ground, and its lower body turned toward travel. Poses are in
-//! the actor's own frame, facing +z; `yaw_of` is the turn that puts it into the world.
+//! into its idle, faded to its airborne pose off the ground, its lower body turned toward travel, and its upper body
+//! bent to its pitch. Poses are in the actor's own frame, facing +z; `yaw_of` is the turn that puts it into the
+//! world.
 
 use std::f64::consts::PI;
 
 use super::arena::{Arena, Full};
 use super::doll::Doll;
-use super::layers::{FitScratch, GROUND_SMOOTHING, apply_head_yaw, apply_motion, apply_overlay, ground_offset};
+use super::layers::{
+    FitScratch, GROUND_SMOOTHING, apply_bend, apply_head_yaw, apply_motion, apply_overlay, ground_offset,
+};
 use super::math::{IDENTITY, Mat3, Vec3, clamp, mul_mm, rot_y, transpose};
 use super::motion::Support;
 use super::pose::{BoneXform, blend, forward_kinematics, sample_clip};
@@ -58,7 +61,7 @@ pub struct MobInput {
     pub head_yaw: f64,
 }
 
-/// A doll's gait phase, airborne fade and lower-body turn; the default is a doll standing as it spawns.
+/// A doll's gait phase, airborne fade, lower-body turn and pitch; the default is a doll standing as it spawns.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DollInput {
     /// Radians of the gaits' one normalised phase, a turn over a gait clip's span.
@@ -70,6 +73,8 @@ pub struct DollInput {
     pub airborne: f64,
     /// Radians the lower body is turned from the facing, toward travel.
     pub lower_body_turn: f64,
+    /// Radians above level the player looks, the server's (`Motion::pitch`).
+    pub pitch: f64,
 }
 
 /// Everything compose needs to work in, placed once for the largest rig it serves and reused for
@@ -208,8 +213,9 @@ impl Humanoid<'_> {
 impl Doll<'_> {
     /// The doll's pose: its idle and speed-authored gaits sampled at one normalised phase, the lowest gait's
     /// authored speed being where its blend from the idle completes; faded toward the airborne pose by
-    /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`. A mob's attack, flinch and head yaw do
-    /// not reach the doll; its own action and look layers follow separately.
+    /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`; its upper body bent by `doll.pitch`, each
+    /// pitch bone its share of looking up or down and no further than its joint allows. A mob's attack, flinch and head yaw do not reach
+    /// the doll; its own action layer follows separately.
     ///
     /// # Panics
     /// If the rig is larger than `scratch` was placed for.
@@ -241,6 +247,9 @@ impl Doll<'_> {
         };
         if doll.lower_body_turn != 0.0 {
             self.turn_lower_body(&mut pose, doll.lower_body_turn);
+        }
+        for share in self.pitch.shares(doll.pitch) {
+            apply_bend(&self.rig.body, &mut pose, share.bone, doll.pitch * share.share);
         }
         *root = pose.root;
         PoseRef { root: *root, rot: pose.rot }

@@ -5,5 +5,4 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
-frames_set=doll-close
-frames_run doll-close 300 synced
+frames_run doll-close doll-close 300 synced

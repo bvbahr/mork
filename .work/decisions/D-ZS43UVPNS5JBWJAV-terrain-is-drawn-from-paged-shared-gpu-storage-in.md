@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you change how chunks are meshed, uploaded or drawn
@@ -15,7 +16,7 @@ refs:
 The chunk-light spike drew a streamed 16³ world with sky and block light on an RTX 3080 Ti, turd1's Iris Xe and rob1's Radeon HD 8890M, all headless.
 
 ## Decision
-- Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call, two with the flashlight's shadow pass.
+- Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call (of each, the runs that may face the eye, D-ZNEPML7YU2PGJMU4), two with the flashlight's shadow pass.
 - Vertices are relative to the camera's chunk, so precision holds far from the origin (D-NSOU4ADVCOQXUYOB).
 - One flashlight casts shadows; other lights do not, until a measured need.
 
@@ -25,5 +26,5 @@ The chunk-light spike drew a streamed 16³ world with sky and block light on an 
 - A shadow pass costs a second draw of the visible world (1.1 ms on rob1); one is affordable, several are not yet.
 
 ## Consequences
-- The page pool is freed by unloading (D-KFVSEX4SLQPSYIIH) and its size derived from the view distance (D-ZNEPML7YU2PGJMU4); a mesh that finds no free page is dropped and counted (B-A4SZSWDRR3RC4ZJ5).
+- The page pool is freed by unloading (D-KFVSEX4SLQPSYIIH) and its size derived from the view distance (D-ZNEPML7YU2PGJMU4); a mesh that finds no free page is counted, and made again once pages are given back (`wake_out_of_pages`).
 - On rob1's Radeon the spike's view distance drew about 1.2M quad slots at 28.9 ms, 9.5 ms once culled (L-GD2FKL5WRNUN7H5R; the spike's own 6.4 ms took another GPU), so distant terrain needed reducing before a 60 Hz budget held there; coarse far meshes and runs that face away do it (D-ZNEPML7YU2PGJMU4).

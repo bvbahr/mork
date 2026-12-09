@@ -1,19 +1,84 @@
 #include "ui_render.h"
 
+#include <float.h>
 #include <stdio.h>
 
 #include "cimgui.h"
+#include "ui_font.h"
 
 void ui_render_allocate_from(UiPool *pool)
 {
     igSetAllocatorFunctions(ui_pool_imgui_alloc, ui_pool_imgui_free, pool);
 }
 
-void ui_render_configure(void)
+/* The glyphs the client draws, as inclusive ranges in ascending order: printable Latin-1, the
+   ellipsis Dear ImGui cuts text with, and the replacement character it draws for any other. */
+static const ImWchar UI_GLYPHS[][2] = {
+    { 0x0020, 0x007E },
+    { 0x00A0, 0x00FF },
+    { 0x2026, 0x2026 },
+    { 0xFFFD, 0xFFFD },
+};
+constexpr int UI_GLYPH_RANGES = sizeof UI_GLYPHS / sizeof UI_GLYPHS[0];
+
+/* Every codepoint outside UI_GLYPHS, for ImFontConfig's GlyphExcludeRanges: from 1, as 0 ends the
+   list, to the last a 16-bit ImWchar holds. */
+static void exclude_the_rest(ImWchar excluded[static 2 * (UI_GLYPH_RANGES + 1) + 1])
+{
+    int n = 0;
+    unsigned from = 1;
+    for (int i = 0; i < UI_GLYPH_RANGES; i++) {
+        if (UI_GLYPHS[i][0] > from) {
+            excluded[n++] = (ImWchar)from;
+            excluded[n++] = (ImWchar)(UI_GLYPHS[i][0] - 1);
+        }
+        from = UI_GLYPHS[i][1] + 1u;
+    }
+    if (from <= IM_UNICODE_CODEPOINT_MAX) {
+        excluded[n++] = (ImWchar)from;
+        excluded[n++] = (ImWchar)IM_UNICODE_CODEPOINT_MAX;
+    }
+    excluded[n] = 0;
+}
+
+bool ui_render_configure(const MorkUiLook *look)
 {
     ImGuiIO *io = igGetIO();
     io->IniFilename = nullptr;
     io->LogFilename = nullptr;
+    /* Dear ImGui copies the list when the font is added. */
+    ImWchar excluded[2 * (UI_GLYPH_RANGES + 1) + 1];
+    exclude_the_rest(excluded);
+    /* ImFontConfig's defaults, which its C++ constructor sets. The font is read in place, never
+       copied into the draw heap nor freed, as it lives in the binary: Dear ImGui takes it through a
+       pointer it does not write through. Its size is the text's for every frame, and it holds
+       UI_GLYPHS alone. */
+    ImFontConfig config = {
+        .FontDataOwnedByAtlas = false,
+        .GlyphExcludeRanges = excluded,
+        .GlyphMaxAdvanceX = FLT_MAX,
+        .RasterizerMultiply = 1.0f,
+        .RasterizerDensity = 1.0f,
+        .ExtraSizeScale = 1.0f,
+    };
+    ImFont *font = ImFontAtlas_AddFontFromMemoryTTF(io->Fonts, (void *)ui_font_ttf, (int)ui_font_ttf_bytes,
+                                                    look->text, &config, nullptr);
+    if (font == nullptr) {
+        fprintf(stderr, "ui: the client's font does not load\n");
+        return false;
+    }
+    io->FontDefault = font;
+    /* Every glyph is baked now, at the one size and density the text is drawn at (the window is not
+       high-DPI, so its density is 1), so the atlas is whole before the first frame and never grows
+       in play, whatever a script writes: a codepoint outside the set marks the glyph index, which
+       stops at U+FFFF, and draws U+FFFD. */
+    ImFontBaked *baked = ImFont_GetFontBakedEx(font, look->text, config.RasterizerDensity);
+    for (int i = 0; i < UI_GLYPH_RANGES; i++) {
+        for (unsigned c = UI_GLYPHS[i][0]; c <= UI_GLYPHS[i][1]; c++) {
+            ImFontBaked_FindGlyph(baked, (ImWchar)c);
+        }
+    }
+    return true;
 }
 
 typedef struct Pass {

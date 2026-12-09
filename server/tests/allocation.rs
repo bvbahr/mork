@@ -11,6 +11,7 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::MorkConnState;
+use mork_core::build::Build;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{join_and_stall, join_and_want};
 use mork_core::session::MorkSessionSpec;
@@ -30,10 +31,10 @@ const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
-/// x, and in each span for the two chunks the player stands in and on. It holds those chunks, and
-/// the columns they and the ring around them are lit from.
+/// x, and in each span for the chunk the player stands in and the ones above and below it. It holds
+/// those chunks, and the columns they and the ring around them are lit from.
 const _: () = assert!(
-    (SPANS + 2) * 4 + (SPANS + 1) * 2 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
+    (SPANS + 2) * 4 + (SPANS + 1) * 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
 /// Long enough for the transport's buffers to reach the size steady play keeps them at.
@@ -53,10 +54,10 @@ const SPANS: u32 = 3;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 /// A height, in voxels, in the second chunk up, above the terrain of the places the walk edits.
 const ABOVE_GROUND: i32 = 30;
-/// Where a player looks to place a block: at the ground a step ahead of it.
-const LOOKING_DOWN: [f32; 3] = [0.6, -1.0, 0.0];
-/// Where a player looks to break the ground it stands on.
-const STRAIGHT_DOWN: [f32; 3] = [0.0, -1.0, 0.0];
+/// Where a player looks to place a block: at the ground a step ahead of it, each way in turn until
+/// one meets ground the client holds with room on it, as a chunk's edge or a wall may stand in
+/// the first.
+const LOOKING_DOWN: [[f32; 3]; 4] = [[0.6, -1.0, 0.0], [0.0, -1.0, 0.6], [-0.6, -1.0, 0.0], [0.0, -1.0, -0.6]];
 /// The edge, in chunks, of the cube the meshing client holds: every chunk of its centre's has all
 /// its neighbours.
 const MESHED_EDGE: i32 = 3;
@@ -105,13 +106,14 @@ fn walk_to(client: &mut ScriptedClient, x: i32) {
     client.pump_until("the column", |view| view.world.chunks_resident as usize == held + column(x).len());
 }
 
-/// Asks for the chunk the player stands in and the one below it, if the client does not hold them,
-/// wherever its walk took it, and pumps until they are held: the ground it aims at is in them.
+/// Asks for the chunk the player stands in and the ones above and below it, if the client does not
+/// hold them, wherever its walk took it, and pumps until they are held: the player's eyes, which
+/// it aims from, and the ground it aims at are in them.
 fn hold_around_player(client: &mut ScriptedClient) {
     let [x, y, z] = client.player().position.chunk;
     let held = client.view().world.chunks_resident;
     let mut asked = 0;
-    for pos in [ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)] {
+    for pos in [ChunkPos::new(x, y + 1, z), ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)] {
         if client.held(pos).is_none() {
             client.want(pos);
             asked += 1;
@@ -125,12 +127,19 @@ fn hold_around_player(client: &mut ScriptedClient) {
 fn keep_walking(client: &mut ScriptedClient) {
     let heard = client.view().last_server_tick;
     let yaw = u16::try_from(heard * 400 % 65536).expect("wrapped to a turn");
-    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, jump: false });
+    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false });
+}
+
+/// What a span of play showed: the least the network runtime held in it, and how far each player
+/// walked across the ground, in metres.
+struct Span {
+    network_floor: i64,
+    walked: Vec<f32>,
 }
 
 /// A span of steady play: both clients walk on to the column at `x`, which the generation threads
-/// build and the sim sends, while the ticks go on. Says the least the network runtime held in it.
-fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
+/// build and the sim sends, while the ticks go on.
+fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
     // The operator edits a chunk both clients follow; the sim applies it and tells them. A stone
     // high above the ground also raises a height, so that the column's change, its digest and its
     // heights' encoding are made too.
@@ -144,22 +153,55 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> i64 {
         walk_to(client, x);
         floor = floor.min(group_live_bytes(Group::Network));
     }
-    // Each player breaks the ground it stands on and places a block against the ground it looks
-    // at, which the sim judges and applies as it does the operator's.
+    // Each player places a block against the ground it looks at and breaks it again, which the sim
+    // judges and applies as it does the operator's. The ground is left as it was, so that no player
+    // digs or walls itself in over the spans.
     for client in &mut *clients {
+        stand_still(server, client);
         hold_around_player(client);
-        if let Some(ground) = client.aim(STRAIGHT_DOWN) {
-            client.build(ground.breaking());
-        }
-        if let Some(placing) = client.aim(LOOKING_DOWN).and_then(|aim| aim.placing(support::rock())) {
-            client.build(placing);
+        let placing = LOOKING_DOWN.iter().find_map(|&look| client.aim(look)?.placing(support::rock()));
+        if let Some(placing) = placing {
+            build_applied(client, placing);
+            build_applied(client, Build::Break { at: placing.at(), look: placing.look() });
         }
     }
+    let from: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
     pump_for(clients, SPAN, |client| {
         keep_walking(client);
         floor = floor.min(group_live_bytes(Group::Network));
     });
-    floor
+    let walked = clients
+        .iter_mut()
+        .zip(&from)
+        .map(|(client, from)| {
+            let [dx, _, dz] = from.to(&client.player().position);
+            dx.hypot(dz)
+        })
+        .collect();
+    Span { network_floor: floor, walked }
+}
+
+/// Pumps, standing, until the player stands still on the ground, the sim holds the ground around
+/// every player, and the client has heard the server's tick: then a build is judged from where
+/// the client aims it, as an honest client's is. A player still walking is judged from where it
+/// has walked to by the tick its build applies, and one whose ground the sim does not yet hold is
+/// held, its build dropped.
+fn stand_still(server: &Server, client: &mut ScriptedClient) {
+    let now = server.stats().last_tick();
+    client.stand_until("the player to stand still", |view| {
+        view.last_server_tick >= now
+            && view.player.grounded != 0
+            && view.player.velocity.iter().all(|&speed| speed == 0.0)
+    });
+    wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
+    let now = server.stats().last_tick();
+    client.pump_until("the player to hear the server's tick", |view| view.last_server_tick >= now);
+}
+
+/// Sends `build` and pumps until the sim has applied the input that carries it.
+fn build_applied(client: &mut ScriptedClient, build: Build) {
+    let seq = client.build(build);
+    client.pump_until("the build's input to be applied", |view| view.player.applied_seq >= seq);
 }
 
 /// Sends the server `CONTROL_WARM_UP_MESSAGES`: lets the chunk the player stands in go and wants it
@@ -221,33 +263,41 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     let stats_before = server.stats();
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
-    let started_at: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
-    let spans = 2..=i32::try_from(SPANS).expect("a few spans") + 1;
-    let network_floors: Vec<_> = spans.map(|x| play_span(&server, &mut clients, x)).collect();
+    let spans: Vec<_> =
+        (2..=i32::try_from(SPANS).expect("a few spans") + 1).map(|x| play_span(&server, &mut clients, x)).collect();
     let (sim, generation) = {
         let after = owned_threads_allocations();
         (after.0 - before.0, after.1 - before.1)
     };
     let stats = server.stats();
     let ticks = stats.ticks - stats_before.ticks;
+    let network_floors: Vec<_> = spans.iter().map(|span| span.network_floor).collect();
     println!(
         "steady play: {ticks} ticks with two clients walking; the sim made {sim} allocations, the generation \
-         threads {generation}; the network runtime's live bytes held at {network_floors:?}, after {warmed_up} in \
-         the first span"
+         threads {generation}; the network runtime's live bytes held at {network_floors:?}, after {} in the \
+         first span",
+        warmed_up.network_floor
     );
     assert!(ticks > 0, "the server did not tick");
     let (breaks, placings) =
         (stats.breaks_applied - stats_before.breaks_applied, stats.placings_applied - stats_before.placings_applied);
+    let ignored = stats.builds_ignored() - stats_before.builds_ignored();
+    let denied: Vec<_> = stats
+        .denials()
+        .zip(stats_before.denials())
+        .map(|((reason, after), (_, before))| (reason, after - before))
+        .filter(|&(_, count)| count > 0)
+        .collect();
     assert!(
-        breaks > 0 && placings > 0,
-        "the players did not both break and place in the counted spans: {breaks} breaks and {placings} placings \
-         applied, {} builds ignored",
-        stats.builds_ignored() - stats_before.builds_ignored()
+        breaks > 0 && placings > 0 && ignored == 0,
+        "the players did not both break and place in the counted spans, every build applied: {breaks} breaks and \
+         {placings} placings applied, {ignored} builds ignored: {} stalled, {} unstored, denied {denied:?}",
+        stats.builds_stalled - stats_before.builds_stalled,
+        stats.builds_unstored - stats_before.builds_unstored
     );
-    for (client, from) in clients.iter_mut().zip(&started_at) {
-        let [dx, _, dz] = from.to(&client.player().position);
-        assert!(dx.hypot(dz) > 1.0, "a player that was told to walk for {SPANS} spans moved {} m", dx.hypot(dz));
-    }
+    let walked: Vec<f32> =
+        (0..clients.len()).map(|player| spans.iter().map(|span| span.walked[player]).sum()).collect();
+    assert!(walked.iter().all(|&metres| metres > 1.0), "players told to walk for {SPANS} spans walked {walked:?} m");
     // The negative control: the network runtime does allocate, so the groups are being told apart.
     assert!(group_allocations(Group::Network) > network_before, "the network group was never counted");
     assert_eq!((sim, generation), (0, 0), "a thread that owns the world allocated");
@@ -339,7 +389,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let before = owned_threads_allocations();
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 1);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 1);
     let mut returns = join(&server);
     pump_for(&mut stays, WARM_UP, |_| {});
     walk_to(&mut returns, 1);
@@ -373,9 +423,13 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     let wants = || (0..4).map(|x| ChunkPos::new(x, 0, 0));
     let stalled = runtime.block_on(join_and_stall(address, &Player::new().key(), STALLED_WINDOW, wants()));
     let stalled = stalled.expect("joined");
-    wait_for("the answer to be held up", || stalled.holds_the_server_back(), |held| *held);
+    wait_for("the server to be blocked", || stalled.blocks_the_server(), |blocked| *blocked);
     runtime.block_on(stalled.breach_the_input_stream()).expect("breached");
-    wait_for("the seat to be free", || server.stats(), |stats| stats.sessions_ended_lost == 1 && stats.seats_held == 0);
+    wait_for(
+        "the seat to be free",
+        || server.stats(),
+        |stats| stats.sessions_ended_lost == 1 && stats.seats_taken == 0,
+    );
 
     let before = owned_threads_allocations();
     let wanted = server.stats().chunks_served + wants().count() as u64;

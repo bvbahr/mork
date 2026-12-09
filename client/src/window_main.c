@@ -1,6 +1,9 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
-   actors, seen from the camera content scripts until the player takes the keys and walks, then
-   from the player's eyes, which break and place the block they look at. One core pump per frame.
+   actors. With neither --shot nor --ticks a player plays it: they see from their eyes once they are
+   in the world, break and place the block they look at, and the visit stays until they quit. Any
+   other run is a scenario's, seen from the camera content scripts, and so is any run of a content
+   whose last viewpoint is measured: its window's close ends the visit (measure.h). One core pump per
+   frame.
    With --shot PATH it saves a screenshot once the visit is done, then quits.
    It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
    client does: at once when the client's content is unusable, else once the player quits the
@@ -13,13 +16,17 @@
 
 #include "actors_scene.h"
 #include "camera.h"
+#include "core_digest.h"
 #include "crash_log.h"
 #include "dig.h"
+#include "display.h"
 #include "gpu.h"
 #include "launch.h"
+#include "measure.h"
 #include "mork_core.h"
 #include "platform.h"
 #include "report.h"
+#include "screen_text.h"
 #include "shot.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
@@ -30,14 +37,9 @@
 #include "visit.h"
 #include "walk.h"
 #include "world_target.h"
-/* After sokol_gfx.h, which it builds on. */
-#include "sokol_debugtext.h"
 
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 constexpr int FRAMES_AFTER_DONE = 5;
-constexpr float TEXT_SCALE = 0.67f;
-/* The edge of a character of the text, in the units of its canvas. */
-constexpr float GLYPH = 8.0f;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
@@ -83,8 +85,9 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CameraPath path;
-    /* Whether a walking key was ever pressed: the player's eyes are the camera from then on. */
-    bool walking;
+    Measure measure;
+    /* Whether the camera has been in the player's eyes, which is said once. */
+    bool in_eyes;
     Camera camera;
     ActorsScene actors;
     Walk walk;
@@ -112,6 +115,7 @@ static bool open_world(void)
     }
     const MorkViewSettings *view = &app.settings.view;
     camera_path_init(&app.path, view);
+    measure_init(&app.measure, view);
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
         && terrain_init(&app.terrain, app.settings.session.mesh_pages, view);
 }
@@ -121,8 +125,8 @@ static void init(void)
     /* What the window and its graphics context took, apart from the rest of the first frame. */
     report_launch_mark("launch-to-init");
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
-    sdtx_setup(&(sdtx_desc_t){ .fonts[0] = sdtx_font_kc853(), .logger.func = slog_func });
     gpu_report();
+    display_report();
     gpu_timer_init();
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options)) {
@@ -163,29 +167,48 @@ static void init(void)
                &app.settings, true);
 }
 
+/* The visit's state and log over the world, in the frame ui_window_update began. */
 static void draw_text(const MorkView *view)
 {
-    sdtx_canvas(sapp_widthf() * TEXT_SCALE, sapp_heightf() * TEXT_SCALE);
-    sdtx_origin(1.0f, 1.0f);
-    sdtx_color3b(255, 255, 255);
-    sdtx_printf("mork: C + sokol client, Rust core over QUIC\n\n");
-    sdtx_printf("connection : %s\n", state_name(view->state));
-    sdtx_printf("server     : %s, %" PRIu32 " ticks a second\n", app.options.address, view->server_tick_hz);
-    sdtx_printf("ticks      : %" PRIu64 " heard, up to %" PRIu64 "\n", view->ticks_received, view->last_server_tick);
-    sdtx_printf("chunks     : %" PRIu32 " held of %" PRIu32 " wanted\n", view->world.chunks_resident,
-                view->world.chunks_wanted);
-    sdtx_printf("terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages\n", app.terrain.drawn_count,
-                view->workers.out_of_pages);
-    sdtx_printf("actors     : %" PRIu32 "\n", app.actors.crowd.count);
-    sdtx_printf("link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped\n\n",
-                view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    static const float COMPLETE[3] = { 110 / 255.0f, 230 / 255.0f, 110 / 255.0f };
+    static const float FAILED[3] = { 240 / 255.0f, 90 / 255.0f, 90 / 255.0f };
+    ScreenText text = screen_text_begin();
+    screen_text_line(&text, "mork: C + sokol client, Rust core over QUIC");
+    screen_text_gap(&text);
+    screen_text_line(&text, "connection : %s", state_name(view->state));
+    screen_text_line(&text, "server     : %s, %" PRIu32 " ticks a second", app.options.address, view->server_tick_hz);
+    screen_text_line(&text, "ticks      : %" PRIu64 " heard, up to %" PRIu64, view->ticks_received,
+                     view->last_server_tick);
+    screen_text_line(&text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
+                     view->world.chunks_wanted);
+    screen_text_line(&text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
+                     app.terrain.drawn_count, view->workers.out_of_pages);
+    screen_text_line(&text, "actors     : %" PRIu32, app.actors.crowd.count);
+    screen_text_line(&text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
+                     view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    screen_text_gap(&text);
     for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
-        sdtx_printf("%s\n", visit_log_line(&app.visit, i));
+        screen_text_line(&text, "%s", visit_log_line(&app.visit, i));
     }
     if (visit_done(&app.visit)) {
-        sdtx_color3b(app.visit.ok ? 110 : 240, app.visit.ok ? 230 : 90, app.visit.ok ? 110 : 90);
-        sdtx_printf("\nvisit %s\n", app.visit.ok ? "complete" : "FAILED");
+        screen_text_gap(&text);
+        screen_text_colour(&text, app.visit.ok ? COMPLETE : FAILED);
+        screen_text_line(&text, "visit %s", app.visit.ok ? "complete" : "FAILED");
     }
+}
+
+/* Whether the run is for play: the command line asks for it (options_for_play), and the content
+   measures no viewpoint, which only a scenario's camera flies to. */
+static bool for_play(void)
+{
+    return options_for_play(&app.options) && !app.settings.view.measured;
+}
+
+/* Whether the camera holds the content's last viewpoint, where it stays. */
+static bool at_last_viewpoint(void)
+{
+    return app.world && app.path.started && !app.path.travelling
+        && app.path.at + 1 == app.settings.view.viewpoint_count;
 }
 
 /* Whether the player is in the world the session holds, to walk and to build in. */
@@ -197,26 +220,27 @@ static bool playing(const MorkView *view)
 /* The mark at the middle of the picture, where the eyes aim: bright while a block is in reach. */
 static void draw_crosshair(void)
 {
-    sdtx_origin(0.0f, 0.0f);
-    sdtx_pos(sapp_widthf() * TEXT_SCALE / GLYPH / 2 - 0.5f, sapp_heightf() * TEXT_SCALE / GLYPH / 2 - 0.5f);
-    const float *colour = app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed;
-    sdtx_color3f(colour[0], colour[1], colour[2]);
-    sdtx_putc('+');
+    screen_text_mark("+", app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed);
 }
 
-/* The camera in the player's eyes once the player has taken the keys, which keep it there; until
-   then where its path is: it holds the first viewpoint until every chunk is in, then flies.
-   Sets `*ended` to the viewpoint whose hold ends with this frame, or to -1. The lens is the path's, set
-   before the keys were first taken. */
+/* The camera of a run for play in the player's eyes once the player is in the world, and of any
+   other run where its path is: it holds the first viewpoint until every chunk is in, then flies.
+   Until the player is in, a played camera holds the first viewpoint, and keeps its lens after.
+   Sets `*ended` to the viewpoint whose hold ends with this frame, or to -1. */
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
-    if (app.walking && view->player.tick > 0) {
+    if (for_play() && view->player.tick > 0) {
+        if (!app.in_eyes) {
+            app.in_eyes = true;
+            printf("camera: the player's eyes\n");
+            fflush(stdout);
+        }
         return camera_on_player(&app.camera, &view->player, app.settings.habitus.eye_height,
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
-    if (app.visit.playable && !app.path.started) {
+    if (!for_play() && app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
@@ -227,7 +251,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
    viewpoint the actors where the last pump placed them about the eye of that frame. */
 static bool stays_for_path(void)
 {
-    return app.settings.session.actors > 0 && !app.walking && !camera_path_done(&app.path);
+    return app.settings.session.actors > 0 && !camera_path_done(&app.path);
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. */
@@ -248,7 +272,7 @@ static const struct {
     { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
     { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
     { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
-    { SAPP_KEYCODE_UP, WALK_LOOK_UP },     { SAPP_KEYCODE_DOWN, WALK_LOOK_DOWN },
+    { SAPP_KEYCODE_UP, WALK_PITCH_UP },    { SAPP_KEYCODE_DOWN, WALK_PITCH_DOWN },
     { SAPP_KEYCODE_SPACE, WALK_JUMP },
 };
 
@@ -261,15 +285,14 @@ static void walk_event(const sapp_event *event)
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if (KEYS[i].code == event->key_code) {
             walk_key(&app.walk, KEYS[i].key, down);
-            app.walking = app.walking || down;
         }
     }
 }
 
-/* The mouse breaks and places at what the eyes aim at, once the player sees through them. */
+/* The mouse breaks and places at what the eyes aim at, in a run for play, which sees through them. */
 static void dig_event(const sapp_event *event)
 {
-    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !app.walking) {
+    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !for_play()) {
         return;
     }
     if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
@@ -360,6 +383,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
     printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
            app.settings.view.viewpoints[viewpoint].name, app.terrain.drawn_count, MORK_RUN_QUADS,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
+    fflush(stdout);
     return true;
 }
 
@@ -466,6 +490,7 @@ static void not_started_frame(void)
     if (ui_window_update(&app.ui, nullptr, nullptr) == UI_INTENT_QUIT) {
         act(UI_INTENT_QUIT);
     }
+    ui_window_flush(&app.ui);
     const float *letterbox = app.settings.view.letterbox_colour;
     sg_begin_pass(&(sg_pass){
         .action.colors[0] = { .load_action = SG_LOADACTION_CLEAR,
@@ -477,6 +502,18 @@ static void not_started_frame(void)
     sg_end_pass();
     take_shots(-1);
     sg_commit();
+}
+
+/* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
+   untimed frames, all over the same frames. The run's end prints none again, as the frames after
+   the window would blur them. The GPU timer still runs, so the window's last few frames, whose
+   results are not in yet, count as neither timed nor untimed. */
+static void report_window(MorkCore *core)
+{
+    actors_scene_report(&app.actors);
+    report_timings(core);
+    printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
+    fflush(stdout);
 }
 
 static void frame(void)
@@ -492,8 +529,11 @@ static void frame(void)
        for the screen inside whichever call first needs the GPU, and that wait is no system's. */
     MorkCore *core = app.host.core;
     uint64_t start = now_ns();
+    /* A window opens before the frame counts anything, so that it holds whole frames, and leaves
+       out its first frame's interval, which runs from a frame outside it. */
+    bool opened = measure_frame_begin(&app.measure, core, start);
     CpuScope whole = cpu_scope_begin();
-    if (app.frames > 0) {
+    if (app.frames > 0 && !opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
     }
     if (app.frames == 1) {
@@ -512,7 +552,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = stays_for_path();
+    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path();
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -558,6 +598,11 @@ static void frame(void)
     if (app.world) {
         draw_world();
     }
+    draw_text(view);
+    if (for_play() && playing(view)) {
+        draw_crosshair();
+    }
+    ui_window_flush(&app.ui);
     sg_begin_pass(&(sg_pass){
         .action.colors[0].load_action = SG_LOADACTION_LOAD,
         .swapchain = sglue_swapchain(),
@@ -566,11 +611,6 @@ static void frame(void)
     if (app.world) {
         world_target_blit(&app.target, sapp_width(), sapp_height());
     }
-    draw_text(view);
-    if (app.walking && playing(view)) {
-        draw_crosshair();
-    }
-    sdtx_draw();
     ui_window_draw(&app.ui);
     sg_end_pass();
     cpu_scope_end(core, MorkTiming_Draw, draw);
@@ -580,6 +620,9 @@ static void frame(void)
     take_shots(viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
+    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
+        report_window(core);
+    }
 }
 
 static void cleanup(void)
@@ -587,11 +630,14 @@ static void cleanup(void)
     bool not_started = app.host.core == nullptr;
     bool failed = not_started || !visit_done(&app.visit) || !app.visit.ok || app.shot_failed
                || app.core_failed || app.actors_failed || app.world_failed || app.ui_failed;
-    /* Shut down first, so that the frames whose results were never read count as untimed. */
+    /* Shut down first, so that the frames whose results were never read count as untimed. A window
+       that closed printed the figures it covers (report_window); any other run prints the whole run's. */
     gpu_timer_shutdown();
-    if (app.host.core != nullptr) {
+    if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+    }
+    if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
     }
     /* Only once the core is down are the blocks it held the client's again. */
@@ -601,7 +647,6 @@ static void cleanup(void)
     }
     ui_window_close(&app.ui);
     terrain_shutdown(&app.terrain);
-    sdtx_shutdown();
     sg_shutdown();
     /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. */
     if (not_started || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
@@ -611,6 +656,9 @@ static void cleanup(void)
 
 sapp_desc sokol_main(int argc, char *argv[])
 {
+    if (!core_agrees()) {
+        exit(1);
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         exit(2);
@@ -618,10 +666,20 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }
+    /* The window's player pitches by its keys, so a pitch given on the command line would be lost. */
+    if (app.options.pitch_given) {
+        fprintf(stderr, "--pitch is the headless client's\n");
+        exit(2);
+    }
     crash_log_install(app.options.crash_log);
     /* The window opens before init runs, so its size is read from the content here. */
     if (!settings_load(&app.options, &app.settings)) {
         exit(1);
+    }
+    /* A measured window ends the visit, so a visit's length cannot cut it short. */
+    if (app.settings.view.measured && app.options.ticks_given) {
+        fprintf(stderr, "--ticks cannot be given with a measured viewpoint, whose window ends the visit\n");
+        exit(2);
     }
     return (sapp_desc){
         .init_cb = init,
@@ -630,6 +688,7 @@ sapp_desc sokol_main(int argc, char *argv[])
         .cleanup_cb = cleanup,
         .width = (int)app.settings.window_width,
         .height = (int)app.settings.window_height,
+        /* window-play.sh closes the window by this title (env.sh's window_close). */
         .window_title = "mork",
         .logger.func = slog_func,
     };

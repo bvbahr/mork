@@ -18,8 +18,8 @@ const TICK_HZ: u32 = 30;
 /// The wall's extent around the player's voxel: across, and from below the feet to above the head.
 const WALL_X: std::ops::RangeInclusive<i32> = -3..=3;
 const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
-const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, jump: false };
-const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, jump: false };
+const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false };
+const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false };
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
 
@@ -217,7 +217,7 @@ fn two_clients_see_each_other_move_and_leave() {
 
     drop(walker);
     wait_for("the walker to be gone from the watcher's world", || other_offset(&mut watcher), Option::is_none);
-    let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_held == 1);
+    let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_taken == 1);
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
 }

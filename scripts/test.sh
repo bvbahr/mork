@@ -3,25 +3,30 @@
 # wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
 # the budget holds depends on where the suite runs:
 # - Off CI, the run carries a stamp, and only a measured run has its time judged against
-#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on rob1, the reference
-#   machine: at each overarching review and each milestone measure, the lead runs
-#   `flock -x <the file MORK_MEASURE_LOCK names> mise run test` there. MORK_MEASURE_LOCK names the
-#   file every measured run on the host holds exclusively; it comes from the host's own mise config,
-#   which `mise run` provides, so no repo file names it. The suite checks that it runs under that
-#   lock and does not take it itself: the caller holds it around every measured run on the host,
-#   deploy's too, and a second request from inside would wait on the caller's forever.
-#   - A run that did not hold the lock exclusively is not measured: its tests decide its exit, and
-#     one that passed says on one line that its time is not judged and how to have it judged.
-#   - A measured run on a governor other than powersave is void at once. Any other waits, after
-#     the builds, until other processes use at most TEST_OTHERS_PERCENT of the machine's CPU, for
-#     at most TEST_QUIET_WAIT_SECONDS; only then does it start. It holds the lock through the wait,
-#     so deploys and builds that take the lock shared queue behind it for up to that long. It is
-#     judged on any exit but one by a signal, which is not judged: one whose stamp holds, names
-#     powersave and shows other processes at most at TEST_OTHERS_PERCENT during it fails as its
-#     tests did, saying its failure counts, or passes or fails on its time. One that misses any, or
-#     whose host was not quiet within the wait, is void, neither pass nor fail, a failed one too,
-#     whose failure is then not judged: it says so on its own line and exits with status 3
-#     (budget.sh's budget_void), to be run again.
+#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on the build host, where
+#   the cycle it keeps lean runs (AGENTS.md, Drive): at each overarching review and each milestone
+#   measure, the lead runs `mise run test --measured` there, bare.
+#   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
+#   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
+#   file names it. A measured run takes that lock itself, as deploy's measurements take the target's, so
+#   it is refused under a caller's flock(1) of it, where its own request would wait on the
+#   caller's for ever; a run
+#   without --measured under a caller's exclusive hold, which would be measured without the wait
+#   for a quiet host, is refused too.
+#   - A run without --measured is not measured: its tests decide its exit, and one that passed says
+#     on one line that its time is not judged and how to have it judged.
+#   - A measured run holds the lock shared through its builds, as every build does. On a governor
+#     other than powersave it is then void at once. Any other waits, without the lock, until other
+#     processes use at most TEST_OTHERS_PERCENT of the machine's CPU, then takes the lock
+#     exclusively and judges the load again under it; on load that came back by then it lets go
+#     of the lock and waits again. So builds and deploys, which take the lock shared, go on while it
+#     waits, and it starts only on a quiet host, within TEST_QUIET_WAIT_SECONDS in all
+#     (budget_wait_quiet). It is judged on any exit but one by a signal, which is not judged: one
+#     whose stamp holds, names powersave and shows other processes at most at TEST_OTHERS_PERCENT
+#     during it fails as its tests did, saying its failure counts, or passes or fails on its time.
+#     One that misses any, or whose host was not quiet within the wait, is void, neither pass nor
+#     fail, a failed one too, whose failure is then not judged: it says so on its own line and
+#     exits with status 3 (budget.sh's budget_void), to be run again.
 # - On CI (MORK_CI=1, which ci.yml sets), every step but the drawn ones is held to
 #   CI_TEST_BUDGET_SECONDS. A shared runner's speed swings the software-drawn steps most, by half a
 #   minute, and a budget that trips on that blocks merges without saying anything about the suite.
@@ -30,9 +35,30 @@ set -eu
 . "$(dirname "$0")/budget.sh"
 cd "$here"
 
+die() { echo "test: $*" >&2; exit 2; }
+
+measured=no
+case "${1-}:$#" in
+    :0) ;;
+    --measured:1) measured=yes ;;
+    *) die "usage: test.sh [--measured]" ;;
+esac
+measure_lock=${MORK_MEASURE_LOCK:-}
+if [ "${MORK_CI:-0}" = 1 ]; then
+    [ "$measured" = no ] || die "a run on CI is not measured; --measured is for the build host"
+elif [ "$measured" = yes ]; then
+    [ -n "$measure_lock" ] || die "a measured run takes the lock MORK_MEASURE_LOCK names in the host's mise config, which names none"
+    [ "$(budget_lock_held "$measure_lock")" = none ] \
+        || die "a measured run takes $measure_lock itself; run it bare, not under a flock of it"
+    # Its builds hold the lock shared, as every build does, on a descriptor closed once they are done.
+    budget_lock_shared test "$measure_lock"
+elif [ -n "$measure_lock" ] && [ "$(budget_lock_held "$measure_lock")" = exclusive ]; then
+    die "under $measure_lock held exclusively the run would be measured without its wait for a quiet host; for a measured run: mise run test --measured, bare"
+fi
+
 prepare "content" scripts/content.sh
 # The fixtures' doll cases read the unpacked release.
-prepare "unpack assets" cargo run --quiet --release -p mork-assets -- unpack "$(content_dir base)" "$assets_dir"
+prepare "unpack assets" assets_unpack
 prepare "actor fixtures" scripts/fixtures.sh
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
@@ -52,50 +78,52 @@ suite_gpu_log=$run_dir/window-smoke-client.log
 # suite's stamp (budget_stamp_end) and judges the run (budget_judge), <status> being the one it
 # would exit with. Its windows were drawn by the software rasteriser under a virtual X server. A
 # failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
-# failure to end the stamp but the machine's fails the suite.
+# failure to end the stamp but the machine's fails the suite (budget_stamp_end).
 suite_judge() {
     trap - EXIT
     suite_status=$1
-    [ "$suite_status" -eq 0 ] || [ "$suite_measured" = yes ] || exit "$suite_status"
-    if ! budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"; then
-        [ "$suite_status" -ne 0 ] || suite_status=1
-        exit "$suite_status"
-    fi
+    [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || exit "$suite_status"
+    budget_stamp_end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$xvfb_render_path"
     budget_judge "the suite" "$whole_budget" "$suite_stamp" "$others_percent" "$measure_lock" "$suite_status"
 }
 
 if [ "${MORK_CI:-0}" != 1 ]; then
     others_percent=${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml}
     quiet_wait=${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml}
-    measure_lock=${MORK_MEASURE_LOCK:-}
-    suite_measured=no
-    # A measured run starts only on a quiet host (budget_wait_quiet), after the builds, which are
-    # not part of what it measures.
-    if budget_measured "$measure_lock"; then
-        suite_measured=yes
-        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait"
+    # A measured run starts only on a quiet host, under the lock it takes once the host is quiet
+    # (budget_wait_quiet), after the builds, which are not part of what it measures; it lets go of
+    # their shared hold first.
+    if [ "$measured" = yes ]; then
+        exec 9>&-
+        budget_wait_quiet "the suite" "$others_percent" "$quiet_wait" "$measure_lock"
     fi
     rm -f "$suite_gpu_log"
     scripts/stamp.sh begin "$suite_stamp" suite $$
     trap 'suite_judge $?' EXIT
 fi
 step "stamp enforcement" scripts/stamp-test.sh
+step "prune builds" scripts/prune-builds-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 scripts/stamp.sh begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet
-scripts/stamp.sh end "$run_dir/rust-tests.stamp" $$ headless
+# Ended as the suite's is (budget_stamp_end): a governor or power line that changed is recorded, and fails nothing here.
+budget_stamp_end "$run_dir/rust-tests.stamp" $$ 0
 step "client linux" scripts/client-test.sh linux
+step "unit linux" scripts/unit-test.sh linux
 step "ui analyze" scripts/ui-analyze.sh
 step "ui linux" scripts/ui-test.sh linux
 drawn_step "window without assets" scripts/window-smoke.sh
 drawn_step "window ui" scripts/window-ui.sh
+drawn_step "window play" scripts/window-play.sh
 step "client asan" scripts/client-test.sh asan
+step "unit asan" scripts/unit-test.sh asan
 step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
+[ "${MORK_WINE:-0}" != 1 ] || step "unit windows" scripts/unit-test.sh windows
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 
 if [ "${MORK_CI:-0}" = 1 ]; then
-    echo "the suite took $budget_spent s of the $whole_budget s it is held to on rob1"
+    echo "the suite took $budget_spent s of the $whole_budget s it is held to on the build host"
     budget_hold "the suite but its drawn steps" "$budget_spent_undrawn" \
         "${CI_TEST_BUDGET_SECONDS:?CI_TEST_BUDGET_SECONDS is set in mise.toml}"
 fi

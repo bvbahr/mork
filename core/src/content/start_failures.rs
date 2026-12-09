@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, Local, check_player_text};
+use super::{Content, Local, named_text, validate_player_text};
 
 /// Why the client could not start its core, so that it can tell its player. A code the client
 /// names, and the words the player reads come from content (`StartFailureContent`), as a join's
@@ -38,13 +38,19 @@ pub struct StartFailureContent {
 }
 
 impl StartFailureContent {
-    /// The words for `failure`; a failure added has none until this says so.
+    /// The words for `failure`.
     pub fn text(&self, failure: StartFailure) -> &str {
+        self.named_text(failure).1
+    }
+
+    /// The field that holds the words for `failure`, and the words; a failure added has none until
+    /// this says so.
+    fn named_text(&self, failure: StartFailure) -> (&'static str, &str) {
         match failure {
-            StartFailure::KeyUnusable => &self.key_unusable,
-            StartFailure::NoMemory => &self.no_memory,
-            StartFailure::ConfigError => &self.config_error,
-            StartFailure::CoreNotStarted => &self.core_not_started,
+            StartFailure::KeyUnusable => named_text!(self, key_unusable),
+            StartFailure::NoMemory => named_text!(self, no_memory),
+            StartFailure::ConfigError => named_text!(self, config_error),
+            StartFailure::CoreNotStarted => named_text!(self, core_not_started),
         }
     }
 }
@@ -54,7 +60,10 @@ impl Content for StartFailureContent {
     type Scope = Local;
 
     fn validate(&self) -> Result<(), String> {
-        StartFailure::all().into_iter().try_for_each(|failure| check_player_text(failure, self.text(failure)))
+        StartFailure::all().into_iter().try_for_each(|failure| {
+            let (field, text) = self.named_text(failure);
+            validate_player_text(field, text)
+        })
     }
 }
 
@@ -71,8 +80,14 @@ mod tests {
             core_not_started: text.to_owned(),
         };
         assert!(said("Das Spiel startete nicht: 古い").validate().is_ok());
-        assert!(said("").validate().is_err());
+        assert!(said("").validate().is_err_and(|why| why.starts_with("the text for core_not_started ")));
         assert!(said("two\nlines").validate().is_err());
         assert!(said(&"ä".repeat(128)).validate().is_err());
+        let named: Vec<_> = StartFailure::all().into_iter().map(|failure| said("y").named_text(failure).0).collect();
+        assert_eq!(named, ["key_unusable", "no_memory", "config_error", "core_not_started"]);
+        let keyed: serde_json::Map<String, serde_json::Value> =
+            named.into_iter().map(|field| (field.to_owned(), "x".into())).collect();
+        let parsed = StartFailureContent::parse(&serde_json::Value::Object(keyed).to_string());
+        assert!(parsed.is_ok(), "each name is its key in start_failures.json: {parsed:?}");
     }
 }

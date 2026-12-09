@@ -107,21 +107,21 @@ static void finish(Visit *visit, const MorkView *view)
     visit->stage = VISIT_DONE;
 }
 
-/* Says which build the server is and which packs it runs, which is what a player or an operator
+/* Says which build the server is and which asset packs it runs, which is what a player or an operator
    needs to tell a server that declined or joined from one that was meant. */
 static void log_server(Visit *visit, const MorkAnnouncement *announcement)
 {
-    char packs[VISIT_LOG_WIDTH] = "";
+    char asset_packs[VISIT_LOG_WIDTH] = "";
     size_t used = 0;
-    for (uint32_t i = 0; i < announcement->pack_count && i < MORK_MAX_PACKS; i++) {
-        int written = snprintf(packs + used, sizeof packs - used, "%s%s", i == 0 ? "" : ",",
-                               (const char *)announcement->packs[i]);
-        if (written < 0 || (size_t)written >= sizeof packs - used) {
+    for (uint32_t i = 0; i < announcement->asset_pack_count && i < MORK_MAX_ASSET_PACKS; i++) {
+        int written = snprintf(asset_packs + used, sizeof asset_packs - used, "%s%s", i == 0 ? "" : ",",
+                               (const char *)announcement->asset_packs[i]);
+        if (written < 0 || (size_t)written >= sizeof asset_packs - used) {
             break;
         }
         used += (size_t)written;
     }
-    visit_log(visit, "server: build %s, packs %s", (const char *)announcement->build_id, packs);
+    visit_log(visit, "server: build %s, asset packs %s", (const char *)announcement->build_id, asset_packs);
 }
 
 /* Fails the visit with the reason the player is shown: text from content, by the view's code. */
@@ -301,7 +301,7 @@ static void listen_step(Visit *visit, const MorkView *view)
     const MorkWorldStats *world = &view->world;
     if (!visit->near_meshed && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
         visit->near_meshed = true;
-        report_mark("connect-to-near-view", visit->connect_ns);
+        report_mark("connect-to-near-meshed", visit->connect_ns);
     }
     /* Playable until slice 6 says more: every chunk within the view distance is in. */
     if (!visit->playable && world->view_distance_chunks > 0
@@ -322,6 +322,8 @@ static void listen_step(Visit *visit, const MorkView *view)
         fail(visit, "could not leave");
         return;
     }
+    /* The time limit is for the waits on the server, which begin again with the goodbye. */
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
     visit->stage = VISIT_LEAVE;
 }
 

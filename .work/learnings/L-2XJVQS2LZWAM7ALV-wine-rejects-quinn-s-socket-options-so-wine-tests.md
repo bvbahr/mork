@@ -4,6 +4,8 @@ read_if:
   - a networked test fails under wine
   - you rely on a wine run as proof for Windows networking
 refs:
+  - scripts/env.sh
+  - core/src/net/socket.rs
 ---
 
 # L-2XJVQS2LZWAM7ALV wine rejects quinn's socket options, so wine tests need plain UDP

@@ -21,6 +21,7 @@ In: TODO
 Out: TODO
 
 ## Context & constraints
+- Judged against two games, not one (D-3POLEMZNRYHNLS6C): deadvox, and a 3D terrarioid whose rope and per-block anchor properties should come as content plus general mechanisms, without touching deadvox's content.
 TODO: what is already true, what must stay true, resources available.
 
 

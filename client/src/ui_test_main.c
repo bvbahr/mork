@@ -1,22 +1,24 @@
 /* The UI host's tests, headless, in every build:
      ui-test <content dir> <Luau's Compiler/src/Builtins.cpp> <case.luau>...
+   - first, that the core carries this test's C API digest;
    - the parts on their own: the pool, the triple buffer, the tree's lowering;
    - the script's environment: no global but `require`, and every built-in the compiler has a fast
      call for refused;
-   - the shipped UI mod at every stage, drawn through Dear ImGui, its buttons clicked;
-   - each case script, run by the host on its thread under the shipped limits until it does what
+   - the base UI mod at every stage, drawn through Dear ImGui, its buttons clicked;
+   - each case script, run by the host on its thread under the base limits until it does what
      its `-- expect:` line says (run_case);
    - under ASan, that nothing allocates outside the UI's block once it has started. */
 
-#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cimgui.h"
+#include "core_digest.h"
 #include "mork_core.h"
 #include "platform.h"
+#include "test_check.h"
 #include "triple_buffer.h"
 #include "ui_host.h"
 #include "ui_pool.h"
@@ -44,39 +46,21 @@ constexpr size_t SOURCE_BYTES = 64 * 1024;
 constexpr float SCREEN_WIDTH = 1280.0f;
 constexpr float SCREEN_HEIGHT = 720.0f;
 
-static int checks;
-static int failures;
+/* The base UI mod: its limits, and its script compiled. */
+static MorkUiSettings base;
+static char *base_bytecode;
+static size_t base_bytecode_bytes;
 
-static bool check(bool ok, const char *format, ...)
-{
-    checks++;
-    if (!ok) {
-        failures++;
-        va_list args;
-        va_start(args, format);
-        printf("FAIL: ");
-        vprintf(format, args);
-        printf("\n");
-        va_end(args);
-    }
-    return ok;
-}
-
-/* The shipped UI mod: its limits, and its script compiled. */
-static MorkUiSettings shipped;
-static char *shipped_bytecode;
-static size_t shipped_bytecode_bytes;
-
-static bool load_shipped(const char *content_dir)
+static bool load_base(const char *content_dir)
 {
     static uint8_t script[MORK_UI_SCRIPT_BYTES];
     char why[LINE_BYTES] = "";
-    if (!check(mork_core_load_ui(content_dir, &shipped, script, sizeof script, why, sizeof why) == MorkResult_Ok,
-               "the shipped UI mod loads from %s: %s", content_dir, why)) {
+    if (!check(mork_core_load_ui(content_dir, &base, script, sizeof script, why, sizeof why) == MorkResult_Ok,
+               "the base UI mod loads from %s: %s", content_dir, why)) {
         return false;
     }
-    shipped_bytecode = ui_host_compile((const char *)script, shipped.script_bytes, &shipped_bytecode_bytes);
-    return shipped_bytecode != nullptr;
+    base_bytecode = ui_host_compile((const char *)script, base.script_bytes, &base_bytecode_bytes);
+    return base_bytecode != nullptr;
 }
 
 /* --- the parts on their own ------------------------------------------------------------------ */
@@ -141,9 +125,9 @@ static bool rig_start(const char *bytecode, size_t bytes)
         .name = "case.luau",
         .bytecode = bytecode,
         .bytecode_bytes = bytes,
-        .keeps_bytes = shipped.script_keeps_bytes,
+        .keeps_bytes = base.script_keeps_bytes,
     };
-    if (!ui_script_init(&rig, rig_heap, shipped.script_heap_bytes, &config)) {
+    if (!ui_script_init(&rig, rig_heap, base.script_heap_bytes, &config)) {
         return false;
     }
     ui_script_load(&rig);
@@ -453,30 +437,75 @@ static void test_types(const char *content_dir)
 /* --- Dear ImGui, drawing to nothing ---------------------------------------------------------- */
 
 static UiPool draw_pool;
+static void *draw_heap;
 
-static bool imgui_open(void)
+/* A context drawing in a draw heap of `heap_bytes`, its text `text_px` high. */
+static bool imgui_open(size_t heap_bytes, float text_px)
 {
-    void *heap = block_alloc(shipped.draw_heap_bytes, 64);
-    if (!check(heap != nullptr && ui_pool_init(&draw_pool, heap, shipped.draw_heap_bytes), "a draw heap")) {
+    draw_heap = block_alloc(heap_bytes, 64);
+    if (!check(draw_heap != nullptr && ui_pool_init(&draw_pool, draw_heap, heap_bytes), "a draw heap")) {
         return false;
     }
     ui_render_allocate_from(&draw_pool);
     igCreateContext(nullptr);
-    ui_render_configure();
     ImGuiIO *io = igGetIO();
     io->DisplaySize = (ImVec2){ SCREEN_WIDTH, SCREEN_HEIGHT };
     io->DeltaTime = 1.0f / 60.0f;
-    /* As if a renderer took the font's textures as they are made, so none is needed. */
+    /* The font's textures are taken as a renderer takes them (imgui_take_textures), which sokol_imgui
+       says before the font is configured. */
     io->BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    return true;
+    MorkUiLook look = base.look;
+    look.text = text_px;
+    return check(ui_render_configure(&look), "the client's font loads at %.0f px", (double)text_px);
+}
+
+static void imgui_close(void)
+{
+    igDestroyContext(nullptr);
+    block_free(draw_heap);
+    draw_heap = nullptr;
+}
+
+/* What sokol_imgui does with the font's textures after a frame, with no GPU: each made or updated
+   is taken, and each Dear ImGui no longer uses is let go, so that the draw heap holds what it
+   holds in the client. Each texture made or updated is counted. */
+static unsigned texture_changes;
+
+static void imgui_take_textures(void)
+{
+    ImVector_ImTextureDataPtr *textures = &igGetPlatformIO()->Textures;
+    for (int i = 0; i < textures->Size; i++) {
+        ImTextureData *texture = textures->Data[i];
+        if (texture->Status == ImTextureStatus_WantCreate) {
+            texture_changes++;
+            ImTextureData_SetTexID(texture, (ImTextureID)(i + 1));
+            ImTextureData_SetStatus(texture, ImTextureStatus_OK);
+        } else if (texture->Status == ImTextureStatus_WantUpdates) {
+            texture_changes++;
+            ImTextureData_SetStatus(texture, ImTextureStatus_OK);
+        } else if (texture->Status == ImTextureStatus_WantDestroy && texture->UnusedFrames > 0) {
+            ImTextureData_SetTexID(texture, ImTextureID_Invalid);
+            ImTextureData_SetStatus(texture, ImTextureStatus_Destroyed);
+        }
+    }
 }
 
 static UiRendered imgui_frame(const UiHostView *view)
 {
     igNewFrame();
-    UiRendered rendered = ui_render(view, &shipped.look);
+    UiRendered rendered = ui_render(view, &base.look);
     igRender();
+    imgui_take_textures();
     return rendered;
+}
+
+/* A frame of `text` alone, drawn as the window's text is. */
+static void imgui_text_frame(const char *text)
+{
+    igNewFrame();
+    ImDrawList_AddText(igGetBackgroundDrawList(), (ImVec2){}, 0xffffffff, text);
+    igRender();
+    imgui_take_textures();
 }
 
 /* Presses the button of `intent` the way the player's mouse would; what the frames asked for. */
@@ -500,7 +529,7 @@ static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
     return asked;
 }
 
-/* --- the shipped mod ------------------------------------------------------------------------- */
+/* --- the base mod ---------------------------------------------------------------------------- */
 
 /* Keys in the core's text form, which the mod shows as it is given. */
 static const char OFFERED_KEY[] = "0ffe4ed0 00000000 00000000 00000000 00000000 00000000 00000000 00000000";
@@ -546,7 +575,7 @@ static UiViewModel not_started_view(MorkStartFailure failure, uint64_t revision)
 static void check_buttons(const UiViewModel *view, const char *text, const UiIntent *intents, uint32_t count)
 {
     const char *stage = UI_STAGE_NAMES[view->stage];
-    check(rig_frame(view), "the shipped mod draws %s: %s", stage, ui_script_error(&rig));
+    check(rig_frame(view), "the base mod draws %s: %s", stage, ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, text), "%s says \"%s\"", stage, text);
     check(count_ops(&rig_list, UI_DRAW_BUTTON) == count, "%s has %u buttons", stage, count);
     UiHostView drawn = { .list = &rig_list, .error = "" };
@@ -570,15 +599,15 @@ static void check_ended(const UiViewModel *view, const char *text)
     check_choice(view, text, UI_INTENT_RETRY, UI_INTENT_QUIT);
 }
 
-static void test_shipped_mod(void)
+static void test_base_mod(void)
 {
-    if (!check(rig_start(shipped_bytecode, shipped_bytecode_bytes), "the shipped mod loads: %s",
+    if (!check(rig_start(base_bytecode, base_bytecode_bytes), "the base mod loads: %s",
                ui_script_error(&rig))) {
         return;
     }
     uint64_t revision = 1;
     UiViewModel view = stage_view(UI_STAGE_CONNECTING, MorkDecline_None, revision++);
-    check(rig_frame(&view), "the shipped mod draws connecting: %s", ui_script_error(&rig));
+    check(rig_frame(&view), "the base mod draws connecting: %s", ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "connecting names the server and has no button");
     UiHostView drawn = { .list = &rig_list, .error = "" };
@@ -605,7 +634,7 @@ static void test_shipped_mod(void)
     check(!holds(&rig_list, UI_DRAW_TEXT, OFFERED_KEY), "the known server shows no key to accept");
     /* Forgetting is waited out, with nothing to press meanwhile. */
     view = stage_view(UI_STAGE_FORGETTING, MorkDecline_None, revision++);
-    check(rig_frame(&view), "the shipped mod draws forgetting: %s", ui_script_error(&rig));
+    check(rig_frame(&view), "the base mod draws forgetting: %s", ui_script_error(&rig));
     check(holds(&rig_list, UI_DRAW_TEXT, view.address) && count_ops(&rig_list, UI_DRAW_BUTTON) == 0,
           "forgetting names the server and has no button");
     check(!imgui_frame(&drawn).interactive, "forgetting leaves the player's input to the game");
@@ -730,12 +759,12 @@ static UiHostConfig case_config(const char *name, const char *bytecode, size_t b
         .script_name = name,
         .bytecode = bytecode,
         .bytecode_bytes = bytes,
-        .script_heap_bytes = shipped.script_heap_bytes,
-        .script_keeps_bytes = shipped.script_keeps_bytes,
-        .frame_budget_ns = shipped.frame_budget_ns,
-        .window_frames = shipped.window_frames,
-        .load_budget_ns = shipped.load_budget_ns,
-        .grace_ns = shipped.grace_ns,
+        .script_heap_bytes = base.script_heap_bytes,
+        .script_keeps_bytes = base.script_keeps_bytes,
+        .frame_budget_ns = base.frame_budget_ns,
+        .window_frames = base.window_frames,
+        .load_budget_ns = base.load_budget_ns,
+        .grace_ns = base.grace_ns,
         .extra_globals = CASE_GLOBALS,
     };
 }
@@ -803,7 +832,7 @@ static void run_case(const char *path)
 /* --- allocation after start ------------------------------------------------------------------ */
 
 #if defined(__SANITIZE_ADDRESS__)
-/* Frames of the shipped mod before allocations are counted, every stage drawn once, and while they
+/* Frames of the base mod before allocations are counted, every stage drawn once, and while they
    are. */
 constexpr int WARM_FRAMES = 40;
 constexpr int COUNTED_FRAMES = 400;
@@ -825,19 +854,19 @@ static void on_free(const volatile void *allocation)
 }
 #endif
 
-/* Runs the shipped mod on its thread through every stage, drawing each frame, and counts what the
+/* Runs the base mod on its thread through every stage, drawing each frame, and counts what the
    process allocates meanwhile, on any thread: once started, the UI has its block alone. */
 static void test_no_allocation_after_start(void)
 {
 #if defined(__SANITIZE_ADDRESS__)
     __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free);
-    UiHostConfig config = case_config(shipped.script_name, shipped_bytecode, shipped_bytecode_bytes);
+    UiHostConfig config = case_config(base.script_name, base_bytecode, base_bytecode_bytes);
     config.extra_globals = nullptr;
     size_t footprint = ui_host_footprint(&config);
     void *block = block_alloc(footprint, UI_HOST_ALIGNMENT);
     char why[LINE_BYTES] = "";
     UiHost *host = ui_host_start(block, footprint, &config, why, sizeof why);
-    if (!check(host != nullptr, "the shipped mod starts on the host: %s", why)) {
+    if (!check(host != nullptr, "the base mod starts on the host: %s", why)) {
         return;
     }
     for (int frame = 0; frame < WARM_FRAMES + COUNTED_FRAMES; frame++) {
@@ -854,7 +883,7 @@ static void test_no_allocation_after_start(void)
     atomic_store(&counting, false);
     uint64_t counted = atomic_load(&allocations);
     check(counted == 0, "%llu allocations outside the UI's block after start", (unsigned long long)counted);
-    check(ui_host_stop(host, STOP_WAIT_MS), "the shipped mod's thread ends");
+    check(ui_host_stop(host, STOP_WAIT_MS), "the base mod's thread ends");
     block_free(block);
     printf("allocations after start: %llu over %d frames\n", (unsigned long long)counted, COUNTED_FRAMES);
 #else
@@ -862,8 +891,54 @@ static void test_no_allocation_after_start(void)
 #endif
 }
 
+/* Frames each screen is drawn for at the floor: enough for a window to fit itself to what it holds. */
+constexpr int FLOOR_FRAMES = 4;
+
+/* Text outside the client's glyphs, up to the last codepoint the glyph index holds: drawn, it marks
+   the index to its end and draws the replacement character. */
+static const char OUTSIDE_THE_GLYPHS[] = "\u0100 \u4E16\u754C \U0001F600 \uFFFF";
+
+/* The draw heap's floor holds the font at the largest text with every glyph baked, and the base mod's
+   every screen drawn: content can then ask for no less memory than the font at any size it allows
+   needs. A floor too small fills the heap, which aborts (ui_pool_imgui_alloc). The atlas is whole
+   once configured: no text, however foreign, grows it. Only the memory is judged here: at the largest
+   text a screen may be wider than the tests' window, and its buttons out of the reach of a click. */
+static void test_draw_heap_floor(void)
+{
+    imgui_close();
+    size_t floor = (size_t)MORK_UI_MIN_DRAW_HEAP_KIB << 10;
+    if (!imgui_open(floor, (float)MORK_UI_MAX_TEXT_PX)
+        || !check(rig_start(base_bytecode, base_bytecode_bytes), "the base mod loads: %s", ui_script_error(&rig))) {
+        return;
+    }
+    /* The first frame hands the renderer the atlas configure baked; nothing after may change it. */
+    imgui_text_frame("");
+    unsigned changes = texture_changes;
+    uint64_t revision = 1;
+    for (int stage = 0; stage < UI_STAGES; stage++) {
+        UiViewModel view = stage == UI_STAGE_NOT_STARTED
+                             ? not_started_view(MorkStartFailure_KeyUnusable, revision++)
+                             : stage_view((UiStage)stage, MorkDecline_ServerFull, revision++);
+        check(rig_frame(&view), "the base mod draws %s at the floor: %s", UI_STAGE_NAMES[stage], ui_script_error(&rig));
+        UiHostView drawn = { .list = &rig_list, .error = "" };
+        for (int frame = 0; frame < FLOOR_FRAMES; frame++) {
+            imgui_frame(&drawn);
+        }
+    }
+    for (int frame = 0; frame < FLOOR_FRAMES; frame++) {
+        imgui_text_frame(OUTSIDE_THE_GLYPHS);
+    }
+    check(texture_changes == changes, "the font's atlas is whole once configured: %u changes after",
+          texture_changes - changes);
+    printf("draw heap at its floor: %zu KiB of %zu at most, the text %u px\n", ui_pool_peak(&draw_pool) >> 10,
+           floor >> 10, (unsigned)MORK_UI_MAX_TEXT_PX);
+}
+
 int main(int argc, char **argv)
 {
+    if (!core_agrees()) {
+        return 1;
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         return 2;
@@ -875,11 +950,11 @@ int main(int argc, char **argv)
     uint64_t start = now_ms();
     test_pool();
     test_triple_buffer();
-    if (!load_shipped(argv[1])) {
+    if (!load_base(argv[1])) {
         return 1;
     }
-    rig_heap = block_alloc(shipped.script_heap_bytes, 64);
-    if (rig_heap == nullptr || !imgui_open()) {
+    rig_heap = block_alloc(base.script_heap_bytes, 64);
+    if (rig_heap == nullptr || !imgui_open(base.draw_heap_bytes, base.look.text)) {
         fprintf(stderr, "ui-test: no memory for the tests' heaps\n");
         return 1;
     }
@@ -887,12 +962,13 @@ int main(int argc, char **argv)
     test_globals();
     test_builtins(argv[2]);
     test_types(argv[1]);
-    test_shipped_mod();
+    test_base_mod();
     for (int i = 3; i < argc; i++) {
         run_case(argv[i]);
     }
     test_no_allocation_after_start();
-    printf("ui-test: %d checks, %d failed, %d cases, %llu ms\n", checks, failures, argc - 3,
-           (unsigned long long)(now_ms() - start));
-    return failures == 0 ? 0 : 1;
+    test_draw_heap_floor();
+    char more[LINE_BYTES];
+    snprintf(more, sizeof more, ", %d cases, %llu ms", argc - 3, (unsigned long long)(now_ms() - start));
+    return check_summary("ui-test", more);
 }

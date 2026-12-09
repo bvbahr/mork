@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, FiguresContent, ServerContent,
+    ActorsContent, AssetsContent, ClientContent, Content, DeclineContent, DollsContent, ServerContent,
     StartFailureContent, UiContent, ViewContent, WorldContent,
 };
 
@@ -87,20 +87,14 @@ pub fn validate(folder: &Path) -> Result<(), String> {
     StartFailureContent::load(folder).map_err(text)?;
     UiContent::load(folder).and_then(|ui| ui.script_source(folder)).map_err(text)?;
     let actors = ActorsContent::load(folder).map_err(text)?;
-    FiguresContent::load(folder).map_err(text)?.check_kinds(&actors)?;
+    DollsContent::load(folder).map_err(text)?.validate_against_actors(&actors)?;
     let assets = AssetsContent::load(folder).map_err(text)?;
-    if let Some(model) = actors.models().find(|model| !assets.packs.contains(&model.pack)) {
-        return Err(format!(
-            "{}: model {}/{} is of a pack the assets do not name",
-            folder.display(),
-            model.pack,
-            model.name
-        ));
-    }
+    let in_folder = |why: String| format!("{}: {why}", folder.display());
+    actors.validate_against_assets(&assets).map_err(in_folder)?;
     let world = WorldContent::load(folder).map_err(text)?;
-    client.place_block(&world.blocks).map_err(|why| format!("{}: {why}", folder.display()))?;
-    client.actor_kind(&actors).map_err(|why| format!("{}: {why}", folder.display()))?;
-    actors.habitus_table().check_for_tick(server.tick_hz).map_err(|why| format!("{}: {why}", folder.display()))?;
+    client.place_block(&world.blocks).map_err(in_folder)?;
+    client.actor_kind(&actors).map_err(in_folder)?;
+    actors.validate_against_tick(server.tick_hz).map_err(in_folder)?;
     let (kept, followed) = (&client.world, server.world);
     if kept.resident_chunks() > followed.max_subscriptions() || kept.columns() > followed.max_column_subscriptions() {
         return Err(format!(

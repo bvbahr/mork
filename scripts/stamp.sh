@@ -1,12 +1,15 @@
 #!/bin/sh
 # The stamp every measurement carries (D-RD4M4XKIL3AKTVZI): which code, which hardware and how busy
-# the machine was, with the CPU governor (D-4DCUEZRCVRYPM5K4, L-B4FDU6J4UGHQGRBS). A result without a complete stamp is not a measurement, so
-# a script reports its numbers only after `end` succeeds, and deploy fails a measurement whose logs
-# hold no complete stamp.
+# the machine was, with the CPU governor (D-4DCUEZRCVRYPM5K4, L-B4FDU6J4UGHQGRBS) and a laptop's
+# power profile and supply. A result without a complete stamp is not a measurement, so a script
+# reports its numbers under the stamp `end` leaves, and a run that judges void (budget.sh) is void
+# when it does not verify; deploy fails a measurement whose logs hold no complete stamp.
 # <pid> is the script that runs the measurement, normally $$: its CPU time is the run's own.
-#   stamp.sh identity               the commit, the tree of the files as they are, a name
-#   stamp.sh name                   the name alone, which the core's build announces as its build id;
-#                                   nothing outside a checkout
+#   stamp.sh identity               the commit, the tree of the files as they are, a name, which the
+#                                   core's build announces as its build id; fails outside a checkout
+#   stamp.sh unmoved <identity>     fails unless the checkout's identity is still <identity>, the one a
+#                                   build recorded: what a build or a bundle takes from the checkout
+#                                   must be the code its identity names
 #   stamp.sh built <file>...        the identity the build wrote beside what it built; fails unless
 #                                   every file holds the same one, so that the client and the server agree
 #   stamp.sh begin <file> <test|release|asan|suite> <pid> [identity file]...
@@ -18,20 +21,27 @@
 #   stamp.sh end <file> <pid> headless
 #   stamp.sh end <file> <pid> draws <client log> <render path>
 #                                   adds the load after the run, the GPU that drew and the way its
-#                                   frames reached a screen, then verifies. A CPU governor that
-#                                   changed during the run is recorded as unknown, so the stamp is
-#                                   refused. A run that draws needs the client's `gpu` line in its
+#                                   frames reached a screen, then verifies. A CPU governor or a power
+#                                   line that changed during the run is recorded as unknown, so the
+#                                   stamp is refused. A run that draws needs the client's `gpu` line in its
 #                                   log, and names its render path: a window on a real display and
 #                                   one under a virtual X server are not the same measurement
 #   stamp.sh verify <file>...       fails unless every part is there and none is unknown
 #   stamp.sh verify-folder <folder> verifies every *.stamp under it, and fails when there is none
-#   stamp.sh part <file> <part>     the part's value: its line without the part's name
+#   stamp.sh part <file> <part>     the part's value: its line without the part's name; <file> may
+#                                   be -, for an identity on stdin
 #   stamp.sh share <file>           the share of the machine's CPU, in percent and unrounded, that
 #                                   other processes used during the run
 #   stamp.sh share-over <seconds>   the same share over the next <seconds>, with no run but this
 #                                   sample: what other processes use of the machine now
 #   stamp.sh governor               the line the machine's CPU governor gives a stamp now
+#   stamp.sh power                  the line the machine's power profile and supply give a stamp now
 set -eu
+# The checkout's own repository and index, whoever runs this: run from a git hook, or under a caller's
+# GIT_INDEX_FILE, git would read the caller's instead. Outside a checkout, or without git, there is
+# nothing to unset.
+# shellcheck disable=SC2046 # the variables' names are words
+unset $(git rev-parse --local-env-vars 2> /dev/null)
 # Physical, so that it compares with what git reports for a checkout's top level.
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 # One decimal separator and one column layout, whatever the host's locale.
@@ -39,8 +49,8 @@ export LC_ALL=C
 
 # How many of the busiest other processes the stamp names.
 busiest=3
-parts="commit changes name checkout profile host cpu-model threads governor load-before busiest-before ticks-before
-    load-after busiest-after ticks-after others gpu render-path"
+parts="commit changes name checkout profile host cpu-model threads governor power load-before busiest-before
+    ticks-before load-after busiest-after ticks-after others gpu render-path"
 
 usage() {
     awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
@@ -54,31 +64,47 @@ in_checkout() { [ "$(git -C "$here" rev-parse --show-toplevel 2> /dev/null)" = "
 # The checkout's identity: the one place it is worked out. `changes` is the tree of the files as
 # they are, tracked and untracked, made in a throwaway index so that the result depends on their
 # content alone (not on what the real index has staged), and `clean` when that tree is the commit's own.
+# Outside a checkout there is none: a bundle's identity is the one its build recorded.
 identity() {
+    in_checkout || die "$here is not a checkout of its own, so it has no identity"
     commit=$(git -C "$here" rev-parse HEAD)
+    head_tree=$(git -C "$here" rev-parse 'HEAD^{tree}')
     name=$(printf %s "$commit" | cut -c1-10)
     index=$(mktemp -d)
     trap 'rm -f "$index/index"; rmdir "$index"' EXIT
-    # The throwaway index starts as a copy of the real one, so that the files git already knows are
-    # not hashed again, and only the changed ones are written to the repository. The copy keeps the
-    # index's modification time (-p): git trusts a file whose cached stat matches its entry unless the
-    # file is no older than the index, so a fresh time would hide a same-size edit made in the second
-    # git recorded for the file. A copy that fails, or has no index to copy, starts empty instead:
-    # every file is hashed, which is slower and as right.
-    cp -p "$(git -C "$here" rev-parse --path-format=absolute --git-path index)" "$index/index" 2> /dev/null \
-        || rm -f "$index/index"
+    # The throwaway index starts as a copy of the real one. The real index is the list of tracked
+    # files: `git add -A` keeps a tracked file that an ignore rule matches, and leaves out one the
+    # index does not list, so an identity from any other start could give two contents of such a
+    # file one tree. A checkout whose index is missing or cannot be copied therefore has no identity,
+    # and the stamp fails. The copy also spares hashing the files git already knows: only the
+    # changed ones are written to the repository. It keeps the index's modification time (-p): git
+    # trusts a file whose cached stat matches its entry unless the file is no older than the index,
+    # so a fresh time would hide a same-size edit made in the second git recorded for the file. An
+    # entry marked assume-unchanged or skip-worktree would hide an edit too; nothing here sets one.
+    real_index=$(git -C "$here" rev-parse --path-format=absolute --git-path index)
+    cp -p "$real_index" "$index/index" \
+        || die "the index $real_index cannot be copied: without the list of tracked files it holds, no identity can be told"
     tree=$(
         export GIT_INDEX_FILE="$index"/index
         git -C "$here" add -A && git -C "$here" write-tree
     )
     changes=clean
-    if [ "$tree" != "$(git -C "$here" rev-parse 'HEAD^{tree}')" ]; then
+    if [ "$tree" != "$head_tree" ]; then
         changes=$tree
         name=$name-$(printf %s "$changes" | cut -c1-8)
     fi
     echo "commit $commit"
     echo "changes $changes"
     echo "name $name"
+}
+
+# unmoved <identity>: the checkout must still be the code the identity names.
+unmoved() {
+    now=$(identity)
+    [ "$now" = "$1" ] && return 0
+    recorded_name=$(printf '%s\n' "$1" | part - name 2> /dev/null) || recorded_name="?"
+    now_name=$(printf '%s\n' "$now" | part - name)
+    die "the checkout is $now_name, no longer $recorded_name, the code the build recorded; build again"
 }
 
 built() {
@@ -94,11 +120,13 @@ cpu_model() {
     awk -F': ' '/^model name/ { model = $2 } END { gsub(/^ +| +$/, "", model); gsub(/ +/, " ", model); print model }' /proc/cpuinfo
 }
 
-# Where the kernel describes the cores, their clocks among them. MORK_STAMP_CPU_SYS is for
-# stamp-test alone, which points it at made-up cores to prove how each kind of machine is read.
-cpu_sys=${MORK_STAMP_CPU_SYS:-/sys/devices/system/cpu}
+# Where the kernel describes the machine: its cores and their clocks, its firmware's power profile
+# and its power supplies. MORK_STAMP_SYS is for stamp-test alone, which points it at a made-up
+# machine to prove how each kind is read.
+sys=${MORK_STAMP_SYS:-/sys}
+cpu_sys=$sys/devices/system/cpu
 
-# The CPU frequency governor of the online cores. It roughly doubles rob1's CPU timings between
+# The CPU frequency governor of the online cores. It roughly doubles CPU timings between
 # powersave and performance (L-B4FDU6J4UGHQGRBS) and budgets are judged on powersave
 # (D-CBCY4M2MH23FPM7A), so a line that is not plain powersave says so. When cores differ, it counts
 # the cores on each. A machine whose kernel scales no core's clock, such as a virtual one, has none;
@@ -125,6 +153,30 @@ governor() {
             else if (kinds == 1) print "governor " only (only == "powersave" ? "" : flag)
             else print "governor mixed (" named " cores)" flag
         }'
+}
+
+# The firmware's power profile (ACPI's platform_profile, which sets how far a laptop's CPU may boost
+# and for how long) and whether the machine runs on its mains supply: on a laptop each moves CPU
+# timings as the governor does. A machine whose firmware offers no profile reads `profile none`, and
+# one that describes no mains supply, such as a desktop or a virtual machine, `no mains described`.
+# A mains supply that does not say whether it is online, while none says it is, is unknown, and
+# refused.
+power() {
+    power_profile=$(cat "$sys/firmware/acpi/platform_profile" 2> /dev/null) || power_profile=""
+    power_supply="no mains described"
+    for supply in "$sys"/class/power_supply/*; do
+        [ "$(cat "$supply/type" 2> /dev/null)" = Mains ] || continue
+        case $(cat "$supply/online" 2> /dev/null) in
+            1) power_supply="on AC"; break ;;
+            0) [ "$power_supply" != "no mains described" ] || power_supply="on battery" ;;
+            *) power_supply=unknown ;;
+        esac
+    done
+    if [ "$power_supply" = unknown ]; then
+        echo "power unknown: a mains supply does not say whether it is online"
+    else
+        echo "power profile ${power_profile:-none}, $power_supply"
+    fi
 }
 
 # load <when>: the load average, and the busiest processes other than the one measuring.
@@ -228,6 +280,14 @@ check_governor() {
     esac
 }
 
+check_power() {
+    case "$1" in
+        "power unknown"*) die "the power profile or supply is unknown: $1" ;;
+        "power "?*) ;;
+        *) die "not a power line: $1" ;;
+    esac
+}
+
 verify() {
     for file in "$@"; do
         [ -f "$file" ] || die "$file is missing: a result without a stamp is not a measurement"
@@ -236,6 +296,7 @@ verify() {
         done
         check_gpu "$(grep '^gpu ' "$file")"
         check_governor "$(grep '^governor ' "$file")"
+        check_power "$(grep '^power ' "$file")"
     done
 }
 
@@ -266,6 +327,7 @@ begin() {
         echo "cpu-model $(cpu_model)"
         threads
         governor
+        power
         # The load is sampled before the start ticks, so that sampling is not part of the run.
         load before
         ticks before "$pid"
@@ -296,23 +358,28 @@ end() {
         echo "$gpu"
         echo "render-path $render_path"
     } >> "$file"
-    # A governor that changed during the run held it to two clocks, and no one names it: the stamp
-    # records it as unknown, which verify refuses.
-    began=$(grep '^governor ' "$file") now=$(governor)
-    if [ "$now" != "$began" ]; then
-        awk -v line="governor unknown: it changed during the run, from '${began#governor }' to '${now#governor }'" \
-            '/^governor / { print line; next } { print }' "$file" > "$file.governor"
-        mv "$file.governor" "$file"
-    fi
+    began=$(grep '^governor ' "$file")
+    unchanged governor "$(governor)"
+    unchanged power "$(power)"
     case "$began" in "governor powersave") ;; *) echo "stamp: flagged: $began" >&2 ;; esac
     verify "$file"
+}
+
+# unchanged <part> <its line now>: a governor or a power line that changed during the run held it to
+# two settings, and no one names which: end records the part as unknown, which verify refuses.
+unchanged() {
+    unchanged_began=$(grep "^$1 " "$file")
+    [ "$2" != "$unchanged_began" ] || return 0
+    awk -v part="$1" -v line="$1 unknown: it changed during the run, from '${unchanged_began#"$1" }' to '${2#"$1" }'" \
+        '$1 == part { print line; next } { print }' "$file" > "$file.changed"
+    mv "$file.changed" "$file"
 }
 
 command=${1:-}
 [ "$#" -gt 0 ] && shift
 case "$command" in
     identity) identity ;;
-    name) ! in_checkout || identity | awk '$1 == "name" { print $2 }' ;;
+    unmoved) [ "$#" -eq 1 ] || usage; unmoved "$@" ;;
     built) built "$@" ;;
     begin) [ "$#" -ge 3 ] || usage; begin "$@" ;;
     end) [ "$#" -ge 3 ] || usage; end "$@" ;;
@@ -321,6 +388,7 @@ case "$command" in
     share) [ "$#" -eq 1 ] || usage; share "$@" ;;
     share-over) [ "$#" -eq 1 ] || usage; share_over "$@" ;;
     governor) [ "$#" -eq 0 ] || usage; governor ;;
+    power) [ "$#" -eq 0 ] || usage; power ;;
     verify-folder)
         [ "$#" -eq 1 ] || usage
         [ -n "$(find "$1" -name '*.stamp')" ] || die "no stamp under $1: the run's results are not measurements"

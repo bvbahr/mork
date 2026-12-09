@@ -1,0 +1,12 @@
+#ifndef MORK_CLIENT_UNIT_TEST_H
+#define MORK_CLIENT_UNIT_TEST_H
+
+/* The client's C tests that need no display and no server, in one binary in every build (unit-test,
+   unit_test_main.c), counted by test_check.h; the UI host's are ui-test's. A subject adds its checks
+   function here and its call to main, its checks file to unit_sources and the sources it tests to
+   unit_tested_sources in scripts/build.sh (out of window_sources). */
+
+/* The `display:` line display_report prints for an X server (display_line_test.c). */
+void display_line_checks(void);
+
+#endif

@@ -1,9 +1,9 @@
 //! `mork-assets fetch <content> [--remote]`: makes sure the cache holds every file the pin names,
 //! with the pinned digests, that the compiled content folder `<content>` and the pin agree, and that
-//! every actor kind's model is a mob or a doll of the release in a pack content lists.
+//! every actor kind's model is a mob or a doll of the release in an asset pack the content lists.
 //! `--remote` also checks, with `git ls-remote`, that the release's tag still points at the pinned
 //! commit.
-//! `mork-assets unpack <content> <dir>`: fetches, then unpacks the packs into `<dir>` for the client
+//! `mork-assets unpack <content> <dir>`: fetches, then unpacks the asset packs into `<dir>` for the client
 //! to load.
 //! Run from the repository root; the cache location is `Cache::default_root`.
 
@@ -18,7 +18,8 @@ use mork_core::content::{ActorsContent, AssetsContent, Content};
 const PIN: &str = "assets/skelly-release.json";
 
 fn cache() -> Result<Cache, Box<dyn Error>> {
-    let root = Cache::default_root().ok_or("no cache folder: set MORK_CACHE, XDG_CACHE_HOME or HOME")?;
+    let root = Cache::default_root()
+        .ok_or("no cache folder: set MORK_CACHE, or XDG_CACHE_HOME or HOME to an absolute path")?;
     Ok(Cache::new(root))
 }
 
@@ -43,7 +44,7 @@ fn fetch(content: &str, remote: bool) -> Result<(), Box<dyn Error>> {
         Ok(bytes)
     };
     let manifest = get("manifest", &pin.manifest)?;
-    for (name, file) in &pin.packs {
+    for (name, file) in &pin.asset_packs {
         get(name, file)?;
     }
     Manifest::parse(&String::from_utf8(manifest)?)?.kinds(&actors, &assets)?;

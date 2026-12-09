@@ -15,7 +15,7 @@ use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
 use mork_core::protocol::Decline;
-use mork_core::thread_cpu;
+use mork_core::{clock, thread_cpu};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -58,8 +58,8 @@ pub struct ServerStats {
     /// Joins declined, by the server at the hello or for want of a seat or by the client on the
     /// announcement, counted by reason (`Decline::index`). No seat was taken by any of them.
     pub sessions_declined: [u64; REASONS],
-    /// Seats held now, until the sim has freed each one a client has left.
-    pub seats_held: u64,
+    /// Seats taken now, until the sim has freed each one a client has left.
+    pub seats_taken: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
     /// Sessions ended because their player joined again, which took the character over.
@@ -83,19 +83,19 @@ pub struct ServerStats {
     pub builds_denied: [u64; DENIALS],
     /// Builds the rules allowed that found no room in the store for another edited chunk.
     pub builds_unstored: u64,
-    /// Builds made while their player was held, as the sim cannot see what they would build on.
-    pub builds_held: u64,
-    /// Chunk asks held back because the client's ring of them was full: the client was asking
+    /// Builds made while their player was stalled, as the sim cannot see what they would build on.
+    pub builds_stalled: u64,
+    /// Chunk asks pushed back because the client's ring of them was full: the client was asking
     /// faster than the sim answers, and its control stream waited.
     pub want_pushbacks: u64,
-    /// Inputs held back because the client's ring of them was full: the client sent more than the
+    /// Inputs pushed back because the client's ring of them was full: the client sent more than the
     /// sim takes in a tick, and its input stream waited for the next.
     pub input_pushbacks: u64,
     /// Inputs that reached the sim after the tick they were made for, and so wait for the next
     /// boundary: one of a burst is applied, the newest, and the others are replaced by it.
     pub inputs_late: u64,
     /// Ticks a player stood still for want of the chunks around it: its residency was behind.
-    pub steps_held: u64,
+    pub steps_stalled: u64,
     /// Loads the generation threads had not finished when the sim needed them, which it waited for.
     pub load_overruns: u64,
     /// Every chunk around every player that the sim wants held is held, as of the last tick.
@@ -110,7 +110,7 @@ pub struct ServerStats {
     /// Everything the server's socket has carried, over `uptime`.
     pub link: MorkLinkStats,
     pub uptime: Duration,
-    /// The connections that hold a seat now, one reading each.
+    /// The connections that have a seat now, one reading each.
     pub connections: Vec<Traffic>,
     pub ended: EndedTraffic,
 }
@@ -135,7 +135,7 @@ impl ServerStats {
 
     /// Builds of players that changed nothing, for any reason.
     pub fn builds_ignored(&self) -> u64 {
-        self.builds_denied.iter().sum::<u64>() + self.builds_unstored + self.builds_held
+        self.builds_denied.iter().sum::<u64>() + self.builds_unstored + self.builds_stalled
     }
 
     /// Builds the rules denied for `reason`.
@@ -161,14 +161,14 @@ pub(crate) struct Counters {
     want_pushbacks: AtomicU64,
     input_pushbacks: AtomicU64,
     inputs_late: AtomicU64,
-    steps_held: AtomicU64,
+    steps_stalled: AtomicU64,
     load_overruns: AtomicU64,
     residency_settled: AtomicBool,
     chunks_followed: AtomicU64,
     columns_followed: AtomicU64,
     inputs_refused: AtomicU64,
     datagrams_dropped: AtomicU64,
-    seats_held: AtomicU64,
+    seats_taken: AtomicU64,
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
     sessions_declined: [AtomicU64; REASONS],
@@ -184,7 +184,7 @@ pub(crate) struct Counters {
     placings_applied: AtomicU64,
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
-    builds_held: AtomicU64,
+    builds_stalled: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
     ended_received_bytes: AtomicU64,
@@ -205,14 +205,14 @@ impl Default for Counters {
             want_pushbacks: AtomicU64::default(),
             input_pushbacks: AtomicU64::default(),
             inputs_late: AtomicU64::default(),
-            steps_held: AtomicU64::default(),
+            steps_stalled: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
             residency_settled: AtomicBool::default(),
             chunks_followed: AtomicU64::default(),
             columns_followed: AtomicU64::default(),
             inputs_refused: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
-            seats_held: AtomicU64::default(),
+            seats_taken: AtomicU64::default(),
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
             sessions_declined: std::array::from_fn(|_| AtomicU64::default()),
@@ -228,7 +228,7 @@ impl Default for Counters {
             placings_applied: AtomicU64::default(),
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
-            builds_held: AtomicU64::default(),
+            builds_stalled: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
             ended_received_bytes: AtomicU64::default(),
@@ -267,8 +267,8 @@ impl Counters {
         self.inputs_late.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn step_held(&self) {
-        self.steps_held.fetch_add(1, Relaxed);
+    pub(crate) fn step_stalled(&self) {
+        self.steps_stalled.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn load_overruns(&self, count: usize) {
@@ -293,11 +293,11 @@ impl Counters {
     }
 
     pub(crate) fn seat_taken(&self) {
-        self.seats_held.fetch_add(1, Relaxed);
+        self.seats_taken.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn seat_freed(&self) {
-        self.seats_held.fetch_sub(1, Relaxed);
+        self.seats_taken.fetch_sub(1, Relaxed);
     }
 
     pub(crate) fn character_replaced(&self) {
@@ -337,8 +337,8 @@ impl Counters {
         self.builds_unstored.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn builds_held(&self, count: usize) {
-        self.builds_held.fetch_add(count as u64, Relaxed);
+    pub(crate) fn builds_stalled(&self, count: usize) {
+        self.builds_stalled.fetch_add(count as u64, Relaxed);
     }
 
     pub(crate) fn session_started(&self) {
@@ -377,14 +377,14 @@ impl Counters {
             want_pushbacks: self.want_pushbacks.load(Relaxed),
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
-            steps_held: self.steps_held.load(Relaxed),
+            steps_stalled: self.steps_stalled.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
             chunks_followed: self.chunks_followed.load(Relaxed),
             columns_followed: self.columns_followed.load(Relaxed),
             inputs_refused: self.inputs_refused.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
-            seats_held: self.seats_held.load(Relaxed),
+            seats_taken: self.seats_taken.load(Relaxed),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
             sessions_declined: std::array::from_fn(|at| self.sessions_declined[at].load(Relaxed)),
@@ -400,7 +400,7 @@ impl Counters {
             placings_applied: self.placings_applied.load(Relaxed),
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
-            builds_held: self.builds_held.load(Relaxed),
+            builds_stalled: self.builds_stalled.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
             connections,
@@ -418,16 +418,17 @@ impl Counters {
 impl std::fmt::Display for ServerStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "tick: ticks {} missed {}", self.ticks, self.missed_ticks)?;
-        writeln!(f, "tick lateness [wall]: {}", self.lateness)?;
+        writeln!(f, "tick lateness [{}]: {}", clock::WALL, self.lateness)?;
         writeln!(f, "tick busy [{}]: {}", thread_cpu::CLOCK, self.busy_cpu)?;
-        writeln!(f, "tick busy [wall]: {}", self.busy_wall)?;
-        writeln!(f, "generation work [wall]: {}", self.world_work)?;
+        writeln!(f, "tick busy [{}]: {}", clock::WALL, self.busy_wall)?;
+        writeln!(f, "generation work [{}]: {}", clock::WALL, self.world_work)?;
         writeln!(
             f,
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",
             self.want_pushbacks, self.input_pushbacks, self.datagrams_dropped
         )?;
         writeln!(f, "inputs: late {} refused {}", self.inputs_late, self.inputs_refused)?;
+        writeln!(f, "residency: steps stalled {} load overruns {}", self.steps_stalled, self.load_overruns)?;
         writeln!(
             f,
             "sessions: started {} clean {} declined {} lost {} replaced {}; characters replaced {}",
@@ -442,7 +443,7 @@ impl std::fmt::Display for ServerStats {
         writeln!(
             f,
             "declined by reason: protocol {} worldgen {} structural {} content {} server full {}",
-            by(Decline::ProtocolVersion),
+            by(Decline::ProtocolDigest),
             by(Decline::WorldgenVersion),
             by(Decline::StructuralContent),
             by(Decline::FullContent),
@@ -462,8 +463,8 @@ impl std::fmt::Display for ServerStats {
         )?;
         write!(
             f,
-            "builds: applied {} breaks {} placings; ignored {} while held, {} with the store full, denied",
-            self.breaks_applied, self.placings_applied, self.builds_held, self.builds_unstored
+            "builds: applied {} breaks {} placings; ignored {} while stalled, {} with the store full, denied",
+            self.breaks_applied, self.placings_applied, self.builds_stalled, self.builds_unstored
         )?;
         for (reason, denied) in self.denials() {
             write!(f, " {reason:?} {denied}")?;

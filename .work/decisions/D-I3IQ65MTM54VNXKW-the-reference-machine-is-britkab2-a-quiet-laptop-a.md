@@ -1,0 +1,38 @@
+---
+status: accepted
+date: 2026-12-09
+read_if:
+  - you set or check a performance budget
+  - you measure frame, tick or memory costs
+  - a criterion names a machine to measure on
+  - you deploy a run to the reference machine
+refs:
+  - scripts/deploy.sh
+  - scripts/stamp.sh
+  - scripts/bundle-run.sh
+  - scripts/budget.sh#budget_run_measures
+supersedes:
+  - D-RT4GMB2MWNBOLGCO
+---
+
+# D-I3IQ65MTM54VNXKW The reference machine is britkab2, a quiet laptop agents measure on through deploy; rob1 stays the build host
+
+## Context
+rob1 (i7-6820HQ, Radeon HD 8890M, 32 GB), the reference machine since D-RT4GMB2MWNBOLGCO, is shared with other projects' sessions: at load 18 to 50 on 8 threads on 2026-12-08/09, the suite's judged runs and mesh-p50's series were void or never started. A budget judged on a machine other projects load measures their load.
+
+## Decision
+- The owner's call (2026-12-09): britkab2, a quiet laptop of the owner's (i5-8250U, 15 W, Intel UHD 620, 7.6 GB, Debian 13), is the reference machine. The game's budgets are judged there. AGENTS.md's Drive and this decision alone name it; records and code say "the reference machine".
+- Nothing is built or installed there: a measured run is a bundle that `mise run deploy` ships from the build host and runs under the measurement lock, held exclusively by the run.
+- rob1 is the build host: agents build there under its lock held shared. The suite's time stays judged there (D-4DCUEZRCVRYPM5K4) until the suite can run from shipped binaries (backlog).
+- Draws on agent1's own Plasma X11 session on :0 with the compositor off; deploy passes it as `MORK_DISPLAY=:0`.
+- Power: the platform profile balanced, on AC, the powersave governor; each recorded on every run's stamp, and a change during a run refuses the stamp.
+- Which GPU and memory D-CBCY4M2MH23FPM7A's GPU and memory budgets are for is deferred (the owner's call): a first drawn run on the UHD 620 is a data point, then the owner chooses on numbers. Until then those budgets stand as set for rob1's Radeon and judge nothing new.
+- turd1 stays a second data point, measured when the owner runs it. D-MGVB3Y5TZOICNH6Y stands for rob1's historical numbers.
+
+## Why
+Quiet (others' share 0.0 to 0.9 % over every counted run there), the owner's own, and reachable without the owner. Balanced is the conservative side: a budget met there holds at performance, and a player's laptop runs balanced; balanced repeated within 1 % on the bench. A display of agent1's own exposes nothing of the owner's session, and an uncomposited X11 one is the measurement path D-NBONQOCRU2UWE2FN asks for.
+
+## Consequences
+- The budgets set on rob1's numbers are re-judged on the reference machine, the GPU and memory ones after the deferred call.
+- Frame runs that measure (budget.sh#budget_run_measures: one of bundle-run.sh's measurements and, when it draws, not drawn in software), ui-screen among them (judged as a frame run is, frames_verdict), and world.sh are void on load, an unverified stamp and, when measured, a governor other than powersave (budget.sh), while evidence runs (doll-close, pitch) and software frame runs are neither waited for nor judged; bench and shot wait for a quiet target and are void when it is not quiet in time or not on powersave before they start (bundle-run.sh), but are not judged on the load during the run, and the starting power profile and supply are not judged (B-AHDLGENGYCIIONZC).
+- rob1's lock no longer gates measurements, only builds and the suite's timing.

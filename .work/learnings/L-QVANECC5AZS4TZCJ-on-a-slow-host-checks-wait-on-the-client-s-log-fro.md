@@ -2,7 +2,7 @@
 date: 2026-12-04
 read_if:
   - you write a check that drives a running client
-  - a check passes here and fails on rob1
+  - a check passes here and fails on a slower host
 refs:
   - scripts/env.sh#server_log_fresh
 ---
@@ -17,4 +17,4 @@ refs:
 - Repo scripts may rely only on POSIX tools and what setup provides; a tool present on one host (waitfor) broke every check on another.
 
 ## Why it matters
-The reference machine is the slow one (D-RT4GMB2MWNBOLGCO), so a check that holds only on a fast host fails exactly where measurements are taken.
+rob1, the reference machine until 2026-12-09, was the slow one, so a check that held only on a fast host failed exactly where measurements were taken.

@@ -8,4 +8,4 @@ created: 2026-12-04
 tools/assets checks a download's digest, and a later consumer that reopens the cached path after the check opens a window for a swapped file.
 
 ## Notes
-For the first slice that reads assets at run time: take the bytes ensure returns.
+The case exists: tools/assets/src/unpack.rs#unpack hands tar `cache.path_of(file)`, a cached path reopened after fetch verified the bytes in another call. Unpack the verified bytes (take the bytes ensure returns), or verify what tar reads.

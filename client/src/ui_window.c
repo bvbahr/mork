@@ -165,9 +165,12 @@ bool ui_window_open(UiWindow *ui, const Options *options)
         return false;
     }
     ui_render_allocate_from(&ui->draw_pool);
-    simgui_setup(&(simgui_desc_t){ .logger.func = slog_func });
-    ui_render_configure();
+    simgui_setup(&(simgui_desc_t){ .no_default_font = true, .logger.func = slog_func });
     ui->imgui = true;
+    if (!ui_render_configure(&ui->look)) {
+        ui_window_close(ui);
+        return false;
+    }
     report_block_frozen("ui", ui->block_bytes);
     return true;
 }
@@ -321,11 +324,17 @@ UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit)
     if (was_interactive != ui->rendered.interactive) {
         simgui_add_focus_event(ui->rendered.interactive);
     }
-    simgui_flush();
     if (core != nullptr) {
         cpu_scope_end(core, MorkTiming_Ui, scope);
     }
     return ui->rendered.intent;
+}
+
+void ui_window_flush(const UiWindow *ui)
+{
+    if (ui->imgui) {
+        simgui_flush();
+    }
 }
 
 void ui_window_draw(const UiWindow *ui)

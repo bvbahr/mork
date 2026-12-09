@@ -54,6 +54,10 @@ void actors_scene_upload(ActorsScene *scene);
 /* Inside the world's pass: the actors last uploaded, once there are any. */
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect);
 
+/* Prints the load the last upload drew, as `actors: <n> drawn, <t> triangles, <b> bones`, when the
+   scene has started. */
+void actors_scene_report(const ActorsScene *scene);
+
 /* After the core is shut down: the content block and the crowd go back to the heap. */
 void actors_scene_release(ActorsScene *scene);
 

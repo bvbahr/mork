@@ -24,7 +24,7 @@ use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::identity::MorkContentIdentity;
 use crate::protocol::{
-    CloseCode, Message, PROTOCOL_VERSION, Tag, actors_in, chunk_answer_in, column_answer_in, column_digests_in,
+    CloseCode, Message, PROTOCOL_DIGEST, Tag, actors_in, chunk_answer_in, column_answer_in, column_digests_in,
     digests_in,
 };
 use crate::shared::{Command, Event, Shared};
@@ -72,11 +72,11 @@ async fn forget(shared: &Shared, link: &Link, address: SocketAddr) -> Result<(),
     Ok(())
 }
 
-/// What a server answers to a hello that claims `protocol_version`, for a test to stand in for a
-/// client of another version: this core can speak no version but its own. It trusts any server,
+/// What a server answers to a hello that claims `protocol_digest`, for a test to stand in for a
+/// client of another protocol: this core can speak no protocol but its own. It trusts any server,
 /// as a player of its own with no pins, so no shipped build has it.
 #[cfg(feature = "test-peers")]
-pub async fn hello_as_version(address: SocketAddr, protocol_version: u32) -> Result<Message, Failure> {
+pub async fn hello_with_digest(address: SocketAddr, protocol_digest: u64) -> Result<Message, Failure> {
     let endpoint = open_endpoint(
         &Link {
             counters: Arc::default(),
@@ -90,7 +90,7 @@ pub async fn hello_as_version(address: SocketAddr, protocol_version: u32) -> Res
     let connection = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut scratch = Vec::new();
-    write_message(&mut send, &Message::Hello { protocol_version }, &mut scratch).await?;
+    write_message(&mut send, &Message::Hello { protocol_digest }, &mut scratch).await?;
     read_frame(&mut recv, &mut scratch).await?;
     let answer = Message::decode(&scratch).ok_or(Failure(MorkFailure::Protocol));
     close(&connection, CloseCode::Done);
@@ -241,7 +241,7 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
     let mut scratch = Vec::new();
     // What a previous join announced is not what this server is.
     shared.announce(MorkAnnouncement::default());
-    write_message(&mut send, &Message::Hello { protocol_version: PROTOCOL_VERSION }, &mut scratch).await?;
+    write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut scratch).await?;
 
     read_frame(&mut recv, &mut scratch).await?;
     match Message::decode(&scratch) {

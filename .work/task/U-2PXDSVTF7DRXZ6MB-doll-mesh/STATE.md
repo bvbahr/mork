@@ -20,16 +20,16 @@ The player is drawn as skelly's doll: the core assembles its mesh, and the playe
 In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#Thing) and the assembler
 (core/src/actors/assemble.rs#assemble) into the content block; a kind is a mob or a doll
 (core/src/actors/manifest.rs#KindFiles, core/src/actors/rigs.rs#Figure), the doll standing in its idle (core/src/actors/compose.rs#Doll::compose);
-the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
+the eye check at load (core/src/actors/doll.rs#Doll::validate_eye_height, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
-Out: the doll's layers (tasks 3 to 6); the figures.json entry and the role map's source (doll-load step 7).
+Out: the doll's layers (tasks 3 to 6); the dolls.json entry and the role map's source (doll-load step 7).
 The owner chose to keep the 1.8 m box and accept ceiling clipping.
 
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
   which the C API and the tests call.
-- The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
+- The role map is the kind's dolls content (core/src/content/dolls.rs#RoleMap), approved on the avatar-inline sheet;
   it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
 - A doll takes the C API's motion call; the attack, flinch and head-yaw calls are ignored on a doll at the call
   (core/src/actors/table.rs#Table::start_attack, #Table::start_flinch, #Table::set_head_yaw): its action and pitch
@@ -47,8 +47,8 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
 Owner answered standing-close = changes; diagnosed (Evidence, standing-close): the doll is as designed for
 D-IBHNQ4KHH6FS5FEP's 0.5 m voxel and stands on its floor in play; the close-up floated it. The owner kept the 0.5 m
 block and raised the doors (B-VWSFZWE4EIOCVC45). The stale actor placements behind side.png are fixed on
-task/doll-proportions; CI and its shots, then Fable re-check and merge. Eight-player animated proof remains slice task
-7, not this 300-actor stress run.
+task/doll-proportions, merged with origin/main; CI and its shots on the merge, then Fable re-check and merge.
+Eight-player animated proof remains slice task 7, not this 300-actor stress run.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -82,8 +82,8 @@ task/doll-proportions; CI and its shots, then Fable re-check and merge. Eight-pl
   and eye match the reference (doll-load step 8's role-map-independent cases,
   core/tests/actor_conformance.rs#doll_cases_match). Local: clippy clean; core lib 208, doll 17, actor_table 9,
   conformance 5, manifest 2, c_api 17 (serial) pass.
-- CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
-- CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
+- CI green at 9e19cd2: CI run 47999413352 (roobie/mork, before the move) (linux: check, test, pinned assets; windows).
+- CI green at f2a58f7 (the review's changes): CI run 48004072205 (roobie/mork, before the move).
 - rob1 crowd 300/600 via flock -x /home/agent1/scratch/mork/rob1.lock mise run deploy, 2026-12-08: exit 0, complete stamp, Radeon VERDE on :0, powersave, outside CPU 3.1% (below 7%). Provenance f3efc743b3-bded071c (uncommitted docs only). Actors-pump wall p50 808-815 us/p99 2784-2815 us; GPU actors p50 23040-23295 us/p99 23552-23728 us. Stress baseline, NOT eight-player proof or comparable to the old mob-only crowd. First frame 5162.183 ms exceeds 3 s, launch-to-init 4421.236 ms; content footprint 44.291 ms/load 11.152 ms, content block 2658688 bytes. Cold-start gap remains B-PYQWHCN7EXOY4HQR. Logs/stamp/viewpoint shots shelved at avatar/doll-mesh-2026-12-08; no owner visual acceptance claimed.
 - Added doll-close content overlay and deploy/bundle run for isolated close/side assembly shots. Reuses existing crowd spawn/renderer with one seeded player doll and explicitly labels scripted idle-pose movement; changes only local camera/window/render settings and actor count, not shared content. No on-host tests run for this increment; GitHub Actions validates it before rob1 visual capture.
 - Closer evidence captured from source 1eff1bd after GitHub CI 48130432720 passed (Linux/Windows). Deploy build succeeded but SSH localhost failed with permission denied; direct rob1 capture under the exclusive lock then produced isolated close/side PNGs using the same binaries. Visual evidence only: scripted idle pose above terrain, not grounded gameplay, gait proof or a valid deploy measurement. New owner sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json. Original avatar-inline sheet applied: clip source implemented and closer evidence delivered.
@@ -111,20 +111,29 @@ task/doll-proportions; CI and its shots, then Fable re-check and merge. Eight-pl
   frame it turned playable, which is the frame the camera's path starts, so the actors were never pumped again and
   every later viewpoint drew the first viewpoint's eye-relative placements (an offset of (-2.8, -0.8, -2.8) m, the
   corner's eye to the side's). doll-close's side.png showed no doll for the same reason.
-- The fix: a visit that has heard its ticks stays while its client says so, its time limit no longer running
-  (client/src/visit.h#Visit `stays`); the windowed client keeps the session while it draws actors and its camera flies
-  the path (client/src/window_main.c#stays_for_path). frames_run fails a run with a viewpoint shot after the session
-  ended (scripts/frames.sh); window-smoke, with no actors, still shoots its viewpoints after the session, so terrain
-  culling without one stays tested.
+- The fix, as merged with origin/main 1ce1e1f (whose played client brought the same `stays` to the visit,
+  client/src/visit.h#Visit): the windowed client keeps the session while it draws actors and its camera flies the path,
+  beside play and a measured window (client/src/window_main.c#stays_for_path, `app.visit.stays`). Every frames_run
+  fails on a viewpoint shot after the session ended, as pitch.sh already did, through frames_gates' last gate
+  (scripts/frames.sh#frames_held); window-smoke, with no actors, still shoots its viewpoints after the session, so
+  terrain culling without one stays tested. The watched player joins through the one headless-join helper pitch.sh's
+  players now use too (scripts/env.sh#player_join).
 
 ## Harvest
 - [x] backlog: idle sliding is already owned by task/locomotion U-HHY4JEQIQJ7DFSUV; no duplicate backlog item.
 - [x] learning: no new durable record needed for seating/mirroring: assemble.rs documents why and the bind-box/fault tests hold the contract. D-L5Z covers the assembler choice; copying the algorithm into prose would drift.
 - [x] learning: no new durable record needed for fixture-kind discovery: the generator and conformance tests carry it, with D-BRIC/L-FGWD documenting the reference rationale. Synthetic mob fixture coverage remains separate.
 - [x] perf: arena footprint and no-pump-allocation proof plus the valid rob1 stress baseline are in Evidence. The stress run is not eight-player proof; slice step 7 owns that gap. Cold launch and remaining parse attribution are performance backlog B-PYQWHCN7EXOY4HQR. Closer-shot timing is not judged or used to clear either gap.
-- [x] backlog: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; the owner raised them, B-VWSFZWE4EIOCVC45.
-- [x] backlog: B-CIRWSNYZCCMJIJB7 notes that frames_watched is the first half of its walker/watcher mechanism, and that
-  doll-close retires once the scripted walker gives grounded gait evidence.
+- [ ] backlog: generated doors (3 voxels, 1.5 m) are lower than the 1.8 m box; the owner raised them, B-VWSFZWE4EIOCVC45
+  (already recorded; nothing new to add).
+- [ ] backlog: add to B-CIRWSNYZCCMJIJB7's Notes: "- task/doll-mesh's scripts/doll-grounded.sh gives the watcher half
+  through frames.sh's `frames_watched=1` (a headless player joins first, idle, for the windowed client to watch). Once
+  the scripted walker gives grounded gait evidence, scripts/doll-close.sh and its set retire: the crowd's floating doll
+  is assembly evidence only."
+- [ ] perf: the windowed client now holds its session until its camera has flown the path whenever it draws actors, so
+  frame.sh and dig.sh, whose figures cover the whole visit, may now cover a visit longer than the ticks asked, where
+  the path outlasts them; a window run (crowd.sh) reads only its window. No measurement was retaken: the next rob1
+  baseline of frame and dig says whether the longer visit moved them. The doll-grounded run measures nothing.
 - [x] backlog: layout-aware bundle preparation recorded as B-YJRF3UB7MTJKWC56. Localhost SSH authentication is a host prerequisite for further formal deploy measurements, not a code fallback to add.
 
 ## Log

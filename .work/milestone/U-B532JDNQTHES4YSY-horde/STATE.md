@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - Hundreds of actors in view stay within the frame budget on rob1, with instanced GPU skinning and composer LOD
+  - Hundreds of actors in view stay within the frame budget on the reference machine, with instanced GPU skinning and composer LOD
   - Actors path through 3D voxel space, including stairs, ladders and climbing
   - Activity tiers and catch-up keep unwatched regions alive within a stated tolerance
   - Per-entity snapshot priorities keep bandwidth per client within a measured budget, and whether prediction widens to held items and actors is decided from measurements

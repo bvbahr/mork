@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: cornerstone
 date: 2026-12-08
 read_if:
   - you add a mod surface, a rule language or scripting

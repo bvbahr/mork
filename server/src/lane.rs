@@ -259,7 +259,7 @@ pub(crate) struct Lane {
     /// the session, so that the character is free for the join that waits for it.
     superseded: AtomicBool,
     superseding: Notify,
-    /// The seat's client's connection while it holds the seat, for the stats to read what it has carried.
+    /// The seat's client's connection while it has the seat, for the stats to read what it has carried.
     ticker: Mutex<Option<Ticker>>,
 }
 
@@ -349,7 +349,7 @@ impl Lane {
         }
     }
 
-    /// What the seat's client's connection has carried, while it holds the seat.
+    /// What the seat's client's connection has carried, while it has the seat.
     pub(crate) fn traffic(&self) -> Option<Traffic> {
         self.ticker().as_ref().map(Ticker::traffic)
     }

@@ -58,7 +58,7 @@ fn a_structural_change_moves_the_structural_identity() {
             "added kind",
             "{ 'actors.json': { kinds: { 'mork.a:first': overlay.new(test['actors.json'].kinds['mork.test:player']) } } }",
         ),
-        ("packs", "{ 'assets.json': { packs: ['skelly.bestiary', 'more'] } }"),
+        ("asset_packs", "{ 'assets.json': { asset_packs: ['skelly.bestiary', 'more'] } }"),
     ];
     for (name, changes) in structural {
         assert_ne!(identities(&scratch, name, changes).structural, base.structural, "{name} is structural");

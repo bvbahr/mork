@@ -31,6 +31,8 @@ typedef struct ActorsRenderer {
     sg_buffer vertices[MORK_MAX_ACTOR_KINDS];
     sg_buffer indices[MORK_MAX_ACTOR_KINDS];
     uint32_t index_counts[MORK_MAX_ACTOR_KINDS];
+    /* Each kind's bones, which every drawn actor of it poses. */
+    uint32_t bones[MORK_MAX_ACTOR_KINDS];
     uint32_t kind_count;
     sg_image palette;
     sg_view palette_view;
@@ -56,5 +58,14 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
 /* Inside the world's pass. */
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect);
+
+/* The load last uploaded: the actors drawn, the triangles their meshes hold, and the bones posed. */
+typedef struct ActorsLoad {
+    uint64_t actors;
+    uint64_t triangles;
+    uint64_t bones;
+} ActorsLoad;
+
+ActorsLoad actors_render_load(const ActorsRenderer *renderer);
 
 #endif

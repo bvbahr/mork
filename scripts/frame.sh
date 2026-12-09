@@ -8,4 +8,4 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
-frames_run frame "${1:-$frames_standing_ticks}" synced
+frames_run frame base "${1:-$frames_standing_ticks}" synced

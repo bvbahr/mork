@@ -54,7 +54,7 @@ pub struct ServerOptions {
     pub secret_seed: u64,
     /// What the server tells every client that joins about its build and content; the world's
     /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test
-    /// that plays a server of another version or content changes it, and nothing else does.
+    /// that plays a server of another protocol, worldgen or content changes it, and nothing else does.
     pub announcement: MorkAnnouncement,
 }
 
@@ -79,10 +79,9 @@ impl Server {
     /// palette, a worldgen or a habitus the code cannot run.
     pub fn start(options: ServerOptions, key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
-        if let Some(why) = options.blocks.fault().or_else(|| options.worldgen.fault(&options.blocks)) {
-            return Err(refused(why));
-        }
-        options.habitus_table.check_for_tick(options.content.tick_hz).map_err(refused)?;
+        options.blocks.validate().map_err(refused)?;
+        options.worldgen.validate_against_blocks(&options.blocks).map_err(refused)?;
+        options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         let Block { shared, sim, workshops } = Block::allocate(&options);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)

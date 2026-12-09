@@ -5,14 +5,14 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (rob1, D-RT4GMB2MWNBOLGCO)
+  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (D-I3IQ65MTM54VNXKW)
   - Content and mods load through the declarative pipeline; a new content entry that uses an existing mechanism needs no code change
 ---
 
 # project/mork
 
 ## Purpose
-Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts.
+Build the native, server/client successor to skelly's deadvox: a multiplayer voxel zombie-survival game, built properly from the start and taking only skelly's good parts. mork is the engine and platform it runs on, made so a second, different game can run on it too (D-3POLEMZNRYHNLS6C).
 
 ## Scope
 In:
@@ -35,7 +35,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
-- Reference machine rob1: an i7-6820HQ laptop with a 2013 Radeon HD 8890M, which agents measure on without the owner (D-RT4GMB2MWNBOLGCO). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
+- Reference machine: named in AGENTS.md's Drive, a laptop of the owner's that agents measure on without the owner (D-I3IQ65MTM54VNXKW). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
 - Process: dev-proc for work; dert for reviews and owner questions.
@@ -143,3 +143,63 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-08 drive: merge 3 of 3 since the review at 5bafd87 (task/ci-shots, cfe2f47, CI 48170512156); overarching review 5 due
 - 2026-12-08 drive: merge 1 of 3 since the review at 93a4f01 (task/stamp-racy-index into suite-stamp's work); overarching review 5 running on 93a4f01
 - 2026-12-08 drive: merge 2 of 3 since the review at 93a4f01 (task/tick-waits, CI 48174267451); review 5's D-CBCY fixes applied with it
+- 2026-12-09 drive: merge 3 of 3 since the review at 93a4f01 (task/naming-calls via naming-calls-2, a334563, CI 48179505055); overarching review 6 due, the first by pi -p with the review-model
+- 2026-12-09 drive: owner (2026-12-09) asks each stack-retrospective friction looked into properly, and reserves every slot that frees for these four meta units before other work
+- 2026-12-09 drive: owner answered drive-calls/2026-12-09-backlog-curation: apply the curation with Fable's corrections (after review 6's fixes merge); a waiting step is 'stalled', 'held' stays the chunks; rename the near view (connect-to-near-meshed, 'the near part of the view distance', 'the whole view distance')
+- 2026-12-09 drive: overarching review 6 applied (merge 36b5990, CI 48185317826); the merge count restarts: next merge is 1 of 3 since the review at 36b5990
+- 2026-12-09 drive: merged task/backlog-curation (152 to 127 items, records only); drive: merge 1 of 3 since the review at 36b5990
+- 2026-12-09 drive: owner (2026-12-09) gives britkab2.lan as the reference machine; opened task/reference-machine (U-TSDTZCY6GIJCNULY), project-meta, next free slot
+- 2026-12-09 drive: owner answered drive-calls/2026-12-09-api-version: fix now; the build stamps the header's checksum (E); rename to digest (MORK_API_DIGEST), 'mork owes no-one backwards compat'. task/api-version-bumps implements it after pitch and validate-one-way land.
+- 2026-12-09 drive: merged task/keys-stop; drive: merge 2 of 3 since the review at 36b5990
+- 2026-12-09 drive: merged task/validate-one-way (API 22); drive: merge 3 of 3 since the review at 36b5990, overarching review 7 is due
+- 2026-12-09 drive: overarching review 7 (pi) at f2259a0: 7 findings, all applied (records fixed, B-UTNSYI7UAKWH5JEE, B-JBYTBGQYNZ6XL2LA); the count restarts
+- 2026-12-09 drive: merged task/api-version-bumps (the build-stamped MORK_API_DIGEST; CI 48193309929 green on 602ccd8); drive: merge 1 of 3 since the review at 2d9d36a
+- 2026-12-09 drive: merged task/near-view-rename (B-3VBG done); started task/readable-font (owner: Intel One Mono); drive: merge 2 of 3 since the review at 2d9d36a
+- 2026-12-09 drive: merged task/play-in-eyes (CI 48196452451 green), awaiting the owner's play; drive: merge 3 of 3 since the review at 2d9d36a, overarching review 8 is due
+- 2026-12-09 drive: overarching review 8 at 84d34c2 (review-overarching-2026-12-09c.md): 6 findings, 4 record fixes applied, 2 backlog; drive: merge 0 of 3 since the review at 84d34c2. Started suite-lead-time O1+O2 (owner's sheet); demo server up at 84d34c2
+- 2026-12-09 owner: mork is a platform; deadvox its first game, a 3D terrarioid a second (D-3POLEMZNRYHNLS6C); the riff is on the shelf (riffs/3d-terrarioid.md)
+- 2026-12-09 drive: merged task/pitch (CI 48201832829), owner's up-shares 20/40/40 applied; drive: merge 1 of 3 since the review at 84d34c2
+- 2026-12-09 drive: merged task/reference-machine (D-I3IQ65MTM54VNXKW: britkab2 is the reference machine); merge 2 of 3 since the review at 84d34c2
+- 2026-12-09 owner (sheet decision-weight): decisions carry importance (cornerstone, structural; local is its absence). The five the owner confirmed are marked cornerstone: D-3POLEMZNRYHNLS6C, D-KLDRXVXUNT5YLWRL, D-276Z5EFVMZJ73CIW, D-B55FU43Y54ZJ5EEM, D-EXHBTKQYWWCHTYMC. Structural proposals and any further cornerstone candidates go on a Fable-checked sheet.
+- 2026-12-09 For overarching review 9 (from the importance sweep): D-RU4GBQ3TL5VLVQQ4 (live composer) is restated by D-BRIC4XEFD4VCJ7SO without being superseded; D-MGVB3Y5TZOICNH6Y (rob1's Radeon as the reference GPU) still reads as current though D-I3IQ65MTM54VNXKW moved the reference machine; D-T5XZ24HUDQ6WR2KP's 'enemies are dumb' and D-ACRGUUGY43XFEXGW's hordes are recorded as engine decisions, which D-3POLEMZNRYHNLS6C places in deadvox's content.
+- 2026-12-09 owner (sheet decision-importance): D-PSG42SGCEEZ762OS (static allocation) is a cornerstone, the sixth; all 24 proposed are structural. The borderline question is still open.
+- 2026-12-09 owner (sheet decision-importance, borderline): D-IBHNQ4KHH6FS5FEP (half-metre voxel) is structural; the other borderline ones stay local. Sheet applied.
+- 2026-12-09 drive: started task/trial-instruments (slice/limits' first unit); running: readable-font, digest-first, suite-lead-time (CI), trial-instruments
+- 2026-12-09 drive: merged and closed task/suite-lead-time (O1, O2); merge 3 of 3 since the review at 84d34c2: overarching review 9 due
+- 2026-12-09 drive: suite-lead-time closed (merge 3 of 3); overarching review 9 running; started ci-no-pr, quad-bound, build-compiles-content
+- 2026-12-09 drive: overarching review 9 done at 5dcdad3 (report review-overarching-2026-12-09d.md; owner calls on shelf review-9); merge 0 of 3 since the review at 5dcdad3
+- 2026-12-09 drive: origin is now bvbahr/mork (owner); CI dispatched there through mise x -- gh; secret-guard merged in agentic-tools; digest-first's merge CI moved to bvbahr; sheets open: review-9, digest-gate
+- 2026-12-09 drive: merged and closed ci-no-pr, quad-bound, build-compiles-content, trial-instruments and digest-first (merge/batch3, CI 48224739858 green); merges 1 to 5 since the review at 031ee3d, so overarching review 10 is due
+- 2026-12-09 drive: overarching review 10 done (report review-overarching-2026-12-09e.md): 8 findings, all the lead's; 3 backlog items, 5 record fixes. Merges count from here.
+- 2026-12-09 drive: merged readable-font (awaits the owner's play) and door-height (closed); merge 2 of 3 since the review at ff1c1b3
+- 2026-12-09 drive: steady-ticks-flake merged and closed; merge 3 of 3 since the review at ff1c1b3, so overarching review 11 is due
+- 2026-12-09 drive: overarching review 11 done (review-overarching-2026-12-09f.md): 6 findings, all the lead's; 1 backlog item, 5 record fixes. Demo at 57817a6 (new data folder) for the owner's play: font, doors, keys-stop, play-in-eyes. Merges count from here.
+- 2026-12-09 drive: stamp-identity merged and closed (a build identity needs the real index); merge 1 of 3 since the review at edcc285
+- 2026-12-09 drive: block-key-reasons merged and closed; merge 2 of 3 since the review at edcc285
+- 2026-12-09 drive: stalled-names merged and closed; merge 3 of 3 since the review at edcc285: overarching review 12 due
+- 2026-12-09 drive: ticks-given merged and closed; merge 1 of 3 since review 12 (running at 29d29bb)
+- 2026-12-09 drive: overarching review 12 at 29d29bb (pi, Fable-verified): records fixed (D-WOOM, D-WBK5, D-4CXQ, L-A7M3, L-DWIW, B-2FX4, B-JJEY), backlog B-VM2A6U3LG2G2JISN and B-IOGYWWEW6LCSOPLY, notes on B-JBYT and B-BCBM, sheet drive-calls/2026-12-09-overarching-12 (D-WBK5's rank, a frame's stall); report review-overarching-2026-12-09g.md
+- 2026-12-09 drive: protocol-digest merged and closed (the wire's identity is PROTOCOL_DIGEST, D-4Y4EBIKXBMFBDA77); merge 2 of 3 since review 12
+- 2026-12-09 drive: analyzer-key merged and closed; merge 3 of 3 since review 12 at 29d29bb: overarching review 13 due
+- 2026-12-09 drive: timing-names merged and closed; merge 1 of 3 since review 13 (at 716cdd2)
+- 2026-12-09 drive: runs-drawn merged and closed; merge 2 of 3 since review 13
+- 2026-12-09 drive: overarching review 13 at 716cdd2 applied (report review-overarching-2026-12-09h.md); one owner call on drive-calls/2026-12-09-overarching-13.ask.json; the judged suite is now mise run test --measured, run bare, once quiet-before-lock lands
+- 2026-12-09 drive: quiet-before-lock merged and closed; merge 3 of 3 since review 13 (at 716cdd2), so review 14 is due. The judged suite is now mise run test --measured, run bare.
+- 2026-12-09 drive: player-folder merged and closed; merge 1 of 3 since review 14 (at 73f370a)
+- 2026-12-09 drive: xwayland-composited merged and closed; merge 2 of 3 since review 14. rob1's root filled (87G of stale build outputs); the lead removed those of deleted checkouts not listed by any clone (24G freed)
+- 2026-12-09 drive: validation-shape merged and closed; merge 3 of 3 since review 14 (at 73f370a); review 15 due once review 14 is applied
+- 2026-12-09 drive: build-provenance merged and closed; merge 1 of 3 since review 15 (pending)
+- 2026-12-09 drive: window-clean-end merged and closed
+- 2026-12-09 drive: refusal-bounds merged and closed (B-5AUJ done); merge 2 of 3 since review 15 (pending). It moves PROTOCOL_DIGEST: the demo is rebuilt at the next play
+- 2026-12-09 drive: void-rung merged and closed (B-XLIB done). Count since review 14 closed its window at validation-shape: build-provenance, window-clean-end, refusal-bounds and void-rung are 4 merges; review 15 is overdue behind review 14's pi run and covers them all
+- 2026-12-09 drive: deploy-lock merged and closed (B-TEIZ done); 5 merges since review 14's window closed, review 15 overdue
+- 2026-12-09 drive: overarching review 14 at 953efd3, covering review 15's range (716cdd2..de826c8; its first pi run stalled and was stopped): four record and doc fixes applied, backlog B-HKCI, owner calls on drive-calls/2026-12-09-overarching-14. The merge count restarts here
+- 2026-12-09 drive: twist-order merged (batch24, CI 48243784557), harvested into D-GNKQZ3VRTUWMPDFC and closed; merge 1 of 3 since the review at 89b11b8
+- 2026-12-09 drive: prune-builds merged (batch25, CI 48244283427), harvested and closed; its unattended --remove on drive-calls/2026-12-09-prune-builds; merge 2 of 3 since the review at 89b11b8
+- 2026-12-09 drive: pump-cpu and bundle-runs merged (batch27 over batch26, CI 48246343155), harvested and closed; merges 3 and 4 since the review at 89b11b8: overarching review 15 due
+- 2026-12-09 drive: wine-quiet merged (batch28, CI 48246964840), harvested and closed; merge 5 since the review at 89b11b8, review 15 running
+- 2026-12-09 drive: overarching review 15 at e373e57 (89b11b8..0b2ced5): D-ZPKO, B-TTBU and a replica comment fixed; backlog B-COWK and B-EPGF; D-NBON's rank on drive-calls/2026-12-09-overarching-15. The merge count restarts here
+- 2026-12-09 drive: evidence-runs (batch29, CI 48249331891) and schema-identity (batch30, CI 48249672661) merged, harvested and closed; merges 1 and 2 of 3 since the review at e373e57
+- 2026-12-09 drive: count-between (batch31, CI 48250304117) merged, harvested and closed; merge 3 of 3 since the review at e373e57: overarching review 16 due
+- 2026-12-09 drive: overarching review 16 at 69fe64c (0b2ced5..56d7a53): limits DESIGN and STATE, B-Y4FB fixed; backlog B-G6JA, B-4CGA; no owner call. The merge count restarts here
+- 2026-12-09 drive: unpack-once (batch32, CI 48251895858) merged, harvested and closed; merge 1 of 3 since the review at a5cc703

@@ -1,14 +1,23 @@
 #!/bin/sh
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
-# and the line the client prints for its GPU must be one the stamp accepts. Then that the suite's
+# and the line the client prints for its GPU must be one the stamp accepts, and each kind of
+# machine's governor and power must read as the stamp says; that the identity is the checkout's own,
+# that no command takes an identity that failed for one, and that a bundle refuses a checkout that
+# moved since its build. Then that the suite's
 # judgement of its own run (budget.sh's budget_judge) voids each measured run that does not count,
 # failed or not, and leaves an unmeasured one unjudged; that a run's stamp is ended for that
-# judgement as the run got (budget_stamp_end); and that a measured run waits for a quiet host
-# (budget_wait_quiet), and is void when none comes within its longest wait or its governor is not
-# powersave.
+# judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
+# rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
+# client's failure or its frames' gates (frames_judge), while evidence, which measures nothing
+# (budget_run_measures), is neither waited for nor judged void; and that a run waits for a quiet
+# host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
+# governor is not powersave, that a measured run takes the lock itself, waits without it and judges
+# the load again under it, and that a run that measures does not wait again once it holds the lock
+# (budget_run_wait), while one that measures nothing takes it without the wait (budget_lock_exclusive).
 set -eu
 . "$(dirname "$0")/env.sh"
-. "$(dirname "$0")/budget.sh"
+# frames.sh sources budget.sh, and gives the lines a frame run reports.
+. "$(dirname "$0")/frames.sh"
 stamp=$here/scripts/stamp.sh
 work=$run_dir/stamp-test
 rm -rf "$work"
@@ -97,7 +106,8 @@ esac
 # <core>...: each core is a governor's name, `none` for a core without frequency scaling, `blank` for
 # one whose governor file is empty, `missing` for one without it, or `offline`.
 governed() {
-    cores=$work/cpus-$1 want=$2
+    machine=$work/cpus-$1 want=$2
+    cores=$machine/devices/system/cpu
     shift 2
     mkdir -p "$cores"
     number=0
@@ -112,7 +122,7 @@ governed() {
         esac
         number=$((number + 1))
     done
-    line=$(MORK_STAMP_CPU_SYS=$cores "$stamp" governor)
+    line=$(MORK_STAMP_SYS=$machine "$stamp" governor)
     case $line in
         "$want"*) ;;
         *) echo "stamp-test: cores $* read as '$line', not '$want...'" >&2; failed=1 ;;
@@ -129,6 +139,43 @@ governed partly "governor unknown: 1 of 3 cores name none" powersave none powers
 governed missing "governor unknown: 1 of 2 cores name none" powersave missing
 governed blank "governor unknown: 1 of 2 cores name none" powersave blank
 governed empty "governor unknown: no core is described"
+
+# How each kind of machine's power is read, from made-up firmware and supplies: powered <name> <line
+# wanted> <profile> <supply>...: the profile is the firmware's, or `-` for none; each supply is
+# `ac:<online>` for a mains supply, `ac:-` for one that does not say, or `battery`.
+powered() {
+    machine=$work/power-$1 want=$2 profile=$3
+    shift 3
+    mkdir -p "$machine/firmware/acpi" "$machine/class/power_supply"
+    [ "$profile" = - ] || echo "$profile" > "$machine/firmware/acpi/platform_profile"
+    number=0
+    for supply in "$@"; do
+        folder=$machine/class/power_supply/supply$number
+        mkdir -p "$folder"
+        case $supply in
+            battery) echo Battery > "$folder/type" ;;
+            ac:-) echo Mains > "$folder/type" ;;
+            ac:*) echo Mains > "$folder/type"; echo "${supply#ac:}" > "$folder/online" ;;
+        esac
+        number=$((number + 1))
+    done
+    line=$(MORK_STAMP_SYS=$machine "$stamp" power)
+    [ "$line" = "$want" ] || { echo "stamp-test: power $profile $* read as '$line', not '$want'" >&2; failed=1; }
+}
+powered laptop "power profile balanced, on AC" balanced battery ac:1
+powered unplugged "power profile performance, on battery" performance ac:0 battery
+powered two-mains "power profile balanced, on AC" balanced ac:0 ac:1
+powered desktop "power profile none, no mains described" -
+powered unreadable "power unknown: a mains supply does not say whether it is online" balanced ac:-
+{ without "$good" '^power '; echo "power unknown: a mains supply does not say whether it is online"; } > "$work/unknown-power.stamp"
+fails "a stamp whose power is unknown" "$stamp" verify "$work/unknown-power.stamp"
+# A run whose power line changed held it to two settings: its end records it as unknown, and is refused.
+{ without "$begun" '^power '; echo "power profile unlike any machine's"; } > "$work/power-changed.stamp"
+fails "a run whose power profile changed" "$stamp" end "$work/power-changed.stamp" $$ headless
+case $("$stamp" part "$work/power-changed.stamp" power) in
+    "unknown: it changed during the run"*) ;;
+    *) echo "stamp-test: a power line that changed during the run is not recorded as unknown" >&2; failed=1 ;;
+esac
 
 # The identity: clean reads clean, and any change in content changes it, an untracked file too,
 # while undoing the change brings it back. It runs as a copy of the script in a throwaway repository.
@@ -157,9 +204,70 @@ rewrite one
 [ "$(changes)" = clean ] || { echo "stamp-test: undoing an edit does not read clean" >&2; failed=1; }
 echo new > "$repo/untracked"
 [ "$(changes)" != clean ] || { echo "stamp-test: an untracked file left the checkout clean" >&2; failed=1; }
+# A tracked file that an ignore rule matches is part of the identity, which only the real index's list
+# of tracked files tells: without an index to copy, the stamp fails rather than leave the file out.
+rm "$repo/untracked"
+echo ignored > "$repo/.gitignore"
+echo one > "$repo/ignored"
+git -C "$repo" add -f .gitignore ignored
+git -C "$repo" -c user.name=test -c user.email=test@test commit -q -m ignored
+echo two > "$repo/ignored"
+[ "$(changes)" != clean ] || { echo "stamp-test: an edit to a tracked, ignored file left the checkout clean" >&2; failed=1; }
+mv "$repo/.git/index" "$work/index"
+if "$repo/scripts/stamp.sh" identity > "$work/out" 2>&1 || ! grep -q 'cannot be copied' "$work/out"; then
+    echo "stamp-test: a checkout without its index was given an identity, or refused for another reason:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+# The real checkout's identity, for the cases below.
+"$stamp" identity > "$work/identity-a"
+# No command that reads the identity turns its failure into success; an empty identity is what a
+# swallowed failure would compare equal to.
+fails "a run begun where no identity can be told" "$repo/scripts/stamp.sh" begin "$work/no-identity.stamp" test $$
+fails "a run begun on a build's identity where the checkout's cannot be told" \
+    "$repo/scripts/stamp.sh" begin "$work/no-identity.stamp" test $$ "$work/identity-a"
+fails "an unmoved checkout where no identity can be told" "$repo/scripts/stamp.sh" unmoved ""
+mv "$work/index" "$repo/.git/index"
+# Nor outside a checkout of its own, as in a bundle shipped inside another repository, whose identity
+# is not the bundle's.
+mkdir -p "$repo/loose/scripts"
+cp "$stamp" "$repo/loose/scripts/stamp.sh"
+fails "an identity outside a checkout" "$repo/loose/scripts/stamp.sh" identity
+fails "an unmoved checkout outside a checkout" "$repo/loose/scripts/stamp.sh" unmoved "$("$repo/scripts/stamp.sh" identity)"
+rm -r "$repo/loose"
+# The identity reads the checkout's own index, never one a caller's GIT_INDEX_FILE names: an empty
+# one would leave out the tracked, ignored file, and read the clean checkout as changed.
+echo one > "$repo/ignored"
+[ "$(changes)" = clean ] || { echo "stamp-test: putting the tracked, ignored file back does not read clean" >&2; failed=1; }
+GIT_INDEX_FILE=$work/foreign-index git -C "$repo" read-tree --empty
+[ "$(export GIT_INDEX_FILE="$work/foreign-index"; changes)" = clean ] \
+    || { echo "stamp-test: the identity read the index a caller's GIT_INDEX_FILE named" >&2; failed=1; }
+# What a build or a bundle takes from the checkout must be the code the build recorded: an edit to a
+# file, or a new one, between the two stops the bundle, and undoing it lets it go on.
+recorded=$("$repo/scripts/stamp.sh" identity)
+passes "an unmoved checkout" "$repo/scripts/stamp.sh" unmoved "$recorded"
+rewrite two
+fails "a checkout edited since the build" "$repo/scripts/stamp.sh" unmoved "$recorded"
+rewrite one
+passes "a checkout whose edit was undone" "$repo/scripts/stamp.sh" unmoved "$recorded"
+echo new > "$repo/new-script.sh"
+fails "a checkout with a file new since the build" "$repo/scripts/stamp.sh" unmoved "$recorded"
+rm "$repo/new-script.sh"
+# bundle.sh itself refuses before it takes anything, here on a build whose identity files name code
+# the checkout is not. Its output folder is the test's own, so no build's files are read.
+mkdir -p "$work/bundle-out/linux" "$work/bundle-out/cargo/release"
+{ without "$work/identity-a" '^name '; echo "name moved"; } > "$work/bundle-out/linux/identity"
+cp "$work/bundle-out/linux/identity" "$work/bundle-out/linux/world-test.identity"
+cp "$work/bundle-out/linux/identity" "$work/bundle-out/cargo/release/identity"
+if env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" "$here/scripts/bundle.sh" > "$work/out" 2>&1 \
+    || ! grep -q 'no longer moved, the code the build recorded' "$work/out" \
+    || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
+    echo "stamp-test: a bundle of a checkout that moved since its build was made, or refused for another reason:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 # A client and a server built from different code, or by a build that did not finish, name nothing.
-"$stamp" identity > "$work/identity-a"
 { cat "$work/identity-a"; echo "name other"; } > "$work/identity-b"
 passes "one build's identity" "$stamp" built "$work/identity-a" "$work/identity-a"
 fails "two different builds" "$stamp" built "$work/identity-a" "$work/identity-b"
@@ -259,6 +367,7 @@ judged void "a measured run beside busy other processes, over its time" 130 0 "$
 judged void "a measured run off powersave" 100 0 "$work/performance.stamp" exclusive
 judged void "a measured run on a machine that scales no core's clock" 100 0 "$work/no-governor-judged.stamp" exclusive
 judged void "a measured run whose stamp does not hold" 100 0 "$work/unknown-governor.stamp" exclusive
+judged void "a measured run whose power is unknown" 100 0 "$work/unknown-power.stamp" exclusive
 judged unjudged "a run that held the lock shared" 100 0 "$work/counts.stamp" shared
 judged unjudged "a run that did not hold the lock" 130 0 "$work/busy.stamp" none
 judged unjudged "a run on a host that names no lock" 100 0 "$work/counts.stamp" exclusive ""
@@ -270,14 +379,23 @@ judged void "a measured run off powersave, whose tests failed" 60 100 "$work/per
 judged unjudged "a run that did not hold the lock, whose tests failed" 60 100 "$work/busy.stamp" none
 
 # How a run's stamp is ended for its judgement (budget_stamp_end), from copies of the begun stamp: a
-# failed run whose client named no GPU is stamped headless, and one whose client named it draws; one
-# whose governor changed is still ended, for the judgement to void; a passed run whose client named
-# no GPU is not ended.
-# ended <ends|refused> <what> <status> <begun stamp> <client log> [gpu wanted]
+# failed run whose client named no GPU is stamped headless, and one whose client named it draws, and a
+# run that names no client log is headless; one whose governor or power changed is still ended, for
+# the judgement to void; a passed run whose client named no GPU is not ended, and fails, as does a
+# failed one whose stamp another script began, with its own status: an instrument failure.
+# ended <ends|refused> <what> <status> <begun stamp> <client log, or - for none> [gpu wanted]
 ended() {
     verdict=$1 what=$2 ran=$3 log=$5 want=${6-}
     cp "$4" "$work/ended.stamp"
-    if budget_stamp_end "$work/ended.stamp" $$ "$ran" "$log" "window on X display :0" > "$work/out" 2>&1; then
+    if [ "$log" = - ]; then
+        set -- "$work/ended.stamp" $$ "$ran"
+    else
+        set -- "$work/ended.stamp" $$ "$ran" "$log" "window on X display :0"
+    fi
+    status=0
+    # It ends the run when it fails, so it runs in a subshell, where $$ is still this script.
+    (budget_stamp_end "$@") > "$work/out" 2>&1 || status=$?
+    if [ "$status" -eq 0 ]; then
         [ "$verdict" = ends ] || { echo "stamp-test: $what was ended:" >&2; cat "$work/out" >&2; failed=1; }
         gpu=$("$stamp" part "$work/ended.stamp" gpu)
         case $gpu in
@@ -286,39 +404,310 @@ ended() {
         esac
     else
         [ "$verdict" = refused ] || { echo "stamp-test: $what was not ended:" >&2; cat "$work/out" >&2; failed=1; }
+        refused_with=$ran
+        [ "$ran" -ne 0 ] || refused_with=1
+        [ "$status" -eq "$refused_with" ] \
+            || { echo "stamp-test: $what exited $status, not $refused_with:" >&2; cat "$work/out" >&2; failed=1; }
     fi
 }
 { without "$begun" '^governor '; echo "governor unlike any machine's"; } > "$work/governor-changed-begun.stamp"
 ended ends "a failed run whose client named no GPU" 100 "$begun" "$work/absent.log" "none: "
 ended ends "a failed run whose client named its GPU" 100 "$begun" "$work/radeon.log" "vendor AMD "
 ended ends "a failed run whose governor changed" 100 "$work/governor-changed-begun.stamp" "$work/absent.log" "none: "
+{ without "$begun" '^power '; echo "power profile unlike any machine's"; } > "$work/power-changed-begun.stamp"
+ended ends "a failed run whose power changed" 100 "$work/power-changed-begun.stamp" "$work/absent.log" "none: "
+ended ends "a headless run whose power changed" 0 "$work/power-changed-begun.stamp" - "none: "
 ended refused "a passed run whose client named no GPU" 0 "$begun" "$work/no-gpu.log"
+awk '$1 == "ticks-before" { $5 = 1 } { print }' "$begun" > "$work/other-script-begun.stamp"
+ended refused "a failed run whose stamp another script began" 100 "$work/other-script-begun.stamp" -
 
-# A measured run waits for a quiet host before it starts, for at most its longest wait, on made-up
-# cores for its governor. Over short samples: a limit no share exceeds lets it start at once, and
-# one every share exceeds, waited for not at all, leaves it void; a governor other than powersave
-# leaves it void at once.
-# waited <start|void> <what> <others' limit in percent> <cores> <why the run is void>
+# A run that measures is judged once its stamp ends by the suite's rules, but the governor's only when
+# it is measured; its own reason, when it gives one, voids it too.
+# run_judged <counts|void> <what> <stamp> <exclusive|none> <the run's own reason>
+run_judged() {
+    verdict=$1 what=$2
+    case $verdict in
+        counts) want=0 ;;
+        void) want=$budget_void ;;
+    esac
+    case $4 in
+        exclusive) set -- "$@" flock -x "$lock" ;;
+    esac
+    run_stamp=$3 run_why=$5
+    shift 5
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    "$@" env TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK="$lock" \
+        sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_verdict "the run" "$2" "$3"' \
+        run_judged "$here" "$run_stamp" "$run_why" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    lines=$(grep -c "^the run is void, neither pass nor fail: " "$work/out" || true)
+    [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
+        || { echo "stamp-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+}
+run_judged counts "a measured run that measures and counts" "$work/counts.stamp" exclusive ""
+run_judged void "a measured run that measures off powersave" "$work/performance.stamp" exclusive ""
+run_judged counts "an unmeasured run that measures off powersave" "$work/performance.stamp" none ""
+run_judged void "an unmeasured run that measures beside busy other processes" "$work/busy.stamp" none ""
+run_judged void "an unmeasured run that measures whose stamp does not hold" "$work/unknown-power.stamp" none ""
+run_judged void "a run that measures and gives its own reason" "$work/counts.stamp" none "its window was short"
+
+# A frame run that measures is judged void before anything fails it (frames_judge): a power line
+# that changed during it, or a window that closed short, voids it even when its client failed or its
+# frames fail a gate, while one that holds fails by that gate. Each case is a window run whose GPU
+# left half its frames untimed. How a stamp ends is proven above, and each end costs a sample of the
+# machine's load, so here a stand-in for stamp.sh ends a stamp that has ended already: it verifies it,
+# as the real end does last, refusing one whose power is unknown, as it refuses one whose power
+# changed.
+frames_fake=$work/frames-fake
+mkdir -p "$frames_fake/scripts"
+cat > "$frames_fake/scripts/stamp.sh" << EOF
+#!/bin/sh
+set -eu
+case \$1 in
+    end) exec '$here/scripts/stamp.sh' verify "\$2" ;;
+    *) exec '$here/scripts/stamp.sh' "\$@" ;;
+esac
+EOF
+chmod +x "$frames_fake/scripts/stamp.sh"
+{ without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
+    > "$work/frames-power-changed.stamp"
+# frames_log <window line>: a window run's client log, every line it reports there.
+frames_log() {
+    printf '%s\n' "$radeon" "$1"
+    printf '%s\n' "$frames_reported" | without - '^timing gpu \[\|^untimed gpu frames:'
+    echo "timing gpu [gpu timer]: p50 1..2 us, 10 counted"
+    echo "untimed gpu frames: 50 of 100"
+}
+frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
+frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
+# Which runs measure is bundle-run.sh's to say, which the stand-in asks the real one.
+cat > "$frames_fake/scripts/bundle-run.sh" << EOF
+#!/bin/sh
+exec '$here/scripts/bundle-run.sh' "\$@"
+EOF
+chmod +x "$frames_fake/scripts/bundle-run.sh"
+: > "$work/frame-server.log"
+: > "$work/doll-close-server.log"
+# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run>]:
+# the run is frame, a measurement, unless named; others' limit is 7 %, which counts.stamp keeps to
+# and busy.stamp passes.
+frames_judged() {
+    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame}
+    cp "$3" "$work/frames.stamp"
+    status=0
+    # It exits with its verdict, so it runs in a shell of its own, unmeasured, on the stand-in.
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=:0 TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
+        'here=$1; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
+        frames_sync=unsynced render_path="window on X display :0"; frames_judge "$7" "$5" "$6"' \
+        frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
+        > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -q "^$said" "$work/out" || { echo "stamp-test: $what did not say '$said':" >&2; cat "$work/out" >&2; failed=1; }
+    ! grep -q " is void, " "$work/out" || [ "$want" -eq "$budget_void" ] \
+        || { echo "stamp-test: $what said it was void:" >&2; cat "$work/out" >&2; failed=1; }
+}
+frames_judged 1 "a frame run that holds, whose frames fail a gate" "$work/counts.stamp" "$work/frames-whole.log" 0 \
+    "the GPU left 50 of 100 frames untimed"
+frames_judged "$budget_void" "a frame run whose power changed, whose frames fail a gate" \
+    "$work/frames-power-changed.stamp" "$work/frames-whole.log" 0 \
+    "frame is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged "$budget_void" "a frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
+    "$work/frames-short.log" 0 \
+    "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
+frames_judged "$budget_void" "a frame run whose power changed, whose client failed" \
+    "$work/frames-power-changed.stamp" "$work/frames-whole.log" 124 \
+    "frame is void, neither pass nor fail: its stamp does not hold; run it again"
+frames_judged "$budget_void" "a frame run whose window closed short, whose client failed" "$work/counts.stamp" \
+    "$work/frames-short.log" 124 \
+    "frame is void, neither pass nor fail: its measured window closed short of 300 frames; run it again"
+frames_judged 124 "a frame run that holds, whose client failed" "$work/counts.stamp" "$work/frames-whole.log" 124 \
+    "other processes used "
+# On a host past the load limit, a measurement is void, while evidence (doll-close), which measures
+# nothing, is not judged: it fails as its frames or its client did, and is never void.
+frames_judged "$budget_void" "a measured frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
+    "$work/frames-whole.log" 0 \
+    "frame is void, neither pass nor fail: other processes used more than 7 % of the machine's CPU; run it again"
+frames_judged 1 "an evidence frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
+    "$work/frames-whole.log" 0 "the GPU left 50 of 100 frames untimed" doll-close
+frames_judged 124 "an evidence frame run on a loaded host, whose client failed" "$work/busy.stamp" \
+    "$work/frames-whole.log" 124 "window: 1200 frames" doll-close
+frames_judged 1 "an evidence frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
+    "$work/frames-short.log" 0 "doll-close is not judged, as it measures nothing: its measured window closed short" \
+    doll-close
+
+# Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
+# software; evidence does not; a measurement that draws nothing measures even with software asked
+# for, and a name bundle-run.sh does not know ends the run (exit 2).
+# measures <yes|no|unknown> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+measures() {
+    case $1 in
+        yes) want=0 ;;
+        no) want=1 ;;
+        unknown) want=2 ;;
+    esac
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_run_measures "$2"' \
+        measures "$here" "$2" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] \
+        || { echo "stamp-test: $2 (display '$3', software '$4') measures: exit $status, not $want ($1)" >&2; failed=1; }
+}
+measures yes frame :0 ""
+measures yes crowd :0 1
+measures no doll-close :0 ""
+measures no pitch :0 ""
+measures no frame "" 1
+measures no doll-close "" 1
+measures yes bench "" ""
+measures yes bench "" 1
+measures yes world "" 1
+measures yes shot "" 1
+measures no client-test "" ""
+measures unknown frames :0 ""
+
+# A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
+# its governor. Over short samples: a limit no share exceeds lets it start at once, and one every
+# share exceeds, waited for not at all, leaves it void; a governor other than powersave leaves a
+# measured run void at once, and an unmeasured one starts, under a lock its caller holds too. A run
+# given the lock takes it, measured, and starts holding it exclusively on a descriptor of its own,
+# which budget_lock_held sees; one whose lock others hold, waited for not at all, is void.
+# waited <start|void> <what> <others' limit in percent> <machine folder> <why the run is void>
+# <the caller's hold: exclusive|shared|none> [lock]
 waited() {
     verdict=$1 what=$2
     case $verdict in
         start) want=0 ;;
         void) want=$budget_void ;;
     esac
+    waited_limit=$3 waited_sys=$4 waited_why=$5 waited_hold=$6 waited_lock_word=${7-}
+    case $waited_hold in
+        exclusive) set -- flock -x "$lock" ;;
+        shared) set -- flock -s "$lock" ;;
+        *) set -- ;;
+    esac
     status=0
+    waited_lock=""
+    [ "$waited_lock_word" != lock ] || waited_lock=$lock
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_CPU_SYS=$4 sh -euc \
-        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0' \
-        waited "$here" "$3" > "$work/out" 2>&1 || status=$?
+    MORK_STAMP_SYS=$waited_sys "$@" sh -euc \
+        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 ${4:+"$4"}
+        echo "held $(budget_lock_held "$3")"' \
+        waited "$here" "$waited_limit" "$lock" "$waited_lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    lines=$(grep -c "^the run is void, neither pass nor fail: $5" "$work/out" || true)
+    lines=$(grep -c "^the run is void, neither pass nor fail: $waited_why" "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
         || { echo "stamp-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+    [ "$verdict:$waited_lock_word" != start:lock ] || grep -qx "held exclusive" "$work/out" \
+        || { echo "stamp-test: $what started without holding the lock exclusively:" >&2; cat "$work/out" >&2; failed=1; }
 }
-waited start "a run waiting on a limit no share exceeds" 1000 "$work/cpus-powersave" ""
+waited start "a run waiting on a limit no share exceeds" 1000 "$work/cpus-powersave" "" none
 waited void "a run waiting on a limit every share exceeds, for no longer than a sample" -1 "$work/cpus-powersave" \
-    "other processes used more than "
-waited void "a run waiting on a governor other than powersave" 1000 "$work/cpus-performance" \
-    "its CPU governor is not powersave, so it did not start: "
+    "other processes used more than " none
+waited start "an unmeasured run waiting on a governor other than powersave" 1000 "$work/cpus-performance" "" none
+waited start "an unmeasured run under its caller's exclusive hold waiting on a governor other than powersave" \
+    1000 "$work/cpus-performance" "" exclusive
+waited start "a run that takes the lock on a limit no share exceeds" 1000 "$work/cpus-powersave" "" none lock
+waited void "a run that takes the lock on a governor other than powersave" 1000 "$work/cpus-performance" \
+    "its CPU governor is not powersave, so it did not start: " none lock
+waited void "a run that takes the lock others hold, for no longer than a sample" 1000 "$work/cpus-powersave" \
+    "$lock was not free within its longest wait to start" shared lock
+
+# A run that measures apart from the suite waits for a quiet host before its stamp begins
+# (budget_run_wait), unless it holds MORK_MEASURE_LOCK exclusively: then it holds the lock as
+# bundle-run.sh gave it to a deploy's measurement, after its wait, and goes on at once. On a limit every
+# share exceeds, waited for not at all, one under the lock starts and one without it is void.
+# run_waited <start|void> <what> <the caller's hold: exclusive|none>
+run_waited() {
+    case $1 in
+        start) want=0 ;;
+        void) want=$budget_void ;;
+    esac
+    run_waited_what=$2
+    case $3 in
+        exclusive) set -- flock -x "$lock" ;;
+        *) set -- ;;
+    esac
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
+        "$@" sh -euc 'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_run_wait "the run"' \
+        run_waited "$here" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] \
+        || { echo "stamp-test: $run_waited_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+}
+run_waited start "a run that measures under the lock it took" exclusive
+run_waited void "a run that measures without the lock, on a limit every share exceeds" none
+
+# A frame run waits for a quiet host only when it measures (frames_wait, budget_run_measures): on a
+# limit every share exceeds, waited for not at all and with no lock held, a measurement on a real
+# display is void, while evidence on it, and a measurement drawn in software, start.
+# frames_waited <start|void> <what> <run> <MORK_DISPLAY> <MORK_SOFTWARE_RENDER>
+frames_waited() {
+    case $1 in
+        start) want=0 ;;
+        void) want=$budget_void ;;
+    esac
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the arguments
+    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
+        MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 \
+        sh -euc 'here=$1; . "$here/scripts/frames.sh"; budget_quiet_sample=0.2; frames_wait "$2"' \
+        frames_waited "$here" "$3" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "stamp-test: $2 exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+}
+frames_waited start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
+frames_waited void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
+frames_waited start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
+
+# A deploy's run that measures nothing takes the lock exclusively without a wait for quiet and is
+# never void (budget_lock_exclusive): on a governor other than powersave and a limit every share
+# exceeds, it starts, holding the lock exclusively.
+status=0
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 sh -euc \
+    'here=$1; . "$here/scripts/budget.sh"; budget_lock_exclusive "the run" "$2"
+    echo "held $(budget_lock_held "$2")"' \
+    unmeasured "$here" "$lock" > "$work/out" 2>&1 || status=$?
+if ! { [ "$status" -eq 0 ] && grep -qx "held exclusive" "$work/out"; }; then
+    echo "stamp-test: a run that measures nothing did not start holding the lock exclusively (exit $status):" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+
+# A run that takes the lock waits for quiet without it, and judges the load again under it: load
+# that came back by then has it let go of the lock and wait again. A stand-in for stamp.sh gives the
+# shares in turn, quiet, loaded, quiet, quiet, and notes whether the lock was free at each sample.
+fake=$work/fake
+mkdir -p "$fake/scripts"
+printf '%s\n' 0 50 0 0 > "$work/shares"
+: > "$work/samples"
+cat > "$fake/scripts/stamp.sh" << EOF
+#!/bin/sh
+set -eu
+case \$1 in
+    share-over)
+        if flock -x -n '$lock' true; then echo free; else echo held; fi >> '$work/samples'
+        head -n 1 '$work/shares'
+        sed -i 1d '$work/shares'
+        ;;
+    *) exec '$here/scripts/stamp.sh' "\$@" ;;
+esac
+EOF
+chmod +x "$fake/scripts/stamp.sh"
+status=0
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_STAMP_SYS=$work/cpus-powersave sh -euc \
+    '. "$1/scripts/budget.sh"; here=$2; budget_quiet_sample=0; budget_wait_quiet "the run" 7 60 "$3"
+    echo "held $(budget_lock_held "$3")"' \
+    rewaited "$here" "$fake" "$lock" > "$work/out" 2>&1 || status=$?
+if ! { [ "$status" -eq 0 ] && grep -qx "held exclusive" "$work/out" \
+    && grep -q "the run let go of it and waits again" "$work/out" \
+    && [ "$(tr '\n' ' ' < "$work/samples")" = "free held free held " ]; }; then
+    echo "stamp-test: a run loaded again under the lock did not let go of it, wait again and start under it (exit $status, samples $(tr '\n' ' ' < "$work/samples")):" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 exit "$failed"

@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you key characters, saves or permissions to a player
@@ -12,7 +13,7 @@ refs:
   - core/src/net/client.rs#session
   - server/src/characters.rs
   - server/src/sim.rs#admit
-  - client/src/platform.c#player_folder
+  - core/src/folders.rs#player_folder
 ---
 
 # D-PGXHPDFUMPM7NPDX The player's key is a client keypair; servers are trusted on first use

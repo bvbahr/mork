@@ -1,5 +1,8 @@
-# name  url  commit
+# name  url  commit  [path...]
+# With paths after the commit, only those are fetched and checked out (scripts/deps.sh).
 sokol    https://github.com/floooh/sokol       53d67d8a17025a75110f77acc805bfbba05e8e80
 dcimgui  https://github.com/floooh/dcimgui     2c0e382fc10771bbd5dac15fc34f7fab84f87917
 tlsf     https://github.com/mattconte/tlsf     deff9ab509341f264addbd3c8ada533678591905
 luau     https://github.com/luau-lang/luau     3d91c9d5c280c95bfc4be63aac46012cf861d394
+# Intel One Mono V1.5.0, the client's one font (SIL OFL 1.1); its tree also holds 38 MiB of sources.
+intel-one-mono  https://github.com/intel/intel-one-mono  40cd758a4a4f0178ef22d1f98837734325c4ab07  fonts/intel-one-mono-ttf/IntelOneMono-Regular.ttf fonts/intel-one-mono-ttf/OFL.txt

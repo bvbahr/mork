@@ -1,4 +1,4 @@
-// The files every set has besides those its packs make: each host's own settings, the UI, and the
+// The files every set has besides those its content packs make: each host's own settings, the UI, and the
 // assets the peers share. Each field is a file of the compiled folder, a string written as it is
 // and anything else as JSON.
 {

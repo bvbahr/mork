@@ -78,95 +78,27 @@ void cpu_scope_end(MorkCore *core, MorkTiming timing, CpuScope scope)
     }
 }
 
-static const char *timing_name(MorkTiming timing)
-{
-    switch (timing) {
-    case MorkTiming_Pump:
-        return "pump";
-    case MorkTiming_WorkerJob:
-        return "worker-job";
-    case MorkTiming_WorkerLatency:
-        return "worker-latency";
-    case MorkTiming_Frame:
-        return "frame";
-    case MorkTiming_FrameInterval:
-        return "frame-interval";
-    case MorkTiming_Visit:
-        return "visit";
-    case MorkTiming_Draw:
-        return "draw";
-    case MorkTiming_Gpu:
-        return "gpu";
-    case MorkTiming_ActorsPump:
-        return "actors-pump";
-    case MorkTiming_ActorsScript:
-        return "actors-script";
-    case MorkTiming_GpuActors:
-        return "gpu-actors";
-    case MorkTiming_GpuUpload:
-        return "gpu-upload";
-    case MorkTiming_GpuTerrain:
-        return "gpu-terrain";
-    case MorkTiming_MeshJob:
-        return "mesh-job";
-    case MorkTiming_TerrainUpload:
-        return "terrain-upload";
-    case MorkTiming_Ui:
-        return "ui";
-    case MorkTiming_UiScript:
-        return "ui-script";
-    case MorkTiming_ColumnJob:
-        return "column-job";
-    case MorkTiming_EditShown:
-        return "edit-shown";
-    }
-    return nullptr;
-}
-
-/* The clock each timing is read on, as MorkTiming documents it. */
-static const char *timing_clock(MorkTiming timing)
-{
-    switch (timing) {
-    case MorkTiming_Pump:
-    case MorkTiming_WorkerJob:
-    case MorkTiming_WorkerLatency:
-    case MorkTiming_FrameInterval:
-    case MorkTiming_ActorsPump:
-    case MorkTiming_MeshJob:
-    case MorkTiming_ColumnJob:
-    case MorkTiming_EditShown:
-        return "wall";
-    case MorkTiming_Frame:
-    case MorkTiming_Visit:
-    case MorkTiming_Draw:
-    case MorkTiming_ActorsScript:
-    case MorkTiming_TerrainUpload:
-    case MorkTiming_Ui:
-    case MorkTiming_UiScript:
-        return THREAD_CPU_CLOCK;
-    case MorkTiming_Gpu:
-    case MorkTiming_GpuActors:
-    case MorkTiming_GpuUpload:
-    case MorkTiming_GpuTerrain:
-        return "gpu timer";
-    }
-    return nullptr;
-}
-
 void report_timings(MorkCore *core)
 {
-    /* Codes run from 0 with no gaps; the first without a name is past the last. */
-    for (uint32_t code = 0; timing_name((MorkTiming)code) != nullptr; code++) {
-        MorkTiming timing = (MorkTiming)code;
+    /* The core names each timing and the clock it is read on (D-GFA2WEPZTFD5MWA7). */
+    for (uint32_t code = 0; code < MORK_TIMINGS; code++) {
+        MorkTimingInfo info = {};
+        MorkResult named = mork_core_timing_info(code, &info);
+        if (named != MorkResult_Ok) {
+            fprintf(stderr, "the core gave an error for the name of timing %u (result %u)\n", (unsigned)code,
+                    (unsigned)named);
+            continue;
+        }
         MorkSummary summary = {};
         MorkResult read = mork_core_timing_summary(core, code, &summary);
         if (read != MorkResult_Ok) {
-            fprintf(stderr, "the core gave an error for timing %s (result %u)\n", timing_name(timing), (unsigned)read);
+            fprintf(stderr, "the core gave an error for timing %s (result %u)\n", info.name.chars, (unsigned)read);
         } else if (summary.count > 0) {
-            printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64 " max %" PRIu64
-                   " mean %" PRIu64 " us, %" PRIu64 " counted\n",
-                   timing_name(timing), timing_clock(timing), summary.p50_low_us, summary.p50_high_us,
-                   summary.p99_low_us, summary.p99_high_us, summary.max_us, summary.mean_us, summary.count);
+            printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p95 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64
+                   " max %" PRIu64 " mean %" PRIu64 " us, %" PRIu64 " counted\n",
+                   info.name.chars, info.clock.chars, summary.p50_low_us, summary.p50_high_us, summary.p95_low_us,
+                   summary.p95_high_us, summary.p99_low_us, summary.p99_high_us, summary.max_us, summary.mean_us,
+                   summary.count);
         }
     }
     if (untimed_scopes > 0) {

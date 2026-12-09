@@ -38,7 +38,7 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them() {
     // A view distance of no metres follows one chunk and the ring kept around it: nine chunks, as
     // many as the centre's layer of the held volume, so as many wants as lie off it are refused.
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        (content.world.view_distance_horizontal_m, content.world.view_distance_vertical_m) = (0, 0);
+        (content.world.view_distance.horizontal_m, content.world.view_distance.vertical_m) = (0, 0);
         content
     });
     let link = LinkConditions::new(WANT_LATENCY, 0.0, 1).expect("a valid link");

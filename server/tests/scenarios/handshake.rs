@@ -80,31 +80,31 @@ fn a_server_of_another_build_is_joined_all_the_same() {
 }
 
 #[test]
-fn a_client_of_another_protocol_version_is_declined_by_the_server_at_its_hello() {
+fn a_client_of_another_protocol_is_declined_by_the_server_at_its_hello() {
     let server = start_server(TICK_HZ, None);
-    let old = content_announcement().protocol_version - 1;
+    let other = content_announcement().protocol_digest ^ 1;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
 
-    let answer = runtime.block_on(client::hello_as_version(server.local_addr(), old));
+    let answer = runtime.block_on(client::hello_with_digest(server.local_addr(), other));
 
     assert!(
-        matches!(answer, Ok(Message::Declined { reason: Decline::ProtocolVersion })),
+        matches!(answer, Ok(Message::Declined { reason: Decline::ProtocolDigest })),
         "a reason, not an announcement: {answer:?}"
     );
     let stats = wait_for("the server to count the decline", || server.stats(), |stats| stats.declined() == 1);
-    assert_eq!(stats.declined_for(Decline::ProtocolVersion), 1);
+    assert_eq!(stats.declined_for(Decline::ProtocolDigest), 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_clean, stats.sessions_ended_lost), (1, 0, 0));
 }
 
 #[test]
-fn a_server_of_another_protocol_version_declines_a_client_that_speaks_ours() {
+fn a_server_of_another_protocol_declines_a_client_that_speaks_ours() {
     let mut announced = content_announcement();
-    announced.protocol_version += 1;
+    announced.protocol_digest ^= 1;
     let server = start_server_announcing(&announced);
     let mut client = ScriptedClient::start(None);
 
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
-    assert_eq!(client.view().decline, MorkDecline::ProtocolVersion);
+    assert_eq!(client.view().decline, MorkDecline::ProtocolDigest);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
 
     first.disconnect();
     first.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
     assert_eq!(join(&mut second, &server), MorkConnState::Connected);
     assert_eq!(second.view().decline, MorkDecline::None);
 }

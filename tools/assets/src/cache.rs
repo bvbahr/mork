@@ -2,6 +2,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use mork_core::folders;
+
 use crate::digest::sha256_hex;
 use crate::pin::{Pin, PinnedFile};
 
@@ -56,14 +58,15 @@ impl Cache {
         Self { root }
     }
 
-    /// `MORK_CACHE`, else `$XDG_CACHE_HOME/mork`, else `$HOME/.cache/mork`; none when the
-    /// environment names no place, because a guess inside the working folder would litter the repo.
+    /// `MORK_CACHE`, else the user's cache of mork's files (`mork_core::folders::cache_folder`); none
+    /// when the environment names no place, because a guess inside the working folder would litter
+    /// the repo.
     #[must_use]
     pub fn default_root() -> Option<PathBuf> {
-        let var = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        var("MORK_CACHE")
-            .or_else(|| var("XDG_CACHE_HOME").map(|dir| dir.join("mork")))
-            .or_else(|| var("HOME").map(|dir| dir.join(".cache").join("mork")))
+        std::env::var_os("MORK_CACHE")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(folders::cache_folder)
     }
 
     #[must_use]
@@ -192,18 +195,18 @@ mod tests {
     #[test]
     fn a_download_is_verified_stored_by_digest_and_not_fetched_twice() {
         let cache = Cache::new(scratch("hit"));
-        let file = file_with(b"pack");
-        let first = cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
-        assert_eq!(first, b"pack");
+        let file = file_with(b"payload");
+        let first = cache.ensure(&file, || Ok(b"payload".to_vec())).expect("downloads");
+        assert_eq!(first, b"payload");
         assert!(cache.path_of(&file).starts_with(cache.root.join(&file.sha256)));
         let second = cache.ensure(&file, || panic!("the cache should answer")).expect("hits");
-        assert_eq!(second, b"pack");
+        assert_eq!(second, b"payload");
     }
 
     #[test]
     fn a_download_with_the_wrong_digest_is_refused_and_not_stored() {
         let cache = Cache::new(scratch("bad"));
-        let file = file_with(b"pack");
+        let file = file_with(b"payload");
         let result = cache.ensure(&file, || Ok(b"tampered".to_vec()));
         assert!(matches!(result, Err(CacheError::Digest { .. })));
         assert_eq!(cache.cached(&file).expect("reads"), None);
@@ -212,12 +215,12 @@ mod tests {
     #[test]
     fn a_cached_file_that_changed_on_disk_is_caught_and_fetched_again() {
         let cache = Cache::new(scratch("rot"));
-        let file = file_with(b"pack");
-        cache.ensure(&file, || Ok(b"pack".to_vec())).expect("downloads");
+        let file = file_with(b"payload");
+        cache.ensure(&file, || Ok(b"payload".to_vec())).expect("downloads");
         std::fs::write(cache.path_of(&file), b"rotten").expect("writes");
         assert!(matches!(cache.cached(&file), Err(CacheError::Digest { .. })));
-        assert_eq!(cache.ensure(&file, || Ok(b"pack".to_vec())).expect("repairs"), b"pack");
-        assert_eq!(cache.cached(&file).expect("reads"), Some(b"pack".to_vec()));
+        assert_eq!(cache.ensure(&file, || Ok(b"payload".to_vec())).expect("repairs"), b"payload");
+        assert_eq!(cache.cached(&file).expect("reads"), Some(b"payload".to_vec()));
     }
 
     #[test]

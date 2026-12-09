@@ -9,3 +9,4 @@ D-CBCY4M2MH23FPM7A's 256 kbit/s down (64 up) in steady play was an estimate when
 
 ## Notes
 Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. weak home DSL or a mobile hotspot), then a test measures the steady downlink against it and the activity tiers (D-JVZKFAZKHJMQBQBJ) or a per-tick actor cap keep it there. Amend D-CBCY4M2MH23FPM7A when set. Before mobs (B-AKJYSKDQR6PKSYQO).
+- Edit bursts are judged against it too: B-JSYFN2YQEJG2PN7A's per-column batching waits on this figure.
