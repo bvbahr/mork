@@ -1,6 +1,7 @@
-//! The mesh pages the client draws, and the ones it has yet to copy to its GPU. The client keeps a
-//! copy of every page where the session block has it, and draws the live pages it sees in one
-//! call (D-ZS43UVPNS5JBWJAV); this is what tells it what changed since it last looked.
+//! The mesh pages the client draws from, and the ones it has yet to copy to its GPU. The client
+//! keeps a copy of every page where the session block has it, and draws runs of the live pages it
+//! sees in one call (D-ZS43UVPNS5JBWJAV, D-ZNEPML7YU2PGJMU4); this is what tells it what changed
+//! since it last looked.
 //!
 //! The API thread's own: pages become live when their mesh is delivered and stop being so when
 //! it is retired, both in a pump. The lists are laid in the session block with the replica's

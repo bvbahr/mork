@@ -1,0 +1,4 @@
+#!/bin/sh
+#MISE description="List the build outputs in MORK_BUILD whose recorded checkout is gone; --remove removes them, never one it cannot judge"
+set -eu
+exec scripts/prune-builds.sh "$@"

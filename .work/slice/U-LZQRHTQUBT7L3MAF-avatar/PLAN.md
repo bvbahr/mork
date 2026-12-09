@@ -4,7 +4,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
 
 ## Steps
 - [x] 0 datagram: the datagram ceiling from the transport (merged 2fc2d07)
-- [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up is B-EPYUG7LLOO2XZHAF; startup gap remains in task 2 and B-PYQWHCN7EXOY4HQR.
+- [x] 1 doll-load: U-M3P4GC6S3AP4HBLA delivered; manifest/rig/eye/clip loading and approved typed content integrated in 3acf095, CI 48126996103 green. Twist-last limits follow-up done by task/twist-order (U-OIVVKOGYSKKOVNUL; each joint reads and builds its turns in its own order, decision D-GNKQZ3VRTUWMPDFC); startup gap remains in task 2 and B-PYQWHCN7EXOY4HQR.
 - [ ] 2 doll-mesh: the assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
   height in `content/packs/mork.body.libsonnet`, the eye check at load. *Done when:* every assembled vertex lies in
   its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at load and the base set loads; crowd bench and first-frame time measured on the reference machine; a shot of the standing doll.
