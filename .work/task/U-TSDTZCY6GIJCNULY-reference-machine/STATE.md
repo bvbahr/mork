@@ -60,3 +60,4 @@ Held for the owner: the two calls in Harvest (suite-on-reference, power-profile)
 - 2026-12-09 deploy holds the target's measurement lock; the stamp records power; the reference machine named once (AGENTS.md's Drive); every run counted on britkab2
 - 2026-12-09 criterion 2 re-scoped: the suite cannot run from a bundle, so where it is timed goes to the owner; both owner calls Fable-reviewed and revised (the quiet window on rob1 added, CI-only's cost stated, power-profile argued on principle)
 - 2026-12-09 merged main (2d9d36a, overarching review 7)
+- 2026-12-09 CI green at 935728e: linux 10m23s, windows 2m29s (run 48195307268)
