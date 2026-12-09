@@ -27,8 +27,4 @@ the core's word for both.
 - Takes over B-3NCM2M2I7ER7NRNT's label note (from B-SPP6YLLTA6QMKTXC). It lands before or with B-3NCM's clock
   moves, so that those moves are a change to one Rust file.
 - It changes the C API, so it waits for task/api-version-bumps (the digest, owner-approved 2026-12-09) to land.
-- D-NBONQOCRU2UWE2FN, when this lands:
-  - its last sentence, from "Rust and C each read the system…" to its end, becomes: "Rust and C each read the
-    clock through their own platform layer, a forced copy (D-GFA2WEPZTFD5MWA7); each report takes the
-    clock's label from the core, the server from thread_cpu, the client through mork_core_timing_info";
-  - capi/src/ffi.rs#mork_core_timing_info joins its refs.
+- D-NBONQOCRU2UWE2FN already names this item for the label (overarching review 7); when it lands, capi/src/ffi.rs#mork_core_timing_info joins its refs.

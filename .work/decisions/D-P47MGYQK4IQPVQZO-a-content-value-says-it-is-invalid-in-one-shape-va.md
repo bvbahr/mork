@@ -23,7 +23,7 @@ Content values said they were invalid in several shapes: `validate()` returning 
 - A typed bare value validates on construction through `serde(try_from)` and has no validate of its own.
 - "check" is the pump's word and names no validation.
 - Loaders outside content keep their own error type under the same names (`Doll::validate_eye_height` returns `LoadError`).
-- C API entry points map any Err to `MorkResult::BadArgument`.
+- A config the C caller supplies that fails validation is `MorkResult::BadArgument`; an entry point that loads invalid content from disk returns `MorkResult::BadContent` and writes the reason to `why` (overarching review 7).
 - A size check on a session block (`capi/src/actors.rs#check_session`) judges no content value and is outside the rule.
 
 ## Why
