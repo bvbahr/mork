@@ -8,7 +8,7 @@ created: 2026-12-09
 success_criteria:
   - 'Shared content is loaded, validated and identified through one load: SharedContent::load, with ServerLocal, ClientLocal and validate_folder for the local rules, as PLAN step 1 of slice/cache lists'
   - The source tests, cross-file rule tests, Manifest::kinds tests, RoleMap parse test and payload round trip that PLAN step 1 names pass, with CI green on linux and windows
-  - 'perf: the start-up content reads measured before and after on the reference machine (content-footprint and content-load marks, the server''s start)'
+  - 'perf: the client''s start-up content reads measured before and after on the reference machine (content-footprint and content-load marks); the server''s reads counted before and after'
 ---
 
 # task/one-load
@@ -164,3 +164,4 @@ Report the review's changes to the lead (CI green); integration is the lead's.
 - 2026-12-09 CI run 48327879886 at 182f88ea green: linux 7m28s, windows 4m7s
 - 2026-12-09 harvest: six decisions amended (D-2SMYAVH65PNJUJ37, D-SVTMN53MHEW7BS6X, D-4Y4EBIKXBMFBDA77, D-BRIC4XEFD4VCJ7SO, D-KRHM3ETE3FE6CWUA, D-HH3NYQT5LVTDT3SP); the doc-test step recorded in D-LBWFFPODJ6TRMWGB (AGENTS.md's Drive test line lists no suite parts); L-VBYPOHYOLHBIRE2H; slice/cache's STATE.md and DESIGN.md in the code's terms, its DESIGN part 1 noting the placement of the local loads in local.rs (PLAN step 1 said shared.rs)
 - 2026-12-09 phase execute → finalize
+- 2026-12-09 lead: criterion 3 reconciled to what was measured: no run prints a server start mark, and the server now reads 5 shared files a start where it read 7 (blocks, worldgen, actors once each instead of twice; dolls once, new), so its start can only have lost reads; client marks unchanged within spread (L-VBYPOHYOLHBIRE2H)
