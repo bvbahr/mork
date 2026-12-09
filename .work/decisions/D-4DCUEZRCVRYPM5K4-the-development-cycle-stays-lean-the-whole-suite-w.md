@@ -10,10 +10,11 @@ refs:
   - scripts/budget.sh#budget_run_wait
   - scripts/budget.sh
   - scripts/test.sh
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
   - scripts/budget.sh#budget_wait_quiet
+  - tools/harness/src/wait.rs
   - scripts/bundle-run.sh
-  - scripts/budget.sh#budget_stamp_end
+  - tools/harness/src/verdict.rs#stamp_end
   - scripts/budget.sh#budget_run_measures
   - scripts/frames.sh#frames_judge
   - mise.toml
@@ -30,7 +31,7 @@ mork is built by a person and several coding agents in parallel, iterating on ro
 ## Decision
 - The whole suite stays within 120 s, judged on the build host, where the cycle runs, when the lead runs it there at each overarching review and each milestone measure. Such a run counts only when it holds the build host's measurement lock exclusively, other processes used at most 7 % of the machine's CPU during it (their CPU time over threads × wall time), and its stamp names the governor as powersave, which budgets are judged on (D-CBCY4M2MH23FPM7A); a run that misses one is void, neither pass nor fail, and is run again (owner, 2026-12-08). A change that would break it makes tests cheaper or moves them, rather than raising it.
 - A measured run (`mise run test --measured`, bare; the suite takes the lock itself) waits for a quiet host before it takes the lock (owner, 2026-12-08, quiet-rob1 = wait-quiet): its builds hold the lock shared; then it waits without it until other processes used at most the 7 % over a 10 s sample, takes it exclusively and samples again under it; load back by then lets go of the lock and waits again. The whole wait is bounded by TEST_QUIET_WAIT_SECONDS (mise.toml), an hour: past it the run begins no new look, and a look begun within it (a sample, the lock when it is free by then, the sample under it) is finished, so a run may start up to two samples past it; a host not quiet, or a lock not free, by then leaves the run void. A machine whose governor is not powersave leaves it void at once, without the wait.
-- A measured run is judged on its exit when its tests fail too: a failure under conditions that make the run void is void, and its failure not judged; one under conditions that count stands as a failure. A run killed by a signal is not judged at all: the shell runs no exit handler for it. A measured world or frame run on the trial's rungs is judged the same way: its stamp ends through budget_stamp_end and void is judged before any gate on its figures or its client's failure, so a void rung reads void and is run again, never failed (task/void-rung).
+- A measured run is judged on its exit when its tests fail too: a failure under conditions that make the run void is void, and its failure not judged; one under conditions that count stands as a failure. A run killed by a signal is not judged at all: test.sh's signal traps drop the judgement before they exit. A measured world or frame run on the trial's rungs is judged the same way: its stamp ends through `harness stamp-end` and void is judged before any gate on its figures or its client's failure, so a void rung reads void and is run again, never failed (task/void-rung).
 - On CI every counted step but the software-drawn ones is held to 105 s, about ten seconds over the slowest of those runs; CI prints the whole suite's time beside it. Builds count toward neither.
 - C sources and Rust crates are engineered for lean build times: build time is a design constraint, weighed like frame time, and build and test times are measured and visible.
 

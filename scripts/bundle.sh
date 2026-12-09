@@ -1,24 +1,25 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh`, printing its folder.
 # The bundle is laid out like a checkout that has been built, so the run scripts work in it
 # unchanged: scripts/ and content/ at the root, the binaries where env.sh looks for them under
 # out/ (bundle-run.sh points MORK_OUT there). A machine with a shell and a GPU driver can run it;
 # it needs no toolchain.
-# `provenance` is the identity the build recorded (stamp.sh) and the binaries' checksums; the
+# `provenance` is the identity the build recorded (`harness stamp`) and the binaries' checksums; the
 # stamps of the bundle's runs take the identity from the same file.
 # A bundle offers only runs it can make: it ships every script and every file the linux build made,
 # as a built checkout holds them, not a list kept per run (D-ZPKOLVF6FK4D3ZIK).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
 # No build of the checkout changes what is read here while it is read (build_lock, env.sh).
 build_lock_take bundle
 # The binaries must come from the one build that the identity names.
-identity=$("$here/scripts/stamp.sh" built "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)")
+identity=$(harness stamp built "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)")
 # The run scripts and the content come from the checkout as it is now, and a bundle carries no
 # checkout to tell a moved one by (D-APOFYGVUKEGASUON): the checkout must be the code the build
 # recorded, before they are taken and after.
-"$here/scripts/stamp.sh" unmoved "$identity"
+harness stamp unmoved "$identity"
 
 mkdir -p "$out"
 bundle=$(mktemp -d "$out/bundle.XXXXXX")
@@ -30,7 +31,8 @@ trap 'exit 143' TERM
 mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 
 # Every file the linux build made, which build.sh leaves alone at the top of its folder: the
-# programs, their identities and the font's licence, which goes with the binaries that carry the font.
+# programs, the harness among them, their identities and the font's licence, which goes with the
+# binaries that carry the font.
 find "$(variant_dir linux)" -maxdepth 1 -type f -exec cp -t "$bundle/out/linux/" {} +
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 # Compiled here, as the target has no toolchain to compile them with: every set where content_dir
@@ -51,7 +53,7 @@ cp "$here"/scripts/*.sh "$bundle/scripts/"
 } > "$bundle/measure.env"
 
 # Nor did it move while they were taken.
-"$here/scripts/stamp.sh" unmoved "$identity"
+harness stamp unmoved "$identity"
 {
     echo "$identity"
     cd "$bundle"

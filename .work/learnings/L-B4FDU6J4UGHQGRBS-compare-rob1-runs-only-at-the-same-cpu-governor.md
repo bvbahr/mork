@@ -3,7 +3,7 @@ date: 2026-12-07
 read_if:
   - you compare client or server timings between rob1 runs
 refs:
-  - scripts/stamp.sh
+  - tools/harness/src/machine.rs
 ---
 
 # L-B4FDU6J4UGHQGRBS Compare rob1 runs only at the same CPU governor

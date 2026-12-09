@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Lists the build outputs of checkouts that are gone, and with --remove removes them (`mise run
 # prune-builds`). A folder in MORK_BUILD named by a checkout key (env.sh's checkout_key) is a
 # checkout's own, and names its checkout in its record, `checkout` (env.sh). Each is judged by that
@@ -21,7 +21,8 @@
 # reference fixtures and anything else a caller named) and a symbolic link. A dead folder a running
 # process uses, as its working folder, executable, root, an open file or a mapped one, is listed as
 # in use and kept.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
 die() { echo "prune-builds: $*" >&2; exit 2; }

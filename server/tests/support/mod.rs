@@ -634,14 +634,21 @@ pub struct Latency {
 impl Latency {
     pub fn of(mut times: Vec<Duration>) -> Self {
         times.sort_unstable();
-        let at = |share: f64| {
-            // A share of a short list's length, rounded down to an index in it.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-            let index = ((times.len() as f64 - 1.0) * share).floor() as usize;
-            times.get(index).copied().unwrap_or_default()
-        };
-        Self { count: times.len(), p50: at(0.5), p99: at(0.99), max: times.last().copied().unwrap_or_default() }
+        Self {
+            count: times.len(),
+            p50: percentile(&times, 0.5),
+            p99: percentile(&times, 0.99),
+            max: times.last().copied().unwrap_or_default(),
+        }
     }
+}
+
+/// The duration at `share` of the way through `sorted`, which is in ascending order; zero for none.
+pub fn percentile(sorted: &[Duration], share: f64) -> Duration {
+    // A share of a short list's length, rounded down to an index in it.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let index = ((sorted.len() as f64 - 1.0) * share).floor() as usize;
+    sorted.get(index).copied().unwrap_or_default()
 }
 
 impl std::fmt::Display for Latency {

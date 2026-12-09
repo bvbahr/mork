@@ -1,11 +1,12 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Fetches the third-party sources client/deps.pin names, each at its pinned commit, into the
 # third-party store (env.sh's dep_dir), where every checkout on the host shares them. A dependency's
 # folder is named by its commit, and by its paths when the pin names some, and appears only once its
 # sources are whole, so one that exists is the pin. A line that names paths after its commit gets
 # only those: fetched without the other files' contents and checked out sparse, for a repository
 # whose tree is mostly what the client never reads.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 # Each dependency is a repository of its own. Run from a git hook, these would inherit the hook's
 # GIT_DIR and init, fetch into and check out mork's own repository instead.
@@ -14,7 +15,7 @@ unset $(git rev-parse --local-env-vars)
 
 made=""
 trap '[ -z "$made" ] || rm -rf -- "$made"' EXIT
-# An interrupted fetch leaves no half folder in the store: dash runs the EXIT trap only on exit.
+# An interrupted fetch leaves no half folder in the store: an interrupt exits, which runs the EXIT trap.
 trap 'exit 130' INT
 trap 'exit 143' TERM
 pins=$(grep -v -e '^#' -e '^[[:space:]]*$' "$here/client/deps.pin")

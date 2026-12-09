@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Check this machine for everything mork needs and say how to get what is missing"
 set -euo pipefail
+shopt -s inherit_errexit
 # shellcheck source=mise-tasks/prerequisites.sh
 source "$(dirname "${BASH_SOURCE[0]}")/prerequisites.sh"
 

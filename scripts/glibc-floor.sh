@@ -1,8 +1,9 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Fails when a binary needs a newer glibc than the floor the Linux build promises (env.sh): the
 # link is against the zig-provided libc headers, but a symbol that slipped in from elsewhere would
 # only show up on an older machine. `glibc-floor.sh <binary>...`
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
 failed=0

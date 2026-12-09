@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Builds the core, its header, the server and the clients: `build.sh [linux|asan|windows] [--bundle]`.
 #   linux    zig cc, glibc floor from env.sh
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
@@ -8,12 +8,14 @@
 # header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
 # beside them, the licence of the font the client draws its text in; with linux, `window-close`,
 # which closes a window as a window manager does (window-play.sh). --bundle, with linux only, adds
-# the server's optimised world scenarios, `world-test`, which only a bundle runs, not the suite.
+# the server's optimised world scenarios, `world-test`, which only a bundle runs, not the suite, and
+# the release harness, `mork-harness`, which a bundle runs in place of a checkout's (env.sh's harness).
 # The top of the variant's folder holds this build's files alone, which a bundle ships whole.
 # The build also records the code it was made from beside the client and the server, and
-# beside world-test when it made one, which the stamps of the runs name (stamp.sh); a build that
+# beside world-test when it made one, which the stamps of the runs name (`harness stamp`); a build that
 # does not finish leaves none.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 usage="usage: build.sh [linux|asan|windows] [--bundle]"
 variant=${1:-linux}
@@ -105,10 +107,12 @@ build_lock_take build
 # What is built is what the stamps of its runs name: the checkout must not move while it builds. The
 # identity is sampled once, here: the build id the core announces and the identity files it leaves
 # are both this one.
-built_from=$("$here/scripts/stamp.sh" identity)
+built_from=$(harness stamp identity)
+# The build announces the name of the identity it records as its build id (core/build.rs).
+build_id=$(printf '%s\n' "$built_from" | harness stamp part - name)
 # A build that fails part way leaves no identity to be mistaken for the one before it, and one
 # without --bundle leaves no world-test identity, so a world-test left from an earlier build fails
-# stamp.sh's `built` in bundle.sh and world.sh rather than ship or run as this build's.
+# `harness stamp built` in bundle.sh and world.sh rather than ship or run as this build's.
 rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_identity linux)"
 
 "$here/scripts/header.sh"
@@ -121,8 +125,7 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (
     cd "$here"
-    # The build announces the name of the identity it records as its build id (core/build.rs).
-    MORK_BUILD_ID=$(printf '%s\n' "$built_from" | "$here/scripts/stamp.sh" part - name)
+    MORK_BUILD_ID=$build_id
     export MORK_BUILD_ID
     # The library carries the digest of the header just generated beside it (capi/build.rs).
     MORK_API_DIGEST=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
@@ -135,9 +138,11 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     export CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh"
     export AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh"
     cargo build --release $cargo_target -p mork-capi -p mork-server
-    # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`).
+    # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`), and
+    # the harness those runs are stamped and judged by, which a bundle cannot build.
     if [ "$for_bundle" = yes ]; then
         cargo test --release -p mork-server --test world --no-run --message-format=json > "$out/world-test.json"
+        cargo build --release -p mork-harness
     fi
 )
 
@@ -252,7 +257,7 @@ if [ "$variant" = linux ]; then
 fi
 
 # The checkout must not have moved while it was built.
-"$here/scripts/stamp.sh" unmoved "$built_from"
+harness stamp unmoved "$built_from"
 
 built="$built and $target_dir/mork-server$exe_suffix"
 if [ "$variant" = linux ]; then
@@ -262,7 +267,8 @@ if [ "$variant" = linux ]; then
         world_test=$(sed -n '/"kind":\["test"\]/s/.*"executable":"\([^"]*\)".*/\1/p' "$out/world-test.json")
         [ -f "$world_test" ] || { echo "build: the world scenarios were not built" >&2; exit 1; }
         cp "$world_test" "$dir/world-test"
-        built="$built, for the bundle $dir/world-test"
+        cp "$target_dir/mork-harness" "$dir/mork-harness"
+        built="$built, for the bundle $dir/world-test and $dir/mork-harness"
     fi
     # Every program the build leaves at the top of the variant's folder ships in a bundle
     # (bundle.sh), so each is held to the floor, as is the server.

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The windowed client's visit on the base set without unpacked assets, under a virtual X
 # server: `window-smoke.sh`. Content that asks for actors must not make the assets a requirement of
 # every client; one that has none leaves the actors out, says so, and visits as before. The camera
@@ -6,7 +6,8 @@
 # that the terrain drawn was culled for that viewpoint's camera: culling must not stop with the
 # session. A scenario's camera flies them and never sees from the player's eyes, which only a run
 # for play does (window-play.sh).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
 cd "$here"
