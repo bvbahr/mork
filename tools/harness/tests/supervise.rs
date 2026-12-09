@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 fn work(name: &str) -> PathBuf {
@@ -15,25 +15,41 @@ fn work(name: &str) -> PathBuf {
     work
 }
 
-/// The supervisor over `sh -c <line>`, saying how the script ended in `ended`, run to its end.
-fn supervise(ended: &Path, line: &str) -> (Output, Duration) {
-    let started = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
+/// The supervisor over `sh -c <line>`, saying how the script ended in `ended`, run to its end. The line
+/// writes the pid of the process it leaves to `left` and sends that process's output elsewhere, so the
+/// captured pipes close with the supervisor: while the process lives the supervisor must too, and once
+/// the supervisor has ended the process is gone.
+fn supervise(ended: &Path, left: &Path, line: &str) -> Output {
+    let supervisor = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
         .args(["trial", "supervise"])
         .arg(ended)
         .args(["sh", "-c", line])
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("the harness runs");
-    (output, started.elapsed())
+    let started = Instant::now();
+    while !left.is_file() && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid = fs::read_to_string(left).expect("the run says what it left").trim().to_owned();
+    let process = PathBuf::from("/proc").join(&pid);
+    std::thread::sleep(Duration::from_millis(100));
+    let mut supervisor = supervisor;
+    assert!(process.exists(), "the process the run left, {pid}, is there for a second");
+    assert!(
+        supervisor.try_wait().expect("the supervisor can be asked").is_none(),
+        "the supervisor lives while what the run left does"
+    );
+    let output = supervisor.wait_with_output().expect("the supervisor ends");
+    assert!(!process.exists(), "the process the run left, {pid}, is gone once the supervisor has ended");
+    output
 }
 
-/// Whether a process whose command line is `sleep <seconds>` is there.
-fn sleeping(seconds: &str) -> bool {
-    let wanted = format!("sleep\0{seconds}\0");
-    fs::read_dir("/proc")
-        .expect("/proc is there")
-        .filter_map(Result::ok)
-        .any(|entry| fs::read(entry.path().join("cmdline")).is_ok_and(|cmdline| cmdline == wanted.as_bytes()))
+/// A line leaving an orphan that clears its environment, leaves its session and sleeps a second, its
+/// output sent elsewhere and its pid written to `left`.
+fn leaving(left: &Path) -> String {
+    format!("env -i setsid sleep 1 >/dev/null 2>&1 </dev/null & echo $! > {}", left.display())
 }
 
 /// What the run leaves, an orphan that cleared its environment and left its session among them, stays
@@ -42,11 +58,10 @@ fn sleeping(seconds: &str) -> bool {
 fn the_supervisor_reaps_all_the_run_leaves_before_it_ends() {
     let work = work("reaps");
     let ended = work.join("run.ended");
-    let (output, took) = supervise(&ended, "env -i setsid sleep 0.71 & (exit 0) & (sleep 0.01) & exit 7");
+    let left = work.join("left");
+    let output = supervise(&ended, &left, &format!("{}; (exit 0) & (sleep 0.01) & exit 7", leaving(&left)));
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(took >= Duration::from_millis(700), "it outlived the orphan: {took:?}");
-    assert_eq!(fs::read_to_string(&ended).unwrap(), "exit 7");
-    assert!(!sleeping("0.71"), "the orphan is reaped");
+    assert_eq!(fs::read_to_string(&ended).expect("the run's end is said"), "exit 7");
     let _ = fs::remove_dir_all(&work);
 }
 
@@ -55,10 +70,9 @@ fn the_supervisor_reaps_all_the_run_leaves_before_it_ends() {
 fn a_supervisor_that_cannot_say_how_the_run_ended_fails_only_once_all_are_reaped() {
     let work = work("unsaid");
     let ended = work.join("no-such-folder/run.ended");
-    let (output, took) = supervise(&ended, "env -i setsid sleep 0.72 & exit 0");
+    let left = work.join("left");
+    let output = supervise(&ended, &left, &format!("{}; exit 0", leaving(&left)));
     assert!(!output.status.success(), "the failure to say it is kept");
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be said"), "{output:?}");
-    assert!(took >= Duration::from_millis(700), "it did not end before the orphan: {took:?}");
-    assert!(!sleeping("0.72"), "the orphan is reaped");
     let _ = fs::remove_dir_all(&work);
 }

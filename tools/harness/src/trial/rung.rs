@@ -244,7 +244,8 @@ impl Processes {
     /// them (SIGKILL), so one a pass missed or one started since is signalled on the next. A pass that
     /// finds none says nothing: only the supervisor's end does. Refused, the supervisor made to end
     /// too, when it has not ended a grace after the kills began, which only a process stuck in the
-    /// kernel brings about.
+    /// kernel brings about; the supervisor is then reaped if it ends within a second, and the failure
+    /// said either way, naming what was left.
     fn end(&self, supervisor: &mut Child, grace: Duration) -> Result<(), Exit> {
         let started = Instant::now();
         while supervisor.try_wait()?.is_none() {
@@ -252,10 +253,16 @@ impl Processes {
             let left: Vec<u32> = self.now().into_iter().filter(|pid| *pid != self.supervisor).collect();
             if spent > grace * 3 {
                 supervisor.kill()?;
-                supervisor.wait()?;
+                let reaping = Instant::now();
+                let mut reaped = supervisor.try_wait()?.is_some();
+                while !reaped && reaping.elapsed() < REAP_WAIT {
+                    thread::sleep(Duration::from_millis(20));
+                    reaped = supervisor.try_wait()?.is_some();
+                }
+                let supervisor = if reaped { "killed and reaped" } else { "killed, not yet reaped" };
                 return Err(Exit::fail(format!(
-                    "trial: the rung run's supervisor had not ended {:?} after it was asked, its processes {left:?} \
-                     outliving SIGKILL",
+                    "trial: the rung run's supervisor had not ended {:?} after it was asked ({supervisor}), its \
+                     processes {left:?} outliving SIGKILL",
                     grace * 3
                 )));
             }
@@ -268,6 +275,10 @@ impl Processes {
         Ok(())
     }
 }
+
+/// How long a supervisor killed at the cleanup's deadline is waited for, to reap it, before the
+/// failure is said all the same.
+const REAP_WAIT: Duration = Duration::from_secs(1);
 
 /// The CPU time of the calling thread, in microseconds.
 fn thread_cpu_us() -> u64 {
