@@ -7,8 +7,8 @@ owner:
 created: 2026-12-09
 success_criteria:
   - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and stamp.sh rather than adding a second way'
-  - The fixtures run from a bundle on britkab2 (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
-  - A first report from britkab2 and one from the owner's machine, side by side
+  - The fixtures run from a bundle on the reference machine (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
+  - A first report from the reference machine and one from the owner's machine, side by side
 ---
 
 # slice/limits
@@ -18,7 +18,7 @@ Owner, 2026-12-09: fixtures that test mork's limits, run on the reference machin
 
 ## Scope
 In: the actors, view and players trials, each stepping one dimension until a D-CBCY4M2MH23FPM7A budget breaks; the steady window, p95 and the `window:` line in the client and core; the void verdict in every frame run and in world.sh (B-AHDLGENGYCIIONZC); one report (JSON and a Markdown table, side by side by `compare`); packaging as bundle-run entries for deploy and as an archive the owner runs by hand on Linux; the display detected into the render path (DESIGN.md).
-Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the reference-machine unit's gpu-memory call); the standing frame scenario's own window.
+Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the owner's deferred call (D-I3IQ65MTM54VNXKW)); the standing frame scenario's own window.
 
 ## Context & constraints
 - Builds on task/reference-machine (deploy's locks, the `power` stamp part); merges main after that lands. The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
@@ -39,7 +39,7 @@ Now: task/trial-instruments (the first unit of DESIGN.md's ordering). Then task/
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog (perf): an edits trial: builds a second shown, the windowed client building in its own view at rungs of whole server ticks between builds (break and place every 15, 8, 4, 2, 1 ticks, the last one build a tick, the most one client may ask; the server's desk cap bounds the rest, D-6SOYHQKKW7TNWTMS); judged on the frame's budgets, edit-shown, mesh-job and terrain-upload p99 reported; the server's whole-run tick reported, not judged. Reuses dig.sh with its rates as arguments and the trial driver
+- [ ] backlog (perf): an edits trial: builds a second shown, the windowed client building in its own view at rungs of whole server ticks between builds (break and place every 15, 8, 4, 2, 1 ticks, the last one build a tick, the most one client may ask; the server's desk cap bounds the rest, D-6SOY4R5SXJMLFWWL); judged on the frame's budgets, edit-shown, mesh-job and terrain-upload p99 reported; the server's whole-run tick reported, not judged. Reuses dig.sh with its rates as arguments and the trial driver
 - [ ] backlog: the trials' software checks in CI's Scenarios step: each drawn trial's first rung under llvmpipe and players' first rung headless, after B-ZMJ5UBTQ43G7MLIE's frame run joins that step, so a broken trial shows before a deploy; never a limit
 - [ ] backlog: note on B-RETNLXFQNLMZ63M3 that its "count included" is declined: the crowd's framing, kind and default count move into the `trial-actors` content set, and the count stays a run argument (`--actors`), as it drives the client's own measuring load, not the game's
 - [ ] backlog (perf): the standing frame scenario reads its figures over a measured window, as the trials do; it moves every baseline, so it is its own change

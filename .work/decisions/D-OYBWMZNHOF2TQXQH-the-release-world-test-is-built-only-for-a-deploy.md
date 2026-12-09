@@ -18,7 +18,7 @@ The server's optimised world scenarios (`world-test`) were compiled by every sui
 The release world-test is built only for a deploy's bundle, by `build.sh linux --bundle`, not by the suite (owner, sheet 2026-12-09-suite-lead-time).
 
 ## Why
-Compiling a binary the suite does not run spends the suite's lead time on nothing it proves. The world scenarios are measured only on the reference machine, from a bundle, so that is where they are built.
+Compiling a binary the suite does not run spends the suite's lead time on nothing it proves. The world scenarios are measured only on the reference machine, from a bundle, so the build host compiles them only when it makes one.
 
 ## Consequences
 A compile failure of `world` that only shows in release surfaces at the next deploy, not in CI's suite. A build without `--bundle` leaves no world-test identity, so a stale world-test from an earlier build fails the deploy rather than running.

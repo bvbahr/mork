@@ -14,10 +14,10 @@ refs:
 rob1 was the reference machine from 2026-12-04 to 2026-12-09 (D-I3IQ65MTM54VNXKW), for its Radeon. rob1 also has an Intel HD 530, which drives its display, and a run takes the Radeon only when told to (L-DVZIEHVJRWR6FUZY).
 
 ## Decision
-The Radeon is the reference GPU, by the owner (2026-12-04); every reference run on rob1 selects it, and a number from the iGPU is no reference number.
+The Radeon was the reference GPU, by the owner (2026-12-04), and a number from rob1's iGPU is no reference number. The Radeon is the baseline for historical rob1 GPU measurements, not the target of current deploys.
 
 ## Why
 The 13-year-old iGPU is too slow to be a target players have; the Radeon is the weak-but-real GPU the budgets are for.
 
 ## Consequences
-The host's deploy settings select the Radeon. The spikes' rob1 numbers took the first hardware GPU their EGL device list offered and are re-measured on the Radeon before budgets rest on them.
+The GPU and memory budget target remains the owner's deferred call (D-I3IQ65MTM54VNXKW). The spikes' rob1 numbers took the first hardware GPU their EGL device list offered and are re-measured on the Radeon before budgets rest on them.
