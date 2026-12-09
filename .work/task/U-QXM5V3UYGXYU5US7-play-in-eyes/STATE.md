@@ -42,10 +42,12 @@ The owner, in the LAN demo: a join starts in the camera fly-through until a walk
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on the branch, then the owner's play.
+The owner's play: a join starts in the player's eyes, with no key pressed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 23242c2: CI run 48196452451 green, linux and windows. window-play.sh: "ok: the played window client stayed in the world, in the player's eyes, playable after 131.989 ms, held 2 s" (the client says "camera: the player's eyes" with no key pressed, and refuses --viewpoint-shots without --shot or --ticks, exit 2); window-smoke.sh: "ok: window client without assets, its viewpoints culled after the session" with no line of the eyes.
+- Shots against main's run 48195987680 (717ba89), fetched with scripts/ci-shots.sh: every terrain-only shot is pixel-identical (window-smoke's four viewpoints, crowd's cave, the UI's not-started); the others differ by text (ports, timings) and walking actors, as much as main differs from task/near-view-rename's run 48196147214, which leaves the drawing alone (crowd far: 55099 px branch-vs-main, 54722 branch-vs-rename, same camera and terrain side by side). ui-screen.sh (rob1 only, not in CI) is a run for play whose join is declined, so its player is never in the world and its camera holds the first viewpoint, as before.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -60,3 +62,4 @@ CI on the branch, then the owner's play.
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 a run for play sees from the player's eyes (options_for_play); CI green, shots unchanged
