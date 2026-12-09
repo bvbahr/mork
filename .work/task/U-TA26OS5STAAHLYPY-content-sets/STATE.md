@@ -1,0 +1,57 @@
+---
+phase: execute
+parent: U-BG2G5L2AFA3Y5FQD
+owner:
+  - coder agent (drive)
+created: 2026-12-09
+success_criteria:
+  - 'A run of mork-content removes from its output root every folder carrying the compiled-set marker whose set it did not compile, and leaves a folder without the marker untouched: a Rust test in tools/content compiles two sets, deletes one, compiles again and finds its folder gone while an unmarked folder stays'
+  - scripts/content.sh run in a checkout whose output root holds a marked folder of a set not in content/sets leaves that root holding exactly the sets in content/sets
+  - 'Every caller of the compiler is accounted for: no invocation compiles a named subset of a sets folder, so a run is always all sets and always prunes; the per-set `write` a test uses prunes nothing'
+  - CI (ci.yml) is green on task/content-sets
+---
+
+# task/content-sets
+
+## Purpose
+Make mork-content's output root hold exactly the sets it compiled, so a deleted or renamed set no longer ships in a bundle under the build's identity or answers `content_dir`.
+
+## Scope
+In: tools/content (the pruning, its test, its docs), the comments of scripts/content.sh and scripts/env.sh that say what the root holds.
+Out: scripts/bundle.sh (task/unpack-once edits it; a staging folder there would leave the checkout case open), build.sh's own variant rule.
+
+## Context & constraints
+- mork-content owns its output root; `write` replaces only a folder carrying the marker `.mork-content`, and the same guard bounds the pruning: a folder without it is never touched.
+- It is build.sh's rule for its variant folder (task/bundle-runs): the output holds this run's files alone.
+- The only invocation of the binary is scripts/content.sh, `mork-content content/sets <root>`, which compiles every set in the folder. Tests call the library's `write` per folder (tests/support), which neither compiles a run nor prunes.
+
+### Origin
+Promoted from backlog: B-EPGFUEZJCQ5XPF3N The content compiler leaves only the sets it compiled
+
+### Why
+mork-content compiles only the sets present today and clears only each compiled set's own folder, so the folders of deleted or renamed sets stay in MORK_OUT/content. They ship in every bundle under the build's identity (scripts/bundle.sh copies the whole content root; D-APOFYGVUKEGASUON, D-PWALBU6IOERJVPIA), and `content_dir` (scripts/env.sh) answers for a set that is gone. On rob1, main's output holds small-view and far-view, neither in content/sets.
+
+### Notes
+From overarching review 15.
+- Fix it in mork-content, which owns its output root (tools/content/src/lib.rs#write): after compiling, remove every folder there that carries the marker and was not compiled this run, under the same marker guard as write. It is build.sh's rule for the variant folder (task/bundle-runs); a staging folder in bundle.sh alone would leave the checkout case open.
+- Test: compile, delete a set, compile again, and the folder is gone; a folder without the marker is left alone.
+- It touches the same bundle.sh lines as B-2WDRF7ZP3EXZWRI7.
+
+
+## Next
+Move the binary's compile-all into the library as `compile_sets`, prune after it, test it, run content.sh once, CI.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+
+## Log
+- 2026-12-09 initialized
+- 2026-12-09 phase initialize → execute
