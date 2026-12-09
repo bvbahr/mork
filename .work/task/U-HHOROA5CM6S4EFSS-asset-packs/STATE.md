@@ -71,11 +71,13 @@ Done on the branch, CI green; the lead merges it and takes the Harvest.
   | content-footprint | 14.760 | 14.436 | 13.067 | 13.927 | 14.60 | 13.50 |
   | content-load | 10.327 | 10.139 | 9.729 | 10.539 | 10.23 | 10.13 |
 
-  No regression: the after side is within the before side's spread or below it. The stamp read and its comparison add
-  nothing the marks resolve. The content-footprint gain is most likely run-to-run noise rather than an effect of the change.
+  No regression was seen in these runs: both after means are at or below the before means. The after content-load
+  samples spread wider than the before ones (9.729 to 10.539 against 10.139 to 10.327), and two samples a side do
+  not establish how small a difference the marks can resolve. The content-footprint gain is most likely run-to-run
+  noise rather than an effect of the change.
 - Side effect, in the change: a server of other asset packs (the skewed set) now differs in the full digest only, so it
-  is a `FullContent` decline. `declines.json`'s texts now say this (structural: content packs; full: game values or
-  asset packs), and client-test.sh counts `structural 0 content 1`.
+  is a `FullContent` decline. `declines.json`'s texts now say this (structural: other blocks, creatures or terrain;
+  full: game values or asset packs; the owner's call, see "For the owner"), and client-test.sh counts `structural 0 content 1`.
 
 ## For the owner
 The decline texts (`content/local/declines.libsonnet`). A server whose asset packs differ from the client's now differs
@@ -123,9 +125,9 @@ Proposed (on this branch):
   their names." with "and their names, their archives' digests and the manifest's digest are hashed into the full
   digest, the structural identity holding none of them." (The own-install restatement waits on asset-source.)
 - [ ] perf: asset-packs measured `content-footprint` and `content-load` by deploy frame A/B on the reference machine,
-  two interleaved runs a side (main e677f954 against 3a72a092): 14.60 → 13.50 ms and 10.23 → 10.13 ms, no regression.
-  Remaining gap: Linux only (the reference machine). Windows' load was not measured, and two runs a side cannot
-  resolve a difference under about 1 ms.
+  two interleaved runs a side (main e677f954 against 3a72a092): 14.60 → 13.50 ms and 10.23 → 10.13 ms, no regression seen
+  in these runs. Remaining gap: Linux only (the reference machine), Windows' load not measured; and two samples a side
+  do not establish the marks' resolution, so a small regression would not show.
 
 ## Log
 - 2026-12-09 initialized
