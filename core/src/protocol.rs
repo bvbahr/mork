@@ -42,7 +42,7 @@ use crate::movement::{ActorState, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
-use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
+use crate::world::hash::source_digest;
 use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
@@ -66,26 +66,6 @@ const PROTOCOL_SOURCES: [&[u8]; 4] = [
     include_bytes!("world/sky.rs"),
 ];
 pub const ALPN: &[u8] = b"mork/handshake2";
-
-/// FNV-1a over `texts`, each followed by a NUL, without their carriage returns: a checkout that
-/// ends its lines with CR LF builds the digest of one that ends them with LF.
-const fn source_digest(texts: &[&[u8]]) -> u64 {
-    let mut hash = OFFSET_BASIS;
-    let mut text = 0;
-    while text < texts.len() {
-        let bytes = texts[text];
-        let mut at = 0;
-        while at < bytes.len() {
-            if bytes[at] != b'\r' {
-                hash = fnv1a_step(hash, bytes[at]);
-            }
-            at += 1;
-        }
-        hash = fnv1a_step(hash, 0);
-        text += 1;
-    }
-    hash
-}
 
 /// An announcement on the wire: the build id, the protocol digest, two versions and counts, the
 /// two identities, the asset pack count, and every asset pack's field.
@@ -1033,6 +1013,7 @@ mod tests {
     use crate::world::chunk::air;
     use crate::world::codec;
     use crate::world::coords::AREA;
+    use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
     use crate::world::sky::{SEEDED, encode_heights};
 
     fn pos() -> ChunkPos {
