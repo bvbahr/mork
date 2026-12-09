@@ -27,7 +27,8 @@ psapi.h
 # The Windows arguments as UTF-8 (platform.c).
 shellapi.h
 GL/gl.h
-# Whether a compositor and which window manager run, asked of X once (display.c).
+# Whether a compositor and which window manager run, asked of X once (display.c); the close a test
+# sends a window (window_close_main.c).
 X11/Xlib.h
 X11/Xatom.h
 d3d11.h

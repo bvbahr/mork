@@ -11,9 +11,18 @@ set -eu
 
 # The binaries must come from the one build that the identity names.
 identity=$("$here/scripts/stamp.sh" built "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)")
+# The run scripts and the content come from the checkout as it is now, and a bundle carries no
+# checkout to tell a moved one by (D-APOFYGVUKEGASUON): the checkout must be the code the build
+# recorded, before they are taken and after.
+"$here/scripts/stamp.sh" unmoved "$identity"
 
 mkdir -p "$out"
 bundle=$(mktemp -d "$out/bundle.XXXXXX")
+# A bundle that is refused, or not finished, leaves nothing to be taken for one.
+made=$bundle
+trap '[ -z "$made" ] || rm -rf -- "$made"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 
 # The font's licence goes with the binaries that carry the font (build.sh).
@@ -39,10 +48,13 @@ done
     echo "TEST_QUIET_WAIT_SECONDS=${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml}"
 } > "$bundle/measure.env"
 
+# Nor did it move while they were taken.
+"$here/scripts/stamp.sh" unmoved "$identity"
 {
     echo "$identity"
     cd "$bundle"
     sha256sum out/linux/client out/linux/client-window out/linux/world-test out/cargo/release/mork-server
 } > "$bundle/provenance"
 
+made=""
 echo "$bundle"

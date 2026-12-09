@@ -6,7 +6,8 @@
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
 # header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
-# beside them, the licence of the font the client draws its text in. --bundle, with linux only, adds
+# beside them, the licence of the font the client draws its text in; with linux, `window-close`,
+# which closes a window as a window manager does (window-play.sh). --bundle, with linux only, adds
 # what only the bundle ships: the server's optimised world scenarios, `world-test`, which the suite
 # does not run.
 # The build also records the code it was made from beside the client and the server, and
@@ -58,6 +59,12 @@ case "$variant" in
             window_cflags="$window_cflags -idirafter ${include#-I}"
         done
         window_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11 xi xcursor gl)
+        # window-close needs X alone, its headers searched last as above.
+        x11_cflags=""
+        for include in $(PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --cflags-only-I x11); do
+            x11_cflags="$x11_cflags -idirafter ${include#-I}"
+        done
+        x11_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11)
         exe_suffix=""
         ;;
     asan)
@@ -92,7 +99,9 @@ case "$variant" in
     *) echo "build: unknown variant '$variant' (linux|asan|windows)" >&2; exit 2 ;;
 esac
 
-# What is built is what the stamps of its runs name: the checkout must not move while it builds.
+# What is built is what the stamps of its runs name: the checkout must not move while it builds. The
+# identity is sampled once, here: the build id the core announces and the identity files it leaves
+# are both this one.
 built_from=$("$here/scripts/stamp.sh" identity)
 # A build that fails part way leaves no identity to be mistaken for the one before it, and one
 # without --bundle leaves no world-test identity, so a world-test left from an earlier build fails
@@ -109,8 +118,8 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 # shellcheck disable=SC2086 # cargo_target is a flag pair or empty
 (
     cd "$here"
-    # The build announces the checkout's name as its build id (core/build.rs).
-    MORK_BUILD_ID=$("$here/scripts/stamp.sh" name)
+    # The build announces the name of the identity it records as its build id (core/build.rs).
+    MORK_BUILD_ID=$(printf '%s\n' "$built_from" | "$here/scripts/stamp.sh" part - name)
     export MORK_BUILD_ID
     # The library carries the digest of the header just generated beside it (capi/build.rs).
     MORK_API_DIGEST=$(sed -nE 's/^#define MORK_API_DIGEST ([0-9]+)u$/\1/p' "$include_dir/mork_core.h")
@@ -226,8 +235,18 @@ if [ "$build_window" = yes ]; then
     built="$built and $dir/client-window$exe_suffix"
 fi
 
-[ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
-    || { echo "build: the checkout changed while it was built; build again" >&2; exit 1; }
+# The window's close as a window manager sends it, for the scripts that end a played window the way
+# its player does: X's, so Linux's alone.
+if [ "$variant" = linux ]; then
+    # shellcheck disable=SC2086
+    compile "$here/client/src/window_close_main.c" window_close_main $x11_cflags
+    # shellcheck disable=SC2086
+    $cc $cflags -o "$dir/window-close" "$dir/obj/window_close_main.o" $x11_ldflags
+    built="$built, $dir/window-close"
+fi
+
+# The checkout must not have moved while it was built.
+"$here/scripts/stamp.sh" unmoved "$built_from"
 
 built="$built and $target_dir/mork-server$exe_suffix"
 if [ "$variant" = linux ]; then
