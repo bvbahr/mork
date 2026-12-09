@@ -1431,22 +1431,25 @@ mod tests {
     /// so it takes a name past both.
     #[test]
     fn the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn() {
-        // The widths of the fields the announcement is made of: a change moves every byte after it.
-        let widths = [MORK_BUILD_ID_BYTES, MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS];
-        let mut bytes: Vec<u8> =
-            widths.into_iter().flat_map(|width| u64::try_from(width).expect("a width").to_le_bytes()).collect();
         // A digest whose every byte differs, so that the order of its bytes is pinned too; the
         // build's own digest moves with every edit of this file, which is not what this pins.
         let protocol_digest = 0x0807_0605_0403_0201;
-        bytes.extend(Message::Hello { protocol_digest }.encode());
-        bytes.extend(Message::Declined { reason: Decline::StructuralContent }.encode());
+        let hello = Message::Hello { protocol_digest }.encode();
+        // The one decline a peer of another protocol is sent, before any announcement.
+        let declined = Message::Declined { reason: Decline::ProtocolDigest }.encode();
         // The start of an announcement: its tag, its build id and its protocol digest.
         let start = 1 + MORK_BUILD_ID_BYTES + 8;
-        bytes.extend_from_slice(&announce(&MorkAnnouncement { protocol_digest, ..announcement() }).encode()[..start]);
-        let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
+        let announced = announce(&MorkAnnouncement { protocol_digest, ..announcement() }).encode();
+        // Each part's length before its bytes, so that no part can shift into the next alike.
+        let parts = [&hello[..], &declined[..], &announced[..start]];
+        let bytes = parts.into_iter().flat_map(|part| {
+            let len = u64::try_from(part.len()).expect("a message's length").to_le_bytes();
+            len.into_iter().chain(part.iter().copied())
+        });
+        let pinned = bytes.fold(OFFSET_BASIS, fnv1a_step);
         assert_eq!(
             (ALPN, pinned),
-            (&b"mork/handshake2"[..], 5_653_851_168_094_881_314),
+            (&b"mork/handshake2"[..], 8_680_647_117_607_154_077),
             "the handshake changed: move the ALPN with the pin"
         );
     }
