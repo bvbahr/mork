@@ -39,12 +39,13 @@ against a server on the reference machine.
 
 
 ## Next
-Merge main, CI at the tip, deploy client-test again.
+Ready for the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - criterion 1: mise run deploy bundle-runs client-test at 2678adb5 passed on the reference machine, exit 0; all eight scenarios ok, first 'ok: another digest stops the client first'; bundle 214M, 102 s start to logs back with a cold cargo release build after the merge of main (logs build/15a0f2ac7d50/deploy/bundle-runs-2678adb5db/client-test)
 - criterion 2: bundle.sh copies scripts/*.sh and every file at the top of the linux variant's folder (find -maxdepth 1 -type f), no per-run list; the shipped provenance at 2678adb5 checksums client, client-other-digest, client-window, ui-test, unit-test, window-close, world-test, the identities, the font licence and mork-server; build.sh removes its variant folder's top-level files after mkdir, and its glibc floor check now covers every program there (the deploy's build passed it with client-other-digest, ui-test, unit-test and window-close)
+- criterion 3: CI run 48245155037 at the tip 8222cfbb green (linux 7m44s, windows 2m48s); scripts/test.sh has no step beyond main's
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
