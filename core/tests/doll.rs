@@ -299,11 +299,11 @@ fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn(
 
 #[test]
 fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
-    let files = files();
-    let base = fixtures::player_doll();
     fn named(doll: &Doll<'_>, shares: &[PitchShare]) -> Vec<(String, f64)> {
         shares.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect()
     }
+    let files = files();
+    let base = fixtures::player_doll();
     let (up, down) = load_with(&files, &base, |doll| (named(&doll, doll.pitch.up), named(&doll, doll.pitch.down)))
         .expect("the base doll loads");
     let expected = |content: &PitchSharesContent| {
