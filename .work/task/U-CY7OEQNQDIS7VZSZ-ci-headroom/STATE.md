@@ -53,9 +53,9 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
   | 48265245637 | 11 | 70 | 5 | 1 | 5 | 2 | 94 | 139 |
 
   What grew is stamp enforcement, 8-9 s to 11-13 s, as the void-rung, deploy-lock, evidence-runs and shot-display tasks added stamp ends and waits for quiet to it. The rust tests swing 67-77 s with the runner (446 tests then, 485 now) and the other counted steps hold at 13 s together, so the rust step's swing and stamp-test's growth together took the headroom.
-- stamp-test, traced locally (bash -x with timestamps): seven of its stamp ends besides the two real ones each ran top for about a second (`load`, stamp.sh), and its fourteen waits for a quiet host sampled 0.2 s each. 317a7ead gives the seven a stand-in for top; 5c0b4b5f samples 0.05 s. Locally, on a host at load 7-20, 14.8 s became 9.1-9.5 s.
+- stamp-test, traced locally (bash -x with timestamps): seven of its stamp ends besides the two real ones each ran top for about a second (`load`, stamp.sh), and its fourteen waits for a quiet host sampled 0.2 s each. 317a7ead gives the seven a stand-in for top; ea6f0193 samples 0.05 s. Locally, on a host at load 7-20, 14.8 s became 9.1-9.5 s.
 - The rust tests, run locally at four threads (as CI's runner has) with per-test times: 89.6 s wall for about 350 s of test time, so the step is bound by the sum of its tests' times over four threads, not by one long test; the longest are the view distance walked (40 s), the two roof scenarios (31-33 s) and the eight-player scenarios (13-20 s), each paced by the server's ticks.
-- CI 48269860621 on 5c0b4b5f green: stamp enforcement 5 s, rust tests 71 s (485 run, 1 skipped), client linux 5, ui linux 1, client asan 4, ui asan 2; counted 88 s of 105, whole 135 s
+- CI 48269860621 on ea6f0193 green: stamp enforcement 5 s, rust tests 71 s (485 run, 1 skipped), client linux 5, ui linux 1, client asan 4, ui asan 2; counted 88 s of 105, whole 135 s
 - CI 48271304006 on a4ba5a2d green, a slow runner: stamp enforcement 7 s, rust tests 78 s (485 run, 1 skipped; the slowest rust step of any run above), client linux 4, ui linux 1, client asan 5, ui asan 2, prune builds 1; counted 98 s of 105, whole 150 s.
 - Against the criteria:
   1. The table above: stamp enforcement grew (8 to 11-13 s); the rust tests swing with the runner; the rest held.
