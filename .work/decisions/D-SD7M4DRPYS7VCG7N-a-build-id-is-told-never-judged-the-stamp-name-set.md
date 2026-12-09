@@ -7,6 +7,7 @@ read_if:
 refs:
   - core/build.rs
   - scripts/stamp.sh
+  - scripts/build.sh
   - core/src/identity.rs
 ---
 
@@ -16,7 +17,7 @@ refs:
 The handshake announces what each end is. Two builds can differ in commit and still agree on every identity that decides play: protocol, worldgen and content.
 
 ## Decision
-A build id names the checkout a stamped build came from, marked when the tree differs from its commit, and is worked out in one place, the stamp. Builds the scripts do not stamp say "dev". It is announced, logged by both ends and kept in diagnostics, and never declines a join.
+A build id names the checkout a stamped build came from, marked when the tree differs from its commit: it is the name in the identity the build records beside its binaries (D-APOFYGVUKEGASUON), worked out in one place, the stamp. Builds the scripts do not stamp say "dev". It is announced, logged by both ends and kept in diagnostics, and never declines a join.
 
 ## Why
 Declining on the commit would split players over changes that cannot affect play, while a decline on an identity names a real incompatibility. Stamping only in the build scripts keeps an edit from recompiling the core under check and test.

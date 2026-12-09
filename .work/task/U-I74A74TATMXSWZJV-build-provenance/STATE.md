@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -54,9 +54,9 @@ scripts/build.sh samples the stamp's identity twice (once for the identity files
 - Criterion 5 (CI green): run 48234136144 on 45bf6a3c, linux (check, test, scenarios) and windows jobs green; after the Fable review's fixes and the merge of origin/main, run 48236452091 on 1cc2880e green (linux and windows).
 
 ## Harvest
-- [ ] decision: D-APOFYGVUKEGASUON: in Decision, "A checkout that moved since the build is recorded in the stamp, not refused." becomes "For a run in a checkout, one that moved since the build is recorded in the stamp, not refused.", followed by "A bundle is refused when the checkout it takes its run scripts and content from is not the code the build recorded, checked before and after it takes them: a bundle carries no checkout, so a moved one could be neither recorded nor told by its runs."; the Why's last sentence starts "Refusing a run for a moved checkout…"; scripts/bundle.sh joins its refs.
-- [ ] decision: D-SD7M4DRPYS7VCG7N: the Decision's first sentence becomes "A build id names the checkout a stamped build came from, marked when the tree differs from its commit: it is the name in the identity the build records beside its binaries (D-APOFYGVUKEGASUON), worked out in one place, the stamp."; scripts/build.sh joins its refs.
-- [ ] backlog: bundle-run.sh offers `client-test`, but bundle.sh does not ship `client-other-digest`, which client-test.sh runs: the run fails on the target with status 127 (deploy build-provenance client-test, 1cc2880e). Ship the binary or drop the run from the bundle's list.
+- [x] decision: D-APOFYGVUKEGASUON: in Decision, "A checkout that moved since the build is recorded in the stamp, not refused." becomes "For a run in a checkout, one that moved since the build is recorded in the stamp, not refused.", followed by "A bundle is refused when the checkout it takes its run scripts and content from is not the code the build recorded, checked before and after it takes them: a bundle carries no checkout, so a moved one could be neither recorded nor told by its runs."; the Why's last sentence starts "Refusing a run for a moved checkout…"; scripts/bundle.sh joins its refs.
+- [x] decision: D-SD7M4DRPYS7VCG7N: the Decision's first sentence becomes "A build id names the checkout a stamped build came from, marked when the tree differs from its commit: it is the name in the identity the build records beside its binaries (D-APOFYGVUKEGASUON), worked out in one place, the stamp."; scripts/build.sh joins its refs.
+- [x] backlog: bundle-run.sh offers `client-test`, but bundle.sh does not ship `client-other-digest`, which client-test.sh runs: the run fails on the target with status 127 (deploy build-provenance client-test, 1cc2880e). Ship the binary or drop the run from the bundle's list.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -68,3 +68,4 @@ scripts/build.sh samples the stamp's identity twice (once for the identity files
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 build announces its recorded identity; stamp reads its own index; bundle refuses a moved checkout; stamp-test covers each
+- 2026-12-09 phase execute → finalize
