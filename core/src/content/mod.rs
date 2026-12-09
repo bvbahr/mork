@@ -120,6 +120,19 @@ pub fn at_least<T: Copy + PartialOrd + std::fmt::Display>(name: &str, value: T, 
     if value >= least { Ok(()) } else { Err(format!("{name} {value} is outside {least}..")) }
 }
 
+/// Whether `name` is one plain path component: ASCII letters, digits, '_', '-' and '.', not starting
+/// with '.', so that it never reaches outside the folder or the URL it is placed in.
+fn is_plain(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    !name.is_empty() && name.chars().all(plain) && !name.starts_with('.')
+}
+
+/// Fails with the reason when `name`, the value `what`, is not a plain file name (`is_plain`): a
+/// file a content value or a pin names never lies outside the folder it is looked for in.
+pub fn validate_file_name(what: &str, name: &str) -> Result<(), String> {
+    if is_plain(name) { Ok(()) } else { Err(format!("{what} {name:?} is not a plain file name")) }
+}
+
 /// The longest key of a content entry, its content pack and its name together.
 pub const MAX_KEY_BYTES: usize = 64;
 
