@@ -43,7 +43,8 @@ skelly-release.json) is for skelly's art and stays theirs.
 The build turns the pinned TTF into a generated C array (scripts/embed.sh, under the build folder,
 never committed) and links it into every binary that draws text: client-window and ui-test, in the
 linux, asan and windows variants alike, so the windows job carries it with no runtime path. Dear
-ImGui's own default font is embedded the same way. ImGui reads it in place
+ImGui's own fonts are compiled out (`IMGUI_DISABLE_DEFAULT_FONT`), so the binary holds one font.
+ImGui reads it in place
 (`FontDataOwnedByAtlas` false), so the 149 KB of font data stays out of the UI's draw heap.
 
 The SIL OFL asks that the licence travel with the font: the build copies the font's OFL.txt beside
@@ -63,24 +64,39 @@ the window. At 720p that is about 40 lines of height and the longest status line
 characters at 0.6 em) about 650 px wide; at 1080p the same text takes a smaller share of the
 screen. The old text was a 12 px cell of an 8x8 bitmap.
 
-## 5. Memory: the draw heap's floor, re-derived and tested
+## 5. Memory: a fixed glyph set, and the draw heap's floor, re-derived and tested
 
 `MIN_UI_HEAP_KIB` (512) bounded the script heap and the draw heap alike, the draw heap for
 ProggyClean's atlas. With a TTF the atlas is ImGui's dynamic one: RGBA32 (sokol_imgui takes no
-other), 512x128 to start and grown by doubling as glyphs at the text size are rasterised, the old
-texture alive while the new one is made, plus stb_truetype's working memory. Its size depends on
-the text size, which is content, so the two floors part:
+other), 512x128 to start and grown by doubling as glyphs are rasterised, the old texture alive while
+the new one is made. Left to load glyphs as text asks for them, it would grow with every new
+character a script writes, without bound, and a full draw heap aborts; a texture made mid-play also
+goes against the static-allocation cornerstone (D-PSG42SGCEEZ762OS). A cap on the texture would not
+do: a glyph that no longer packs trips an assertion in ImGui, which the build keeps.
+
+So the client declares the glyphs it draws (client/src/ui_render.c, `UI_GLYPHS`): printable Latin-1
+(U+0020-007E, U+00A0-00FF), the ellipsis ImGui cuts text with (U+2026), and the replacement
+character (U+FFFD). It covers the base mod, the content's texts and the status text, which are
+ASCII today, and the Latin-1 a player's name or a server's text may carry. Every other codepoint is
+excluded from the font (`GlyphExcludeRanges`, the set's complement), and `ui_render_configure`
+bakes the whole set at the text's size before the first frame. The text has one size and one
+density (the window is not high-DPI), so nothing bakes again: a character outside the set draws
+U+FFFD, and only marks ImGui's glyph index, which ends at U+FFFF with 16-bit characters. The set is
+the client's, not content's: a set a mod declares belongs with a font a mod chooses (Out).
+
+Its size depends on the text size, which is content, so the two floors part:
 
 - the script heap keeps `MIN_UI_HEAP_KIB`'s Luau reasoning, renamed `MIN_UI_SCRIPT_HEAP_KIB`;
 - the draw heap gets `MIN_UI_DRAW_HEAP_KIB`, measured: Dear ImGui's context and the atlas at
-  `MAX_UI_TEXT_PX` with every base screen drawn, rounded up with margin: 4096 KiB, against a peak
-  of 357 KiB read in CI.
+  `MAX_UI_TEXT_PX` with the set baked, every base screen drawn and text from outside the set
+  drawn to the index's end, rounded up with margin: 4096 KiB until a green run's figure is read.
 
 Both numbers reach the C header (capi/src/settings.rs, asserted equal to the core's), and ui-test
-draws the base screens at `MAX_UI_TEXT_PX` in a draw heap of exactly the floor, so the two cannot
-drift apart (PILLARS.md: where two files must agree, a test says so).
+draws all that in a draw heap of exactly the floor, checks that the atlas changes no more after
+the first frame, and prints the peak, which scripts/ui-test.sh shows on success too; so the two
+cannot drift apart (PILLARS.md: where two files must agree, a test says so).
 
 ## Out
 
-A font chosen by a mod (a TTF in content, read through the core) is not this task: the owner named
-one font. It is a backlog candidate.
+A font chosen by a mod (a TTF in content, read through the core), and the glyph set a mod declares
+with it, are not this task: the owner named one font. They are backlog candidates.

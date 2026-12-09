@@ -464,17 +464,15 @@ static bool imgui_open(size_t heap_bytes, float text_px)
     }
     ui_render_allocate_from(&draw_pool);
     igCreateContext(nullptr);
-    MorkUiLook look = base.look;
-    look.text = text_px;
-    if (!check(ui_render_configure(&look), "the client's font loads at %.0f px", (double)text_px)) {
-        return false;
-    }
     ImGuiIO *io = igGetIO();
     io->DisplaySize = (ImVec2){ SCREEN_WIDTH, SCREEN_HEIGHT };
     io->DeltaTime = 1.0f / 60.0f;
-    /* The font's textures are taken as a renderer takes them (imgui_take_textures). */
+    /* The font's textures are taken as a renderer takes them (imgui_take_textures), which sokol_imgui
+       says before the font is configured. */
     io->BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    return true;
+    MorkUiLook look = base.look;
+    look.text = text_px;
+    return check(ui_render_configure(&look), "the client's font loads at %.0f px", (double)text_px);
 }
 
 static void imgui_close(void)
@@ -486,16 +484,20 @@ static void imgui_close(void)
 
 /* What sokol_imgui does with the font's textures after a frame, with no GPU: each made or updated
    is taken, and each Dear ImGui no longer uses is let go, so that the draw heap holds what it
-   holds in the client. */
+   holds in the client. Each texture made or updated is counted. */
+static unsigned texture_changes;
+
 static void imgui_take_textures(void)
 {
     ImVector_ImTextureDataPtr *textures = &igGetPlatformIO()->Textures;
     for (int i = 0; i < textures->Size; i++) {
         ImTextureData *texture = textures->Data[i];
         if (texture->Status == ImTextureStatus_WantCreate) {
+            texture_changes++;
             ImTextureData_SetTexID(texture, (ImTextureID)(i + 1));
             ImTextureData_SetStatus(texture, ImTextureStatus_OK);
         } else if (texture->Status == ImTextureStatus_WantUpdates) {
+            texture_changes++;
             ImTextureData_SetStatus(texture, ImTextureStatus_OK);
         } else if (texture->Status == ImTextureStatus_WantDestroy && texture->UnusedFrames > 0) {
             ImTextureData_SetTexID(texture, ImTextureID_Invalid);
@@ -511,6 +513,15 @@ static UiRendered imgui_frame(const UiHostView *view)
     igRender();
     imgui_take_textures();
     return rendered;
+}
+
+/* A frame of `text` alone, drawn as the window's text is. */
+static void imgui_text_frame(const char *text)
+{
+    igNewFrame();
+    ImDrawList_AddText(igGetBackgroundDrawList(), (ImVec2){}, 0xffffffff, text);
+    igRender();
+    imgui_take_textures();
 }
 
 /* Presses the button of `intent` the way the player's mouse would; what the frames asked for. */
@@ -899,10 +910,15 @@ static void test_no_allocation_after_start(void)
 /* Frames each screen is drawn for at the floor: enough for a window to fit itself to what it holds. */
 constexpr int FLOOR_FRAMES = 4;
 
-/* The draw heap's floor holds the base mod's every screen at the largest text: content can then ask
-   for no less memory than the font at any size it allows needs. A floor too small fills the heap,
-   which aborts (ui_pool_imgui_alloc). Only the memory is judged here: at the largest text a screen
-   may be wider than the tests' window, and its buttons out of the reach of a click. */
+/* Text outside the client's glyphs, up to the last codepoint the glyph index holds: drawn, it marks
+   the index to its end and draws the replacement character. */
+static const char OUTSIDE_THE_GLYPHS[] = "\u0100 \u4E16\u754C \U0001F600 \uFFFF";
+
+/* The draw heap's floor holds the font at the largest text with every glyph baked, and the base mod's
+   every screen drawn: content can then ask for no less memory than the font at any size it allows
+   needs. A floor too small fills the heap, which aborts (ui_pool_imgui_alloc). The atlas is whole
+   once configured: no text, however foreign, grows it. Only the memory is judged here: at the largest
+   text a screen may be wider than the tests' window, and its buttons out of the reach of a click. */
 static void test_draw_heap_floor(void)
 {
     imgui_close();
@@ -911,6 +927,9 @@ static void test_draw_heap_floor(void)
         || !check(rig_start(base_bytecode, base_bytecode_bytes), "the base mod loads: %s", ui_script_error(&rig))) {
         return;
     }
+    /* The first frame hands the renderer the atlas configure baked; nothing after may change it. */
+    imgui_text_frame("");
+    unsigned changes = texture_changes;
     uint64_t revision = 1;
     for (int stage = 0; stage < UI_STAGES; stage++) {
         UiViewModel view = stage == UI_STAGE_NOT_STARTED
@@ -922,6 +941,11 @@ static void test_draw_heap_floor(void)
             imgui_frame(&drawn);
         }
     }
+    for (int frame = 0; frame < FLOOR_FRAMES; frame++) {
+        imgui_text_frame(OUTSIDE_THE_GLYPHS);
+    }
+    check(texture_changes == changes, "the font's atlas is whole once configured: %u changes after",
+          texture_changes - changes);
     printf("draw heap at its floor: %zu KiB of %zu at most, the text %u px\n", ui_pool_peak(&draw_pool) >> 10,
            floor >> 10, (unsigned)MORK_UI_MAX_TEXT_PX);
 }

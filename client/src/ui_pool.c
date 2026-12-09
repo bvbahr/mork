@@ -109,8 +109,9 @@ void *ui_pool_luau_alloc(void *pool, void *old, size_t old_bytes, size_t new_byt
     return ui_pool_realloc(pool, old, new_bytes);
 }
 
-/* Dear ImGui has no answer to a failed allocation. What it holds is bounded by the draw list, however a
-   script behaves, so a draw heap it fills is one the content sized too small: said, and fatal. */
+/* Dear ImGui has no answer to a failed allocation. What it holds is bounded, however a script behaves:
+   by the draw list, and by the font, whose every glyph is baked before the first frame
+   (ui_render_configure). A draw heap it fills is one the content sized too small: said, and fatal. */
 void *ui_pool_imgui_alloc(size_t bytes, void *pool)
 {
     void *allocation = ui_pool_alloc(pool, bytes);

@@ -45,7 +45,7 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one
+- [ ] backlog: a font a mod chooses: a TTF in content, read through the core and handed to the client, in place of the embedded one, with the glyph set it draws, which the client bakes before the first frame as it bakes its own (client/src/ui_render.c, UI_GLYPHS) and the draw heap's floor is measured against
 - [ ] learning: Intel One Mono's repository keeps its release fonts in its tree beside 38 MiB of UFO sources, so client/deps.pin names the files it needs and scripts/deps.sh fetches them sparse, without the other blobs
 - [ ] perf: the text is ImGui's now: its glyphs are baked once into the atlas and each frame adds a few hundred quads to the UI's draw list, against debugtext's own pass; ImGui's Render moved from the Ui timing into the Draw timing with the text. Not measured on rob1 yet; the gap is that measurement at the milestone's measure
 
@@ -55,3 +55,4 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 - 2026-12-09 designed (DESIGN.md) and implemented: Dear ImGui alone, Intel One Mono V1.5.0 pinned sparse in deps.pin and embedded, 18 px as content, the draw heap's floor split from the script heap's and tested
 - 2026-12-09 CI 48204398669 red: the floor test drove clicks at 48 px, where screens outgrow the test window; it now only draws every screen and judges the memory (357 KiB at its partial run)
 - 2026-12-09 CI 48209368737 green; shots looked at; the floor kept at 4096
+- 2026-12-09 Fable review: the glyph set is fixed and baked before the first frame, so no script grows the atlas; ImGui's own fonts compiled out; ui-test.sh shows the floor's peak on success; deps.sh keeps a checkout until its replacement is whole and takes old whole-repo checkouts; embed.sh writes under a per-process name

@@ -114,8 +114,9 @@ luau_sources=$(ls "$luau"/Common/src/*.cpp "$luau"/Ast/src/*.cpp "$luau"/Bytecod
     "$luau"/Compiler/src/*.cpp "$luau"/VM/src/*.cpp)
 luau_includes="-I$luau/Common/include -I$luau/Ast/include -I$luau/Bytecode/include -I$luau/Compiler/include \
 -I$luau/VM/include -I$luau/VM/src"
-# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets.
-imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS"
+# The demo is left out, its stubs kept; every allocation goes through the allocator the UI sets; the
+# fonts Dear ImGui carries are left out, as the client draws its own alone.
+imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS -DIMGUI_DISABLE_DEFAULT_FONT"
 # A dependency's commit, as client/deps.pin names it.
 pin() { awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin"; }
 luau_config=$here/client/vendor/luau_config.h

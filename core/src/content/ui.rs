@@ -19,8 +19,8 @@ pub const MAX_UI_HEAP_KIB: u32 = 64 * 1024;
 pub const MIN_UI_SCRIPT_HEAP_KIB: u32 = 512;
 
 /// The least the UI may be drawn in: the drawing library's context and its font atlas at
-/// `MAX_UI_TEXT_PX`, which grows as glyphs are drawn and is RGBA, holding its old texture while it
-/// makes a larger one, with the base screens drawn. ui-test draws them in a draw heap of exactly this.
+/// `MAX_UI_TEXT_PX`, RGBA, with the client's every glyph baked before the first frame, and the base
+/// screens drawn. ui-test draws them in a draw heap of exactly this.
 pub const MIN_UI_DRAW_HEAP_KIB: u32 = 4096;
 
 /// The smallest text: Intel One Mono's own floor for text on a screen.

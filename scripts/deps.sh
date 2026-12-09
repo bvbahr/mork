@@ -11,25 +11,32 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY G
 grep -v '^#' "$here/client/deps.pin" | while read -r name url commit paths; do
     [ -n "$name" ] || continue
     dir="$deps_dir/$name"
-    # What the checkout was made from: a change of the paths alone fetches again too.
+    # What the checkout was made from: a change of the paths alone fetches again too. A checkout of a
+    # whole repository may predate the record, which it then needs no more than its commit.
     pinned="$commit $paths"
-    if [ -d "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ] \
-        && [ "$(cat "$dir/.git/mork-pin" 2> /dev/null || true)" = "$pinned" ]; then
-        continue
+    if [ -d "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ]; then
+        made_from=$(cat "$dir/.git/mork-pin" 2> /dev/null || true)
+        if [ "$made_from" = "$pinned" ] || { [ -z "$made_from" ] && [ -z "$paths" ]; }; then
+            continue
+        fi
     fi
     echo "$name: fetching $commit"
-    # Made afresh, so that no sparse setting or object of another pin carries over.
-    rm -rf -- "$dir"
-    mkdir -p "$dir"
-    git -C "$dir" init -q
+    # Made afresh beside the checkout, so that no sparse setting or object of another pin carries
+    # over, and put in its place only once whole: a failed fetch leaves the old one as it was.
+    fresh="$dir.fetching"
+    rm -rf -- "$fresh"
+    mkdir -p "$fresh"
+    git -C "$fresh" init -q
     if [ -n "$paths" ]; then
-        git -C "$dir" fetch -q --depth 1 --filter=blob:none "$url" "$commit"
+        git -C "$fresh" fetch -q --depth 1 --filter=blob:none "$url" "$commit"
         # Anchored at the top, so that a path names one file, not every file of its name.
         # shellcheck disable=SC2046,SC2086 # the paths are words without spaces
-        git -C "$dir" sparse-checkout set --no-cone $(printf '/%s ' $paths)
+        git -C "$fresh" sparse-checkout set --no-cone $(printf '/%s ' $paths)
     else
-        git -C "$dir" fetch -q --depth 1 "$url" "$commit"
+        git -C "$fresh" fetch -q --depth 1 "$url" "$commit"
     fi
-    git -C "$dir" checkout -q --detach FETCH_HEAD
-    printf '%s\n' "$pinned" > "$dir/.git/mork-pin"
+    git -C "$fresh" checkout -q --detach FETCH_HEAD
+    printf '%s\n' "$pinned" > "$fresh/.git/mork-pin"
+    rm -rf -- "$dir"
+    mv -- "$fresh" "$dir"
 done
