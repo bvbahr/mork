@@ -73,7 +73,8 @@ the text size, which is content, so the two floors part:
 
 - the script heap keeps `MIN_UI_HEAP_KIB`'s Luau reasoning, renamed `MIN_UI_SCRIPT_HEAP_KIB`;
 - the draw heap gets `MIN_UI_DRAW_HEAP_KIB`, measured: Dear ImGui's context and the atlas at
-  `MAX_UI_TEXT_PX` with every base screen drawn, rounded up with margin.
+  `MAX_UI_TEXT_PX` with every base screen drawn, rounded up with margin: 4096 KiB, against a peak
+  of 357 KiB read in CI.
 
 Both numbers reach the C header (capi/src/settings.rs, asserted equal to the core's), and ui-test
 draws the base screens at `MAX_UI_TEXT_PX` in a draw heap of exactly the floor, so the two cannot
