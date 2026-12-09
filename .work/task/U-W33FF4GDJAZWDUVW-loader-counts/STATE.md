@@ -39,7 +39,7 @@ One way per thing: content checks every count through between, within or at_leas
 
 
 ## Next
-Push, run ci.yml on task/loader-counts, record its result.
+CI is green on run 48276196395. The lead reviews, harvests and finalizes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,6 +55,7 @@ Push, run ci.yml on task/loader-counts, record its result.
   - tools/ and build.rs `is_empty()`: a name's or an env var's text, a bare value's own wording (D-P47M), not a count
   - server/tests/world.rs:1131: a trial's `assert!` on MORK_TRIAL_PLAYERS, a test precondition that panics, not a refusal a loader returns
 - criterion 5: rig.rs `a_clip_of_no_frames_is_refused_as_a_count` pins both clips' refusal; block.rs `a_palette_counts_its_kinds_from_one_to_what_the_code_holds` pins kinds 0 and 65, `a_block_that_cannot_be_is_named_by_its_id` pins `block 1: emission 16 is outside 0..=15`; core/tests/doll.rs `a_rig_of_more_bones_than_a_pose_holds_is_refused` and core/tests/actor_table.rs `a_mob_of_more_bones_than_a_pose_holds_is_refused` pin the bones refusals with their prefixes; server.rs `options_the_content_s_own_checks_refuse_start_nothing` pins `kinds 0 is outside 1..=64`. Local: `cargo test -p mork-core --lib -- actors::rig::tests world::block::tests` 4 passed; `cargo fmt --check` clean. The doll, actor_table and server tests need the compiled content, the unpacked assets and the fixtures, which this host's build folder lacks: CI runs them
+- criterion 6: ci.yml run 48276196395 on c4fcf7b9, linux and windows jobs green
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
