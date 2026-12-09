@@ -79,3 +79,4 @@ B-H7WQF7SAJOMQ55JR: D-VJ4AJBXXRDPTBKNA has everything loaded content becomes liv
 - 2026-12-09 task 2 (asset-packs) merged and harvested; DESIGN.md parts 1 and 2 say what it built
 - 2026-12-09 lead: the decline texts asset-packs merged with are the owner's call on drive-calls/2026-12-09-declines.ask.json; the answer lands as a lead commit to content/local/declines.libsonnet
 - 2026-12-09 task 3 (content-block) merged (ff0f30bf, CI 48384502503) and harvested; next is task 4 (content-cache), which waits on the owner's content-reach answer (PLAN.md)
+- 2026-12-09 owner (declines sheet): structural text 'defines its world differently', full text names asset packs; detail to the log (D-WKXBE4UQWRSC7MZS, B-UOVBSSBHBHYQDJST)

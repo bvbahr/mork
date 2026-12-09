@@ -1,6 +1,5 @@
 ---
-awaiting: owner
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -38,7 +37,7 @@ Measure controlled fixed-capacity variants: the queue's capacity declared at, sa
 
 
 ## Next
-Awaiting the owner's call on the queue capacity: sheet $(dert shelf)/drive-calls/2026-12-09-queue.ask.json (recommended: keep 16,384). On the answer: apply it, harvest, close.
+Owner kept 16,384 (queue sheet, 2026-12-09); harvested; close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -99,14 +98,16 @@ Neither raise was observed to bring 160 m within the 5 s join on the reference m
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: on the reference machine, the view trial's join (a static view filling from nothing) improved in no run when the workers' queue was raised past 16,384. 32,768 and 65,536 removed every observed refusal (a refusal is a retried submission, not a dropped task) through 192 m. Yet the 160 m join's mean was 5.96 and 5.95 s against 5.64 s, within each build's range, and at 192 m the observed means were 1.64 to 1.82 s longer, on few runs. A full queue at a rung that breaks the join does not by itself show that the queue binds. This bears on what L-VCVFIH5LDN32DY64 left unmeasured, the share of the 160 m join the refusals cost: no share was observed, though the net join time cannot isolate it
-- [ ] backlog (perf): why the view's join at 192 m on the reference machine was observed longer with a deeper workers' queue (mean 6.24 s at 16,384, n=3, against 7.87 and 8.06 s with nothing refused, n=2 each). Study it by counterbalanced repeats and timing of the join's stages, starting with the order a first-in, first-out queue serves a join's tasks in, compared with the replica's order for listed, refused tasks; then whether serving nearest first shortens the 160 m join on the reference machine (the 5 s budget, D-CBCY4M2MH23FPM7A)
-- [ ] backlog: frames.sh's unsynced gate (frame interval at most 15 tenths of the work in it) failed the view trial's 32 m floor rung on the reference machine in 2 of the 9 trials here. One ran 719 us against a limit of 718.5 (missed by 0.5 us), the other 743 us against 730.5 (missed by 12.5 us), both at about 1,350 fps, where a frame takes under 0.75 ms and a little scheduling moves the ratio. Each ended the whole trial `failed` before any rung that matters. Make the gate robust at such frame rates: an absolute floor in microseconds beside the ratio, or a run that misses it judged void (run again) rather than failed
-- [ ] learning: the trial driver cannot run chosen rungs, but one rung run alone is `mise run deploy <unit> frame-unsynced trial-view-<m>`, the same run the driver makes for that rung. A whole view trial is about 6 to 7.5 min a deploy, and a completed one gives three runs each of the two boundary rungs while its walk keeps the same shape
-- [ ] perf: measured only, no code changed. Done: the queue's capacity against the view's join at 128, 160 and 192 m on the reference machine. Not done: why the deeper queue slows 192 m, and the join's own cost at 160 m (backlog above). Gap left: the 160 m join (5.2 to 6.4 s against 5 s), which no capacity tried shortened, so it stays the view's limit on the reference machine; its bottleneck is not established
+- [x] learning: on the reference machine, the view trial's join (a static view filling from nothing) improved in no run when the workers' queue was raised past 16,384. 32,768 and 65,536 removed every observed refusal (a refusal is a retried submission, not a dropped task) through 192 m. Yet the 160 m join's mean was 5.96 and 5.95 s against 5.64 s, within each build's range, and at 192 m the observed means were 1.64 to 1.82 s longer, on few runs. A full queue at a rung that breaks the join does not by itself show that the queue binds. This bears on what L-VCVFIH5LDN32DY64 left unmeasured, the share of the 160 m join the refusals cost: no share was observed, though the net join time cannot isolate it
+- [x] backlog (perf): why the view's join at 192 m on the reference machine was observed longer with a deeper workers' queue (mean 6.24 s at 16,384, n=3, against 7.87 and 8.06 s with nothing refused, n=2 each). Study it by counterbalanced repeats and timing of the join's stages, starting with the order a first-in, first-out queue serves a join's tasks in, compared with the replica's order for listed, refused tasks; then whether serving nearest first shortens the 160 m join on the reference machine (the 5 s budget, D-CBCY4M2MH23FPM7A)
+- [x] backlog: frames.sh's unsynced gate (frame interval at most 15 tenths of the work in it) failed the view trial's 32 m floor rung on the reference machine in 2 of the 9 trials here. One ran 719 us against a limit of 718.5 (missed by 0.5 us), the other 743 us against 730.5 (missed by 12.5 us), both at about 1,350 fps, where a frame takes under 0.75 ms and a little scheduling moves the ratio. Each ended the whole trial `failed` before any rung that matters. Make the gate robust at such frame rates: an absolute floor in microseconds beside the ratio, or a run that misses it judged void (run again) rather than failed
+- [x] learning: the trial driver cannot run chosen rungs, but one rung run alone is `mise run deploy <unit> frame-unsynced trial-view-<m>`, the same run the driver makes for that rung. A whole view trial is about 6 to 7.5 min a deploy, and a completed one gives three runs each of the two boundary rungs while its walk keeps the same shape
+- [x] perf: measured only, no code changed. Done: the queue's capacity against the view's join at 128, 160 and 192 m on the reference machine. Not done: why the deeper queue slows 192 m, and the join's own cost at 160 m (backlog above). Gap left: the 160 m join (5.2 to 6.4 s against 5 s), which no capacity tried shortened, so it stays the view's limit on the reference machine; its bottleneck is not established
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 three rounds of trial-view on 16,384, 32,768 and 65,536 on the reference machine: no voids, 2 trials failed at 32 m on the unsynced gate; no improvement in the 160 m join observed with a larger queue; the owner's options written; the variant worktrees and scratch branches removed
 - 2026-12-09 pi checked the recommendation and kept it. Three facts corrected: one gate miss was 12.5 us, not under 1 us; at most 877 tasks out at 32 m; the runs took 19:19 to 20:07. The wording qualified: no improvement observed; refusals are retried submissions; the high-water is as observed; no clear change at 128 m; the rounds were interleaved in a fixed order; 32,768 already removes every refusal; the static view's join on the reference machine only
+- 2026-12-09 owner (queue sheet): keep 16,384. Harvest: L-O4XVKRUNRQACBUCB, L-FZJWGOXKLMO5GD3P, B-6XLF3BQTXLYEMPEQ, B-TC6CGWP5ON2TKPVY; the perf line to the closing commit
+- 2026-12-09 phase execute → finalize

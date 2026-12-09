@@ -237,3 +237,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 23 at aee37c17 (report beside milestone/shared-world, 2026-12-09r): three record/doc fixes applied, no owner calls; the merge count restarts at the review at aee37c17
 - 2026-12-09 drive: owner asked whether the focus is too narrow; tandem plan (frontier and depth slots, tracers of full quality, direction reviews) reviewed by pi and put on drive-calls/2026-12-09-tandem.ask.json
 - 2026-12-09 owner answered drive-calls/2026-12-09-tandem: frontier and depth slots, pull rule, direction reviews after each tracer's play, one sheet per pass (CLAUDE.local.md's Drive); drift reviews stay every third merge; frontier order in shared-world's PLAN.md
+- 2026-12-09 drive: owner answered the queue sheet (keep 16,384; task/queue-variants closed) and the declines sheet (texts applied; D-WKXBE4UQWRSC7MZS; B-UOVBSSBHBHYQDJST); parallel set to 1
