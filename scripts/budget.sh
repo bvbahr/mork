@@ -98,6 +98,15 @@ budget_lock_shared() {
     flock -s -n 9 || { echo "$1: waiting for a measured run here to let go of $2" >&2; flock -s 9; }
 }
 
+# budget_lock_exclusive <who> <lock file>: takes the lock exclusively on descriptor 9 with no wait
+# for a quiet host and no judgement, for a run that measures nothing and must still not share the
+# machine with a measured run (bundle-run.sh); it says on stderr, under <who>, that it waits. Such
+# a run is never void, so its wait is not bounded as budget_wait_lock's is (L-FXIA5XY2XRURSIEF).
+budget_lock_exclusive() {
+    exec 9>> "$2"
+    flock -x -n 9 || { echo "$1: waiting for the runs that hold $2 to let go of it" >&2; flock -x 9; }
+}
+
 # budget_measured <lock file>: whether the run is measured, which it is only while it holds the lock
 # exclusively; with no lock named, no run is.
 budget_measured() { [ -n "$1" ] && [ "$(budget_lock_held "$1")" = exclusive ]; }
@@ -253,15 +262,17 @@ budget_why_void() {
 # The runs that measure apart from the suite, a frame run on a real display or world.sh, are held to the
 # same rules (B-AHDLGENGYCIIONZC) by the limits mise.toml sets, TEST_OTHERS_PERCENT and
 # TEST_QUIET_WAIT_SECONDS, which a bundle carries in its measure.env; such a run is measured when it
-# holds MORK_MEASURE_LOCK exclusively, as a deploy's run does: bundle-run.sh takes the target's lock
-# for it once the target is quiet (budget_run_wait, given the lock), before the run's script starts.
+# holds MORK_MEASURE_LOCK exclusively, as a deploy's measurement does: bundle-run.sh takes the
+# target's lock for it once the target is quiet (budget_run_wait, given the lock), before the run's
+# script starts.
 
 # budget_run_wait <what> [<lock file>]: waits for a quiet host before a run (budget_wait_quiet). Given
-# the lock, it takes it, measured, as bundle-run.sh does for every deploy's run. Without it, before
-# such a run's stamp begins: a run that holds MORK_MEASURE_LOCK exclusively took it after its wait,
-# and goes on at once; any other waits without a lock, and is not measured.
+# the lock, it takes it, measured, as bundle-run.sh does for a deploy's measurement. Without it,
+# before such a run's stamp begins: a run that holds MORK_MEASURE_LOCK exclusively holds it as
+# bundle-run.sh gave it, after its wait, and goes on at once; any other waits without a lock, and is
+# not measured.
 budget_run_wait() {
-    [ -n "${2:-}" ] || ! budget_measured "${MORK_MEASURE_LOCK:-}" || return 0
+    if [ -z "${2:-}" ] && budget_measured "${MORK_MEASURE_LOCK:-}"; then return 0; fi
     budget_wait_quiet "$1" "${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml, and in a bundle}" \
         "${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml, and in a bundle}" ${2:+"$2"}
 }

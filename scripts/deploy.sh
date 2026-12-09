@@ -9,9 +9,10 @@
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
 # build here does, what deploy does on the target besides the run holds the target's shared
-# (locked), and the run there waits for a quiet target and then takes the target's lock
-# exclusively itself (bundle-run.sh), so that no other measured run, no other deploy's shipping,
-# and no build when the target is this host, shares the machine with it. The build's lock is let go
+# (locked), and the run there takes the target's lock exclusively itself (bundle-run.sh), a
+# measurement after it waited for a quiet target, a run that measures nothing without the wait, so
+# that no other measured run, no other deploy's shipping, and no build when the target is this
+# host, shares the machine with it. The build's lock is let go
 # before the target's is asked for, so a target that is this host and names the same file waits for
 # nothing but other runs. The target comes from the host's own config, so no repo file names it:
 #   MORK_DEPLOY_HOST    the ssh destination (required)
@@ -21,8 +22,8 @@
 #   MORK_DEPLOY_ENV     NAME=value words set for the run there, for what the target's own session
 #                       would provide: MORK_DISPLAY=:0 draws a shot on its X display, DRI_PRIME=1
 #                       picks its discrete GPU
-# The run there is told the target's lock as MORK_MEASURE_LOCK, which it takes as a measured run
-# (bundle-run.sh, budget.sh), and is given a trial's rung variables set here (forwarded, below).
+# The run there is told the target's lock as MORK_MEASURE_LOCK, which it takes so (bundle-run.sh,
+# budget.sh), and is given a trial's rung variables set here (forwarded, below).
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"

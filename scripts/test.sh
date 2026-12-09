@@ -8,7 +8,7 @@
 #   measure, the lead runs `mise run test --measured` there, bare.
 #   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
 #   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
-#   file names it. A measured run takes that lock itself, as deploy's runs take the target's, so
+#   file names it. A measured run takes that lock itself, as deploy's measurements take the target's, so
 #   it is refused under a caller's flock(1) of it, where its own request would wait on the
 #   caller's for ever; a run
 #   without --measured under a caller's exclusive hold, which would be measured without the wait
