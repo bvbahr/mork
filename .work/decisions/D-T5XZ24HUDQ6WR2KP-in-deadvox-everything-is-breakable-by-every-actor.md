@@ -8,14 +8,13 @@ refs:
   - core/src/build.rs
 ---
 
-# D-T5XZ24HUDQ6WR2KP Everything is breakable by every actor, and enemies are dumb
+# D-T5XZ24HUDQ6WR2KP In deadvox, everything is breakable by every actor, and enemies are dumb
 
 ## Context
-Skelly's enemies were dumb and everything could be broken. mork keeps that while adding players who share a world.
+Skelly's enemies were dumb and everything could be broken. deadvox keeps that while adding players who share a world.
 
 ## Decision
-- Terrain and buildings are breakable by every actor, enemies and players alike.
-- Enemies are very dumb: they wander, and use the shared flow field once they have noticed a player.
+- In deadvox, all actors can break terrain and buildings. Its enemies wander until they notice a player, then use the shared flow field. These are deadvox's rules, not requirements on another game.
 - A smarter stalker (GOAP or similar) is far-future work.
 
 ## Why
