@@ -233,6 +233,19 @@ window_client() {
     return "$window_status"
 }
 
+# window_close <log>: closes the window of the client window_client runs logging to <log> as its
+# player would, by the close a window manager sends (window-close) to the window the client titles
+# mork (window_main.c), on the display window_client gave it. Fails when the window cannot be
+# closed so.
+window_close() {
+    if [ -n "${MORK_DISPLAY:-}" ]; then
+        window_close_display=$MORK_DISPLAY
+    else
+        window_close_display=:$(cat "${1%.log}-xvfb-display")
+    fi
+    DISPLAY=$window_close_display "$(variant_dir linux)/window-close" mork
+}
+
 # display_in_use: the mode in use on the first output of the X display MORK_DISPLAY names, as xrandr
 # marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read.
 display_in_use() {

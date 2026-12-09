@@ -4,10 +4,11 @@
 # playable and has heard the content's ticks, until the player quits: a visit that left would end
 # the session under the player, whose keys would then move no one. It sees from the player's eyes
 # once the player is in the world, with no key pressed, not from the content's camera path, which
-# scenarios fly (window-smoke.sh). Nobody quits here: once the client is playable it is held past
-# the time its ticks take, checked, and ended. Whether a run is for play is whether --ticks was
-# given, not its value: a run given --ticks 0, which leaves the count to the content, is a
-# scenario's, and is checked first.
+# scenarios fly (window-smoke.sh). Once the client is playable it is held past the time its ticks
+# take, checked, and its window closed, as a player ends a visit that has no quit: the close must
+# end the client well and its session clean, by the goodbye the core says as it shuts down. Whether
+# a run is for play is whether --ticks was given, not its value: a run given --ticks 0, which leaves
+# the count to the content, is a scenario's, and is checked first.
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -34,7 +35,8 @@ if [ "$status" -ne 2 ] || ! grep -q '^--viewpoint-shots needs --shot or --ticks'
 fi
 
 # Two sessions: the scenario given --ticks 0, then the played client.
-server_start "$run_dir/window-play-server.log" 150 base 2
+server_log=$run_dir/window-play-server.log
+server_start "$server_log" 150 base 2
 log=""
 client_pid=""
 trap 'kill "$server_pid" 2> /dev/null || true; [ -z "$client_pid" ] || pkill -P "$client_pid" 2> /dev/null || true' EXIT
@@ -43,17 +45,19 @@ fail() {
     cat "$log" >&2
     exit 1
 }
-# client_end: ends the client started last, which does not quit by itself. The pid is the subshell's
-# that runs window_client: the signal goes to the timeout running the client, which passes it on,
-# and window_client then stops its virtual X server.
+# client_end: ends the client started last, which does not quit by itself, as its player would: by
+# closing its window. It must then end well; window_client then stops its virtual X server. The pid
+# is the subshell's that runs window_client, which the trap above ends a failed run's client through.
 client_end() {
-    pkill -TERM -x -P "$client_pid" timeout
-    wait "$client_pid" 2> /dev/null || true
+    window_close "$log" || fail "the client's window could not be closed"
+    status=0
+    wait "$client_pid" || status=$?
     client_pid=""
+    [ "$status" -eq 0 ] || fail "the client ended with status $status once its window was closed"
 }
 
 # --ticks 0 with viewpoint shots and no --shot: accepted, it hears the content's ticks, leaves, and
-# flies the viewpoints without the player's eyes. Given no --shot it stays open after, and is ended.
+# flies the viewpoints without the player's eyes. Given no --shot it stays open after, and is closed.
 log=$run_dir/window-play-ticks-0-client.log
 viewpoints=$run_dir/window-play-ticks-0-viewpoints
 rm -rf -- "$viewpoints"
@@ -101,4 +105,10 @@ if grep -q '^FAIL: ' "$log"; then
 fi
 grep -q "^camera: the player's eyes" "$log" || fail "the played client's camera did not go to the player's eyes"
 client_end
-echo "ok: the window client given --ticks 0 flew the viewpoints; the played one stayed in the world, in the player's eyes, playable after $playable, held $hold_seconds s"
+
+# Both sessions ended with a goodbye: the scenario's as its visit left, the played one's as its
+# window closed. A close that said none would leave the server to count that session lost.
+log=$server_log
+wait "$server_pid" || fail "the server failed"
+grep -q '^sessions: started 2 clean 2 declined 0 lost 0' "$log" || fail "the server did not count both sessions clean"
+echo "ok: the window client given --ticks 0 flew the viewpoints; the played one stayed in the world, in the player's eyes, playable after $playable, held $hold_seconds s, and ended clean at its window's close"

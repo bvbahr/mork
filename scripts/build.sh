@@ -6,7 +6,8 @@
 #   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
 # header) and `ui-test` in every variant, `client-window` (sokol) except under asan; beside them,
-# the licence of the font the client draws its text in. --bundle, with linux only, adds what only
+# the licence of the font the client draws its text in; with linux, `window-close`, which closes a
+# window as a window manager does (window-play.sh). --bundle, with linux only, adds what only
 # the bundle ships: the server's optimised world scenarios, `world-test`, which the suite does not
 # run.
 # The build also records the code it was made from beside the client and the server, and
@@ -51,6 +52,8 @@ case "$variant" in
             window_cflags="$window_cflags -idirafter ${include#-I}"
         done
         window_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11 xi xcursor gl)
+        # window-close needs X alone.
+        x11_ldflags=$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 pkg-config --libs x11)
         exe_suffix=""
         ;;
     asan)
@@ -210,6 +213,16 @@ if [ "$build_window" = yes ]; then
     $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $ui_sources) "$dir/obj/sokol_impl.o" \
         $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
+fi
+
+# The window's close as a window manager sends it, for the scripts that end a played window the way
+# its player does: X's, so Linux's alone.
+if [ "$variant" = linux ]; then
+    # shellcheck disable=SC2086
+    compile "$here/client/src/window_close_main.c" window_close_main $window_cflags
+    # shellcheck disable=SC2086
+    $cc $cflags -o "$dir/window-close" "$dir/obj/window_close_main.o" $x11_ldflags
+    built="$built, $dir/window-close"
 fi
 
 [ "$("$here/scripts/stamp.sh" identity)" = "$built_from" ] \
