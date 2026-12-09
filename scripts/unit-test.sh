@@ -1,7 +1,8 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The client's tests that need no display and no server for a variant: `unit-test.sh
 # [linux|asan|windows]` (client/src/unit_test.h). Windows runs under wine.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 cd "$here"

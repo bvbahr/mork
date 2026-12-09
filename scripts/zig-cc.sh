@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # zig cc as cargo's linker and as the C compiler of crates' build scripts (ring), for the
 # target in $ZIG_TARGET; the zig-cc-<os>.sh wrappers set it. No gcc or mingw-w64 install needed.
 #
@@ -7,7 +7,8 @@
 # libpthread.a, so those are dropped and zig's are used. Rust's std needs the unwinder.
 # Linker settings zig ignores with a warning are dropped too: rustc's -Wl,-O1 (deprecated, zig says)
 # and, for windows-gnu, -Wl,--disable-auto-image-base (unimplemented).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 compiling=no
 for arg in "$@"; do
     case "$arg" in

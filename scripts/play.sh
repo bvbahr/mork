@@ -1,16 +1,18 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Starts a local server and the windowed client against it: `play.sh [shot.png]`.
 # With a path the client saves a screenshot of the finished visit there and quits. A shot is a
 # drawing measurement of the renderer, so it carries a stamp naming its render path and draws on the
 # X display MORK_DISPLAY names; with none it is refused unless MORK_SOFTWARE_RENDER=1 asks for a
 # software run, under a virtual X server, which measures nothing of the GPU (display_needed), and on a
-# display whose GL is a software renderer it is refused once its client names it (renderer_needed, in
-# the gate's verdict). The shot is bundle-run.sh's run of that name: when it measures, as budget.sh's
-# budget_run_measures says, it waits for a quiet host first and is void (exit 3) by the void rule's
-# limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), while a
-# software shot, which measures nothing, is not judged. Without a path it opens a window on the
-# current display, in which the player plays until they quit.
-set -eu
+# display whose GL is a software renderer it is refused once its client names it (the gate's
+# verdict, the harness's: tools/harness/src/verdict.rs). The shot is bundle-run.sh's run of that
+# name: when it measures, as budget.sh's budget_run_measures says, it waits for a quiet host first
+# and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait and
+# budget_run_verdict; D-I3IQ65MTM54VNXKW), while a software shot, which measures nothing, is not
+# judged. Without a path it opens a window on the current display, in which the player plays until
+# they quit.
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
 shot=${1:-}
@@ -22,7 +24,7 @@ cd "$here"
 stamp=$run_dir/play.stamp
 if [ -n "$shot" ]; then
     budget_run_wait shot
-    "$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+    harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 fi
 
 server_start "$run_dir/play-server.log"
@@ -41,7 +43,7 @@ if [ -n "$shot" ]; then
     # it, as a frame run is (frames_judge): a governor or power line that changed, or a loaded host,
     # voids a shot that measures whatever its client did, and fails nothing of one that does not.
     # window_client may return before it names the render path.
-    budget_stamp_end "$stamp" $$ "$run_status" "$client_log" "${render_path:-}"
+    harness stamp-end "$stamp" $$ "$run_status" "$client_log" "${render_path:-}" || exit $?
     cat "$stamp"
     budget_run_verdict shot "$stamp" "" "${render_path:-}"
     [ "$status" -eq 0 ] || exit "$status"

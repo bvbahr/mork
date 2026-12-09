@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs the world scenarios from the optimised build, one at a time so that they do not share the
 # machine: the budgets they assert are the release ones, measured where the run happens. In a
 # checkout, `build.sh linux --bundle` builds them.
@@ -11,7 +11,8 @@
 # budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW).
 # The binary runs as one process, so a panic, which aborts it, ends the scenarios after it too: the
 # log names the first failure only, and a run after its fix may find the next.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
 # The optimised scenarios are built only for the bundle, so a checkout's build may have left none,
@@ -22,7 +23,7 @@ set -eu
 mkdir -p "$run_dir"
 budget_run_wait world
 stamp=$run_dir/world.stamp
-"$here/scripts/stamp.sh" begin "$stamp" release $$ \
+harness stamp begin "$stamp" release $$ \
     "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"
 
 # The test binary was built elsewhere, so the content is where this checkout has it compiled.
@@ -36,7 +37,7 @@ status=0
 # numbers are reported with the stamp, which is ended for the verdict whatever the machine did
 # meanwhile: a governor or power line that changed voids the run, rather than failing it.
 cat "$log"
-budget_stamp_end "$stamp" $$ "$status"
+harness stamp-end "$stamp" $$ "$status" || exit $?
 cat "$stamp"
 # A run that is void is void whatever its scenarios did: a failure on a busy host is not judged.
 budget_run_verdict world "$stamp" ""
