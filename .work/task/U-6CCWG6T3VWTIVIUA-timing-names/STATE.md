@@ -71,7 +71,7 @@ The lead's review and merge; Harvest lines for D-NBON and D-GFA.
   capi/src/timings.rs#every_timing_has_a_name_of_its_own_and_a_clock fails a name that is empty, not lowercase-and-dash,
   or shared, a clock the core does not name, or a label too long for a MorkText; capi/tests/c_api.rs#every_timing_code_is_named_with_its_clock_and_no_other_code_is
   holds the call to the same. Both pass locally (targeted `cargo test -p mork-capi`).
-- Criterion 4: CI 48230925448 green on 9d9c8db3, task/timing-names' head (linux 7m7s, windows 2m40s); 48230354367 failed on clippy similar_names in the new C API test, fixed; 48230287334 was cancelled when superseded, before the owner's rule not to cancel in-flight runs reached me.
+- Criterion 4: CI 48232311107 green on 085fa609 after the Fable review's fixes (linux 7m10s, windows 2m40s). Before them: CI 48230925448 green on 9d9c8db3 (linux 7m7s, windows 2m40s); 48230354367 failed on clippy similar_names in the new C API test, fixed; 48230287334 was cancelled when superseded, before the owner's rule not to cancel in-flight runs reached me.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
