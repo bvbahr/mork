@@ -58,3 +58,5 @@ records' amendments (Harvest, for the lead).
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 the habitus table crosses the C API (`MorkHabitusTable`, `MORK_MAX_ACTOR_KINDS` in the core, as
   `MORK_BLOCK_KINDS` is)
+- 2026-12-09 `Decline` appends `AssetPackMissing` and `ContentUnusable`, worded in `declines.json`, for the content
+  load's out `MorkDecline` (DESIGN part 3's table); `ContentMismatch` stays task 5's, which no load names

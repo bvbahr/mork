@@ -23,6 +23,8 @@ const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
     [MorkDecline_StructuralContent] = "structural-content",
     [MorkDecline_FullContent] = "full-content",
     [MorkDecline_ServerFull] = "server-full",
+    [MorkDecline_AssetPackMissing] = "asset-pack-missing",
+    [MorkDecline_ContentUnusable] = "content-unusable",
 };
 
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {

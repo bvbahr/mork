@@ -248,6 +248,8 @@ pub enum MorkDecline {
     StructuralContent = 3,
     FullContent = 4,
     ServerFull = 5,
+    AssetPackMissing = 6,
+    ContentUnusable = 7,
 }
 
 impl MorkDecline {
@@ -258,6 +260,8 @@ impl MorkDecline {
             Decline::StructuralContent => Self::StructuralContent,
             Decline::FullContent => Self::FullContent,
             Decline::ServerFull => Self::ServerFull,
+            Decline::AssetPackMissing => Self::AssetPackMissing,
+            Decline::ContentUnusable => Self::ContentUnusable,
         }
     }
 }

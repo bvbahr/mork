@@ -196,12 +196,26 @@ pub enum Decline {
     FullContent = 4,
     /// The server has no place left for another player.
     ServerFull = 5,
+    /// The client's asset folder lacks an asset pack the content wants, or holds it, or the
+    /// release's manifest, at another digest: it cannot draw the content's actor kinds.
+    AssetPackMissing = 6,
+    /// The client cannot run the content: its own content names what the content lacks, or the
+    /// content's block is past the client's budget for it.
+    ContentUnusable = 7,
 }
 
 impl Decline {
     /// Every reason, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 5] {
-        [Self::ProtocolDigest, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent, Self::ServerFull]
+    pub const fn all() -> [Self; 7] {
+        [
+            Self::ProtocolDigest,
+            Self::WorldgenVersion,
+            Self::StructuralContent,
+            Self::FullContent,
+            Self::ServerFull,
+            Self::AssetPackMissing,
+            Self::ContentUnusable,
+        ]
     }
 
     /// Where this reason sits among `all()`, for a table with one entry for each.

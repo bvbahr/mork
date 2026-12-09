@@ -28,7 +28,7 @@ pub const MORK_TEXT_BYTES: usize = 256;
 
 /// How many entries the decline texts hold: one per decline code, which start at 1, and the
 /// entry 0 of `MorkDecline::None`, so that a code indexes its own text.
-pub const MORK_DECLINE_TEXTS: usize = 6;
+pub const MORK_DECLINE_TEXTS: usize = 8;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 5;
