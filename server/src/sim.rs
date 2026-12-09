@@ -125,13 +125,13 @@ struct Client {
     /// Where the next column digests start among the columns an edit changed the heights of.
     column_cursor: usize,
     /// A want taken from the ring that no answer slot was free for yet.
-    held: Option<Want>,
+    deferred: Option<Want>,
     /// What each of the lane's answer slots is answering, while it is not the sim's to fill: the
     /// sim's own note of it, since the slot's contents are another thread's to read by then.
     answering: Box<[Option<Want>]>,
     /// The lane's chunk buffers no answer has borrowed.
     free_chunk_buffers: Vec<u32>,
-    /// The actor the client plays, while it holds the seat and the actor is in the world.
+    /// The actor the client plays, while it has the seat and the actor is in the world.
     actor: Option<u16>,
     /// The character the actor is, held until the seat is free.
     character: Option<CharacterId>,
@@ -176,7 +176,7 @@ impl Client {
             column_len: 0,
             column_index: PosTable::new(most.columns),
             column_cursor: 0,
-            held: None,
+            deferred: None,
             answering: vec![None; most.answers].into_boxed_slice(),
             free_chunk_buffers: (0..most.chunk_buffers)
                 .map(|at| u32::try_from(at).expect("a chunk buffer number fits"))
@@ -206,7 +206,7 @@ impl Client {
         self.column_len = 0;
         self.column_index.clear();
         self.column_cursor = 0;
-        self.held = None;
+        self.deferred = None;
         self.answering.fill(None);
     }
 
@@ -353,7 +353,7 @@ pub(crate) struct Sim {
 
 /// How many inputs a player's queue holds: one for every tick from now to the end of the lead
 /// window, and the one overdue input that stands for all the others, which are replaced by it as
-/// they come or folded into it while the player is held. An overdue input that carries a build
+/// they come or folded into it while the player is stalled. An overdue input that carries a build
 /// keeps its place instead (`Pilot::receive`), and one that finds the queue full is refused.
 fn input_room(content: &ServerContent) -> usize {
     content.players.input_lead_ticks as usize + 2
@@ -671,8 +671,8 @@ impl Sim {
         let [x, y, z] = state.position.chunk;
         // The inputs wait while the actor does, so that none is told applied at a tick it did not move.
         if !self.residency.holds_around(ChunkPos::new(x, y, z)) {
-            shared.stats.builds_held(client.pilot.hold(tick));
-            shared.stats.step_held();
+            shared.stats.builds_stalled(client.pilot.stall(tick));
+            shared.stats.step_stalled();
             return;
         }
         let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
@@ -762,13 +762,13 @@ impl Sim {
     /// Applies what the client asked since the last tick, in the order it asked, starting at most
     /// its `part` of answers. What it lets go needs no answer, and is followed no longer from here,
     /// whatever is left of its part. A want with no answer slot to put its answer in, or none of
-    /// its part left, is held for later, and the ring behind it fills: the network task then
+    /// its part left, is deferred, and the ring behind it fills: the network task then
     /// stops reading the client's control stream.
     fn apply_wants(&mut self, seat: usize, lane: &Lane, shared: &Shared, part: u32) -> Starts {
         let mut popped = false;
         let mut starts = Starts { started: 0, wanting: false };
         loop {
-            let want = match self.clients[seat].held.take() {
+            let want = match self.clients[seat].deferred.take() {
                 Some(want) => want,
                 None => match lane.wants.pop() {
                     Some(want) => {
@@ -788,14 +788,14 @@ impl Sim {
                     self.drop_answers(seat, lane, |of| of == Want::Column(gone));
                 }
                 Want::Chunk { .. } | Want::Column(_) if starts.started == part => {
-                    self.clients[seat].held = Some(want);
+                    self.clients[seat].deferred = Some(want);
                     starts.wanting = true;
                     break;
                 }
                 Want::Chunk { pos, full } => {
                     let carries_blocks = full || self.store.edited_state(pos).is_some();
                     let Some(answer) = self.claim_answer(seat, lane, want, carries_blocks) else {
-                        self.clients[seat].held = Some(want);
+                        self.clients[seat].deferred = Some(want);
                         break;
                     };
                     self.dispatch(seat, lane, answer, pos, full, shared);
@@ -803,7 +803,7 @@ impl Sim {
                 }
                 Want::Column(column) => {
                     let Some(answer) = self.claim_answer(seat, lane, want, false) else {
-                        self.clients[seat].held = Some(want);
+                        self.clients[seat].deferred = Some(want);
                         break;
                     };
                     self.dispatch_column(seat, lane, answer, column);
@@ -1018,7 +1018,7 @@ mod tests {
     fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<ActorState>, ServerStats) {
         let options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
-            // Slow enough to hold the player for longer than its queue of inputs is deep.
+            // Slow enough to stall the player for longer than its queue of inputs is deep.
             content.world.load_ticks = 8;
         });
         let Block { shared, mut sim, .. } = Block::allocate(&options);
@@ -1076,11 +1076,14 @@ mod tests {
         let around = |tick: u64, _| (tick + tick % 3).saturating_sub(tick % 2);
         let (early, early_stats) = walked(Building::Promptly, around);
         let (late, late_stats) = walked(Building::Slowly(Duration::from_millis(3)), around);
-        assert!(early_stats.steps_held > 0, "the walk waits for its chunks, so it has a hold to be the same through");
-        assert!(early_stats.steps_held < WALK_TICKS && early.last() != early.first(), "and then it walks");
+        assert!(
+            early_stats.steps_stalled > 0,
+            "the walk waits for its chunks, so it has a stall to be the same through"
+        );
+        assert!(early_stats.steps_stalled < WALK_TICKS && early.last() != early.first(), "and then it walks");
         assert_eq!(early_stats.load_overruns, 0);
         assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
-        assert_eq!(late_stats.steps_held, early_stats.steps_held);
+        assert_eq!(late_stats.steps_stalled, early_stats.steps_stalled);
         assert_eq!(late, early, "tick for tick");
     }
 
@@ -1434,9 +1437,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_refuses_no_input_of_a_client_that_stamps_the_full_lead() {
+    fn a_stall_refuses_no_input_of_a_client_that_stamps_the_full_lead() {
         let (walk, counted) = walked(Building::Promptly, |tick, lead| tick + lead);
-        assert!(counted.steps_held > 2 * u64::from(test_options(|_| {}).content.players.input_lead_ticks));
+        assert!(counted.steps_stalled > 2 * u64::from(test_options(|_| {}).content.players.input_lead_ticks));
         assert_eq!(counted.inputs_refused, 0);
         assert_ne!(walk.last(), walk.first(), "and the player walks once its chunks are held");
     }

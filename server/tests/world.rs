@@ -339,12 +339,12 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
 
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
     let mut takes_over = ScriptedClient::start(None);
     takes_over.enter(server.local_addr());
 }
 
-/// A client whose chunk asks are held back, its control stream unread while the sim's one answer
+/// A client whose chunk asks are pushed back, its control stream unread while the sim's one answer
 /// slot crawls down a slow wire, still has its inputs taken in time, and a build among them
 /// applies: they come on a stream of their own.
 #[test]
@@ -385,7 +385,7 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     let stats = server.stats();
     assert!(
         (client.view().world.chunks_resident as usize) < held_volume().len(),
-        "the held volume arrived before the inputs were applied, so nothing was held back"
+        "the held volume arrived before the inputs were applied, so nothing was pushed back"
     );
     assert_eq!((stats.inputs_late, stats.inputs_refused), (0, 0), "an input waited behind the chunk asks");
     assert_eq!(stats.breaks_applied, 1, "the break was not applied: {:?}", stats.denials().collect::<Vec<_>>());
@@ -839,7 +839,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
     }
 
-    // Joining holds every player while the ground around it comes in; the walk's held steps are
+    // Joining stalls every player while the ground around it comes in; the walk's stalled steps are
     // judged on what it asks of the sim beyond that. The tick budget holds the joins' loads, as the
     // walk's, to none waited for.
     wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
@@ -854,7 +854,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         .map(|(before, after)| after.sent_kbit_per_s_since(before))
         .max()
         .unwrap_or(0);
-    let held_walking = after.steps_held - before.steps_held;
+    let stalled_walking = after.steps_stalled - before.steps_stalled;
     let overruns_walking = after.load_overruns - before.load_overruns;
     let walked: Vec<f32> = players
         .iter_mut()
@@ -871,21 +871,21 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     println!(
         "walk: {PLAYERS} players walking for {WALKING:?}, {:.0} m on average; steady {steady} kbit/s to the busiest; \
          {}; off-tick work {}; inputs late {}, refused {}; of {} player ticks walking, \
-         {held_walking} held for chunks (joining and landing held {}), {overruns_walking} loads waited for",
+         {stalled_walking} stalled for chunks (joining and landing stalled {}), {overruns_walking} loads waited for",
         mean_walked,
         tick_busy(&stats),
         stats.world_work,
         stats.inputs_late,
         stats.inputs_refused,
         PLAYERS as u64 * WALKING.as_secs() * u64::from(TICK_HZ),
-        before.steps_held
+        before.steps_stalled
     );
     assert!(mean_walked >= LEAST_MEAN_WALKED_METRES, "they walked {walked:?} m");
     assert_tick_budget(&stats, TICK_HZ);
     assert!(steady <= STEADY_KBIT_LIMIT, "walking costs {steady} kbit/s to a player");
     assert!(steady > 0, "nothing was sent to the players");
     assert_eq!(stats.inputs_refused, 0);
-    assert_eq!(held_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
+    assert_eq!(stalled_walking, 0, "the loads the content allows keep ahead of walkers who diverge");
 }
 
 /// Eight players open their view distances at once, each asking for more chunks and columns than
@@ -956,7 +956,7 @@ fn join_and_open(address: SocketAddr, joining: &mut ScriptedClient, idle: &mut [
 /// A player who joins a server where seven players are seated, their view distances open and drawn,
 /// opens the client's view distance with no tick missed, its ticks within the budget. How long that
 /// takes is reported beside a lone join's, for a run to compare: the answers a tick may start are
-/// shared among the clients that want them, not among those that hold a seat, so the two should be
+/// shared among the clients that want them, not among those that have a seat, so the two should be
 /// alike. They are not held to a ratio, since the seven still mesh and pump in this process.
 #[test]
 fn a_join_among_seven_idle_players_misses_no_tick() {
@@ -1487,7 +1487,7 @@ fn eight_players_join_within_the_budget_as_strangers_and_as_known_players() {
     for player in &mut players {
         player.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     }
-    wait_for("every seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("every seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
     let known = join_together(&server, &mut players);
     let stats = server.stop();
 
@@ -1705,11 +1705,11 @@ mod dig {
         let applied = stats.edits_applied - before.edits_applied;
         println!(
             "dig: {PLAYERS} players building at every tick for {BUILDING:?} sent {sent} builds, {applied} applied and \
-             {} ignored ({} held, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
+             {} ignored ({} stalled, denied {:?}); edits shown in the slowest replica {}; {busiest} kbit/s to the \
              busiest; {}; off-tick work {}; inputs applied after {applied_after}; inputs late {}, \
              refused {}; {} missed ticks",
             stats.builds_ignored(),
-            stats.builds_held,
+            stats.builds_stalled,
             stats.denials().filter(|&(_, denied)| denied > 0).collect::<Vec<_>>(),
             slowest_shown.expect("players"),
             tick_busy(&stats),

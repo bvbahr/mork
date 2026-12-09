@@ -291,8 +291,8 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     assert!(
         breaks > 0 && placings > 0 && ignored == 0,
         "the players did not both break and place in the counted spans, every build applied: {breaks} breaks and \
-         {placings} placings applied, {ignored} builds ignored: {} held, {} unstored, denied {denied:?}",
-        stats.builds_held - stats_before.builds_held,
+         {placings} placings applied, {ignored} builds ignored: {} stalled, {} unstored, denied {denied:?}",
+        stats.builds_stalled - stats_before.builds_stalled,
         stats.builds_unstored - stats_before.builds_unstored
     );
     let walked: Vec<f32> =
@@ -389,7 +389,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let before = owned_threads_allocations();
     leaves.disconnect();
     leaves.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 1);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 1);
     let mut returns = join(&server);
     pump_for(&mut stays, WARM_UP, |_| {});
     walk_to(&mut returns, 1);
@@ -423,9 +423,13 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     let wants = || (0..4).map(|x| ChunkPos::new(x, 0, 0));
     let stalled = runtime.block_on(join_and_stall(address, &Player::new().key(), STALLED_WINDOW, wants()));
     let stalled = stalled.expect("joined");
-    wait_for("the answer to be held up", || stalled.holds_the_server_back(), |held| *held);
+    wait_for("the server to be blocked", || stalled.blocks_the_server(), |blocked| *blocked);
     runtime.block_on(stalled.breach_the_input_stream()).expect("breached");
-    wait_for("the seat to be free", || server.stats(), |stats| stats.sessions_ended_lost == 1 && stats.seats_held == 0);
+    wait_for(
+        "the seat to be free",
+        || server.stats(),
+        |stats| stats.sessions_ended_lost == 1 && stats.seats_taken == 0,
+    );
 
     let before = owned_threads_allocations();
     let wanted = server.stats().chunks_served + wants().count() as u64;

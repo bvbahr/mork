@@ -81,7 +81,7 @@ fn a_player_who_comes_back_stands_where_they_left_and_a_new_player_at_the_spawn(
     let player = first.player_folder();
     // The client is gone too, as when the game is quit: only the player's folder remains.
     drop(first);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
     let mut back = ScriptedClient::start_as(&player, None);
     back.enter(server.local_addr());
@@ -114,7 +114,7 @@ fn a_player_who_joins_from_a_second_client_takes_their_character_over() {
     assert!(distance(&taken.position, &left.position) < 1e-3, "the character was not taken over where it stood");
 
     let stats = wait_for("the first session to be counted", || server.stats(), |stats| stats.sessions_replaced == 1);
-    assert_eq!((stats.seats_held, stats.sessions_ended_lost), (1, 0), "one character, played once");
+    assert_eq!((stats.seats_taken, stats.sessions_ended_lost), (1, 0), "one character, played once");
     server.stop();
 }
 
@@ -129,7 +129,7 @@ fn a_player_whose_client_stopped_reading_takes_their_character_over_and_stranger
     let stall = |player: &Player| {
         let wants = (0..8).flat_map(|x| (0..8).map(move |y| ChunkPos::new(x, y, 0)));
         let stalled = runtime.block_on(join_and_stall(address, &player.key(), STALLED_WINDOW, wants)).expect("joined");
-        wait_for("the server to be held back", || stalled.holds_the_server_back(), |held| *held);
+        wait_for("the server to be blocked", || stalled.blocks_the_server(), |blocked| *blocked);
         stalled
     };
     let player = Player::new();
@@ -160,7 +160,7 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     let mut passing = ScriptedClient::start(None);
     passing.enter(address);
     leave(&mut passing);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
     let mut staying = ScriptedClient::start(None);
     staying.enter(address);
@@ -168,7 +168,7 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     landed(&mut staying);
     hold(&mut staying, STILL, u64::from(KEEP_AFTER_S * TICK_HZ) * 3 / 2);
     leave(&mut staying);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_held == 0);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
 
     let mut stranger = ScriptedClient::start(None);
     stranger.join(address);
@@ -222,7 +222,7 @@ fn a_server_the_player_does_not_trust_is_never_joined_and_is_asked_about_again()
     client.pump_until("the refusal", |view| view.state == MorkConnState::Untrusted);
     assert_eq!(client.view().trust.verdict, MorkTrustVerdict::Refused);
     let stats = server.stats();
-    assert_eq!((stats.sessions_started, stats.seats_held), (0, 0), "the server never heard from the player");
+    assert_eq!((stats.sessions_started, stats.seats_taken), (0, 0), "the server never heard from the player");
     let pins = client.player_folder().pins();
     let offered = Fingerprint::parse(&shown(&offered)).expect("the key's text reads back");
     assert_eq!(pins.judge(address, offered).expect("the pins read"), Judgement::Unknown);
