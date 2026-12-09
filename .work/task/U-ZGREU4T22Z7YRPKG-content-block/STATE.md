@@ -83,9 +83,16 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   - blocks as above, identical in every run;
   - content-load 10.99 → 10.85 ms; frame thread CPU mean 1490.5 → 1486.5 us; connect-to-playable 3358.7 →
     3358.2 ms; launch-to-first-frame 250.0 → 236.6 ms: no regression these runs can show;
-  - content-footprint 14.81 → 19.11 ms (+4.3): each tip run is above each main run, so the runs show a
-    start-up cost of a few ms in the footprint; two runs a side cannot say how much of it is the code and how
-    much the tip's colder build folder.
+  - content-footprint 14.81 → 19.11 ms (+4.3): each tip run is above each main run. The cause is where the
+    call stands, not what it does. Timed locally by phase (release build, base content and the assets): the
+    task's additions to the footprint, `client.json`, the references, the record and its identity, take under
+    0.1 ms; the rest is the kinds' measure (`Rigs::load` under `Arena::measure`), main's code but for the
+    error type, which is 13.6–13.8 ms on a process's first call and 8.4–9.1 ms on the next, and 8.6 ms on the
+    first when 64 MiB of heap was touched before it. The first measure in a process pays for the heap's first
+    touch. On main the footprint ran after `open_world` had grown the heap; here it runs before, as the content
+    must be held before the world is opened, and pays for it, which the world's opening no longer does:
+    launch-to-first-frame is 250.0 → 236.6 ms and the load the same. Nothing to fix in the footprint; the
+    measure's transient heap is main's.
   Shots: main http://192.168.9.73:8765/_/s/n3h3lm5t23, branch http://192.168.9.73:8765/_/s/nyvdrpehh2.
   At a7c600aa the process block was 906944 bytes, because the identity was copied into `Command::Connect`: the
   slots grew by 8 bytes × 256 = 2048 bytes, a net 1792 over 69893a24's, which undid it.
@@ -136,8 +143,9 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   record), process block 905152 → 904896 (−256), both the same in every run; content-load 10.99 → 10.85 ms,
   frame thread CPU 1490.5 → 1486.5 us, connect-to-playable 3358.7 → 3358.2 ms (means); content-footprint
   14.81 → 19.11 ms, higher in each tip run (18.8, 19.4, and 35.1 in an earlier pair) than in each of main's (16.2,
-  13.4, 13.1): a start-up cost of a few ms these runs show but do not explain. Unmeasured: a footprint with a
-  cold page cache on both sides, and the cost inside the footprint by part."
+  13.4, 13.1), the heap's first touch, which the footprint pays now that it runs before the world opens
+  (launch-to-first-frame 250.0 → 236.6 ms). Unmeasured: the first touch on the reference machine apart, which
+  was timed by phase on the build host."
 - [ ] process: handoff to the slice's task 4 (the cache), a line under its PLAN step: "`client.json` is read from the
   `--content` folder by both `mork_core_settings` and the content load, as task 3 left it; parting the cache from
   the client's own content, task 4 says which folder each reads."
@@ -177,3 +185,6 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   contract, D-P47MGYQK4IQPVQZO's stale caller and task 4's `client.json` handoff
 - 2026-12-09 review: CI 48370147393 green; A/B on the reference machine, two interleaved `frame` runs a side
   against main 9e68bb34: blocks as before, no regression shown in load, frame or connect; the footprint +4.3 ms
+- 2026-12-09 the footprint's +4.3 ms is the heap's first touch: timed by phase, the task's additions take under
+  0.1 ms, and the kinds' measure, main's code, is 13.7 ms on a process's first call, 8.6 ms with the heap touched
+  before; the footprint now runs before the world opens, which grew the heap first on main
