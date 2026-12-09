@@ -14,14 +14,19 @@ success_criteria:
 # task/play-in-eyes
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A player who joins sees from their own eyes at once, not from the content's camera fly-through until a walk key is pressed.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the windowed client's camera rule (client/src/window_main.c#place_camera, client/src/launch.c#options_for_play), the checks of window-play.sh and window-smoke.sh.
+Out: a free-fly camera (B-POK4PYL5G3AJ7QF2); any change to the camera path or the content's viewpoints.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Open-ended play is on main (task/keys-stop): a run given neither --shot nor --ticks is for play, and its visit stays.
+- The drawn scenarios (frames.sh and the scenarios on it, window-smoke.sh, window-ui.sh, play.sh with a shot) all pass --shot or --ticks, so they fly the path as before; ui-screen.sh passes neither, but its join is declined, so its player is never in the world and its camera holds the first viewpoint as before.
+- task/doll-proportions also edits window_main.c and frames.sh: the change stays small and local.
+
+### Rule
+One rule, options_for_play (client/src/launch.c): a run given neither --shot nor --ticks is for play. Its camera is the player's eyes once the player is in the world (holding the first viewpoint, whose lens it keeps, until then), its mouse digs, its crosshair shows, and its visit stays. Any other run is a scenario's: its camera flies the content's path and never goes to the eyes, whatever keys are pressed. The walk keys no longer switch the camera. --viewpoint-shots in a run for play is refused at the command line (exit 2), as such a run flies no viewpoints.
 
 ### Origin
 Promoted from backlog: B-KXSFEIW642UCFZTV Play starts in the player's eyes, not on the camera path
@@ -37,6 +42,7 @@ The owner, in the LAN demo: a join starts in the camera fly-through until a walk
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on the branch, then the owner's play.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +54,8 @@ The owner, in the LAN demo: a join starts in the camera fly-through until a walk
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: amend L-YRNJK3TXR3K7JSKU: a run for play also sees from the player's eyes and flies no viewpoints, and --viewpoint-shots needs --shot or --ticks
+- perf: none: the camera picks one of two placements it already had, once a frame; no measured surface changes (the scenarios fly the same path).
 
 ## Log
 - 2026-12-09 initialized

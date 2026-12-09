@@ -4,7 +4,8 @@
 # every client; one that has none leaves the actors out, says so, and visits as before. The camera
 # flies content's viewpoints once the short session has ended, and each viewpoint's shot checks
 # that the terrain drawn was culled for that viewpoint's camera: culling must not stop with the
-# session.
+# session. A scenario's camera flies them and never sees from the player's eyes, which only a run
+# for play does (window-play.sh).
 set -eu
 . "$(dirname "$0")/env.sh"
 mkdir -p "$run_dir"
@@ -30,6 +31,9 @@ MORK_DISPLAY="" window_client "$log" 60 --ui-clicks trust --ticks 10 --shot "$ru
 [ "$status" -eq 0 ] || { echo "FAIL: the window client without assets failed:" >&2; cat "$log" >&2; exit 1; }
 grep -q '^actors: left out, as there are no unpacked assets' "$log" \
     || { echo "FAIL: the window client did not say it left the actors out:" >&2; cat "$log" >&2; exit 1; }
+if grep -q "^camera: the player's eyes" "$log"; then
+    echo "FAIL: the scenario's camera went to the player's eyes:" >&2; cat "$log" >&2; exit 1
+fi
 ended_shots=$(grep -c '^shot: viewpoint .*, session ended$' "$log" || true)
 [ "$ended_shots" -ge "$ended_shots_wanted" ] \
     || { echo "FAIL: $ended_shots viewpoints shot after the session ended, not $ended_shots_wanted:" >&2; cat "$log" >&2; exit 1; }

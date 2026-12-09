@@ -27,7 +27,7 @@ typedef struct Options {
     const char *shot_path;
     /* The folder the windowed client writes each content viewpoint's shot to, as `<viewpoint>.png`,
        as its camera holds the viewpoint; nullptr for none. A client asked for them flies every
-       viewpoint before it quits. */
+       viewpoint before it quits, so it must not be run for play (options_for_play). */
     const char *viewpoint_shots_dir;
     /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, comma
        separated and in order, each once such a button is up: the scenarios play the player's part
@@ -45,7 +45,7 @@ typedef struct Options {
     uint32_t break_every;
     uint32_t place_every;
     /* Ticks a visit listens to; 0 leaves it to the content. The windowed client given neither these
-       nor --shot is run for play, and its visit stays once it has heard them. */
+       nor --shot is run for play (options_for_play). */
     uint64_t ticks;
     uint32_t latency_ms;
     uint32_t loss_permille;
@@ -65,6 +65,12 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
 /* The client's content, as the core read and validated it, with the actors the command line gives.
    False, after saying why on stderr, when it is unusable. */
 bool settings_load(const Options *options, MorkSettings *settings);
+
+/* Whether the windowed client is run for play, a run given neither --shot nor --ticks: the camera is
+   the player's eyes, and the visit stays in the world until the player quits, as leaving would end
+   the session under their keys. Any other run is a scenario's, whose camera flies the content's
+   viewpoints. */
+bool options_for_play(const Options *options);
 
 /* Ticks a visit listens to: the command line's, else the content's. */
 uint64_t visit_ticks(const Options *options, const MorkSettings *settings);
