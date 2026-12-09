@@ -34,10 +34,12 @@ Found by task/naming-calls (U-VRQ5WAI6APVLYGPS). Owner, 2026-12-09 (drive-calls/
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI (ci.yml dispatched on task/near-view-rename) runs the renamed test, the wait and frames.sh's check; then review and merge.
+Review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 70608ab: the rename. After it, `rg -n -i 'near[ _-]view|far[ _-]view' . .work .claude .github` hits only dated history (the project's Log, the overarching reviews of 2026-12-08b and 2026-12-09), D-WBK5FRXWG7ZVCJJW's own record of the call, and this unit's documents, which name the old words to retire them; `connect-to-near-meshed` is in client/src/visit.c and scripts/frames.sh.
+- CI run 48196147214 (ci.yml on 70608ab): linux (check, test, scenarios with frames.sh's mark check) and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,3 +54,4 @@ CI (ci.yml dispatched on task/near-view-rename) runs the renamed test, the wait 
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 renamed the mark to connect-to-near-meshed and the test, wait and comment to the near part of the view distance
+- 2026-12-09 CI green on 70608ab (run 48196147214)
