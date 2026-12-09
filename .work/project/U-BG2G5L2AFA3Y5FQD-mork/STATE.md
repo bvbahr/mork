@@ -214,3 +214,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: place-validated (batch39, CI 48264089132) merged, harvested and closed (B-BHQ6 and B-TT4P done); merge 2 of 3 since review 18
 - 2026-12-09 drive: generation-cpu (batch40, CI 48265197965) merged, harvested and closed; merge 3 of 3 since review 18, overarching review 19 due
 - 2026-12-09 drive: overarching review 19 at 0ba61095 (report review-overarching-2026-12-09n.md): avatar PLAN and STATE, the world.rs generation comment and D-4YGM fixed; B-H7KK recorded; D-6APL's rank added to the open rerank-route question; merge count restarts
+- 2026-12-09 drive: count-least (batch41, CI 48268016549) merged, harvested and closed (B-DRAF done); merge 1 of 3 since review 19 at dab24ae6
