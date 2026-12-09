@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-08
 read_if:
   - you add a test or a suite step, or a step gets slower

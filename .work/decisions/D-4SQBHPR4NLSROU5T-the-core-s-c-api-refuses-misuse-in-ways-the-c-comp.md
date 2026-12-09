@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you add or change a mork_core_ function, a MorkResult code or a type that crosses to C
