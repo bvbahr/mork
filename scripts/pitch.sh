@@ -16,20 +16,8 @@ server_start "$run_dir/pitch-server.log" "$guard" pitch 4
 # this returns. It asks for more ticks than the shots take, and is stopped when the script exits.
 pitch_players=""
 pitch_player() {
-    pitch_log=$run_dir/pitch-$1.log
-    pitch_folder=$(player_folder "$pitch_log")
-    rm -rf -- "$pitch_folder"
-    timeout "$guard" "$(client_binary linux)" --content "$content" --player "$pitch_folder" --ticks 4500 \
-        --pitch "$2" "$address" > "$pitch_log" 2>&1 &
-    pitch_players="$pitch_players $!"
-    stop_on_exit "$!"
-    for _ in $(seq 200); do
-        ! grep -q '^joined: ' "$pitch_log" || return 0
-        sleep 0.1
-    done
-    echo "player $1 did not join:" >&2
-    cat "$pitch_log" >&2
-    exit 1
+    player_join "$run_dir/pitch-$1.log" "$guard" "$content" --ticks 4500 --pitch "$2"
+    pitch_players="$pitch_players $player_pid"
 }
 pitch_player up 0.2
 pitch_player level 0

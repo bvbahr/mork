@@ -1,13 +1,22 @@
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, ui-screen.sh), sourced
-# after env.sh: one visit in the windowed client against a local server, judged under D-NBONQOCRU2UWE2FN's gates
-# and reported under the run's stamp. pitch.sh, which judges no frames, shoots its visit with the same frames_shoot,
-# and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh,
+# ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
+# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
+# visit with the same frames_shoot, and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for
+# each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
 # The server and the client both run on the content set. A run of <ticks> listens to that many server
 # ticks and reads its figures over the whole visit; a `window` run reads them over the measured window
 # of a set whose last viewpoint carries `measure` (client/src/measure.h), whose close ends the visit.
+#
+# frames_watched=1, set before the call, has a headless player join first, idle where the server spawns
+# it, so that the windowed client draws it as another player. That player has no orderly stop: it is
+# stopped once the windowed client is done, and the server waits for its session to be counted lost
+# after the set's idle_timeout_ms.
+#
+# Every viewpoint is shot while the session is held (frames_held): the windowed client keeps it while
+# its camera flies the path and it draws actors.
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
@@ -115,6 +124,9 @@ frames_shoot() {
         --viewpoint-shots "$frames_viewpoints" "$@"
 }
 
+# Ticks the watched player asks for: more than any run lasts, as it is stopped, not ended.
+frames_watched_ticks=1000000
+
 # frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
 # each while its session was held: the actors are placed by the session's pump, which a shot after the
 # session ended would not show.
@@ -143,7 +155,13 @@ frames_run() {
     frames_stamp=$run_dir/$frames_name.stamp
     "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
-    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set"
+    frames_sessions=1
+    [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
+    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$frames_sessions"
+    if [ "${frames_watched:-0}" = 1 ]; then
+        player_join "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content" --ticks "$frames_watched_ticks"
+        frames_watched_pid=$player_pid
+    fi
 
     case "$frames_sync" in
         synced) unset vblank_mode ;;
@@ -159,6 +177,10 @@ frames_run() {
         echo "the client outlived its guard of $frames_guard s; does content's measure outlast MAX_MEASURE_MS, or its visit.timeout_ms $frames_guard_base_seconds s?" >&2
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
+    fi
+    if [ "${frames_watched:-0}" = 1 ]; then
+        kill "$frames_watched_pid" 2> /dev/null || true
+        wait "$frames_watched_pid" 2> /dev/null || true
     fi
     frames_server_end "$frames_status"
     if [ "$frames_server_status" -ne 0 ]; then
@@ -228,7 +250,8 @@ $frames_reported_on_work" "$frames_client_log" || true
 
 # frames_gates: the gates frames_run's frames must pass once its verdict has not voided it; each that
 # does not fails the run (frames_fail): every line the run reports is there, the GPU timed its frames,
-# and on a real display the frames came as their sync says.
+# on a real display the frames came as their sync says, and every viewpoint was shot while the session
+# was held (frames_held).
 frames_gates() {
     [ "$frames_ticks" != window ] || [ -n "$frames_window" ] || frames_fail "the client reported no window"
     frames_wanted_all=$frames_reported
@@ -284,6 +307,7 @@ $frames_reported_on_work"
             fi
         fi
     fi
+    frames_held
 }
 
 # frames_wait <name>: before a drawing run's stamp begins. A run that measures (budget_run_measures)

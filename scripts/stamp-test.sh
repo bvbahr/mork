@@ -474,12 +474,13 @@ EOF
 chmod +x "$frames_fake/scripts/stamp.sh"
 { without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
     > "$work/frames-power-changed.stamp"
-# frames_log <window line>: a window run's client log, every line it reports there.
+# frames_log <window line> [<untimed>]: a window run's client log, every line it reports there, the GPU
+# leaving <untimed> of its 100 frames untimed, 50 unless given.
 frames_log() {
     printf '%s\n' "$radeon" "$1"
     printf '%s\n' "$frames_reported" | without - '^timing gpu \[\|^untimed gpu frames:'
     echo "timing gpu [gpu timer]: p50 1..2 us, 10 counted"
-    echo "untimed gpu frames: 50 of 100"
+    echo "untimed gpu frames: ${2:-50} of 100"
 }
 frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
 frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
@@ -491,16 +492,16 @@ EOF
 chmod +x "$frames_fake/scripts/bundle-run.sh"
 : > "$work/frame-server.log"
 : > "$work/doll-close-server.log"
-# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run>]:
-# the run is frame, a measurement, unless named; others' limit is 7 %, which counts.stamp keeps to
-# and busy.stamp passes.
+# frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run> [<display>]]:
+# the run is frame, a measurement, unless named, on X display :0 unless one is given, empty for none;
+# others' limit is 7 %, which counts.stamp keeps to and busy.stamp passes.
 frames_judged() {
-    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame}
+    want=$1 what=$2 log=$4 ran=$5 said=$6 frames_judged_run=${7:-frame} frames_judged_display=${8-:0}
     cp "$3" "$work/frames.stamp"
     status=0
     # It exits with its verdict, so it runs in a shell of its own, unmeasured, on the stand-in.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=:0 TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
+    MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' sh -euc \
         'here=$1; . "$here/scripts/frames.sh"; here=$2 run_dir=$3 frames_client_log=$4 frames_ticks=window
         frames_sync=unsynced render_path="window on X display :0"; frames_judge "$7" "$5" "$6"' \
         frames_judged "$here" "$frames_fake" "$work" "$log" "$work/frames.stamp" "$ran" "$frames_judged_run" \
@@ -538,6 +539,21 @@ frames_judged 124 "an evidence frame run on a loaded host, whose client failed" 
 frames_judged 1 "an evidence frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
     "$work/frames-short.log" 0 "doll-close is not judged, as it measures nothing: its measured window closed short" \
     doll-close
+
+# A frame run fails, as its last gate, unless it shot a viewpoint and shot each with its session held
+# (frames_held). Each case is an evidence run off any display whose GPU timed all but 2 of its frames,
+# so that every gate before passes; the run whose shots were held is the control: the same log passes.
+frames_log "window: 1200 frames over 20000 ms, 60 fps" 2 > "$work/frames-unshot.log"
+{ cat "$work/frames-unshot.log"; echo "shot: viewpoint near, 10 runs of 64 quads drawn, session held"; } \
+    > "$work/frames-held.log"
+{ cat "$work/frames-held.log"; echo "shot: viewpoint far, 10 runs of 64 quads drawn, session ended"; } \
+    > "$work/frames-ended.log"
+frames_judged 0 "a frame run whose every viewpoint was shot with its session held" "$work/counts.stamp" \
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
+frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
+    "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-close ""
+frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
+    "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-close ""
 
 # Whether a run measures (budget_run_measures): a measurement does, unless it draws and is drawn in
 # software; evidence does not; a measurement that draws nothing measures even with software asked
