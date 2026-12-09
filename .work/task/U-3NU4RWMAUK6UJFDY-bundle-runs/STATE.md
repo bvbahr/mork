@@ -41,13 +41,14 @@ against a server on the reference machine.
 
 
 ## Next
-CI on task/bundle-runs; then mise run deploy bundle-runs client-test.
+Ready for the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - criterion 1: mise run deploy bundle-runs client-test at 4ee4dbe5 passed on the reference machine, exit 0, 22 s; every scenario ok, first 'ok: another digest stops the client first' (logs build/15a0f2ac7d50/deploy/bundle-runs-4ee4dbe5af/client-test); the bundle passed bundle-check.sh inside bundle.sh
 - criterion 2: bundle-check.sh on a bundle laid out as bundle.sh made it before this unit refuses it with 'run client-test needs out/linux/client-other-digest, which the bundle leaves out'; bundle.sh runs it before it writes provenance, so a failure removes the bundle and deploy stops on the build host
 - criterion 3: scripts/bundle-test.sh (suite step 'bundle check', ~2 s) passes a complete bundle without window-close and fails a broken one naming client-test/client-other-digest (*_binary), bench/mork-server (through server_start), world/world-test (variant_dir), frame/frames.sh (script), ui-screen/skewed (content set) and shot (no script); passed locally
+- CI run 48241680377 at 4ee4dbe5 green (linux check and test with the bundle check step, windows)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
