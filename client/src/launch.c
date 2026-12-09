@@ -187,8 +187,14 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         return false;
     }
     if (options->player_dir == nullptr) {
-        if (!player_folder(options->default_player_dir, sizeof options->default_player_dir)) {
+        MorkResult found = mork_core_player_folder(options->default_player_dir, sizeof options->default_player_dir);
+        if (found == MorkResult_NoPlayerFolder) {
             fprintf(stderr, "the system names no folder for the player's key: give one with --player\n");
+            return false;
+        }
+        if (found != MorkResult_Ok) {
+            fprintf(stderr, "the system's folder for the player's key does not fit %zu bytes: give one with --player\n",
+                    sizeof options->default_player_dir);
             return false;
         }
         options->player_dir = options->default_player_dir;

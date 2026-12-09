@@ -119,10 +119,11 @@ trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
 
-# With no --player, a Windows client keeps its player's files under APPDATA, which a user name
-# outside the code page leaves unreadable to the ANSI calls. Wine sets APPDATA itself, so cmd sets
-# it again for the client it starts. Wine reads the command line in the locale's encoding, which is
-# pinned to UTF-8 so the name arrives whole whatever the host's is.
+# With no --player, a Windows client asks the core for its player's folder, which is under APPDATA
+# (mork_core_player_folder), and which a user name outside the code page leaves unreadable to the
+# ANSI calls. Wine sets APPDATA itself, so cmd sets it again for the client it starts. Wine reads
+# the command line in the locale's encoding, which is pinned to UTF-8 so the name arrives whole
+# whatever the host's is.
 if [ "$variant" = windows ]; then
     appdata=$run_dir/benutzer-äö-日本
     mkdir -p "$appdata"
