@@ -1388,7 +1388,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
          its {} near chunks {near:.2} s after (pump {}; {}; inputs applied after {}); then walked {WALKED_CHUNKS} chunks at \
          {FRAMES_PER_CHUNK} frames each: chunks of the view distance not drawn when each step ended {missing_at_step:?}, all drawn \
          {frames_behind} frames after the last; {} chunks let go, {} wanted and {} columns held at the end; {} mesh pages \
-         drawn when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
+         live when the view distance was first drawn, {most_pages} at most while walking; looking from each step took \
          {slowest_look:?} at most; pump {pump}; mesh jobs {mesh}; column jobs {column}; inputs applied after {walking}; \
          peak {peak_kbit} kbit/s; {}; off-tick work {}; answers dropped {}; inputs late {}, refused {}",
         first.view_distance_chunks,

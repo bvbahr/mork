@@ -612,7 +612,7 @@ static void frame(void)
     take_shots(viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
-    if (measure_frame_end(&app.measure, at_last_viewpoint(), view)) {
+    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
         report_window(core);
     }
 }
