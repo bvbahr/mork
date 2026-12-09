@@ -146,7 +146,7 @@ pitch.**
   fades the pose over `dolls.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
   or the idle where it holds) → lower-body turn (below) → **action layer** (strike frames on the bone
   subtree `dolls.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
-  over spine, neck and head by content shares, clamped to joint limits as `layers::apply_head_yaw` clamps; an action
+  over spine, neck and head by content shares, looking up and looking down each by its own (`pitch.up`, `pitch.down`, D-T4XN34WA533CVCBK), clamped to joint limits as `layers::apply_head_yaw` clamps; an action
   adds the residual pitch at the striking shoulder so the fist meets the aim line at the hit). The mob's head yaw stays
   head yaw; the new layer is named for what it takes.
 - **One time base: frame `dt`.** There is no interpolated tick clock, and mob idles already advance by frame `dt`
