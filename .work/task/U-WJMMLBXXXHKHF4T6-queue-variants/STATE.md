@@ -14,14 +14,17 @@ success_criteria:
 # task/queue-variants
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Tell how much of the view trial's 160 m join on the reference machine (4.9 to 6.1 s against the 5 s budget) comes from the workers' queue capacity and how much from the machine, so the owner can decide whether to raise `workers::MAX_QUEUED_TASKS`, and at what memory.
 
 ## Scope
-In: TODO
-Out: TODO
+In: three measurement builds of the capacity (16,384, the baseline, on this branch; 32,768 and 65,536 on scratch branches `task/queue-variants-<cap>`, each one commit off this branch that changes the constant alone), each run on the reference machine through `mise run deploy U-WJMMLBXXXHKHF4T6 trial-view`, interleaved; the table, the finding and the owner's options here.
+Out: changing the capacity on main (the owner's call); any change to the trial driver or the runs (none is needed: see Next); merging the scratch branches, which are removed when done.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The capacity's one home is `workers::MAX_QUEUED_TASKS` (core/src/workers.rs); the C API mirrors it as `MORK_MAX_QUEUED_TASKS` (capi/src/state.rs) under a const assertion, so a variant's commit changes that mirror with it or does not build.
+- Both queues (jobs and done) are `Fifo<u32, MAX_QUEUED_TASKS>` in the process block, so each queue word costs 4 bytes twice: 128 KiB at 16,384, 256 KiB at 32,768, 512 KiB at 65,536; the client prints the process block's bytes when it freezes (`memory process frozen: block`), allocated before the freeze (D-PSG42SGCEEZ762OS).
+- The trial driver walks the rungs by its one rule (Ascend, Narrow, Confirm) and has no way to run chosen rungs; a whole view trial is about 5 min of rung runs, and with its limit between 128 and 160 m gives three runs of each. Should a variant move the limit, the walk's Confirm moves with it, and 128 m gets fewer runs.
+- deploy replaces `$MORK_OUT/deploy/<unit>-<name>/<run>/` on each run, so each run's logs are copied aside before the next deploy of the same build.
 
 ### Origin
 Promoted from backlog: B-F5YAB3CRTBGGMUYX perf: measure fixed-capacity worker queues on the view trial's 128 and 160 m rungs
@@ -36,6 +39,7 @@ Measure controlled fixed-capacity variants: the queue's capacity declared at, sa
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Make the two scratch branches and their worktrees; then three rounds, each `trial-view` on 16,384, 32,768 and 65,536 in turn, every run's logs copied aside; then the table, the finding and the owner's options.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
