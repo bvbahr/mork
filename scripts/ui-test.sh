@@ -9,12 +9,9 @@ set -eu
 variant=${1:-linux}
 cd "$here"
 
-runner=""
+runner=$(variant_runner "$variant")
 binary=$(variant_dir "$variant")/ui-test
-if [ "$variant" = windows ]; then
-    runner=wine
-    binary=$binary.exe
-fi
+[ "$variant" != windows ] || binary=$binary.exe
 log=$run_dir/ui-test-$variant.log
 mkdir -p "$run_dir"
 # shellcheck disable=SC2086 # the runner is a command or empty

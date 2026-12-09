@@ -35,9 +35,7 @@ Debian's /usr/bin/wine prints a wine32 hint on stderr unless WINEDEBUG holds -al
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Add wine_runner and variant_runner to scripts/env.sh; move the three runners onto them; drop the filter; run them under MORK_WINE on rob1; CI.
+Run the three runners windows under MORK_WINE on rob1 (wine64, no wine32); push and dispatch CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,3 +51,4 @@ Add wine_runner and variant_runner to scripts/env.sh; move the three runners ont
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 env.sh holds wine_runner, variant_runner and wine_path; the three runners use them; the fixme filter is gone
