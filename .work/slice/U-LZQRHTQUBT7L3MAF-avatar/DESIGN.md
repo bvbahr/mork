@@ -229,7 +229,7 @@ Public contract (D-3HPAQES75JLJC2T7): a client draws rows; it never drives playe
 - `mork_core_actors_pump` gains the nullable first-person eye (a struct: position, yaw, pitch); the camera position it
   takes today stays the placements' origin. A non-null eye with a non-finite value is an error (`BadArgument`).
 - The own actor becomes a table row (remotes stop skipping it); nothing marks it for the client.
-- `MorkActorVertex`, `MorkActorsView` and `MorkActorMesh` are unchanged in this slice; `MORK_API_VERSION` bumps.
+- `MorkActorVertex`, `MorkActorsView` and `MorkActorMesh` are unchanged in this slice; the API digest follows the header by itself.
 - Stays in the core: manifest and rig reading, assembly, the eye, clip choice and every layer, motion derivation, the
   anchor, which bones collapse. Header doc on the new struct.
 

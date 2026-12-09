@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -47,9 +47,9 @@ Implemented (48540c7); validate-one-way merged in (602ccd8), CI 48193309929 gree
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the C API's version is the generated header's checksum, stamped by the build into the header and the library; no one assigns it, nothing is committed (after the owner's call). "Version" then names one derived tag and three hand counters (PROTOCOL_VERSION, WORLDGEN_VERSION, STRUCTURAL_SCHEMA)
-- [ ] learning: two branches that move a counter to the same value merge cleanly in git; 10 of MORK_API_VERSION's 15 collisions did, 2 of them committed stale (751c35b, 534e43e)
-- [ ] backlog: PROTOCOL_VERSION has the same friction with higher stakes: 3 collisions, all same-number and clean in git, one committed stale (751c35b); its check fires for real between separate builds and the build id is not compared (core/src/announcement.rs), so colliding branches would talk and misread; the wire has no generated artifact to hash, so it needs its own remedy
+- [x] decision: the C API's version is the generated header's checksum, stamped by the build into the header and the library; no one assigns it, nothing is committed (after the owner's call). "Version" then names one derived tag and three hand counters (PROTOCOL_VERSION, WORLDGEN_VERSION, STRUCTURAL_SCHEMA)
+- [x] learning: two branches that move a counter to the same value merge cleanly in git; 10 of MORK_API_VERSION's 15 collisions did, 2 of them committed stale (751c35b, 534e43e)
+- [x] backlog: PROTOCOL_VERSION has the same friction with higher stakes: 3 collisions, all same-number and clean in git, one committed stale (751c35b); its check fires for real between separate builds and the build id is not compared (core/src/announcement.rs), so colliding branches would talk and misread; the wire has no generated artifact to hash, so it needs its own remedy
 
 ## Log
 - 2026-12-09 initialized
@@ -59,3 +59,4 @@ Implemented (48540c7); validate-one-way merged in (602ccd8), CI 48193309929 gree
 - 2026-12-09 owner (drive-calls/2026-12-09-api-version): act now; the build stamps it (E); rename to digest, "being clear and precise is worth the rename. mork owes no-one backwards compat"
 - 2026-12-09 implemented E with the rename (48540c7); main merged (4d15c53); CI 48190817916 green
 - 2026-12-09 merged main with validate-one-way (602ccd8), its 22 resolved to the digest; CI 48193309929 green
+- 2026-12-09 phase execute → finalize
