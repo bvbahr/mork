@@ -52,6 +52,7 @@ D-KMHXC6H3SEWTS7QP keeps an output whenever the lookup itself fails, but `lookup
 - Mode 100: the local run's dry run lists `unknown a8bdffbaa910 … unlisted/gone cannot be looked up` and does not list unlisted/live; --remove keeps the folder. The trap is the earlier one, now opening both folders (reopen), also at the test's start.
 - Negative control: main's prune-builds.sh under the new test exits 1: `dead a8bdffbaa910 16K …/unlisted/gone`, and "a removing run removed …/build/a8bdffbaa910".
 - shellcheck -x --source-path=SCRIPTDIR on both scripts: clean.
+- CI: ci.yml run 48265752171 on bc81abe6 green (linux: check with shellcheck, and test with its "prune builds" step; windows); the step printed no "left out" line, so the mode-000 and mode-100 cases both ran.
 - The named-but-unreadable branch has no portable test: it needs lstat to fail on a listed name (EIO, ESTALE: a faulty device, a dead NFS mount, FUSE); a symlink loop or a /proc link fails -e but passes -L, which the dangling-link branch already answers.
 
 ## Harvest
