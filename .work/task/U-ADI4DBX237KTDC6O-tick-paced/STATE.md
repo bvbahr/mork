@@ -40,6 +40,13 @@ Dispatch CI on the opening commit for per-test times before any change; then the
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Where the time goes, rob1 (load 11-20, so wall times are loose; per test, alone or with the binary):
+  - the roofs: each laying of 4096 voxels took 13.1 s, 393 ticks at about 10 edits a tick, where the desk's cap is 24 (D-6SOY4R5SXJMLFWWL expects 171 ticks, 5.7 s). The sim took a request at a time with a try-lock and replied with a notify_all for each, so the callers its replies woke held the desk and the next try-lock failed, ending the tick's take early. Desk-paced, not work: the sim's CPU on those ticks was 0.4 ms mean.
+  - the view distance walked: 14157 chunks drawn in 23.5 s, then the walk; meshing is 20947 jobs of 1.6 ms mean on the client's two workers (about 17 s of them) and generation 16881 jobs of 0.53 ms on two threads. The tick paces it only in part: at 60 Hz the test took 29.2 s against 36.5 s at 30 Hz. Real work, kept.
+  - eight walking: a 10 s window that is the steady rate's measure and must cover 12 m on average (15 m measured); kept.
+  - eight building: an 8 s window of the tick budget under builds; kept.
+  - a join among seven: two full view distances opened (a lone join's, which is only reported, and the one among the seven), and seven opened in turn.
+- Desk serves its cap a tick (desk.rs serve, one try-lock, replies under it, one notify_all), rob1 at load 11: roof clean 34.6 s -> 17.2 s, roof lossy 30.5 s -> 18.2 s, each laying 13.1 s -> 5.69 s (171 ticks); an_edit_costs 5.7 s -> 2.5 s (its passes now through support::fill); a tick full of edits to fresh chunks now shares its tick: CPU p99 9.6 ms, mean 5.4 ms on rob1 loaded (debug limit 33 ms)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -52,3 +59,4 @@ Dispatch CI on the opening commit for per-test times before any change; then the
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 desk serves its cap a tick; the roofs and the edit cost fill it

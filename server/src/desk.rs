@@ -107,18 +107,63 @@ impl Desk {
         }
     }
 
-    /// Sim side: the oldest request, unless a caller holds the desk this moment: it is then taken
-    /// at the next tick, since the sim does not wait.
-    pub(crate) fn take(&self) -> Option<(u64, Request)> {
-        self.inner.try_lock().ok()?.requests.pop_front()
+    /// Sim side: takes the requests waiting, at most `most` of them, oldest first, and replies to
+    /// each with what `answer` makes of it. The desk is held from the first to the last, so a tick
+    /// takes the requests made before it began, and a caller its reply wakes queues its next for
+    /// the next tick. Unless a caller holds the desk this moment: they are then taken at the next
+    /// tick, since the sim does not wait.
+    pub(crate) fn serve(&self, most: usize, mut answer: impl FnMut(Request) -> Reply) {
+        let Ok(mut guard) = self.inner.try_lock() else { return };
+        let inner = &mut *guard;
+        let taken = inner.requests.len().min(most);
+        if taken == 0 {
+            return;
+        }
+        for (id, request) in inner.requests.drain(..taken) {
+            let place =
+                inner.replies.iter_mut().find(|place| place.is_none()).expect("a caller holds at most one place");
+            *place = Some((id, answer(request)));
+        }
+        drop(guard);
+        self.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queued(desk: &Desk) -> usize {
+        desk.lock().requests.len()
     }
 
-    /// Sim side: replies to a request taken. The sim does wait for this lock, which a caller
-    /// holds only to put a request or a reply in or out.
-    pub(crate) fn reply(&self, id: u64, reply: Reply) {
-        let mut inner = self.lock();
-        let place = inner.replies.iter_mut().find(|place| place.is_none()).expect("a caller holds at most one place");
-        *place = Some((id, reply));
-        self.changed.notify_all();
+    #[test]
+    fn a_tick_answers_at_most_its_cap_of_the_requests_waiting_and_the_rest_wait_for_the_next() {
+        let desk = Desk::new(8);
+        std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..5)
+                .map(|x| {
+                    let desk = &desk;
+                    scope.spawn(move || desk.edited_state(ChunkPos::new(x, 0, 0)))
+                })
+                .collect();
+            while queued(&desk) < 5 {
+                std::thread::yield_now();
+            }
+            let mut answered = 0;
+            let mut tick = |desk: &Desk| {
+                desk.serve(3, |_| {
+                    answered += 1;
+                    Reply::EditedState(None)
+                });
+            };
+            tick(&desk);
+            assert_eq!(queued(&desk), 2, "the cap's worth answered, the rest still waiting");
+            tick(&desk);
+            assert_eq!((answered, queued(&desk)), (5, 0));
+            for caller in callers {
+                assert_eq!(caller.join().expect("a caller does not panic"), None, "each caller has its reply");
+            }
+        });
     }
 }

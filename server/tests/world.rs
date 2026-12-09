@@ -573,16 +573,16 @@ fn in_a_row(n: i32) -> VoxelPos {
     VoxelPos::new(n, EDIT_HEIGHT, 0)
 }
 
-/// What one edit costs the tick, with no client following: the edits are made one at a time, so
-/// the sim thread's CPU on the ticks above an idle tick's, spread over the edits, is the edit's own
-/// cost. It must fit the tick's budget shared among the requests a tick takes, which is how the cap
-/// is sized: an edit of a chunk never edited has the chunk generated first, and that is the worst
-/// of them.
+/// What one edit costs the tick, with no client following: the edits of a pass fill the ticks the
+/// desk takes them in and nothing else does, so the sim thread's CPU on those ticks above an idle
+/// tick's, spread over the edits, is the edit's own cost. It must fit the tick's budget shared
+/// among the requests a tick takes, which is how the cap is sized: an edit of a chunk never edited
+/// has the chunk generated first, and that is the worst of them.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::AIR;
 
-    /// Edits a pass makes: enough for a mean, and few, since each waits for a tick of its own.
+    /// Edits a pass makes: enough for a mean.
     const EDITS: i32 = 64;
     let rock = support::rock();
     let passes: [(&str, PassVoxel, u16); 4] = [
@@ -603,9 +603,7 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     };
     for (what, voxel, block) in passes {
         let ((before, ticks_before), started) = (read(&server), Instant::now());
-        for n in 0..EDITS {
-            server.edit(voxel(n), block).expect("the edit is allowed");
-        }
+        support::fill(&server, &(0..EDITS).map(voxel).collect::<Vec<_>>(), block);
         let ((after, ticks_after), took) = (read(&server), started.elapsed());
         let ticks = u32::try_from(ticks_after - ticks_before).expect("few ticks");
         let cost = after.saturating_sub(before).saturating_sub(idle * ticks) / EDITS.unsigned_abs();
@@ -661,10 +659,6 @@ mod roof {
     const ROOF_REACH: i32 = 8;
     /// The roof's edge, in voxels.
     const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
-    /// Threads that edit at once, so that the roof's voxels share ticks. Few: the sim takes the
-    /// desk's requests with a try-lock, and a crowd of waiting threads woken at every reply keeps
-    /// it from taking more than a few a tick.
-    const EDITORS: usize = 4;
     const FRAME: Duration = Duration::from_millis(5);
     /// Frames the light must hold still for the client to count as having drawn it.
     const STILL_FRAMES: u32 = 40;
@@ -683,20 +677,12 @@ mod roof {
         span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(x, z)))
     }
 
-    /// Sets the roof's layer to `block`, from several threads at once.
+    /// Sets the roof's layer to `block`, as many voxels a tick as the desk takes.
     fn lay_roof(server: &Server, block: u16) {
         let (first, last) = (-16 * RADIUS - ROOF_REACH, 16 * RADIUS + 15 + ROOF_REACH);
         let voxels: Vec<VoxelPos> =
             (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(x, ROOF_Y, z))).collect();
-        std::thread::scope(|scope| {
-            for share in voxels.chunks(voxels.len().div_ceil(EDITORS)) {
-                scope.spawn(move || {
-                    for &at in share {
-                        server.edit(at, block).expect("the edit is allowed");
-                    }
-                });
-            }
-        });
+        support::fill(server, &voxels, block);
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
