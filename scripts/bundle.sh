@@ -29,7 +29,7 @@ mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
 
 # Every file the linux build made, which build.sh leaves alone at the top of its folder: the
 # programs, their identities and the font's licence, which goes with the binaries that carry the font.
-find "$(variant_dir linux)" -maxdepth 1 -type f -exec cp {} "$bundle/out/linux/" +
+find "$(variant_dir linux)" -maxdepth 1 -type f -exec cp -t "$bundle/out/linux/" {} +
 cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/release/"
 # Compiled here, as the target has no toolchain to compile them with: every set where content_dir
 # looks, and the base set where the binaries look by default. Its report goes to stderr, since
