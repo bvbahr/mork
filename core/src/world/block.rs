@@ -3,6 +3,7 @@
 //! mechanism keeps for empty space. `MorkBlockTable` is the palette by id.
 
 use super::light::MAX_LIGHT;
+use crate::content::{between, within};
 
 /// A block as the world holds it: an index into the palette (`MorkBlockTable::blocks`) and the
 /// client's block colours (`MorkViewSettings::block_colours`), below the palette's `kinds`; 0 is
@@ -36,14 +37,13 @@ impl MorkBlock {
     pub fn validate(&self) -> Result<(), String> {
         let Self { opaque, emission, solid } = *self;
         if opaque > 1 || solid > 1 {
-            Err(format!("flags are opaque {opaque} and solid {solid}, where each is 0 or 1"))
-        } else if emission > MAX_LIGHT {
-            Err(format!("emission {emission} is past {MAX_LIGHT}"))
-        } else if opaque != 0 && emission > 0 {
-            Err(format!("emission {emission} would never leave it, as it is opaque"))
-        } else {
-            Ok(())
+            return Err(format!("flags are opaque {opaque} and solid {solid}, where each is 0 or 1"));
         }
+        between("emission", emission, 0, MAX_LIGHT)?;
+        if opaque != 0 && emission > 0 {
+            return Err(format!("emission {emission} would never leave it, as it is opaque"));
+        }
+        Ok(())
     }
 }
 
@@ -95,9 +95,7 @@ impl MorkBlockTable {
     /// movement take it to be.
     pub fn validate(&self) -> Result<(), String> {
         let kinds = usize::try_from(self.kinds).unwrap_or(usize::MAX);
-        if !(1..=MORK_BLOCK_KINDS).contains(&kinds) {
-            return Err(format!("{} kinds of block are outside 1..={MORK_BLOCK_KINDS}", self.kinds));
-        }
+        within("kinds", kinds, MORK_BLOCK_KINDS)?;
         if self.blocks[usize::from(AIR)] != MorkBlock::default() {
             return Err("air must be neither opaque, emitting nor solid".to_owned());
         }
@@ -121,6 +119,14 @@ mod tests {
     }
 
     #[test]
+    fn a_palette_counts_its_kinds_from_one_to_what_the_code_holds() {
+        for kinds in [0, MORK_BLOCK_KINDS + 1] {
+            let table = MorkBlockTable { kinds: u32::try_from(kinds).expect("a u32"), ..MorkBlockTable::default() };
+            assert_eq!(table.validate(), Err(format!("kinds {kinds} is outside 1..={MORK_BLOCK_KINDS}")));
+        }
+    }
+
+    #[test]
     fn a_block_that_cannot_be_is_named_by_its_id() {
         assert_eq!(with_stone(|_| {}), Ok(()));
         let faults: [fn(&mut MorkBlock); 3] = [
@@ -135,5 +141,10 @@ mod tests {
             let refused = with_stone(fault).expect_err("a block that cannot be");
             assert!(refused.starts_with("block 1: "), "the block is named by its id: {refused}");
         }
+        let brighter = with_stone(|stone| {
+            stone.opaque = 0;
+            stone.emission = MAX_LIGHT + 1;
+        });
+        assert_eq!(brighter, Err(format!("block 1: emission {} is outside 0..={MAX_LIGHT}", MAX_LIGHT + 1)));
     }
 }

@@ -207,6 +207,8 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
 
 #[cfg(test)]
 mod tests {
+    use mork_core::world::block::MORK_BLOCK_KINDS;
+
     use super::*;
     use crate::block::test_options;
 
@@ -221,7 +223,7 @@ mod tests {
     fn options_the_content_s_own_checks_refuse_start_nothing() {
         let mut palette = test_options(|_| {});
         palette.blocks.kinds = 0;
-        assert!(start_error(&palette).contains("kinds of block"));
+        assert_eq!(start_error(&palette), format!("kinds 0 is outside 1..={MORK_BLOCK_KINDS}"));
         let mut worldgen = test_options(|_| {});
         worldgen.worldgen.wall_kinds = 0;
         assert!(start_error(&worldgen).contains("wall"));
