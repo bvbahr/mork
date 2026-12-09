@@ -1,0 +1,430 @@
+//! Running one rung: the run that exists today for the trial's load (`Script`), in a folder of its own
+//! (`MORK_RUN_DIR`, env.sh) under a supervisor of its own (`supervise`), its output kept beside its
+//! logs, its processes' resident memory polled against the trial's cap, whatever of it is left ended
+//! when it exits or passes the cap, and its outcome read from its exit and its logs. The void verdict is the
+//! rung run's own (the limits slice's DESIGN.md, Shape); the driver reads it from the exit code.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::sys::{Ended, Signal};
+use crate::trial::logs::{self, Grounds, Logs, Verdict};
+use crate::trial::plan::{Kind, Plan, Trial};
+use crate::trial::walk::{Outcome, Rungs};
+use crate::{Exit, machine, sys, verdict};
+
+/// What a rung of the trial runs, and the names its run gives its logs.
+struct Script {
+    file: &'static str,
+    arguments: Vec<String>,
+    environment: Vec<(&'static str, String)>,
+    /// The run's name, which its stamp and logs are named after.
+    name: &'static str,
+    /// The log its figures are read from, and its server's where it starts one.
+    log: &'static str,
+    server_log: Option<&'static str>,
+}
+
+fn script(kind: Kind, value: u32) -> Script {
+    match kind {
+        Kind::Actors => Script {
+            file: "crowd.sh",
+            arguments: vec![value.to_string()],
+            environment: Vec::new(),
+            name: "crowd",
+            log: "crowd-client.log",
+            server_log: Some("crowd-server.log"),
+        },
+        Kind::View => Script {
+            file: "frame-unsynced.sh",
+            arguments: vec![format!("trial-view-{value}")],
+            environment: Vec::new(),
+            name: "frame-unsynced",
+            log: "frame-unsynced-client.log",
+            server_log: Some("frame-unsynced-server.log"),
+        },
+        Kind::Players => Script {
+            file: "world.sh",
+            arguments: vec!["--ignored".into(), "players_limit".into()],
+            environment: vec![("MORK_TRIAL_PLAYERS", value.to_string())],
+            name: "world",
+            log: "world.log",
+            server_log: None,
+        },
+    }
+}
+
+/// The file a rung run's output goes to, beside the logs its run writes.
+pub const CONSOLE: &str = "console.log";
+
+/// How often the rung run's resident memory is read.
+const POLL: Duration = Duration::from_millis(250);
+
+/// How long the rung run's processes are given to end when asked before they are made to.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// One rung run, as the report gives it.
+#[derive(Debug)]
+pub struct Made {
+    pub value: u32,
+    /// Its count among the runs of its rung, from 1.
+    pub run: u32,
+    /// Its folder, under the trial's.
+    pub folder: PathBuf,
+    /// The status it exited with; `None` when the driver ended it at the memory cap, or a signal did.
+    pub exit: Option<i32>,
+    pub outcome: Outcome,
+    /// For a run that failed though it exited 0, why: its logs broke the instrument.
+    pub failure: Option<String>,
+    pub logs: Logs,
+    /// Its stamp, under the trial's folder, when it wrote one.
+    pub stamp: Option<PathBuf>,
+    /// Per limit, for a run that ran, what its verdict rested on.
+    pub grounds: Vec<Grounds>,
+    /// The most resident memory its process tree held at a poll, and the cap it was held to.
+    pub resident_peak: u64,
+    pub memory_cap: u64,
+    /// What the polls cost the machine the run measures on.
+    pub polls: Polls,
+}
+
+/// The driver's memory polls over a rung run, each a pass over `/proc` on this process's thread: how
+/// many; their elapsed latency, from a pass's start to its end, in all and at the longest; and the CPU
+/// the driver's thread spent on them, their cost to the machine the run measures on, which the run's
+/// stamp counts among the others' share as the driver is not the run. In microseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Polls {
+    pub count: u64,
+    pub elapsed_us: u64,
+    pub longest_us: u64,
+    pub cpu_us: u64,
+}
+
+impl Polls {
+    fn add(&mut self, elapsed: Duration, cpu_us: u64) {
+        let us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        self.count += 1;
+        self.elapsed_us = self.elapsed_us.saturating_add(us);
+        self.longest_us = self.longest_us.max(us);
+        self.cpu_us = self.cpu_us.saturating_add(cpu_us);
+    }
+}
+
+/// Runs a trial's rungs from the folder the scripts run from, into the trial's folder.
+pub struct Runner<'a> {
+    pub root: &'a Path,
+    pub folder: &'a Path,
+    pub plan: &'a Plan,
+    pub trial: &'a Trial,
+    pub made: Vec<Made>,
+    pub out: &'a mut dyn Write,
+}
+
+/// The memory the kernel says is available to start new work without swapping, in bytes.
+fn memory_available() -> Result<u64, Exit> {
+    let meminfo = fs::read_to_string("/proc/meminfo")?;
+    meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok())
+        .map(|kib| kib * 1024)
+        .ok_or_else(|| Exit::fail("trial: /proc/meminfo gives no MemAvailable"))
+}
+
+/// The machine's processes as one pass over `/proc` read them: each one's children and group.
+struct Table {
+    children: BTreeMap<u32, Vec<u32>>,
+    group: BTreeMap<u32, u32>,
+}
+
+impl Table {
+    fn read() -> Self {
+        let mut table = Self { children: BTreeMap::new(), group: BTreeMap::new() };
+        for entry in fs::read_dir("/proc").into_iter().flatten().filter_map(Result::ok) {
+            let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse().ok()) else { continue };
+            if let Some((parent, group)) = machine::parent_and_group(pid) {
+                table.children.entry(parent).or_default().push(pid);
+                table.group.insert(pid, group);
+            }
+        }
+        table
+    }
+
+    fn children(&self, pid: u32) -> impl Iterator<Item = u32> + '_ {
+        self.children.get(&pid).into_iter().flatten().copied()
+    }
+
+    /// The process, while it is there, and every process below it.
+    fn tree(&self, root: u32, found: &mut BTreeSet<u32>) {
+        if self.group.contains_key(&root) && found.insert(root) {
+            for child in self.children(root) {
+                self.tree(child, found);
+            }
+        }
+    }
+}
+
+/// The file in a rung run's folder its supervisor says how the run ended in: `exit <code>` or `signal
+/// <number>`.
+const ENDED: &str = "run.ended";
+
+/// `harness trial supervise <ended-file> <script> <argument>...`: a rung run's supervisor, the driver's
+/// child, which starts the script as its own and adopts every process below it whose parent ends
+/// (`sys::adopt_orphans`). So every process the run starts stays below the supervisor until it is
+/// reaped, whatever session, group or environment it takes, by construction (`Processes`). It reaps
+/// each as it ends, zombies included, says how the script ended in the file as it does, and ends
+/// itself once none is left: its end is what says the run is over (`Processes::end`). A failure to
+/// say how the script ended does not end it before that; it fails with it once none is left.
+pub fn supervise(ended: &Path, script: &str, arguments: &[&str]) -> crate::Done {
+    sys::adopt_orphans()?;
+    let run = Command::new(script)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|error| Exit::fail(format!("trial: {script} does not start: {error}")))?
+        .id();
+    let mut said = Ok(());
+    while let Some((pid, how)) = sys::wait_any() {
+        if pid == run {
+            let how = match how {
+                Ended::Exit(code) => format!("exit {code}"),
+                Ended::Signal(number) => format!("signal {number}"),
+            };
+            let part = ended.with_extension("part");
+            said = fs::write(&part, how).and_then(|()| fs::rename(&part, ended)).map_err(|error| {
+                Exit::fail(format!("trial: how the run ended cannot be said in {}: {error}", ended.display()))
+            });
+        }
+    }
+    said
+}
+
+/// The command that starts a rung run's supervisor over the script, its arguments to follow: this
+/// harness, in a process group of its own.
+fn supervisor(ended: &Path, script: &Path) -> Result<Command, Exit> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.process_group(0).args(["trial", "supervise"]).arg(ended).arg(script).stdin(Stdio::null());
+    Ok(command)
+}
+
+/// How the rung run ended, once its supervisor has said.
+fn run_ended(file: &Path) -> Result<Option<Ended>, Exit> {
+    let Ok(said) = fs::read_to_string(file) else { return Ok(None) };
+    let how = match said.split_once(' ') {
+        Some(("exit", code)) => code.parse().ok().map(Ended::Exit),
+        Some(("signal", number)) => number.parse().ok().map(Ended::Signal),
+        _ => None,
+    };
+    how.map(Some).ok_or_else(|| Exit::fail(format!("trial: {} says '{said}'", file.display())))
+}
+
+/// A rung run's processes: its supervisor and every process below it, which are all the run's own
+/// and only the run's, as the supervisor adopts what the run leaves (`supervise`).
+struct Processes {
+    supervisor: u32,
+}
+
+impl Processes {
+    /// The supervisor and the run's processes there are now, from one pass over `/proc`.
+    fn now(&self) -> Vec<u32> {
+        let mut found = BTreeSet::new();
+        Table::read().tree(self.supervisor, &mut found);
+        found.into_iter().collect()
+    }
+
+    /// Ends whatever of the run is left below the supervisor, and the supervisor with it: until the
+    /// supervisor has ended, which it does only once it has reaped every process below it, each pass
+    /// finds the processes below it again and asks each to end (SIGTERM), for the grace, then makes
+    /// them (SIGKILL), so one a pass missed or one started since is signalled on the next. A pass that
+    /// finds none says nothing: only the supervisor's end does. Refused, the supervisor made to end
+    /// too, when it has not ended a grace after the kills began, which only a process stuck in the
+    /// kernel brings about; the supervisor is then reaped if it ends within a second, and the failure
+    /// said either way, naming what was left.
+    fn end(&self, supervisor: &mut Child, grace: Duration) -> Result<(), Exit> {
+        let started = Instant::now();
+        while supervisor.try_wait()?.is_none() {
+            let spent = started.elapsed();
+            let left: Vec<u32> = self.now().into_iter().filter(|pid| *pid != self.supervisor).collect();
+            if spent > grace * 3 {
+                supervisor.kill()?;
+                let reaping = Instant::now();
+                let mut reaped = supervisor.try_wait()?.is_some();
+                while !reaped && reaping.elapsed() < REAP_WAIT {
+                    thread::sleep(Duration::from_millis(20));
+                    reaped = supervisor.try_wait()?.is_some();
+                }
+                let supervisor = if reaped { "killed and reaped" } else { "killed, not yet reaped" };
+                return Err(Exit::fail(format!(
+                    "trial: the rung run's supervisor had not ended {:?} after it was asked ({supervisor}), its \
+                     processes {left:?} outliving SIGKILL",
+                    grace * 3
+                )));
+            }
+            let signal = if spent < grace { Signal::Terminate } else { Signal::Kill };
+            for pid in left {
+                sys::signal(pid, signal);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+}
+
+/// How long a supervisor killed at the cleanup's deadline is waited for, to reap it, before the
+/// failure is said all the same.
+const REAP_WAIT: Duration = Duration::from_secs(1);
+
+/// The CPU time of the calling thread, in microseconds.
+fn thread_cpu_us() -> u64 {
+    u64::try_from(sys::thread_cpu().as_micros()).unwrap_or(u64::MAX)
+}
+
+/// The resident memory of the processes, in bytes; one that has ended holds none.
+fn resident(pids: &[u32], page: u64) -> u64 {
+    pids.iter()
+        .filter_map(|pid| {
+            let statm = fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+            statm.split_whitespace().nth(1)?.parse::<u64>().ok()
+        })
+        .sum::<u64>()
+        * page
+}
+
+impl Runner<'_> {
+    /// The rung run's process: the trial's script in the rung's folder, its output to its console.
+    /// The rung run's supervisor (`supervise`), this harness again, which starts the trial's script.
+    fn spawn(&self, script: &Script, folder: &Path) -> Result<Child, Exit> {
+        fs::create_dir_all(folder)?;
+        let console = File::create(folder.join(CONSOLE))?;
+        // The run inherits the measurement lock's descriptor, as every script under the one that took
+        // it does (lock.rs), so it finds itself measured and does not wait again.
+        let mut supervisor = supervisor(&folder.join(ENDED), &self.root.join("scripts").join(script.file))?;
+        supervisor
+            .args(&script.arguments)
+            .envs(script.environment.iter().map(|(name, value)| (name, value)))
+            .env("MORK_RUN_DIR", folder)
+            .stdout(console.try_clone()?)
+            .stderr(console)
+            .spawn()
+            .map_err(|error| Exit::fail(format!("trial: {} does not start: {error}", script.file)))
+    }
+
+    /// The outcome of a run that exited: ran, judged; void; or failed, and why when its logs say. A view
+    /// rung's run that is void only because its window never opened, where the void rule finds nothing
+    /// else, is the view's cap: the view did not become whole in the window's longest wait.
+    fn outcome(
+        &mut self,
+        script: &Script,
+        exit: Option<i32>,
+        logs: Result<&Logs, &String>,
+        stamp: Option<&Path>,
+    ) -> Result<(Outcome, Vec<Grounds>, Option<String>), Exit> {
+        Ok(match (exit, logs) {
+            (Some(0), Err(broken)) => (Outcome::Failed, Vec::new(), Some(broken.clone())),
+            (Some(0), Ok(logs)) => {
+                let judged: Result<Vec<_>, _> =
+                    self.trial.limits.iter().map(|limit| logs::judge(limit, self.plan, logs)).collect();
+                match judged {
+                    Ok(judged) => {
+                        let (verdicts, grounds) = judged.into_iter().unzip();
+                        (Outcome::Ran(verdicts), grounds, None)
+                    }
+                    Err(missing) => (Outcome::Failed, Vec::new(), Some(missing)),
+                }
+            }
+            (Some(status), logs) if i32::from(verdict::VOID) == status => {
+                let unopened = self.trial.kind == Kind::View && logs.is_ok_and(Logs::unopened);
+                let capped = match stamp {
+                    Some(stamp) if unopened => verdict::join_capped(script.name, stamp, self.out)?,
+                    _ => false,
+                };
+                (if capped { Outcome::CappedJoin } else { Outcome::Void }, Vec::new(), None)
+            }
+            _ => (Outcome::Failed, Vec::new(), None),
+        })
+    }
+
+    fn said(outcome: &Outcome) -> String {
+        match outcome {
+            Outcome::Ran(verdicts) => verdicts.iter().map(Verdict::word).collect::<Vec<_>>().join(", "),
+            Outcome::Void => "void".into(),
+            Outcome::Failed => "failed".into(),
+            Outcome::CappedMemory => "capped by memory".into(),
+            Outcome::CappedJoin => "capped by the join".into(),
+        }
+    }
+}
+
+impl Rungs for Runner<'_> {
+    fn run(&mut self, rung: usize) -> Result<Outcome, Exit> {
+        let value = self.trial.rungs[rung];
+        let run = u32::try_from(self.made.iter().filter(|made| made.value == value).count() + 1).unwrap_or(u32::MAX);
+        let folder = PathBuf::from("rungs").join(format!("{value}-{run}"));
+        let script = script(self.trial.kind, value);
+        let memory_cap = memory_available()? / 100 * self.plan.memory_cap_percent;
+        let page = sys::page_size()?;
+        writeln!(self.out, "trial {}: rung {value} {}, run {run}", self.trial.kind.name(), self.trial.kind.unit())?;
+        let ended = self.folder.join(&folder).join(ENDED);
+        let mut supervisor = self.spawn(&script, &self.folder.join(&folder))?;
+        let processes = Processes { supervisor: supervisor.id() };
+        let mut resident_peak = 0;
+        let mut polls = Polls::default();
+        let exit = loop {
+            // Read in this order, the supervisor's end cannot pass unseen the file it wrote before.
+            let supervisor_gone = supervisor.try_wait()?.is_some();
+            if let Some(how) = run_ended(&ended)? {
+                break Some(match how {
+                    Ended::Exit(code) => Some(code),
+                    Ended::Signal(_) => None,
+                });
+            }
+            if supervisor_gone {
+                break Some(None);
+            }
+            let (polled, cpu) = (Instant::now(), thread_cpu_us());
+            resident_peak = resident_peak.max(resident(&processes.now(), page));
+            polls.add(polled.elapsed(), thread_cpu_us().saturating_sub(cpu));
+            if resident_peak > memory_cap {
+                break None;
+            }
+            thread::sleep(POLL);
+        };
+        // What the run left, or the run itself at the cap, is ended before the next run starts.
+        processes.end(&mut supervisor, GRACE)?;
+        let capped = exit.is_none();
+        let exit = exit.flatten();
+        let read = |name: &str| fs::read_to_string(self.folder.join(&folder).join(name)).unwrap_or_default();
+        let logs = Logs::read(&format!("{}\n{}", read(script.log), script.server_log.map(read).unwrap_or_default()));
+        let stamp = folder.join(format!("{}.stamp", script.name));
+        let stamp = self.folder.join(&stamp).is_file().then_some(stamp);
+        let (outcome, grounds, failure) = if capped {
+            (Outcome::CappedMemory, Vec::new(), None)
+        } else {
+            let stamp = stamp.as_ref().map(|stamp| self.folder.join(stamp));
+            self.outcome(&script, exit, logs.as_ref(), stamp.as_deref())?
+        };
+        let why = failure.as_ref().map(|why| format!(" ({why})")).unwrap_or_default();
+        writeln!(self.out, "trial {}: rung {value}, run {run}: {}{why}", self.trial.kind.name(), Self::said(&outcome))?;
+        self.made.push(Made {
+            value,
+            run,
+            folder,
+            exit,
+            outcome: outcome.clone(),
+            failure,
+            logs: logs.unwrap_or_default(),
+            stamp,
+            grounds,
+            resident_peak,
+            memory_cap,
+            polls,
+        });
+        Ok(outcome)
+    }
+}

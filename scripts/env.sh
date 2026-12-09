@@ -35,7 +35,9 @@ if [ -d "$out" ]; then
 fi
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
-run_dir=$out/run
+# Where a run writes its logs and stamp; a trial's driver gives each rung run a folder of its own
+# under the trial's (`harness trial run`, trial.sh).
+run_dir=${MORK_RUN_DIR:-$out/run}
 # The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
@@ -108,8 +110,8 @@ variant_dir() { echo "$out/$1"; }
 # a git top level: a checkout has both and a bundle neither, so the two agree. The one build outside
 # the builds' shared hold of MORK_MEASURE_LOCK is this one, when the first call of a script finds the
 # harness stale: test.sh and deploy.sh ask how the lock is held before they take it, as a shared hold
-# would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc alone
-# and builds in seconds.
+# would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc and
+# serde_json and builds in seconds.
 harness() {
     if [ -f "$here/Cargo.toml" ]; then
         MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"

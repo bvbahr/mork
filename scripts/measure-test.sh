@@ -11,7 +11,9 @@
 # the wait (budget_lock_exclusive); that the gate hands the harness
 # bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
 # the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer the run
-# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not.
+# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not; and that a trial is the
+# measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR), and that a trial
+# run from a bundle leaves its results archive however it ended, keys left out (trial.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -214,6 +216,44 @@ measures yes shot :0 ""
 measures no shot "" 1
 measures no client-test "" ""
 measures unknown frames :0 ""
+# A trial is the measurement its rung runs are: the drawn trials draw, the players trial does not.
+measures yes trial-view :0 ""
+measures no trial-view "" 1
+measures no trial-actors "" 1
+measures yes trial-players "" 1
+
+# A trial's driver gives each rung run a folder of its own (MORK_RUN_DIR), where the run's logs and
+# stamp go in place of the checkout's run folder (env.sh's run_dir).
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_RUN_DIR=$work/rung bash -euc '. "$1/scripts/env.sh"; [ "$run_dir" = "$2" ]' "$here/scripts/run-dir" "$here" "$work/rung" \
+    || { echo "measure-test: MORK_RUN_DIR does not move a run's folder" >&2; failed=1; }
+
+# A trial run from a bundle rewrites its results archive whatever the trial ended in, and says its path:
+# the trials' results and the bundle's provenance, named by the host and the build, never the folders a
+# run keeps its keys in. A stand-in harness plays a trial that ends void and leaves such a folder.
+bundle=$work/trial-bundle
+mkdir -p "$bundle/scripts" "$bundle/out/linux"
+cp "$here/scripts/env.sh" "$here/scripts/trial.sh" "$bundle/scripts/"
+echo "name trial-test" > "$bundle/provenance"
+# shellcheck disable=SC2016 # the stand-in expands its own arguments
+printf '%s\n' '#!/usr/bin/env bash' \
+    'case $1 in' \
+    '    trial) mkdir -p "$4/rungs/32-1/frame-unsynced-data" && echo key > "$4/rungs/32-1/frame-unsynced-data/key"' \
+    '        echo report > "$4/report.md"; exit 3 ;;' \
+    '    stamp) echo trial-test ;;' \
+    'esac' > "$bundle/out/linux/mork-harness"
+chmod +x "$bundle/out/linux/mork-harness"
+archive=$bundle/out/trials-$(uname -n)-trial-test.tar.gz
+status=0
+MORK_OUT=$bundle/out MORK_RUN_DIR="" "$bundle/scripts/trial.sh" view > "$work/out" 2>&1 || status=$?
+[ "$status" -eq "$void" ] || { echo "measure-test: a void trial exited $status, not $void" >&2; cat "$work/out" >&2; failed=1; }
+grep -qx "trial: results archive $archive" "$work/out" \
+    || { echo "measure-test: a trial did not say its archive:" >&2; cat "$work/out" >&2; failed=1; }
+tar -tzf "$archive" > "$work/archived" 2>&1 || true
+for held in trials/view/report.md provenance; do
+    grep -qx "$held" "$work/archived" || { echo "measure-test: the trial archive lacks $held" >&2; failed=1; }
+done
+! grep -q -- '-data' "$work/archived" || { echo "measure-test: the trial archive holds a key folder" >&2; failed=1; }
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.

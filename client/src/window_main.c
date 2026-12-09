@@ -509,13 +509,14 @@ static void not_started_frame(void)
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
    the window would blur them. The GPU timer still runs, so the window's last few frames, whose
-   results are not in yet, count as neither timed nor untimed. */
-static void report_window(MorkCore *core)
+   results are not in yet, count as neither timed nor untimed. The queue's pressure is the whole run's
+   so far, the join's with it. */
+static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
-    fflush(stdout);
+    report_queue(&view->workers);
 }
 
 static void frame(void)
@@ -623,7 +624,7 @@ static void frame(void)
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
-        report_window(core);
+        report_window(core, view);
     }
 }
 
@@ -638,6 +639,10 @@ static void cleanup(void)
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        const MorkView *view = mork_core_view(app.host.core);
+        if (view != nullptr) {
+            report_queue(&view->workers);
+        }
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);

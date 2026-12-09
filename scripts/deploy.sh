@@ -26,7 +26,8 @@
 #                       would provide: MORK_DISPLAY=:0 draws a shot on its X display, DRI_PRIME=1
 #                       picks its discrete GPU
 # The run there is told the target's lock as MORK_MEASURE_LOCK, which it takes so (bundle-run.sh,
-# budget.sh), and is given a trial's rung variables set here (forwarded, below).
+# budget.sh), and the target as MORK_DEPLOY_TARGET, and is given a trial's rung variables set here
+# (forwarded, below).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -97,6 +98,9 @@ esac
 # where MORK_DEPLOY_ENV is the host's standing config for the target, so the two are kept apart.
 forwarded=""
 [ -z "${MORK_TRIAL_PLAYERS:-}" ] || forwarded=" $(quote "MORK_TRIAL_PLAYERS=$MORK_TRIAL_PLAYERS")"
+# And what the run is told of where it runs: the target deploy names, the reference machine (AGENTS.md,
+# Drive), which a trial's report records as its machine's provenance (MORK_DEPLOY_TARGET, trial/report.rs).
+target=$(quote "MORK_DEPLOY_TARGET=$host")
 
 # remote <command>: runs a command line, built here and quoted, in the target's shell. It never
 # asks for a password and reads nothing from here. The one that streams the bundle up is separate.
@@ -146,7 +150,7 @@ mkdir -p -- "$logs"
 # The pseudo-terminal adds carriage returns, and the pipe hides the run's own exit status.
 {
     code=0
-    remote_run "cd $folder && env $run_env$forwarded MORK_MEASURE_LOCK=$run_lock scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
+    remote_run "cd $folder && env $run_env$forwarded $target MORK_MEASURE_LOCK=$run_lock scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
     echo "$code" > "$logs/status"
 } | tr -d '\r' | tee "$logs/console.log"
 status=$(cat "$logs/status")

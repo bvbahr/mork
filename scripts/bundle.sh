@@ -28,7 +28,7 @@ made=$bundle
 trap '[ -z "$made" ] || rm -rf -- "$made"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -p "$bundle/scripts" "$bundle/out/linux" "$bundle/out/cargo/release"
+mkdir -p "$bundle/scripts" "$bundle/tools/harness" "$bundle/out/linux" "$bundle/out/cargo/release"
 
 # Every file the linux build made, which build.sh leaves alone at the top of its folder: the
 # programs, the harness among them, their identities and the font's licence, which goes with the
@@ -45,6 +45,8 @@ cp -R "$(content_dir base)" "$bundle/content"
 assets_unpack >&2
 cp -R "$assets_dir" "$bundle/out/assets"
 cp "$here"/scripts/*.sh "$bundle/scripts/"
+# The trials' budgets and rungs, where the harness reads them under the folder it runs in (trial.sh).
+cp "$here/tools/harness/trials.json" "$bundle/tools/harness/"
 # The void rule's limits, whose one home is mise.toml, as this build has them: bundle-run.sh exports
 # them, so a run on a machine without mise judges by the same (budget.sh).
 {
