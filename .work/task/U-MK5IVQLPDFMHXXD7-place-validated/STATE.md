@@ -50,12 +50,13 @@ tools/assets/src/unpack.rs derives the lock and the half-made folder with Path::
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The build lock (env.sh, build.sh, bundle.sh), then CI on the branch.
+CI on the branch; then the lead's review and merge. The unit stays in execute.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Local, targeted (`cargo test -p mork-content -p mork-assets` under `flock -s` of rob1.lock): every test passes but mork-assets' `the_pin_equals_what_content_names`, which needs a compiled base set this worktree's MORK_OUT lacks (it panics "is not compiled: scripts/content.sh compiles it"); CI runs it after content.sh.
 - Negative controls, the new tests against the pristine code (origin/main's lib.rs and unpack.rs bodies): `a_set_that_fails_to_validate_or_to_compile_loses_its_folder_and_leaves_none_half_made` fails at its first `folders` check (the failed set's folder stays); `a_run_on_an_unchanged_set_keeps_its_folder_and_a_changed_one_replaces_it` fails (the folder is remade); `two_runs_at_once_both_succeed_and_leave_every_set_whole` fails 6 of 6 runs at eight runs at once (a run errs); `a_dotted_folder_is_locked_and_made_beside_by_its_whole_name` fails reading the sibling art.partial, which the pristine unpack removed. The content-sets prune test passes on both.
+- CI 48259182412 on cf7af1e5: linux (check, the suite with content.sh, assets and every Rust test, the pin test included) and windows green.
 - Build lock: two builds of one checkout are not supported at once (variants share the cargo release tree, the header, the server's and world-test's identities; build.sh clears its folder and identities as it starts), so they wait: env.sh says so once at build_lock and gives build_lock_take, which build.sh takes across a build and bundle.sh across its read. Shown with two holders in one MORK_OUT (scratchpad U-MK5IVQLPDFMHXXD7/lock-demo.sh): `first holds …108.16`, `second: waiting for another build of this checkout to finish`, `first lets go …110.16`, `second holds …110.16`. Not covered by a suite step. shellcheck as check.sh runs it is clean on the changed scripts.
 
 ## Harvest
@@ -65,6 +66,10 @@ The build lock (env.sh, build.sh, bundle.sh), then CI on the branch.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: amend D-6APLHSJFZUOZ2F3A's second Decision bullet to: "mork-assets unpack holds an exclusive lock on <dir>.lock from its check to its rename, so a second unpack waits, then finds the folder made. It does so through mork_core::placing, the build tools' one way of putting a folder in place, which names the lock and the half-made folder by the folder's whole name (<dir>.lock, <dir>.partial; never Path::with_extension, which replaces an extension) and removes a half-made folder its maker drops; mork-content holds <content_root>.lock across a run the same way." Add `core/src/placing.rs` to its refs.
+- [ ] decision: append to D-PWALBU6IOERJVPIA's third Decision bullet: "Two builds of one checkout never run at once, since each clears what the other reads: build.sh holds build_lock (env.sh) across a build and bundle.sh across its read of what the build made, so a second waits. A set is put in the content root only once validated, so a set that fails ships no folder." Add `scripts/env.sh#build_lock_take` to its refs.
+- [ ] decision: amend D-4YGMDV6C6WHJW46H's Consequences, after "never touches a folder without the marker (tools/content/src/lib.rs#compile_sets)": "; a set is made beside its folder, validated there and renamed in, a folder already holding exactly its files is validated where it is and kept, and a set that fails to compile or validate loses its folder (tools/content/src/lib.rs#place); a run holds <out>.lock, so two runs in one checkout wait for each other". Add `tools/content/src/lib.rs#place` and `core/src/placing.rs` to its refs.
+- [ ] perf: content.sh on an unchanged checkout now reads each compiled set back (about 632K in 137 files over every set on rob1) to keep its folder, on top of the compile and validation every run already did; not measured, expected to be noise beside the cargo run start. A build waiting on another build of the same checkout now waits rather than racing; a wait shows as `build: waiting for another build of this checkout to finish`.
 
 ## Log
 - 2026-12-09 initialized
