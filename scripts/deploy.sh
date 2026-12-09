@@ -1,21 +1,36 @@
 #!/bin/sh
-# Runs a measurement or check on another machine from a bundle built here:
+# Runs a measurement or check on the reference machine from a bundle built here, on the build host:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
 # Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the
 # run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
 # the target's folder is removed afterwards, and the exit status is the run's, except that a
-# measurement whose logs hold no complete stamp fails. The target comes from the host's own config, so no
-# repo file names it:
+# measurement whose logs hold no complete stamp fails.
+# It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
+# holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
+# build here does, and the run holds the target's exclusively, so that no other measured run, no
+# other deploy's shipping, and no build when the target is this host, shares the machine with it
+# (locked). The build's lock is let go before the target's is asked for, so a target that is this
+# host and names the same file waits for nothing but other runs. The target comes from the host's
+# own config, so no repo file names it:
 #   MORK_DEPLOY_HOST    the ssh destination (required)
+#   MORK_DEPLOY_LOCK    the file there that every measured run on it holds exclusively, relative to
+#                       its home unless absolute (required)
 #   MORK_DEPLOY_DIR     the run folder there, relative to its home unless absolute (default mork-runs)
 #   MORK_DEPLOY_ENV     NAME=value words set for the run there, for what the target's own session
 #                       would provide: MORK_DISPLAY=:0 draws a shot on its X display, DRI_PRIME=1
 #                       picks its discrete GPU
 set -eu
 . "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/budget.sh"
 
 die() { echo "deploy: $*" >&2; exit 2; }
+
+# Under a caller's flock(1) of this host's lock deploy would wait for itself: on its build's shared
+# hold behind the caller's exclusive one, or on the run's exclusive hold when the target is this host.
+if [ -n "${MORK_MEASURE_LOCK:-}" ] && [ "$(budget_lock_held "$MORK_MEASURE_LOCK")" != none ]; then
+    die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
+fi
 
 runs=$("$here/scripts/bundle-run.sh" --list)
 usage="usage: deploy.sh <unit> <run> [args]; the runs: $(printf '%s\n' "$runs" | tr '\n' ' ')"
@@ -28,6 +43,7 @@ case "$unit" in
 esac
 printf '%s\n' "$runs" | grep -qx -- "$run" || die "$usage"
 host=${MORK_DEPLOY_HOST:?MORK_DEPLOY_HOST names the ssh destination}
+remote_lock=${MORK_DEPLOY_LOCK:?MORK_DEPLOY_LOCK names the file every measured run on the target holds exclusively}
 remote_root=${MORK_DEPLOY_DIR:-mork-runs}
 case "$remote_root" in
     *..*) die "MORK_DEPLOY_DIR must not contain .." ;;
@@ -40,6 +56,32 @@ quote() {
         printf "%s'%s'" "$separator" "$(printf %s "$word" | sed "s/'/'\\\\''/g")"
         separator=" "
     done
+}
+
+# locked <shared|exclusive> <command> [seconds]: the command line, for the target's shell, that runs
+# the command under the target's measurement lock, held on a descriptor that the command and
+# everything it starts inherit, so the lock is let go once nothing of it is left. The run holds it
+# exclusively; what deploy does there besides, shipping the bundle, bringing the logs back and
+# removing them, holds it shared, as a build here does, so that it waits for another's measured run
+# rather than load the machine under it. Given seconds, it waits no longer than that and fails. The
+# path is taken from the target's home. Waiting is said on stderr, as the output of some of these
+# is a stream of files.
+lock=$(quote "$remote_lock")
+locked() {
+    case $1 in
+        shared) mode=-s ;;
+        exclusive) mode=-x ;;
+        *)
+            # A command line is what the caller sends, so a wrong mode sends one that fails there.
+            echo "deploy: the target's lock is taken shared or exclusive, not $1" >&2
+            printf 'exit 2'
+            return
+            ;;
+    esac
+    bound=""
+    [ -z "${3:-}" ] || bound=" -w $3"
+    waiting=$(quote "deploy: waiting for a measured run on $host to let go of $remote_lock")
+    printf '%s' "exec 9>> $lock && { flock $mode -n 9 || { echo $waiting >&2; flock $mode$bound 9; }; } && $2"
 }
 
 # remote <command>: runs a command line, built here and quoted, in the target's shell. It never
@@ -59,24 +101,33 @@ run_env=$(quote ${MORK_DEPLOY_ENV:-})
 # shellcheck disable=SC2329 # called by the trap
 cleanup() {
     [ -z "$bundle" ] || rm -rf -- "$bundle"
-    # The root goes too, once nothing else lives in it.
-    [ -z "$folder" ] || remote "rm -rf -- $folder; rmdir -- $root 2> /dev/null || true" \
-        || echo "deploy: could not remove $folder on $host" >&2
+    # The root goes too, once nothing else lives in it. The wait for the lock is bounded: a process
+    # the run left behind there still holds it, and would hold deploy's exit for ever; a quarter of an
+    # hour outlasts another deploy's measured run, which it is also right to wait for.
+    [ -z "$folder" ] || remote "$(locked shared "rm -rf -- $folder; rmdir -- $root 2> /dev/null || true" 900)" \
+        || echo "deploy: could not remove $folder on $host; a process of the run may still hold $remote_lock there" >&2
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 began=$(date +%s)
-# The bundle is made of what was just built, and names the code that the build recorded.
+# The bundle is made of what was just built, and names the code that the build recorded. Both build,
+# so both hold this host's measurement lock shared, on a descriptor of this shell's that is closed
+# once the bundle is made.
+if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
+    exec 9>> "$MORK_MEASURE_LOCK"
+    flock -s -n 9 || { echo "deploy: waiting for a measured run here to let go of $MORK_MEASURE_LOCK" >&2; flock -s 9; }
+fi
 "$here/scripts/build.sh" linux
 bundle=$("$here/scripts/bundle.sh")
+[ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
 version=$(awk '$1 == "name" { print $2 }' "$bundle/provenance")
 
 folder=$(quote "$remote_root/$unit-$version-$run")
-remote "rm -rf -- $folder && mkdir -p -- $folder"
-tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$host" "tar -xzf - -C $folder"
+remote "$(locked shared "rm -rf -- $folder && mkdir -p -- $folder")"
+tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$host" "$(locked shared "tar -xzf - -C $folder")"
 
 logs=$out/deploy/$unit-$version/$run
 rm -rf -- "$logs"
@@ -84,7 +135,7 @@ mkdir -p -- "$logs"
 # The pseudo-terminal adds carriage returns, and the pipe hides the run's own exit status.
 {
     code=0
-    remote_run "cd $folder && env $run_env scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
+    remote_run "$(locked exclusive "cd $folder && env $run_env scripts/bundle-run.sh $(quote "$run" "$@")")" || code=$?
     echo "$code" > "$logs/status"
 } | tr -d '\r' | tee "$logs/console.log"
 status=$(cat "$logs/status")
@@ -92,7 +143,7 @@ status=$(cat "$logs/status")
 # Only the shots may be missing: a run that makes none. The folders the run's players and servers
 # keep their keys in stay behind whole, to be removed with the bundle: a private key, or a copy
 # left half written, is never carried off as a log.
-remote "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance" \
+remote "$(locked shared "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance")" \
     | tar -xzf - -C "$logs" || true
 if [ ! -d "$logs/run" ]; then
     echo "deploy: the logs did not come back from $host" >&2

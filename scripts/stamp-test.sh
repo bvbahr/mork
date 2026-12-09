@@ -1,6 +1,7 @@
 #!/bin/sh
 # Proves that the stamp's enforcement bites: each way a stamp can be wrong must make stamp.sh fail,
-# and the line the client prints for its GPU must be one the stamp accepts. Then that the suite's
+# and the line the client prints for its GPU must be one the stamp accepts, and each kind of
+# machine's governor and power must read as the stamp says. Then that the suite's
 # judgement of its own run (budget.sh's budget_judge) voids each measured run that does not count,
 # failed or not, and leaves an unmeasured one unjudged; that a run's stamp is ended for that
 # judgement as the run got (budget_stamp_end); and that a measured run waits for a quiet host
@@ -97,7 +98,8 @@ esac
 # <core>...: each core is a governor's name, `none` for a core without frequency scaling, `blank` for
 # one whose governor file is empty, `missing` for one without it, or `offline`.
 governed() {
-    cores=$work/cpus-$1 want=$2
+    machine=$work/cpus-$1 want=$2
+    cores=$machine/devices/system/cpu
     shift 2
     mkdir -p "$cores"
     number=0
@@ -112,7 +114,7 @@ governed() {
         esac
         number=$((number + 1))
     done
-    line=$(MORK_STAMP_CPU_SYS=$cores "$stamp" governor)
+    line=$(MORK_STAMP_SYS=$machine "$stamp" governor)
     case $line in
         "$want"*) ;;
         *) echo "stamp-test: cores $* read as '$line', not '$want...'" >&2; failed=1 ;;
@@ -129,6 +131,43 @@ governed partly "governor unknown: 1 of 3 cores name none" powersave none powers
 governed missing "governor unknown: 1 of 2 cores name none" powersave missing
 governed blank "governor unknown: 1 of 2 cores name none" powersave blank
 governed empty "governor unknown: no core is described"
+
+# How each kind of machine's power is read, from made-up firmware and supplies: powered <name> <line
+# wanted> <profile> <supply>...: the profile is the firmware's, or `-` for none; each supply is
+# `ac:<online>` for a mains supply, `ac:-` for one that does not say, or `battery`.
+powered() {
+    machine=$work/power-$1 want=$2 profile=$3
+    shift 3
+    mkdir -p "$machine/firmware/acpi" "$machine/class/power_supply"
+    [ "$profile" = - ] || echo "$profile" > "$machine/firmware/acpi/platform_profile"
+    number=0
+    for supply in "$@"; do
+        folder=$machine/class/power_supply/supply$number
+        mkdir -p "$folder"
+        case $supply in
+            battery) echo Battery > "$folder/type" ;;
+            ac:-) echo Mains > "$folder/type" ;;
+            ac:*) echo Mains > "$folder/type"; echo "${supply#ac:}" > "$folder/online" ;;
+        esac
+        number=$((number + 1))
+    done
+    line=$(MORK_STAMP_SYS=$machine "$stamp" power)
+    [ "$line" = "$want" ] || { echo "stamp-test: power $profile $* read as '$line', not '$want'" >&2; failed=1; }
+}
+powered laptop "power profile balanced, on AC" balanced battery ac:1
+powered unplugged "power profile performance, on battery" performance ac:0 battery
+powered two-mains "power profile balanced, on AC" balanced ac:0 ac:1
+powered desktop "power profile none, no mains described" -
+powered unreadable "power unknown: a mains supply does not say whether it is online" balanced ac:-
+{ without "$good" '^power '; echo "power unknown: a mains supply does not say whether it is online"; } > "$work/unknown-power.stamp"
+fails "a stamp whose power is unknown" "$stamp" verify "$work/unknown-power.stamp"
+# A run whose power line changed held it to two settings: its end records it as unknown, and is refused.
+{ without "$begun" '^power '; echo "power profile unlike any machine's"; } > "$work/power-changed.stamp"
+fails "a run whose power profile changed" "$stamp" end "$work/power-changed.stamp" $$ headless
+case $("$stamp" part "$work/power-changed.stamp" power) in
+    "unknown: it changed during the run"*) ;;
+    *) echo "stamp-test: a power line that changed during the run is not recorded as unknown" >&2; failed=1 ;;
+esac
 
 # The identity: clean reads clean, and any change in content changes it, an untracked file too,
 # while undoing the change brings it back. It runs as a copy of the script in a throwaway repository.
@@ -259,6 +298,7 @@ judged void "a measured run beside busy other processes, over its time" 130 0 "$
 judged void "a measured run off powersave" 100 0 "$work/performance.stamp" exclusive
 judged void "a measured run on a machine that scales no core's clock" 100 0 "$work/no-governor-judged.stamp" exclusive
 judged void "a measured run whose stamp does not hold" 100 0 "$work/unknown-governor.stamp" exclusive
+judged void "a measured run whose power is unknown" 100 0 "$work/unknown-power.stamp" exclusive
 judged unjudged "a run that held the lock shared" 100 0 "$work/counts.stamp" shared
 judged unjudged "a run that did not hold the lock" 130 0 "$work/busy.stamp" none
 judged unjudged "a run on a host that names no lock" 100 0 "$work/counts.stamp" exclusive ""
@@ -292,13 +332,15 @@ ended() {
 ended ends "a failed run whose client named no GPU" 100 "$begun" "$work/absent.log" "none: "
 ended ends "a failed run whose client named its GPU" 100 "$begun" "$work/radeon.log" "vendor AMD "
 ended ends "a failed run whose governor changed" 100 "$work/governor-changed-begun.stamp" "$work/absent.log" "none: "
+{ without "$begun" '^power '; echo "power profile unlike any machine's"; } > "$work/power-changed-begun.stamp"
+ended ends "a failed run whose power changed" 100 "$work/power-changed-begun.stamp" "$work/absent.log" "none: "
 ended refused "a passed run whose client named no GPU" 0 "$begun" "$work/no-gpu.log"
 
 # A measured run waits for a quiet host before it starts, for at most its longest wait, on made-up
 # cores for its governor. Over short samples: a limit no share exceeds lets it start at once, and
 # one every share exceeds, waited for not at all, leaves it void; a governor other than powersave
 # leaves it void at once.
-# waited <start|void> <what> <others' limit in percent> <cores> <why the run is void>
+# waited <start|void> <what> <others' limit in percent> <machine folder> <why the run is void>
 waited() {
     verdict=$1 what=$2
     case $verdict in
@@ -307,7 +349,7 @@ waited() {
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_CPU_SYS=$4 sh -euc \
+    MORK_STAMP_SYS=$4 sh -euc \
         'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0' \
         waited "$here" "$3" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
