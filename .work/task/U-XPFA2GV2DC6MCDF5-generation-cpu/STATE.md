@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - agent (drive coder, opus)
@@ -54,12 +54,14 @@ Review and merge (the lead's).
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-NBONQOCRU2UWE2FN, Consequences: make "(`mork_core_timing_info`, from `MorkTiming::clock`); The core's own work" a full stop ("…`MorkTiming::clock`). The core's own work"), and after "(task/pump-cpu)." add: "The server's generation threads time each job they build, an answer or a load, the same way (`generation_work`), counted against the jobs built (`generation_jobs`); no wall reading is kept beside it, as a load's deadline is held by the sim's `load_overruns` (task/generation-cpu)." and add `server/src/generation.rs#work` to its refs.
-- [ ] backlog: B-ZD6EKICRGMLAYAMH, Why: replace "Off-tick work p99 stays under 0.7 ms on rob1, so it is cheap today" with "Generation work, on the generation thread's CPU, stays at or under 1 ms p99 on the reference machine (task/generation-cpu: 0.28 to 1.0 ms across the world scenarios, one run each), so it is cheap today": the old figure was wall time on rob1 and the term is gone from the code.
-- [ ] backlog: B-VTWF4XKQMEQLSVV6, Notes: replace "tick and off-tick distributions" with "tick and generation work distributions".
-- [ ] backlog: B-34HS2RYG4D2XUCKU note: "The generation work figures (`generation_work`, formerly `world_work`) are thread CPU from task/generation-cpu on; earlier ones were wall and do not compare. GENERATION_WORK_P99_LIMIT's 8 ms was set on wall time and is re-judged here; the first reference machine run read p99 0.28 to 1.0 ms across the world scenarios."
-- [ ] perf: a job now makes two system calls for its thread's CPU clock (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, which the vDSO does not serve as it does `Instant`'s clock) and one more atomic add; not measured apart, and small against jobs of 0.3 to 1 ms. Done: the generation work is judged on its CPU, every job counted; on the reference machine its p99 is 0.28 to 1.0 ms across the world scenarios against GENERATION_WORK_P99_LIMIT's 8 ms, so the limit holds with eightfold room and is left for B-34HS2RYG4D2XUCKU to re-judge. Gaps: the generation threads' waits for a CPU and for the slot locks are now seen only through `load_overruns` and the answers' delivery, as intended.
+- [x] decision: D-NBONQOCRU2UWE2FN, Consequences: make "(`mork_core_timing_info`, from `MorkTiming::clock`); The core's own work" a full stop ("…`MorkTiming::clock`). The core's own work"), and after "(task/pump-cpu)." add: "The server's generation threads time each job they build, an answer or a load, the same way (`generation_work`), counted against the jobs built (`generation_jobs`); no wall reading is kept beside it, as a load's deadline is held by the sim's `load_overruns` (task/generation-cpu)." and add `server/src/generation.rs#work` to its refs.
+- [x] backlog: B-ZD6EKICRGMLAYAMH, Why: replace "Off-tick work p99 stays under 0.7 ms on rob1, so it is cheap today" with "Generation work, on the generation thread's CPU, stays at or under 1 ms p99 on the reference machine (task/generation-cpu: 0.28 to 1.0 ms across the world scenarios, one run each), so it is cheap today": the old figure was wall time on rob1 and the term is gone from the code.
+- [x] backlog: B-VTWF4XKQMEQLSVV6, Notes: replace "tick and off-tick distributions" with "tick and generation work distributions".
+- [x] backlog: B-34HS2RYG4D2XUCKU note: "The generation work figures (`generation_work`, formerly `world_work`) are thread CPU from task/generation-cpu on; earlier ones were wall and do not compare. GENERATION_WORK_P99_LIMIT's 8 ms was set on wall time and is re-judged here; the first reference machine run read p99 0.28 to 1.0 ms across the world scenarios."
+- [x] perf: a job now makes two system calls for its thread's CPU clock (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, which the vDSO does not serve as it does `Instant`'s clock) and one more atomic add; not measured apart, and small against jobs of 0.3 to 1 ms. Done: the generation work is judged on its CPU, every job counted; on the reference machine its p99 is 0.28 to 1.0 ms across the world scenarios against GENERATION_WORK_P99_LIMIT's 8 ms, so the limit holds with eightfold room and is left for B-34HS2RYG4D2XUCKU to re-judge. Gaps: the generation threads' waits for a CPU and for the slot locks are now seen only through `load_overruns` and the answers' delivery, as intended.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: D-NBON amended with ref, B-ZD6E, B-VTWF and B-34HS updated. perf: two clock_gettime(CLOCK_THREAD_CPUTIME_ID) calls and one atomic add per job; generation work p99 0.28 to 1.0 ms on the reference machine against the 8 ms limit
+- 2026-12-09 phase execute → finalize
