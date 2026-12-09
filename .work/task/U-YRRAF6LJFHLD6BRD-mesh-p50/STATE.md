@@ -34,8 +34,7 @@ Settle it on a quiet rob1 at one governor: compare the runs' meshed counts (empt
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Waits for task/reference-machine's merge: per the Drive settings the A/B now runs on the reference machine through mise run deploy, not on rob1. Then: the fixed-workload bench (task/mesh-p50 d1dcf05's mesh_p50_bench, in /home/agent1/scratch/mork/U-YRRAF6LJFHLD6BRD/) as 5 interleaved rounds, then the frame series, 3 runs each side.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
