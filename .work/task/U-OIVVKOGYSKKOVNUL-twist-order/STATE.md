@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -57,9 +57,11 @@ Ready for review and integration (unit left in execute).
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a joint's turns compose in the joint's own order, as skelly-assets' site/kinematics.mjs composes them: a ball joint abducts, twists, then flexes (innermost); one that pronates flexes, abducts, then twists (innermost). The order is the joint's (`rig::Joint::pronates`, read from a doll's rig, false on every mob bone, so the mob convention is the ball joint's throughout). Limits hold the turns read in that order (`layers::held`), and a bend turns the joint's flex in it, keeping twist and abduct (`layers::apply_bend`), so a twist-last bone is held and bent as any other, and content may name one as a pitch bone (D-T4XN34WA533CVCBK; the load-time refusal of task/pitch is lifted). The fixtures hold both orders to the reference within 1e-11 (D-BRIC4XEFD4VCJ7SO). read_if: you add a layer that reads, clamps or turns a joint's angles; you move to a skelly-assets release that adds a joint order. refs: core/src/actors/rig.rs#Joint, core/src/actors/layers.rs#joint_angles, core/src/actors/layers.rs#joint_rotation, core/src/actors/layers.rs#held, core/src/actors/layers.rs#apply_bend, tools/fixtures/dolls.mjs#jointSamples
-- [ ] perf: no new timing taken. Per joint read one branch; a bend now reads and rebuilds the joint, 6 matrix products where building the bend, multiplying, reading and rebuilding took 11. Footprint: `Option<Joint>` keeps its 128 bytes (the bool takes the padding the tag had, and its niche carries the tag), the doll's per-bone `pronates` slice (50 bytes for the player) is gone; mobs unchanged. The conformance gains 250 joint samples, under a millisecond.
+- [x] decision: a joint's turns compose in the joint's own order, as skelly-assets' site/kinematics.mjs composes them: a ball joint abducts, twists, then flexes (innermost); one that pronates flexes, abducts, then twists (innermost). The order is the joint's (`rig::Joint::pronates`, read from a doll's rig, false on every mob bone, so the mob convention is the ball joint's throughout). Limits hold the turns read in that order (`layers::held`), and a bend turns the joint's flex in it, keeping twist and abduct (`layers::apply_bend`), so a twist-last bone is held and bent as any other, and content may name one as a pitch bone (D-T4XN34WA533CVCBK; the load-time refusal of task/pitch is lifted). The fixtures hold both orders to the reference within 1e-11 (D-BRIC4XEFD4VCJ7SO). read_if: you add a layer that reads, clamps or turns a joint's angles; you move to a skelly-assets release that adds a joint order. refs: core/src/actors/rig.rs#Joint, core/src/actors/layers.rs#joint_angles, core/src/actors/layers.rs#joint_rotation, core/src/actors/layers.rs#held, core/src/actors/layers.rs#apply_bend, tools/fixtures/dolls.mjs#jointSamples
+- [x] perf: no new timing taken. Per joint read one branch; a bend now reads and rebuilds the joint, 6 matrix products where building the bend, multiplying, reading and rebuilding took 11. Footprint: `Option<Joint>` keeps its 128 bytes (the bool takes the padding the tag had, and its niche carries the tag), the doll's per-bone `pronates` slice (50 bytes for the player) is gone; mobs unchanged. The conformance gains 250 joint samples, under a millisecond.
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 harvested: decision D-GNKQZ3VRTUWMPDFC; perf: no new timing; a bend 6 matrix products where 11; Option<Joint> stays 128 bytes; the per-bone pronates slice (50 bytes for the player) gone; 250 conformance joint samples, under a millisecond
+- 2026-12-09 phase execute → finalize
