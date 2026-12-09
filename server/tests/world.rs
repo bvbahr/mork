@@ -1757,3 +1757,129 @@ mod dig {
         assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
     }
 }
+
+/// The mesh job alone, over a fixed set of chunks: what a worker does for one chunk at the finest
+/// level (`workers::mesh_chunk`: begin, lay the 27 neighbours from their slots, look for faces,
+/// flood, mesh), all 27 present, and without the store into the session's mesh pages, which needs a
+/// session. It is timed over the same neighbourhoods on every run, every chunk generated and stored
+/// before the clock runs, and on the thread's CPU, as a worker's job is (`thread_cpu`). A frame
+/// run's mesh-job timing is over the jobs its streaming set off, whose number and order load moves; this job set is the build's and the content's alone, so it is
+/// what an A/B of the mesh job's code compares. One run a process, by name through
+/// `scripts/world.sh`: `--ignored --exact mesh_job::bench`.
+mod mesh_job {
+    use mork_core::thread_cpu;
+    use mork_core::world::VoxelWidth;
+    use mork_core::world::chunk::air;
+    use mork_core::world::coords::SHIFT;
+    use mork_core::world::light::{
+        ColumnTops, LightVolume, NEIGHBOUR_COLUMNS, NEIGHBOURS, neighbour_column_offset, neighbour_offset,
+    };
+    use mork_core::world::mesh::{MAX_QUADS, Mesher};
+    use mork_core::world::worldgen::{Generator, surface_height};
+
+    use super::*;
+
+    const SEED: u64 = 5;
+    /// The square of chunk columns meshed: this many each way from the origin's.
+    const REACH: i32 = 6;
+    /// The chunks of each column meshed, around its surface's: the ground below, the surface, and
+    /// the air above, as a view distance holds them.
+    const BELOW: i32 = 3;
+    const ABOVE: i32 = 2;
+    /// Each neighbourhood is meshed this many times, the first pass faulting the scratch in, untimed.
+    const PASSES: usize = 5;
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let world = support::world();
+        let (table, worldgen) = (world.table(), world.worldgen);
+        // Chunks are laid from slots at the width the palette gives them, as a session holds them.
+        let width = VoxelWidth::for_kinds(table.kinds).expect("the palette fits a width");
+        let mut generator = Generator::new();
+        let mut blocks = air();
+        let mut tops: HashMap<(i32, i32), ColumnTops> = HashMap::new();
+        for x in -REACH - 1..=REACH + 1 {
+            for z in -REACH - 1..=REACH + 1 {
+                tops.insert((x, z), generator.column_tops(&worldgen, SEED, x, z, &table, &mut blocks));
+            }
+        }
+        let middle = 1 << (SHIFT - 1);
+        let centres: Vec<ChunkPos> = (-REACH..=REACH)
+            .flat_map(|x| (-REACH..=REACH).map(move |z| (x, z)))
+            .flat_map(|(x, z)| {
+                let surface = surface_height(SEED, (x << SHIFT) + middle, (z << SHIFT) + middle) >> SHIFT;
+                (surface - BELOW..=surface + ABOVE).map(move |y| ChunkPos::new(x, y, z))
+            })
+            .collect();
+        let mut slots: HashMap<ChunkPos, Vec<u8>> = HashMap::new();
+        for centre in &centres {
+            for n in 0..NEIGHBOURS {
+                let pos = offset(*centre, neighbour_offset(n));
+                slots.entry(pos).or_insert_with(|| {
+                    generator.generate_chunk(&worldgen, SEED, pos, &mut blocks);
+                    let mut slot = vec![0; width.chunk_bytes()];
+                    width.store(&blocks, &mut slot);
+                    slot
+                });
+            }
+        }
+
+        let mut volume = LightVolume::new();
+        let mut mesher = Mesher::new();
+        let mut quads = Vec::with_capacity(MAX_QUADS);
+        let (mut all, mut with_faces, mut empty) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut faced, mut quad_count) = (0, 0);
+        for pass in 0..PASSES {
+            for &centre in &centres {
+                let columns: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|c| {
+                    let [dx, dz] = neighbour_column_offset(c);
+                    &tops[&(centre.x + dx, centre.z + dz)]
+                });
+                let sources: [&[u8]; NEIGHBOURS] =
+                    std::array::from_fn(|n| slots[&offset(centre, neighbour_offset(n))].as_slice());
+                let started = thread_cpu::used();
+                volume.begin(centre, columns);
+                for (n, source) in sources.into_iter().enumerate() {
+                    volume.lay(n, width.blocks(source), &table);
+                }
+                quads.clear();
+                let has_faces = Mesher::has_faces(&volume);
+                if has_faces {
+                    volume.flood(&table);
+                    mesher.mesh(&volume, &mut quads);
+                }
+                let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+                std::hint::black_box(&quads);
+                if pass == 0 {
+                    faced += usize::from(has_faces);
+                    quad_count += quads.len();
+                    continue;
+                }
+                all.push(took);
+                if has_faces { with_faces.push(took) } else { empty.push(took) }
+            }
+        }
+        let mean = all.iter().sum::<Duration>() / u32::try_from(all.len()).expect("a count of jobs");
+        for timings in [&mut all, &mut with_faces, &mut empty] {
+            timings.sort_unstable();
+        }
+        let p50 = |sorted: &[Duration]| support::percentile(sorted, 0.5).as_micros();
+        println!(
+            "mesh-job bench [{}]: {} jobs a pass, {faced} with faces, {quad_count} quads, {} passes timed; all p50 {} \
+             p99 {} mean {} us; with faces p50 {} us; empty p50 {} us",
+            thread_cpu::CLOCK,
+            centres.len(),
+            PASSES - 1,
+            p50(&all),
+            support::percentile(&all, 0.99).as_micros(),
+            mean.as_micros(),
+            p50(&with_faces),
+            p50(&empty)
+        );
+    }
+
+    fn offset(pos: ChunkPos, [dx, dy, dz]: [i32; 3]) -> ChunkPos {
+        ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)
+    }
+}

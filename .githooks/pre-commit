@@ -1,3 +1,5 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs the check before every commit. Enable it once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+shopt -s inherit_errexit
 exec mise run check

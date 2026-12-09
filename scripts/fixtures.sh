@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Makes the actor conformance fixtures in $MORK_OUT/fixtures (tools/fixtures/gen.mjs says what they
 # hold) from the reference tools/fixtures/reference.pin names: `fixtures.sh`. A set this generator
 # made from the pinned commits is kept. `fixtures.sh --key` prints only the key a set is kept on, so a
@@ -9,7 +9,8 @@
 # prepared; otherwise the pipeline fetches and prepares its own, once per pinned commit, under
 # MORK_BUILD, where every checkout on the host shares them. Every check runs before node does, so an
 # unprepared checkout is named with the steps that prepare it, not found deep inside the reference.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 # Each reference is a repository of its own. Run from a git hook, these would inherit the hook's
 # GIT_DIR and init, fetch into and check out mork's own repository instead (as in deps.sh).

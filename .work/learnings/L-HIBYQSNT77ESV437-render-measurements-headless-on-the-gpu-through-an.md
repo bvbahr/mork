@@ -4,7 +4,7 @@ read_if:
   - you measure frame or GPU times
   - you run a client on a host without a display
 refs:
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
   - scripts/env.sh
 ---
 

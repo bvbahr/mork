@@ -1,7 +1,8 @@
+# shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
 # What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh,
 # ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
 # D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
-# visit with the same frames_shoot, and stamp-test.sh sources it to prove frames_judge. It sources budget.sh for
+# visit with the same frames_shoot, and measure-test.sh sources it to prove frames_judge. It sources budget.sh for
 # each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
@@ -26,14 +27,15 @@
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it
 # (env.sh's display_needed), and its stamp says so. A software renderer on a real display is refused
-# too.
+# too, once the client has named it (budget.sh's gate, by the harness's verdict.rs), before the verdict.
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
-# budget_run_verdict). The void rule holds such a run (budget.sh, D-I3IQ65MTM54VNXKW): it waits for a quiet host before it starts, and is void (exit 3) when its stamp
-# does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
-# opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
-# a compositor ran. That verdict comes before anything fails the run, its client's failure and its
+# budget_run_verdict). The void rule holds such a run (the harness's, D-I3IQ65MTM54VNXKW): it waits
+# for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
+# processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a
+# measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor
+# ran. That verdict comes before anything fails the run, its client's failure and its
 # frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
 # never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-close
 # or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
@@ -59,8 +61,6 @@ frames_interval_tenths_limit=15
 # in at most this much of one: a wait on the refresh would hold them to a whole one.
 frames_unsynced_work_tenths=8
 frames_unsynced_interval_tenths=9
-# The renderers that draw on the CPU, as Mesa names them in the `gpu ` line.
-frames_software_renderers='llvmpipe|softpipe|swrast'
 
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
 # instrument that went quiet. The timings among them are taken on every frame.
@@ -150,10 +150,10 @@ frames_run() {
             ;;
     esac
     mkdir -p "$run_dir"
-    cd "$here"
+    cd "$here" || exit 1
     budget_run_wait "$frames_name"
     frames_stamp=$run_dir/$frames_name.stamp
-    "$here/scripts/stamp.sh" begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+    harness stamp begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
     frames_sessions=1
     [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
@@ -191,14 +191,14 @@ frames_run() {
 }
 
 # frames_judge <name> <stamp> <status>: frames_run's verdict, once its client and server have ended,
-# <status> being the one the run would exit with. Its stamp is ended (budget_stamp_end) and its
+# <status> being the one the run would exit with. Its stamp is ended (`harness stamp-end`) and its
 # numbers reported under it, and the run is judged void (budget_run_verdict) before anything fails it:
 # a run whose measurement did not hold is void whatever its client or its frames did. A run that
 # counts then fails as its client or server did, or by the gates on its frames (frames_gates); so
 # does a run that is not judged. A stamp the run itself left unable to end, an instrument failure,
 # fails it at once.
 frames_judge() {
-    budget_stamp_end "$2" $$ "$3" "$frames_client_log" "$render_path"
+    harness stamp-end "$2" $$ "$3" "$frames_client_log" "$render_path" || exit $?
     # A window run's own reasons to be void: a window that never opened, or one whose view did not
     # stay whole, or that closed short of the frames a p99 needs, whatever the client did after. A
     # window not reported at all is a gate's to fail.
@@ -262,8 +262,6 @@ $frames_reported_on_work"
         || frames_fail "the GPU left $frames_untimed of $frames_count frames untimed, past $frames_untimed_percent_limit%"
 
     if [ -n "${MORK_DISPLAY:-}" ]; then
-        ! grep -m1 '^gpu ' "$frames_client_log" | grep -Eq "$frames_software_renderers" \
-            || frames_fail "X display $MORK_DISPLAY draws with a software renderer"
         frames_refresh_hz=$(display_refresh_hz)
         [ -n "$frames_refresh_hz" ] || frames_fail "xrandr does not say the refresh rate of X display $MORK_DISPLAY"
         if [ "$frames_sync" = synced ]; then

@@ -5,7 +5,8 @@ read_if:
   - you change how a build records what it built
   - a stamp says the checkout moved or refuses mismatched builds
 refs:
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
+  - tools/harness/src/identity.rs
   - scripts/build.sh
   - scripts/bundle.sh
 ---

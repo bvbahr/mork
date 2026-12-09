@@ -328,12 +328,8 @@ impl Content for ServerContent {
             ("spawn_x of the last seat", last_x),
             ("spawn_z", players.spawn_z.into()),
         ];
-        for (name, voxel) in columns {
-            if voxel.abs() > i64::from(MAX_SPAWN_VOXELS) {
-                return Err(format!("players.{name} {voxel} is past {MAX_SPAWN_VOXELS} voxels from the origin"));
-            }
-        }
-        Ok(())
+        let most = i64::from(MAX_SPAWN_VOXELS);
+        columns.into_iter().try_for_each(|(name, voxel)| between(&format!("players.{name}"), voxel, -most, most))
     }
 }
 
@@ -523,10 +519,13 @@ mod tests {
                 r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
-            ServerContent::parse(&json).is_ok()
+            ServerContent::parse(&json).map(drop)
         };
         // Two seats: the second is one spacing from the first.
-        assert!(spawning(0) && spawning(MAX_SPAWN_VOXELS) && spawning(-MAX_SPAWN_VOXELS));
-        assert!(!spawning(MAX_SPAWN_VOXELS + 1), "the second seat would stand past the span");
+        assert!(spawning(0).is_ok() && spawning(MAX_SPAWN_VOXELS).is_ok() && spawning(-MAX_SPAWN_VOXELS).is_ok());
+        let past = i64::from(MAX_SPAWN_VOXELS) + 1;
+        let refusal =
+            format!("players.spawn_x of the last seat {past} is outside -{MAX_SPAWN_VOXELS}..={MAX_SPAWN_VOXELS}");
+        assert_eq!(spawning(MAX_SPAWN_VOXELS + 1), Err(refusal), "the second seat would stand past the span");
     }
 }

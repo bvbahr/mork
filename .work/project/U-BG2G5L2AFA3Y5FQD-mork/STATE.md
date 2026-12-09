@@ -220,3 +220,8 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: overarching review 20 at de54ae44 (report review-overarching-2026-12-09o.md): D-KMHX, prune-builds' header and B-OVJL fixed; B-R4W7 (p2), B-QCG4 and B-M7PG recorded; merge count restarts
 - 2026-12-09 drive: fixtures-content (batch44, CI 48274590300) merged, harvested and closed (B-6LPX done); merge 1 of 3 since review 20 at a7b3c678
 - 2026-12-09 drive: ci-headroom (batch45, CI 48277787824) merged, harvested and closed (B-5LOS done); merge 2 of 3 since review 20
+- 2026-12-09 drive: renderer-check (batch46, CI 48277823297) merged, harvested and closed (B-LUZW done); merge 3 of 3 since review 20, overarching review 21 due
+- 2026-12-09 drive: loader-counts (batch47, CI 48280589748) merged, harvested and closed; merge 1 of 3 since review 21
+- 2026-12-09 drive: release-text (batch48, CI 48284499639) merged, harvested and closed (B-OVJL done); merge 2 of 3 since review 21
+- 2026-12-09 drive: the owner's play closed readable-font, keys-stop and play-in-eyes; backlog B-2XNDZRWNFVNZ43OJ (text background, p1) and B-BERSMNCMPEO32DWV (spawn on the ground); parallel set to 2 by the owner
+- 2026-12-09 drive: batch49 (CI 48286325013) merged mesh-p50 (closed) and harness-step1 (harvest in progress); merge 3 of 3 since review 21, whose pi run is being redone

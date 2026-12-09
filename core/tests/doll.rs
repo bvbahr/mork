@@ -134,7 +134,8 @@ fn a_rig_of_more_bones_than_a_pose_holds_is_refused() {
             bones.push(bone);
         }
     });
-    assert_names(&refused(&files, &roles()), &files.rig, &format!("{} bones", MAX_BONES + 1));
+    let refusal = format!("{}: bones {} is outside 1..={MAX_BONES}", files.rig.display(), MAX_BONES + 1);
+    assert_eq!(refused(&files, &roles()), refusal);
 }
 
 #[test]

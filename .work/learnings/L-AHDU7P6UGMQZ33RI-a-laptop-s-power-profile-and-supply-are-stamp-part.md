@@ -4,7 +4,7 @@ read_if:
   - you measure on a laptop
   - you change scripts/stamp.sh's power part
 refs:
-  - scripts/stamp.sh
+  - tools/harness/src/machine.rs#power
 ---
 
 # L-AHDU7P6UGMQZ33RI A laptop's power profile and supply are stamp parts; USB-C supplies read as no mains
