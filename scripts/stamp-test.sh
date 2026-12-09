@@ -10,11 +10,12 @@
 # rules, the governor's on a measured run only (budget_run_verdict), and a frame run before its
 # client's failure or its frames' gates (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# drawing measurement with no display must ask for by name (display_needed); and that a run waits for a quiet
-# host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
-# governor is not powersave, that a measured run takes the lock itself, waits without it and judges
-# the load again under it, and that a run that measures does not wait again once it holds the lock
-# (budget_run_wait), while one that measures nothing takes it without the wait (budget_lock_exclusive).
+# drawing measurement with no display must ask for by name (display_needed); and that a run waits
+# for a quiet host (budget_wait_quiet), and is void when none comes within its longest wait or,
+# measured, its governor is not powersave, that a measured run takes the lock itself, waits without it
+# and judges the load again under it, and that a run that measures does not wait again once it holds
+# the lock (budget_run_wait), while one that measures nothing takes it without the wait
+# (budget_lock_exclusive).
 set -eu
 . "$(dirname "$0")/env.sh"
 # frames.sh sources budget.sh, and gives the lines a frame run reports.
@@ -578,12 +579,13 @@ needs_display() {
         drawn) want=0 ;;
     esac
     status=0
+    # The shell's $0 is a path in scripts/, which env.sh finds the checkout from.
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_DISPLAY=$3 MORK_SOFTWARE_RENDER=$4 sh -euc '. "$1/scripts/env.sh"; display_needed "$2"' \
         "$here/scripts/needs-display" "$here" "$2" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "stamp-test: $2 (display '$3', software '$4') exited $status, not $want ($1)" >&2; failed=1; }
-    [ "$1" = drawn ] || grep -qxF "$2 measures the GPU: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" "$work/out" \
+    [ "$1" = drawn ] || grep -qxF "$2 draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" "$work/out" \
         || { echo "stamp-test: $2 was refused without saying how to run it:" >&2; cat "$work/out" >&2; failed=1; }
 }
 needs_display refused frame "" ""
@@ -592,7 +594,7 @@ needs_display drawn frame "" 1
 status=0
 MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_OUT=$work/play-out "$here/scripts/play.sh" "$work/play-out/shot.png" \
     > "$work/out" 2>&1 || status=$?
-if ! { [ "$status" -eq 2 ] && grep -q "^shot measures the GPU" "$work/out" && [ ! -e "$work/play-out" ]; }; then
+if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out" && [ ! -e "$work/play-out" ]; }; then
     echo "stamp-test: a shot with no display was not refused before it began (exit $status):" >&2
     cat "$work/out" >&2
     failed=1

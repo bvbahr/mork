@@ -233,14 +233,15 @@ assets_needed() {
 # How the frames of a window under a virtual X server reach a screen, as a stamp names it.
 xvfb_render_path="window under Xvfb"
 
-# display_needed <who>: refuses a drawing measurement (exit 2) that has no real display to draw on,
-# MORK_DISPLAY, unless MORK_SOFTWARE_RENDER=1 asks for a software run by name (D-NBONQOCRU2UWE2FN):
-# without one, window_client draws under a virtual X server, whose software renderer measures nothing
-# of the GPU. Such a run measures nothing (budget.sh's budget_run_measures) and its stamp names the
-# render path. The one check every drawing measurement makes before it stamps or starts anything.
+# display_needed <who>: refuses a drawn run (a drawing measurement, or the evidence a frame run draws)
+# (exit 2) that has no real display to draw on, MORK_DISPLAY, unless MORK_SOFTWARE_RENDER=1 asks for a
+# software run by name (D-NBONQOCRU2UWE2FN): without one, window_client draws under a virtual X
+# server, whose software renderer measures nothing of the GPU. Such a run measures nothing (budget.sh's
+# budget_run_measures) and its stamp names the render path. The one check every drawn run (a drawing
+# measurement, or the evidence a frame run draws) makes before it stamps or starts anything.
 display_needed() {
     [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" != 1 ] || return 0
-    echo "$1 measures the GPU: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
+    echo "$1 draws on a real display: set MORK_DISPLAY, or MORK_SOFTWARE_RENDER=1 for a software run" >&2
     exit 2
 }
 
