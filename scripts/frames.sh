@@ -32,9 +32,10 @@
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
 # budget_run_verdict). The void rule holds such a run (the harness's, D-I3IQ65MTM54VNXKW): it waits
-# for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other processes' share passed TEST_OTHERS_PERCENT, its window was short or never
-# opened, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or
-# a compositor ran. That verdict comes before anything fails the run, its client's failure and its
+# for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
+# processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a
+# measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor
+# ran. That verdict comes before anything fails the run, its client's failure and its
 # frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
 # never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-close
 # or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp

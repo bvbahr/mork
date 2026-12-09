@@ -5,10 +5,10 @@
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
-# drawn run hands the gate its render path; and that the measurement
-# lock the harness takes on the script's descriptor stays the script's (budget_wait_quiet), that a
-# run that measures does not wait again once it holds the lock (budget_run_wait), while one that
-# measures nothing takes it without the wait (budget_lock_exclusive); that the gate hands the harness
+# drawn run hands the gate its render path; and that the measurement lock the harness takes on the
+# script's descriptor stays the script's (budget_wait_quiet), that a run that measures does not wait
+# again once it holds the lock (budget_run_wait), while one that measures nothing takes it without
+# the wait (budget_lock_exclusive); that the gate hands the harness
 # bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
 # the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer the run
 # wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not.

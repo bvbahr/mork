@@ -99,14 +99,14 @@ budget_run_measures() {
 # frame runs (frames.sh), ui-screen.sh, world.sh, bench.sh and play.sh's shot go through:
 # budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended (`harness
 # stamp-end`) and its numbers are out, which also checks what a drawn run's client drew with (the
-# harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and hands the
-# answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait, its lock
-# and its verdict together; and bundle-run.sh writes the same answer into the run's logs
-# (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no stamp,
-# pitch.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their answer
-# told, the lock taken without the wait. Each stamped script ends its server (env.sh's server_end) and
-# its stamp whatever its client did, and is judged before its client's or its server's failure fails
-# it, so that a measurement that did not hold reads as void.
+# harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and
+# hands the answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait,
+# its lock and its verdict together; and bundle-run.sh writes the same answer into the run's logs
+# (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no
+# stamp, pitch.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their
+# answer told, the lock taken without the wait. Each stamped script ends its server (env.sh's
+# server_end) and its stamp whatever its client did, and is judged before its client's or its
+# server's failure fails it, so that a measurement that did not hold reads as void.
 
 # budget_answer <run>: the gate's answer for the run as the harness takes it, into budget_answer:
 # measures or nothing. A name that is not one of bundle-run.sh's ends the caller (budget_run_measures).

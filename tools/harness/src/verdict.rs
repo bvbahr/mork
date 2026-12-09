@@ -181,11 +181,10 @@ const SOFTWARE_RENDERERS: [&str; 3] = ["llvmpipe", "softpipe", "swrast"];
 /// its stamp keeps says, measurement or evidence alike: such a run measures nothing of the GPU
 /// (D-NBONQOCRU2UWE2FN), and running it again would not change that. A run with no display is a
 /// software run asked for by name (env.sh's `display_needed`), and is not refused. A run that measures
-/// ends void for any reason `why_void` finds, the
-/// governor's only on a measured run (one that holds `MORK_MEASURE_LOCK` exclusively), for its own
-/// reason, or, on a measured run that drew, for a compositor between its frames and the screen that its
-/// render path names; otherwise it returns, and counts. A run that measures nothing is not judged, and
-/// says any such reason it has.
+/// ends void for any reason `why_void` finds, the governor's only on a measured run (one that holds
+/// `MORK_MEASURE_LOCK` exclusively), for its own reason, or, on a measured run that drew, for a
+/// compositor between its frames and the screen that its render path names; otherwise it returns, and
+/// counts. A run that measures nothing is not judged, and says any such reason it has.
 pub fn run_verdict(run: &Run, out: &mut dyn Write) -> Done {
     let display = std::env::var("MORK_DISPLAY").unwrap_or_default();
     let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();

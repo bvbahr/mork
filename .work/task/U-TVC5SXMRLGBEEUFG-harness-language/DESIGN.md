@@ -184,6 +184,11 @@ Each step replaces its layer and deletes the shell in the same merge. Every scri
    bundle-run.sh. The stamp keeps its line-per-part format, to change one thing at a time; JSON is a separate
    backlog item. What stays in budget.sh is the step runner (run_step, step, drawn_step, prepare,
    budget_hold, budget_finish): timing named commands is glue, and check.sh and test.sh share it as today.
+   As built, budget.sh also keeps the fd 9 wrappers (budget_lock_shared, budget_lock_exclusive,
+   budget_wait_quiet, budget_run_wait), which open the lock's descriptor in the script so that the lock
+   the harness takes on it stays the script's, and the gate's shell side (budget_run_measures,
+   budget_answer, budget_run_verdict, budget_run_tell), which reads bundle-run.sh's lists until step 3
+   and hands the harness its answer as a word; budget_wait_quiet's wait itself is the harness's.
    Holding a sum to a limit moved with the verdicts, though this design first left it in shell: `harness
    judge` needs took and over between its void and its fail verdicts, so the shell would have kept a second
    copy of the rule or called back into the harness for it; budget_hold is one call of `harness budget`, and
