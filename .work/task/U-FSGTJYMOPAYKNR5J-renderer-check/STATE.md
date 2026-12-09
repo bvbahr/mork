@@ -46,6 +46,7 @@ Done in execute; awaits the lead's merge and harvest.
 - Criterion 4: `flock -s rob1.lock mise x -- scripts/stamp-test.sh` exit 0 (25 s); shellcheck -x --source-path=SCRIPTDIR over the changed executable scripts clean.
 - CI 48272383967 on c5d7645b green: linux (check, shellcheck, stamp-test, suite) and windows
 - Review fixes: doll-close drawn by llvmpipe on :0 refused (2), off any display passes (0); a softpipe shot on :0 refused. The review's suggested '! printf | grep -Eq || return 0' inverts the check (! negates the pipeline): stamp-test failed 49 checks on it, so the line is the plain 'printf | grep -Eq || return 0'. stamp-test exit 0 locally after the fix; shellcheck clean.
+- CI 48275603676 on 9a7d3a47 (review fixes, origin/main merged) green: linux and windows
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
