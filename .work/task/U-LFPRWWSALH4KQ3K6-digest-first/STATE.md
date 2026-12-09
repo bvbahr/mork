@@ -62,7 +62,7 @@ Review and integrate; the owner's call on the gate (Harvest).
 - Generated comment: header.sh now writes "A client whose header carries a different digest gets
   MorkResult_DigestMismatch from mork_core_check_digest, which it calls first."; regenerated through
   scripts/header.sh (run locally, and by every build in CI).
-- CI run 48209558996 on a3ef596: linux (check, test, pinned assets, scenarios) and windows green.
+- CI run 48209558996 on a3ef596 and run 48213529791 on the tip 52252a2 (a doc comment rewrapped, the evidence above): linux (check, test, pinned assets, scenarios) and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
