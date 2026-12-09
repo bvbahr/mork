@@ -275,10 +275,10 @@ budget_why_void() {
 # budget_run_measures <run>: whether the run of that name measures, the one answer that decides
 # whether it waits for a quiet host and is judged void: it is one of the measurements bundle-run.sh
 # names and, when it draws (bundle-run.sh's drawn), is not drawn in software, as
-# MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (frames.sh), which measures nothing of the GPU. A
-# run that does not measure, evidence such as doll-close among them, is neither waited for nor
-# judged: its failure is its own, and it is never void. A name that is not one of bundle-run.sh's
-# runs ends the caller (exit 2).
+# MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's display_needed), which measures nothing
+# of the GPU. A run that does not measure, evidence such as doll-close among them, is neither waited
+# for nor judged: its failure is its own, and it is never void. A name that is not one of
+# bundle-run.sh's runs ends the caller (exit 2).
 budget_run_measures() {
     "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
         || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
