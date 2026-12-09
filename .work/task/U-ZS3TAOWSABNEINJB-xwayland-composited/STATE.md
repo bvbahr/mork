@@ -37,9 +37,13 @@ client/src/display.c decides "compositor off" from the X11 `_NET_WM_CM_S0` selec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on the branch; then review and merge by the lead.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Xwayland is composited: client/src/display_line.c makes the `display:` line for an X server, its compositor on when the server is Xwayland or a compositing manager owns `_NET_WM_CM_S<n>`; display.c gathers what it finds into a DisplayX11 and prints that line. scripts/frames.sh's `compositor on` match (C2) is unchanged.
+- Test: client/src/display_test_main.c (`display-test`, built by scripts/build.sh in linux and asan, steps "display linux" and "display asan" in scripts/test.sh) checks the line for a bare X server, a compositing manager, and Xwayland with and without a selection owner. Locally (gcc, ASan+UBSan, -fanalyzer): 4 of 4 pass; with the old rule (selection alone) the Xwayland-without-owner case fails: `display: xwayland, compositor off, …`.
+- slice/limits DESIGN.md's "What is recorded about the display" paragraph now says what the code does: the `display:` line from display.c, Xwayland by its extension and not the environment, Xwayland always composited, the screen's `_NET_WM_CM_S<n>` otherwise. It also no longer names `XDG_SESSION_TYPE`/`WAYLAND_DISPLAY` or window_main.c as the detector, which the code never did.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

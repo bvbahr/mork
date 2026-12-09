@@ -21,6 +21,8 @@ void display_report(void)
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 
+#include "display_line.h"
+
 /* Enough for a window manager's name as the report gives it, and for an atom's name. */
 constexpr size_t NAME_CAPACITY = 64;
 
@@ -116,18 +118,24 @@ void display_report(void)
     char selection[NAME_CAPACITY];
     snprintf(selection, sizeof selection, "_NET_WM_CM_S%d", screen);
     Atom compositing = XInternAtom(display, selection, False);
-    bool composited = XGetSelectionOwner(display, compositing) != None;
     /* Xwayland, the X server a Wayland session runs, says so by an extension of its own; the session's
        environment would describe the shell the client was started from, which over ssh is not the
        display's. */
     int opcode = 0;
     int event = 0;
     int error = 0;
-    bool xwayland = XQueryExtension(display, "XWAYLAND", &opcode, &event, &error);
     char manager[NAME_CAPACITY];
     window_manager(display, RootWindow(display, screen), manager);
-    printf("display: %s, compositor %s, window manager %s, window %dx%d\n", xwayland ? "xwayland" : "x11",
-           composited ? "on" : "off", manager, sapp_width(), sapp_height());
+    DisplayX11 found = {
+        .xwayland = XQueryExtension(display, "XWAYLAND", &opcode, &event, &error),
+        .selection_owned = XGetSelectionOwner(display, compositing) != None,
+        .window_manager = manager,
+        .width = sapp_width(),
+        .height = sapp_height(),
+    };
+    char line[DISPLAY_LINE_CAPACITY];
+    display_x11_line(&found, line, sizeof line);
+    printf("%s\n", line);
     fflush(stdout);
 }
 
