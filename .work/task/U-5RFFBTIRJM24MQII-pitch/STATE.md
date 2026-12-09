@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -105,17 +105,17 @@ person looking up. Then the lead's review and merge.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a pitch bends the doll by content shares over named joints, looking up and looking down each by its
+- [x] decision: a pitch bends the doll by content shares over named joints, looking up and looking down each by its
   own shares that make the whole (the owner's split-up-down, 2026-12-09), each bend held to its rig limits; past the
   limits a steeper pitch bends no further (refs core/src/actors/layers.rs#apply_bend, core/src/actors/doll.rs#read_pitch,
   core/src/actors/doll.rs#Pitch, core/src/content/dolls.rs#PitchContent)
-- [ ] backlog: a player spawns on its own column's surface height, though its collider is wider than a voxel, so
+- [x] backlog: a player spawns on its own column's surface height, though its collider is wider than a voxel, so
   one spawned on a slope or beside a rise stands on a higher neighbour (refs server/src/actors.rs#spawn_state); the
   pitch set's first seats stood on uneven ground for it
-- [ ] backlog: pitch.sh delivers most of B-CIRWSNYZCCMJIJB7's second note (scripted players a windowed client
+- [x] backlog: pitch.sh delivers most of B-CIRWSNYZCCMJIJB7's second note (scripted players a windowed client
   watches and shoots, in CI's Scenarios step and on rob1): note it there, leaving the walking player and the
   two-windowed-client check
-- [ ] perf: pitch adds 2 bytes an actor in Actors and 2 to an Input, and at most three bends (one Euler decomposition
+- [x] perf: pitch adds 2 bytes an actor in Actors and 2 to an Input, and at most three bends (one Euler decomposition
   each) per doll per frame; nothing measured, as the order keeps measurement off this host and the change is below
   the frame's noise
 
@@ -136,3 +136,5 @@ person looking up. Then the lead's review and merge.
 - 2026-12-09 CI run 48195520541 green; merged main at 717ba89 (api-version-bumps): MORK_API_VERSION gone, the
   stamped MORK_API_DIGEST follows the header
 - 2026-12-09 CI run 48199043841 on f2180c1 (the merge with main at 717ba89): linux and windows green
+- 2026-12-09 owner (pitch-up sheet): up-shares = 20/40/40 as built. Merged to main (merge/pitch, CI 48201832829 green). Harvest: D-T4XN34WA533CVCBK, B-OZ6LMGI4EJ3UCC3D, note on B-CIRW; perf: 2 bytes an actor and an input, three bends a doll a frame, unmeasured (below the frame's noise)
+- 2026-12-09 phase execute → finalize
