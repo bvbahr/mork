@@ -14,22 +14,22 @@ success_criteria:
 # slice/limits
 
 ## Purpose
-Owner, 2026-12-09: fixtures that test mork's limits, run on the reference machine and on the owner's own machine, measuring every KPI: frame time, fps, p50/p95/p99, tick time, load, memory, bandwidth. Each fixture ramps one dimension (actors, players, view distance, edits, UI work) until a budget breaks, so the result is where the limit is on that machine, not only pass or fail.
+Owner, 2026-12-09: fixtures that test mork's limits, run on the reference machine and on the owner's own machine, measuring every KPI: frame time, fps, p50/p95/p99, tick time, load, memory, bandwidth. Here a fixture is a **trial** (DESIGN.md, Terms): it steps one dimension through its declared **rungs** until a budget breaks, so the result is where the limit is on that machine, not only pass or fail. The slice ships three trials: actors drawn, view distance, players seated.
 
 ## Scope
-In: four fixtures (actors, view distance, players, edits), each ramping one dimension until a D-CBCY4M2MH23FPM7A budget breaks; the steady window, p95 and the `window:` line in the client and core; one report (JSON and a Markdown table, side by side by `compare`); packaging as bundle-run entries for deploy and as an archive the owner runs by hand on Linux; the display recorded in the render path (DESIGN.md).
-Out: the UI fixture (owner call C5); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the reference-machine unit's gpu-memory call); a players-times-edits fixture; the standing frame scenario's own window (backlog).
+In: the actors, view and players trials, each stepping one dimension until a D-CBCY4M2MH23FPM7A budget breaks; the steady window, p95 and the `window:` line in the client and core; the void verdict in every frame run and in world.sh (B-AHDLGENGYCIIONZC); one report (JSON and a Markdown table, side by side by `compare`); packaging as bundle-run entries for deploy and as an archive the owner runs by hand on Linux; the display detected into the render path (DESIGN.md).
+Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones wait on the reference-machine unit's gpu-memory call); the standing frame scenario's own window.
 
 ## Context & constraints
-- Builds on task/reference-machine (deploy's locks, the `power` stamp part); merges main after that lands. Drawn fixtures on britkab2 wait on its display call.
-- The driver is harness code, so it goes in harness-language's crate after its step 1 (C1); the step runs stay the shell runs until its step 2.
-- Measurement rules reused, not re-implemented: the stamp, budget.sh's quiet, wait and powersave rules, frames_run's gates.
+- Builds on task/reference-machine (deploy's locks, the `power` stamp part); merges main after that lands. The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
+- Two units in sequence: task/trial-instruments merges before harness-language step 1 starts (it touches frames.sh, env.sh and bundle-run.sh, which step 1 waits on); task/trial-driver, harness code, goes in harness-language's crate after step 1.
+- Measurement rules reused, not re-implemented: the stamp, budget.sh's quiet, wait, measured and powersave rules, frames_run's gates; each number has one home (DESIGN.md, One home per number).
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner: calls C1 to C6 in DESIGN.md, Fable-checked by the lead before they go on a dert sheet. Then the slice's tasks in DESIGN.md's order: instruments and players-scenario at once; the driver after harness-language step 1.
+Held for the owner: calls C1 to C6 in DESIGN.md, revised after the lead's Fable review, to go on a dert sheet. Then task/trial-instruments at once; task/trial-driver after harness-language step 1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,8 +41,13 @@ Held for the owner: calls C1 to C6 in DESIGN.md, Fable-checked by the lead befor
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog (perf): an edits trial: builds a second shown, the windowed client building in its own view at rungs of whole server ticks between builds (break and place every 15, 8, 4, 2, 1 ticks, the last one build a tick, the most one client may ask; the server's desk cap bounds the rest, D-6SOYHQKKW7TNWTMS); judged on the frame's budgets, edit-shown, mesh-job and terrain-upload p99 reported; the server's whole-run tick reported, not judged. Reuses dig.sh with its rates as arguments and the trial driver
+- [ ] backlog: the trials' software checks in CI's Scenarios step: each drawn trial's first rung under llvmpipe and players' first rung headless, after B-ZMJ5UBTQ43G7MLIE's frame run joins that step, so a broken trial shows before a deploy; never a limit
+- [ ] backlog: note on B-RETNLXFQNLMZ63M3 that its "count included" is declined: the crowd's framing, kind and default count move into the `trial-actors` content set, and the count stays a run argument (`--actors`), as it drives the client's own measuring load, not the game's
+- [ ] backlog (perf): the standing frame scenario reads its figures over a measured window, as the trials do; it moves every baseline, so it is its own change
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
 - 2026-12-09 DESIGN.md: four fixtures over today's step runs, the steady window, one report, the bundle by deploy and by hand; six owner calls
+- 2026-12-09 DESIGN.md revised after the lead's Fable review: trials and rungs for fixtures and steps; three trials (edits and CI checks to Harvest); two units, the instruments before harness-language step 1; the void verdict in the rung run; players a fresh process a rung, host-bound apart; one home per number; the window ends the visit; verdict states breaks-at-floor and capped-memory; the display settled

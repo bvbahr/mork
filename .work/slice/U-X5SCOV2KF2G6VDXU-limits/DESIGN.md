@@ -18,120 +18,148 @@ Four gaps stand between the existing runs and a limit:
    GPU's wake and the view distance still filling (L-CXZSX7O7KT4JLZLZ). A limit must be read on a held load.
 2. **No p95, no fps, no process figures.** `MorkSummary` carries p50 and p99 only; fps is nowhere; memory is
    read only at each block's freeze; the client's whole-process CPU and its GPU memory are not read at all.
-3. **No ramp, no verdict, no report.** The step runs print lines for a person to read; nothing steps a
-   dimension, judges each step against the budgets, repeats the boundary or writes one report.
-4. **No way to run it by hand elsewhere.** A bundle reaches a machine only through `deploy.sh` over ssh.
+3. **No void verdict outside the suite.** `frames_run` and `world.sh` never exit 3: a run taken on a loaded
+   host passes as evidence (B-AHDLGENGYCIIONZC). budget.sh is not in the bundle, and the 7 % limit
+   (`TEST_OTHERS_PERCENT`) lives in mise.toml, which no bundle carries.
+4. **No ramp, no verdict against budgets, no report, and no way to run it by hand elsewhere.**
+
+## Terms
+
+The owner's "fixture" is a **trial** here: one dimension, stepped until a budget breaks. A trial's points on its
+dimension are its **rungs**, declared in order; one run at one rung is a **rung run**. "Fixture" is taken
+(scripts/fixtures.sh makes the actor fixtures) and "step" is budget.sh's (`step`, `drawn_step`); "climb" is the
+player's ledge movement and "ladder" a game word in the horde milestone. Code and reports say "the reference
+machine", never its host name, which AGENTS.md's Drive alone holds.
 
 ## Approach
 
-### Shape: fixtures are a ramp over today's step runs
+### Shape: a trial walks rungs; each rung run is a run that exists today
 
-A **fixture** ramps one dimension. Each **step** is one run of a run that exists today (or a small extension
-of one), stamped as today, which writes its logs and its stamp into a step folder and exits 0 (ran), 1
-(failed), 2 (refused) or 3 (void). A **driver** chooses the steps, runs each, reads its logs, judges it, and
-writes the report. The step run is the unit that already carries the measurement rules (D-NBONQOCRU2UWE2FN's
-gates in `frames_run`, the stamp, the void rule); the driver adds only the ramp, the verdict and the report.
+Each rung run is one run of an existing script (or a small extension of one), stamped as today, which writes
+its logs and stamp into a rung folder and exits 0 (ran), 1 (failed), 2 (refused) or 3 (void). The void verdict
+is the rung run's own (Validity); the **driver** reads exit codes for it and never judges void itself. The
+driver chooses the rungs, runs each, judges each ran rung against the budgets, and writes the report. This keeps
+one way per thing: the actors trial's rung run *is* the crowd run, so `crowd.sh`'s stress role is folded into
+the trial rather than duplicated (Reuse).
 
-This keeps one way per thing: the actors fixture's step *is* the crowd run, so `crowd.sh`'s stress mode is
-folded into the fixture rather than duplicated (see Reuse).
+### The trials
 
-### The fixtures, in order of value
+The slice ships three, in order of value. Edits and the UI script are out of scope (Harvest; owner call C5).
 
-| # | Fixture (engine term) | Step run | Dimension's value comes from | Ramp | Cap |
+| # | Trial (engine term) | Rung run | The rung's value comes from | Rungs | Cap |
 |---|---|---|---|---|---|
-| 1 | `actors`: skinned actors drawn | `crowd.sh` (frames_run, unsynced) on content set `limits-actors` | `--actors N` (exists) | 64, 128, 256, 512, 1024, 2048, 4096 | 4096, or the first step whose client cannot make room for the crowd |
-| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `limits-view-<m>` | one content set per step | 32, 64, 96, 128, 192, 256, 384 m horizontal; vertical 48 m throughout (D-CBCY's), coarse rings scaled with it | 384 m, or a join that does not finish inside the visit's timeout |
-| 3 | `players`: players seated and replicated | a world-test scenario, `players_limit`, `#[ignore]`d, run by name | players added inside one server | 1, 2, 4, 8, 16, 32, 64 | the content's seat count, 64 |
-| 4 | `edits`: builds per second shown | `dig.sh` (frames_run) on set `limits-edits`, unsynced | `--break-every` / `--place-every` (exist) | 2, 4, 8, 15, 30 builds/s | 30/s: one build a tick, the most one client may ask (the server's desk cap bounds the rest, D-6SOYHQKKW7TNWTMS) |
-| 5 | `ui`: UI script work per frame | `ui-screen.sh` on set `limits-ui-<k>` | one UI content set per step | k = 1, 2, 4 ... 64 units of script work a frame | held for the owner (call C5) |
+| 1 | `actors`: skinned actors drawn | `crowd.sh` (frames_run, unsynced) on content set `trial-actors` | `--actors N` (exists) | 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 | the last rung, or memory (verdicts) |
+| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128, 160, 192, 256, 320, 384 m horizontal; vertical 48 m throughout (D-CBCY's), coarse rings scaled with it | the last rung, a join that does not finish inside the visit's timeout, or memory |
+| 3 | `players`: players seated and replicated | the world-test scenario `players_limit`, `#[ignore]`d, run by name through `world.sh`, one fresh process a rung | `MORK_TRIAL_PLAYERS` read by the scenario | 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 | the last rung, or the content's seat count |
 
 Why this order:
 - **actors** first: the horde milestone's open gap (5.6 ms against 4, now about 23 ms with the doll in the mix:
   B-H4A3HQP4RZLBSDJG), its instrument lost its framing (B-RETNLXFQNLMZ63M3), and the run exists.
 - **view** second: it sets what "a stronger machine sees farther" means (D-CBCY's memory clause) and exercises
   memory, join time, meshing and terrain GPU together; every input exists.
-- **players** third: the shared-world milestone's tick and bandwidth; headless, so it runs on britkab2 now,
-  before any display call; the scenario machinery exists (`walk_for`, `residency_settled`,
-  `sent_kbit_per_s_since`, `tick_busy`).
-- **edits** fourth: bounded above by one build a tick, so it mostly confirms headroom; the client half
-  (remesh, light, upload, edit-shown) is what no other run ramps.
-- **ui** last: no budget exists for the script thread (B-XEFJO63PLFZXO4AF), so it has nothing to break.
+- **players** third: the shared-world milestone's tick and bandwidth; headless; the scenario machinery exists
+  (`walk_for`, `join_and_open`, `residency_settled`, `sent_kbit_per_s_since`, `tick_busy`).
 
-Per fixture, what is held steady and what the limit is:
+Per trial, what is held steady and what the limit is:
 
-- **actors.** The crowd stands on a jittered grid, walking in circles (crowd.c), all of one kind that content
-  names, framed by one held viewpoint (the `limits-actors` set: B-RETNLXFQNLMZ63M3's framing and kind, met).
-  Judged: GPU p99 (14 ms), main-thread CPU p99 (8 ms), every system p99 (3 ms), and the actors' own GPU share
-  (gpu-actors + gpu-upload, 4 ms). It reports two limits: the **share limit** (the actors' 4 ms) and the
-  **frame limit** (the whole frame), each with the triangles and bones drawn at it, so the number converts
-  to another game's meshes.
-- **view.** One viewpoint at the content's centre, looking along the horizon; the window opens only once the
+- **actors.** The crowd stands on a jittered grid, walking in circles (crowd.c), all of the one kind content
+  names, framed by one held viewpoint: the `trial-actors` set carries the framing, the kind and the default
+  count (B-RETNLXFQNLMZ63M3's framing and kind; the count stays a run argument, Harvest). Judged: GPU p99
+  (14 ms), main-thread CPU p99 (8 ms), every system p99 (3 ms), and the actors' own GPU share (gpu-actors +
+  gpu-upload, 4 ms). It reports two limits, the actors' share and the whole frame, each with the triangles
+  and bones drawn at it, so the number converts to another game's meshes.
+- **view.** One viewpoint at the content's centre, looking along the horizon. The window opens only once the
   view distance is whole: `view_distance_resident == view_distance_chunks` and `view_distance_meshed` equal to
   it (L-CXZSX7O7KT4JLZLZ), both counts reported at the window's open and close beside pages drawn. Judged: the
-  frame's budgets as above, resident memory (2 GiB), GPU memory (1 GiB) where read, and join to playable
-  (5 s). Reports the limit and which budget bounded it (often join time first, on a slow CPU).
-- **players.** One in-process server (the release world-test, as the shipped world scenarios run); each step
-  seats players up to the step's count, waits for `residency_settled`, then holds the step for the window
-  with every player walking one shared circle of 24 m radius, jumping, so each sees all the others: the worst
-  case for replication, which is what grows with the count (spread walkers would measure streaming, which the
-  8-walker scenario already holds). Read as the difference of two `ServerStats` snapshots around the window.
-  Judged: tick `busy_cpu` p99 (8 ms), `missed_ticks` 0, `load_overruns` 0, steady send rate to the busiest
-  player (256 kbit/s). Reports the limit, the bounding budget, and the join time of the step's last player
-  (`join_and_open`'s figure). The scripted clients share the machine with the server: the tick is judged on the
-  sim thread's CPU, which their load does not enter, and the report states the clients' own CPU beside it.
-- **edits.** The windowed client plays its player and builds at the step's rate in its own view; window as
-  for view. Judged: the frame's budgets and the tick's. Reported beside them: edit-shown p99 (wall), mesh-job
-  and terrain-upload p99, builds applied and held. At the cap with every budget held it reports "holds at the
-  cap", not a limit.
-- **ui.** Held for C5.
+  frame's budgets as above, resident memory (2 GiB), GPU memory (1 GiB) where read, and join to playable (5 s).
+  Reports the limit and which budget bounded it (often join time first, on a slow CPU).
+- **players.** One release world-test process a rung, so a rung inherits nothing from the last and Narrow and
+  Confirm can run rungs in any order. The scenario seats the rung's players, waits for `residency_settled`,
+  then holds the window with every player walking one shared circle of 24 m radius, jumping, so each sees all
+  the others: the worst case for replication, which is what grows with the count (spread walkers measure
+  streaming, which the 8-walker scenario already holds). Read as the difference of two `ServerStats`
+  snapshots around the window (`Distribution::since`, new). Judged in the scenario, with the constants the
+  world scenarios already use: tick `busy_cpu` p99 (`tick_p99_limit`) and the steady send rate to the busiest
+  player (`STEADY_KBIT_LIMIT`). `missed_ticks` and `load_overruns` are wall-time bounds that a loaded host
+  breaks (B-LCRKFUSRH743OFQ5): a rung that breaks on them alone is **host-bound**, reported, never a limit.
+  The scenario prints one verdict line (`trial: holds`, `breaks <kpi> ...`, `host-bound <counter> ...`) after
+  its figures, and the join time of the rung's last player (`join_and_open`'s figure). The scripted clients
+  share the machine with the server: the tick is judged on the sim thread's CPU, which their load does not
+  enter, and the report states the clients' own CPU beside it.
 
-### The ramp, one rule for every fixture
+### Walking the rungs, one rule for every trial
 
-1. **Climb.** Run the ramp's steps in order, once each, until a step breaks or the cap is reached.
-2. **Narrow.** Between the last step that held and the first that broke, bisect twice (on the geometric mean
-   for the doubling ramps), so the limit is known to about a fifth of its value; a finer figure than that is
-   below the run-to-run spread on these machines.
-3. **Confirm.** Re-run the last step that held and the first that broke, alternated, until each has three runs.
-   The limit is **settled** when the held step holds in all three and the broken step breaks in at least two;
-   otherwise it is **unsettled** and the report says which way each run went.
-4. **Stop.** A step that is void is re-run, at most twice; a third void ends the fixture as void. A failed step
-   (exit 1) ends it as failed, with the step's log. A run that reaches the cap with every budget held reports
-   "holds at the cap".
+1. **Ascend.** Run every other rung from the first (64, 128, 256 ... for actors), once each, until one breaks or
+   the rungs run out.
+2. **Narrow.** Bisect over the declared rungs between the last that held and the first that broke, until they
+   are adjacent. The rungs are spaced at about a fifth or less, coarser than the run-to-run spread here and
+   finer than any decision needs.
+3. **Confirm.** Re-run those two adjacent rungs, alternated, until each has three runs. The limit is **settled**
+   when the lower rung holds in all three and the upper breaks in at least two; otherwise **unsettled**, and the
+   report says which way each run went.
+4. **Stop.** A void rung run (exit 3) is re-run, at most twice; a third void ends the trial as void. A failed rung
+   run (exit 1) ends it as failed, with its log.
 
-What a step's verdict is: **holds** (every judged figure within its budget), **breaks** (names each figure over,
-with its value and budget), **void** (the step's stamp does not hold, or the void rules below), **failed**. A
-percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
-flattered (B-QOFKQFYNQF2MXYAF).
+A ran rung's verdict is **holds** (every judged figure within its budget), **breaks** (names each figure over,
+its value and its budget) or **host-bound** (players only, above). The trial's outcome, in `limit.state`:
 
-Budgets are read from one table in the driver, each row citing D-CBCY4M2MH23FPM7A, so a change to the decision
-is a change to one table. No new budget is set here. On britkab2 the GPU and memory figures are judged against
-D-CBCY's numbers as written, labelled as such, pending the reference-machine unit's gpu-memory call: a limit is
-"where these numbers break on this machine", which stays true whichever GPU the budgets end up for.
+| State | When |
+|---|---|
+| `settled` / `unsettled` | Confirm, above |
+| `breaks-at-floor` | the first rung breaks: the machine misses the budget with the least load the trial has, which the reference machine's UHD 620 may do on D-CBCY's GPU budget; the report gives the first rung's figures and the budget missed |
+| `holds-at-cap` | the last rung holds |
+| `capped-memory` | a rung run's process tree passed 80 % of the machine's `MemAvailable` as read when the rung run started; the driver polls the tree's resident memory live and ends the rung run there, before swap measures the disk; the limit is then "below this rung, bound by memory" |
+| `host-bound` | the players trial's boundary rung broke only on wall-time counters |
+| `void` / `failed` | Stop, above |
+
+A percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
+flattered (B-QOFKQFYNQF2MXYAF). No new budget is set here. On the reference machine the GPU and memory figures
+are judged against D-CBCY's numbers as written, labelled as such, pending the reference-machine unit's
+gpu-memory call: a limit is "where these numbers break on this machine", which stays true whichever GPU the
+budgets end up for.
+
+### One home per number
+
+- **Client budgets, rungs and caps** (GPU 14 ms, main thread 8 ms, system 3 ms, actors' share 4 ms, resident
+  2 GiB, GPU memory 1 GiB, join 5 s; each trial's rungs; the 80 % memory cap) live in one data file,
+  `tools/harness/trials.json`, each budget row citing D-CBCY4M2MH23FPM7A; the driver reads it, bundle.sh ships
+  it. The view trial's rungs are listed there and nowhere else: the driver's unit test holds that every listed
+  view rung has a `trial-view-<m>` content set and every such set is listed.
+- **Server budgets** stay where the world scenarios already hold them, once each: `tick_p99_limit`
+  (server/tests/support/mod.rs) and `STEADY_KBIT_LIMIT` (server/tests/world.rs). The players scenario uses
+  those constants and judges itself, so trials.json holds no server number and no value has two copies.
+- **The void limits** (`TEST_OTHERS_PERCENT`, `TEST_QUIET_WAIT_SECONDS`) stay in mise.toml as their one home;
+  bundle.sh writes the values it was built with into the bundle's `measure.env`, which bundle-run.sh exports,
+  so a rung run reads them as a checkout's run does.
 
 ### The steady window
 
 A content viewpoint may be the measured one: `view.json`'s viewpoint gains an optional
-`measure: { warmup_ms, window_ms, least_frames }`. The camera already holds the first viewpoint until every
-chunk is in (window_main.c `place_camera`); at a measured viewpoint, once the view distance is whole and the
-warm-up has passed, the client clears the core's timings (`mork_core_timings_clear`, new) and prints
-`mark measure-open`; the window ends after `window_ms` or `least_frames` frames, whichever is later, capped at
-three times `window_ms`, and the client prints
+`measure: { warmup_ms, window_ms, least_frames, longest_ms }`. The camera already holds the first viewpoint
+until every chunk is in (window_main.c `place_camera`); at a measured viewpoint, once the view distance is whole
+and the warm-up has passed, the client clears the core's timings (`mork_core_timings_clear`, new) and, with
+them, its own frame count and the GPU's untimed-frame counter, so every figure covers the same frames; it prints
+`mark measure-open`. The window closes after `window_ms` or `least_frames` frames, whichever is later; its close
+ends the visit, and `--ticks` is refused with a measured viewpoint, so the visit's length cannot cut a window
+short. A window that reaches `longest_ms` short of `least_frames` closes there and the client reports it short,
+which `frames_run` turns into a void rung run (exit 3): too few frames for a p99. At close the client prints
 
 ```
-window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes; view <resident>/<meshed>/<chunks> chunks, <pages> pages
+window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes; gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks, <pages> pages
 ```
 
-and then its timings as today. Defaults for the limits sets: warm-up 3 s, window 20 s, least 1200 frames, so a
-p99 rests on at least twelve frames. Only the `limits-*` sets carry `measure`; the standing frame scenario keeps
-its whole-run figures, and whether it adopts a window is a backlog item, as it moves every baseline.
+and then its timings as today. GPU memory is the client's own `/proc/self/fdinfo` DRM usage keys
+(`drm-total-*`) for its render node, read at close. Any driver without DRM fdinfo memory keys reads `unknown`,
+which is "not judged", never "holds".
 
-The players fixture's window is the scenario's own: two `ServerStats` snapshots and their difference
-(`Distribution::since`, new), as the 8-walker scenario already does for the send rate.
+Defaults for the trial sets: warm-up 3 s, window 20 s, least 1200 frames (a p99 on twelve frames or more),
+longest 60 s. Only the `trial-*` sets carry `measure`; the standing frame scenario keeps its whole-run figures,
+and whether it adopts a window is a backlog item, as it moves every baseline.
 
 ### KPIs and the one report
 
 Every KPI comes from a line some code already prints, or from the one `window:` line above; the stamp is the
-existing stamp, one per step run.
+existing stamp, one per rung run.
 
 | KPI | Source (existing unless marked) | Clock |
 |---|---|---|
@@ -140,51 +168,56 @@ existing stamp, one per step run.
 | main-thread CPU p50/p95/p99 | `timing frame` | thread CPU |
 | per system p99 | `timing pump`, `actors-pump`, `actors-script`, `draw`, `ui`, `ui-script`, `terrain-upload` | as each names |
 | GPU p50/p95/p99, and its splits | `timing gpu`, `gpu-actors` + `gpu-upload`, `gpu-terrain` | gpu timer |
-| untimed GPU frames | `untimed gpu frames:` | |
+| untimed GPU frames | `untimed gpu frames:` (over the window) | |
 | client process CPU over the window | `window:` (new) | process CPU |
-| tick p50/p99, wall p99, lateness p99, missed | the server's stats print (whole run), or the scenario's window difference (players) | thread CPU, wall |
-| load and others' share | the step's stamp: `load-before`, `load-after`, `others` | |
+| tick p50/p99, wall p99, lateness p99, missed | the server's stats print over the whole run, reported and not judged for actors and view; the scenario's window difference, judged, for players | thread CPU, wall |
+| load and others' share | the rung run's stamp: `load-before`, `load-after`, `others` | |
 | resident memory | `window:` (new) at close; `memory ... frozen:` lines | |
-| GPU memory | the client process's `/proc/<pid>/fdinfo` DRM usage keys (`drm-total-*`), read by the driver at window close (new); `unknown` on a driver that gives none | |
+| GPU memory | `window:` (new), from the client's own fdinfo | |
 | bandwidth | server: steady kbit/s to the busiest player (players); client: `link` lines | |
-| join time | `mark connect-to-playable`, with first-chunk and near-meshed | wall |
-| the load drawn | `actors:` (count), triangles and bones drawn at the step (new on the `actors:` line), view counts and pages from `window:` | |
+| join time | `mark connect-to-playable`, with first-chunk and near-meshed; players: the last joiner's | wall |
+| the load drawn | `actors:` (count, and triangles and bones drawn, new), view counts and pages from `window:` | |
 
 p95 is new: `MorkSummary` gains `p95_low_us` and `p95_high_us` (core/src/metrics.rs, then the C header by
-cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95` between p50 and p99. Nothing
-else learns a new format.
+cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95` between p50 and p99.
 
-**The report**, per fixture run, in `out/run/limits/<fixture>/`:
+**The report**, per trial run, in `out/run/trials/<trial>/`:
 - `report.json`, the machine-readable one:
   ```
-  { "schema": 1, "fixture": "actors", "unit": "actors",
-    "machine": { <the first step's stamp, part by part>, "display": <the render path> },
+  { "schema": 1, "trial": "actors", "unit": "actors",
+    "machine": { <the first rung run's stamp, part by part>, "reference": true|false,
+                 "display": <the render path> },
     "budgets": [ { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" }, ... ],
-    "steps": [ { "value": 512, "run": 1, "verdict": "breaks",
+    "rungs": [ { "value": 512, "run": 1, "exit": 0, "verdict": "breaks",
                  "broke": [ { "kpi": "gpu.p99", "us": [15900, 17400], "limit_us": 14000 } ],
                  "kpis": { "frame_interval": { "p50": [lo, hi], "p95": [...], "p99": [...], "max": n }, ... },
-                 "stamp": "steps/512-1/crowd.stamp", "others_percent": 0.4 } ],
-    "limit": { "state": "settled|unsettled|holds-at-cap|void|failed", "value": 362, "next": 512,
-               "bound_by": "gpu.p99", "share_limit": 181,
-               "spread": { "gpu.p99": [lo, hi] } } }
+                 "stamp": "rungs/512-1/crowd.stamp", "others_percent": 0.4 } ],
+    "limit": { "state": "settled", "value": 384, "next": 512,
+               "limits": [ { "bound": "actors.gpu-share", "value": 192 }, { "bound": "frame", "value": 384 } ],
+               "bound_by": "gpu.p99", "spread": { "gpu.p99": [lo, hi] } } }
   ```
-- `report.md`, the human table rendered from the JSON by the driver: one row a step run, the columns value,
-  verdict, fps, frame p50/p95/p99, main CPU p99, GPU p50/p95/p99, the fixture's own share, tick p99, resident,
-  GPU memory, others %, then the limit's line and the machine's (host, CPU, GPU, governor, power, render path).
-- `steps/<value>-<run>/`: each step run's logs and stamp, unchanged from today's runs.
+- `report.md`, the human table rendered from the JSON by the driver: one row a rung run, the columns value,
+  verdict, fps, frame p50/p95/p99, main CPU p99, GPU p50/p95/p99, the trial's own share, tick p99, resident,
+  GPU memory, others %, then each limit's line and the machine's (host, CPU, GPU, governor, power, render path).
+- `rungs/<value>-<run>/`: each rung run's logs and stamp, unchanged from today's runs.
 
-`limits compare <report.json>...` renders several reports side by side (criterion 3: britkab2 beside the
-owner's machine), one column group a machine.
+`trial compare <report.json>...` renders several reports side by side (criterion 3: the reference machine
+beside the owner's), one column group a machine; a machine whose render path is composited has its GPU columns
+marked not comparable (L-HIBYQSNT77ESV437).
 
 ### Packaging
 
-**On britkab2, through deploy.** `bundle-run.sh` gains one run per fixture, `limits-actors`, `limits-view`,
-`limits-players`, `limits-edits`, each in its runs and measurements lists. One run per fixture, not one `limits`
-run with an argument, because deploy keeps one log folder per unit and run (L-F6CYOPBOJF6EGS23): two fixtures
-under one run name would write over each other. `deploy.sh <unit> limits-actors` then works unchanged: it holds
-the target's lock exclusively for the whole fixture, brings `out/run` back, and `stamp.sh verify-folder`
-checks every step's stamp. Drawn fixtures need the real display that the reference-machine unit's display call
-provides; until then they run there only as a software check (below).
+**On the reference machine, through deploy.** `bundle-run.sh` gains one run per trial, `trial-actors`,
+`trial-view`, `trial-players`, each in its runs and measurements lists. One run per trial, not one with an
+argument, because deploy keeps one log folder per unit and run (L-F6CYOPBOJF6EGS23). `deploy.sh <unit>
+trial-actors` then works unchanged: it holds the target's lock exclusively for the whole trial, brings `out/run`
+back, and `stamp.sh verify-folder` checks every rung run's stamp. The reference machine draws on agent1's own
+X11 session on :0 with the compositor off, which the host's config passes as `MORK_DEPLOY_ENV=MORK_DISPLAY=:0`.
+
+For a rung run there to know it is measured (C3), it must see the lock deploy holds: deploy passes the target's
+lock path as `MORK_MEASURE_LOCK`, and takes the run's exclusive hold with flock(1)'s command form, so the flock
+process is an ancestor of the run that `budget_lock_held` finds. Its present form (`exec 9>>`, `flock 9`) leaves
+the lock under a flock that has exited, which reads as none (budget.sh's own comment).
 
 **On the owner's machine, by hand.** The same bundle, as an archive. `mise run bundle` (new task: build,
 `bundle.sh`, then `tar`) writes `$MORK_OUT/mork-bundle-<name>.tar.gz`, where `<name>` is the build's stamp name;
@@ -192,177 +225,166 @@ the owner gets it through a dert link. The owner, on their Linux desktop, with n
 
 ```
 tar -xzf mork-bundle-<name>.tar.gz && cd mork-bundle-<name>
-MORK_DISPLAY=:0 MORK_DISPLAY_NOTE="X11, compositor off, 1 monitor" scripts/bundle-run.sh limits-actors
-# likewise limits-view, limits-edits; limits-players needs no display
-scripts/bundle-run.sh limits-pack     # writes out/limits-<host>-<name>.tar.gz: out/run/limits and provenance
+MORK_DISPLAY=:0 scripts/bundle-run.sh trial-actors     # likewise trial-view; trial-players needs no display
 ```
 
-They send the archive back (C6); on rob1 `scripts/stamp.sh verify-folder` checks every step's stamp, and the
-`provenance` file's checksums name the binaries that ran, the same as deploy's. The bundle needs what it needs
-today on britkab2: a shell, the GPU driver, `top`, `xset` and `xrandr`; `limits-pack` is `tar`.
+After each trial the driver rewrites one archive, `out/trials-<host>-<name>.tar.gz`, holding `out/run/trials`
+and the bundle's `provenance`, and prints its path. The owner sends that file back (C6); on rob1
+`scripts/stamp.sh verify-folder` checks every rung run's stamp, and the provenance's checksums name the binaries
+that ran, as deploy's do. The bundle needs what it needs on the reference machine: a shell, the GPU driver,
+`top`, `xset` and `xrandr`.
 
 **What is recorded about the display.** A real display cannot be checked unattended, so the run records what it
-can detect and what the owner says, and keeps judging the result, not the display (D-NBONQOCRU2UWE2FN):
-- detected, in the stamp's existing `render-path` part, which already names the display: the session type
-  (`XDG_SESSION_TYPE`, and Xwayland when `WAYLAND_DISPLAY` is set), whether a compositing manager owns
-  `_NET_WM_CM_S0` (the client asks X once at start, new, a few lines in window_main.c beside `gpu_report`), the
-  window manager's name, the mode and refresh `xrandr` gives (`display_refresh_hz` exists), and the window's
-  size;
-- said by the owner: `MORK_DISPLAY_NOTE`, one free line copied into the render path, required for a drawn
-  limits run on a display the run did not start (`frames_run` refuses without it);
-- judged as today: the frame-interval gates, the software-renderer refusal, the untimed-frames limit.
-
-A composited path is labelled in the report: its GPU figures are inflated (L-HIBYQSNT77ESV437), so a GPU-bound
-limit on it is a lower bound, and says so (C2).
+can detect and keeps judging the result, not the display (D-NBONQOCRU2UWE2FN). Detected, into the stamp's
+existing `render-path` part, which already names the display: the session type (`XDG_SESSION_TYPE`, and
+Xwayland when `WAYLAND_DISPLAY` is set), whether a compositing manager owns `_NET_WM_CM_S0` (the client asks X
+once at start, new, a few lines in window_main.c beside `gpu_report`), the window manager's name, the mode and
+refresh `xrandr` gives (`display_refresh_hz` exists), and the window's size. Judged as today: the
+frame-interval gates, the software-renderer refusal, the untimed-frames limit. What a composited path means is
+C2.
 
 **Windows** is out of this slice (C4): the stamp reads `/proc` and sysfs, `xrandr` and `xset` do not exist
-there, thread CPU is coarse (D-NBONQOCRU2UWE2FN), and the D3D11 client draws no actors
-(B-6AIAUXWVSCGRCF5S).
+there, thread CPU is coarse (D-NBONQOCRU2UWE2FN), and the D3D11 client draws no actors (B-6AIAUXWVSCGRCF5S).
 
 ### Measurement validity
 
-- **Warm-up.** The window opens only after the join, the view distance whole and meshed, and 3 s at the
-  measured viewpoint: the GPU's wake (L-QJRSJPSAI3AV32QW) and the first frame's GPU query, which llvmpipe
-  answers with a timestamp (L-BPTSVAKYFEEHHH7C), fall outside it. The players window opens at
-  `residency_settled`, after every player has landed.
+- **Warm-up.** The window opens only after the join, the view distance whole and meshed, and 3 s at the measured
+  viewpoint: the GPU's wake (L-QJRSJPSAI3AV32QW) and the first frame's GPU query, which llvmpipe answers with a
+  timestamp (L-BPTSVAKYFEEHHH7C), fall outside it, and the frame and untimed counters restart with it. The
+  players window opens at `residency_settled`, after every player has landed.
 - **Clocks.** Main-thread figures are thread CPU, so Mesa's vsync wait inside the next frame's first GPU call
-  (L-BPTSVAKYFEEHHH7C) stays out of them; drawn fixtures run unsynced, as the crowd does, so a load past the
+  (L-BPTSVAKYFEEHHH7C) stays out of them; drawn trials run unsynced, as the crowd does, so a load past the
   refresh shows how far past, and `frames_run`'s unsynced gates prove the wait was off.
 - **The view whole.** A view-distance or terrain figure counts only with its held and meshed counts beside it
-  (L-CXZSX7O7KT4JLZLZ); a step whose window opened short of them is void.
-- **Repeats and spread.** The boundary steps run three times each, alternated (Confirm); the report gives each
-  judged KPI's spread over those runs, and flags a p99 spread above 10 % as noisy. Each step is a fresh process
-  pair (players: a fresh server per fixture run), so a step inherits no warm caches but its machine's.
-- **Void rules**, the existing ones, applied per step and not re-implemented: the step's stamp must verify
-  (`stamp.sh verify`: a governor or power line that changed during the run is refused); other processes' share
-  must be at most `TEST_OTHERS_PERCENT` (7 %) by `budget_quiet`; before each step the driver waits for a quiet
-  host as `budget_wait_quiet` does, bounded, so a burst on the owner's desktop costs a wait, not a void. On the
-  reference machine `budget_powersave` applies too; on another machine the governor and power are recorded, not
-  judged (C3). This is B-AHDLGENGYCIIONZC applied to these runs, through its one rule.
-- **Software runs** (Xvfb, `MORK_SOFTWARE_RENDER=1`) run the fixture's first step only, as a check that it
-  works, and never name a limit: the driver refuses a ramp on a software render path.
+  (L-CXZSX7O7KT4JLZLZ); a rung run whose window opened short of them is void.
+- **Repeats and spread.** The boundary rungs run three times each, alternated (Confirm); the report gives each
+  judged KPI's spread over those runs, and flags a p99 spread above 10 % as noisy. Every rung run is a fresh
+  process set, so it inherits no warm state but its machine's.
+- **Void, in the rung run, for every frame run and for world.sh.** This meets B-AHDLGENGYCIIONZC for all of
+  them, not only for trials. Before its stamp begins, a run waits for a quiet host (`budget_wait_quiet`, bounded
+  by `TEST_QUIET_WAIT_SECONDS`), so a burst on the owner's desktop costs a wait, not a void; after its stamp
+  ends, it exits 3 when the stamp does not verify (`stamp.sh verify`: a governor or power line that changed
+  during the run is refused) or other processes' share passes `TEST_OTHERS_PERCENT` (`budget_quiet`), and, on a
+  measured run only (`budget_measured`: deploy's lock held exclusively), when the governor is not powersave
+  (`budget_powersave`) (C3). budget.sh ships in the bundle and the limits in `measure.env`. One rule, its one
+  home in budget.sh until harness-language step 1 moves it into the crate.
 - **The bucket's slack.** Percentiles are bucket bounds, an eighth wide (B-QOFKQFYNQF2MXYAF); judged on the
-  upper bound, and the ramp's fifth is coarser than that anyway.
+  upper bound, and the rungs' spacing is coarser than that.
 
 ### What is reused and what is new
 
-Reused as it stands: `frames_run` and its gates (each drawn step), crowd.c and dig.c (the loads), `stamp.sh`
-(one stamp a step), `budget.sh`'s `budget_quiet`, `budget_wait_quiet` and `budget_powersave` (the void rules),
-`bundle.sh`, `bundle-run.sh` and `deploy.sh` (packaging, locks, verify-folder), report.c's lines, the server's
-`ServerStats` and the world scenarios' helpers (`walk_for`, `join_and_open`, `tick_busy`, `residency_settled`,
-`sent_kbit_per_s_since`), the content overlay (`overlay.change`, as `short-view-distance.jsonnet` does).
+Reused as it stands: `frames_run` and its gates (each drawn rung run), crowd.c (the load), `stamp.sh` (one stamp
+a rung run), budget.sh's `budget_quiet`, `budget_wait_quiet`, `budget_measured` and `budget_powersave` (the void
+rules), `bundle.sh`, `bundle-run.sh` and `deploy.sh` (packaging, locks, verify-folder), report.c's lines, the
+server's `ServerStats` and the world scenarios' helpers and constants, the content overlay (`overlay.change`, as
+`short-view-distance.jsonnet` does).
 
-Folded: `crowd.sh` stops being a separate stress tool. It stays the crowd's step run, on the `limits-actors`
-set (framed, one kind), at the count it is given; the horde instrument is its 300-actor step, CI's shot its
-30-actor step. Its "stress run" comment moves to the fixture. `dig.sh` takes its two rates as arguments, its
-defaults today's.
+Folded: `crowd.sh` stops being a separate stress tool. It stays the crowd's rung run on the `trial-actors` set
+(framed, one kind, its default count in the set), at the count it is given; CI's shot is its 30-actor run. Its
+default of 300 and its "the horde the actor budget is set for" comment are deadvox's (D-3POLEMZNRYHNLS6C) and go:
+with no count given, it draws the set's.
 
 New, smallest first:
 - core: p95 in `MorkSummary`; `Distribution::since`; `mork_core_timings_clear` in the C API.
-- client: the measured viewpoint and the `window:` line (process CPU by `getrusage`, resident as report.c reads
-  it); triangles and bones on the `actors:` line; the compositor and window manager read once into the log.
-- scripts: `frames_run` takes a content set (`server_start` and the client's `--content` already take one);
-  world.sh passes its arguments on to world-test;
-  `MORK_DISPLAY_NOTE` into the render path; the bundle-run entries; `mise run bundle`; `limits-pack`.
-- content: `limits-actors`, `limits-edits`, and `limits-view-<m>` one per step, each one overlay line over a
-  shared `content/sets/limits.libsonnet`; the view fixture's steps are read from the compiled set names, so the
-  ramp's values are written once.
-- server tests: `players_limit` in server/tests/world.rs, `#[ignore]`d, printing one line a step in the
-  `ServerStats` Display form plus its window.
-- the driver: ramp, verdicts, budget table, report JSON and Markdown, `compare`, the fdinfo reader. In the
-  harness crate (Ordering).
+- client: the measured viewpoint, its counters' reset and the `window:` line (process CPU by `getrusage`,
+  resident as report.c reads it, GPU memory from its own fdinfo); triangles and bones on the `actors:` line;
+  the compositor and window manager read once into the log; `--ticks` refused with a measured viewpoint.
+- scripts: `frames_run` takes a content set (`server_start` and the client's `--content` already take one) and
+  ends with the void verdict, as world.sh does; world.sh passes its arguments on to world-test; bundle.sh ships
+  budget.sh, trials.json and `measure.env`; deploy's exclusive hold in flock's command form with
+  `MORK_MEASURE_LOCK` passed; the bundle-run entries; `mise run bundle`.
+- content: `trial-actors`, and `trial-view-<m>` one per rung, each one overlay line over a shared
+  `content/sets/trial.libsonnet`.
+- server tests: `players_limit` in server/tests/world.rs, `#[ignore]`d, its count from `MORK_TRIAL_PLAYERS`,
+  printing its figures and its verdict line.
+- the driver: walking the rungs, the client verdicts from trials.json, the memory poll, report JSON and Markdown,
+  `compare`, the archive. In the harness crate (Ordering).
 
 ### Ordering against open work
 
-- **task/reference-machine** (merge branch, held for the owner): this slice builds on its deploy locks and its
-  `power` stamp part, so its branch merges main after that merge lands. Its **display** call gates every drawn
-  fixture on britkab2, and so criterion 3's britkab2 half; its **gpu-memory** call decides only how the GPU
-  limits are read, not whether they are measured.
-- **task/harness-language** (owner: the harness moves to a Rust crate, after the in-flight merges). The driver
-  supervises processes, parses records and judges results: by that unit's own rule it is harness code and goes
-  in the crate. So: the driver is written in the crate, as `mork-harness limits`, once **step 1** has landed
-  (the crate, its shipping in the bundle, and the stamp and verdict as one module the driver calls, so the void
-  rule has one home). It does not wait for step 2: the step runs stay the shell runs until step 2 moves them,
-  and the interface between them (a step folder holding logs and a stamp, exit 0/1/2/3) is the one step 2 keeps.
-  Writing the driver in shell now would add some 300 lines of awk-judged harness that step 2 deletes.
-- **task/suite-lead-time** O1 builds world-test only for the bundle, which is where `players_limit` runs.
-- **B-ZMJ5UBTQ43G7MLIE** (the frame scenario in CI's Scenarios step): each drawn fixture's software check
-  (first step, no ramp) joins that same step, after B-ZMJ5's frame run does, so a broken fixture shows before a
-  deploy; `limits-players`' first step joins it headless.
-- Met or advanced here: B-RETNLXFQNLMZ63M3 (the crowd framed and of one kind), B-H4A3HQP4RZLBSDJG and
-  B-XEFJO63PLFZXO4AF (their instruments), B-AHDLGENGYCIIONZC (for these runs). Related, not taken:
-  B-2FX4KSGVN4YCPKWC is a sweep of a content knob, not a limit; it could reuse the driver later.
+harness-language step 1 starts only once the in-flight branches that touch frames.sh, env.sh and bundle-run.sh
+have merged (its H4). The instruments touch those files, so they are such a branch, and the driver needs step 1.
+So the slice is two units in sequence, with harness-language's step 1 between them:
 
-Implementation, as the slice's tasks:
-1. **instruments** (now): p95, `Distribution::since`, the timings clear, the measured viewpoint and `window:`
-   line, the display reading, `frames_run`'s content set, `dig.sh`'s rates, the `limits-*` sets.
-2. **players-scenario** (now): `players_limit` in world-test, printing its steps; first headless figures on
-   britkab2 through `deploy.sh <unit> world --ignored players_limit` (world.sh passes its arguments on to
-   world-test, a one-line change), before the driver exists.
-3. **driver** (after harness-language step 1): the crate's `limits` subcommand, the bundle-run entries,
-   `mise run bundle`, `limits-pack`, the software checks in CI.
-4. **first reports**: britkab2 (players at once; drawn after the display call), the owner's machine, and the
-   side-by-side `compare`.
+1. **task/trial-instruments** (now; merges before harness-language step 1 starts): p95, `Distribution::since`,
+   the timings clear, the measured viewpoint and `window:` line, the display reading, `frames_run`'s content set
+   and void verdict, world.sh's void verdict and arguments, budget.sh and `measure.env` in the bundle, deploy's
+   lock form, the `trial-*` sets, crowd.sh's default into content, and the `players_limit` scenario. Its first
+   figures: players on the reference machine through `deploy.sh <unit> world --ignored players_limit` with
+   `MORK_TRIAL_PLAYERS` in the run's environment, rung by rung by hand, and the crowd and view rungs likewise, so
+   the owner sees numbers before the driver exists.
+2. **task/trial-driver** (after harness-language step 1): the crate's `trial` subcommand, trials.json, the
+   bundle-run entries, `mise run bundle` and the archive; then the first reports from the reference machine
+   and the owner's machine, and `compare`.
+
+Other open work:
+- **task/reference-machine** (merge branch): the trials build on its deploy locks and its `power` stamp part, so
+  this slice's branches merge main after it lands. Its **gpu-memory** call decides how the GPU limits are read,
+  not whether they are measured.
+- **task/suite-lead-time** O1 builds world-test only for the bundle, which is where `players_limit` runs.
+- **B-ZMJ5UBTQ43G7MLIE**: a software check of each trial in CI is out of scope (Harvest).
+- Met or advanced here: B-RETNLXFQNLMZ63M3 (the crowd framed and of one kind), B-H4A3HQP4RZLBSDJG (its
+  instrument), B-AHDLGENGYCIIONZC (every frame run and world.sh). Related, not taken: B-2FX4KSGVN4YCPKWC is a
+  sweep of a content knob, not a limit; it could reuse the driver later.
 
 ## Alternatives considered
 
-- **Ramp inside one client process** (raise the actor count or view distance mid-visit, reset timings at each
-  step). Fewer joins, but every step inherits the last one's memory, caches and pools sized at freeze
-  (D-PSG42SGCEEZ762OS freezes the blocks, so a growing crowd or view needs a capacity set for the largest step
-  from the start, which changes what the small steps measure). A fresh process a step is what the existing runs
-  already are. Kept only for players, whose dimension accumulates in a server by nature.
-- **The dimension as a client flag everywhere** (`--view-distance`, `--ui-work`). A second way to set what
-  content sets (D-H5IHV2IDAGC7ZF3S, D-4YGMDV6C6WHJW46H). Content sets for content; the run arguments that exist
-  (`--actors`, `--break-every`) stay, since they drive the client's own measuring loads, not the game's.
-- **Players as N headless C clients, each its own process.** Measures the real binaries, but on a 4-core
-  laptop N cores' worth of clients starve the server's wall clock and the run measures the clients. The
-  in-process scripted clients are what the 8-walker scenario already trusts, judged on the sim thread's CPU.
-- **A shell driver now, ported later.** Numbers sooner, but it is exactly the harness code harness-language
-  moves, written to be deleted (C1).
-- **Pass/fail at the budget only** (run the standing runs at the budget's point). What exists; it cannot say
-  where a limit is, which is the request.
+- **Raising the dimension inside one process** (more actors or a farther view mid-visit, timings reset at each
+  rung). Fewer joins, but every rung inherits the last one's memory and caches, and pools sized at freeze
+  (D-PSG42SGCEEZ762OS) would be sized for the largest rung from the start, which changes what the small rungs
+  measure. It also forces an ascending order, which Narrow and Confirm cannot keep. A fresh process a rung run,
+  players included.
+- **The dimension as a client flag everywhere** (`--view-distance`). A second way to set what content sets
+  (D-H5IHV2IDAGC7ZF3S, D-4YGMDV6C6WHJW46H). Content sets for content; the run argument that exists (`--actors`)
+  stays, since it drives the client's own measuring load, not the game's.
+- **Players as N headless C clients, each its own process.** Measures the real binaries, but on a 4-core laptop
+  the clients starve the server's wall clock and the run measures them. The in-process scripted clients are
+  what the 8-walker scenario already trusts, judged on the sim thread's CPU.
+- **A shell driver now, ported later.** Numbers sooner, but it is the harness code harness-language moves,
+  written to be deleted (C1). The by-hand rung runs of the first unit give the early numbers without it.
+- **A void judged by the driver.** It would be a second home for the void rule beside budget.sh's, and runs
+  outside a trial would stay unjudged. The rung run judges, the driver reads its exit.
+- **Budgets copied into trials.json for the server too.** Two copies of the tick's 8 ms; the players scenario
+  judging with the constants the world scenarios already use keeps one.
 - **A stamp part `display`.** The render path is already the part that names how frames reach the screen;
   compositing is part of that, so it is extended rather than doubled.
 
 ## Risks & open questions
 
-- **The display gates the drawn half.** Until the reference-machine display call lands, britkab2 gives only
-  players figures and software checks.
-- **britkab2's 7.6 GB.** The view fixture's top steps and 64 in-process players may run the laptop into swap
-  before a budget breaks; the driver stops a step whose resident memory passes half the machine's memory as
-  "capped: memory", reported as such, not as a limit.
-- **GPU memory on NVIDIA's own driver** gives no DRM fdinfo keys, so it reads `unknown` there; the client could
-  ask `GL_NVX_gpu_memory_info`. Left as a backlog item, as the owner's GPU is not yet known for certain.
-- **`crowd.sh`'s count stays an argument**, where B-RETNLXFQNLMZ63M3's notes proposed moving it into a content
-  set; the framing and kind move into content as it asks. For the lead to confirm at review.
-- **Edits' cap** at one build a tick per client: a limit beyond it is a players-times-edits fixture, not
-  designed here.
-- **Thermal.** Fixture runs last minutes, past the turbo window of a 15 W CPU (the reference-machine unit saw
-  runs of 13 to 160 s); the stamp records nothing thermal. The confirm step's alternation spreads that across
-  both sides of the boundary; a sustained-throttle figure is a later stamp part if the spread shows it.
+- **The reference machine's 7.6 GB.** The view trial's top rungs and 64 in-process players may meet the memory
+  cap before a budget; that is `capped-memory`, reported as such, not as a limit.
+- **`breaks-at-floor` on the UHD 620** is likely for the GPU budget, which would leave the actors and view
+  trials naming no GPU limit there until the gpu-memory call; their CPU and memory figures still stand.
+- **Thermal.** Trial runs last minutes, past the turbo window of a 15 W CPU (the reference-machine unit saw runs
+  of 13 to 160 s); the stamp records nothing thermal. Confirm's alternation spreads it over both rungs; a
+  sustained-throttle figure is a later stamp part if the spread shows it.
+- **The players scenario judges itself**, so its verdict is Rust and the client trials' verdict is the driver's.
+  Both read their numbers from one place each (One home per number); the split follows where each run's figures
+  already live.
 
 ## Owner calls
 
-Each with options and a recommendation; the slice's lead Fable-checks them before they go on a dert sheet.
+Each with options and a recommendation; the lead Fable-checks them before they go on a dert sheet.
 
-- **C1, when the driver is written.** (a) In the harness crate after harness-language step 1; instruments and
-  the players scenario now. (b) In shell now, ported in step 2. (c) No driver yet: deploy the existing crowd and
-  frame runs at a few counts by hand for rough numbers. **Recommended: (a)**; (c) on top if the owner wants a
-  first look sooner, which costs no code.
-- **C2, a composited display on the owner's machine.** (a) Run, record, and label the GPU figures and any
-  GPU-bound limit as a lower bound. (b) Refuse a composited path. **Recommended: (a)**: it is a data point, not a
-  budget's judgement, and a lower bound is still true.
-- **C3, rules on a machine that is not the reference.** (a) The stamp, the 7 % others' share and the wait for
-  quiet apply everywhere; governor and power are recorded, judged only on the reference machine. (b) All rules
-  everywhere, powersave included. **Recommended: (a)**: the limit is that machine as its owner runs it; the
-  powersave rule exists to compare with budgets judged on the reference.
-- **C4, Windows.** (a) Linux only in this slice; Windows as a backlog item after B-6AIAUXWVSCGRCF5S and a
-  Windows stamp. (b) Now, without a stamp. **Recommended: (a)**: a result without a stamp is not a measurement
+- **C1, when the driver is written.** (a) The instruments and the players scenario merge now, as their own unit;
+  the driver in the harness crate after harness-language step 1. (b) A shell driver now, ported in step 2.
+  **Recommended: (a).** The first unit's rung runs, deployed by hand, give numbers before the driver.
+- **C2, a composited display.** (a) On the owner's machine, run, record, and label the GPU figures and any
+  GPU-bound limit as a lower bound; `compare` marks those GPU columns as not comparable. (b) Refuse a composited
+  path everywhere. **Recommended: (a).** On the reference machine a composited path is void; if the compositor
+  holds frames to the refresh the rung run fails, and the owner is pointed to an X11 session with the
+  compositor off.
+- **C3, the governor and power rules.** (a) Governor and power are judged on a measured run (deploy's lock held
+  exclusively, `budget_measured`), recorded otherwise; the stamp, the 7 % others' share and the wait for quiet
+  apply everywhere. (b) All rules on every run. **Recommended: (a)**: the limit on the owner's machine is that
+  machine as its owner runs it, and the powersave rule exists to compare with budgets judged on the reference.
+- **C4, Windows.** (a) Linux only in this slice; Windows as a backlog item after B-6AIAUXWVSCGRCF5S and a Windows
+  stamp. (b) Now, without a stamp. **Recommended: (a)**: a result without a stamp is not a measurement
   (D-RD4M4XKIL3AKTVZI), and Windows draws no actors.
-- **C5, the UI fixture's stop.** (a) Defer the fixture to B-XEFJO63PLFZXO4AF; the slice ships four. (b) Stop when
-  the script falls behind the frame (its p99 above one refresh) or the main thread's UI passes 3 ms. **Recommended:
-  (a)**, with (b)'s rule proposed in B-XEFJ for when a screen works every frame.
-- **C6, how the owner's report comes back.** (a) Hand-run from a dert-linked archive, the `limits-pack`
-  archive sent back by scp to a folder on rob1 that the host's config names. (b) The owner gives agent1 ssh to
-  their machine and it becomes a deploy target. **Recommended: (a)**, as the owner asked to run them; (b) later
-  if repeated runs make it worth it.
+- **C5, the UI script trial.** (a) Defer it to B-XEFJO63PLFZXO4AF; the slice ships three trials. (b) A trial now,
+  stopping when the script falls behind the frame (its p99 above one refresh) or the main thread's UI passes
+  3 ms. **Recommended: (a)**, with (b)'s rule proposed in B-XEFJ for when a screen works every frame.
+- **C6, how the owner's report comes back.** (a) Hand-run from a dert-linked bundle archive; after each trial the
+  driver rewrites the results archive and prints its path, and the owner sends it by scp to a folder on rob1
+  that the host's config names. (b) The owner gives agent1 ssh to their machine and it becomes a deploy target.
+  **Recommended: (a)**, as the owner asked to run them; (b) later if repeated runs make it worth it.
