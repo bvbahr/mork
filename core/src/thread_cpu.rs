@@ -1,7 +1,8 @@
 //! The CPU time the calling thread has used: the clock a thread's own work is timed on, where the
 //! wall clock would also count its waits, for a CPU and for locks and other threads
 //! (D-CBCY4M2MH23FPM7A). It reads the clock the C
-//! client's `thread_cpu_ns` reads (client/src/platform.c), so a budget means the same on both sides.
+//! client's `thread_cpu_ns` reads (client/src/platform.c), so a budget means the same on both sides;
+//! the client's report names it by `CLOCK`, which it asks for (`mork_core_timing_info`).
 
 // The clock is the system's, read through its C interface.
 #![allow(unsafe_code)]
@@ -54,6 +55,13 @@ pub fn used() -> Option<Duration> {
     Some(Duration::from_nanos((units(kernel) + units(user)).saturating_mul(UNIT_NANOS)))
 }
 
+/// The CPU the calling thread has used since `started`, its own earlier reading of `used`: the one
+/// way a span of a thread's work is timed. `None` when either reading is missing or the clock ran
+/// back; a scope timed so is then not counted, rather than counted on another clock.
+pub fn since(started: Option<Duration>) -> Option<Duration> {
+    used()?.checked_sub(started?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +85,11 @@ mod tests {
         // Windows counts a thread's CPU at each scheduler tick, about 15.6 ms, so a sleep may read as one.
         assert!(slept < Duration::from_millis(17), "a 20 ms sleep used {slept:?} of CPU");
         assert!(worked > Duration::ZERO, "40 ms of spinning used no CPU");
+    }
+
+    #[test]
+    fn a_span_needs_its_start() {
+        assert!(since(used()).is_some(), "a span from this thread's own reading");
+        assert_eq!(since(None), None, "a start the system would not tell");
     }
 }

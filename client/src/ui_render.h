@@ -11,8 +11,10 @@
 
 /* Makes Dear ImGui allocate from `pool` alone; before its context is made. */
 void ui_render_allocate_from(UiPool *pool);
-/* Sets what the client's UI wants of a fresh context: no settings file, no log. */
-void ui_render_configure(void);
+/* Sets what the client's UI wants of a fresh context: no settings file, no log, and the client's
+   one font (ui_font.h) at `look`'s text size as the font of every text. False, after saying why,
+   when the font does not load. */
+bool ui_render_configure(const MorkUiLook *look);
 
 typedef struct UiRendered {
     /* What a click this frame asked for. */

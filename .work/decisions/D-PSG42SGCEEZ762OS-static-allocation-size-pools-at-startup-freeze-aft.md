@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: cornerstone
 date: 2026-12-04
 read_if:
   - you allocate memory, add a pool or a collection that grows

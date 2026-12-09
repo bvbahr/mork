@@ -4,12 +4,11 @@ on:
   # Only main is pushed here; a branch is run by dispatch.
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
-# A newer push makes an older run of the same branch or pull request worthless.
+# A newer push or dispatch makes an older run of the same branch worthless.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -57,21 +56,34 @@ jobs:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       # Making the actor fixtures fetches and prepares skelly and skelly-assets, about four minutes on a
       # runner, so a set is cached under the key scripts/fixtures.sh keeps one on, which reads the
-      # compiled content and the release pin, not the unpacked assets the test step makes first.
+      # content it compiles and the release pin, not the unpacked assets the test step makes first.
       - name: Key the actor fixtures
         run: |
-          mise exec -- scripts/content.sh
           key=$(mise exec -- scripts/fixtures.sh --key)
           echo "FIXTURES_KEY=$key" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MORK_BUILD }}/*/fixtures
           key: actor-fixtures-${{ env.FIXTURES_KEY }}
+      # The pinned third-party sources, the files embedded as C sources, their objects and Luau's
+      # analyzer, about three minutes to build on a runner, come from the store scripts/env.sh
+      # describes. Each of its folders is keyed by all it is made from, so a restored store is
+      # correct whatever this key says; the key only starts a new, empty store when what the outputs
+      # are made from may have changed: the pins, the scripts that build them and the compilers'
+      # versions. It has no restore-keys, so a store never grows past one key's outputs.
+      - name: Key the third-party store
+        run: |
+          compilers=$(mise exec -- sh -c 'zig version && cmake --version && gcc --version && g++ --version && c++ --version')
+          echo "THIRD_PARTY_COMPILERS=$(printf '%s\n' "$compilers" | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MORK_BUILD }}/third-party
+          key: third-party-${{ env.THIRD_PARTY_COMPILERS }}-${{ hashFiles('client/deps.pin', 'client/vendor/luau_config.h', 'scripts/env.sh', 'scripts/deps.sh', 'scripts/embed.sh', 'scripts/vendor.sh', 'scripts/build.sh', 'scripts/ui-analyze.sh') }}
       - name: Check
         run: mise run check
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
       # software-drawn ones, which a runner's speed swings most (scripts/test.sh); the whole suite's
-      # budget is judged on rob1.
+      # budget is judged on the build host (AGENTS.md, Drive).
       - name: Test
         run: mise run test
         env:
@@ -79,16 +91,20 @@ jobs:
       - name: Pinned assets
         run: mise run assets -- --remote
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and
-      # unpacked: the doll close up, and the crowd at 30 actors, enough for a shot; its 300-actor
-      # stress default stays on rob1. A failed draw fails the job, though the step is outside the
-      # suite and its budget; B-ZMJ5UBTQ43G7MLIE moves the scenarios into test.sh. Under the
+      # unpacked: the doll close up, the actors trial's crowd at 30 actors, enough for a shot (its
+      # rungs run on the reference machine; under the software renderer its measured window may close
+      # short, which a software run reports and does not judge), and three players' dolls looking up,
+      # level and down. A failed draw fails the job. The step is the named run outside the suite
+      # and its 120 s (D-4DCUEZRCVRYPM5K4): the drawn scenarios do not fit the suite's budget, so
+      # they stay here; B-ZMJ5UBTQ43G7MLIE adds the frame scenario. Under the
       # software renderer frames.sh judges no refresh, but its check that the GPU timed all but 5%
       # of the frames holds: the doll, the tighter case, had 4 of 167 untimed (2.4%) in run
       # 48162525368.
       - name: Scenarios
         run: |
           mise exec -- scripts/doll-close.sh
-          mise exec -- scripts/crowd.sh 30 300
+          mise exec -- scripts/crowd.sh 30
+          mise exec -- scripts/pitch.sh
         env:
           MORK_SOFTWARE_RENDER: "1"
       # Every shot the job drew, a failed run's too: each PNG under the run folder, laid out as there,

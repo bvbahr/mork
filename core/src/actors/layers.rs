@@ -1,11 +1,11 @@
-//! The layers that go on a base pose: idle oscillators, the ground fit, action overlays, head yaw.
+//! The layers that go on a base pose: idle oscillators, the ground fit, action overlays, head yaw, bends.
 
 use std::f64::consts::PI;
 
 use super::arena::{Arena, Full};
 use super::math::{IDENTITY, Mat3, Vec3, clamp, euler_to_mat, mul_mm, rot_axis, rot_x, rot_y, rot_z, transpose};
 use super::pose::{BoneXform, forward_kinematics};
-use super::rig::{Body, Oscillator, OverlayClip, Pose};
+use super::rig::{Body, Joint, Oscillator, OverlayClip, Pose};
 
 /// How far the ground fit's smooth minimum may undershoot: metres, times ln of the near-tied corners.
 pub const GROUND_SMOOTHING: f64 = 0.006;
@@ -136,15 +136,44 @@ pub fn apply_overlay(
     pose.root[1] = ground_offset(body, pose.rot, GROUND_SMOOTHING, scratch) - drop;
 }
 
-/// A joint's turns in degrees (flex, twist, abduct) from a rotation, in its frame.
-fn joint_angles(frame: &Mat3, rotation: &Mat3) -> Vec3 {
-    let local = mul_mm(&transpose(frame), &mul_mm(rotation, frame));
+/// A joint's turns in degrees (flex, twist, abduct) from a rotation, read in the joint's frame and its own order
+/// (`Joint::pronates`), as skelly-assets' site/kinematics.mjs `jointAngles` reads them. The middle turn reads back
+/// within a quarter turn either way: a ball joint's twist, a pronating joint's abduct.
+pub fn joint_angles(joint: &Joint, rotation: &Mat3) -> Vec3 {
+    let local = mul_mm(&transpose(&joint.frame), &mul_mm(rotation, &joint.frame));
     let deg = 180.0 / PI;
-    [local[7].atan2(local[8]) * deg, clamp(-local[6], -1.0, 1.0).asin() * deg, local[3].atan2(local[0]) * deg]
+    if joint.pronates {
+        [local[7].atan2(local[4]) * deg, local[2].atan2(local[0]) * deg, clamp(-local[1], -1.0, 1.0).asin() * deg]
+    } else {
+        [local[7].atan2(local[8]) * deg, clamp(-local[6], -1.0, 1.0).asin() * deg, local[3].atan2(local[0]) * deg]
+    }
 }
 
-fn joint_rotation(frame: &Mat3, angles: Vec3) -> Mat3 {
-    mul_mm(frame, &mul_mm(&mul_mm(&rot_z(angles[2]), &mul_mm(&rot_y(angles[1]), &rot_x(angles[0]))), &transpose(frame)))
+/// The rotation of a joint's turns in degrees (flex, twist, abduct), composed in its own order in its frame, as
+/// site/kinematics.mjs `jointRotation` composes them: a ball joint abducts, twists, then flexes, innermost; one that
+/// pronates flexes, abducts, then twists, innermost.
+pub fn joint_rotation(joint: &Joint, [flex, twist, abduct]: Vec3) -> Mat3 {
+    let local = if joint.pronates {
+        mul_mm(&rot_x(flex), &mul_mm(&rot_z(abduct), &rot_y(twist)))
+    } else {
+        mul_mm(&rot_z(abduct), &mul_mm(&rot_y(twist), &rot_x(flex)))
+    };
+    mul_mm(&joint.frame, &mul_mm(&local, &transpose(&joint.frame)))
+}
+
+/// The turns held to the limits of `joint`.
+fn clamped(joint: &Joint, [flex, twist, abduct]: Vec3) -> Vec3 {
+    [
+        clamp(flex, joint.flex[0], joint.flex[1]),
+        clamp(twist, joint.twist[0], joint.twist[1]),
+        clamp(abduct, joint.abduct[0], joint.abduct[1]),
+    ]
+}
+
+/// `rotation` held to the limits of `joint`, its turns read and rebuilt in the joint's order, as site/kinematics.mjs
+/// holds a bone (`held`: `jointRotation` of `clampJointAngles` of `jointAngles`).
+pub fn held(joint: &Joint, rotation: &Mat3) -> Mat3 {
+    joint_rotation(joint, clamped(joint, joint_angles(joint, rotation)))
 }
 
 /// Turns the head `yaw` radians about its own y, innermost, held to its limits where it is a framed joint.
@@ -155,15 +184,21 @@ pub fn apply_head_yaw(body: &Body<'_>, pose: &mut Pose<'_>, yaw: f64) {
     let head = body.head;
     let turned = mul_mm(&pose.rot[head], &rot_y(yaw * 180.0 / PI));
     pose.rot[head] = match &body.bones[head].joint {
+        Some(joint) => held(joint, &turned),
         None => turned,
-        Some(joint) => {
-            let [flex, twist, abduct] = joint_angles(&joint.frame, &turned);
-            let held = [
-                clamp(flex, joint.flex[0], joint.flex[1]),
-                clamp(twist, joint.twist[0], joint.twist[1]),
-                clamp(abduct, joint.abduct[0], joint.abduct[1]),
-            ];
-            joint_rotation(&joint.frame, held)
-        }
     };
+}
+
+/// Bends the framed joint `bone` `radians` up (down when negative): its flex turns by that much in the joint's own
+/// order, its twist and abduct kept, held to its limits. A rig's flex is forward, so up is against it. Flex is a ball
+/// joint's innermost turn and a pronating joint's outermost, so a forearm bends at the elbow's hinge whatever its
+/// twist. The pose bent is taken to be within the limits already, as the clips' authored poses are: the limits hold
+/// the bent pose, so a clip past them would be pulled back to them by any bend at all.
+pub fn apply_bend(body: &Body<'_>, pose: &mut Pose<'_>, bone: usize, radians: f64) {
+    if radians == 0.0 {
+        return;
+    }
+    let joint = body.bones[bone].joint.as_ref().expect("a bent bone is a framed joint");
+    let [flex, twist, abduct] = joint_angles(joint, &pose.rot[bone]);
+    pose.rot[bone] = joint_rotation(joint, clamped(joint, [flex - radians * 180.0 / PI, twist, abduct]));
 }

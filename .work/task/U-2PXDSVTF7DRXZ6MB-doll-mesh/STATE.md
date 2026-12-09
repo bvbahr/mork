@@ -20,16 +20,16 @@ The player is drawn as skelly's doll: the core assembles its mesh, and the playe
 In: slice/avatar PLAN.md step 2. The things' GLB reader (core/src/actors/glb.rs#Thing) and the assembler
 (core/src/actors/assemble.rs#assemble) into the content block; a kind is a mob or a doll
 (core/src/actors/manifest.rs#KindFiles, core/src/actors/rigs.rs#Figure), the doll standing in its idle (core/src/actors/compose.rs#Doll::compose);
-the eye check at load (core/src/actors/doll.rs#Doll::check_eye, EYE_SLACK_METRES); the player kind's model
+the eye check at load (core/src/actors/doll.rs#Doll::validate_eye_height, EYE_SLACK_METRES); the player kind's model
 `skelly.body/player` and eye_height 1.708 (content/packs/mork.body.libsonnet); task doll-load's C API doll stub and its
 test case removed.
-Out: the doll's layers (tasks 3 to 6); the figures.json entry and the role map's source (doll-load step 7).
+Out: the doll's layers (tasks 3 to 6); the dolls.json entry and the role map's source (doll-load step 7).
 The owner chose to keep the 1.8 m box and accept ceiling clipping.
 
 ## Context & constraints
 - One place builds a kind's files from content and the manifest: core/src/actors/manifest.rs#Manifest::kind_files,
   which the C API and the tests call.
-- The role map is the kind's figures content (core/src/content/figures.rs#RoleMap), approved on the avatar-inline sheet;
+- The role map is the kind's dolls content (core/src/content/dolls.rs#RoleMap), approved on the avatar-inline sheet;
   it names the owner's DESIGN section 1 interims until skelly-assets 497 and 498 ship.
 - A doll takes the C API's motion call; the attack, flinch and head-yaw calls are ignored on a doll at the call
   (core/src/actors/table.rs#Table::start_attack, #Table::start_flinch, #Table::set_head_yaw): its action and pitch
@@ -44,10 +44,7 @@ The owner chose to keep the 1.8 m box and accept ceiling clipping.
   digest, through the player's model and eye height. No saved-world test needed a change.
 
 ## Next
-Owner answered standing-close = changes (proportions against the terrain). Check the doll's assembled height against
-VOXEL_METRES, then show a grounded doll beside blocks of known size (the server/tests/doll.rs floor, or a second-client
-shot drawn on CI) on a new sheet on mork's shelf. Eight-player animated proof remains slice task 7, not this 300-actor
-stress run.
+Coder fixing the stale actor placements behind side.png (Fable review of task/doll-proportions); then Fable re-check and merge.
 
 ## Evidence
 - Every assembled vertex lies in its bone's shipped bind box, worst within 1e-5 m, and no triangle faces against its
@@ -81,8 +78,8 @@ stress run.
   and eye match the reference (doll-load step 8's role-map-independent cases,
   core/tests/actor_conformance.rs#doll_cases_match). Local: clippy clean; core lib 208, doll 17, actor_table 9,
   conformance 5, manifest 2, c_api 17 (serial) pass.
-- CI green at 9e19cd2: https://github.com/roobie/mork/actions/runs/47999413352 (linux: check, test, pinned assets; windows).
-- CI green at f2a58f7 (the review's changes): https://github.com/roobie/mork/actions/runs/48004072205.
+- CI green at 9e19cd2: CI run 47999413352 (roobie/mork, before the move) (linux: check, test, pinned assets; windows).
+- CI green at f2a58f7 (the review's changes): CI run 48004072205 (roobie/mork, before the move).
 - rob1 crowd 300/600 via flock -x /home/agent1/scratch/mork/rob1.lock mise run deploy, 2026-12-08: exit 0, complete stamp, Radeon VERDE on :0, powersave, outside CPU 3.1% (below 7%). Provenance f3efc743b3-bded071c (uncommitted docs only). Actors-pump wall p50 808-815 us/p99 2784-2815 us; GPU actors p50 23040-23295 us/p99 23552-23728 us. Stress baseline, NOT eight-player proof or comparable to the old mob-only crowd. First frame 5162.183 ms exceeds 3 s, launch-to-init 4421.236 ms; content footprint 44.291 ms/load 11.152 ms, content block 2658688 bytes. Cold-start gap remains B-PYQWHCN7EXOY4HQR. Logs/stamp/viewpoint shots shelved at avatar/doll-mesh-2026-12-08; no owner visual acceptance claimed.
 - Added doll-close content overlay and deploy/bundle run for isolated close/side assembly shots. Reuses existing crowd spawn/renderer with one seeded player doll and explicitly labels scripted idle-pose movement; changes only local camera/window/render settings and actor count, not shared content. No on-host tests run for this increment; GitHub Actions validates it before rob1 visual capture.
 - Closer evidence captured from source 1eff1bd after GitHub CI 48130432720 passed (Linux/Windows). Deploy build succeeded but SSH localhost failed with permission denied; direct rob1 capture under the exclusive lock then produced isolated close/side PNGs using the same binaries. Visual evidence only: scripted idle pose above terrain, not grounded gameplay, gait proof or a valid deploy measurement. New owner sheet: /home/agent1/.local/state/dert/shelf/-home-agent1-devel-mork2/avatar-inline/standing-close.ask.json. Original avatar-inline sheet applied: clip source implemented and closer evidence delivered.
@@ -105,3 +102,4 @@ stress run.
 - 2026-12-08 box-height hold gone (owner: keep 1.8 m, accept the clip); only the rob1 bench remains held
 - 2026-12-08 owner answered standing-close-assembly (mork2 shelf, 20:20Z) = changes: "hard to see, but it seems like its proportions are wrong wrt the terrain?"; the shot showed the doll above the terrain, not grounded (a voxel is 0.5 m, so a 1.8 m doll is about 3.6 voxels); hold lifted
 - 2026-12-08 deploy to localhost restored (owner's standing key); formal rob1 runs go through mise run deploy again
+- 2026-12-08 owner, drive-calls/2026-12-09-doll-scale: block-scale = keep-half-metre (D-IBHNQ4KHH6FS5FEP stands; the close-up misled), door-height = raise-doors (B-VWSFZWE4EIOCVC45)

@@ -1,8 +1,8 @@
 //! A player drawn as the doll, watched by a second client: a scripted walker stands, walks, runs, jumps,
-//! strafes and backs away against a real server, and the watcher's core derives the walker's doll from the
-//! snapshots it hears, as the C client draws it. Its own binary, because every scenario here runs on the
-//! test set with its player drawn as the doll (content/sets/test-doll.jsonnet), and a process runs on one
-//! content set.
+//! strafes, backs away and looks up and down against a real server, and the watcher's core derives the
+//! walker's doll from the snapshots it hears, as the C client draws it. Its own binary, because every
+//! scenario here runs on the test set with its player drawn as the doll (content/sets/test-doll.jsonnet),
+//! and a process runs on one content set.
 
 mod support;
 
@@ -10,7 +10,7 @@ use std::f64::consts::{PI, TAU};
 
 use mork_core::actors::compose::{CommonInput, DollInput, FigureInput};
 use mork_core::actors::motion::Support;
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MAX_PITCH, MoveInput, pitch_radians};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
@@ -21,7 +21,7 @@ use support::{ScriptedClient, start_server, wait_for};
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
-const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, jump: false };
+const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false };
 /// A walk: under a third of the habitus's 5 m/s, about the doll's walk gait's 1.5 m/s.
 const WALK: MoveInput = MoveInput { forward: 38, ..STILL };
 const RUN: MoveInput = MoveInput { forward: 127, ..STILL };
@@ -96,7 +96,7 @@ fn lay_floor(server: &Server, walker: &mut ScriptedClient) {
 
 #[test]
 #[allow(clippy::float_cmp)] // a held phase and a full fade are exact, not near
-fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_and_back() {
+fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch() {
     support::choose_content("test-doll");
     let server = start_server(TICK_HZ, None);
     let mut walker = join(&server);
@@ -162,9 +162,25 @@ fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_and_back() {
     assert!(steps.iter().all(|&step| step > PI), "the phase runs backwards: {phases:?}");
     assert!(settled.last().expect("seen").1.lower_body_turn.abs() < 1e-6, "{:?}", settled.last());
 
+    // Standing, it looks up, level and down: the watcher's doll takes each pitch the server carries.
+    let mut pitched = Vec::new();
+    for pitch in [MAX_PITCH / 4, 0, -MAX_PITCH / 4] {
+        let seen = drive(&mut walker, &mut watcher, MoveInput { pitch, ..STILL }, 10);
+        let (_, doll) = seen.last().expect("seen");
+        assert_eq!(doll.pitch, f64::from(pitch_radians(pitch)), "the walker looks {pitch}: {doll:?}");
+        pitched.extend(seen);
+    }
+
     // Every stage, as the evidence reads it.
-    let stages =
-        [("idle", &idle), ("walk", &walk), ("jump", &jump), ("run", &run), ("strafe", &strafe), ("back", &back)];
+    let stages = [
+        ("idle", &idle),
+        ("walk", &walk),
+        ("jump", &jump),
+        ("run", &run),
+        ("strafe", &strafe),
+        ("back", &back),
+        ("pitch", &pitched),
+    ];
     for (stage, seen) in stages {
         let (input, doll) = seen.last().expect("seen");
         println!("{stage}: speed {:.3} {doll:?}", input.speed);

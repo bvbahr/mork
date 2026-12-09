@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Content, PeerShared, entry_key};
+use super::{Content, PeerShared, between, validate_entry_key};
 use crate::identity::{Identified, IdentityHasher};
 use crate::world::block::{AIR, MORK_BLOCK_KINDS, MorkBlock, MorkBlockId, MorkBlockTable};
 
-/// `blocks.json`: the blocks a world is made of, keyed `pack:name`. A block's id is its rank among
+/// `blocks.json`: the blocks a world is made of, keyed `<content pack>:<name>`. A block's id is its rank among
 /// the keys plus one (D-KXNRJ3JUHPPXMNEZ), so adding one is a content change alone. Peer-shared:
 /// the server's perception and every client's picture must agree on what each id is.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -45,10 +45,17 @@ impl BlocksContent {
             ..MorkBlockTable::default()
         };
         for (slot, (_, block)) in table.blocks.iter_mut().skip(usize::from(AIR) + 1).zip(self.in_id_order()) {
-            let BlockContent { opaque, emission, solid, colour: _ } = *block;
-            *slot = MorkBlock { opaque: u8::from(opaque), emission, solid: u8::from(solid) };
+            *slot = MorkBlock::from(block);
         }
         table
+    }
+}
+
+/// The block as the world holds it: its flags and emission; its colour is the client's.
+impl From<&BlockContent> for MorkBlock {
+    fn from(block: &BlockContent) -> Self {
+        let BlockContent { opaque, emission, solid, colour: _ } = *block;
+        Self { opaque: u8::from(opaque), emission, solid: u8::from(solid) }
     }
 }
 
@@ -57,16 +64,13 @@ impl Content for BlocksContent {
     type Scope = PeerShared;
 
     fn validate(&self) -> Result<(), String> {
-        self.blocks.keys().try_for_each(|name| entry_key("block", name))?;
-        if self.blocks.len() >= MORK_BLOCK_KINDS {
-            return Err(format!("{} blocks and air are more than {MORK_BLOCK_KINDS}", self.blocks.len()));
-        }
-        // The table names a block by its id; content was written with its name.
-        self.table().fault().map_or(Ok(()), |fault| {
-            let named = self.in_id_order().enumerate().fold(fault, |fault, (rank, (name, _))| {
-                fault.replace(&format!("block {} ", rank + 1), &format!("block {name} "))
-            });
-            Err(named)
+        self.blocks.keys().try_for_each(|name| validate_entry_key("block", name))?;
+        // Air takes the one id left of the palette.
+        between("blocks", self.blocks.len(), 0, MORK_BLOCK_KINDS - 1)?;
+        // Of the table's checks, air is the mechanism's and the count is held above; what is left
+        // is each block's, named by the key content was written with.
+        self.in_id_order().try_for_each(|(name, block)| {
+            MorkBlock::from(block).validate().map_err(|why| format!("block {name}: {why}"))
         })
     }
 }
@@ -96,13 +100,13 @@ impl Identified for BlocksContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
     use crate::world::light::MAX_LIGHT;
 
     type Blocks = serde_json::Map<String, serde_json::Value>;
 
-    /// The shipped blocks with one more, `t:added`, which `change` makes of a clear block.
+    /// The base blocks with one more, `t:added`, which `change` makes of a clear block.
     fn with_one_more(change: impl Fn(&mut serde_json::Value)) -> Result<BlocksContent, String> {
         with(|blocks| {
             let mut block = blocks.values().find(|block| block["opaque"] == false).expect("a clear block").clone();
@@ -112,8 +116,8 @@ mod tests {
     }
 
     fn with(change: impl Fn(&mut Blocks)) -> Result<BlocksContent, String> {
-        let shipped = std::fs::read_to_string(shipped().join(BlocksContent::FILE)).expect("the shipped blocks");
-        let mut values: serde_json::Value = serde_json::from_str(&shipped).expect("the file is JSON");
+        let base = std::fs::read_to_string(base().join(BlocksContent::FILE)).expect("the base blocks");
+        let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
         change(values.as_object_mut().expect("an object"));
         BlocksContent::parse(&values.to_string())
     }
@@ -123,28 +127,43 @@ mod tests {
         assert!(with(|_| {}).is_ok());
         assert!(with_one_more(|_| {}).is_ok());
         assert!(with_one_more(|block| block["emission"] = MAX_LIGHT.into()).is_ok());
-        assert!(with_one_more(|block| block["emission"] = (MAX_LIGHT + 1).into()).is_err());
         assert!(with_one_more(|block| block["shiny"] = true.into()).is_err());
-        let refused = with_one_more(|block| {
+        let too_bright = with_one_more(|block| block["emission"] = (MAX_LIGHT + 1).into()).expect_err("too bright");
+        let shut_in = with_one_more(|block| {
             block["opaque"] = true.into();
             block["emission"] = 1.into();
         })
         .expect_err("an opaque emitter");
-        assert!(refused.contains("t:added"), "the block is named by its key: {refused}");
+        for refused in [too_bright, shut_in] {
+            assert!(refused.starts_with("block t:added: "), "the block is named by its key: {refused}");
+        }
         for key in ["marble", "T:marble", "t:mar ble", ":marble", "t:"] {
             let keyed = with(|blocks| {
                 let block = blocks.values().next().expect("a block").clone();
                 blocks.insert(key.to_owned(), block);
             });
-            assert!(keyed.is_err(), "{key} is no pack:name");
+            assert!(keyed.is_err(), "{key} is no <content pack>:<name>");
         }
-        let crowded = with(|blocks| {
-            let block = blocks.values().next().expect("a block").clone();
-            for n in blocks.len()..MORK_BLOCK_KINDS {
-                blocks.insert(format!("t:b{n}"), block.clone());
-            }
-        });
-        assert!(crowded.is_err(), "air and the blocks are past the palette");
+    }
+
+    #[test]
+    fn the_blocks_are_counted_to_the_palette_less_air() {
+        let counted = |count: usize| {
+            with(|blocks| {
+                let block = blocks.values().next().expect("a block").clone();
+                blocks.clear();
+                for n in 0..count {
+                    blocks.insert(format!("t:b{n}"), block.clone());
+                }
+            })
+        };
+        let most = MORK_BLOCK_KINDS - 1;
+        assert!(counted(0).is_ok(), "a world may be all air");
+        assert!(counted(most).is_ok(), "air takes the one id left");
+        assert_eq!(
+            counted(MORK_BLOCK_KINDS).map(|_| ()),
+            Err(format!("blocks {MORK_BLOCK_KINDS} is outside 0..={most}"))
+        );
     }
 
     #[test]

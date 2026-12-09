@@ -3,6 +3,7 @@
 # report and its timer queries, and the terrain's storage blocks need.
 # Anything else gets added here on purpose, in review.
 errno.h
+float.h
 inttypes.h
 math.h
 stdarg.h
@@ -17,6 +18,8 @@ fcntl.h
 unistd.h
 sys/stat.h
 execinfo.h
+# The GPU memory the client's DRM descriptors report, listed in /proc/self/fdinfo (platform.c).
+dirent.h
 windows.h
 process.h
 malloc.h
@@ -24,6 +27,10 @@ psapi.h
 # The Windows arguments as UTF-8 (platform.c).
 shellapi.h
 GL/gl.h
+# Whether a compositor and which window manager run, asked of X once (display.c); the close a test
+# sends a window (window_close_main.c).
+X11/Xlib.h
+X11/Xatom.h
 d3d11.h
 dxgi.h
 # The UI script's thread, which the main thread never waits on (threads.c), and its hand-offs.

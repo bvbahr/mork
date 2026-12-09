@@ -1,4 +1,4 @@
-//! The actor table with the shipped kinds, the real mobs and the player doll: its blocks hold exactly what was
+//! The actor table with the base kinds, the real mobs and the player doll: its blocks hold exactly what was
 //! measured, its f32 palette is the f64 composer's, its placements follow the chunk arithmetic, and a pump allocates
 //! nothing.
 
@@ -16,7 +16,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, Rigs};
 use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
-use mork_core::content::{ActorsContent, AssetsContent, Content, FiguresContent};
+use mork_core::content::{ActorsContent, AssetsContent, Content, DollsContent};
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
@@ -32,15 +32,16 @@ fn allocations_in(run: impl FnOnce()) -> u64 {
 /// The f32 palette against the f64 bone transforms it is converted from.
 const F32_TOLERANCE: f64 = 1e-6;
 
-/// The shipped kinds: the mobs as the fixtures hold them, the composer's palette being checked against their
+/// The base kinds: the mobs as the fixtures hold them, the composer's palette being checked against their
 /// conformance, and the player doll from the release.
 fn files() -> Vec<KindFiles> {
     let (assets, content) = (mork_test_support::assets::unpacked(), mork_test_support::content::compiled("base"));
-    let actors = ActorsContent::load(&content).expect("the shipped actors content loads");
-    let packs = AssetsContent::load(&content).expect("the shipped assets content loads");
+    let actors = ActorsContent::load(&content).expect("the base actors content loads");
+    let assets_content = AssetsContent::load(&content).expect("the base assets content loads");
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    let figures = FiguresContent::load(&content).expect("shipped figures");
-    let files = manifest.kind_files(&assets, &actors, &packs, &figures).expect("every shipped kind is in the release");
+    let dolls = DollsContent::load(&content).expect("base dolls");
+    let files =
+        manifest.kind_files(&assets, &actors, &assets_content, &dolls).expect("every base kind is in the release");
     files
         .into_iter()
         .map(|files| match files {
@@ -50,13 +51,13 @@ fn files() -> Vec<KindFiles> {
         .collect()
 }
 
-/// The number of the shipped kind drawn as a doll.
+/// The number of the base kind drawn as a doll.
 fn doll_kind(rigs: &Rigs<'_>) -> u32 {
     let at = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("the player doll");
     u32::try_from(at).expect("a kind number")
 }
 
-/// The first shipped kind drawn as a mob, and its humanoid.
+/// The first base kind drawn as a mob, and its humanoid.
 fn first_mob<'a>(rigs: &Rigs<'a>) -> (u32, Humanoid<'a>) {
     rigs.kinds
         .iter()
@@ -210,8 +211,9 @@ fn replicated_velocity_moves_the_actor_without_changing_its_facing() {
         ..mork_core::movement::ActorState::default()
     });
     table.set_motion(handle, motion).expect("valid motion");
-    let invalid = Motion { velocity: [f32::NAN, 0.0, 0.0], ..motion };
-    assert_eq!(table.set_motion(handle, invalid), Err(ActorError::BadArgument));
+    for invalid in [Motion { velocity: [f32::NAN, 0.0, 0.0], ..motion }, Motion { pitch: 2.0, ..motion }] {
+        assert_eq!(table.set_motion(handle, invalid), Err(ActorError::BadArgument));
+    }
     assert_eq!(table.set_motion(MorkActorHandle::default(), motion), Err(ActorError::StaleHandle));
     table.pump(&rigs, 0.25, FAR).expect("pumped");
     assert_eq!(FAR.to(&table.position_of(handle).expect("live actor")), [0.5, 0.75, -1.0]);
@@ -298,7 +300,10 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         assert!(yaw_limit > 0.0 && yaw_limit < FRAC_PI_2, "the player's turn is short of a quarter turn: {yaw_limit}");
         // Facing +z, travelling +x: a quarter turn off, which the legs take as far as they may.
         table
-            .set_motion(handle, Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, grounded: true, chasing: false })
+            .set_motion(
+                handle,
+                Motion { velocity: [2.0, 0.0, 0.0], heading: 0.0, pitch: 0.0, grounded: true, chasing: false },
+            )
             .expect("strafing");
         let dt = 0.05f32;
         table.pump(rigs, dt, FAR).expect("pumped");
@@ -312,7 +317,10 @@ fn a_dolls_lower_body_turns_toward_sideways_travel_within_its_limit_at_its_rate(
         assert!((turned.lower_body_turn - yaw_limit).abs() < 1e-12, "held at the limit: {turned:?}");
         // Travel ahead and a little to the left turns the legs that little.
         table
-            .set_motion(handle, Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, grounded: true, chasing: false })
+            .set_motion(
+                handle,
+                Motion { velocity: [-1.0, 0.0, 2.0], heading: 0.0, pitch: 0.0, grounded: true, chasing: false },
+            )
             .expect("veering");
         for _ in 0..100 {
             table.pump(rigs, dt, FAR).expect("pumped");
@@ -336,7 +344,8 @@ fn a_doll_backing_away_plays_its_gait_backwards_with_its_legs_under_the_facing()
         let speed = doll.clips.gaits[0].speed_metres_per_second as f32;
         let dt = 0.125f32;
         // Facing +z, backing toward -z, a little to the right: the legs turn that little the other way.
-        let back = Motion { velocity: [0.2 * speed, 0.0, -speed], heading: 0.0, grounded: true, chasing: false };
+        let back =
+            Motion { velocity: [0.2 * speed, 0.0, -speed], heading: 0.0, pitch: 0.0, grounded: true, chasing: false };
         table.set_motion(handle, back).expect("backing");
         table.pump(rigs, dt, FAR).expect("pumped");
         let (phase, state) = doll_input(table, rigs, handle);

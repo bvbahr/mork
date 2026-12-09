@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
 use super::{
-    Content, KEPT_RING_METRES, Local, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach, columns_lighting,
-    reach_chunks, within,
+    Content, ExtentContent, KEPT_RING_METRES, Local, MAX_THREADS, STEP_REACH_CHUNKS, between, chunks_in_reach,
+    columns_lighting, reach_chunks, within,
 };
 use crate::protocol::MAX_DIGESTS;
 use crate::world::coords::WORLD_HEIGHT_METRES;
@@ -83,7 +83,7 @@ pub const MAX_ANSWERS_IN_FLIGHT: u32 = 256;
 /// order as the answers a client may have, since both are built by the generation threads.
 pub const MAX_LOADS_IN_FLIGHT: u32 = 256;
 
-/// The most ticks a held input may stand in for a client that has gone quiet: no longer than
+/// The most ticks a last input may stay the intent of a client that has gone quiet: no longer than
 /// `MAX_INPUT_LEAD_TICKS`, the window the inputs it was sent in were stamped within.
 pub const MAX_STALE_AFTER_TICKS: u32 = MAX_INPUT_LEAD_TICKS;
 
@@ -100,12 +100,10 @@ pub struct ServerWorldContent {
     pub terrain_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
-    /// The view distance on the ground: how far a client sees, in metres (D-CBCY4M2MH23FPM7A sets
-    /// 128). Each client may follow every chunk within it, and one that asks for more is refused
-    /// the extra ones and stays connected.
-    pub view_distance_horizontal_m: u32,
-    /// The view distance up and down, in metres (D-CBCY4M2MH23FPM7A sets 48).
-    pub view_distance_vertical_m: u32,
+    /// The view distance: how far a client sees (D-CBCY4M2MH23FPM7A sets 128 m on the ground and 48 m
+    /// up and down). Each client may follow every chunk within it, and one that asks for more is
+    /// refused the extra ones and stays connected.
+    pub view_distance: ExtentContent,
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
     pub generation_threads: u32,
@@ -126,12 +124,13 @@ pub struct ServerWorldContent {
     pub answers_per_tick: u32,
     /// How fast chunk states are streamed to one client, in kilobits a second (D-CBCY4M2MH23FPM7A).
     pub stream_kbit_per_s: u32,
-    /// How far around each player the sim holds the world resident for collision, in metres: whole
-    /// chunks, as the view distance's are. An actor moves only while all of them are held.
-    /// The vertical reach must be more than `STEP_REACH_CHUNKS`: a player at a chunk's edge steps
+    /// The sim's reach: the box around each player, in metres, that the sim keeps resident for
+    /// collision, which whole chunks cover as the view distance's do. A step waits only for the
+    /// in-world chunks within `STEP_REACH_CHUNKS` of the actor's (the server's
+    /// `Residency::holds_around`); the rest of the reach loads ground ahead of it.
+    /// It must reach more than `STEP_REACH_CHUNKS` up and down: a player at a chunk's edge steps
     /// into the next, and ground that is only just the step's is never loaded ahead of it.
-    pub sim_horizontal_m: u32,
-    pub sim_vertical_m: u32,
+    pub sim_reach: ExtentContent,
     /// Chunks the sim may make resident in one tick, so that a player who walks into new ground,
     /// or joins, costs the tick a bounded few generations and never a burst of them.
     pub chunk_loads_per_tick: u32,
@@ -140,34 +139,34 @@ pub struct ServerWorldContent {
     /// the threads took (D-EPAZAW7B2F6GAWUE). The sim waits for one the threads have not finished
     /// by then, which it counts, so that what the world is does not depend on how fast they are.
     pub load_ticks: u32,
-    /// How far from a player another actor is told to it, in metres.
-    pub interest_horizontal_m: u32,
-    pub interest_vertical_m: u32,
+    /// An actor's interest: how far from a player's actor, in metres around its position and never
+    /// rounded to chunks, another actor is told to that player.
+    pub interest: ExtentContent,
 }
 
 impl ServerWorldContent {
     /// The chunks the sim holds around one player.
     pub fn resident_per_player(&self) -> u32 {
-        chunks_in_reach(self.sim_horizontal_m, self.sim_vertical_m)
+        self.sim_reach.chunks()
     }
 
     /// The chunks a client follows when it sees the whole view distance: a box of chunks around
     /// it, each side reaching as many whole chunks as cover the view distance's metres, and the
     /// ring it keeps around that. At least nine: its own and the ring around it.
     pub fn max_subscriptions(&self) -> u32 {
-        chunks_in_reach(self.view_distance_horizontal_m + KEPT_RING_METRES, self.view_distance_vertical_m)
+        chunks_in_reach(self.view_distance.horizontal_m + KEPT_RING_METRES, self.view_distance.vertical_m)
     }
 
     /// How many chunks the sim holds each way around a player, horizontally and vertically.
     pub fn sim_reach_chunks(&self) -> (i32, i32) {
         let reach = |metres: u32| i32::try_from(reach_chunks(metres)).unwrap_or(i32::MAX);
-        (reach(self.sim_horizontal_m), reach(self.sim_vertical_m))
+        (reach(self.sim_reach.horizontal_m), reach(self.sim_reach.vertical_m))
     }
 
     /// The columns a client follows when it sees the whole view distance: those of the chunks it
     /// keeps, and the ring around them that the outermost chunks are lit from.
     pub fn max_column_subscriptions(&self) -> u32 {
-        columns_lighting(self.view_distance_horizontal_m + KEPT_RING_METRES)
+        columns_lighting(self.view_distance.horizontal_m + KEPT_RING_METRES)
     }
 }
 
@@ -214,7 +213,7 @@ pub struct ServerPlayersContent {
     /// How many ticks ahead of the sim an input may be stamped (D-NQZOY45L24TQMRQ7); a later one is
     /// refused. Also how far the queue of inputs waiting for their tick reaches.
     pub input_lead_ticks: u32,
-    /// How many ticks a player may hold its last input without a new one, before it stands: a
+    /// How many ticks a player's last input stays its intent without a new one, before it stands: a
     /// client that fell silent must not walk on forever.
     pub stale_after_ticks: u32,
     /// The voxel column the player of the first seat appears above.
@@ -287,8 +286,7 @@ impl Content for ServerContent {
         between("capacity.characters", capacity.characters, capacity.players, MAX_CHARACTERS)?;
         let world = &self.world;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
-        between("world.view_distance_horizontal_m", world.view_distance_horizontal_m, 0, WORLD_HEIGHT_METRES)?;
-        between("world.view_distance_vertical_m", world.view_distance_vertical_m, 0, WORLD_HEIGHT_METRES)?;
+        world.view_distance.validate().map_err(|why| format!("world.view_distance.{why}"))?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
@@ -297,14 +295,16 @@ impl Content for ServerContent {
         // Each seat's part of it is at least an answer, so no client waits on the others.
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
-        between("world.sim_horizontal_m", world.sim_horizontal_m, 1, WORLD_HEIGHT_METRES)?;
-        between("world.sim_vertical_m", world.sim_vertical_m, 1, WORLD_HEIGHT_METRES)?;
+        // The sim reaches at least a metre each way, where an extent may reach none.
+        between("world.sim_reach.horizontal_m", world.sim_reach.horizontal_m, 1, WORLD_HEIGHT_METRES)?;
+        between("world.sim_reach.vertical_m", world.sim_reach.vertical_m, 1, WORLD_HEIGHT_METRES)?;
+        world.sim_reach.validate().map_err(|why| format!("world.sim_reach.{why}"))?;
         let (_, vertical_reach) = world.sim_reach_chunks();
         if vertical_reach <= STEP_REACH_CHUNKS {
             return Err(format!(
-                "world.sim_vertical_m {} reaches {vertical_reach} chunk each way, which a step alone needs: \
+                "world.sim_reach.vertical_m {} reaches {vertical_reach} chunk each way, which a step alone needs: \
                  it must reach more than {STEP_REACH_CHUNKS}, so that the ground below a walker is held ahead of it",
-                world.sim_vertical_m
+                world.sim_reach.vertical_m
             ));
         }
         let resident = u64::from(world.resident_per_player()) * u64::from(capacity.players);
@@ -315,8 +315,7 @@ impl Content for ServerContent {
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         between("world.load_ticks", world.load_ticks, 1, MAX_LOAD_TICKS)?;
-        between("world.interest_horizontal_m", world.interest_horizontal_m, 0, WORLD_HEIGHT_METRES)?;
-        between("world.interest_vertical_m", world.interest_vertical_m, 0, WORLD_HEIGHT_METRES)?;
+        world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
@@ -340,18 +339,18 @@ impl Content for ServerContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests_support::shipped;
+    use super::super::tests_support::base;
     use super::*;
     use crate::world::coords::CHUNK_EDGE_METRES;
 
     fn world(edited: u32, view_distance_m: u32, digests: u32, kbit: u32) -> String {
         format!(
-            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited}, "view_distance_horizontal_m": {view_distance_m},
-                "view_distance_vertical_m": 0,
+            r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited},
+                "view_distance": {{"horizontal_m": {view_distance_m}, "vertical_m": 0}},
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
                 "desk_requests_per_tick": 4, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
-                "sim_horizontal_m": 8, "sim_vertical_m": 16, "chunk_loads_per_tick": 4, "load_ticks": 2,
-                "interest_horizontal_m": 64, "interest_vertical_m": 16}}"#
+                "sim_reach": {{"horizontal_m": 8, "vertical_m": 16}}, "chunk_loads_per_tick": 4, "load_ticks": 2,
+                "interest": {{"horizontal_m": 64, "vertical_m": 16}}}}"#
         )
     }
 
@@ -413,12 +412,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_view_distance_is_followed_whole() {
-        let shipped = ServerContent::load(&shipped()).expect("the shipped server content loads");
+    fn the_base_view_distance_is_followed_whole() {
+        let base = ServerContent::load(&base()).expect("the base server content loads");
         // 128 m is 16 chunks out and 48 m is 6, so 33 by 33 by 13 chunks, and a ring kept around them.
-        assert_eq!(shipped.world.max_subscriptions(), 35 * 35 * 13);
-        assert_eq!(shipped.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
-        let near = ServerWorldContent { view_distance_horizontal_m: 1, view_distance_vertical_m: 0, ..shipped.world };
+        assert_eq!(base.world.max_subscriptions(), 35 * 35 * 13);
+        assert_eq!(base.world.max_column_subscriptions(), 37 * 37, "the kept columns and the ring around them");
+        let near = ServerWorldContent { view_distance: ExtentContent { horizontal_m: 1, vertical_m: 0 }, ..base.world };
         assert_eq!(near.max_subscriptions(), 25, "a view distance reaches whole chunks, and 1 m reaches into the next");
     }
 
@@ -466,12 +465,15 @@ mod tests {
     #[test]
     fn the_sim_reaches_further_down_than_a_step_alone_or_is_refused_with_a_reason() {
         let reaching = |metres: u32| {
-            let world = world(1, 1, 1, 1).replace(r#""sim_vertical_m": 16"#, &format!(r#""sim_vertical_m": {metres}"#));
-            server(20, 5000, &world)
+            let (was, is) = (
+                r#""sim_reach": {"horizontal_m": 8, "vertical_m": 16}"#,
+                format!(r#""sim_reach": {{"horizontal_m": 8, "vertical_m": {metres}}}"#),
+            );
+            server(20, 5000, &world(1, 1, 1, 1).replace(was, &is))
         };
         assert!(reaching(CHUNK_EDGE_METRES + 1).is_ok());
         let refused = reaching(CHUNK_EDGE_METRES).expect_err("one chunk of vertical reach is a step alone");
-        assert!(refused.contains("sim_vertical_m"), "{refused}");
+        assert!(refused.contains("sim_reach.vertical_m"), "{refused}");
     }
 
     #[test]

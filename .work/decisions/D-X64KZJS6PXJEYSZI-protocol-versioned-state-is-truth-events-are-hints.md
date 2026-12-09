@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you design a network message, replication, persistence or a client cache

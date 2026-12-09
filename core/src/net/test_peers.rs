@@ -10,7 +10,7 @@ use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream, Trans
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::Credential;
 use super::{Failure, MorkFailure, read_message, socket, write_message};
-use crate::protocol::{CloseCode, Message, PROTOCOL_VERSION, actors_in};
+use crate::protocol::{CloseCode, Message, PROTOCOL_DIGEST, actors_in};
 use crate::world::ChunkPos;
 
 /// A session whose client asked for chunks and reads its control stream no more: the server's
@@ -32,8 +32,8 @@ impl Unread {
         }
     }
 
-    /// Whether the server has said it has more to send than the stalled window takes.
-    pub fn holds_the_server_back(&self) -> bool {
+    /// Whether the server has said it is blocked: it has more to send than the stalled window takes.
+    pub fn blocks_the_server(&self) -> bool {
         self.connection.stats().frame_rx.stream_data_blocked > 0
     }
 
@@ -116,7 +116,7 @@ async fn welcome(
         endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut bytes = Vec::new();
-    write_message(&mut send, &Message::Hello { protocol_version: PROTOCOL_VERSION }, &mut bytes).await?;
+    write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut bytes).await?;
     let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
         return Err(Failure(MorkFailure::Protocol));
     };

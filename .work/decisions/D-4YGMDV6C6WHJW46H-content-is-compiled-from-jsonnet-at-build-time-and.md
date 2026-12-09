@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-07
 read_if:
   - you change how content is authored, compiled, loaded or shipped
@@ -10,6 +11,9 @@ refs:
   - content/sets
   - tools/content
   - scripts/content.sh
+  - mise-tasks/build
+  - scripts/fixtures.sh
+  - tools/content/src/lib.rs#compile_sets
 supersedes:
   - D-VAPE6NASTUK2KL6Y
 ---
@@ -26,4 +30,4 @@ A repo tool compiles Jsonnet to JSON at build time and validates it through the 
 One path makes one artefact, the same a server sends a client (D-KLDRXVXUNT5YLWRL), and no evaluator ships in the client. Identities are hashed from typed values, so they do not depend on the evaluator. Evaluating in the core or on the server would make a second way to produce the same content. A copy drifts silently, while an overlay always means the set it overlays with its one change, and a renamed key fails it at once. The test pack keeps tuning from moving pinned tests and gives public CI content to run on when the base content stays private (B-6K6IQMTBLIKOY6JC).
 
 ## Consequences
-Jsonnet numbers are doubles, so an integer past 2^53 is carried as a string or refused. A mod's distributable form is compiled JSON stating only its changes, which the core applies. Something compiles content before the tests run.
+Jsonnet numbers are doubles, so an integer past 2^53 is carried as a string or refused. A mod's distributable form is compiled JSON stating only its changes, which the core applies. scripts/content.sh is the one place content is compiled, and whatever reads a compiled set in a checkout runs it first: the suite, the build task (and with it run, frame, shot and bench), the bundle, the assets task and `fixtures.sh --key`. build.sh does not, so that the suite and a deploy, which call it, compile content once. A run of mork-content compiles every set in content/sets, never some, and leaves its output root holding, of its own folders, those sets alone: it removes each folder there carrying its marker whose set it did not compile, and never touches a folder without the marker (tools/content/src/lib.rs#compile_sets), as build.sh leaves its variant's folder holding that build's files alone. So a deleted or renamed set neither ships in a bundle nor answers content_dir.

@@ -3,21 +3,38 @@
 //! structural one covers what a world's stored data or generation depends on, the full digest
 //! covers every value. This is the one place that defines how either is made.
 
-use crate::content::{Content, PeerShared};
-use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
+use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, PeerShared, WorldgenContent};
+use crate::world::hash::{OFFSET_BASIS, fnv1a_step, source_digest};
 
 /// The field the announcement carries the build id in: its text and at least one NUL, so that a
 /// field is never text without an end. A stamp name is 10 characters of commit, a dash and 8 of the
 /// tree when the files differ from it.
 pub const MORK_BUILD_ID_BYTES: usize = 20;
 
-/// Raise with every change to what `feed_structural` feeds or how it is hashed, so that a build
-/// that hashes differently never claims the structural identity of one that hashed the old way.
-pub const STRUCTURAL_SCHEMA: u32 = 5;
+/// How the structural identity is made: a digest of the source that says which content is
+/// structural and how it is hashed, derived by the compiler as `protocol::PROTOCOL_DIGEST` is
+/// (D-4Y4EBIKXBMFBDA77), so that nobody assigns it, no two branches can pick the same one, and a
+/// build that hashes differently never claims the structural identity of one that hashed the old
+/// way. Every byte of these files but carriage returns counts, comments and tests too: a field is declared structural or
+/// tunable where its content type is defined (D-2SMYAVH65PNJUJ37), so a content type's file goes in
+/// whole, and a change to it that tunes nothing still moves the identity, which refuses rather than
+/// misreads.
+const STRUCTURAL_SCHEMA_DIGEST: u64 = source_digest(&STRUCTURAL_SOURCES);
+
+/// The source that defines the structural identity: this file, which hashes and composes it, the
+/// FNV-1a it is built from, and each content type that is `Identified`.
+const STRUCTURAL_SOURCES: [&[u8]; 6] = [
+    include_bytes!("identity.rs"),
+    include_bytes!("world/hash.rs"),
+    include_bytes!("content/actors.rs"),
+    include_bytes!("content/assets.rs"),
+    include_bytes!("content/blocks.rs"),
+    include_bytes!("content/worldgen.rs"),
+];
 
 /// The stamp name of the checkout this core was built from, NUL-padded (`build.rs`). Whether a peer's differs is told
 /// to the player and kept in diagnostics, never a reason to decline: what a peer must share with
-/// this build is already versioned and compared on its own (protocol, worldgen, content), and
+/// this build is already identified and compared on its own (protocol, worldgen, content), and
 /// declining on the commit would turn away every client after each unrelated change.
 pub const BUILD_ID: [u8; MORK_BUILD_ID_BYTES] = padded(env!("MORK_BUILD_ID").as_bytes());
 
@@ -43,6 +60,30 @@ pub struct MorkContentIdentity {
     pub full: u64,
 }
 
+impl MorkContentIdentity {
+    /// The identities of the content a world is made of.
+    pub fn of(
+        blocks: &BlocksContent,
+        worldgen: &WorldgenContent,
+        assets: &AssetsContent,
+        actors: &ActorsContent,
+    ) -> Self {
+        let mut structural = IdentityHasher::new();
+        structural.u64(STRUCTURAL_SCHEMA_DIGEST);
+        blocks.feed_structural(&mut structural);
+        worldgen.feed_structural(&mut structural);
+        assets.feed_structural(&mut structural);
+        actors.feed_structural(&mut structural);
+        // The full digest continues from the structural one, so it covers everything it does.
+        let mut full = structural;
+        blocks.feed_tunable(&mut full);
+        worldgen.feed_tunable(&mut full);
+        assets.feed_tunable(&mut full);
+        actors.feed_tunable(&mut full);
+        Self { structural: structural.finish(), full: full.finish() }
+    }
+}
+
 /// An FNV-1a digest of the facts fed to it, each made unambiguous by its length or its width, so
 /// two different lists of facts never hash from the same bytes.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +95,10 @@ impl IdentityHasher {
     }
 
     pub fn u32(&mut self, value: u32) {
+        self.raw(&value.to_le_bytes());
+    }
+
+    pub fn u64(&mut self, value: u64) {
         self.raw(&value.to_le_bytes());
     }
 
@@ -114,6 +159,53 @@ mod tests {
         assert_ne!(hash(&["ab", "c"]), hash(&["a", "bc"]));
         assert_ne!(hash(&["a"]), hash(&["a", ""]));
         assert_eq!(hash(&["a", "b"]), hash(&["a", "b"]));
+    }
+
+    /// A content type declared otherwise in its source is another schema, while how a checkout ends
+    /// its lines is not.
+    #[test]
+    fn a_changed_structural_declaration_changes_the_schema_digest() {
+        let mut texts = STRUCTURAL_SOURCES;
+        let blocks = std::str::from_utf8(texts[4]).expect("the source is text");
+        // Whether a block stops light, fed as structural before this test's own quotation of it.
+        let opaque = "into.u32(u32::from(*opaque));";
+        let these_tests = blocks.find("mod tests").expect("the blocks' tests");
+        assert!(blocks.find(opaque).is_some_and(|at| at < these_tests), "the blocks' structural feed");
+        let changed = blocks.replacen(opaque, "", 1);
+        texts[4] = changed.as_bytes();
+        assert_ne!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
+
+        let crlf = blocks.replace('\n', "\r\n");
+        texts[4] = crlf.as_bytes();
+        assert_eq!(source_digest(&texts), STRUCTURAL_SCHEMA_DIGEST);
+    }
+
+    /// A structural feed in a file the sources do not list would feed the structural identity from
+    /// source its digest does not cover.
+    #[test]
+    fn every_structural_feed_is_in_the_structural_sources() {
+        fn files(folder: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).expect("the source folder reads") {
+                let path = entry.expect("an entry reads").path();
+                if path.is_dir() {
+                    files(&path, into);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    into.push(path);
+                }
+            }
+        }
+        let mut sources = Vec::new();
+        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
+        let feeding: Vec<_> = sources
+            .iter()
+            .filter(|path| std::fs::read_to_string(path).expect("a source reads").contains("feed_structural"))
+            .collect();
+        // Every source but the FNV-1a feeds or composes the structural identity.
+        assert!(feeding.len() >= STRUCTURAL_SOURCES.len() - 1, "the files that feed it: {feeding:?}");
+        for path in feeding {
+            let text = std::fs::read(path).expect("a source reads");
+            assert!(STRUCTURAL_SOURCES.contains(&text.as_slice()), "{} is not a structural source", path.display());
+        }
     }
 
     #[test]

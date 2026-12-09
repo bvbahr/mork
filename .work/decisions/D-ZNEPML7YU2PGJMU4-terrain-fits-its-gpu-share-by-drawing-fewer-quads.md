@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-08
 read_if:
   - you change how chunks are meshed or drawn, or the view distance
-  - terrain's GPU time goes over its share on rob1
+  - terrain's GPU time goes over its share on the reference machine
 refs:
   - core/src/world/mesh.rs#mesh_coarse
   - core/src/session.rs#RUN_QUADS
@@ -27,4 +27,4 @@ The 128 m by 48 m view distance (D-CBCY4M2MH23FPM7A) drew terrain far over its 7
 On rob1 every listed quad slot costs alike, filled or not, so fewer, larger far quads and skipping runs that face away cut the cost where it is paid. Solid-if-any keeps a far hill's silhouette and never opens a hole; hiding a face only by the neighbour's real voxels makes the seam independent of how the neighbour is meshed. Shorter runs skip more but cost the client more CPU a frame; the run length trades the two. Occlusion culling would add main-thread work for a gain the face mask already took.
 
 ## Consequences
-The far view holds terrain's share on rob1 from every viewpoint the scenario suite flies (slice/fit). A coarse cell counts glass as solid, which is wrong once glass is translucent (B-SNHZZBNG722O3IQE). A view distance farther than the shipped one is a page count first (L-GD2FKL5WRNUN7H5R).
+The whole view distance holds terrain's share on rob1 from every viewpoint the scenario suite flies (slice/fit). A coarse cell counts glass as solid, which is wrong once glass is translucent (B-SNHZZBNG722O3IQE). A view distance farther than the shipped one is a page count first (L-GD2FKL5WRNUN7H5R).

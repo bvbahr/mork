@@ -5,10 +5,14 @@ read_if:
   - you measure a frame, a GPU time or a main-thread system on a real display
   - you add a measured run or a stamp part
 refs:
+  - core/src/thread_cpu.rs#since
+  - capi/src/state.rs#pump
+  - core/src/workers.rs#work
   - scripts/frame.sh
   - scripts/stamp.sh
   - client/src/gpu.c#gpu_report
-  - capi/src/timings.rs
+  - capi/src/timings.rs#MorkTiming::clock
+  - capi/src/ffi.rs#mork_core_timing_info
   - core/src/thread_cpu.rs
 ---
 
@@ -21,10 +25,10 @@ The instruments task's first rob1 runs measured nothing true. With rob1's screen
 - A drawing measurement runs on a real display unless a software run is asked for by name, and its stamp names the render path.
 - It wakes the display at each run (owner, 2026-12-04) and then judges the result, not the display's state: it fails if the frame interval's median is well above the screen's refresh period, if an instrument went quiet, or if too many GPU frames went untimed.
 - A throughput run, such as the crowd, runs with vsync off and proves it: when its work leaves room in a refresh, its frames must beat the refresh.
-- Main-thread scopes count the thread's CPU time; the frame interval alone is wall-clock; each reported line names its clock.
+- Main-thread scopes count the thread's CPU time; the frame interval and the latencies (edit-shown, worker latency) alone are wall-clock; each reported line names its clock.
 
 ## Why
 A number taken on a sleeping screen, a software renderer or a wall clock that includes vsync looks like a measurement and is not one. Judging the frame interval catches every kind of throttle, where asking X catches only one. Thread CPU measures the code; wall time inside a frame measures the screen.
 
 ## Consequences
-Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on rob1's Linux. D-CBCY4M2MH23FPM7A's instruments are these. The server's tick is timed on the same thread CPU clocks, read by the core (core/src/thread_cpu.rs); the C client keeps its own reading (client/src/platform.c), as it also reads other threads' CPU by handle, which the core has no call for. Rust and C each read the system through their own platform layer; what the clock means, and how each line labels it, is pinned here.
+Windows thread CPU moves only at each scheduler tick and is labelled coarse; budgets are judged on the reference machine's Linux. D-CBCY4M2MH23FPM7A's instruments are these. The server's tick is timed on the same thread CPU clocks, read by the core (core/src/thread_cpu.rs); the C client keeps its own reading (client/src/platform.c), as it also reads other threads' CPU by handle, which the core has no call for. Rust and C each read the thread CPU clock through their own platform layer: the reading is a forced copy, the label is not (D-GFA2WEPZTFD5MWA7). The label is the core's: the C client asks for each timing's name and clock (`mork_core_timing_info`, from `MorkTiming::clock`); The core's own work is timed the same way: the pump and the actors' pump on the API thread's CPU, and the workers' jobs (worker-job, mesh-job, column-job) on the worker thread's, each span read by `thread_cpu::since`, as the tick is; a span whose CPU the system will not tell is left uncounted, never counted on another clock (task/pump-cpu).

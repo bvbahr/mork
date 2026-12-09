@@ -6,7 +6,7 @@
 //! clips its roles name.
 //!
 //! The roles are the core's, since a mechanism reads them; which clip plays each, and how the locomotion layers
-//! are tuned, is handed in as the kind's `FigureContent`. Only the clips the map names are read and kept. Every
+//! are tuned, is handed in as the kind's `DollContent`. Only the clips the map names are read and kept. Every
 //! fault is an error at load naming its file.
 
 use std::fmt;
@@ -14,7 +14,9 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-pub use crate::content::{Airborne, ClipName, FigureContent, LowerBodyContent, RoleMap};
+pub use crate::content::{
+    Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap,
+};
 
 use super::arena::Arena;
 use super::files::{self, at};
@@ -41,8 +43,8 @@ const EYE_ANCHORS: [&str; 2] = ["eye_left", "eye_right"];
 /// The kind of clip a `PoseClip` is read from; a stance names none.
 const POSE_KIND: &str = "pose";
 /// How far a doll kind's eye height may lie from the doll's standing eye, in metres: a limit of the first-person
-/// view, which looks out from the kind's eye height over the posed doll's own eye (slice/avatar DESIGN section 4),
-/// so the two must agree for every content set, not only the shipped one.
+/// view, which looks out from the kind's eye height over the posed doll's own eye (D-2A5WZM4ZFZPHHUAU),
+/// so the two must agree for every content set, not only the base set.
 pub const EYE_SLACK_METRES: f64 = 0.01;
 
 /// Where a part's model frame sits in its bone's node: a point `q` lands at `rotation * (scale * q) + translation`.
@@ -68,12 +70,11 @@ pub struct Bind<'a> {
     pub extent: Extent,
 }
 
-/// The rig: its bones in the mob body's shape, and what a doll's bone adds, indexed alike.
+/// The rig: its bones in the mob body's shape, whose joints say which twist last (`rig::Joint::pronates`), and what a
+/// doll's bone adds, indexed alike.
 #[derive(Clone, Copy)]
 pub struct DollRig<'a> {
     pub body: Body<'a>,
-    /// Whether each bone's joint twists last, as a forearm turns the hand (site/kinematics.mjs, `pronates`).
-    pub pronates: &'a [bool],
     pub binds: &'a [Bind<'a>],
 }
 
@@ -163,6 +164,28 @@ pub struct LowerBody {
     pub turn_rate: f64,
 }
 
+/// How the upper body bends to the pitch (`PitchContent`): looking up and looking down each by their own shares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pitch<'a> {
+    pub up: &'a [PitchShare],
+    pub down: &'a [PitchShare],
+}
+
+impl<'a> Pitch<'a> {
+    /// The shares that bend `pitch` radians: up's above level, down's below. Level bends nothing either way.
+    pub fn shares(&self, pitch: f64) -> &'a [PitchShare] {
+        if pitch >= 0.0 { self.up } else { self.down }
+    }
+}
+
+/// A bone's part of one direction's pitch (`PitchSharesContent`): a framed joint that its limits hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PitchShare {
+    pub bone: usize,
+    /// The fraction of the pitch it bends, 0 to 1; a direction's shares make 1.
+    pub share: f64,
+}
+
 #[derive(Clone, Copy)]
 pub struct Doll<'a> {
     pub name: &'a str,
@@ -173,32 +196,36 @@ pub struct Doll<'a> {
     pub clips: DollClips<'a>,
     pub airborne_fade: AirborneFade,
     pub lower_body: LowerBody,
+    /// How the upper body bends to the pitch.
+    pub pitch: Pitch<'a>,
 }
 
 impl<'a> Doll<'a> {
-    /// Loads the doll of `files` into `arena`, with the clips and tuning `figure` names.
-    pub fn load(arena: &Arena<'a>, files: &DollFiles, figure: &FigureContent) -> Result<Self, LoadError> {
+    /// Loads the doll of `files` into `arena`, with the clips and tuning `doll_content` names.
+    pub fn load(arena: &Arena<'a>, files: &DollFiles, doll_content: &DollContent) -> Result<Self, LoadError> {
         let text = files::text(&files.rig)?;
         let rig: raw::DollRig = files::json(&files.rig, &text)?;
         let parts = arena.collect(files.parts.iter(), |part| arena.str(&part.model))?;
         let resolved = resolve_rig(arena, &files.rig, &rig, parts)?;
         let eye = read_eye(files, &rig, parts, &resolved)?;
-        let clips = read_clips(arena, files, &rig, &resolved.body, &figure.clips)?;
-        let lower_body = read_lower_body(files, &resolved.body, &figure.lower_body)?;
+        let clips = read_clips(arena, files, &rig, &resolved.body, &doll_content.clips)?;
+        let lower_body = read_lower_body(files, &resolved.body, &doll_content.lower_body)?;
+        let pitch = read_pitch(arena, files, &resolved.body, &doll_content.pitch)?;
         Ok(Self {
             name: arena.str(&files.name)?,
             parts,
             rig: resolved,
             eye,
             clips,
-            airborne_fade: AirborneFade { seconds: f64::from(figure.airborne.fade_ms) / 1000.0 },
+            airborne_fade: AirborneFade { seconds: f64::from(doll_content.airborne.fade_ms) / 1000.0 },
             lower_body,
+            pitch,
         })
     }
 
-    /// The bytes `load` places for `files` and `figure`.
-    pub fn footprint(files: &DollFiles, figure: &FigureContent) -> Result<usize, LoadError> {
-        Arena::measure(|arena| Doll::load(arena, files, figure).map(drop))
+    /// The bytes `load` places for `files` and `doll_content`.
+    pub fn footprint(files: &DollFiles, doll_content: &DollContent) -> Result<usize, LoadError> {
+        Arena::measure(|arena| Doll::load(arena, files, doll_content).map(drop))
     }
 
     /// How high the eye stands above the ground in the idle's base frame, which stands the doll on its soles.
@@ -207,8 +234,8 @@ impl<'a> Doll<'a> {
         self.eye_in(self.clips.idle.base.pose(), &mut bones)[1]
     }
 
-    /// An error unless `eye_height`, actor kind `kind`'s, lies within `EYE_SLACK_METRES` of the standing eye.
-    pub fn check_eye(&self, kind: &str, eye_height: f64) -> Result<(), LoadError> {
+    /// Fails with the reason unless `eye_height`, actor kind `kind`'s, lies within `EYE_SLACK_METRES` of the standing eye.
+    pub fn validate_eye_height(&self, kind: &str, eye_height: f64) -> Result<(), LoadError> {
         let standing = self.standing_eye_height();
         if (eye_height - standing).abs() <= EYE_SLACK_METRES {
             return Ok(());
@@ -247,7 +274,8 @@ fn resolve_rig<'a>(
     let names = arena.collect(rig.bones.iter(), |bone| arena.str(&bone.id))?;
     let bones = arena.collect(rig.bones.iter().enumerate(), |(index, bone)| {
         let joint = Some((&bone.frame, &bone.limits));
-        resolve_bone(names, index, &bone.id, bone.parent.as_deref(), bone.head, joint).map_err(|error| at(path, error))
+        resolve_bone(names, index, &bone.id, bone.parent.as_deref(), bone.head, joint, bone.pronates)
+            .map_err(|error| at(path, error))
     })?;
     let binds = arena.collect(rig.bones.iter().enumerate(), |(index, bone)| {
         let bind = &bone.bind;
@@ -275,10 +303,9 @@ fn resolve_rig<'a>(
         return Err(at(path, format_args!("the rig has no bone {HEAD_BONE}")));
     };
     Ok(DollRig {
-        // A doll's frames stand it on the ground, so it has no extents to fit; it looks by the pitch layer
-        // (slice/avatar, task 4), not by the mob's head yaw.
+        // A doll's frames stand it on the ground, so it has no extents to fit; it bends to its pitch
+        // (`Doll::pitch`), not by the mob's head yaw.
         body: Body { names, bones, extents: &[], head, look: Look::default() },
-        pronates: arena.collect(rig.bones.iter(), |bone| Ok::<_, LoadError>(bone.pronates))?,
         binds,
     })
 }
@@ -340,6 +367,41 @@ fn read_lower_body(files: &DollFiles, body: &Body<'_>, content: &LowerBodyConten
         counter_bone,
         yaw_limit: yaw_limit.to_radians(),
         turn_rate: f64::from(content.turn_rate_degrees_per_second).to_radians(),
+    })
+}
+
+/// The pitch's bones found in the rig, up's and down's: each a framed joint whose limits hold it.
+fn read_pitch<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    body: &Body<'_>,
+    content: &PitchContent,
+) -> Result<Pitch<'a>, LoadError> {
+    Ok(Pitch {
+        up: read_pitch_shares(arena, files, body, "up", &content.up)?,
+        down: read_pitch_shares(arena, files, body, "down", &content.down)?,
+    })
+}
+
+/// One direction's pitch bones found in the rig, as `read_pitch` holds them.
+fn read_pitch_shares<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    body: &Body<'_>,
+    direction: &str,
+    content: &PitchSharesContent,
+) -> Result<&'a [PitchShare], LoadError> {
+    arena.collect(content.share_percent.iter(), |(name, &percent)| {
+        let fault = |why: &str| {
+            at(&files.rig, format_args!("doll {}: pitch.{direction}.share_percent.{name}: {why}", files.name))
+        };
+        let Some(bone) = body.bone_index(name) else {
+            return Err(fault("no bone of the rig"));
+        };
+        if body.bones[bone].joint.is_none() {
+            return Err(fault("states no joint limits"));
+        }
+        Ok(PitchShare { bone, share: f64::from(percent) / f64::from(PITCH_SHARES_PERCENT) })
     })
 }
 

@@ -7,10 +7,11 @@
 
 #include "platform.h"
 #include "report.h"
+#include "walk.h"
 
 /* Where content is looked for unless --content says otherwise: the folder the server defaults to too. */
 #define DEFAULT_CONTENT_DIR "content"
-/* Where `mork-assets unpack` is asked to put the packs beside a bundled client. */
+/* Where `mork-assets unpack` is asked to put the asset packs beside a bundled client. */
 #define DEFAULT_ASSETS_DIR "assets"
 
 static bool parse_number(const char *text, uint64_t *out)
@@ -62,6 +63,26 @@ static bool u32_flag(int argc, char **argv, int *i, uint32_t *out)
         return false;
     }
     *out = (uint32_t)number;
+    return true;
+}
+
+static bool pitch_flag(int argc, char **argv, int *i, float *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    /* Narrowed before it is held to the bound, a float, so that the bound itself is a pitch it takes. */
+    float turns = (float)strtod(text, &end);
+    if (errno != 0 || end == text || *end != '\0' || !(turns >= -WALK_PITCH_LIMIT_TURNS && turns <= WALK_PITCH_LIMIT_TURNS)) {
+        fprintf(stderr, "%s needs turns from %g to %g, not '%s'\n", flag, -(double)WALK_PITCH_LIMIT_TURNS,
+                (double)WALK_PITCH_LIMIT_TURNS, text);
+        return false;
+    }
+    *out = turns;
     return true;
 }
 
@@ -125,6 +146,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!number_flag(argc, argv, &i, &options->ticks)) {
                 return false;
             }
+            options->ticks_given = true;
         } else if (strcmp(argv[i], "--latency-ms") == 0) {
             if (!u32_flag(argc, argv, &i, &options->latency_ms)) {
                 return false;
@@ -139,6 +161,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--crash-test") == 0) {
             options->crash_test = true;
+        } else if (strcmp(argv[i], "--pitch") == 0) {
+            if (!pitch_flag(argc, argv, &i, &options->pitch_turns)) {
+                return false;
+            }
+            options->pitch_given = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -150,13 +177,24 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
-                        "[--actors N] ADDRESS\n",
+                        "[--pitch TURNS (headless)] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }
+    if (options->viewpoint_shots_dir != nullptr && options_for_play(options)) {
+        fprintf(stderr, "--viewpoint-shots needs --shot or --ticks: a run for play sees from the player's eyes and "
+                        "flies no viewpoints\n");
+        return false;
+    }
     if (options->player_dir == nullptr) {
-        if (!player_folder(options->default_player_dir, sizeof options->default_player_dir)) {
+        MorkResult found = mork_core_player_folder(options->default_player_dir, sizeof options->default_player_dir);
+        if (found == MorkResult_NoPlayerFolder) {
             fprintf(stderr, "the system names no folder for the player's key: give one with --player\n");
+            return false;
+        }
+        if (found != MorkResult_Ok) {
+            fprintf(stderr, "the system's folder for the player's key does not fit %zu bytes: give one with --player\n",
+                    sizeof options->default_player_dir);
             return false;
         }
         options->player_dir = options->default_player_dir;
@@ -177,6 +215,11 @@ bool settings_load(const Options *options, MorkSettings *settings)
     return true;
 }
 
+bool options_for_play(const Options *options)
+{
+    return options->shot_path == nullptr && !options->ticks_given;
+}
+
 uint64_t visit_ticks(const Options *options, const MorkSettings *settings)
 {
     return options->ticks != 0 ? options->ticks : settings->visit_ticks;
@@ -192,7 +235,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
     char why[CORE_WHY_BYTES] = "";
     MorkConfig config = {
-        .api_version = MORK_API_VERSION,
+        .api_digest = MORK_API_DIGEST,
         .net_threads = settings->net_threads,
         .worker_threads = settings->worker_threads,
         .link_latency_ms = options->latency_ms,
@@ -201,8 +244,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .local = settings->local,
         .crash_log_path = options->crash_log,
         .player_dir = options->player_dir,
-        .remote_blend_per_second = settings->remote_blend_per_second,
-        .remote_carry_ms = settings->remote_carry_ms,
+        .remote_easing = settings->remote_easing,
         .blocks = settings->blocks,
         .worldgen = settings->worldgen,
         .pump = settings->pump,

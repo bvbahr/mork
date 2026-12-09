@@ -43,21 +43,21 @@ no ground fit runs. Doll clip frames have the mob pose clips' shape (root plus q
 (`pose::sample_clip`) is shared. The owner declined an assembled-doll export: dressing seats worn pieces on the same
 bones by the same `bind` data (`bind.wears.rest`), so one assembler serves the bare doll and the dressed one.
 
-**The kind's model.** On main a kind's entry holds its model as `pack/name` (`KindModel`,
+**The kind's model.** On main a kind's entry holds its model as `<asset pack>/<name>` (`KindModel`,
 `core/src/content/actors.rs`) beside its habitus (`MorkHabitus`, `core/src/content/habitus.rs`), and both are tuning:
 `ActorsContent::feed_structural` hashes only the kind keys, so a model is covered by the full digest and not by the
 structural identity (D-X2RP3UPR2HQ62XAI). The doll is named the same way: the player kind's model becomes
 `'skelly.body/player'`. No tagged form: whether a name is a mob or a doll is the pinned manifest's to say, in its
 `models` entries of kind `mob` and its `dolls` entries, and restating it in content would be a second copy.
 
-A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in a pack
+A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in an asset pack
 the assets do not list is an error. The integrated loader uses `Manifest::resolve` and `Manifest::kind_files`
 (`core/src/actors/manifest.rs`); fetch uses the same resolution. `tools/assets/src/unpack.rs` places the pinned,
-trimmed manifest beside the packs. `AssetsContent` is shared by the tools and runtime, without a second model list.
+trimmed manifest beside the asset packs. `AssetsContent` is shared by the tools and runtime, without a second model list.
 This replaces the former layout-derived paths and duplicated assets type (B-PNP4AKH5PAA6JZVW, completed).
 The pin and shared assets content include `skelly.body`.
 
-**Presentation content.** What only drawing reads goes in a client-local content file, `figures.json`, keyed by kind,
+**Presentation content.** What only drawing reads goes in a client-local content file, `dolls.json`, keyed by kind,
 `Local` scope (`core/src/content/mod.rs#Local`), so tuning it never moves the handshake: the gaits and their order, the
 pitch shares, cross-fade times, the action's bone subtree, the first-person hides and the role-to-clip map.
 A kind drawn as a doll without an entry, or an entry for an unknown kind or one that is not a doll, is an error
@@ -89,7 +89,7 @@ roles name the new clips.
 landing, break and place. Code owns the set because a mechanism reads it; typed per-kind content selects the clips.
 
 **doll-clips (approved, avatar-inline sheet).** Reuse the existing content and doll loaders. The kind's keyed
-`figures.json` entry names each role, including an explicit clip or `hold` for every airborne role. Remove the
+`dolls.json` entry names each role, including an explicit clip or `hold` for every airborne role. Remove the
 hardcoded production map. Do not duplicate asset frames, speeds or strides, or introduce an animation interpreter.
 The schema must reject unknown/missing entries and roles; resolution must check selected names, rigs and clip kinds.
 Gaits must be nonempty, bounded by the playback mechanism, unique, and strictly ordered by distinct positive speeds;
@@ -119,8 +119,8 @@ pitch.**
 - Bytes: +4 per actor (pitch 2, kind 1, age 1; no bit-packing), `ACTOR_BYTES` 30 → 34. At 8 players ≈ 64 → 72 kbit/s
   down per client, inside 256; up +0.5 kbit/s. `MAX_DATAGRAM_BYTES` is derived from what QUIC carries (1150 B, task
   0), so `MAX_ACTORS` goes from 37 to 33, above the "eight players and the mobs around them" assert of 31. A full
-  datagram at 30 Hz exceeds the 256 kbit/s placeholder; the budget's target is B-2A7BOWBMRMBGMAOP. `PROTOCOL_VERSION`
-  bumps.
+  datagram at 30 Hz exceeds the 256 kbit/s placeholder; the budget's target is B-2A7BOWBMRMBGMAOP. The wire's golden pin is
+  re-pinned, which moves `PROTOCOL_DIGEST`.
 - Determinism: presentation is not sim (D-276Z5EFVMZJ73CIW). "Every client shows the same state" holds per tick; phases
   within a loop or an idle may differ by a fraction between clients, with no gameplay meaning (hits will pose from the
   server's state with the same function).
@@ -143,10 +143,10 @@ pitch.**
 - **Doll layers, in order:** idle (oscillators) → gaits blended by speed between the two nearest by their own
   `speedMetresPerSecond`, phase-synchronised on one normalised gait phase advanced by distance over the blended stride
   (at `walk_speed` 5 the player is always on the run) → airborne hold (off the ground the phase holds and one weight
-  fades the pose over `figures.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
+  fades the pose over `dolls.json`'s `airborne.fade_ms` to the support stage's role, rising, falling or landing,
   or the idle where it holds) → lower-body turn (below) → **action layer** (strike frames on the bone
-  subtree `figures.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
-  over spine, neck and head by content shares, clamped to joint limits as `layers::apply_head_yaw` clamps; an action
+  subtree `dolls.json` names, `spine`, cross-faded in and out, so legs keep walking) → **pitch layer** (pitch shared
+  over spine, neck and head by content shares, looking up and looking down each by its own (`pitch.up`, `pitch.down`, D-T4XN34WA533CVCBK), clamped to joint limits as `layers::apply_head_yaw` clamps; an action
   adds the residual pitch at the striking shoulder so the fist meets the aim line at the hit). The mob's head yaw stays
   head yaw; the new layer is named for what it takes.
 - **One time base: frame `dt`.** There is no interpolated tick clock, and mob idles already advance by frame `dt`
@@ -192,7 +192,7 @@ pitch.**
 - **Hiding: collapse the head and neck bones of the own row.** Both parts are rigid, one bone each, so the pump writes
   their palette entries as a zero rotation at their joint (degenerate triangles inside the neck's base). No vertex
   field, row mask or shader change; the own row stays in its kind's one instanced draw. Which bones collapse is
-  `figures.json`'s `first_person.hides`, checked at load. The region mask (vertex region, per-row mask; two `u32`,
+  `dolls.json`'s `first_person.hides`, checked at load. The region mask (vertex region, per-row mask; two `u32`,
   GLSL 410 has no 64-bit integers; ≈51 regions per doll make a 64 cap tight) is deferred to dressing, which needs
   regions inside a bone. Hiding belongs to the eye pass, not to every pass, once slice 10's flashlight casts shadows
   from a light at the eye, inside the head (a backlog item, in the Harvest).
@@ -208,7 +208,7 @@ pitch.**
 - **Yaw:** the body faces the facing (the own body takes the first-person eye's yaw this frame). Moving sideways turns
   the lower body toward travel within the spine's twist, the spine counter-turning; moving backward plays the gait in
   reverse. No turn-in-place dead zone. The turn is the root bone's, about the vertical through its head, and the
-  counter bone (`figures.json`'s `lower_body.counter_bone`, a child of the root) turns back by as much, so the body
+  counter bone (`dolls.json`'s `lower_body.counter_bone`, a child of the root) turns back by as much, so the body
   above keeps the facing; it is limited and rate-bounded as the mob's look is: `lower_body.yaw_limit_degrees` (60 for
   the player, checked at load against the counter bone's twist) and `lower_body.turn_rate_degrees_per_second`. The
   gait reverses past a quarter turn between travel and facing by `REVERSE_SLACK` (10°, `table.rs`) either way, so
@@ -229,7 +229,7 @@ Public contract (D-3HPAQES75JLJC2T7): a client draws rows; it never drives playe
 - `mork_core_actors_pump` gains the nullable first-person eye (a struct: position, yaw, pitch); the camera position it
   takes today stays the placements' origin. A non-null eye with a non-finite value is an error (`BadArgument`).
 - The own actor becomes a table row (remotes stop skipping it); nothing marks it for the client.
-- `MorkActorVertex`, `MorkActorsView` and `MorkActorMesh` are unchanged in this slice; `MORK_API_VERSION` bumps.
+- `MorkActorVertex`, `MorkActorsView` and `MorkActorMesh` are unchanged in this slice; the API digest follows the header by itself.
 - Stays in the core: manifest and rig reading, assembly, the eye, clip choice and every layer, motion derivation, the
   anchor, which bones collapse. Header doc on the new struct.
 
@@ -251,7 +251,7 @@ Public contract (D-3HPAQES75JLJC2T7): a client draws rows; it never drives playe
 Each task is a child unit of this slice on a branch of its own; PLAN.md holds each one's criteria, and task 1's scope and test plan.
 
 0. **datagram** (done, merged 2fc2d07): the ceiling from the transport.
-1. **doll-load:** the manifest beside the packs and every kind resolved from it; `skelly.body` pinned; the doll
+1. **doll-load:** the manifest beside the asset packs and every kind resolved from it; `skelly.body` pinned; the doll
    reference found; rig, eye and mapped clips resolved; every fault an error at load.
 2. **doll-mesh:** the assembler; the player kind drawn as the idle doll; eye height, box height, the load check;
    crowd bench and load time measured.
@@ -260,7 +260,7 @@ Each task is a child unit of this slice on a branch of its own; PLAN.md holds ea
 4. **pitch:** `pitch` on the wire and the pitch layer.
 5. **action:** the server's build state, the wire record, the protocol bump, the action layer.
 6. **first-person:** own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
-7. **measure:** 8 animated players on rob1; perf line; the owner judges shots and feel.
+7. **measure:** 8 animated players on the reference machine; perf line; the owner judges shots and feel.
 
 ## Risks
 

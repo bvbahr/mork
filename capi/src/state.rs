@@ -17,13 +17,10 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
-use mork_core::clock;
-use mork_core::content::{
-    MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, check_pump_limits, check_remote_easing,
-};
+use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkHabitus, MorkPumpLimits, MorkRemoteEasing, within};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MoveInput, YAW_STEPS, heading_radians};
+use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
@@ -40,25 +37,46 @@ use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors};
 use crate::remotes::Easing;
 use crate::timings::{MorkTiming, Timings};
 
-/// The version of what crosses the C API: any change to it, a record's layout, a constant or a
-/// type the header gives, bumps it, so that a client built against another gets an error at init.
-pub const MORK_API_VERSION: u32 = 20;
+/// The digest of what crosses the C API: the checksum of the header the build generated beside this
+/// library (`capi/build.rs`), so that a client whose header carries a different digest gets an
+/// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it
+/// out and `scripts/header.sh` writes the header's own `MORK_API_DIGEST`.
+pub const MORK_API_DIGEST: u32 = stamped(env!("MORK_API_DIGEST"));
+
+/// The stamped digest, a decimal `u32`; anything else fails the build.
+const fn stamped(text: &str) -> u32 {
+    match u32::from_str_radix(text, 10) {
+        Ok(digest) => digest,
+        Err(_) => panic!("MORK_API_DIGEST is not a decimal u32"),
+    }
+}
 
 /// How long shutdown waits for the server to acknowledge a goodbye, and how often it looks.
 /// The client's own goodbye gives up after two seconds, so this outlasts it.
 const GOODBYE_PATIENCE: Duration = Duration::from_secs(3);
 const GOODBYE_POLL: Duration = Duration::from_millis(1);
 
+/// Whether a client's header carries this library's digest; `MorkResult::DigestMismatch` when it
+/// does not. The one comparison of the digest: `mork_core_check_digest` asks it first, and
+/// `footprint` again for the client that did not.
+pub const fn check_digest(api_digest: u32) -> Result<(), MorkResult> {
+    if api_digest == MORK_API_DIGEST { Ok(()) } else { Err(MorkResult::DigestMismatch) }
+}
+
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
 pub struct MorkConfig {
-    pub api_version: u32,
+    /// The client's `MORK_API_DIGEST`. It is the first field, so the core reads it where any
+    /// header puts it, before it believes the rest of the layout; one left 0 matches no stamped
+    /// library.
+    pub api_digest: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
     /// Threads that build chunks; from the client's content.
@@ -77,9 +95,8 @@ pub struct MorkConfig {
     /// they trust. Read once, by init; the key itself never crosses the API.
     pub player_dir: *const c_char,
     /// How quickly the other players' actors close on where the server has them, and how long a
-    /// silent one is carried on at its last velocity; from the client's content (`MorkSettings`).
-    pub remote_blend_per_second: u32,
-    pub remote_carry_ms: u32,
+    /// silent one is carried on at its last velocity; from `MorkSettings::remote_easing`.
+    pub remote_easing: MorkRemoteEasing,
     /// What each block id is (whether it stops light and actors, the light it makes) and how many
     /// ids the palette has, from `MorkSettings::blocks`; the content identity in `local` covers
     /// it, so it is the table of every world this client joins.
@@ -91,6 +108,22 @@ pub struct MorkConfig {
     /// How the player's habitus moves and where its eyes are, from `MorkSettings::habitus`; the content
     /// identity covers it, as the server judges builds by the same.
     pub habitus: MorkHabitus,
+}
+
+const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
+
+impl MorkConfig {
+    /// Fails with the reason when a value the client's content handed over is outside what the
+    /// core runs: held to the same bounds as the content it came from.
+    fn validate(&self) -> Result<(), String> {
+        within("net_threads", self.net_threads, MAX_THREADS)?;
+        within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
+        self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
+        self.blocks.validate().map_err(|why| format!("blocks: {why}"))?;
+        self.worldgen.validate_against_blocks(&self.blocks).map_err(|why| format!("worldgen: {why}"))?;
+        self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        self.habitus.validate().map_err(|why| format!("habitus.{why}"))
+    }
 }
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
@@ -107,9 +140,12 @@ pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
 /// The facings a player's `yaw` tells apart: a whole turn.
 pub const MORK_YAW_STEPS: u32 = 65536;
+/// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
+pub const MORK_MAX_PITCH: i16 = 16384;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
+    assert!(MORK_MAX_PITCH == MAX_PITCH);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
@@ -121,7 +157,7 @@ const _: () = {
 
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
-/// the live pages, of which the client draws those it sees. Valid until the next pump.
+/// the live pages, of which the client draws runs of those it sees. Valid until the next pump.
 #[repr(C)]
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
@@ -165,8 +201,9 @@ pub enum MorkResult {
     StartFailed = 6,
     /// A content folder could not be read or holds a value that cannot run.
     BadContent = 7,
-    /// The client was built against another version of the API than this core speaks.
-    VersionMismatch = 8,
+    /// The client's header carries a different digest from this core's: what crosses the API may be
+    /// laid out differently on the two sides.
+    DigestMismatch = 8,
     /// The call came from a thread other than the one that initialised the core.
     WrongThread = 9,
     /// The client does not hold that chunk.
@@ -180,6 +217,9 @@ pub enum MorkResult {
     OtherContent = 13,
     /// The player's key in the player's folder could not be read, or could not be made there.
     NoPlayerKey = 14,
+    /// The system names no folder for the player's files: the environment value the core finds it by
+    /// is unset, empty or relative, or names a folder that is not text.
+    NoPlayerFolder = 15,
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
@@ -203,7 +243,7 @@ impl From<MorkResult> for CallError {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MorkDecline {
     None = 0,
-    ProtocolVersion = 1,
+    ProtocolDigest = 1,
     WorldgenVersion = 2,
     StructuralContent = 3,
     FullContent = 4,
@@ -213,7 +253,7 @@ pub enum MorkDecline {
 impl MorkDecline {
     const fn from_decline(reason: Decline) -> Self {
         match reason {
-            Decline::ProtocolVersion => Self::ProtocolVersion,
+            Decline::ProtocolDigest => Self::ProtocolDigest,
             Decline::WorldgenVersion => Self::WorldgenVersion,
             Decline::StructuralContent => Self::StructuralContent,
             Decline::FullContent => Self::FullContent,
@@ -526,18 +566,9 @@ pub struct CoreApi {
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
-    if config.api_version != MORK_API_VERSION {
-        return Err(MorkResult::VersionMismatch);
-    }
+    check_digest(config.api_digest)?;
     conditions(config).ok_or(MorkResult::BadArgument)?;
-    check_remote_easing(config.remote_blend_per_second, config.remote_carry_ms).map_err(|_| MorkResult::BadArgument)?;
-    let world_fault = config.blocks.fault().is_some() || config.worldgen.fault(&config.blocks).is_some();
-    if world_fault || check_pump_limits(&config.pump).is_err() || config.habitus.validate().is_err() {
-        return Err(MorkResult::BadArgument);
-    }
-    if !(1..=MAX_THREADS).contains(&config.net_threads) || !(1..=MAX_WORKER_THREADS).contains(&config.worker_threads) {
-        return Err(MorkResult::BadArgument);
-    }
+    config.validate().map_err(|_| MorkResult::BadArgument)?;
     Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
 }
 
@@ -626,7 +657,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
-            actors: Actors::new(Easing::new(config.remote_blend_per_second, config.remote_carry_ms)),
+            actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             frame_tick: 0,
             timings,
@@ -754,14 +785,19 @@ impl CoreApi {
         Ok(&mut self.actors)
     }
 
-    /// Advances and composes the actors relative to `camera`, timed as the actors' pump.
+    /// Advances and composes the actors relative to `camera`, timed as the actors' pump on this
+    /// thread's CPU. A pump is timed when it is done, as the actors' view counts it
+    /// (`MorkActorsView::pumps`), and left uncounted when the system will not tell the CPU
+    /// (`thread_cpu::since`).
     pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
-        let started = Instant::now();
+        let started = thread_cpu::used();
         let pumped = match self.actors() {
             Ok(actors) => actors.pump(dt, camera),
             Err(error) => return error,
         };
-        self.timings.record_actors_pump(started.elapsed());
+        if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
+            self.timings.record_actors_pump(took);
+        }
         pumped
     }
 
@@ -1044,17 +1080,26 @@ impl CoreApi {
         }
     }
 
+    /// Forgets what every timing has counted, so that a measured window counts its own.
+    pub fn clear_timings(&self) -> MorkResult {
+        self.timings.clear(self.pool);
+        MorkResult::Ok
+    }
+
     /// What the timing whose code is given has counted so far.
     pub fn timing_summary(&self, code: u32) -> Result<MorkSummary, MorkResult> {
         let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
         Ok(self.timings.summary(timing, self.pool))
     }
 
-    /// Advances the core: merges what the runtime has produced. Bounded, never blocks.
+    /// Advances the core: merges what the runtime has produced. Bounded, never blocks. Timed as the
+    /// pump on this thread's CPU; uncounted when the system will not tell it (`thread_cpu::since`).
     pub fn pump(&mut self) {
-        let started = Instant::now();
+        let started = thread_cpu::used();
         self.pump_untimed();
-        self.timings.record_pump(started.elapsed());
+        if let Some(took) = thread_cpu::since(started) {
+            self.timings.record_pump(took);
+        }
     }
 
     fn pump_untimed(&mut self) {

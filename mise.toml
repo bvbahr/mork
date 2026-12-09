@@ -29,7 +29,8 @@ jactionlint = "2.7.0"
 # that wants it elsewhere sets MORK_BUILD in its own mise config, so no repo file names a host path.
 MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 # Checkouts share MORK_BUILD, so each keeps its artefacts (header, binaries, run logs, cargo output)
-# in a folder keyed by its own path: one checkout's build never replaces what another is using.
+# in a folder keyed by its own path (env.sh's checkout_key states the same rule; prune-builds-test.sh
+# holds the two together): one checkout's build never replaces what another is using.
 # MORK_OUT is never read back from the environment: a worktree nested in another checkout loads
 # that checkout's mise.toml first, so an inherited value would put both in the parent's folder.
 MORK_OUT = "{{ env.MORK_BUILD ~ \"/\" ~ (config_root | hash(len=12)) }}"
@@ -38,14 +39,16 @@ CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # that enables .githooks) and the suite's own steps (not its builds, which a cold cache makes slow)
 # fail beyond. check's holds wherever it runs.
 CHECK_BUDGET_SECONDS = "60"
-# The whole suite's, held off CI, judged on rob1 at each overarching review and milestone measure.
+# The whole suite's, held off CI, judged on the build host at each overarching review and
+# milestone measure.
 TEST_BUDGET_SECONDS = "120"
 # The most of the machine's CPU, in percent, that other processes may use during such a run for its
 # time to count; above it the run is void (D-4DCUEZRCVRYPM5K4, test.sh).
 TEST_OTHERS_PERCENT = "7"
 # The longest such a run waits, in seconds, for other processes to use at most that share before it
-# starts, and so the longest it may hold the measurement lock exclusively without measuring; a host
-# not quiet by then leaves the run void (D-4DCUEZRCVRYPM5K4, test.sh).
+# starts; a host not quiet by then leaves the run void (D-4DCUEZRCVRYPM5K4, test.sh). A measured
+# run, the suite's or a deploy's measurement on the target, waits without the measurement lock and takes it
+# once the host is quiet (budget.sh's budget_wait_quiet).
 TEST_QUIET_WAIT_SECONDS = "3600"
 # The suite's on CI, which runs the software-drawn steps but leaves them out of this, as a runner's
 # speed swings them most (test.sh).

@@ -15,8 +15,14 @@ use super::block::{AIR, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
-/// The most quads a chunk's mesh can have: a 3D checkerboard, every block showing six faces.
-pub const MAX_QUADS: usize = VOLUME / 2 * 6;
+/// The most quads a chunk's mesh can have: every block showing all six faces, as in a 3D
+/// checkerboard of two different see-through blocks, since `shows` keeps a face between them. A
+/// coarse mesh has fewer cells than the chunk has voxels, so no more quads.
+///
+/// The bound is what `shows` allows rather than a cap the mesher enforces: a worker's scratch is
+/// sized from it once (D-PSG42SGCEEZ762OS), at 12 bytes a quad about 288 KiB a worker, while a cap
+/// would leave a chunk content can build without its mesh.
+pub const MAX_QUADS: usize = VOLUME * 6;
 
 /// One quad, packed into three words the client's shader unpacks:
 /// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
@@ -404,11 +410,11 @@ impl Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::test_world;
+    use crate::content::tests_support::{test_block, test_world};
     use crate::world::ChunkPos;
     use crate::world::chunk::air;
-    use crate::world::coords::{SHIFT, local_xyz};
-    use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, block, neighbour_offset, sky};
+    use crate::world::coords::{AREA, SHIFT, local_xyz};
+    use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, block, neighbour, neighbour_offset, sky};
     use crate::world::worldgen::Generator;
 
     /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
@@ -510,6 +516,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_checkerboard_of_two_see_through_blocks_meshes_to_the_bound_within_its_capacity() {
+        let table = test_world().table();
+        let (glass, lamp) = (test_block("glass"), test_block("lamp"));
+        assert!(!table.opaque(glass) && !table.opaque(lamp));
+        let mut volume = LightVolume::new();
+        volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
+        let blocks = (0..VOLUME).map(|i| {
+            let (x, y, z) = local_xyz(i);
+            if (x + y + z) % 2 == 0 { glass } else { lamp }
+        });
+        volume.lay(neighbour(0, 0, 0), blocks, &table);
+        volume.flood(&table);
+        // Sized as a worker's scratch is, so a mesh that grew it would move or widen it.
+        let mut quads = Vec::with_capacity(MAX_QUADS);
+        let (at, capacity) = (quads.as_ptr(), quads.capacity());
+        let mut mesher = Mesher::new();
+        mesher.mesh(&volume, &mut quads);
+        assert_eq!(quads.len(), MAX_QUADS, "every face of every block shows");
+        for level in 1..=COARSE_LEVELS {
+            mesher.mesh_coarse(&volume, level, &mut quads);
+            assert!(quads.len() <= MAX_QUADS, "level {level}: {}", quads.len());
+        }
+        assert_eq!((quads.as_ptr(), quads.capacity()), (at, capacity), "the scratch did not grow");
     }
 
     /// The mesh of the volume's centre chunk at `level`, 0 being every voxel.

@@ -4,7 +4,7 @@ read_if:
   - a test asserts a tick percentile with in-process clients
   - you need to tell a slow tick's own CPU time from its wait for a CPU
 refs:
-  - server/tests/world.rs#a_join_among_seven_idle_players_misses_no_tick
+  - server/tests/world.rs#eight_players_opening_their_view_distances_at_once_keep_the_tick_rate
   - server/src/stats.rs#ServerStats
   - server/tests/support/mod.rs#assert_tick_budget
 ---

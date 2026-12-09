@@ -8,6 +8,7 @@
   "load_budget_ms": 200,
   "grace_ms": 100,
   "look": {
+    "text_px": 18,
     "first_window_px": 20,
     "window_cascade_px": 40,
     "error_margin_px": 12,

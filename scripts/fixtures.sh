@@ -2,14 +2,19 @@
 # Makes the actor conformance fixtures in $MORK_OUT/fixtures (tools/fixtures/gen.mjs says what they
 # hold) from the reference tools/fixtures/reference.pin names: `fixtures.sh`. A set this generator
 # made from the pinned commits is kept. `fixtures.sh --key` prints only the key a set is kept on, so a
-# cache of the set (ci.yml) is keyed on exactly what decides whether it is kept; it needs the content
-# compiled (content.sh), and a set made needs the assets unpacked beside it (test.sh unpacks them first).
+# cache of the set (ci.yml) is keyed on exactly what decides whether it is kept. The key is asked
+# outside the suite, so it compiles the content it reads (content.sh) first; a set is made in the
+# suite, which compiles the content before; making one unpacks the assets it reads (assets_unpack).
 # The reference checkouts are SKELLY_ASSETS and SKELLY when set, which must be at the pin, clean and
 # prepared; otherwise the pipeline fetches and prepares its own, once per pinned commit, under
 # MORK_BUILD, where every checkout on the host shares them. Every check runs before node does, so an
 # unprepared checkout is named with the steps that prepare it, not found deep inside the reference.
 set -eu
 . "$(dirname "$0")/env.sh"
+# Each reference is a repository of its own. Run from a git hook, these would inherit the hook's
+# GIT_DIR and init, fetch into and check out mork's own repository instead (as in deps.sh).
+# shellcheck disable=SC2046 # the variables' names are words
+unset $(git rev-parse --local-env-vars)
 case "$*" in
     "" | --key) ;;
     *) echo "usage: fixtures.sh [--key]" >&2; exit 2 ;;
@@ -23,6 +28,8 @@ skelly_commit=$(pinned skelly 3)
 [ -n "$assets_commit" ] && [ -n "$skelly_commit" ] || { echo "fixtures: $pin names no skelly-assets or skelly commit" >&2; exit 1; }
 
 fixtures=$out/fixtures
+# Its report goes to stderr, since the key is this script's output.
+[ "${1:-}" != --key ] || "$here/scripts/content.sh" >&2
 MORK_CONTENT=$(content_dir base)
 export MORK_CONTENT
 # The dolls' cases read the release's files as the asset tool unpacks them (dolls.mjs).
@@ -46,7 +53,7 @@ if grep -qs "\"commit\":\"$assets_commit\"" "$manifest" && grep -qs "\"commit\":
 fi
 
 die() { echo "fixtures: $*" >&2; exit 1; }
-[ -f "$assets_dir/.unpacked" ] || die "no unpacked assets in $assets_dir; mise run test unpacks them first"
+assets_unpack
 
 # fetch <repository> <commit> <dir> <prepare>: a checkout of the commit alone in <dir>, prepared by the
 # function <prepare>, which runs inside it. It is made beside <dir> and moved there only once prepared,

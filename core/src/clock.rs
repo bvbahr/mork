@@ -4,6 +4,10 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+/// What a duration on the monotonic clock (`Instant`, which `now_ns` reads) counts by, as a report
+/// names it: the wall clock, which also counts a thread's waits, where `thread_cpu::CLOCK` does not.
+pub const WALL: &str = "wall";
+
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
 /// Fixes the epoch. Called at init, so reading the clock later allocates nothing.

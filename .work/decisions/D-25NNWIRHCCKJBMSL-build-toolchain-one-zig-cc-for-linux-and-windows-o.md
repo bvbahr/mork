@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-04
 read_if:
   - you change how the C client, core or server are built, linked or cross-compiled
@@ -10,6 +11,9 @@ refs:
   - mise-tasks/setup
   - mise-tasks/prerequisites.tsv
   - scripts/build.sh
+  - scripts/vendor.sh
+  - scripts/deps.sh
+  - scripts/embed.sh
   - scripts/zig-cc.sh
   - scripts/header.sh
   - scripts/glibc-floor.sh
@@ -25,7 +29,7 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 - One C toolchain, zig cc pinned through mise, builds C for Linux and Windows. A thin linker wrapper sits between rustc and zig so that Rust's link lines work.
 - System gcc is used only for ASan builds and the C static analysis (D-4SQBHPR4NLSROU5T).
 - Each C binary links exactly one Rust static library.
-- The C header is generated from the core at build time and never committed.
+- The C header is generated from the core at build time and never committed; the build stamps it and the library with its checksum, `MORK_API_DIGEST`.
 - Linux binaries keep a deliberate glibc floor, set through the zig target and checked on the produced binaries.
 - The build is driven by mise tasks and small scripts. No CMake or Meson until a real need shows.
 

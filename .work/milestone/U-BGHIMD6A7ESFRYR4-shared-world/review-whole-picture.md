@@ -232,7 +232,7 @@ Findings are ranked by consequence. F1 to F8 should be settled before slices 3 a
   - B-VT5VQWEW: skelly's posedActor "throws on skelly-assets v0.16.0's grouped clips", so the cross-check is already partly broken at the pin.
   - B-EOIMEYAW asks skelly-assets for "composer conformance fixtures". The owner owns skelly-assets.
 - **Why it matters.** Slice 3's "conformance holds in CI" cannot be met as written without one of: a JS toolchain in the suite, committed generated files, or fixtures in the release.
-- **Second gap.** The server composes too (D-RU4GBQ3T: hits, attachment sites). So the server binary, the scenario tests and the deploy bundle need the asset pack at run time. No plan line says so. B-MJXYMMPZ (use the verified bytes) is its precondition.
+- **Second gap.** The server composes too (D-BRIC4XEF: hits, attachment sites). So the server binary, the scenario tests and the deploy bundle need the asset pack at run time. No plan line says so. B-MJXYMMPZ (use the verified bytes) is its precondition.
 - **Fix.** Owner call O6. Then amend D-BRIC4XEF and L-FGWD3Z5V to the chosen source of fixtures.
 
 ### F15. Three milestones of content will be authored before the mechanism that lets a mod patch it

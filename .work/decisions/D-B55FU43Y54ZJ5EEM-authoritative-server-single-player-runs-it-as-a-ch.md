@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: cornerstone
 date: 2026-12-04
 read_if:
   - you work on single-player, or on how the client starts or reaches a server
@@ -26,4 +27,4 @@ One authoritative server simulates the world. Clients send tick-stamped inputs a
 - The sim never depends on rendering, IO or wall-clock time beyond its tick.
 - Every player action is an intent the server admits or refuses, with a reason the UI can show.
 - The client and server never share a process, so neither needs to undo process-global state for the other.
-- Single-player's memory on rob1 is the client's budget plus the server block, measured when survival-loop builds it.
+- Single-player's memory on the reference machine is the client's budget plus the server block, measured when survival-loop builds it.

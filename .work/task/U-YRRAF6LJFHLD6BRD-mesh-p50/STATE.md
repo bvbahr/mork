@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-08
 success_criteria:
-  - On a quiet rob1 at the powersave governor, measured runs of main and of the commit before slice/content's merge give mesh-job p50 and meshed counts side by side, with their stamps
+  - On a quiet reference machine at the powersave governor, measured runs of main and of the commit before slice/content's merge give mesh-job p50 and meshed counts side by side, with their stamps
   - The difference is explained (job mix, the light table's stride, MorkBlock's size or other) by an A/B that isolates it, or shown to be within run-to-run spread
   - A real regression is fixed with CI green, or accepted by a decision that says why; the perf line says which
 ---
@@ -30,13 +30,13 @@ Promoted from backlog: B-LWMKKTRSYI2UETCN Mesh-job p50 about 10 % up after slice
 Performance work. slice/content's rob1 runs under heavy foreign load showed mesh-job p50 median 736 us on the branch against about 656 on main. A Fable review refuted the false-sharing hypothesis by the layout and found the only hot-path change in LightVolume::lay and flood_blocks (table lookups at stride 3 instead of 2, bounds 64 instead of 9), worth 1-2 % at most; generation p50 78 to 83 us is plausibly real (shape numbers now run-time divisors).
 
 ### Notes
-Settle it on a quiet rob1 at one governor: compare the runs' meshed counts (empty chunks leave early through has_faces, so the p50's job mix can differ), and A/B with MorkBlock padded to 4 bytes.
+Settle it on a quiet reference machine at one governor: compare the runs' meshed counts (empty chunks leave early through has_faces, so the p50's job mix can differ), and A/B with MorkBlock padded to 4 bytes.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held: rob1 is loaded by another project's sessions (load about 18 on 8 threads); the lead releases the measurement lock to this unit once rob1 is quiet. Then: the bench series `bench-series.sh b1 5 before after` (the deterministic A/B, judged first), then the frame series `series.sh s1 3 before after`, both under /home/agent1/scratch/mork/U-YRRAF6LJFHLD6BRD/.
+Merged main (the reference machine, D-I3IQ65MTM54VNXKW). Next: the fixed-workload bench as a world scenario run through `mise run deploy`, 5 interleaved rounds.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

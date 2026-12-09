@@ -1,17 +1,42 @@
 # shellcheck shell=sh disable=SC2034 # the variables are used by the scripts that source this
-# Sourced by the build scripts: where things live. Everything generated goes under MORK_OUT, the
-# checkout's own folder inside MORK_BUILD. mise.toml sets it, always from the checkout's own path;
-# the fallback keys it the same way (the first 12 hex digits of the SHA-256 of the checkout's path,
-# as mise's `hash(len=12)`) for scripts run outside mise, which may pass their own MORK_OUT.
+# Sourced by the build scripts: where things live. Everything a checkout generates for itself goes
+# under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
+# the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
+# the fallback keys it the same way (checkout_key) for scripts run outside mise, which may pass their
+# own MORK_OUT.
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 build_root=${MORK_BUILD:-$here/build}
-out=${MORK_OUT:-$build_root/$(printf %s "$here" | sha256sum | cut -c1-12)}
+# checkout_key <path>: the name of a checkout's folder in MORK_BUILD: the first 12 hex digits of the
+# SHA-256 of its path, as mise.toml's `hash(len=12)` makes MORK_OUT (prune-builds-test.sh holds the
+# two together). is_checkout_key <name>: whether a folder's name is one, so the folder a checkout's.
+checkout_key() { printf %s "$1" | sha256sum | cut -c1-12; }
+hex_digit='[0-9a-f]'
+checkout_key_glob=$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit$hex_digit
+is_checkout_key() {
+    # shellcheck disable=SC2254 # the glob is the pattern
+    case $1 in $checkout_key_glob) return 0 ;; *) return 1 ;; esac
+}
+out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
+# Each checkout's folder names the checkout it belongs to in its file `checkout`, written by the first
+# script that runs once the folder is there, and written again by one that finds it naming another
+# path (a folder copied whole): prune-builds.sh removes a folder only when the checkout its record
+# names is gone. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
+# sourced from `sh -c`, which finds another checkout) writes none. It is written beside and renamed
+# into place, so a prune never reads half of one.
+checkout_record=$out/checkout
+if [ -d "$out" ]; then
+    checkout_recorded=""
+    [ ! -f "$checkout_record" ] || IFS= read -r checkout_recorded < "$checkout_record" || true
+    if [ "$checkout_recorded" != "$here" ] && [ "$out" = "$build_root/$(checkout_key "$here")" ]; then
+        printf '%s\n' "$here" > "$checkout_record.$$"
+        mv -f "$checkout_record.$$" "$checkout_record"
+    fi
+fi
 include_dir=$out/include
 cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
-deps_dir=$out/deps
 run_dir=$out/run
-# The pinned skelly-assets packs, unpacked for the client to load (`mork-assets unpack`).
+# The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
 assets_dir=$out/assets
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled.
 content_root=$out/content
@@ -22,13 +47,86 @@ glibc_floor=2.31
 linux_target=x86_64-linux-gnu.$glibc_floor
 windows_target=x86_64-windows-gnu
 
+# Pinned third-party code and what is compiled from it, shared by every checkout on the host and
+# cached on CI: its sources (deps.sh), files written as C sources (embed.sh), its objects (vendor.sh)
+# and Luau's analyzer (ui-analyze.sh).
+# Each folder in it is named by a key of everything it was made from, is made whole beside its
+# place and renamed into it (store_put), and is never changed after: a different input is a new
+# key and a new folder, so one checkout's build never changes what another is using.
+third_party=$build_root/third-party
+# store_key: the key of the description of an output read from stdin.
+store_key() { sha256sum | cut -c1-16; }
+# store_put <made> <folder>: moves a folder made whole into its place in the store. Two builds may
+# make the same one at once; the one that comes second drops its copy and uses the first.
+store_put() {
+    mv -T "$1" "$2" 2> /dev/null && return 0
+    [ -d "$2" ] || { echo "store: could not put $1 in place as $2" >&2; return 1; }
+    rm -rf -- "$1"
+}
+# compiler_identity <compiler>: the version that names what a compiler makes, for a store key.
+compiler_identity() {
+    case "$1" in
+        zig) compiler_version=$(zig version) || return 1; echo "zig $compiler_version" ;;
+        *) compiler_version=$("$1" --version) || return 1; printf '%s\n' "$compiler_version" | head -n 1 ;;
+    esac
+}
+# A dependency's commit, as client/deps.pin names it, and the folder its sources are in: named by the
+# commit, and by the paths the pin names when it fetches only those (deps.sh). What is built from a
+# dependency's sources names them in its key by dep_identity, never by the commit alone: one commit
+# with other paths is other sources.
+dep_pin() {
+    dep_commit=$(awk -v name="$1" '$1 == name { print $3 }' "$here/client/deps.pin")
+    [ -n "$dep_commit" ] || { echo "deps: client/deps.pin names no $1" >&2; return 1; }
+    echo "$dep_commit"
+}
+# dep_paths <name>: the paths a pin names after its commit, one space apart, or nothing for a whole
+# repository; the one reading of them, for the folder's name and the sparse fetch alike.
+dep_paths() { awk -v name="$1" '$1 == name { $1 = $2 = $3 = ""; sub(/^ +/, ""); print }' "$here/client/deps.pin"; }
+# dep_identity <name>: the name of the dependency's folder in the store, the same in every checkout.
+dep_identity() {
+    dep_commit=$(dep_pin "$1") || return 1
+    dep_named=$(dep_paths "$1")
+    if [ -z "$dep_named" ]; then
+        echo "$1-$dep_commit"
+    else
+        echo "$1-$dep_commit-$(printf '%s\n' "$dep_named" | store_key)"
+    fi
+}
+dep_dir() {
+    dep_folder=$(dep_identity "$1") || return 1
+    echo "$third_party/deps/$dep_folder"
+}
+
 variant_dir() { echo "$out/$1"; }
+
+# The one way a Windows binary runs on Linux: under wine, as a command line that timeout can run.
+# WINEDEBUG=-all keeps wine to the binary's own words: no diagnostics of its own ("0024:fixme:…"),
+# and none of the hint that wine32 is missing which Debian's wine prints unless WINEDEBUG holds
+# -all. Wine lacks the socket options quinn's default UDP layer insists on, so the core is told to
+# use plain sockets (core/src/net/socket.rs).
+wine_runner="env WINEDEBUG=-all MORK_PLAIN_UDP=1 wine"
+# variant_runner <variant>: what a variant's binary runs under: wine_runner for windows, nothing
+# for the others, which run as they are.
+variant_runner() { [ "$1" != windows ] || echo "$wine_runner"; }
+# wine_path <path>: the Windows form of a path, for a command line read under wine.
+wine_path() {
+    # shellcheck disable=SC2086 # the runner is a command line
+    $wine_runner winepath -w "$1"
+}
 
 # The headless client's binary for a variant.
 client_binary() {
     case "$1" in
         windows) echo "$(variant_dir windows)/client.exe" ;;
         *) echo "$(variant_dir "$1")/client" ;;
+    esac
+}
+
+# The headless client built against a header whose digest is not its core's (build.sh).
+other_digest_client_binary() {
+    case "$1" in
+        windows) echo "$(variant_dir windows)/client-other-digest.exe" ;;
+        *) echo "$(variant_dir "$1")/client-other-digest" ;;
     esac
 }
 
@@ -43,25 +141,37 @@ server_binary() {
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
-# The optimised world scenarios are a third artefact, with an identity of their own beside them.
+# The optimised world scenarios are a third artefact, which only the bundle ships (build.sh's
+# --bundle), with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
-# server_start <log> [seconds]: starts the Linux server for one session on a free local port, logging
-# to <log>, and sets server_pid and address; with a time limit it is ended once that has passed, so
-# a hung run cannot hold the machine. The server is stopped when the script exits.
+# stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so; the
+# one owner of the script's EXIT trap among the helpers here.
+stopped_on_exit=""
+stop_on_exit() {
+    stopped_on_exit="$stopped_on_exit $1"
+    # shellcheck disable=SC2086 # the list is words
+    trap 'kill $stopped_on_exit 2> /dev/null || true' EXIT
+}
+
+# server_start <log> [seconds [set [sessions]]]: starts the Linux server on a free local port, logging
+# to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
+# has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
+# and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
 server_start() {
     server_log_fresh "$1"
     server_start_data=$(server_data "$1")
-    server_start_content=$(content_dir base)
+    server_start_content=$(content_dir "${3:-base}")
+    server_start_sessions=${4:-1}
     if [ -n "${2:-}" ]; then
-        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
-            --data "$server_start_data" > "$1" 2>&1 &
+        timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
+            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     else
-        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions 1 --content "$server_start_content" \
-            --data "$server_start_data" > "$1" 2>&1 &
+        "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
+            --content "$server_start_content" --data "$server_start_data" > "$1" 2>&1 &
     fi
     server_pid=$!
-    trap 'kill "$server_pid" 2> /dev/null || true' EXIT
+    stop_on_exit "$server_pid"
     address=$(server_log_address "$1") && return 0
     echo "the server did not start" >&2
     cat "$1" >&2
@@ -96,10 +206,29 @@ server_log_address() {
     return 1
 }
 
-# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet.
+# content_dir <set>: prints the compiled folder of content/sets/<set>.jsonnet, and refuses a set that
+# is not there, a deleted one included, since content.sh removes its folder.
 content_dir() {
     [ -d "$content_root/$1" ] || { echo "no content set $1 in $content_root: content.sh compiles it" >&2; return 1; }
     echo "$content_root/$1"
+}
+
+# assets_unpack: the one way the pinned asset packs reach assets_dir. `mork-assets unpack` fetches what
+# the pin names into the shared cache, keeps a folder already unpacked from this pin and unpacks any
+# other, so a build or deploy step that needs them calls this and makes its own input. It downloads only
+# what the shared cache lacks, and digests the cached packs on every call. It reads the
+# compiled base set: content.sh first. The tool locks the folder (assets_dir.lock) across its check
+# and its unpack, so two callers at once in one checkout do not race.
+assets_unpack() {
+    assets_content=$(content_dir base) || return 1
+    (cd "$here" && cargo run --quiet -p mork-assets -- unpack "$assets_content" "$assets_dir")
+}
+
+# assets_needed <who>: refuses a run that must not unpack, as a bundle's run, which has no toolchain,
+# or a measured one, which builds nothing, when assets_dir holds no unpacked packs, naming the one
+# command that unpacks them.
+assets_needed() {
+    [ -f "$assets_dir/.unpacked" ] || { echo "$1: no unpacked assets in $assets_dir; mise run assets unpacks them" >&2; exit 1; }
 }
 
 # How the frames of a window under a virtual X server reach a screen, as a stamp names it.
@@ -108,7 +237,9 @@ xvfb_render_path="window under Xvfb"
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
-# two apart, and returns the client's status. The virtual X server is started, stopped and waited
+# two apart: the display, its mode as xrandr gives it, and what the client found of it, its
+# `display:` line (client/src/display.c): whether a compositor runs, the window manager and the
+# window's size. Returns the client's status. The virtual X server is started, stopped and waited
 # for here, not by xvfb-run, which leaves it to die after its own exit: unwaited, its CPU time would
 # count as another process's in the stamp of the run that drew. Its own names start window_, as the scripts that
 # source this file have theirs. It plays a player new to every server, who is asked whether to trust
@@ -121,7 +252,7 @@ window_client() {
     # would not be asked.
     window_player=$(player_folder "$window_log")
     rm -rf -- "$window_player"
-    # The actors it draws are loaded from the unpacked packs. A later --content or --assets in the
+    # The actors it draws are loaded from the unpacked asset packs. A later --content or --assets in the
     # arguments is the one the client takes.
     window_content=$(content_dir base) || return 1
     set -- --content "$window_content" --assets "$assets_dir" --player "$window_player" "$@"
@@ -134,8 +265,9 @@ window_client() {
             echo "X display $MORK_DISPLAY stays asleep" >&2
             return 1
         fi
-        render_path="window on X display $MORK_DISPLAY"
-        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1
+        render_path="window on X display $MORK_DISPLAY, mode $(display_mode)"
+        window_status=0
+        DISPLAY=$MORK_DISPLAY timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
     else
         render_path=$xvfb_render_path
         # It writes the number of the display it took once it accepts connections.
@@ -161,13 +293,40 @@ window_client() {
         DISPLAY=:$window_display timeout "$window_seconds" "$window_binary" "$@" > "$window_log" 2>&1 || window_status=$?
         kill "$window_xvfb_pid" 2> /dev/null || true
         wait "$window_xvfb_pid" 2> /dev/null || true
-        return "$window_status"
     fi
+    window_found=$(sed -n 's/^display: //p' "$window_log" | head -n 1)
+    render_path="$render_path; ${window_found:-the client said nothing of the display}"
+    return "$window_status"
 }
 
-# display_refresh_hz: the refresh rate of the mode in use on the first output of the X display
-# MORK_DISPLAY names, as xrandr marks it with a star; nothing when there is none to read.
-display_refresh_hz() {
+# window_close <log>: closes the window of the client window_client runs logging to <log> as its
+# player would, by the close a window manager sends (window-close) to the window the client titles
+# mork (window_main.c), on the display window_client gave it: call it under the same MORK_DISPLAY as
+# that window_client. Fails when the window cannot be closed so.
+window_close() {
+    if [ -n "${MORK_DISPLAY:-}" ]; then
+        window_close_display=$MORK_DISPLAY
+    else
+        window_close_display=:$(cat "${1%.log}-xvfb-display")
+    fi
+    DISPLAY=$window_close_display "$(variant_dir linux)/window-close" mork
+}
+
+# display_in_use: the mode in use on the first output of the X display MORK_DISPLAY names, as xrandr
+# marks it with a star, as `<width>x<height> <hz>`; nothing when there is none to read.
+display_in_use() {
     DISPLAY=$MORK_DISPLAY xrandr --current 2> /dev/null \
-        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $i; exit } }'
+        | awk '{ for (i = 2; i <= NF; i++) if ($i ~ /\*/) { sub(/[*+]+$/, "", $i); print $1, $i; exit } }'
+}
+
+# display_mode: that mode and its refresh as `<width>x<height> at <hz> Hz`; `unknown` when xrandr
+# does not say.
+display_mode() {
+    window_mode=$(display_in_use | awk '{ print $1 " at " $2 " Hz" }')
+    echo "${window_mode:-unknown}"
+}
+
+# display_refresh_hz: that mode's refresh rate; nothing when there is none to read.
+display_refresh_hz() {
+    display_in_use | awk '{ print $2 }'
 }

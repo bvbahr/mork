@@ -1,24 +1,9 @@
 //! `mork-content <sets> <out>`: compiles every set in the folder `<sets>` into `<out>/<set>`, the
-//! set's file name without its `.jsonnet`, and validates each.
+//! set's file name without its `.jsonnet`, validates each, and removes the folder of a set no longer
+//! in `<sets>` (`mork_content::compile_sets`). A run is always every set: there is no run of some.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
-
-fn compile_all(sets: &Path, out: &Path) -> Result<usize, String> {
-    let listed = std::fs::read_dir(sets).map_err(|error| format!("{}: {error}", sets.display()))?;
-    let mut paths: Vec<PathBuf> = listed
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.extension().is_some_and(|extension| extension == "jsonnet"))
-        .collect();
-    paths.sort();
-    for set in &paths {
-        let name = set.file_stem().ok_or_else(|| format!("{} has no name", set.display()))?;
-        let folder = out.join(name);
-        mork_content::write(&mork_content::compile(set)?, &folder)?;
-        mork_content::validate(&folder)?;
-    }
-    Ok(paths.len())
-}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,7 +11,7 @@ fn main() -> ExitCode {
         eprintln!("usage: mork-content <sets> <out>");
         return ExitCode::from(2);
     };
-    match compile_all(Path::new(sets), Path::new(out)) {
+    match mork_content::compile_sets(Path::new(sets), Path::new(out), &[]) {
         Ok(count) => {
             println!("compiled {count} content sets into {out}");
             ExitCode::SUCCESS

@@ -123,20 +123,20 @@ fn workshops_bytes(world: &ServerWorldContent) -> usize {
     world.generation_threads as usize * (size_of::<Workshop>() + Workshop::heap_bytes())
 }
 
-/// The test pack's world, which the server's tests of mechanisms run on.
+/// The test content pack's world, which the server's tests of mechanisms run on.
 #[cfg(test)]
 pub(crate) fn test_world() -> &'static mork_core::content::WorldContent {
     static WORLD: std::sync::OnceLock<mork_core::content::WorldContent> = std::sync::OnceLock::new();
     WORLD.get_or_init(|| {
         let folder = mork_test_support::content::compiled("test");
-        mork_core::content::WorldContent::load(&folder).expect("the test pack's world loads")
+        mork_core::content::WorldContent::load(&folder).expect("the test content pack's world loads")
     })
 }
 
-/// The test pack's block `name`.
+/// The test content pack's block `name`.
 #[cfg(test)]
 pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
-    test_world().blocks.id(&format!("mork.test:{name}")).expect("the test pack has the block")
+    test_world().blocks.id(&format!("mork.test:{name}")).expect("the test content pack has the block")
 }
 
 /// Options of the test content, as `change` leaves it.
@@ -148,7 +148,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
     let folder = mork_test_support::content::compiled("test");
     let mut content = ServerContent::load(&folder).expect("the test content loads");
     change(&mut content);
-    let actors = ActorsContent::load(&folder).expect("the test pack's actors load");
+    let actors = ActorsContent::load(&folder).expect("the test content pack's actors load");
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
         content,
@@ -184,8 +184,8 @@ mod tests {
 
     #[test]
     fn the_block_takes_exactly_the_bytes_its_capacities_declare() {
-        let shipped = options(|_| {});
-        assert_eq!(allocated(&shipped), Block::bytes(&shipped.content));
+        let plain = options(|_| {});
+        assert_eq!(allocated(&plain), Block::bytes(&plain.content));
     }
 
     type Change = fn(&mut ServerContent);
@@ -197,8 +197,8 @@ mod tests {
         ("actors", |content| content.capacity.actors += 1),
         ("characters", |content| content.capacity.characters += 1),
         ("input_lead_ticks", |content| content.players.input_lead_ticks += 1),
-        ("sim_horizontal_m", |content| content.world.sim_horizontal_m += CHUNK_EDGE_METRES),
-        ("sim_vertical_m", |content| content.world.sim_vertical_m += CHUNK_EDGE_METRES),
+        ("sim_reach.horizontal_m", |content| content.world.sim_reach.horizontal_m += CHUNK_EDGE_METRES),
+        ("sim_reach.vertical_m", |content| content.world.sim_reach.vertical_m += CHUNK_EDGE_METRES),
         ("players", |content| content.capacity.players += 1),
         ("pending_joins", |content| content.capacity.pending_joins += 1),
         ("input_ring", |content| content.capacity.input_ring += 1),
@@ -206,16 +206,16 @@ mod tests {
         ("answers_in_flight", |content| content.capacity.answers_in_flight += 1),
         ("operator_requests", |content| content.capacity.operator_requests += 1),
         ("max_edited_chunks", |content| content.world.max_edited_chunks += 1),
-        ("view_distance", |content| content.world.view_distance_horizontal_m += CHUNK_EDGE_METRES),
+        ("view_distance", |content| content.world.view_distance.horizontal_m += CHUNK_EDGE_METRES),
         ("generation_threads", |content| content.world.generation_threads += 1),
     ];
 
     #[test]
     fn every_capacity_changes_the_declared_bytes_and_the_block_follows_it() {
-        let shipped = options(|_| {});
+        let plain = options(|_| {});
         for (name, change) in CAPACITIES {
             let changed = options(change);
-            assert_ne!(Block::bytes(&changed.content), Block::bytes(&shipped.content), "{name} is not in the bytes");
+            assert_ne!(Block::bytes(&changed.content), Block::bytes(&plain.content), "{name} is not in the bytes");
             assert_eq!(allocated(&changed), Block::bytes(&changed.content), "{name} is not as declared");
         }
     }

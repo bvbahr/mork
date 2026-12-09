@@ -37,7 +37,7 @@ fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
     wait_for(
         "the breach to be counted and its seat freed",
         || server.stats(),
-        |stats| stats.sessions_ended_lost == 1 && stats.seats_held == 1,
+        |stats| stats.sessions_ended_lost == 1 && stats.seats_taken == 1,
     );
     let heard = stranger.view().last_server_tick;
     stranger.pump_until("the stranger to hear on", |view| view.last_server_tick > heard + 2);

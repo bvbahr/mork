@@ -31,11 +31,6 @@ FILE *open_file(const char *path, const char *mode);
 bool windows_wide(const char *text, wchar_t *out, int capacity);
 #endif
 
-/* The folder of the user's own data the game keeps its player's files in, written to `out`: the
-   player's key and the servers they trust, as UTF-8, which is how the core reads a path. False
-   when the system names no such folder, or its path does not fit `capacity`. */
-bool player_folder(char *out, size_t capacity);
-
 void sleep_ms(unsigned milliseconds);
 
 constexpr uint64_t NANOS_PER_SECOND = 1000000000u;
@@ -54,9 +49,6 @@ uint64_t now_ms(void);
    measures the work and not the wait. The core reads the same clocks in core/src/thread_cpu.rs
    (D-NBONQOCRU2UWE2FN). */
 bool thread_cpu_ns(uint64_t *out);
-/* What thread_cpu_ns counts by, as a report names it: where the system counts a thread's CPU only
-   at each scheduler tick, a short span reads as 0 or a tick, and the name says so. */
-extern const char *const THREAD_CPU_CLOCK;
 #ifdef _WIN32
 /* thread_cpu_ns of any thread, by its HANDLE. */
 bool windows_thread_cpu_ns(void *thread, uint64_t *out);
@@ -69,5 +61,15 @@ bool process_age_ns(uint64_t *out);
 
 /* The process's resident memory, in bytes, stored in `out`; false when the system will not say. */
 bool resident_bytes(uint64_t *out);
+
+/* Nanoseconds of CPU every thread of the process has used, the driver's among them, stored in `out`;
+   false when the system will not say. */
+bool process_cpu_ns(uint64_t *out);
+
+/* The GPU memory the process's own graphics contexts hold, in bytes, stored in `out`: on Linux the
+   sum of the `drm-total-*` keys its DRM file descriptors report in /proc/self/fdinfo, each client
+   once however many descriptors share it. False when the system will not say: on Windows, and with
+   a driver that reports no such keys. */
+bool gpu_memory_bytes(uint64_t *out);
 
 #endif

@@ -1,7 +1,7 @@
 ---
 date: 2026-12-07
 read_if:
-  - you look for client timing lines from a rob1 deploy run
+  - you look for client timing lines from a deploy run
 refs:
   - scripts/deploy.sh
 ---

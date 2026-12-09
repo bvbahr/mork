@@ -1,7 +1,7 @@
 //! What a player's inputs come to at a tick boundary (D-NQZOY45L24TQMRQ7). An input is stamped
 //! with the tick it was made for; the sim applies it when that tick begins, or at the next tick it
 //! begins if the stamp has passed, and refuses one stamped further ahead than the content lets
-//! it. Inputs apply in the order they were made, so a late one holds the ones after it back, and
+//! it. Inputs apply in the order they were made, so the ones after a late one wait for it, and
 //! the latest applied stays the player's intent until another replaces it. An input may carry a
 //! build, which happens once, when the input applies.
 
@@ -88,7 +88,7 @@ impl Pilot {
             return Received::Repeat;
         }
         self.newest_seq = input.seq;
-        // Judged as it comes, not as it applies: a hold makes an input wait that was in time.
+        // Judged as it comes, not as it applies: a stall makes an input wait that was in time.
         let waiting = if input.tick < now { Received::Late } else { Received::Waiting };
         let too_far = input.tick > now.saturating_add(u64::from(lead_ticks));
         // Overdue inputs all apply at the next boundary and the newest wins, so a burst of them, from
@@ -120,9 +120,9 @@ impl Pilot {
 
     /// Applies the inputs whose tick has come, in order, and returns what the player does this
     /// tick. An intent that goes `stale_after` ticks without a new input stops moving the player,
-    /// so that a client that fell silent does not walk on forever. A player builds once a tick,
-    /// so that a tick's work is bounded whatever a client sends: the inputs behind one that
-    /// builds wait for the next.
+    /// so that a client that fell silent does not walk on forever; it keeps its facing and its
+    /// pitch. A player builds once a tick, so that a tick's work is bounded whatever a client
+    /// sends: the inputs behind one that builds wait for the next.
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
         let due = self.due(tick);
         let taken = self.waiting[..due].iter().position(|input| input.build.is_some()).map_or(due, |at| at + 1);
@@ -136,18 +136,18 @@ impl Pilot {
         } else {
             self.quiet_ticks = self.quiet_ticks.saturating_add(1);
             if self.quiet_ticks > stale_after {
-                self.intent = MoveInput { yaw: self.intent.yaw, ..MoveInput::default() };
+                self.intent = MoveInput { yaw: self.intent.yaw, pitch: self.intent.pitch, ..MoveInput::default() };
             }
         }
         Due { intent: self.intent, build }
     }
 
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
-    /// them, which is all that applying them together would leave, so that a player held for as
+    /// them, which is all that applying them together would leave, so that a player stalled for as
     /// long as its chunks take never fills its queue with inputs that were in time. A player that
-    /// is held builds nothing, as the sim cannot see what it would build on; returns how many
+    /// is stalled builds nothing, as the sim cannot see what it would build on; returns how many
     /// builds that drops.
-    pub(crate) fn hold(&mut self, tick: u64) -> usize {
+    pub(crate) fn stall(&mut self, tick: u64) -> usize {
         let due = self.due(tick);
         let mut dropped = 0;
         for input in &mut self.waiting[..due] {
@@ -240,12 +240,17 @@ mod tests {
         let mut pilot = Pilot::new(8);
         let mut first = forward(1, 1);
         first.input.yaw = 9;
+        first.input.pitch = -7;
         pilot.receive(first, 1, LEAD);
         for tick in 1..=1 + u64::from(LEAD) {
-            assert_eq!(intent(&mut pilot, tick).forward, 127, "held at tick {tick}");
+            assert_eq!(intent(&mut pilot, tick).forward, 127, "stands at tick {tick}");
         }
         let stale = intent(&mut pilot, 2 + u64::from(LEAD));
-        assert_eq!((stale.forward, stale.yaw), (0, 9), "stopped, still facing the way it was");
+        assert_eq!(
+            (stale.forward, stale.yaw, stale.pitch),
+            (0, 9, -7),
+            "stopped, still facing and looking the way it was"
+        );
     }
 
     #[test]
@@ -262,13 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_never_refuses_a_client_that_stamps_within_the_lead() {
+    fn a_stall_never_refuses_a_client_that_stamps_within_the_lead() {
         // The client stamps the full lead, one input a tick, and its player waits far longer than the queue is deep.
         let mut pilot = Pilot::new(LEAD as usize + 2);
         for seq in 1..=200 {
             let tick = u64::from(seq);
             assert_eq!(pilot.receive(forward(seq, tick + u64::from(LEAD)), tick, LEAD), Received::Waiting);
-            pilot.hold(tick);
+            pilot.stall(tick);
             assert!(pilot.len <= LEAD as usize + 1, "tick {tick}: {} waiting", pilot.len);
         }
         assert_eq!(pilot.acknowledgement().refused_seq, 0);
@@ -311,15 +316,15 @@ mod tests {
     }
 
     #[test]
-    fn a_held_player_builds_nothing() {
+    fn a_stalled_player_builds_nothing() {
         let mut pilot = Pilot::new(8);
         pilot.receive(breaking(1, 5), 5, LEAD);
         pilot.receive(breaking(2, 5), 5, LEAD);
         pilot.receive(breaking(3, 7), 5, LEAD);
-        assert_eq!(pilot.hold(5), 2, "the two whose tick had come");
+        assert_eq!(pilot.stall(5), 2, "the two whose tick had come");
         assert_eq!(pilot.len, 2, "folded as inputs that only walk are");
-        assert_eq!(pilot.hold(6), 0);
-        assert_eq!(pilot.apply_due(7, LEAD).build, Some(build(3)), "one whose tick comes after the hold is kept");
+        assert_eq!(pilot.stall(6), 0);
+        assert_eq!(pilot.apply_due(7, LEAD).build, Some(build(3)), "one whose tick comes after the stall is kept");
         assert_eq!(pilot.acknowledgement().applied_seq, 3);
     }
 

@@ -4,7 +4,6 @@
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
-#include "sokol_debugtext.h"
 /* sokol_imgui's C implementation calls Dear ImGui through dcimgui's bindings. */
 #include "cimgui.h"
 #include "sokol_imgui.h"

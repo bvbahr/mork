@@ -4,17 +4,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "core_digest.h"
 #include "crash_log.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "platform.h"
 #include "report.h"
 #include "visit.h"
+#include "walk.h"
 
 constexpr unsigned PUMP_INTERVAL_MS = 1;
 
 int main(int argc, char **argv)
 {
+    if (!core_agrees()) {
+        return 1;
+    }
     if (!utf8_arguments(&argc, &argv)) {
         fprintf(stderr, "the arguments are not text\n");
         return 2;
@@ -40,7 +45,11 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
+    /* A player given a pitch stands where the server put it, and holds that pitch. */
+    Walk walk = {};
+    walk_pitch(&walk, options.pitch_turns);
     bool pumped = true;
+    bool walked = true;
     while (!visit_done(&visit)) {
         MorkResult result = mork_core_pump(host.core);
         if (result != MorkResult_Ok) {
@@ -51,6 +60,11 @@ int main(int argc, char **argv)
         CpuScope scope = cpu_scope_begin();
         visit_step(&visit);
         cpu_scope_end(host.core, MorkTiming_Visit, scope);
+        if (options.pitch_given && visit.stage == VISIT_LISTEN &&
+            !walk_step(&walk, host.core, mork_core_view(host.core), 0.0f)) {
+            walked = false;
+            break;
+        }
         if (options.crash_test && visit.stage == VISIT_LISTEN) {
             /* The signal a failed assert raises, in the middle of a visit, so the server loses a
                session it had; a bad pointer would be caught by the sanitizers first. */
@@ -59,7 +73,7 @@ int main(int argc, char **argv)
         sleep_ms(PUMP_INTERVAL_MS);
     }
     report_timings(host.core);
-    bool ok = pumped && visit.ok;
+    bool ok = pumped && walked && visit.ok;
     if (host_close(&host)) {
         visit_release(&visit);
     }

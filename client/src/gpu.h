@@ -53,4 +53,8 @@ void gpu_span_end(GpuSpan span);
    among them: it is never timed (gpu.c says why). */
 uint64_t gpu_timer_dropped(void);
 
+/* Forgets the frames begun so far, read or not, and the count of those dropped, so that what follows
+   counts only frames begun from here: a measured window opens. Call between frames. */
+void gpu_timer_restart(void);
+
 #endif

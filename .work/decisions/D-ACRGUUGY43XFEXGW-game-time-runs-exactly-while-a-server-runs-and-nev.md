@@ -20,7 +20,7 @@ Deadvox pillar 1 compressed time while the player slept, crafted or read. In a s
 ## Decision
 Game time runs at a constant GameTimeFactor times wall-clock time, exactly while a server runs. There is no pause and no compression. A long action takes short wall time but long game time: reading a book might take 30 real seconds, which is GameTimeFactor × 30 game seconds.
 
-A stopped server, single-player included, is a stopped world: only a running server has a running world. An empty but running server keeps running, and its abstract hordes keep moving across the region graph.
+An empty running server keeps advancing game time; a stopped server, single-player included, does not.
 
 ## Why
 Per-player time bubbles are incoherent in a shared world, and "compress when everyone consents" makes one player's choice everyone's problem. A constant factor keeps the feeling of long actions with one rule that holds everywhere. Catching a closed world up on load would add a catch-up mechanism and its costs for little; freezing keeps one rule.

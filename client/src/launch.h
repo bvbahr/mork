@@ -27,7 +27,7 @@ typedef struct Options {
     const char *shot_path;
     /* The folder the windowed client writes each content viewpoint's shot to, as `<viewpoint>.png`,
        as its camera holds the viewpoint; nullptr for none. A client asked for them flies every
-       viewpoint before it quits. */
+       viewpoint before it quits, so it must not be run for play (options_for_play). */
     const char *viewpoint_shots_dir;
     /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, comma
        separated and in order, each once such a button is up: the scenarios play the player's part
@@ -44,13 +44,22 @@ typedef struct Options {
        none. */
     uint32_t break_every;
     uint32_t place_every;
-    /* Ticks a visit listens to; 0 leaves it to the content. */
+    /* Ticks a visit listens to; 0 leaves it to the content. Whether --ticks was given is
+       `ticks_given`, whatever its value: the windowed client given neither it nor --shot is asked
+       for play (options_for_play), and one given --ticks 0 is not. Content that measures a viewpoint
+       refuses --ticks, as its window ends the visit. */
     uint64_t ticks;
+    bool ticks_given;
     uint32_t latency_ms;
     uint32_t loss_permille;
     uint64_t seed;
     /* The headless client crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
+    /* The headless client's pitch, in turns above level (below when negative), which it tells the
+       server every tick of the visit so that others see its player look up or down: the scenarios
+       play a pitched player with it. Without `pitch_given` it tells the server nothing. */
+    float pitch_turns;
+    bool pitch_given;
     /* The unpacked skelly-assets the actors are loaded from. */
     const char *assets_dir;
     /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
@@ -64,6 +73,13 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
 /* The client's content, as the core read and validated it, with the actors the command line gives.
    False, after saying why on stderr, when it is unusable. */
 bool settings_load(const Options *options, MorkSettings *settings);
+
+/* Whether the command line asks for play: it gives neither --shot nor --ticks, whatever the value
+   of --ticks. The windowed client then runs for play unless the content measures a viewpoint
+   (window_main.c's for_play): the camera is the player's eyes, and the visit stays in the world
+   until the player quits, as leaving would end the session under their keys. Any other run is a
+   scenario's, whose camera flies the content's viewpoints. */
+bool options_for_play(const Options *options);
 
 /* Ticks a visit listens to: the command line's, else the content's. */
 uint64_t visit_ticks(const Options *options, const MorkSettings *settings);

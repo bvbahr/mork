@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mork_content::{compile_searching, validate, write};
+use mork_content::{compile, validate, write};
 
 /// The repository's `content` folder, which a test's set imports from as its library path, so that
 /// no path of the host's is written into Jsonnet source.
@@ -22,7 +22,7 @@ pub fn overlaid(into: &Path, name: &str, changes: &str) -> Result<PathBuf, Strin
     );
     std::fs::write(&set, source).map_err(|error| error.to_string())?;
     let folder = into.join(name);
-    write(&compile_searching(&set, &[&content()])?, &folder)?;
+    write(&compile(&set, &[&content()])?, &folder)?;
     validate(&folder)?;
     Ok(folder)
 }
