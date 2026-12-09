@@ -1,12 +1,12 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - agent (drive coder)
 created: 2026-12-09
 success_criteria:
   - The per-step times of main's green CI runs since CI_TEST_BUDGET_SECONDS was set (ca0c3bd1) are tabulated here, about 5 runs including 48260931457 and 48265197965, naming the counted steps that grew
-  - 'Two CI runs of task/ci-headroom are green, their "the suite but its drawn steps took" line about 95 s or less on a typical runner and under the 105 s budget on a slow one; the rust step''s remaining swing with the runner is tracked by the Harvest''s backlog line (re-scoped by the lead after review)'
+  - Two CI runs of task/ci-headroom are green, their "the suite but its drawn steps took" line about 95 s or less on a typical runner and under the 105 s budget on a slow one; the rust step's remaining swing with the runner is tracked by the Harvest's backlog line (re-scoped by the lead after review)
   - 'No test is lost: the nextest count and every suite step of those runs match main''s, or a test moved to a named suite run is named here with why'
   - CI_TEST_BUDGET_SECONDS stays 105 in mise.toml
 ---
@@ -72,9 +72,9 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: CI's rust tests step swings 67-78 s with the runner and is bound by the sum of its tests' times over the runner's four threads (about 350 s of tests, most paced by the server's ticks: the view distance walked 40 s, the two roof scenarios 31-33 s, the eight-player scenarios 13-20 s), so on the slowest runners the counted suite still reads about 97-98 s of 105 (task/ci-headroom, CI 48274027087 and 48271304006); the next suite growth there needs cheaper tick-paced scenarios, or one that cannot fit moved to a named run as D-4DCUEZRCVRYPM5K4 allows.
-- [ ] learning: stamp.sh's `load` runs top over half a second of frames, a little over half a second a stamp begin or end (about 0.6 s each in stamp-test, locally and on CI), so a test of what a stamp end does reads a stand-in for top and keeps the machine's own load to the one real stamp it needs (scripts/stamp-test.sh, task/ci-headroom).
-- [ ] perf: CI's counted suite steps from 102 s on main's 48271141945 to 88 s on a typical runner (48276196534) and 97 s on a slow one (48274027087); stamp enforcement 14 s to 5-7 s.
+- [x] backlog: CI's rust tests step swings 67-78 s with the runner and is bound by the sum of its tests' times over the runner's four threads (about 350 s of tests, most paced by the server's ticks: the view distance walked 40 s, the two roof scenarios 31-33 s, the eight-player scenarios 13-20 s), so on the slowest runners the counted suite still reads about 97-98 s of 105 (task/ci-headroom, CI 48274027087 and 48271304006); the next suite growth there needs cheaper tick-paced scenarios, or one that cannot fit moved to a named run as D-4DCUEZRCVRYPM5K4 allows.
+- [x] learning: stamp.sh's `load` runs top over half a second of frames, a little over half a second a stamp begin or end (about 0.6 s each in stamp-test, locally and on CI), so a test of what a stamp end does reads a stand-in for top and keeps the machine's own load to the one real stamp it needs (scripts/stamp-test.sh, task/ci-headroom).
+- [x] perf: CI's counted suite steps from 102 s on main's 48271141945 to 88 s on a typical runner (48276196534) and 97 s on a slow one (48274027087); stamp enforcement 14 s to 5-7 s.
 
 ## Log
 - 2026-12-09 initialized
@@ -84,3 +84,5 @@ Done on the branch, left in execute for the lead: review, merge, then finalize w
 - 2026-12-09 merged origin/main (de54ae44): main's run_waited and gated_wait with the 0.05 s sample; stamp-test's two comments on the load sample made one
 - 2026-12-09 review fixes: criterion 2 re-scoped, the wait count, the learning's figure
 - 2026-12-09 evidence replaced with the post-merge runs 48274027087 and 48276196534 against main's 48271141945
+- 2026-12-09 harvested: backlog B-VOT7 (the tick-paced rust scenarios), a learning on the stamp's load sample. perf: CI's counted suite 102 s to 88 s typical and 97 s slow; stamp enforcement 14 s to 5-7 s
+- 2026-12-09 phase execute → finalize
