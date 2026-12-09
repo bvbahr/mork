@@ -153,3 +153,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: merged task/keys-stop; drive: merge 2 of 3 since the review at 36b5990
 - 2026-12-09 drive: merged task/validate-one-way (API 22); drive: merge 3 of 3 since the review at 36b5990, overarching review 7 is due
 - 2026-12-09 drive: overarching review 7 (pi) at f2259a0: 7 findings, all applied (records fixed, B-UTNSYI7UAKWH5JEE, B-JBYTBGQYNZ6XL2LA); the count restarts
+- 2026-12-09 drive: merged task/api-version-bumps (the build-stamped MORK_API_DIGEST; CI 48193309929 green on 602ccd8); drive: merge 1 of 3 since the review at 2d9d36a
