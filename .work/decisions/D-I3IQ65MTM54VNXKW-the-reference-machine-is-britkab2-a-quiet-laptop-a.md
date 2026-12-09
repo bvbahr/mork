@@ -7,12 +7,12 @@ read_if:
   - a criterion names a machine to measure on
   - you deploy a run to the reference machine
 refs:
-  - scripts/env.sh#renderer_needed
-  - scripts/budget.sh#budget_logs_hold
+  - tools/harness/src/verdict.rs#logs_hold
   - scripts/budget.sh#budget_run_verdict
   - scripts/env.sh#display_needed
   - scripts/deploy.sh
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
+  - tools/harness/src/verdict.rs#run_verdict
   - scripts/bundle-run.sh
   - scripts/budget.sh#budget_run_measures
 supersedes:

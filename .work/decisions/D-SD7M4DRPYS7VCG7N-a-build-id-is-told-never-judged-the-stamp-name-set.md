@@ -6,7 +6,7 @@ read_if:
   - you change how a build is named or stamped
 refs:
   - core/build.rs
-  - scripts/stamp.sh
+  - tools/harness/src/identity.rs
   - scripts/build.sh
   - core/src/identity/build_id.rs#BUILD_ID
 ---

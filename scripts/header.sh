@@ -1,7 +1,8 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Generates the core's C header from the Rust source into the build folder. It is never committed.
 # A failed generation leaves no header behind, so a stale one cannot pass for a fresh one.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
 mkdir -p "$include_dir"

@@ -1,6 +1,7 @@
-#!/bin/sh
+#!/usr/bin/env bash
 #MISE description="Compile the content sets, unpack the pinned assets, then build the core, its header, the server and both clients for Linux (zig cc)"
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/../scripts/env.sh"
 # The runs that build first (run, frame, shot, bench) read a compiled set and draw the actors from
 # the unpacked assets, so the build task makes both for the checkout. build.sh does not: the suite

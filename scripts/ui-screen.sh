@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # The standing UI scenario: the windowed client held on the screen of a join the server declines,
 # which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
 # UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
@@ -9,8 +9,9 @@
 # name, it waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's
 # gate, budget_run_wait and budget_run_verdict; D-I3IQ65MTM54VNXKW), as a frame run is. Like one, it
 # needs a real display (display_needed), and is refused when that display's GL is a software renderer
-# (renderer_needed, in the gate's verdict).
-set -eu
+# (the gate's verdict, the harness's: tools/harness/src/verdict.rs).
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
 frames=${1:-$frames_standing_ticks}
@@ -21,7 +22,7 @@ mkdir -p "$run_dir"
 cd "$here"
 budget_run_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
-"$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
 server_log=$run_dir/ui-screen-server.log
 # Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
@@ -47,7 +48,7 @@ timing ui-script ['
 # a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
 run_status=$status
 [ "$server_status" -eq 0 ] || run_status=1
-budget_stamp_end "$stamp" $$ "$run_status" "$log" "$render_path"
+harness stamp-end "$stamp" $$ "$run_status" "$log" "$render_path" || exit $?
 cat "$stamp"
 grep -E '^display: ' "$log" || true
 grep -F -- "$reported" "$log" || true

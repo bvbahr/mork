@@ -1,5 +1,5 @@
 use super::{ActorsContent, KindModel, MAX_ACTOR_KINDS};
-use crate::content::{AssetsContent, Content, PeerShared, validate_entry_key, within};
+use crate::content::{AssetsContent, Content, PeerShared, validate_entry_key, validate_file_name, within};
 
 impl std::fmt::Display for KindModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,17 +42,6 @@ impl ActorsContent {
                 ))
             }
         })
-    }
-}
-
-/// Fails with the reason when `name` is not one path component: a content value never reaches
-/// outside the asset folder.
-fn validate_file_name(what: &str, name: &str) -> Result<(), String> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-    if !name.is_empty() && name.chars().all(plain) && !name.starts_with('.') {
-        Ok(())
-    } else {
-        Err(format!("{what} {name:?} is not a plain file name"))
     }
 }
 

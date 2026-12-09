@@ -3,7 +3,7 @@ date: 2026-12-09
 read_if:
   - you take a lock exclusively that builds take shared
 refs:
-  - scripts/budget.sh#budget_wait_lock
+  - tools/harness/src/lock.rs#take
 ---
 
 # L-FXIA5XY2XRURSIEF An exclusive flock waits behind every shared one asked for after it

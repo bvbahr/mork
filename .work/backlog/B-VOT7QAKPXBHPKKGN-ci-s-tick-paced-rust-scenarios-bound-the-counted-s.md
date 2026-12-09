@@ -10,3 +10,4 @@ CI's rust tests step swings 67-78 s with the runner and is bound by the sum of i
 
 ## Notes
 - The next suite growth there needs cheaper tick-paced scenarios, or one that cannot fit moved to a named run as D-4DCUEZRCVRYPM5K4 allows.
+- a run went over at 107 s, the suite but its drawn steps, with every test passing (48278649135, task/release-text)

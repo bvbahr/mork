@@ -6,7 +6,7 @@ read_if:
   - you add a measured run or a stamp part
 refs:
   - scripts/budget.sh#budget_run_verdict
-  - scripts/env.sh#renderer_needed
+  - tools/harness/src/verdict.rs#run_verdict
   - server/src/generation.rs#work
   - scripts/env.sh#display_needed
   - scripts/play.sh
@@ -14,7 +14,7 @@ refs:
   - capi/src/state.rs#pump
   - core/src/workers.rs#work
   - scripts/frame.sh
-  - scripts/stamp.sh
+  - tools/harness/src/stamp.rs
   - client/src/gpu.c#gpu_report
   - capi/src/timings.rs#MorkTiming::clock
   - capi/src/ffi.rs#mork_core_timing_info

@@ -4,6 +4,8 @@ use crate::identity::{Identified, IdentityHasher};
 
 mod validate;
 
+pub use validate::validate_release;
+
 /// `assets.json`: the release the art comes from and the asset packs the game wants of it; which of their
 /// models a kind is drawn as is the kind's (`KindContent::model`).
 /// The server announces its asset packs, and the content identities cover all of it. `PeerShared`: a

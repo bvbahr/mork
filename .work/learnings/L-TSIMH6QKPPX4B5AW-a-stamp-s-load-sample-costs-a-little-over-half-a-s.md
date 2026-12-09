@@ -3,7 +3,7 @@ date: 2026-12-09
 read_if:
   - you write a test that begins or ends stamps
 refs:
-  - scripts/stamp-test.sh
+  - tools/harness/src/machine.rs#BUSIEST_SAMPLE
 ---
 
 # L-TSIMH6QKPPX4B5AW A stamp's load sample costs a little over half a second, so stamp tests read a stand-in for top

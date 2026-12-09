@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use mork_core::content::AssetsContent;
+use mork_core::content::{AssetsContent, validate_file_name, validate_release};
 
 /// A file of the release and the digest it must have.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -64,16 +64,16 @@ impl Pin {
 
     fn validate(&self) -> Result<(), PinError> {
         if !is_lower_hex(&self.commit, 40) {
-            return Err(PinError::Invalid(format!("commit '{}' is not 40 lowercase hex digits", self.commit)));
+            return Err(PinError::Invalid(format!("commit {:?} is not 40 lowercase hex digits", self.commit)));
         }
+        // The tag and each file's name become URL segments, and a name a path too, so each must stay
+        // one plain component.
+        validate_release(&self.tag).map_err(PinError::Invalid)?;
         for (name, file) in self.files() {
-            // The name becomes a path and a URL segment, so it must stay one plain component.
-            if file.file.is_empty() || matches!(file.file.as_str(), "." | "..") || file.file.contains(['/', '\\']) {
-                return Err(PinError::Invalid(format!("{name}: file '{}' is not a plain file name", file.file)));
-            }
+            validate_file_name("file", &file.file).map_err(|why| PinError::Invalid(format!("{name}: {why}")))?;
             if !is_lower_hex(&file.sha256, 64) {
                 return Err(PinError::Invalid(format!(
-                    "{name}: sha256 '{}' is not 64 lowercase hex digits",
+                    "{name}: sha256 {:?} is not 64 lowercase hex digits",
                     file.sha256
                 )));
             }
@@ -144,18 +144,32 @@ mod tests {
 
     #[test]
     fn a_file_name_that_could_leave_the_cache_is_refused() {
-        // The names are spliced into JSON text, so a backslash is written escaped.
-        for name in ["../a.tar.gz", "a/b", ".", "..", r"a\\b", ""] {
-            let text = pin_text(HEX40, HEX64).replace("a.tar.gz", name);
-            assert!(Pin::parse(&text).is_err(), "{name:?} should be refused");
+        for file in ["../a.tar.gz", "a/b", ".", "..", r"a\b", ".hidden", ""] {
+            // The names are spliced into JSON text, so a backslash is written escaped.
+            let text = pin_text(HEX40, HEX64).replace("a.tar.gz", &file.replace('\\', r"\\"));
+            let refused = PinError::Invalid(format!("a: file {file:?} is not a plain file name"));
+            assert_eq!(Pin::parse(&text), Err(refused), "{file:?}");
+        }
+    }
+
+    /// The tag is a URL segment as a file's name is, held to the release's own check.
+    #[test]
+    fn a_tag_that_is_no_plain_tag_is_refused() {
+        for tag in ["..", "v1/x"] {
+            let text = pin_text(HEX40, HEX64).replace(r#""tag":"v1""#, &format!(r#""tag":"{tag}""#));
+            let refused =
+                format!("release {tag:?} is not a plain tag: A-Z, a-z, 0-9, '_', '-' and '.', the first not '.'");
+            assert_eq!(Pin::parse(&text), Err(PinError::Invalid(refused)), "{tag:?}");
         }
     }
 
     #[test]
     fn a_short_or_uppercase_digest_is_refused() {
-        assert!(Pin::parse(&pin_text(HEX40, "abc")).is_err());
+        let short = PinError::Invalid(r#"manifest: sha256 "abc" is not 64 lowercase hex digits"#.to_owned());
+        assert_eq!(Pin::parse(&pin_text(HEX40, "abc")), Err(short));
         assert!(Pin::parse(&pin_text(HEX40, &HEX64.to_uppercase())).is_err());
-        assert!(Pin::parse(&pin_text("abc", HEX64)).is_err());
+        let commit = PinError::Invalid(r#"commit "abc" is not 40 lowercase hex digits"#.to_owned());
+        assert_eq!(Pin::parse(&pin_text("abc", HEX64)), Err(commit));
     }
 
     #[test]

@@ -17,3 +17,4 @@ D-CBCY4M2MH23FPM7A's budgets were set on rob1's numbers; D-I3IQ65MTM54VNXKW move
 - Re-fit terrain's GPU cost on runs drawn, which the measured window now reports beside live pages (task/runs-drawn); L-GD2FKL5WRNUN7H5R's per-page fit was made before the client drew runs.
 - The pump, actors' pump and worker-job figures are thread CPU from task/pump-cpu on; earlier ones were wall and do not compare.
 - The generation work figures (`generation_work`, formerly `world_work`) are thread CPU from task/generation-cpu on; earlier ones were wall and do not compare. GENERATION_WORK_P99_LIMIT's 8 ms was set on wall time and is re-judged here; the first reference machine run read p99 0.28 to 1.0 ms across the world scenarios.
+- The UI's text is Dear ImGui's (task/readable-font): its glyphs are baked once and each frame adds a few hundred quads to the UI's draw list, with ImGui's Render in the Draw timing; its frame cost is measured with the frame scenario here.

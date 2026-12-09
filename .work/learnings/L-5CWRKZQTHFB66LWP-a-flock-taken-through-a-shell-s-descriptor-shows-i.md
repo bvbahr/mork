@@ -3,7 +3,7 @@ date: 2026-12-09
 read_if:
   - you check whether a process holds a flock
 refs:
-  - scripts/budget.sh#budget_lock_held
+  - tools/harness/src/lock.rs#held
 ---
 
 # L-5CWRKZQTHFB66LWP A flock taken through a shell's descriptor shows in fdinfo, not under the flock that took it

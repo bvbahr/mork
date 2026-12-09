@@ -1,10 +1,11 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Measures one long visit: the server's tick and bandwidth counters and the client's link counters.
 # `bench.sh [ticks]`. It reports, under the run's stamp; the budgets that would judge the numbers are
 # not set yet. When it measures, as budget.sh's budget_run_measures says by its name, it waits for a
 # quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait
 # and budget_run_verdict; D-I3IQ65MTM54VNXKW).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
 ticks=${1:-400}
@@ -12,7 +13,7 @@ mkdir -p "$run_dir"
 cd "$here"
 budget_run_wait bench
 stamp=$run_dir/bench.stamp
-"$here/scripts/stamp.sh" begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
 log=$run_dir/bench-server.log
 server_start "$log" 120
@@ -28,7 +29,7 @@ run_status=$status
 # did meanwhile, and the run is judged void before anything fails it, as a frame run is
 # (frames_judge): a governor or power line that changed, or a loaded host, voids the run whatever its
 # client or server did.
-budget_stamp_end "$stamp" $$ "$run_status"
+harness stamp-end "$stamp" $$ "$run_status" || exit $?
 cat "$stamp"
 grep -E '^(heard|link)' "$client_log" || true
 echo "server:"

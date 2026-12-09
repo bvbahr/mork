@@ -1,10 +1,11 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Writes a file's bytes as a C source the client links, and prints the source's path:
 # `embed.sh <file> <symbol>`, defining `const unsigned char <symbol>[]` and
 # `const size_t <symbol>_bytes`. The source goes in a folder of the third-party store (env.sh's
 # third_party), named by a key of all it is made from: the file's name and bytes, the symbol and
 # this script. It is never committed. A folder that exists holds the whole source.
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 file=$1 symbol=$2
 [ -s "$file" ] || { echo "embed: $file is missing or empty" >&2; exit 1; }
@@ -16,7 +17,7 @@ if [ ! -d "$dir" ]; then
     mkdir -p "$(dirname "$dir")"
     made=$(mktemp -d "$dir.XXXXXX")
     trap 'rm -rf -- "$made"' EXIT
-    # An interrupted write leaves no half folder in the store: dash runs the EXIT trap only on exit.
+    # An interrupted write leaves no half folder in the store: an interrupt exits, which runs the EXIT trap.
     trap 'exit 130' INT
     trap 'exit 143' TERM
     {

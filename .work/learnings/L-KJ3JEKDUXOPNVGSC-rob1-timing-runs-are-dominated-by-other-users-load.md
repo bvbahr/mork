@@ -3,7 +3,7 @@ date: 2026-12-07
 read_if:
   - you read or compare a timing measured on rob1
 refs:
-  - scripts/stamp.sh#others
+  - tools/harness/src/stamp.rs#others
 ---
 
 # L-KJ3JEKDUXOPNVGSC rob1 timing runs are dominated by other users' load bursts

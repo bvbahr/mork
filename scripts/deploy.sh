@@ -1,14 +1,14 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Runs a measurement or check on the reference machine from a bundle built here, on the build host:
 # `deploy.sh <unit> <run> [args]`; bundle-run.sh --list names the runs.
-# Builds, ships the bundle to a folder named after the unit, the bundle's name (see stamp.sh) and the
+# Builds, ships the bundle to a folder named after the unit, the bundle's name (`harness stamp`) and the
 # run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
 # the target's folder is removed afterwards, and the exit status is the run's, except that logs that
 # did not come back fail, and so do logs that hold no complete stamp, unless the target's answer in
 # them says the run measures nothing. That answer comes back in the logs (bundle-run.sh), as only the
 # run's own environment there, MORK_DEPLOY_ENV's display or software render among it, decides it
-# (budget.sh's budget_run_measures, budget_logs_hold).
+# (budget.sh's budget_run_measures, `harness logs-hold`).
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
 # build here does, what deploy does on the target besides the run holds the target's shared
@@ -27,7 +27,8 @@
 #                       picks its discrete GPU
 # The run there is told the target's lock as MORK_MEASURE_LOCK, which it takes so (bundle-run.sh,
 # budget.sh), and is given a trial's rung variables set here (forwarded, below).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
 
@@ -35,8 +36,10 @@ die() { echo "deploy: $*" >&2; exit 2; }
 
 # Under a caller's flock(1) of this host's lock deploy would wait for itself: on its build's shared
 # hold behind the caller's exclusive one, or on the run's exclusive hold when the target is this host.
-if [ -n "${MORK_MEASURE_LOCK:-}" ] && [ "$(budget_lock_held "$MORK_MEASURE_LOCK")" != none ]; then
-    die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
+if [ -n "${MORK_MEASURE_LOCK:-}" ]; then
+    # Assigned first, so that a harness that did not build fails deploy rather than answer.
+    held=$(harness lock-held "$MORK_MEASURE_LOCK")
+    [ "$held" = none ] || die "deploy takes its locks itself; run it bare, not under a flock of $MORK_MEASURE_LOCK"
 fi
 
 runs=$("$here/scripts/bundle-run.sh" --list)
@@ -131,7 +134,7 @@ began=$(date +%s)
 bundle=$("$here/scripts/bundle.sh")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
-version=$("$here/scripts/stamp.sh" part "$bundle/provenance" name)
+version=$(harness stamp part "$bundle/provenance" name)
 
 folder=$(quote "$remote_root/$unit-$version-$run")
 remote "$(locked "rm -rf -- $folder && mkdir -p -- $folder")"
@@ -158,7 +161,7 @@ if [ ! -d "$logs/run" ]; then
     [ "$status" -ne 0 ] || status=1
 else
     # Logs with no complete stamp are no measurement's, and fail unless they say the run measures nothing.
-    budget_logs_hold "$logs/run" "$run" || [ "$status" -ne 0 ] || status=1
+    harness logs-hold "$logs/run" "$run" || [ "$status" -ne 0 ] || status=1
 fi
 echo "logs: $logs"
 echo "deploy: $run took $(($(date +%s) - began)) s from start to logs back, exit $status"

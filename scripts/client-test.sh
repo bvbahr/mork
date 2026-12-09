@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
 # First, a client whose header carries another digest than its core's, which must stop before the
 # core writes anything. Then the scenarios, each for a player whose folder is named in more than
@@ -8,7 +8,8 @@
 # server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
 # which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in
 # (MORK_WINE=1 for the suite).
-set -eu
+set -euo pipefail
+shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 variant=${1:-linux}
 run_dir=$run_dir/client-$variant
@@ -42,6 +43,9 @@ player() { echo "$run_dir/spieler-äö-日本/$1-player"; }
 # logged_key <log>: the key the server logging to <log> said it holds, in the one text form the
 # client shows a key in too.
 logged_key() { tr -d '\r' < "$1" | sed -n 's/^key //p'; }
+# Its checks of a log read the file itself, not tr's output (pipefail would fail a check whose grep
+# found its line and closed the pipe early): a wine client's carriage returns end its lines, after
+# what each pattern matches.
 
 # start_server <name> [sessions [content folder [address]]]: serves that many sessions (one by
 # default), then exits, on the base set unless a folder says otherwise, on a free local port
@@ -77,7 +81,7 @@ run_client() {
     timeout 60 $runner "$client" --content "$short_view_distance" --player "$(player "$name")" "$@" "$server_addr" \
         > "$run_dir/client-$name.log" 2>&1 \
         || { echo "FAIL: client $name:" >&2; cat "$run_dir/client-$name.log" >&2; return 1; }
-    tr -d '\r' < "$run_dir/client-$name.log" | grep -q '^visit-result OK' \
+    grep -q '^visit-result OK' "$run_dir/client-$name.log" \
         || { echo "FAIL: client $name did not report OK" >&2; return 1; }
 }
 
@@ -129,7 +133,7 @@ if [ "$variant" = windows ]; then
         "set APPDATA=$(wine_path "$appdata")&& $(wine_path "$client") --content $(wine_path "$short_view_distance") --ticks 10 $server_addr" \
         > "$run_dir/client-appdata.log" 2>&1 \
         || { echo "FAIL: client appdata:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
-    tr -d '\r' < "$run_dir/client-appdata.log" | grep -q '^visit-result OK' \
+    grep -q '^visit-result OK' "$run_dir/client-appdata.log" \
         || { echo "FAIL: client appdata did not report OK:" >&2; cat "$run_dir/client-appdata.log" >&2; exit 1; }
     stop_server 1 1 0 0
     [ -s "$appdata/mork/player.key" ] || { echo "FAIL: no key under the APPDATA $appdata" >&2; exit 1; }
@@ -146,12 +150,12 @@ timeout 60 $runner "$client" --content "$base" --player "$(player declined)" --t
 status=$?
 set -e
 [ "$status" -eq 1 ] || { echo "FAIL: a declined join ended with status $status, not 1" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^declined: .*asset packs differ' \
+grep -q '^declined: .*asset packs differ' "$run_dir/client-declined.log" \
     || { echo "FAIL: the client was not told why it was declined:" >&2; cat "$run_dir/client-declined.log" >&2; exit 1; }
 stop_server 1 0 1 0
 grep -q '^declined by reason: .* structural 1 ' "$server_log" \
     || { echo "FAIL: the server did not count the structural decline:" >&2; cat "$server_log" >&2; exit 1; }
-tr -d '\r' < "$run_dir/client-declined.log" | grep -q '^server: build .*, asset packs .*skelly.skewed' \
+grep -q '^server: build .*, asset packs .*skelly.skewed' "$run_dir/client-declined.log" \
     || { echo "FAIL: the client did not say which server declined it:" >&2; exit 1; }
 echo "ok: declined join"
 
@@ -168,9 +172,9 @@ kill "$server_pid"
 wait "$server_pid" 2> /dev/null || true
 [ "$status" -eq 1 ] || { echo "FAIL: a changed key ended with status $status, not 1" >&2; exit 1; }
 told="the server's key changed: it offers $(logged_key "$server_log"), the player trusted $trusted_key"
-tr -d '\r' < "$run_dir/client-changed.log" | grep -qF "$told" \
+grep -qF "$told" "$run_dir/client-changed.log" \
     || { echo "FAIL: the client did not refuse the changed key with both servers' keys as they log them:" >&2; cat "$run_dir/client-changed.log" >&2; exit 1; }
-! tr -d '\r' < "$run_dir/client-changed.log" | grep -q '^joined' \
+! grep -q '^joined' "$run_dir/client-changed.log" \
     || { echo "FAIL: the client joined a server whose key changed" >&2; exit 1; }
 echo "ok: changed key refused"
 
@@ -214,10 +218,10 @@ killed_log=$run_dir/client-killed.log
 timeout 60 $runner "$client" --content "$base" --player "$(player killed)" --ticks 1000000 "$server_addr" > "$killed_log" 2>&1 &
 killed_pid=$!
 for _ in $(seq 100); do
-    tr -d '\r' < "$killed_log" | grep -q '^joined' && break
+    grep -q '^joined' "$killed_log" && break
     sleep 0.1
 done
-tr -d '\r' < "$killed_log" | grep -q '^joined' || { echo "FAIL: the doomed client never joined" >&2; exit 1; }
+grep -q '^joined' "$killed_log" || { echo "FAIL: the doomed client never joined" >&2; exit 1; }
 # The pid is timeout's, so the signal goes to the client it runs.
 pkill -KILL -P "$killed_pid"
 wait "$killed_pid" 2> /dev/null || true
