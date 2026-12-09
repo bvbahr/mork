@@ -217,7 +217,7 @@ fn two_clients_see_each_other_move_and_leave() {
 
     drop(walker);
     wait_for("the walker to be gone from the watcher's world", || other_offset(&mut watcher), Option::is_none);
-    let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_held == 1);
+    let stats = wait_for("the server to free the seat", || server.stats(), |stats| stats.seats_taken == 1);
     assert_eq!(stats.sessions_ended_lost, 0);
     server.stop();
 }
