@@ -4,6 +4,7 @@ parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
+awaiting: owner
 created: 2026-12-09
 success_criteria:
   - 'Every line of the window''s own text (screen_text) is drawn over a backing, and the UI''s windows over the same backing colour: one value, the look''s, set once in Dear ImGui''s style'
@@ -38,10 +39,14 @@ The owner (2026-12-09, judging readable-font): the font reads well; the UI's tex
 
 
 ## Next
-CI on task/text-backing; fetch its shots into the scratchpad's U-text-backing/after, set beside before; the owner judges the look.
+Awaiting the owner: judge the backing in the before/after shots (or in play); its colour and opacity are content (look.backing_colour, look.backing_opacity_percent).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criterion 1: 88df7d4a sets look.backing once as ImGuiCol_WindowBg (ui_render_configure); screen_text_line draws a WindowBg rect, line high, FramePadding.x at the sides, behind each line; the after shots show every HUD line backed and the windows on the same colour
+- criterion 2: look.backing_colour [15,15,15] and look.backing_opacity_percent 75 in content/local/ui.libsonnet; the content check bounds the opacity to 0..=100 (core content::ui test the_backing_is_from_clear_to_opaque, run locally and in CI)
+- criterion 3: before from main's CI 48285981621 in /tmp/claude-1001/s/201058435993/scratchpad/U-text-backing/before, after from CI 48289147164 in /tmp/claude-1001/s/201058435993/scratchpad/U-text-backing/after; pale sky: shots-linux/window-smoke.png, terrain: shots-linux/doll-grounded.png and crowd.png, window: shots-linux/window-ui-shots/changed.png. At 75% a window lets the HUD lines behind it show faintly (changed.png). The owner judges the look
+- criterion 4: CI 48289147164 on 88df7d4a green, linux (check, test, scenarios) and windows
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,7 +55,11 @@ CI on task/text-backing; fetch its shots into the scratchpad's U-text-backing/af
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: the crosshair mark has no backing; if it is lost against pale sky or stone, give it an outline or shadow rather than a box (task/text-backing left it out, a box hides the block aimed at)
+- [ ] learning: the client's shots under a viewpoint folder are the offscreen scene alone; the HUD and UI windows are only in the window's own shot (<scenario>.png), which is where text evidence is
+- [ ] perf: a filled rectangle and one more text measure per screen_text line (about 20 lines a frame, 4 vertices each) on the background draw list; the windows' background was drawn already. No allocation (the draw heap is fixed); not measured, as it is noise beside the frame's draw list. Gap: none
 
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 CI 48289147164 green; before/after shots in the scratchpad's U-text-backing; awaits the owner's look
