@@ -137,3 +137,4 @@ Now: step 1 is on task/harness-step1 with main merged (de54ae44, measure-gate's 
 - 2026-12-09 merged origin/main (43ac78cc: ci-headroom's harvest); L-TSIMH6QKPPX4B5AW's repoint added to the Harvest
 - 2026-12-09 CI green after the port: run 48281217900 on 093bc65a (linux and windows)
 - 2026-12-09 second Fable review (accept, no Must) answered: merged origin/main (abdbdbc3: renderer-check's harvest, L-TSIMH6QKPPX4B5AW, loader-counts); the Harvest's D-I3IQ ref removed rather than doubled, B-QCG4's line, L-TSIM's exact text, D-I3IQ's line 41 and L-AHDU's read_if; Next and the counts; DESIGN.md's step 1 names what budget.sh keeps; comments reflowed; the two one-second tests kept, as both judge whole seconds (Evidence)
+- 2026-12-09 CI green on current main: run 48284818645 on 88c05b53 (linux 6m33s, windows 2m35s)
