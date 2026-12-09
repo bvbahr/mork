@@ -26,11 +26,11 @@
 //! and a body whose length the tag fixes, followed by trailing bytes whose length some bodies
 //! state and the tag bounds (`Tag::trailing_len`).
 //!
-//! The protocol version travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
-//! another version is answered with `Declined`, a reason it can show, where a refused ALPN could
+//! The protocol digest travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
+//! another protocol is answered with `Declined`, a reason it can show, where a refused ALPN could
 //! only fail its connection attempt, which a player cannot tell from an unreachable server. The
 //! ALPN names the layout of `Hello`, `Declined` and the start of `Announce` (its build id and
-//! protocol version), what a peer needs in common to be told no or to say which version it meets.
+//! protocol digest), what a peer needs in common to be told no or to say which protocol it meets.
 
 use bytes::BufMut;
 
@@ -42,17 +42,55 @@ use crate::movement::{ActorState, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
+use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 use crate::world::light::NO_TOP;
 use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::store::{ChunkState, EditEvent};
 
-pub const PROTOCOL_VERSION: u32 = 13;
-pub const ALPN: &[u8] = b"mork/handshake1";
+/// Which protocol this core speaks: a digest of the source that lays its messages out, derived by
+/// the compiler, so that nobody assigns it and no two branches can pick the same one
+/// (D-MCHY5XMDLE43RFHO did the same for the C API). Two peers whose digests differ decline each
+/// other at the hello. Every byte of these files counts, comments too: what a session means is
+/// written here, in the module's doc, so a change to the session, wherever its code lives, is
+/// written here too. A change to the layout made elsewhere, a type's width or a bound, fails
+/// `every_message_is_pinned_so_that_a_change_to_the_wire_moves_its_digest`, whose re-pin, in this
+/// file, moves the digest.
+pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 
-/// An announcement on the wire: the build id, three versions and counts, the two identities, the
-/// asset pack count, and every asset pack's field.
+/// The source that lays the messages out: the messages, the chunk and heights payloads, and the
+/// hashes their digests compare.
+const PROTOCOL_SOURCES: [&[u8]; 4] = [
+    include_bytes!("protocol.rs"),
+    include_bytes!("world/codec.rs"),
+    include_bytes!("world/hash.rs"),
+    include_bytes!("world/sky.rs"),
+];
+pub const ALPN: &[u8] = b"mork/handshake2";
+
+/// FNV-1a over `texts`, each followed by a NUL, without their carriage returns: a checkout that
+/// ends its lines with CR LF builds the digest of one that ends them with LF.
+const fn source_digest(texts: &[&[u8]]) -> u64 {
+    let mut hash = OFFSET_BASIS;
+    let mut text = 0;
+    while text < texts.len() {
+        let bytes = texts[text];
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] != b'\r' {
+                hash = fnv1a_step(hash, bytes[at]);
+            }
+            at += 1;
+        }
+        hash = fnv1a_step(hash, 0);
+        text += 1;
+    }
+    hash
+}
+
+/// An announcement on the wire: the build id, the protocol digest, two versions and counts, the
+/// two identities, the asset pack count, and every asset pack's field.
 const ANNOUNCEMENT_BYTES: usize =
-    MORK_BUILD_ID_BYTES + 4 * 3 + 8 * 2 + 1 + MORK_MAX_ASSET_PACKS * MORK_ASSET_PACK_NAME_BYTES;
+    MORK_BUILD_ID_BYTES + 8 + 4 * 2 + 8 * 2 + 1 + MORK_MAX_ASSET_PACKS * MORK_ASSET_PACK_NAME_BYTES;
 
 /// The smallest UDP payload every QUIC path carries (RFC 9000, section 14), which is quinn's
 /// initial MTU and the floor its path MTU discovery never goes below.
@@ -153,8 +191,8 @@ impl Refusal {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Decline {
-    /// The peers speak different versions of this protocol.
-    ProtocolVersion = 1,
+    /// The peers speak different protocols: their protocol digests differ.
+    ProtocolDigest = 1,
     /// Their terrain would differ chunk for chunk.
     WorldgenVersion = 2,
     /// Their content packs (blocks, actor kinds, worldgen), asset packs or schemas differ: a world
@@ -169,7 +207,7 @@ pub enum Decline {
 impl Decline {
     /// Every reason, a function and not a constant because the C header would export the constant.
     pub const fn all() -> [Self; 5] {
-        [Self::ProtocolVersion, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent, Self::ServerFull]
+        [Self::ProtocolDigest, Self::WorldgenVersion, Self::StructuralContent, Self::FullContent, Self::ServerFull]
     }
 
     /// Where this reason sits among `all()`, for a table with one entry for each.
@@ -227,10 +265,10 @@ pub struct ActorsHeader {
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, Debug)]
 pub enum Message {
-    /// The client's first message: the protocol version it speaks, which the server judges before
-    /// it says anything else a client of another version could not read.
+    /// The client's first message: the digest of the protocol it speaks, which the server judges
+    /// before it says anything else a client of another protocol could not read.
     Hello {
-        protocol_version: u32,
+        protocol_digest: u64,
     },
     Bye,
     /// Asks for the state of a chunk, and for its edits and digests from then on. Without `full`,
@@ -239,7 +277,7 @@ pub enum Message {
         pos: ChunkPos,
         full: bool,
     },
-    /// The answer to a `Hello` of the server's own protocol version: what the server is, for the
+    /// The answer to a `Hello` of the server's own protocol digest: what the server is, for the
     /// client to judge and to size its session for. The server has admitted no one yet.
     Announce {
         announcement: MorkAnnouncement,
@@ -398,7 +436,7 @@ impl Tag {
     pub const fn fixed_body_len(self) -> usize {
         match self {
             Self::Bye | Self::Join => 0,
-            Self::Hello => 4,
+            Self::Hello | Self::Tick => 8,
             Self::Declined | Self::Digests | Self::ColumnDigests => 1,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
             Self::Unwant => CHUNK_POS_BYTES,
@@ -411,7 +449,6 @@ impl Tag {
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
-            Self::Tick => 8,
             Self::Edit => CHUNK_POS_BYTES + 4 + 2 + 2 + 8,
         }
     }
@@ -562,7 +599,8 @@ impl<'a> Reader<'a> {
     /// An announcement a peer may send: `None` for one that is cut short or not well formed.
     fn announcement(&mut self) -> Option<MorkAnnouncement> {
         let build_id = self.array()?;
-        let (protocol_version, worldgen_version, block_kinds) = (self.u32()?, self.u32()?, self.u32()?);
+        let protocol_digest = self.u64()?;
+        let (worldgen_version, block_kinds) = (self.u32()?, self.u32()?);
         let content = MorkContentIdentity { structural: self.u64()?, full: self.u64()? };
         let asset_pack_count = u32::from(self.u8()?);
         let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
@@ -571,10 +609,10 @@ impl<'a> Reader<'a> {
         }
         let announcement = MorkAnnouncement {
             build_id,
-            protocol_version,
             worldgen_version,
             block_kinds,
             asset_pack_count,
+            protocol_digest,
             content,
             asset_packs,
         };
@@ -584,9 +622,9 @@ impl<'a> Reader<'a> {
 
 fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     out.put_slice(&announcement.build_id);
-    for version in [announcement.protocol_version, announcement.worldgen_version, announcement.block_kinds] {
-        out.put_u32_le(version);
-    }
+    out.put_u64_le(announcement.protocol_digest);
+    out.put_u32_le(announcement.worldgen_version);
+    out.put_u32_le(announcement.block_kinds);
     out.put_u64_le(announcement.content.structural);
     out.put_u64_le(announcement.content.full);
     out.put_u8(
@@ -843,7 +881,7 @@ impl Message {
                 put_build(out, *build);
             }
             Self::Announce { announcement } => put_announcement(out, announcement),
-            Self::Hello { protocol_version } => out.put_u32_le(*protocol_version),
+            Self::Hello { protocol_digest } => out.put_u64_le(*protocol_digest),
             Self::Declined { reason } => out.put_u8(*reason as u8),
             Self::Want { pos, full } => {
                 put_pos(out, *pos);
@@ -891,7 +929,7 @@ impl Message {
         let body = reader.0;
         let fixed = body.get(..tag.fixed_body_len())?;
         let message = match tag {
-            Tag::Hello => Self::Hello { protocol_version: reader.u32()? },
+            Tag::Hello => Self::Hello { protocol_digest: reader.u64()? },
             Tag::Bye => Self::Bye,
             Tag::Want => {
                 let pos = reader.pos()?;
@@ -992,6 +1030,10 @@ impl Message {
 mod tests {
     use super::*;
     use crate::movement::MAX_PITCH;
+    use crate::world::chunk::air;
+    use crate::world::codec;
+    use crate::world::coords::AREA;
+    use crate::world::sky::{SEEDED, encode_heights};
 
     fn pos() -> ChunkPos {
         ChunkPos::new(-3, 7, i32::MAX)
@@ -1002,7 +1044,7 @@ mod tests {
         build_id[MORK_BUILD_ID_BYTES - 1] = 0;
         let mut announcement = MorkAnnouncement {
             build_id,
-            protocol_version: PROTOCOL_VERSION,
+            protocol_digest: PROTOCOL_DIGEST,
             worldgen_version: 2,
             block_kinds: 300,
             asset_pack_count: 2,
@@ -1043,7 +1085,7 @@ mod tests {
     fn samples() -> Vec<Message> {
         let state = ChunkState { version: 4, hash: u64::MAX };
         vec![
-            Message::Hello { protocol_version: u32::MAX },
+            Message::Hello { protocol_digest: u64::MAX },
             Message::Bye,
             Message::Want { pos: pos(), full: true },
             Message::Want { pos: pos(), full: false },
@@ -1330,7 +1372,7 @@ mod tests {
 
     #[test]
     fn a_decline_of_an_unknown_reason_is_refused() {
-        let mut bytes = Message::Declined { reason: Decline::ProtocolVersion }.encode();
+        let mut bytes = Message::Declined { reason: Decline::ProtocolDigest }.encode();
         for unknown in [0, 6] {
             *bytes.last_mut().expect("not empty") = unknown;
             assert_eq!(Message::decode(&bytes), None);
@@ -1352,19 +1394,73 @@ mod tests {
         assert_eq!(broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'a'), None, "text with no end");
     }
 
-    /// What a peer of any version must still read, so that it can be told no or say which version
+    /// What a peer of any protocol must still read, so that it can be told no or say which protocol
     /// it meets: a change here is a change to the ALPN, in this test and in `ALPN`.
     #[test]
-    fn the_layout_a_peer_of_another_version_must_read_is_pinned_by_the_alpn() {
-        assert_eq!(ALPN, b"mork/handshake1");
+    fn the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn() {
+        assert_eq!(ALPN, b"mork/handshake2");
         // The widths of the fields the announcement is made of: a change moves every byte after it.
         assert_eq!((MORK_BUILD_ID_BYTES, MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS), (20, 33, 8));
-        assert_eq!(Message::Hello { protocol_version: 0x0403_0201 }.encode(), [1, 1, 2, 3, 4]);
+        assert_eq!(Message::Hello { protocol_digest: 0x0807_0605_0403_0201 }.encode(), [1, 1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(Message::Declined { reason: Decline::StructuralContent }.encode(), [10, 3]);
         let announce = announce(&announcement()).encode();
         let mut prefix = vec![11];
         prefix.extend_from_slice(&announcement().build_id);
-        prefix.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+        prefix.extend_from_slice(&PROTOCOL_DIGEST.to_le_bytes());
         assert_eq!(announce[..prefix.len()], prefix[..]);
+    }
+
+    /// Every byte of every sample, folded into one pinned value. The samples hold every tag, at its
+    /// fullest and at its emptiest, and the payloads they carry as opaque bytes are pinned as their
+    /// encoders write them: a chunk in each of its forms and a column's heights. So a change to how
+    /// any message is laid out fails this test, wherever the change was made: a type's width, a
+    /// bound, a chunk's volume, an encoder. Re-pinning the value
+    /// edits this file, which moves `PROTOCOL_DIGEST`, so the change cannot reach a peer unseen.
+    #[test]
+    fn every_message_is_pinned_so_that_a_change_to_the_wire_moves_its_digest() {
+        let tags: Vec<_> = samples().iter().map(Message::tag).collect();
+        let every_tag = (0..=u8::MAX).filter_map(Tag::from_byte);
+        for tag in every_tag {
+            assert!(tags.contains(&tag), "no sample of {tag:?}");
+        }
+        // The announcements carry the digest itself, which is not what this pins.
+        let unannounced = samples().into_iter().map(|message| match message {
+            Message::Announce { announcement } => {
+                Message::Announce { announcement: MorkAnnouncement { protocol_digest: 0, ..announcement } }
+            }
+            other => other,
+        });
+        let mut bytes: Vec<u8> = unannounced.flat_map(|message| message.encode()).collect();
+        // A chunk of runs, and one whose blocks all differ from their neighbours, which goes raw.
+        let mut blocks = air();
+        blocks[..3].fill(MorkBlockId::MAX);
+        codec::encode(&blocks, &mut bytes);
+        for (index, block) in blocks.iter_mut().enumerate() {
+            *block = MorkBlockId::try_from(index % 2).expect("0 or 1");
+        }
+        codec::encode(&blocks, &mut bytes);
+        let mut heights = [SEEDED; AREA];
+        heights[0] = NO_TOP;
+        heights[AREA - 1] = MAX_Y - 1;
+        encode_heights(&heights, &mut bytes);
+        let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
+        assert_eq!(pinned, 13_857_720_751_106_343_336, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+    }
+
+    /// A message defined otherwise in the protocol's source is another digest, while how a
+    /// checkout ends its lines is not.
+    #[test]
+    fn a_changed_message_definition_changes_the_protocol_digest() {
+        let texts = PROTOCOL_SOURCES;
+        let protocol = std::str::from_utf8(texts[0]).expect("the source is text");
+        // The hello's decoder, which comes before this test's own quotation of it.
+        let hello = "protocol_digest: reader.u64()?";
+        let these_tests = protocol.find("mod tests").expect("this module");
+        assert!(protocol.find(hello).is_some_and(|at| at < these_tests), "the hello's decoder");
+        let changed = protocol.replacen(hello, "protocol_digest: u64::from(reader.u32()?)", 1);
+        assert_ne!(source_digest(&[changed.as_bytes(), texts[1], texts[2], texts[3]]), PROTOCOL_DIGEST);
+
+        let crlf = protocol.replace('\n', "\r\n");
+        assert_eq!(source_digest(&[crlf.as_bytes(), texts[1], texts[2], texts[3]]), PROTOCOL_DIGEST);
     }
 }

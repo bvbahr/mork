@@ -59,8 +59,8 @@ pub(crate) async fn serve_session(pending: Pending, shared: Arc<Shared>) {
 /// costs the server nothing, and a full server would still say why the client cannot play.
 async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure> {
     let announcement = &shared.options.announcement;
-    let client_version = session.receive_hello().await?;
-    if let Some(reason) = announcement.protocol_disagreement(client_version) {
+    let client_digest = session.receive_hello().await?;
+    if let Some(reason) = announcement.protocol_disagreement(client_digest) {
         session.decline(reason).await;
         return Ok(Joined::Declined(reason));
     }
