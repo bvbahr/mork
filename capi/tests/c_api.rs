@@ -985,14 +985,14 @@ fn every_timing_code_is_named_with_its_clock_and_no_other_code_is() {
         (result, unsafe { out.assume_init() })
     };
     let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
-    let mut names = Vec::new();
+    let mut seen = Vec::new();
     for code in 0..codes {
-        let (result, named) = info(code);
+        let (result, texts) = info(code);
         assert_eq!(result, MorkResult::Ok, "timing {code}");
-        let (name, clock) = (text_of(&named.name.chars), text_of(&named.clock.chars));
+        let (name, clock) = (text_of(&texts.name.chars), text_of(&texts.clock.chars));
         assert!(!name.is_empty() && !clock.is_empty(), "timing {code} is named {name:?} on {clock:?}");
-        assert!(!names.contains(&name), "{name:?} names two timings");
-        names.push(name);
+        assert!(!seen.contains(&name), "{name:?} names two timings");
+        seen.push(name);
     }
     let (result, frame) = info(MorkTiming::Frame as u32);
     assert_eq!(result, MorkResult::Ok);
