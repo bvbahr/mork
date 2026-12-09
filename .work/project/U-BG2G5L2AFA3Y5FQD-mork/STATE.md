@@ -194,3 +194,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-09 drive: void-rung merged and closed (B-XLIB done). Count since review 14 closed its window at validation-shape: build-provenance, window-clean-end, refusal-bounds and void-rung are 4 merges; review 15 is overdue behind review 14's pi run and covers them all
 - 2026-12-09 drive: deploy-lock merged and closed (B-TEIZ done); 5 merges since review 14's window closed, review 15 overdue
 - 2026-12-09 drive: overarching review 14 at 953efd3, covering review 15's range (716cdd2..de826c8; its first pi run stalled and was stopped): four record and doc fixes applied, backlog B-HKCI, owner calls on drive-calls/2026-12-09-overarching-14. The merge count restarts here
+- 2026-12-09 drive: twist-order merged (batch24, CI 48243784557), harvested into D-GNKQZ3VRTUWMPDFC and closed; merge 1 of 3 since the review at 89b11b8
