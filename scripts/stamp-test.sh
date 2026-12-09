@@ -7,7 +7,8 @@
 # judgement as the run got (budget_stamp_end); that a run that measures is judged void by the same
 # rules, the governor's on a measured run only (budget_run_verdict); and that a run waits for a quiet
 # host (budget_wait_quiet), and is void when none comes within its longest wait or, measured, its
-# governor is not powersave.
+# governor is not powersave, and that one that takes the lock waits without it and judges the load
+# again under it.
 set -eu
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/budget.sh"
@@ -371,28 +372,35 @@ run_judged void "a run that measures and gives its own reason" "$work/counts.sta
 # A run waits for a quiet host before it starts, for at most its longest wait, on made-up cores for
 # its governor. Over short samples: a limit no share exceeds lets it start at once, and one every
 # share exceeds, waited for not at all, leaves it void; a governor other than powersave leaves a
-# measured run void at once, and an unmeasured one starts.
-# waited <start|void> <what> <others' limit in percent> <machine folder> <why the run is void> <exclusive|none>
+# measured run void at once, and an unmeasured one starts. A run that takes the lock is measured,
+# and starts holding it exclusively on a descriptor of its own, which budget_lock_held sees; one
+# whose lock others hold, waited for not at all, is void.
+# waited <start|void> <what> <others' limit in percent> <machine folder> <why the run is void>
+# <the caller's hold: exclusive|shared|none> [take]
 waited() {
     verdict=$1 what=$2
     case $verdict in
         start) want=0 ;;
         void) want=$budget_void ;;
     esac
-    case $6 in
-        exclusive) set -- "$@" flock -x "$lock" ;;
+    waited_limit=$3 waited_sys=$4 waited_why=$5 waited_hold=$6 waited_take=${7-}
+    case $waited_hold in
+        exclusive) set -- flock -x "$lock" ;;
+        shared) set -- flock -s "$lock" ;;
+        *) set -- ;;
     esac
-    waited_limit=$3 waited_sys=$4 waited_why=$5
-    shift 6
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
     MORK_STAMP_SYS=$waited_sys "$@" sh -euc \
-        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 "$3"' \
-        waited "$here" "$waited_limit" "$lock" > "$work/out" 2>&1 || status=$?
+        'here=$1; . "$here/scripts/budget.sh"; budget_quiet_sample=0.2; budget_wait_quiet "the run" "$2" 0 "$3" $4
+        echo "held $(budget_lock_held "$3")"' \
+        waited "$here" "$waited_limit" "$lock" "$waited_take" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "stamp-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     lines=$(grep -c "^the run is void, neither pass nor fail: $waited_why" "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
         || { echo "stamp-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+    [ "$verdict:$waited_take" != start:take ] || grep -qx "held exclusive" "$work/out" \
+        || { echo "stamp-test: $what started without holding the lock exclusively:" >&2; cat "$work/out" >&2; failed=1; }
 }
 waited start "a run waiting on a limit no share exceeds" 1000 "$work/cpus-powersave" "" exclusive
 waited void "a run waiting on a limit every share exceeds, for no longer than a sample" -1 "$work/cpus-powersave" \
@@ -400,5 +408,44 @@ waited void "a run waiting on a limit every share exceeds, for no longer than a 
 waited void "a measured run waiting on a governor other than powersave" 1000 "$work/cpus-performance" \
     "its CPU governor is not powersave, so it did not start: " exclusive
 waited start "an unmeasured run waiting on a governor other than powersave" 1000 "$work/cpus-performance" "" none
+waited start "a run that takes the lock on a limit no share exceeds" 1000 "$work/cpus-powersave" "" none take
+waited void "a run that takes the lock on a governor other than powersave" 1000 "$work/cpus-performance" \
+    "its CPU governor is not powersave, so it did not start: " none take
+waited void "a run that takes the lock others hold, for no longer than a sample" 1000 "$work/cpus-powersave" \
+    "$lock was not free within its longest wait to start" shared take
+
+# A run that takes the lock waits for quiet without it, and judges the load again under it: load
+# that came back by then has it let go of the lock and wait again. A stand-in for stamp.sh gives the
+# shares in turn, quiet, loaded, quiet, quiet, and notes whether the lock was free at each sample.
+fake=$work/fake
+mkdir -p "$fake/scripts"
+printf '%s\n' 0 50 0 0 > "$work/shares"
+: > "$work/samples"
+cat > "$fake/scripts/stamp.sh" << EOF
+#!/bin/sh
+set -eu
+case \$1 in
+    share-over)
+        if flock -x -n '$lock' true; then echo free; else echo held; fi >> '$work/samples'
+        head -n 1 '$work/shares'
+        sed -i 1d '$work/shares'
+        ;;
+    *) exec '$here/scripts/stamp.sh' "\$@" ;;
+esac
+EOF
+chmod +x "$fake/scripts/stamp.sh"
+status=0
+# shellcheck disable=SC2016 # that shell expands the arguments
+MORK_STAMP_SYS=$work/cpus-powersave sh -euc \
+    '. "$1/scripts/budget.sh"; here=$2; budget_quiet_sample=0; budget_wait_quiet "the run" 7 60 "$3" take
+    echo "held $(budget_lock_held "$3")"' \
+    rewaited "$here" "$fake" "$lock" > "$work/out" 2>&1 || status=$?
+if ! { [ "$status" -eq 0 ] && grep -qx "held exclusive" "$work/out" \
+    && grep -q "the run let go of it and waits again" "$work/out" \
+    && [ "$(tr '\n' ' ' < "$work/samples")" = "free held free held " ]; }; then
+    echo "stamp-test: a run loaded again under the lock did not let go of it, wait again and start under it (exit $status, samples $(tr '\n' ' ' < "$work/samples")):" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 exit "$failed"
