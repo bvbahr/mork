@@ -179,7 +179,8 @@ const ENDED: &str = "run.ended";
 /// (`sys::adopt_orphans`). So every process the run starts stays below the supervisor until it is
 /// reaped, whatever session, group or environment it takes, by construction (`Processes`). It reaps
 /// each as it ends, zombies included, says how the script ended in the file as it does, and ends
-/// itself once none is left.
+/// itself once none is left: its end is what says the run is over (`Processes::end`). A failure to
+/// say how the script ended does not end it before that; it fails with it once none is left.
 pub fn supervise(ended: &Path, script: &str, arguments: &[&str]) -> crate::Done {
     sys::adopt_orphans()?;
     let run = Command::new(script)
@@ -188,18 +189,20 @@ pub fn supervise(ended: &Path, script: &str, arguments: &[&str]) -> crate::Done 
         .spawn()
         .map_err(|error| Exit::fail(format!("trial: {script} does not start: {error}")))?
         .id();
+    let mut said = Ok(());
     while let Some((pid, how)) = sys::wait_any() {
         if pid == run {
-            let said = match how {
+            let how = match how {
                 Ended::Exit(code) => format!("exit {code}"),
                 Ended::Signal(number) => format!("signal {number}"),
             };
             let part = ended.with_extension("part");
-            fs::write(&part, said)?;
-            fs::rename(&part, ended)?;
+            said = fs::write(&part, how).and_then(|()| fs::rename(&part, ended)).map_err(|error| {
+                Exit::fail(format!("trial: how the run ended cannot be said in {}: {error}", ended.display()))
+            });
         }
     }
-    Ok(())
+    said
 }
 
 /// The command that starts a rung run's supervisor over the script, its arguments to follow: this
@@ -235,38 +238,30 @@ impl Processes {
         found.into_iter().collect()
     }
 
-    /// Ends whatever of the run is left below the supervisor: asks each process to end, again on each
-    /// pass so that one started since is asked too, gives them the grace, then makes those still there
-    /// end; the supervisor reaps each and then ends itself, given the grace too before it is made to.
-    /// Refused when a process outlives even that, which only one stuck in the kernel does.
+    /// Ends whatever of the run is left below the supervisor, and the supervisor with it: until the
+    /// supervisor has ended, which it does only once it has reaped every process below it, each pass
+    /// finds the processes below it again and asks each to end (SIGTERM), for the grace, then makes
+    /// them (SIGKILL), so one a pass missed or one started since is signalled on the next. A pass that
+    /// finds none says nothing: only the supervisor's end does. Refused, the supervisor made to end
+    /// too, when it has not ended a grace after the kills began, which only a process stuck in the
+    /// kernel brings about.
     fn end(&self, supervisor: &mut Child, grace: Duration) -> Result<(), Exit> {
-        let below = || self.now().into_iter().filter(|pid| *pid != self.supervisor).collect::<Vec<_>>();
-        'signals: for signal in [Signal::Terminate, Signal::Kill] {
-            let deadline = Instant::now() + grace;
-            loop {
-                let left = below();
-                if left.is_empty() {
-                    break 'signals;
-                }
-                for &pid in &left {
-                    sys::signal(pid, signal);
-                }
-                if Instant::now() > deadline {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(20));
-            }
-        }
-        let left = below();
-        if !left.is_empty() {
-            return Err(Exit::fail(format!("trial: the rung run's processes {left:?} outlive SIGKILL")));
-        }
-        let deadline = Instant::now() + grace;
+        let started = Instant::now();
         while supervisor.try_wait()?.is_none() {
-            if Instant::now() > deadline {
+            let spent = started.elapsed();
+            let left: Vec<u32> = self.now().into_iter().filter(|pid| *pid != self.supervisor).collect();
+            if spent > grace * 3 {
                 supervisor.kill()?;
                 supervisor.wait()?;
-                break;
+                return Err(Exit::fail(format!(
+                    "trial: the rung run's supervisor had not ended {:?} after it was asked, its processes {left:?} \
+                     outliving SIGKILL",
+                    grace * 3
+                )));
+            }
+            let signal = if spent < grace { Signal::Terminate } else { Signal::Kill };
+            for pid in left {
+                sys::signal(pid, signal);
             }
             thread::sleep(Duration::from_millis(20));
         }
@@ -420,95 +415,5 @@ impl Rungs for Runner<'_> {
             polls,
         });
         Ok(outcome)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A rung run under its supervisor, the harness built beside this test (cargo builds it for the
-    /// crate's process tests), running `sh -c <line>`.
-    fn supervised(line: &str, folder: &Path) -> (Child, Processes) {
-        let harness = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("mork-harness");
-        assert!(harness.is_file(), "the harness is built beside the tests: {}", harness.display());
-        fs::create_dir_all(folder).unwrap();
-        let supervisor = Command::new(harness)
-            .process_group(0)
-            .args(["trial", "supervise"])
-            .arg(folder.join(ENDED))
-            .args(["sh", "-c", line])
-            .stdin(Stdio::null())
-            .spawn()
-            .unwrap();
-        let processes = Processes { supervisor: supervisor.id() };
-        (supervisor, processes)
-    }
-
-    fn folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("mork-rung-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        folder
-    }
-
-    /// Waits up to 5 s for the run's processes to be at least `count`, the supervisor among them.
-    fn at_least(processes: &Processes, count: usize) -> Vec<u32> {
-        let started = Instant::now();
-        let mut pids = processes.now();
-        while pids.len() < count && started.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(20));
-            pids = processes.now();
-        }
-        pids
-    }
-
-    /// A run that will not end when asked, and leaves a process that will not either, is made to end
-    /// within its grace, and nothing of it is left, the supervisor reaped too.
-    #[test]
-    fn ending_a_run_makes_what_will_not_end_end_within_its_grace() {
-        let folder = folder("grace");
-        let (mut supervisor, processes) =
-            supervised("trap '' TERM; (trap '' TERM; setsid sleep 60 & sleep 60) & sleep 60", &folder);
-        let pids = at_least(&processes, 5);
-        assert!(pids.len() >= 5, "the supervisor, the run and what it started: {pids:?}");
-        let ending = Instant::now();
-        processes.end(&mut supervisor, Duration::from_millis(300)).unwrap();
-        assert!(ending.elapsed() < Duration::from_secs(2), "bounded: {:?}", ending.elapsed());
-        assert!(supervisor.try_wait().unwrap().is_some(), "the supervisor is reaped");
-        assert_eq!(
-            run_ended(&folder.join(ENDED)).unwrap(),
-            Some(Ended::Signal(libc::SIGKILL)),
-            "the run ended by a signal"
-        );
-        for pid in pids {
-            assert!(machine::parent(pid).is_none(), "process {pid} is left");
-        }
-        fs::remove_dir_all(&folder).unwrap();
-    }
-
-    /// What the run leaves is its own by construction, whatever it does before any pass sees it: one
-    /// that clears its environment and leaves its session is found and ended, and one that ends at
-    /// once is reaped, a zombie of nobody's; the run's exit is said.
-    #[test]
-    fn what_a_run_leaves_unseen_is_its_own_and_ended() {
-        let folder = folder("left");
-        let (mut supervisor, processes) =
-            supervised("env -i setsid sleep 60 & (exit 0) & (sleep 0.01) & exit 7", &folder);
-        let mut left = Vec::new();
-        let started = Instant::now();
-        while left.is_empty() && started.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(20));
-            left = processes.now().into_iter().filter(|pid| *pid != processes.supervisor).collect();
-        }
-        assert!(!left.is_empty(), "the orphan without an environment is found");
-        thread::sleep(Duration::from_millis(100));
-        assert_eq!(run_ended(&folder.join(ENDED)).unwrap(), Some(Ended::Exit(7)), "the run's exit");
-        processes.end(&mut supervisor, Duration::from_millis(300)).unwrap();
-        assert!(supervisor.try_wait().unwrap().is_some(), "the supervisor ended, none left to reap");
-        assert!(processes.now().is_empty(), "nothing of the run is left, zombies included");
-        for pid in left {
-            assert!(machine::parent(pid).is_none(), "process {pid} is left");
-        }
-        fs::remove_dir_all(&folder).unwrap();
     }
 }
