@@ -146,6 +146,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!number_flag(argc, argv, &i, &options->ticks)) {
                 return false;
             }
+            options->ticks_given = true;
         } else if (strcmp(argv[i], "--latency-ms") == 0) {
             if (!u32_flag(argc, argv, &i, &options->latency_ms)) {
                 return false;
@@ -210,7 +211,7 @@ bool settings_load(const Options *options, MorkSettings *settings)
 
 bool options_for_play(const Options *options)
 {
-    return options->shot_path == nullptr && options->ticks == 0;
+    return options->shot_path == nullptr && !options->ticks_given;
 }
 
 uint64_t visit_ticks(const Options *options, const MorkSettings *settings)

@@ -234,6 +234,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
         if (!app.in_eyes) {
             app.in_eyes = true;
             printf("camera: the player's eyes\n");
+            fflush(stdout);
         }
         return camera_on_player(&app.camera, &view->player, app.settings.habitus.eye_height,
                                 walk_pitch_radians(&app.walk));
@@ -374,6 +375,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
     printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
            app.settings.view.viewpoints[viewpoint].name, app.terrain.drawn_count, MORK_RUN_QUADS,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
+    fflush(stdout);
     return true;
 }
 
@@ -667,7 +669,7 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(1);
     }
     /* A measured window ends the visit, so a visit's length cannot cut it short. */
-    if (app.settings.view.measured && app.options.ticks != 0) {
+    if (app.settings.view.measured && app.options.ticks_given) {
         fprintf(stderr, "--ticks cannot be given with a measured viewpoint, whose window ends the visit\n");
         exit(2);
     }
