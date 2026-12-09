@@ -37,13 +37,14 @@ The view trial asks for the load actually drawn, but client/src/measure.c prints
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on task/runs-drawn; then the lead's review and merge.
+CI green (48232309610); the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1 (two labelled counts): `window:` now ends `<pages> live pages, <runs> runs drawn`, the runs being `TerrainRenderer.drawn_count` passed into `measure_frame_end` by window_main.c (the count its status text and shot line already print); no second count. measure.h's contract says what each is.
 - Criterion 2 (DESIGN.md): slice/limits DESIGN.md's view trial ("beside the live pages and the runs drawn"), the `window:` line (brought to the code's whole format, open and close counts and the void suffixes, citing measure.h) and the KPI table's "the load drawn" row name them as printed; no "pages drawn" left in it.
 - Criterion 3 (readers): the only parser is scripts/frames.sh, which reads `window: none` and the `; not whole at close` / `; short of` suffixes; both stay after the counts, so it follows unchanged. No trial driver exists yet (tools/harness is planned). The same misnomer in the core's docs is fixed: `MorkWorldStats.pages_live` ("Mesh pages drawn" → live), `PageList.live`, the replica test's message and world.rs's walk line ("mesh pages live").
+- Criterion 4 (CI green): run 48232309610 on 81382c19, linux and windows jobs green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
