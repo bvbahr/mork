@@ -66,7 +66,7 @@ content stage on the wire (task 5). No C API change.
   clip selection (tuning) moves only the full digest. `PROTOCOL_DIGEST` changes too (its sources grew).
 
 ## Next
-Report the review's changes to the lead after CI.
+Report the review's changes to the lead (CI green); integration is the lead's.
 
 ## Evidence
 - Local, targeted (rob1, under the rob1 lock): `scripts/content.sh` compiled and validated all 15 sets through
@@ -89,6 +89,8 @@ Report the review's changes to the lead after CI.
   targeted runs: nextest on mork-test-support, mork-core, mork-capi, mork-content, mork-assets: 352 passed,
   the 19 failing all fixture-backed (actor_conformance, actor_table; no local fixtures); `cargo test --doc
   --workspace`: the three `compile_fail` cases pass; clippy `-D warnings` clean.
+- CI at f6844598: run 48315881593 green: linux 8m55s (check + full suite, "rust doc tests" step 1 s), windows
+  2m34s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
