@@ -38,10 +38,15 @@ From the second overarching review of 2026-12-08 (part 3 P6, part 4 A1). build.s
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on the branch; then the lead reviews and harvests.
+CI green; the lead reviews and harvests.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- one place compiles, the build task goes through it: 87350f7. mise-tasks/build runs scripts/content.sh before build.sh, so run, frame, shot and bench (which depend on build) read the checkout's own sets. Callers of content.sh: test.sh, bundle.sh, mise-tasks/assets, mise-tasks/build, fixtures.sh --key; each run compiles once (the suite and a deploy call build.sh, which compiles none).
+- ci.yml's key step no longer calls content.sh: fixtures.sh --key compiles what it reads (report to stderr). CI run 48220145804 (roobie/mork): key step 12 s, the suite's actor fixtures 0 s (the cache hit on that key).
+- content.sh's comment names the callers above; D-4YGMDV6C6WHJW46H's change is in Harvest.
+- CI green: run 48220145804, linux and windows success, on 87350f7.
+- Suite preparation, CI step timings (content, unpack, fixtures, rust tests, linux, asan, ui analyzer): before (run 48215961295, main at suite-lead-time) 0+2+0+50+114+49+103 = 318 s, key step 14 s; after 0+1+0+45+104+41+87 = 278 s, key step 12 s. The content step is 0 s in both; the 40 s gap is runner noise, not this change.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
