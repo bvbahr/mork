@@ -42,7 +42,7 @@ local habitus = {
       lamp: test('lamp'),
       walls: [test('brick'), test('stone')],
     },
-    shape: { overhang: 32, cave_skin: 8, subsoil_depth: 3, plot_margin: 8, storey: 8, foundation: 6 },
+    shape: { overhang: 32, cave_skin: 8, subsoil_depth: 3, plot_margin: 8, storey: 8, foundation: 6, door_height: 4 },
   },
   'actors.json': {
     kinds: contentPack.keyed(ids.test, {
