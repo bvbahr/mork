@@ -6,10 +6,10 @@ owner:
 created: 2026-12-09
 success_criteria:
   - 'No hand counter guards the structural identity: STRUCTURAL_SCHEMA is gone from the code, and what replaces it is derived by the compiler from a named set of sources, nobody assigning it'
-  - 'An edit to a structural declaration moves that derived digest, and a CR LF checkout of the same sources does not (a test in core/src/identity.rs)'
+  - An edit to a structural declaration moves that derived digest, and a CR LF checkout of the same sources does not (a test in core/src/identity.rs)
   - 'Every structural feed (any code that names feed_structural) lives in a file the sources list: a test fails when one does not'
-  - 'PROTOCOL_DIGEST and the structural schema digest are folded by one function, and the content identity is composed in one place (identity.rs)'
-  - 'Tuning still keeps the structural identity and a structural change still moves it (tools/content tests/identity.rs), and ci.yml is green on the branch'
+  - PROTOCOL_DIGEST and the structural schema digest are folded by one function, and the content identity is composed in one place (identity.rs)
+  - Tuning still keeps the structural identity and a structural change still moves it (tools/content tests/identity.rs), and ci.yml is green on the branch
 ---
 
 # task/schema-identity
@@ -52,6 +52,7 @@ The lead's review and merge.
 - Criterion 3: `identity::tests::every_structural_feed_is_in_the_structural_sources` scans core/src for `feed_structural`, so it also catches a helper written outside an `impl Identified` (as habitus.rs's `feed_tunable` is for tunables). It requires each file's bytes to be one of STRUCTURAL_SOURCES, and at least five of the six to be found. It passed locally and in CI (see Log).
 - Criterion 4: `world::hash::source_digest` is the only fold. protocol.rs and identity.rs both import it. `MorkContentIdentity::of` composes both identities, and `MorkAnnouncement::of_this_build` calls it.
 - Criterion 5: `cargo test -p mork-content --test identity` passed locally (2 ok). CI run 48245320260 on 62833b62 is green: windows in 2m28s, and linux green through Check, Test, Pinned assets and Scenarios.
+- After the review and the merge of origin/main: CI run 48247595264 on a4d3248f is green (linux 13m48s, windows 2m33s); it covers criteria 2, 3 and 5 at the branch tip.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
