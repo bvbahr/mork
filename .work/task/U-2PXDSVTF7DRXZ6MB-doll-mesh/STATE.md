@@ -119,7 +119,9 @@ Eight-player animated proof remains slice task 7, not this 300-actor stress run.
   `app.visit.stays`). Every frames_run
   fails on a viewpoint shot after the session ended, as pitch.sh already did, through frames_gates' last gate
   (scripts/frames.sh#frames_held); window-smoke, with no actors, still shoots its viewpoints after the session, so
-  terrain culling without one stays tested. The watched player joins through the one headless-join helper pitch.sh's
+  terrain culling without one stays tested. scripts/stamp-test.sh proves the gate: an evidence run whose every
+  viewpoint was shot held passes, and the same log with no viewpoint shot, or with one shot after the session
+  ended, fails saying so (each failing case passes with the gate taken out, checked locally). The watched player joins through the one headless-join helper pitch.sh's
   players now use too (scripts/env.sh#player_join).
 - scripts/ui-screen.sh starts its server through server_start (same log, guard, set `skewed`, one session, data
   folder from server_data, its EXIT trap through stop_on_exit): equivalent by reading only; ui-screen is in neither
