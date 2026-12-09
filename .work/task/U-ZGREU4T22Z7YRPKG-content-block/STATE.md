@@ -41,8 +41,9 @@ records' amendments (Harvest, for the lead).
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Done, for the lead's review: CI green, measured, shots compared. Calls for the owner are in the report: the budget
-named in KiB, the decline mapping, `client.json` read from `--content` until task 4.
+Done, for the lead's second review's fixes: CI, then the lead's merge. The lead ruled the report's calls as
+engineering ones (the budget named in KiB, the decline mapping, `client.json` read from `--content` until task 4,
+handed to task 4 in Harvest); none is left for the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -83,19 +84,19 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   - blocks as above, identical in every run;
   - content-load 10.99 → 10.85 ms; frame thread CPU mean 1490.5 → 1486.5 us; connect-to-playable 3358.7 →
     3358.2 ms; launch-to-first-frame 250.0 → 236.6 ms: no regression these runs can show;
-  - content-footprint 14.81 → 19.11 ms (+4.3): each tip run is above each main run. The cause is where the
-    call stands, not what it does. Timed locally by phase (release build, base content and the assets): the
+  - content-footprint 14.81 → 19.11 ms (+4.3): each tip run is above each main run. The cost was most likely
+    moved, not added, by the heap's first touch: the build host supports it, and the reference machine's runs do
+    not break the footprint down. Timed locally by phase (release build, base content and the assets): the
     task's additions to the footprint, `client.json`, the references, the record and its identity, take under
     0.1 ms; the rest is the kinds' measure (`Rigs::load` under `Arena::measure`), main's code but for the
     error type, which is 13.6–13.8 ms on a process's first call and 8.4–9.1 ms on the next, and 8.6 ms on the
-    first when 64 MiB of heap was touched before it. The first measure in a process pays for the heap's first
-    touch. On main the footprint ran after `open_world` had grown the heap; here it runs before, as the content
-    must be held before the world is opened, and pays for it, which the world's opening no longer does:
-    launch-to-first-frame is 250.0 → 236.6 ms and the load the same. Nothing to fix in the footprint; the
-    measure's transient heap is main's.
+    first when 64 MiB of heap was touched before it: on the build host, the first measure in a process pays for
+    the heap's first touch. On main the footprint ran after `open_world` had grown the heap; here it runs before,
+    as the content must be held before the world is opened, and in the same runs launch-to-first-frame is 250.0 →
+    236.6 ms and the load the same. The split on the reference machine is a backlog item (Harvest).
   Shots: main http://192.168.9.73:8765/_/s/n3h3lm5t23, branch http://192.168.9.73:8765/_/s/nyvdrpehh2.
   At a7c600aa the process block was 906944 bytes, because the identity was copied into `Command::Connect`: the
-  slots grew by 8 bytes × 256 = 2048 bytes, a net 1792 over 69893a24's, which undid it.
+  slots grew by 8 bytes × 256 = 2048 bytes over 69893a24's 904896 (which undid it), a net 1792 over main's 905152.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -134,18 +135,22 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   |---|---|
   | a wanted asset pack missing or at another digest, or another manifest, in the given asset folder | `AssetPackMissing` |
   | the client's local content does not fit the shared content: its build block or crowd kind not in it | `ContentUnusable` |
-  | the shared content asks of the asset packs it pins what they do not hold: a model not in the release or in another asset pack, a doll's motions file or clip they have not, a clip of another kind than its role plays, gaits out of speed order, an eye height off the doll's standing eye (`LoadError::Unusable`) | `ContentUnusable` |
+  | the shared content asks of the asset packs it pins what they do not hold: a model not in the release or in another asset pack, a `dolls.json` that does not cover the release's dolls, a doll's motions file or clip they have not, a clip of another kind than its role plays, gaits out of speed order, an eye height off the doll's standing eye (`LoadError::Unusable`) | `ContentUnusable` |
   | the footprint over `content_block_budget_kib` | `ContentUnusable` |
-  | the client's own folder unreadable or malformed, shared content that breaks its own rules, the asset folder's manifest or files unreadable or malformed (`LoadError::Broken`), the cache entry gone or no longer its key, an argument wrong | `None` |
+  | the client's own folder unreadable or malformed, shared content that breaks its own rules, the asset folder's manifest or files unreadable or malformed, a model the manifest lists as both a mob and a doll (`LoadError::Broken`), the cache entry gone or no longer its key, an argument wrong | `None` |
   ```
 - [ ] process: perf: the slice's PLAN step 3 perf line can read "measured on the reference machine, `frame`, two
   interleaved runs a side, main 9e68bb34 against 2e2c8ecd: content block 2658880 → 2662976 bytes (+4096, the held
   record), process block 905152 → 904896 (−256), both the same in every run; content-load 10.99 → 10.85 ms,
   frame thread CPU 1490.5 → 1486.5 us, connect-to-playable 3358.7 → 3358.2 ms (means); content-footprint
   14.81 → 19.11 ms, higher in each tip run (18.8, 19.4, and 35.1 in an earlier pair) than in each of main's (16.2,
-  13.4, 13.1), the heap's first touch, which the footprint pays now that it runs before the world opens
-  (launch-to-first-frame 250.0 → 236.6 ms). Unmeasured: the first touch on the reference machine apart, which
-  was timed by phase on the build host."
+  13.4, 13.1), most likely the heap's first touch moved into the footprint, which now runs before the world
+  opens (supported by phase timings on the build host; launch-to-first-frame 250.0 → 236.6 ms). Unmeasured: the
+  split on the reference machine (backlog)."
+- [ ] backlog: priority 3: measure the content footprint's heap first-touch split on the reference machine: a
+  `frame` run whose client times `mork_core_content_footprint` after touching the heap first (as the build host's
+  phase timing did, 64 MiB), against one without, to confirm that the +4.3 ms task 3's A/B showed is the first
+  touch moved from the world's opening into the footprint, not a cost of the footprint.
 - [ ] process: handoff to the slice's task 4 (the cache), a line under its PLAN step: "`client.json` is read from the
   `--content` folder by both `mork_core_settings` and the content load, as task 3 left it; parting the cache from
   the client's own content, task 4 says which folder each reads."
@@ -170,7 +175,8 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   takes the held identity with `Connect`; the C client loads its block at start (`host_load_content`) and reads the
   colours, the habitus and the build block from it
 - 2026-12-09 `Command::Connect` borrows the held identity rather than copying it, so the command slots keep their size
-  (a 16-byte copy widened all 256 by 8 bytes, +1792 bytes of process block); the net task copies it as it takes the
+  (a 16-byte copy widened all 256 by 8 bytes, 2048 bytes of slots over 69893a24's 904896, a net 1792 over main's
+  905152); the net task copies it as it takes the
   command, and release is `BadState` while the view shows `Connecting` or `Closing`
 - 2026-12-09 a given `--assets` that is not there fails the start, so the window scripts stand a client without
   assets through `window_no_assets` (`scripts/env.sh`); CI 48362183191 green; measured and shot
@@ -185,6 +191,10 @@ named in KiB, the decline mapping, `client.json` read from `--content` until tas
   contract, D-P47MGYQK4IQPVQZO's stale caller and task 4's `client.json` handoff
 - 2026-12-09 review: CI 48370147393 green; A/B on the reference machine, two interleaved `frame` runs a side
   against main 9e68bb34: blocks as before, no regression shown in load, frame or connect; the footprint +4.3 ms
-- 2026-12-09 the footprint's +4.3 ms is the heap's first touch: timed by phase, the task's additions take under
-  0.1 ms, and the kinds' measure, main's code, is 13.7 ms on a process's first call, 8.6 ms with the heap touched
-  before; the footprint now runs before the world opens, which grew the heap first on main
+- 2026-12-09 the footprint's +4.3 ms is most likely the heap's first touch, moved: timed by phase, the task's
+  additions take under 0.1 ms, and the kinds' measure, main's code, is 13.7 ms on a process's first call, 8.6 ms
+  with the heap touched before; the footprint now runs before the world opens, which grew the heap first on main
+- 2026-12-09 second review: the manifest's `resolve` and `kinds` keep whose fault each failure is, so a model
+  the manifest lists as both a mob and a doll is `Broken` (declines nothing), tested at footprint and load
+  (`a_model_the_manifest_lists_twice_is_no_reason_to_decline`); the footprint's cost worded as the evidence
+  bears, its reference-machine split a backlog item

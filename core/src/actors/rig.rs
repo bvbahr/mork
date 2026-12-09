@@ -28,6 +28,15 @@ impl LoadError {
             Self::Broken(why) | Self::Unusable(why) => why,
         }
     }
+
+    /// The same fault, its reason behind `prefix`: the kind, file or clip it is about.
+    #[must_use]
+    pub fn prefixed(self, prefix: impl fmt::Display) -> Self {
+        match self {
+            Self::Broken(why) => Self::Broken(format!("{prefix}: {why}")),
+            Self::Unusable(why) => Self::Unusable(format!("{prefix}: {why}")),
+        }
+    }
 }
 
 impl fmt::Display for LoadError {

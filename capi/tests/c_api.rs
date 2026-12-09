@@ -29,6 +29,7 @@ use mork_capi::{
     mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
     mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
+use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
@@ -1018,6 +1019,44 @@ fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, Strin
     assert_eq!((decline, text_of(&why)), at_measure, "the load says what the measure did");
     assert_eq!(shutdown(core), MorkResult::Ok);
     at_measure
+}
+
+/// A manifest that lists a model as both a mob and a doll is the install's fault, not the content's: the
+/// measure and the load refuse it, and decline nothing.
+#[test]
+fn a_model_the_manifest_lists_twice_is_no_reason_to_decline() {
+    let scratch = mork_test_support::Scratch::new("capi-twin-model");
+    let unpacked = mork_test_support::assets::unpacked(STAMP_FILE);
+    std::fs::copy(unpacked.join(STAMP_FILE), scratch.path().join(STAMP_FILE)).expect("copies the stamp");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(unpacked.join(MANIFEST_FILE)).expect("reads the manifest"))
+            .expect("JSON");
+    // Every model is a mob and a doll alike: each mob gains a doll of its name, each doll a mob of its own.
+    let (mob, doll) = (manifest["models"][0].clone(), manifest["dolls"][0].clone());
+    let twin = |entry: &serde_json::Value, like: &serde_json::Value| {
+        let mut twin = like.clone();
+        twin["id"] = entry["id"].clone();
+        twin["pack"] = entry["pack"].clone();
+        twin
+    };
+    let mobs: Vec<_> =
+        manifest["models"].as_array().expect("models").iter().filter(|m| m["kind"] == "mob").cloned().collect();
+    let dolls: Vec<_> = manifest["dolls"].as_array().expect("dolls").clone();
+    for entry in &mobs {
+        manifest["dolls"].as_array_mut().expect("dolls").push(twin(entry, &doll));
+    }
+    for entry in &dolls {
+        manifest["models"].as_array_mut().expect("models").push(twin(entry, &mob));
+    }
+    std::fs::write(scratch.path().join(MANIFEST_FILE), manifest.to_string()).expect("writes the manifest");
+    let assets = CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+
+    let (decline, why) = refused_with(&content_dir(), assets.as_ptr());
+    assert_eq!(decline, MorkDecline::None, "{why}");
+    assert!(
+        why.contains("manifest.json: model ") && why.ends_with(" is both a mob and a doll of the release"),
+        "{why}"
+    );
 }
 
 /// An asset folder that lacks a wanted asset pack, holds one at another digest or another manifest fails the
