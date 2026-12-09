@@ -135,3 +135,4 @@ person looking up. Then the lead's review and merge.
 - 2026-12-09 merged main at 2d9d36a (validate-one-way, overarching review 7); MORK_API_VERSION 23
 - 2026-12-09 CI run 48195520541 green; merged main at 717ba89 (api-version-bumps): MORK_API_VERSION gone, the
   stamped MORK_API_DIGEST follows the header
+- 2026-12-09 CI run 48199043841 on f2180c1 (the merge with main at 717ba89): linux and windows green
