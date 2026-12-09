@@ -14,14 +14,14 @@ success_criteria:
 # task/quad-bound
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Make MAX_QUADS the true most quads a chunk's mesh can have, so the worker scratch sized from it never grows after the freeze (D-PSG42SGCEEZ762OS).
 
 ## Scope
-In: TODO
-Out: TODO
+In: the bound in core/src/world/mesh.rs, its reason, and a test meshing a two-block see-through checkerboard.
+Out: the session's page pool (sized from the view distance, D-F63WDL4UOI764WSK, untouched by this bound).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Only the worker scratch (`quads`, `pages` in core/src/workers.rs) is sized from MAX_QUADS; no client slot is. Chunks are 16 cubed (D-BRJGP6EVDI7UABQI), so VOLUME * 6 quads at 12 bytes is 288 KiB a worker, up from 144 KiB. Sizing beats a cap: the guarantee stays static and no chunk content can build loses its mesh.
 
 ### Origin
 Promoted from backlog: B-USS3MLIA5ORCPZGJ MAX_QUADS is not the most quads a chunk's mesh can have
@@ -39,6 +39,8 @@ From the overarching review of 2026-12-08 (part 4). Size the bound for the worst
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- bound: MAX_QUADS = VOLUME * 6 in core/src/world/mesh.rs, its doc giving the worst case `shows` allows and why a bound, not a cap; rg finds no other statement of it in core, client or the docs.
+- test: `a_checkerboard_of_two_see_through_blocks_meshes_to_the_bound_within_its_capacity` meshes a glass/lamp checkerboard into a Vec sized as the worker scratch: exactly MAX_QUADS quads, coarse levels no more, pointer and capacity unchanged. Under the old bound it fails (24576 quads against 12288). Targeted local run: 6 of 6 mesh tests pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -51,3 +53,4 @@ From the overarching review of 2026-12-08 (part 4). Size the bound for the worst
 ## Log
 - 2026-12-09 initialized
 - 2026-12-09 phase initialize → execute
+- 2026-12-09 MAX_QUADS sized to VOLUME * 6, with the checkerboard test
