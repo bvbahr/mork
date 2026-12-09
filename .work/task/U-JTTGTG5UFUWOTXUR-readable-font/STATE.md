@@ -59,3 +59,4 @@ The owner's check in play (criterion 4), on a demo built from this branch: wheth
 - 2026-12-09 CI 48214697718 green: the floor's peak 1363 KiB; MIN_UI_DRAW_HEAP_KIB set to 2048
 - 2026-12-09 CI 48217380739 green at 0ef901e: the floor test holds at 2048 KiB (peak 1363, linux and asan); the suite took 124 s of the 120 s it is held to on rob1
 - 2026-12-09 merged origin/main (suite-lead-time's third-party store): deps.sh's sparse fetch folded into the store, the pin's paths naming its folder (dep_dir); embed.sh writes its source into the store, keyed by the file's bytes, in place of a checkout's build folder; the font compiled by vendor.sh like the other third-party code
+- 2026-12-09 CI 48222942579 (bvbahr/mork) green on the merge at 127352b: the floor's peak 1363 KiB of 2048 (linux and asan); the suite but its drawn steps 93 s of CI's 105 s, the whole suite 134 s (the 120 s budget is the build host's)
