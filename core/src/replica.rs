@@ -2337,7 +2337,7 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let mut blocks = generated_at_origin();
-        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(blocks.iter().copied()) };
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
         advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
@@ -2346,7 +2346,7 @@ mod tests {
         let (was, by) = (blocks[at.index()], blocks[beside.index()]);
         let block = if was == 1 { 2 } else { 1 };
         blocks[at.index()] = block;
-        let hash = crate::world::hash::chunk_hash(blocks.iter().copied());
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         assert_eq!(replica.block(at), Some(was));
         replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block, hash }));
         assert_eq!((replica.heard(at), replica.block(at)), (Some(block), Some(block)), "heard before its job is done");
@@ -2370,7 +2370,7 @@ mod tests {
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         // The chunk as the seed makes it, which is the state the server tells of one never edited.
         let generated = generated_at_origin();
-        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(generated.iter().copied()) };
         let all_free = (free(&replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
         let free_of =
             |replica: &Replica| (free(replica), replica.tables.free_slots.len(), replica.tables.free_meshes.len());
@@ -2441,7 +2441,7 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages, ..SPEC });
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let generated = generated_at_origin();
-        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(generated.iter().copied()) };
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
         for c in 0..NEIGHBOUR_COLUMNS {
@@ -2491,7 +2491,7 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let generated = generated_at_origin();
-        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(generated.iter().copied()) };
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(generated.iter().copied()) };
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
         for c in 0..NEIGHBOUR_COLUMNS {
@@ -2558,7 +2558,7 @@ mod tests {
         let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
         let mut blocks = generated_at_origin();
-        let untouched = ChunkState { version: 0, hash: crate::world::hash::chunk_hash(blocks.iter().copied()) };
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
         replica.want(ORIGIN).expect("room");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
         for c in 0..NEIGHBOUR_COLUMNS {
@@ -2576,7 +2576,7 @@ mod tests {
         let mut place = |replica: &mut Replica, version: u32, fits: &dyn Fn(&Blocks, usize) -> bool| {
             let index = (0..VOLUME).find(|&index| fits(&blocks, index)).expect("the ground has such a voxel");
             blocks[index] = 1;
-            let hash = crate::world::hash::chunk_hash(blocks.iter().copied());
+            let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
             let index = u16::try_from(index).expect("a chunk's voxel");
             replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, block: 1, hash }));
         };
