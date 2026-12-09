@@ -29,7 +29,7 @@ Out: code changes (investigation only); the wire's PROTOCOL_VERSION and the othe
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Implemented (48540c7), CI 48190817916 green on 4d15c53. Next: the lead merges after pitch and validate-one-way, dropping their hand numbers for the digest, and edits the records outside this unit; then finalize (Harvest).
+Implemented (48540c7); validate-one-way merged in (602ccd8), CI 48193309929 green. Next: the lead merges this before pitch, whose hand number then gives way to the digest, and edits the records outside this unit; then finalize (Harvest).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,7 @@ Implemented (48540c7), CI 48190817916 green on 4d15c53. Next: the lead merges af
 - Criterion 3: the owner's call (drive-calls/2026-12-09-api-version) recorded in DESIGN.md and the Log; the follow-up is implemented here rather than as a backlog item.
 - Local checks (flock -s rob1.lock), 2026-12-09: scripts/header.sh stamps `#define MORK_API_DIGEST 1380057348u` before `#endif  /* MORK_CORE_H */`, the only MORK_API define in the header; cbindgen's raw output has cksum 1380057348, and its log says `Skip mork-capi::MORK_API_DIGEST - (Unsupported expression. Expr::Macro …env…)`; `cargo test -p mork-capi --test c_api -- digest the_api_gives_an_error` 2 passed (unstamped, digest 0); `MORK_API_DIGEST=abc cargo check -p mork-capi` fails "MORK_API_DIGEST is not a decimal u32", a decimal compiles; shellcheck of header.sh and build.sh clean.
 - CI 48190817916 on 4d15c53 (48540c7 with main at 7b6b383 merged): linux (check, test, scenarios) and windows green.
+- CI 48193309929 on 602ccd8 (main at f2259a0, validate-one-way, merged; its MORK_API_VERSION 22 resolved to the digest): linux and windows green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -57,3 +58,4 @@ Implemented (48540c7), CI 48190817916 green on 4d15c53. Next: the lead merges af
 - 2026-12-09 Fable review answered in DESIGN.md: evidence restated (10 same-number, 5 conflicting; 18 merges), recommendation E (build-stamped checksum) over A, option F added, owner questions written
 - 2026-12-09 owner (drive-calls/2026-12-09-api-version): act now; the build stamps it (E); rename to digest, "being clear and precise is worth the rename. mork owes no-one backwards compat"
 - 2026-12-09 implemented E with the rename (48540c7); main merged (4d15c53); CI 48190817916 green
+- 2026-12-09 merged main with validate-one-way (602ccd8), its 22 resolved to the digest; CI 48193309929 green
