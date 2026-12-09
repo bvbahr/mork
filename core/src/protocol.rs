@@ -432,7 +432,7 @@ impl Tag {
     pub const fn fixed_body_len(self) -> usize {
         match self {
             Self::Bye | Self::Join => 0,
-            Self::Hello => 8,
+            Self::Hello | Self::Tick => 8,
             Self::Declined | Self::Digests | Self::ColumnDigests => 1,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
             Self::Unwant => CHUNK_POS_BYTES,
@@ -445,7 +445,6 @@ impl Tag {
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
-            Self::Tick => 8,
             Self::Edit => CHUNK_POS_BYTES + 4 + 2 + 2 + 8,
         }
     }
@@ -606,10 +605,10 @@ impl<'a> Reader<'a> {
         }
         let announcement = MorkAnnouncement {
             build_id,
-            protocol_digest,
             worldgen_version,
             block_kinds,
             asset_pack_count,
+            protocol_digest,
             content,
             asset_packs,
         };
@@ -1440,8 +1439,8 @@ mod tests {
         let protocol = std::str::from_utf8(texts[0]).expect("the source is text");
         // The hello's decoder, which comes before this test's own quotation of it.
         let hello = "protocol_digest: reader.u64()?";
-        let tests = protocol.find("mod tests").expect("this module");
-        assert!(protocol.find(hello).is_some_and(|at| at < tests), "the hello's decoder");
+        let these_tests = protocol.find("mod tests").expect("this module");
+        assert!(protocol.find(hello).is_some_and(|at| at < these_tests), "the hello's decoder");
         let changed = protocol.replacen(hello, "protocol_digest: u64::from(reader.u32()?)", 1);
         assert_ne!(source_digest(&[changed.as_bytes(), texts[1], texts[2], texts[3]]), PROTOCOL_DIGEST);
 
