@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - the client mirrors the light slots to the GPU through a staging buffer, copying changed slots only, and its terrain and actor shaders combine carried lights with the sky and block light channel by channel, adding no vector varying to terrain's fragment stage (L-Q3SNOLQFDSZW5XB5)
   - the CPU never-darker test over fine and coarse faces and actors' bodies passes; by day a glowstick adds light only where brighter than the sky; actors in a cave are as dark as the cave
@@ -30,7 +29,7 @@ Out: the C API over the slots (task/glow-draw, criterion 1); the GPU never-darke
 
 
 ## Next
-Held for the owner: seven carriers sit at the budget line (GPU p99 13.95 to 14.72, terrain 6.27 to 7.78; one run of four within both), and the session block grows 876 KB. Sheet: drive-calls/2026-12-10-glow-merge (http://10.11.1.15:8765/_/s/mhdsqrkz3n). Recommended: merge now, a follow-up task makes a view-covering grid cheaper on the GPU.
+Merge with main, suite and CI, then merge and finalize: the criterion's seven-carrier budgets are carried by B-WW25B7AYDF52GNDP per the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -78,3 +77,4 @@ Held for the owner: seven carriers sit at the budget line (GPU p99 13.95 to 14.7
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 owner 2026-12-10 (drive-calls/2026-12-10-glow-merge): seven-at-line: merge-then-gpu, the GPU follow-up is B-WW25B7AYDF52GNDP; session-876k: accept. Hold lifted.
