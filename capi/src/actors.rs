@@ -278,7 +278,7 @@ impl Actors {
         self.content.as_ref().map(|held| held.content)
     }
 
-    /// The held content's day: its GameTimeFactor, start and phases.
+    /// The held content's day: its game time factor, start and phases.
     pub fn day(&self) -> Option<&'static Day> {
         self.content.as_ref().map(|held| held.day)
     }
