@@ -327,3 +327,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/hand closed on the owner's eyeball-hand answers (choose-hand ok, second-light-look ok); D-TKTNTXRXZDPJEZTA, D-UHPSJ722ZYLIDYK3
 - 2026-12-10 drive: merged task/deploy-bundle-identity (aa93d2ca) and closed it; review findings sent to mouse-look, perf-hud, test-shape and night-tune
 - 2026-12-10 drive: merged task/mouse-look (f8c91a09), gated on the owner's play sheet
+- 2026-12-10 drive: merges since review 32 at 28378639: deploy-bundle-identity (aa93d2ca) 1 of 3, mouse-look (f8c91a09) 2 of 3; review 33 run early at 04ff7e0e, the count restarts there
