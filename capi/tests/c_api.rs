@@ -1124,7 +1124,7 @@ fn content_with(
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
-    for file in ["blocks.json", "worldgen.json", "dolls.json", "client.json", "time.json"] {
+    for file in ["blocks.json", "worldgen.json", "dolls.json", "client.json", "time.json", "items.json"] {
         std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a file");
     }
     let mut assets = read("assets.json");
@@ -1391,7 +1391,8 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 fn doll_clip_content_is_validated_through_the_content_footprint() {
     let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
-    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json", "client.json", "time.json"] {
+    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json", "client.json", "time.json", "items.json"]
+    {
         std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy the content");
     }
     let actors: serde_json::Value =

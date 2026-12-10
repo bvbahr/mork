@@ -38,6 +38,14 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("start_hour", "{ 'time.json': { day: { start_hour: 19 } } }"),
         ("phase", "{ 'time.json': { day: { phases: { 'mork.test:night': { sky_level: 3 } } } } }"),
         ("light colour", "{ 'time.json': { day: { phases: { 'mork.test:night': { light_colour: [255, 0, 0] } } } } }"),
+        // An item's light and the spawn kit are tuning: a kept kit is item numbers in slots, which neither moves.
+        ("item light level", "{ 'items.json': { kinds: { 'mork.test:glowstick': { light: { level: 9 } } } } }"),
+        (
+            "item light colour",
+            "{ 'items.json': { kinds: { 'mork.test:glowstick': { light: { colour: [255, 0, 0] } } } } }",
+        ),
+        ("item light", "{ 'items.json': { kinds: { 'mork.test:glowstick': { light: null } } } }"),
+        ("spawn kit", "{ 'items.json': { spawn_kit: ['mork.test:candle', 'mork.test:rope'] } }"),
     ];
     for (name, changes) in tuned {
         let identities = identities(&scratch, name, changes);
@@ -72,6 +80,10 @@ fn a_structural_change_moves_the_structural_identity() {
             "added kind",
             "{ 'actors.json': { kinds: { 'mork.a:first': overlay.new(test['actors.json'].kinds['mork.test:player']) } } }",
         ),
+        // An item first by name renumbers every item after it, which a kept kit holds by number.
+        ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.new({ light: null }) } } }"),
+        // A kept kit is that many slots.
+        ("kit slots", "{ 'items.json': { kit_slots: 3 } }"),
     ];
     for (name, changes) in structural {
         assert_ne!(identities(&scratch, name, changes).structural, base.structural, "{name} is structural");

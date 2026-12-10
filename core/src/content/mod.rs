@@ -31,6 +31,7 @@ mod client;
 mod declines;
 mod dolls;
 mod habitus;
+mod items;
 mod local;
 mod player_text;
 mod reach;
@@ -50,6 +51,7 @@ pub use client::*;
 pub use declines::*;
 pub use dolls::*;
 pub use habitus::*;
+pub use items::*;
 pub use local::*;
 pub use player_text::*;
 pub use reach::ExtentContent;
@@ -254,6 +256,17 @@ pub fn validate_sha256(what: &str, digest: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{what} {digest:?} is not 64 lowercase hex digits"))
+    }
+}
+
+/// Fails with the reason when the light colour `colour`, the value `what`, is not of full value: a
+/// light's colour changes its hue and never its level, which the picture is held to, so its
+/// brightest channel is 255.
+fn validate_full_value(what: &str, colour: [u8; 3]) -> Result<(), String> {
+    if colour.contains(&u8::MAX) {
+        Ok(())
+    } else {
+        Err(format!("{what} {colour:?} is not of full value: none of its channels is 255"))
     }
 }
 

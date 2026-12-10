@@ -1,5 +1,5 @@
 use super::{PhaseContent, TimeContent};
-use crate::content::{Content, SharedFile, between, validate_entry_key, within};
+use crate::content::{Content, SharedFile, between, validate_entry_key, validate_full_value, within};
 use crate::world::day::{MAX_DAY_PHASES, MAX_GAME_TIME_FACTOR, MS_PER_DAY};
 use crate::world::light::MAX_LIGHT;
 
@@ -28,11 +28,7 @@ impl Content for TimeContent {
 fn validate_phase(phase: &PhaseContent) -> Result<(), String> {
     validate_hour("at_hour", phase.at_hour)?;
     between("sky_level", phase.sky_level, 0, MAX_LIGHT)?;
-    if phase.light_colour.contains(&u8::MAX) {
-        Ok(())
-    } else {
-        Err(format!("light_colour {:?} is not of full value: none of its channels is 255", phase.light_colour))
-    }
+    validate_full_value("light_colour", phase.light_colour)
 }
 
 fn validate_hour(what: &str, hour: f64) -> Result<(), String> {
