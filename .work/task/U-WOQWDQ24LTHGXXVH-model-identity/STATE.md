@@ -36,11 +36,13 @@ Settle what identifies a model first: pack and id, as manifest.rs#doll_files and
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Review and CI on both jobs; the lead files the Harvest's decision.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - criterion 1: `Manifest::resolve` filters mobs and dolls by asset pack and id and answers only for exactly one candidate; two or more (both kinds, or one listed twice) are `LoadError::Broken` naming the count; none in the asset pack is `Unusable`, naming the asset packs that do have the id (`Manifest::elsewhere`)
 - criterion 2: `manifest::tests::a_model_is_its_asset_packs_entry_whatever_the_manifests_order` (p/wanderer and q/wanderer each find their own entry; every outcome is the same with the three lists reversed); `a_name_in_neither_list_in_both_or_in_another_asset_pack_is_refused_by_name` keeps "is in asset pack q of the release, not in p" and adds "listed 2 times as a mob" and "in asset packs p, q ..., not in r"; 7 of 7 manifest tests pass in 0.00 s
+- criterion 3: `mise run check` passes in the commit hook (44 s of 60 s). `mise run test` on deb15 at 1b57d4b0, three runs under other agents' load (load average 16 to 25 on 8 cores): the Rust step failed each time on `mork-server::world a_join_among_seven_idle_players_misses_no_tick` ("the view distance did not open", its step limit; 676 of 677 pass), the second run also on `mork-harness::trial a_trial_reruns_a_void_rung_walks_to_its_limit_and_writes_its_report`; both pass alone, and the whole `world` binary alone passes 25 of 25. The steps after the Rust tests, which the failed runs never reached, were run one by one under `mise exec` and pass: doc tests, client, unit and ui linux, ui analyze, the three window steps, client, unit and ui asan. CI not yet run (the lead pushes)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,3 +58,4 @@ Settle what identifies a model first: pack and id, as manifest.rs#doll_files and
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 resolve matches pack and id, refuses duplicates; tests added
+- 2026-12-10 full suite run: timing tests fail under load only; rest pass
