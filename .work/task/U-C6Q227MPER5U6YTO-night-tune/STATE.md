@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - Options for a smoother night look with a carried light are shown to the owner as shots on a dert sheet (recommendations checked through pi)
   - The owner's chosen look is built, held by the night tests, and inside the GPU and terrain budgets on the reference machine
@@ -25,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Build the owner's choice: look D (C plus a moonlit floor: pitch black only without ambient light or a source), perception threshold decision now, measure the prototype on the reference machine first
+Awaiting the owner on drive-calls/2026-12-10-night-floor (dert shelf): the night floor (1, 2, 3) and the blend (corner grid or ship the shader blend: terrain p99 7.1/7.0 against 7 with seven carriers). Branch task/night-tune fb151bd9
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
