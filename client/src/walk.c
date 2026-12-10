@@ -43,6 +43,13 @@ void walk_pitch(Walk *walk, float turns)
     walk->pitch_turns = fminf(fmaxf(turns, -WALK_PITCH_LIMIT_TURNS), WALK_PITCH_LIMIT_TURNS);
 }
 
+void walk_turn(Walk *walk, float turns, float pitch_turns)
+{
+    walk->turns += turns;
+    walk->turns -= floorf(walk->turns);
+    walk_pitch(walk, walk->pitch_turns + pitch_turns);
+}
+
 float walk_pitch_radians(const Walk *walk)
 {
     return walk->pitch_turns * RADIANS_PER_TURN;
@@ -82,9 +89,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
 {
     /* Looking along +z, +x is on the left: the facing turns from +z toward +x, so turning right is
        the way it decreases. */
-    walk->turns += turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt);
-    walk->turns -= floorf(walk->turns);
-    walk_pitch(walk, walk->pitch_turns + turned(walk, WALK_PITCH_UP, WALK_PITCH_DOWN, dt));
+    walk_turn(walk, turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt), turned(walk, WALK_PITCH_UP, WALK_PITCH_DOWN, dt));
     /* A server that has not said where the player is has not put it in the world. A build asked
        for meanwhile was aimed at a world the player is not in, so it is dropped, not carried. */
     if (view->state != MorkConnState_Connected || view->player.tick == 0) {

@@ -7,7 +7,7 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing,
-    OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
+    MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
@@ -150,6 +150,8 @@ pub struct MorkSettings {
     /// The key code, as `sokol_app` numbers keys, that takes each slot of the kit into the hand, 0 for a
     /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
     pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
+    /// How the mouse turns the player while the window holds the pointer.
+    pub mouse: MorkMouseSettings,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -170,6 +172,27 @@ pub struct MorkSettings {
     pub pump: MorkPumpLimits,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
+}
+
+/// How the mouse turns the player (`content::MouseContent`), sideways and up and down alike.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkMouseSettings {
+    /// How far a count of the mouse's movement turns the player, in turns.
+    pub turns_per_count: f32,
+    /// 1 when moving the mouse away pitches the view down, 0 when up.
+    pub invert_pitch: u8,
+}
+
+impl MorkMouseSettings {
+    fn from_content(content: MouseContent) -> Self {
+        Self {
+            // At most a million counts, which an f32 holds exactly.
+            #[allow(clippy::cast_precision_loss)]
+            turns_per_count: 1.0 / content.full_turn_counts as f32,
+            invert_pitch: u8::from(content.invert_pitch),
+        }
+    }
 }
 
 /// A viewpoint the scripted camera holds.
@@ -307,6 +330,7 @@ impl MorkSettings {
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
             kit_slot_keys: content.controls.kit_slot_key_codes(),
+            mouse: MorkMouseSettings::from_content(content.controls.mouse),
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
@@ -566,6 +590,15 @@ mod tests {
     fn the_base_content_becomes_settings() {
         let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
+    }
+
+    #[test]
+    fn a_mouse_turns_a_full_turn_over_its_counts_and_its_flag_crosses_as_a_byte() {
+        let mouse = |full_turn_counts, invert_pitch| {
+            MorkMouseSettings::from_content(MouseContent { full_turn_counts, invert_pitch })
+        };
+        assert_eq!(mouse(3600, false), MorkMouseSettings { turns_per_count: 1.0 / 3600.0, invert_pitch: 0 });
+        assert_eq!(mouse(360, true).invert_pitch, 1);
     }
 
     #[test]

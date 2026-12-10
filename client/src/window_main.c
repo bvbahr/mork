@@ -1,6 +1,7 @@
 /* The windowed client: the visit, shown as text over the world its session holds, terrain and
    actors. With neither --shot nor --ticks a player plays it: they see from their eyes once they are
-   in the world, break and place the block they look at, and the visit stays until they quit. Any
+   in the world, turn by the mouse once a click hands the window the pointer, break and place the
+   block they look at, and the visit stays until they quit. Any
    other run is a scenario's, seen from the camera content scripts, and so is any run of a content
    whose last viewpoint is measured: its window's close ends the visit (measure.h). A scenario's run
    given --eyes sees from the player's eyes all the same, walked and building as --pitch, --hold,
@@ -27,6 +28,7 @@
 #include "launch.h"
 #include "measure.h"
 #include "mork_core.h"
+#include "mouse.h"
 #include "platform.h"
 #include "report.h"
 #include "screen_text.h"
@@ -371,6 +373,56 @@ static void walk_event(const sapp_event *event)
     }
 }
 
+/* The key that hands the pointer back from the world, as the walking keys are bound here
+   (B-VXMLRC5DXCKQLQL7). */
+constexpr sapp_keycode FREE_POINTER_KEY = SAPP_KEYCODE_ESCAPE;
+
+/* The pointer in a run for play. A click takes it for the world, and does nothing else, so that the
+   click that takes it breaks nothing; held, it is hidden and its movement turns the player through
+   the keys' walk_turn, until the free key frees it or the window's focus goes elsewhere, which frees
+   it for good rather than until the focus comes back; a screen with buttons frees it too
+   (free_pointer_for_ui). True when the event was the pointer's alone. */
+static bool pointer_event(const sapp_event *event)
+{
+    if (!for_play()) {
+        return false;
+    }
+    switch (event->type) {
+    case SAPP_EVENTTYPE_MOUSE_DOWN:
+        if (sapp_mouse_locked()) {
+            return false;
+        }
+        sapp_lock_mouse(true);
+        return true;
+    case SAPP_EVENTTYPE_MOUSE_MOVE:
+        if (sapp_mouse_locked()) {
+            MouseTurn turn = mouse_turn(&app.settings.mouse, event->mouse_dx, event->mouse_dy);
+            walk_turn(&app.walk, turn.turns, turn.pitch_turns);
+        }
+        return true;
+    case SAPP_EVENTTYPE_KEY_DOWN:
+        if (event->key_code != FREE_POINTER_KEY) {
+            return false;
+        }
+        sapp_lock_mouse(false);
+        return true;
+    case SAPP_EVENTTYPE_UNFOCUSED:
+        sapp_lock_mouse(false);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* A screen with buttons takes the pointer back from the world: the player needs it to press them,
+   and the clicks go to the screen, so none takes it again while it is up. */
+static void free_pointer_for_ui(void)
+{
+    if (app.ui.rendered.interactive) {
+        sapp_lock_mouse(false);
+    }
+}
+
 /* The settings' key codes are sokol's, which the core names keys by (`content::key_code`). */
 static_assert(SAPP_KEYCODE_0 == '0' && SAPP_KEYCODE_9 == '9' && SAPP_KEYCODE_A == 'A' && SAPP_KEYCODE_Z == 'Z',
               "a digit's and a letter's key code is the character it types");
@@ -388,7 +440,8 @@ static void hand_event(const sapp_event *event)
     }
 }
 
-/* The mouse breaks and places at what the eyes aim at, in a run for play, which sees through them. */
+/* The mouse breaks and places at what the eyes aim at, in a run for play, which sees through them,
+   once the world holds the pointer (pointer_event). */
 static void dig_event(const sapp_event *event)
 {
     if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !for_play()) {
@@ -621,6 +674,9 @@ static void event(const sapp_event *event)
         }
         return;
     }
+    if (pointer_event(event)) {
+        return;
+    }
     walk_event(event);
     hand_event(event);
     dig_event(event);
@@ -733,6 +789,7 @@ static void frame(void)
         return;
     }
     act(ui_window_update(&app.ui, core, &app.visit));
+    free_pointer_for_ui();
 
     GpuTimes gpu = {};
     if (gpu_timer_begin(&gpu)) {

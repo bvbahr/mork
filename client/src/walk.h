@@ -8,7 +8,8 @@
 
 /* The player's walking, from the keys held to the inputs the server is told: one for each server
    tick, as the server expects, and no more. Turning and looking up and down are on keys too, so
-   that they need nothing of the window but key events. */
+   that a scripted player needs nothing of the window but key events; a played window's mouse turns
+   the player through the same walk_turn as the keys. */
 
 /* The steepest pitch the player may have, in turns either way: short of straight up or down, where
    the camera would have no way up left. */
@@ -72,6 +73,11 @@ void walk_pace(Walk *walk, float share);
 /* Sets the pitch to `turns` above level, held within `WALK_PITCH_LIMIT_TURNS`. */
 void walk_pitch(Walk *walk, float turns);
 
+/* Turns the facing by `turns` from +z toward +x, wrapped within one turn, and the pitch up by
+   `pitch_turns`, held within `WALK_PITCH_LIMIT_TURNS`: the turn keys' way over a frame, and the
+   mouse's (mouse.h). */
+void walk_turn(Walk *walk, float turns, float pitch_turns);
+
 /* How far above level the player looks, in radians. */
 float walk_pitch_radians(const Walk *walk);
 
@@ -91,7 +97,7 @@ void walk_build(Walk *walk, const MorkBuild *build);
    world is aimed at. */
 void walk_hand(Walk *walk, uint8_t slot);
 
-/* Turns for the keys held over `dt` seconds, and tells the server what the player wants for the
+/* Turns for the keys held over `dt` seconds (walk_turn), and tells the server what the player wants for the
    tick after the last one heard, if it has not been told that yet. Nothing until the server has
    said where the player is. A choice of hand past the kit of `content`, the joined world's, is
    dropped, said on stderr: a key, a script or a choice made before the join named a slot this world's
