@@ -26,7 +26,7 @@ Out: drawing the glowstick and its light (night task 3, the light slots); changi
 `LightShape` holds only `point` until the engine can honour a cone, so content cannot hold a light the engine ignores).
 
 ## Context & constraints
-Branched from task/action (ACTOR record 35 B there, unmerged), main merged in. The actor record goes 35 → 36 B, so `MAX_ACTORS`
+Branched from task/action, main merged in after task/action landed (the actor record 35 B on main then). The actor record goes 35 → 36 B, so `MAX_ACTORS`
 goes 32 → 31, exactly at the `>= 31` assert (protocol.rs): no headroom for another actor byte. Items are numbered by sorted key
 from 1, 0 the empty hand (D-KXNRJ3JUHPPXMNEZ). Static allocation (D-PSG42SGCEEZ762OS): kits are sized at start from
 `capacity.characters × (kit_slots + 1)`. Budgets are the owner's: terrain must stay within its 7 ms GPU share on rob1.
@@ -76,6 +76,7 @@ Measured and merged with main (d96ff35f). Next: the lead's CI run on linux and w
   test` twice, 650 of 651 Rust tests passed each time, world `a_join_among_seven_idle_players_misses_no_tick` aborting at
   its 20 s step limit ("the view distance did not open", 23 s) both times, and passing alone (10.8 s); the steps after the
   Rust tests, run by hand in the suite's order (doc tests, client/unit/ui linux, ui analyze, the window steps, asan): pass.
+- Review (fallback reviewer, pi timing out on this host): no Must or Should; five nits. Fixed: pack comments no longer copy values, Context's stale line, the LightShape line filed as backlog for night task 6. Accepted: kit_slots or level past a byte are refused by the JSON parser naming value and position but not key (still refused, not defaulted). For the lead on main: the night DESIGN's actor-byte lines.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -93,7 +94,7 @@ Measured and merged with main (d96ff35f). Next: the lead's CI run on linux and w
   (text: U-IYXAFHTWF2HGBZOM/learning-actor-bytes-at-limit.md)
   perf: actor 35 → 36 B, full actors datagram 1,146 → 1,142 B, send rate 771 → 769 kbit/s (spread); terrain GPU p99
   mean Δ −0.29 ms, highest 5.44 of 7 ms
-- [ ] process: `LightShape` holds only `point`: DESIGN's cone waits for night task 6, so content cannot hold a light the
+- [ ] backlog (night task 6: add `Cone` and its range bound): `LightShape` holds only `point`: DESIGN's cone waits for night task 6, so content cannot hold a light the
   engine would ignore; task 6 adds the variant and its range bound
   perf: none (content only)
 
