@@ -25,6 +25,7 @@ pub struct DollContent {
     pub airborne: AirborneContent,
     pub lower_body: LowerBodyContent,
     pub pitch: PitchContent,
+    pub action: ActionContent,
 }
 
 /// The most a cross-fade may take: past it a jump has landed before its pose has arrived.
@@ -65,6 +66,27 @@ pub struct LowerBodyContent {
 pub struct PitchContent {
     pub up: PitchSharesContent,
     pub down: PitchSharesContent,
+}
+
+/// How a build plays over the walk: the breaking or placing clip poses `bone` and every bone below it, faded in and
+/// out over `fade_ms` at each end of the clip, so the legs keep walking under a strike. The bone named for the role in
+/// `aim` is the striking shoulder: it takes the pitch its parents' shares leave, so the strike follows the look. Asset
+/// resolution checks the bones are the rig's, each aim within the layer, and that the clips are long enough for both
+/// fades (`doll::read_action`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionContent {
+    pub bone: String,
+    pub fade_ms: u32,
+    pub aim: ActionAimContent,
+}
+
+/// The striking shoulder of each build's clip.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionAimContent {
+    pub breaking: String,
+    pub placing: String,
 }
 
 /// One direction's bend: each bone named takes `share_percent` of the pitch, and the shares make the whole of it.
@@ -150,7 +172,7 @@ impl Identified for DollsContent {
         let Self { kinds } = self;
         into.texts(kinds.keys().map(String::as_str));
         for doll in kinds.values() {
-            let DollContent { clips, airborne: AirborneContent { fade_ms }, lower_body, pitch } = doll;
+            let DollContent { clips, airborne: AirborneContent { fade_ms }, lower_body, pitch, action } = doll;
             let RoleMapFields { idle, gaits, rising, falling, landing, breaking, placing } = &**clips;
             idle.feed(into);
             into.u32(u32::try_from(gaits.len()).expect("a content list is short"));
@@ -174,6 +196,11 @@ impl Identified for DollsContent {
                     into.u32(*share);
                 }
             }
+            let ActionContent { bone, fade_ms, aim: ActionAimContent { breaking, placing } } = action;
+            into.text(bone);
+            into.u32(*fade_ms);
+            into.text(breaking);
+            into.text(placing);
         }
     }
 }

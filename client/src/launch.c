@@ -219,6 +219,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                 return false;
             }
             options->walks = true;
+            options->pitch_given = true;
         } else if (strcmp(argv[i], "--hold") == 0) {
             if (!keys_flag(argc, argv, &i, &options->held_keys)) {
                 return false;

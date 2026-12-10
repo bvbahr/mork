@@ -1,11 +1,13 @@
 /* The headless client: visits one server and reports. Exits 0 only if the visit went well.
    See options_parse for the command line. */
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "core_digest.h"
 #include "crash_log.h"
+#include "dig.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "platform.h"
@@ -50,10 +52,17 @@ int main(int argc, char **argv)
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
     /* A player given a walk holds its pitch from the start, and its keys from once it first stands
-       where the server put it, so that it walks from where it landed, not on its way down. */
+       where the server put it, so that it walks from where it landed, not on its way down. A player
+       given builds makes them from where it stands, looking down at the ground ahead unless given a
+       pitch, which a builder aims along. */
     Walk walk;
     walk_init(&walk, settings.turn_rate);
-    walk_pitch(&walk, options.pitch_turns);
+    Dig dig = {};
+    dig_script(&dig, &walk, options.break_every, options.place_every);
+    bool builds = options.break_every != 0 || options.place_every != 0;
+    if (options.pitch_given || !builds) {
+        walk_pitch(&walk, options.pitch_turns);
+    }
     walk_pace(&walk, options.pace);
     bool keys_held = false;
     uint64_t stepped_ns = now_ns();
@@ -72,13 +81,20 @@ int main(int argc, char **argv)
         uint64_t now = now_ns();
         float dt = (float)(now - stepped_ns) / 1e9f;
         stepped_ns = now;
-        if (options.walks && visit.stage == VISIT_LISTEN) {
+        if ((options.walks || builds) && visit.stage == VISIT_LISTEN) {
             const MorkView *view = mork_core_view(host.core);
             if (!keys_held && view->player.tick > 0 && view->player.grounded != 0) {
                 for (int key = 0; key < WALK_KEYS; key++) {
                     walk_key(&walk, (WalkKey)key, (options.held_keys & (1u << key)) != 0);
                 }
                 keys_held = true;
+            }
+            if (view->player.tick == 0) {
+                dig_rest(&dig);
+            } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {
+                fprintf(stderr, "the core gave an error for the player's aim\n");
+                walked = false;
+                break;
             }
             if (!walk_step(&walk, host.core, view, dt)) {
                 walked = false;
@@ -91,6 +107,9 @@ int main(int argc, char **argv)
             abort();
         }
         sleep_ms(PUMP_INTERVAL_MS);
+    }
+    if (builds) {
+        printf("builds: %" PRIu64 " asked of the server\n", dig.asked);
     }
     report_timings(host.core);
     bool ok = pumped && walked && visit.ok;

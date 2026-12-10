@@ -14,7 +14,8 @@ fn dolls() -> serde_json::Value {
     "pitch": {
         "up": {"share_percent": {"spine": 20, "neck": 40, "head": 40}},
         "down": {"share_percent": {"spine": 30, "neck": 30, "head": 40}}
-    }
+    },
+    "action": {"bone": "spine", "fade_ms": 80, "aim": {"breaking": "upperArm.L", "placing": "upperArm.L"}}
     }}})
 }
 
@@ -92,6 +93,8 @@ fn locomotion_tuning_is_held_to_what_the_layers_can_play() {
         ("lower_body", "yaw_limit_degrees", MAX_LOWER_BODY_YAW_LIMIT_DEGREES + 1),
         ("lower_body", "turn_rate_degrees_per_second", 0),
         ("lower_body", "turn_rate_degrees_per_second", MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND + 1),
+        ("action", "fade_ms", 0),
+        ("action", "fade_ms", MAX_FADE_MS + 1),
     ] {
         let mut value = dolls();
         value["kinds"]["test:player"][field][key] = json!(bad);
@@ -139,6 +142,21 @@ fn each_direction_s_pitch_shares_are_each_some_and_make_the_whole() {
     assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("the old key").contains("share_percent"));
     value["kinds"]["test:player"].as_object_mut().expect("a doll entry").remove("pitch");
     assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no pitch").contains("pitch"));
+}
+
+#[test]
+fn an_action_names_its_layer_its_fade_and_each_role_s_aim() {
+    let mut value = dolls();
+    value["kinds"]["test:player"]["action"]["aim"].as_object_mut().expect("aims").remove("placing");
+    assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no aim").contains("placing"));
+    for key in ["bone", "fade_ms", "aim"] {
+        let mut value = dolls();
+        value["kinds"]["test:player"]["action"].as_object_mut().expect("an action").remove(key);
+        assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("missing").contains(key), "{key}");
+    }
+    let mut value = dolls();
+    value["kinds"]["test:player"].as_object_mut().expect("a doll entry").remove("action");
+    assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no action").contains("action"));
 }
 
 #[test]

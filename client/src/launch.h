@@ -44,9 +44,9 @@ typedef struct Options {
     /* Frames each of those buttons is left up before it is pressed, so that a run measures the UI
        with a screen up as long as it asks. */
     uint32_t ui_hold_frames;
-    /* Server ticks between the blocks the windowed client breaks, and between those it places, by
-       itself at what its player looks at: the scenarios play the player's part with them. 0 for
-       none. */
+    /* Server ticks between the blocks the client breaks, and between those it places, by itself at
+       what its player looks at: the scenarios play the player's part with them, the windowed
+       client's and, for others to watch, the headless client's. 0 for none. */
     uint32_t break_every;
     uint32_t place_every;
     /* Ticks a visit listens to; 0 leaves it to the content. Whether --ticks was given is
@@ -65,11 +65,14 @@ typedef struct Options {
        players with it. `pitch_turns` is how far above level it looks, in turns (below when
        negative); `held_keys` the keys it holds, a bit for each WalkKey, from once it first stands on
        the ground; `pace` how far it pushes the movement keys, a share of the way (walk.h), 1 unless
-       given. Any of them sets `walks`; without it the client tells the server nothing. */
+       given. Any of them sets `walks`; without it, or builds, the client tells the server nothing.
+       `pitch_given` says --pitch was given, which holds a builder's pitch where it would otherwise
+       look down at the ground ahead (dig.h). */
     float pitch_turns;
     uint32_t held_keys;
     float pace;
     bool walks;
+    bool pitch_given;
     /* The unpacked skelly-assets the actors are loaded from: --assets, which must then exist, else
        the default beside the client, without which it plays with no actors (`assets_given`). */
     const char *assets_dir;

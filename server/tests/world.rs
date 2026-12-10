@@ -23,6 +23,7 @@ use mork_core::world::coords::{VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
+use mork_server::stats::ServerStats;
 use support::{
     Latency, STEP_LIMIT, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with,
     tick_busy, wait_for,
@@ -1721,13 +1722,7 @@ mod dig {
             std::thread::sleep(Duration::from_millis(2));
         }
         let after = server.stats();
-        let busiest = before
-            .connections
-            .iter()
-            .zip(&after.connections)
-            .map(|(before, after)| after.sent_kbit_per_s_since(before))
-            .max()
-            .unwrap_or(0);
+        let busiest = busiest_kbit(&before, &after);
         let slowest_shown = players.iter_mut().map(ScriptedClient::edit_timing).max_by_key(|shown| shown.p99_high_us);
         let applied_after = Latency::of(players.iter_mut().flat_map(ScriptedClient::take_input_latency).collect());
         let stats = server.stop();
@@ -1752,6 +1747,86 @@ mod dig {
         assert!(applied * 4 >= sent * 3, "of {sent} builds only {applied} changed the world");
         assert_tick_budget(&stats, TICK_HZ);
         assert!(busiest <= BURST_KBIT_LIMIT, "building costs {busiest} kbit/s to a player");
+    }
+
+    /// The rate to the busiest of the players between two reads of the stats.
+    fn busiest_kbit(before: &ServerStats, after: &ServerStats) -> u64 {
+        before
+            .connections
+            .iter()
+            .zip(&after.connections)
+            .map(|(before, after)| after.sent_kbit_per_s_since(before))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Eight players two metres apart, each in the interest of all the others, stand, then break and place at the
+    /// ground about them as fast as a player clicks, staggered: what a player is sent while seven others build in
+    /// view, each actor's record carrying its last build (slice/avatar PLAN.md step 5). A measurement, as its rates
+    /// are the reference machine's to judge: `world.sh --ignored --exact dig::eight_players_building_in_view`.
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn eight_players_building_in_view() {
+        const PLAYERS: usize = 8;
+        const SPAN: Duration = Duration::from_secs(10);
+        /// Server ticks between one player's builds: some eight a second at the test's rate, as scripts/dig.sh plays.
+        const EVERY: u64 = 4;
+        let server = start_server_with(TICK_HZ, None, |mut content| {
+            content.players.spawn_spacing_voxels = 4;
+            content
+        });
+        let placed = support::placed_block();
+        let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
+        enter_all(&server, &mut players);
+        for player in &mut players {
+            land_and_follow(player, None);
+        }
+        wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
+        pump_current(&server, &mut players);
+
+        let before = server.stats();
+        let until = Instant::now() + SPAN;
+        while Instant::now() < until {
+            for player in &mut players {
+                player.walk_once_a_tick(MoveInput::default());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let standing = server.stats();
+
+        let (until, mut sent, mut turns) = (Instant::now() + SPAN, 0u64, [0usize; PLAYERS]);
+        while Instant::now() < until {
+            for (seat, (player, turn)) in (0u64..).zip(players.iter_mut().zip(&mut turns)) {
+                let built = player.build_once_a_tick(|player, tick| {
+                    if tick % EVERY != seat % EVERY {
+                        return None;
+                    }
+                    *turn += 1;
+                    build_of(player, *turn, placed)
+                });
+                sent += u64::from(built);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let building = server.stats();
+        let stats = server.stop();
+        let (breaks, placings) =
+            (building.breaks_applied - standing.breaks_applied, building.placings_applied - standing.placings_applied);
+        let (standing_kbit, building_kbit) = (busiest_kbit(&before, &standing), busiest_kbit(&standing, &building));
+        println!(
+            "action: {PLAYERS} players in one another's view, standing for {SPAN:?}: {standing_kbit} kbit/s to the \
+             busiest; building for {SPAN:?}, a build each every {EVERY} ticks: {sent} sent, {breaks} breaks and \
+             {placings} placings applied, {building_kbit} kbit/s to the busiest; {}; inputs late {}, refused {}; \
+             {} missed ticks",
+            tick_busy(&stats),
+            stats.inputs_late,
+            stats.inputs_refused,
+            stats.missed_ticks
+        );
+        assert!(breaks > 0 && placings > 0, "the players broke and placed: {breaks} and {placings} of {sent}");
+        assert_tick_budget(&stats, TICK_HZ);
+        assert!(standing_kbit <= STEADY_KBIT_LIMIT, "eight players standing in view cost {standing_kbit} kbit/s");
+        assert!(building_kbit <= BURST_KBIT_LIMIT, "eight players building in view cost {building_kbit} kbit/s");
     }
 }
 

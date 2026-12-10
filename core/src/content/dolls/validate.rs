@@ -40,7 +40,8 @@ impl DollContent {
             self.lower_body.turn_rate_degrees_per_second,
             MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
         )?;
-        self.pitch.validate().map_err(|why| format!("pitch.{why}"))
+        self.pitch.validate().map_err(|why| format!("pitch.{why}"))?;
+        within("action.fade_ms", self.action.fade_ms, MAX_FADE_MS)
     }
 }
 

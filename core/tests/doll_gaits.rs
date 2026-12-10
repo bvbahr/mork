@@ -5,15 +5,16 @@ mod fixtures;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use mork_core::actors::arena::OwnedBlock;
-use mork_core::actors::compose::{CommonInput, DollInput, Scratch};
+use mork_core::actors::compose::{Action, CommonInput, DollInput, Scratch};
 use mork_core::actors::doll::{Doll, PitchShare};
 use mork_core::actors::layers::{apply_bend, joint_angles, joint_rotation};
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_y, transpose};
 use mork_core::actors::motion::Support;
-use mork_core::actors::pose::{BoneXform, blend, sample_clip};
+use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
 use mork_core::actors::rig::{Pose, PoseRef};
 use mork_core::actors::stamp::STAMP_FILE;
+use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 
 fn with_doll(run: impl FnOnce(Doll<'_>)) {
@@ -233,6 +234,100 @@ fn the_pitch_bends_the_upper_body_by_its_shares_and_no_further_than_its_joints()
         }
         // Past what every pitch bone's joint bends back, a steeper pitch bends no further.
         same_bones(&pitched(2.8), &pitched(3.1));
+    });
+}
+
+/// The angle of the turn from `a` to `b`, in radians.
+fn angle_between(a: &Mat3, b: &Mat3) -> f64 {
+    let turn = mul_mm(&transpose(a), b);
+    ((turn[0] + turn[4] + turn[8] - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+}
+
+/// A build's strike poses the layer's bones as its clip does in the actor's frame and leaves the legs walking, over
+/// a turned lower body too; it fades in from its start and out to its end; and under a pitch the striking shoulder
+/// takes what the spine's share leaves, so the strike turns with the look.
+#[test]
+fn a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_look() {
+    with_doll(|doll| {
+        let body = &doll.rig.body;
+        let bones = body.bones.len();
+        let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+        let mut scratch = Scratch::new(&block.arena(), bones, body.extents.len()).expect("scratch");
+        let walking = CommonInput { speed: doll.clips.gaits[0].speed_metres_per_second, ..CommonInput::default() };
+        let phased = DollInput { gait_phase: 2.0, ..DollInput::default() };
+        let (kind, clip, fade) = (BuildKind::Break, doll.clips.breaking, doll.action.fade_seconds);
+        let striking =
+            |seconds, state: &DollInput| DollInput { action: Some(Action { kind, seconds }), ..state.clone() };
+        let walk = posed(&doll, &walking, &phased, &mut scratch);
+        let mid = clip.span / 2.0;
+        assert!(fade < mid, "the base doll's strike is whole between its fades");
+        // The clip's own turns in the actor's frame at `seconds`, which the layer's bones take whole between the fades.
+        let clip_at = |seconds: f64| {
+            let mut sampled = vec![IDENTITY; bones];
+            let mut sampled = Pose { root: [0.0; 3], rot: &mut sampled };
+            sample_clip(&clip, seconds, &mut sampled);
+            let mut clip_world = vec![BoneXform::IDENTITY; bones];
+            forward_kinematics(body, sampled.root, sampled.rot, &mut clip_world);
+            clip_world
+        };
+        let clip_world = clip_at(mid);
+        let turned = DollInput { lower_body_turn: doll.lower_body.yaw_limit, ..phased.clone() };
+        for state in [&phased, &turned] {
+            let under = posed(&doll, &walking, state, &mut scratch);
+            let struck = posed(&doll, &walking, &striking(mid, state), &mut scratch);
+            for bone in 0..bones {
+                let name = &body.names[bone];
+                if doll.action.posed[bone] {
+                    let off =
+                        struck[bone].r.iter().zip(&clip_world[bone].r).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+                    assert!(off < 1e-9, "{name} takes the clip's turn, off by {off}");
+                } else {
+                    assert_eq!((struck[bone].r, struck[bone].t), (under[bone].r, under[bone].t), "{name} walks on");
+                }
+            }
+        }
+        let names = |posed: bool| (0..bones).filter(move |&bone| doll.action.posed[bone] == posed);
+        assert!(
+            names(true).any(|bone| body.names[bone] == "hand.L")
+                && names(false).any(|bone| body.names[bone] == "foot.L")
+        );
+        // At its start and from its end the strike takes nothing; between, it is on its way.
+        same_bones(&posed(&doll, &walking, &striking(0.0, &phased), &mut scratch), &walk);
+        same_bones(&posed(&doll, &walking, &striking(clip.span, &phased), &mut scratch), &walk);
+        // Half way through each fade it is half there: the layer's root, under a parent the strike leaves walking,
+        // turns half the way from the walk's turn to the clip's, along the shortest arc; and the hand is neither where
+        // the walk has it nor where the clip has it.
+        let (root, hand) = (doll.action.bone, body.bone_index("hand.L").expect("a hand"));
+        for (fading, seconds) in [("in", fade / 2.0), ("out", clip.span - fade / 2.0)] {
+            let partial = posed(&doll, &walking, &striking(seconds, &phased), &mut scratch);
+            let full = clip_at(seconds);
+            let whole_way = angle_between(&walk[root].r, &full[root].r);
+            assert!(whole_way > 1e-2, "the strike turns the layer's root at {seconds} s");
+            let (gone, left) =
+                (angle_between(&walk[root].r, &partial[root].r), angle_between(&partial[root].r, &full[root].r));
+            assert!(
+                (gone - whole_way / 2.0).abs() < 1e-9 && (left - whole_way / 2.0).abs() < 1e-9,
+                "fading {fading}, the root has turned {gone} and has {left} to go of {whole_way}"
+            );
+            for (from, what) in [(&walk, "the walk's"), (&full, "the clip's")] {
+                let off = angle_between(&partial[hand].r, &from[hand].r);
+                assert!(off > 1e-3, "fading {fading}, the hand is off {what} by {off}");
+            }
+        }
+        // Under a pitch the shoulder's world turn follows the look about the actor's sideways axis: the spine's
+        // share through the spine, the rest at the shoulder.
+        let shoulder = doll.action.aim(kind);
+        assert_eq!(body.names[shoulder], "upperArm.L");
+        let still = CommonInput::default();
+        for pitch in [0.4, -0.4] {
+            let level = posed(&doll, &still, &striking(mid, &DollInput::default()), &mut scratch);
+            let looking = DollInput { pitch, ..DollInput::default() };
+            let aimed = posed(&doll, &still, &striking(mid, &looking), &mut scratch);
+            let turn = angle_between(&level[shoulder].r, &aimed[shoulder].r);
+            assert!((turn - pitch.abs()).abs() < 1e-6, "the shoulder turns {turn} for a pitch of {pitch}");
+            let ahead = |pose: &[BoneXform]| mul_mv(&pose[shoulder].r, &[0.0, 0.0, 1.0])[1];
+            assert!((ahead(&aimed) - ahead(&level)) * pitch > 0.0, "the strike turns toward the look {pitch}");
+        }
     });
 }
 
