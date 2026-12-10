@@ -29,9 +29,14 @@ use support::{
     PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
 };
 
-/// Counts the network's live bytes over the measured walk (`scenario::world`). What the world's tests
-/// time on the server and in the pump allocates nothing (D-PSG42SGCEEZ762OS), so the count adds
-/// nothing to what they time.
+/// Counts the network's live bytes over the measured walk (`scenario::world`). It is the whole
+/// binary's allocator, every test's. What the world's tests time on the server and in the pump
+/// allocates nothing (D-PSG42SGCEEZ762OS), so the count adds nothing to the tick and pump figures.
+/// It does cost what allocates: a handful of relaxed atomics and two thread-local writes on each
+/// allocation and free, on the clients' and the network's threads among others, which
+/// `players_limit`'s `process_cpu` takes in with the rest of the process. That trial's CPU figure
+/// is read under this allocator, not the system's alone (`heap::bench` gives the difference per
+/// call).
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
 
@@ -898,7 +903,7 @@ fn viewer() {
     let (mut checks, mut viewer) = (Checks::default(), Viewer::start());
     phase("join", || viewer.join(&server));
     phase("walk", || viewer.walk(&server, &mut checks, || {}));
-    phase("edit_drawn", || viewer.edit_drawn(&server));
+    phase("edit_drawn", || viewer.edit_drawn(&server, &mut checks));
     drop(viewer);
     checks.tick_budget(&server.stop());
     checks.assert_all();
@@ -948,8 +953,9 @@ mod scenario {
         measured(&server, "viewer.join", || {
             crowd.join_among(&mut viewer.client, viewer.view).report("viewer.join_to_playable");
         });
+        viewer.joined();
         measured(&server, "viewer.walk", || viewer.walk(&server, &mut checks, || crowd.frame()));
-        measured(&server, "viewer.edit_drawn", || viewer.edit_drawn(&server));
+        measured(&server, "viewer.edit_drawn", || viewer.edit_drawn(&server, &mut checks));
         drop((crowd, viewer));
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);

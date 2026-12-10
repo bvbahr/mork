@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use mork_capi::state::MorkConnState;
 use mork_core::build::{Build, Denied};
 use mork_core::movement::MoveInput;
-use mork_core::replica::{MorkViewDistance, MorkWorldStats};
+use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -41,9 +41,11 @@ const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.
 /// reason follows the clients' timing (L-IR7E26O44WORR6HL), so none is counted.
 const DENIED_AMONG_OTHERS: [Denied; 6] =
     [Denied::OutOfReach, Denied::Empty, Denied::Taken, Denied::Occupied, Denied::Floating, Denied::Unseen];
-/// How far the walkers go on average in 300 ticks into ground no one held; a wall of the terrain
-/// stops some of them short. A ratio of the ticks walked, not a speed of an input.
-const LEAST_MEAN_WALKED_M_PER_300_TICKS: f32 = 12.0;
+/// How far the walkers go on average into ground no one held, over the suite's span or a longer one.
+/// A wall of the terrain stops a walker for good, so the distance does not grow with the ticks
+/// walked: over the measured run's 1000 ticks they went 25.8 m, not three times the suite's 300
+/// ticks' share. A floor of the span walked, not a speed of an input.
+const LEAST_MEAN_WALKED_M: f32 = 12.0;
 /// Rounds of 2 ms the crowd's burst is read over: 20 ms at the least.
 const PEAK_ROUNDS: u32 = 10;
 
@@ -414,6 +416,11 @@ impl<'a> Crowd<'a> {
         busiest(&before.connections, &after.connections, over).report("build.busiest");
         Kbit::of(bytes_sent(&before, &after), over).report("build.all_players");
         peak.report("build.peak");
+        let shown = self.players.iter_mut().map(ScriptedClient::edit_timing).max_by_key(|shown| shown.p99_high_us);
+        if let Some(shown) = shown {
+            report("build.edit_shown.p99_high.slowest", shown.p99_high_us, "us");
+            println!("build: the edits shown by the slowest player {shown}");
+        }
         checks.check("build", applied > 0, || format!("none of {sent} builds changed the world"));
         for (reason, denied) in done.denials() {
             let denied = denied - before.denied_for(reason);
@@ -423,10 +430,12 @@ impl<'a> Crowd<'a> {
         }
     }
 
-    /// Each player walks straight on, its own way round the compass, for `ticks`, so that they leave
-    /// one another behind and each walks into ground that no one held. The sim waits for loads
-    /// (D-EPAZAW7B2F6GAWUE), so no walker stalls once the ground around them all was held first.
+    /// Each player walks straight on, its own way round the compass, for `ticks`, the suite's span or
+    /// more, so that they leave one another behind and each walks into ground that no one held. The
+    /// sim waits for loads (D-EPAZAW7B2F6GAWUE), so no walker stalls once the ground around them all
+    /// was held first.
     pub fn walk(&mut self, ticks: u64, checks: &mut Checks) {
+        assert!(ticks >= SUITE.walk_ticks, "the walk's floor holds over the suite's span or a longer one");
         wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
         let from: Vec<_> = self.players.iter_mut().map(|player| player.player().position).collect();
         let way = u16::try_from(65536 / self.players.len()).expect("a turn is shared among a few");
@@ -446,11 +455,9 @@ impl<'a> Crowd<'a> {
                 x.hypot(z)
             })
             .collect();
-        #[allow(clippy::cast_precision_loss)] // a few players, a few thousand ticks
-        let (mean, least) = (
-            walked.iter().sum::<f32>() / walked.len() as f32,
-            LEAST_MEAN_WALKED_M_PER_300_TICKS * ticks as f32 / 300.0,
-        );
+        #[allow(clippy::cast_precision_loss)] // a few players
+        let mean = walked.iter().sum::<f32>() / walked.len() as f32;
+        let least = LEAST_MEAN_WALKED_M;
         let sent = bytes_sent(&before, &after);
         report("walk.mean_walked", mean, "m");
         busiest(&before.connections, &after.connections, over).report("walk.steady");
@@ -512,6 +519,18 @@ impl Viewer {
         );
         joining.wall().report("viewer.join_to_playable");
         near.report("viewer.near_drawn");
+        self.joined();
+    }
+
+    /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency
+    /// and its pump's CPU while the view distance arrived, and the session the view distance takes.
+    pub fn joined(&mut self) {
+        let (spec, ..) = self.view;
+        let client = &mut self.client;
+        Spread::of(client.take_input_latency()).report("viewer.join.input_latency");
+        report("viewer.session.bytes", client.session_bytes(), "bytes");
+        report("viewer.session.tables_bytes", Tables::bytes(&spec).expect("the spec is accepted"), "bytes");
+        println!("viewer join: pump {}", client.pump_timing());
     }
 
     /// The view distance walked in a straight line, `WALKED_CHUNKS` chunks of `FRAMES_PER_CHUNK`
@@ -524,17 +543,23 @@ impl Viewer {
         client.take_input_latency();
         let first = client.view().world;
         let mut peak = PeakRate::start(server, PEAK_FRAMES);
+        let mut most_pages = first.pages_live;
         let mut frame = |client: &mut ScriptedClient| {
             client.walk_once_a_tick(MoveInput::default());
             let world = client.view().world;
+            most_pages = most_pages.max(world.pages_live);
             each_frame();
             peak.frame(server);
             std::thread::sleep(FRAME); // wall: pace
             world
         };
-        let mut missing_at_step = Vec::new();
+        let (mut missing_at_step, mut looks) = (Vec::new(), Vec::new());
         for step in 1..=WALKED_CHUNKS {
+            // Saying where it looks from is a system of the client's frame too, reported rather than
+            // held to a p99 that six samples cannot show.
+            let looking = Stopwatch::start();
             client.look_from(ChunkPos::new(start.x + step, start.y, start.z), view_distance);
+            looks.push(looking.wall());
             let mut world = first;
             for _ in 0..FRAMES_PER_CHUNK {
                 world = frame(client);
@@ -560,6 +585,9 @@ impl Viewer {
         report("viewer.pump.p99_high", pump.p99_high_us, "us");
         peak.peak().report("viewer.walk.peak");
         Spread::of(client.take_input_latency()).report("viewer.walk.input_latency");
+        Spread::of(looks).report("viewer.walk.look_from");
+        report("viewer.pages_live.drawn", first.pages_live, "pages");
+        report("viewer.pages_live.most", most_pages, "pages");
         println!(
             "viewer walk: chunks of the view distance not drawn as each step ended {missing_at_step:?}; pump {pump}; \
              mesh jobs {}; column jobs {}",
@@ -587,10 +615,11 @@ impl Viewer {
 
     /// The server edits the chunk the viewer looks from, and the client lights and meshes it again
     /// within a few frames of the edit's arrival, counted from the frame it arrives on, so that the
-    /// link's latency is not in it.
-    pub fn edit_drawn(&mut self, server: &Server) {
+    /// link's latency is not in it. The surface it edits has faces to draw.
+    pub fn edit_drawn(&mut self, server: &Server, checks: &mut Checks) {
         let client = &mut self.client;
         let (_, start, _) = self.view;
+        checks.check("viewer.edit_drawn", client.live_pages() > 0, || "the surface has no faces to draw".to_owned());
         let centre = ChunkPos::new(start.x + WALKED_CHUNKS, start.y, start.z);
         let at = VoxelPos::new(centre.x * 16 + 5, centre.y * 16 + 5, centre.z * 16 + 5);
         let edit = server.edit(at, super::lamp()).expect("the edit is allowed").expect("the voxel was not a lamp");

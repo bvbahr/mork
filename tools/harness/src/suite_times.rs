@@ -314,23 +314,24 @@ fn within(run: &Run, targets: &[(String, f64)], out: &mut dyn Write) -> Done {
     }
 }
 
-/// A report or the targets file that does not read, as the command says it.
-#[allow(clippy::needless_pass_by_value)] // the error of a `map_err`
-fn fail(why: String) -> Exit {
-    Exit::fail(format!("suite-times: {why}"))
+/// A report or the targets file that does not read, as `command` says it.
+fn fail(command: &'static str) -> impl Fn(String) -> Exit {
+    move |why| Exit::fail(format!("{command}: {why}"))
 }
 
 /// Shows the run's junit report `run`, and the tests of the targets file `targets` against theirs,
 /// against main's reports `main`, newest first.
 pub fn show(targets_file: &str, run: &str, main: &[String], out: &mut dyn Write) -> Done {
-    let main = Main(main.iter().map(|report| read(report)).collect::<Result<_, _>>().map_err(fail)?);
-    summary(&read(run).map_err(fail)?, &main, &targets(targets_file).map_err(fail)?, out)
+    let fail = fail("suite-times");
+    let main = Main(main.iter().map(|report| read(report)).collect::<Result<_, _>>().map_err(&fail)?);
+    summary(&read(run).map_err(&fail)?, &main, &targets(targets_file).map_err(&fail)?, out)
 }
 
 /// Fails unless each test of the targets file `targets` ran within its target in the junit report
 /// `run`.
 pub fn hold(targets_file: &str, run: &str, out: &mut dyn Write) -> Done {
-    within(&read(run).map_err(fail)?, &targets(targets_file).map_err(fail)?, out)
+    let fail = fail("suite-targets");
+    within(&read(run).map_err(&fail)?, &targets(targets_file).map_err(&fail)?, out)
 }
 
 #[cfg(test)]

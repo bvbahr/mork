@@ -18,9 +18,10 @@
 #       synthetic  an `Instant::now()` that only anchors synthetic instants (Rust)
 #       count      a count no clock decides: a wall statistic's samples, or events of a run that
 #                  steps without one (Rust)
-#       measure    a reading of an ignored measure, run by hand or by a trial, which prints its figures
-#                  and fails a suite on none of them (Rust)
-#       report    a reading that is only printed, in C, which has no `Wall` (test-support/src/wall.rs)
+#       measure    a reading of an ignored measure, run by hand or by a trial, which prints its
+#                  figures and fails a suite on none of them (Rust)
+#       report     a reading that is only printed, in C, which has no `Wall`
+#                  (test-support/src/wall.rs)
 #   - or a window that decides an outcome, listed in .config/wall-windows.txt as `<path>: <the line,
 #     trimmed>` until the step of slice/test-shape that removes it, once for each line of the file
 #     that reads so. A line more than the list names fails, and so does an entry no line uses, so
