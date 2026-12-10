@@ -1459,6 +1459,7 @@ impl Replica {
         self.check_again();
         self.mesh_listed();
         self.light_due();
+        self.merge_lights();
     }
 
     /// Tries again the work that found no slot or no room in a queue. Work that finds none again
@@ -2906,6 +2907,30 @@ mod tests {
         let full = crowd(10, LIGHT_SLOTS, far);
         frame(&mut replica, &full);
         advance_until(&mut replica, "every slot lit", |replica| everyone(replica, 10));
+        drawn_merged(&replica, Some(7));
+        // A row as walkers stand, 4 voxels apart, one gone 2 further: two grids, grown from its ends,
+        // each centred on what it lights; a light of another colour among them, and a dark one, alone.
+        let glow = |x: i32, level: u8, colour: [u8; 3]| {
+            Some(Carried { buffer: 0, corner: VoxelPos::new(x, 0, 0), level, colour })
+        };
+        let green = [0, 255, 0];
+        let mut row = [None; LIGHT_SLOTS as usize];
+        row[..9].copy_from_slice(&[
+            glow(20, 8, green),
+            glow(0, 8, green),
+            glow(4, 8, green),
+            glow(8, 8, green),
+            glow(12, 8, green),
+            glow(16, 8, green),
+            glow(26, 8, green),
+            glow(2, 8, [255, 128, 0]),
+            glow(3, 0, green),
+        ]);
+        let groups = lights::merged_groups(&row);
+        assert_eq!((groups.merges[6], groups.corners[6]), (0b11_0001, Some(VoxelPos::new(19, 0, 0))));
+        assert_eq!((groups.merges[3], groups.corners[3]), (0b110, Some(VoxelPos::new(4, 0, 0))));
+        assert_eq!(groups.merges.iter().filter(|&&merges| merges != 0).count(), 2, "{groups:?}");
+        assert_eq!(&groups.drawn_by[..9], &[Some(6), Some(3), Some(3), None, Some(6), Some(6), None, None, None]);
         replica.light_actor(Some(carrier(99, 1, far, 8)));
         assert!(replica.actor_light(99, 1).is_none(), "an actor past the frame's count is not told of");
 
@@ -2917,6 +2942,7 @@ mod tests {
             "those gone are withdrawn"
         );
         advance_until(&mut replica, "every slot lit anew", |replica| everyone(replica, 100));
+        drawn_merged(&replica, None);
 
         // The session ends with jobs under way: it is given back once they are done.
         let moved: Vec<_> = others.iter().map(|&actor| LitActor { level: 9, ..actor }).collect();
@@ -2928,6 +2954,63 @@ mod tests {
 
         pool.stop();
         worker.join().expect("the worker ends");
+    }
+
+    /// What the client draws of a crowd of one colour three voxels apart, as `crowd` spreads them, once
+    /// all are published (slice/night DESIGN part 3, "Merging"): each light is drawn once, alone or in
+    /// the one merged grid that holds it, and a merged grid is the brightest of its lights' grids voxel
+    /// by voxel and their pooled copies, so that the picture is the one the lights drawn apart make.
+    /// A grid holds at most five of the row's lights, whose lit voxels span 12 + 15 of its 29, and so
+    /// `grids`, when said, is how many are drawn: the row in slot order is drawn as six of five and
+    /// the last alone.
+    #[allow(unsafe_code)]
+    fn drawn_merged(replica: &Replica, grids: Option<usize>) {
+        use crate::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, grid_index, pool};
+        let apart: Vec<_> = replica.light_slots().collect();
+        let drawn: Vec<_> = replica.drawn_lights().collect();
+        assert!(drawn.len() < apart.len(), "lights drawn merged");
+        if let Some(grids) = grids {
+            assert_eq!(drawn.len(), grids, "the row drawn five lights to a grid, and the last alone: {drawn:?}");
+        }
+        let mut held = 0u64;
+        for view in &drawn {
+            let members = view.merges | 1 << view.slot;
+            assert_eq!(held & members, 0, "a light drawn twice: {drawn:?}");
+            held |= members;
+            if view.merges == 0 {
+                assert_eq!(view.bytes, apart.iter().find(|own| own.slot == view.slot).expect("published").bytes);
+                continue;
+            }
+            assert_eq!(view.carried.buffer, crate::session::MERGED_BUFFER);
+            let corner = view.carried.corner;
+            let mut expected = vec![0u8; CARRIED_LIGHT_BYTES];
+            let side = i32::try_from(CARRIED_GRID_SIDE).expect("a few voxels");
+            for (y, z, x) in grid_voxels(side) {
+                let at = VoxelPos::new(corner.x + x, corner.y + y, corner.z + z);
+                let brightest = apart
+                    .iter()
+                    .filter(|own| members & 1 << own.slot != 0)
+                    .map(|own| {
+                        let c = own.carried.corner;
+                        let inside = [at.x - c.x, at.y - c.y, at.z - c.z].iter().all(|&o| (0..side).contains(&o));
+                        if inside { grid_at(own, at) } else { 0 }
+                    })
+                    .max()
+                    .expect("members");
+                let [x, y, z] = [x, y, z].map(|c| usize::try_from(c).expect("inside"));
+                expected[grid_index(x, y, z)] = brightest;
+            }
+            pool(corner, &mut expected);
+            // SAFETY: a published light's bytes are whole until the next pump.
+            let bytes = unsafe { std::slice::from_raw_parts(view.bytes, CARRIED_LIGHT_BYTES) };
+            assert!(bytes == expected.as_slice(), "slot {}'s merged grid is the brightest of its lights'", view.slot);
+        }
+        assert_eq!(held, apart.iter().fold(0, |mask, own| mask | 1 << own.slot), "every light drawn");
+    }
+
+    /// Every voxel of a cube `side` across from its corner, as `(y, z, x)`.
+    fn grid_voxels(side: i32) -> impl Iterator<Item = (i32, i32, i32)> {
+        (0..side).flat_map(move |y| (0..side).flat_map(move |z| (0..side).map(move |x| (y, z, x))))
     }
 
     /// How many slots have a job under way.

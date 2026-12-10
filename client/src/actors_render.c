@@ -2,40 +2,92 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "world_target.h"
+
+#define GLSL_TEXT(x) #x
+#define GLSL_VALUE(x) GLSL_TEXT(x)
 
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
 
 /* Content's sun, the frame's sky and its fog, which fades to the sky as the terrain's does. An actor
-   is drawn at the sky's level through the terrain's light curve, in the sky light's hue, as under
-   open sky, the sun's and the sky's shares shading it: outdoors the sim's light, and in a cave
-   brighter than the sim, never darker, until actors are lit where they stand; under a sky of no
-   light, black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not;
-   the sky light's hue, sRGB, is laid on the encoded colour, as terrain lays it. */
+   is drawn by the light its body stands in (`MorkActorsView::lights`) and by the carried lights at
+   each fragment's voxel (slice/night DESIGN part 3): its sky light scaled by the sky's level in the
+   sky light's hue, its block light in white and each carried light at its level in its colour,
+   through the terrain's light curve, the picture taking the sources' brightest channel by channel
+   as the terrain does (CARRIED_GLSL's `carried_tint`). So it is never below the sim at any voxel of
+   its body: in a cave as dark as the cave, under the moon moonlit, beside a glowstick lit by it. A
+   carried light is the brighter of the grid's voxel the fragment is in, one of the eight around it,
+   and their blend; a light whose lit voxels are all farther than those eight is passed over unread. The sun's and the sky's shares shade that light by the surface's facing, as the
+   terrain's faces and occlusion shade a face; where no light is, black, fogged or not, as unlit
+   terrain is. Vertex colours are linear, the target is not; the hue, sRGB, is laid on the encoded
+   colour, as terrain lays it. */
 #define LIGHTING                                                                                                       \
-    SKY_GLSL "uniform vec4 sun;\n"                                                                                     \
+    "uniform vec4 sun;\n"                                                                                             \
     "uniform vec4 fog;\n"                                                                                              \
     /* The sun's share of a face square to it, and the sky's of a face looking down and up. */                        \
     "uniform vec4 shares;\n"                                                                                           \
     /* The terrain's light curve (LightCurve), its own slot unused. */                                                \
     "uniform vec4 curve;\n"                                                                                            \
-    "vec3 lit(vec3 albedo, vec3 n, float distance) {\n"                                                                \
+    "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(                   \
+        MORK_CHUNK_EDGE_VOXELS) ");\n"                                                                                 \
+    /* The level of light `i` at `p`, in voxels from its grid's lowest corner. */                                     \
+    "float carried_at_point(int i, vec3 p) {\n"                                                                        \
+    "  vec3 q = p - 0.5;\n"                                                                                            \
+    "  ivec3 b = ivec3(floor(q));\n"                                                                                   \
+    "  vec3 f = q - vec3(b);\n"                                                                                        \
+    "  float c[8];\n"                                                                                                  \
+    "  for (int k = 0; k < 8; k++) {\n"                                                                                \
+    "    c[k] = carried_cell(i, 0, b + ivec3(k & 1, k >> 2, (k >> 1) & 1));\n"                                         \
+    "  }\n"                                                                                                            \
+    "  float low = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.z);\n"                                            \
+    "  float high = mix(mix(c[4], c[5], f.x), mix(c[6], c[7], f.x), f.z);\n"                                           \
+    "  ivec3 in_it = ivec3(floor(p)) - b;\n"                                                                          \
+    "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                        \
+    "}\n"                                                                                                              \
+    "vec3 lit(vec3 albedo, vec3 n, vec3 seen, float sky_light_level, float block_level) {\n"                           \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
-    "  float level = sky.w * curve.w;\n"                                                                               \
+    "  float sky_level = sky_light_level * sky.w;\n"                                                                   \
+    "  vec3 tint = vec3(0.0);\n"                                                                                       \
+    "  float most = 0.0;\n"                                                                                            \
+    "  float level = max(sky_level, block_level);\n"                                                                   \
+    "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
+    "  float run = 0.0;\n"                                                                                             \
+    "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
+    "    if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {\n"                                                  \
+    "      carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);\n"                                          \
+    "      run = 0.0;\n"                                                                                                \
+    "    }\n"                                                                                                          \
+    /* The eight voxels read lie within three of the one the point is in along the axes, and the     \
+       middle of that one within one and a half of the point. */                                     \
+    "    vec3 off = abs(p - carried_reach[i].xyz);\n"                                                                  \
+    "    if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {\n"                                                    \
+    "      continue;\n"                                                                                                \
+    "    }\n"                                                                                                          \
+    "    vec3 from = p - vec3(carried_at[i].xyz);\n"                                                                   \
+    "    float carried = carried_at_point(i, from);\n"                                                                 \
+    "    run = max(run, carried);\n"                                                                                   \
+    "    level = max(level, carried);\n"                                                                               \
+    "  }\n"                                                                                                            \
+    "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
+    "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                   \
+    "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float light = brightness(curve, level) * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"              \
-    "  float fogged = clamp((distance - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                        \
-    "  return fade(pow(albedo * light, vec3(1.0 / GAMMA)) * sky_light.rgb, level, fogged);\n"                          \
+    "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
+    "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
+    "  return fade(pow(albedo * light, vec3(1.0 / GAMMA)) * hue, level, fogged);\n"                                    \
     "}\n"
 
-/* The fragment stage's uniform blocks: LIGHTING's from content, and the frame's sky. */
+/* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */
 constexpr int LIGHTING_BLOCK = 1;
 constexpr int SKY_BLOCK = 2;
+constexpr int CARRIED_BLOCK = 3;
 
-static const char *const ACTOR_VS = "#version 410\n"
+static const char *const ACTOR_VS = "#version 430\n"
                                     "uniform mat4 view_proj;\n"
                                     "uniform int first_row;\n"
                                     "uniform sampler2D palette;\n"
@@ -45,9 +97,13 @@ static const char *const ACTOR_VS = "#version 410\n"
                                     "layout(location = 3) in uint bone;\n"
                                     /* The actor's feet relative to the camera, and its yaw. */
                                     "layout(location = 4) in vec4 placement;\n"
+                                    /* The sky light and the block light its body stands in. */
+                                    "layout(location = 5) in vec2 light;\n"
                                     "out vec3 v_normal;\n"
                                     "out vec3 v_color;\n"
-                                    "out float v_distance;\n"
+                                    "out vec3 v_seen;\n"
+                                    "flat out float v_sky;\n"
+                                    "flat out float v_block;\n"
                                     "void main() {\n"
                                     "  ivec2 at = ivec2(int(bone) * 3, first_row + gl_InstanceID);\n"
                                     "  vec4 r0 = texelFetch(palette, at, 0);\n"
@@ -61,16 +117,22 @@ static const char *const ACTOR_VS = "#version 410\n"
                                     "  vec3 seen = yaw * body + placement.xyz;\n"
                                     "  v_normal = yaw * n;\n"
                                     "  v_color = color.rgb;\n"
-                                    "  v_distance = length(seen);\n"
+                                    "  v_seen = seen;\n"
+                                    "  v_sky = light.x;\n"
+                                    "  v_block = light.y;\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
                                     "}\n";
 
-static const char *const ACTOR_FS = "#version 410\n" LIGHTING "in vec3 v_normal;\n"
+/* The fragment stage's source before CARRIED_GLSL, and after it (`carried_shader`). */
+static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
+static const char *const ACTOR_FS = LIGHTING "in vec3 v_normal;\n"
                                     "in vec3 v_color;\n"
-                                    "in float v_distance;\n"
+                                    "in vec3 v_seen;\n"
+                                    "flat in float v_sky;\n"
+                                    "flat in float v_block;\n"
                                     "out vec4 frag;\n"
                                     "void main() {\n"
-                                    "  frag = vec4(lit(v_color, normalize(v_normal), v_distance), 1.0);\n"
+                                    "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
                                     "}\n";
 
 typedef struct ActorUniforms {
@@ -79,17 +141,26 @@ typedef struct ActorUniforms {
     int32_t pad[3];
 } ActorUniforms;
 
+/* Room for the fragment stage's source, joined at init (`carried_shader`). */
+constexpr size_t ACTOR_FS_CAPACITY = 16384;
+
 static sg_pipeline make_actor_pipeline(void)
 {
+    static char fragment[ACTOR_FS_CAPACITY];
+    const char *source = carried_shader(fragment, sizeof fragment, ACTOR_FS_HEAD, ACTOR_FS);
+    if (source == nullptr) {
+        return (sg_pipeline){};
+    }
     sg_shader shader = sg_make_shader(&(sg_shader_desc){
         .vertex_func.source = ACTOR_VS,
-        .fragment_func.source = ACTOR_FS,
+        .fragment_func.source = source,
         .attrs = {
             [0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position" },
             [1] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "normal" },
             [2] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "color" },
             [3] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "bone" },
             [4] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "placement" },
+            [5] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "light" },
         },
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
@@ -117,10 +188,18 @@ static sg_pipeline make_actor_pipeline(void)
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
             },
         },
+        .uniform_blocks[CARRIED_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(CarriedUniforms),
+            .glsl_uniforms = { CARRIED_UNIFORMS(0) },
+        },
         .views[0].texture = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .image_type = SG_IMAGETYPE_2D,
             .sample_type = SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT,
+        },
+        .views[1].storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
         },
         .samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX, .sampler_type = SG_SAMPLERTYPE_NONFILTERING },
         .texture_sampler_pairs[0] = {
@@ -134,6 +213,7 @@ static sg_pipeline make_actor_pipeline(void)
             .buffers = {
                 [0] = { .stride = sizeof(MorkActorVertex) },
                 [1] = { .stride = sizeof(MorkPlacement), .step_func = SG_VERTEXSTEP_PER_INSTANCE },
+                [2] = { .stride = sizeof(ActorLightLevels), .step_func = SG_VERTEXSTEP_PER_INSTANCE },
             },
             .attrs = {
                 [0] = { .buffer_index = 0, .offset = offsetof(MorkActorVertex, position), .format = SG_VERTEXFORMAT_FLOAT3 },
@@ -141,6 +221,7 @@ static sg_pipeline make_actor_pipeline(void)
                 [2] = { .buffer_index = 0, .offset = offsetof(MorkActorVertex, color), .format = SG_VERTEXFORMAT_FLOAT4 },
                 [3] = { .buffer_index = 0, .offset = offsetof(MorkActorVertex, bone), .format = SG_VERTEXFORMAT_UINT },
                 [4] = { .buffer_index = 1, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT4 },
+                [5] = { .buffer_index = 2, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT2 },
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
@@ -212,6 +293,17 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(MorkPlacement),
         .label = "actor placements",
     });
+    renderer->capacity = capacity;
+    renderer->light_levels = calloc(capacity, sizeof *renderer->light_levels);
+    if (renderer->light_levels == nullptr) {
+        fprintf(stderr, "actors: no memory for %u actors' lights\n", (unsigned)capacity);
+        return false;
+    }
+    renderer->lights = sg_make_buffer(&(sg_buffer_desc){
+        .usage.write_transient = true,
+        .size = (size_t)capacity * sizeof(ActorLightLevels),
+        .label = "actor lights",
+    });
     renderer->actor_pipeline = make_actor_pipeline();
     if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused a pipeline\n");
@@ -223,6 +315,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
 void actors_render_shutdown(ActorsRenderer *renderer)
 {
     /* sg_shutdown releases every resource; nothing outlives it. */
+    free(renderer->light_levels);
     memset(renderer, 0, sizeof *renderer);
 }
 
@@ -243,27 +336,42 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
         .src.data = { view->placements, (size_t)view->rows * sizeof(MorkPlacement) },
         .dst.buffer = renderer->placements,
     });
+    /* The table the view comes from was made for the renderer's capacity, so its rows fit. The two
+       levels go up as floats, a row at a time: sokol has no vertex format of two unsigned bytes, and
+       eight bytes a row for the few hundred actors in view costs nothing worth a packed format. */
+    for (uint32_t row = 0; row < view->rows; row++) {
+        renderer->light_levels[row] = (ActorLightLevels){ (float)view->lights[row].sky, (float)view->lights[row].block };
+    }
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data = { renderer->light_levels, (size_t)view->rows * sizeof *renderer->light_levels },
+        .dst.buffer = renderer->lights,
+    });
 }
 
-void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky)
+void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
+                        const CarriedLights *carried, const CarriedUniforms *seen)
 {
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
     sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
     sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
+    sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {
             continue;
         }
-        /* No base instance below GL 4.2: the placements start at the kind's first row by offset, and
-           the palette's by uniform. */
+        /* No base instance below GL 4.2: the placements and the lights start at the kind's first row
+           by offset, and the palette's by uniform. */
         sg_apply_bindings(&(sg_bindings){
-            .vertex_buffers = { renderer->vertices[kind], renderer->placements },
-            .vertex_buffer_offsets[1] = (int)(range->first_row * sizeof(MorkPlacement)),
+            .vertex_buffers = { renderer->vertices[kind], renderer->placements, renderer->lights },
+            .vertex_buffer_offsets = {
+                [1] = (int)(range->first_row * sizeof(MorkPlacement)),
+                [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
+            },
             .index_buffer = renderer->indices[kind],
-            .views[0] = renderer->palette_view,
+            .views = { renderer->palette_view, carried->grids_view },
             .samplers[0] = renderer->nearest,
         });
         uniforms.first_row = (int32_t)range->first_row;

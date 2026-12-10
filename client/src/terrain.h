@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "carried.h"
 #include "sky.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
@@ -85,7 +86,9 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
    it is tall, which a shot checks: terrain culled for another camera goes missing from the picture. */
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect);
 
-/* Inside the world's pass: the pages last culled, under the frame's sky. */
-void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky);
+/* Inside the world's pass: the pages last culled, under the frame's sky, lit by the carried lights
+   `seen` lists from `carried`. */
+void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
+                  const CarriedLights *carried, const CarriedUniforms *seen);
 
 #endif
