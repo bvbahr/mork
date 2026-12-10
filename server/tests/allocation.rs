@@ -543,7 +543,9 @@ fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
 /// Serving content is sending the payload from the server's block: the sim and the generation
 /// threads allocate nothing while clients fetch it. How far the network runtime's heap, which holds
 /// each connection's buffers while it lasts, moves round after round of fetches is printed, as no
-/// event orders quinn's frees (D-NQZOY45L24TQMRQ7).
+/// event orders quinn's frees (D-NQZOY45L24TQMRQ7). It is held only below a copy of the payload
+/// kept per fetch, far above what those frees leave over, so that the payload stays shared, never
+/// copied, until the figure is compared (step 6 of test-shape).
 #[test]
 fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap() {
     name_server_groups();
@@ -592,9 +594,8 @@ fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows
     assert_eq!(stats.content_sent, ((FETCH_ROUNDS + 2) * FETCHES_A_ROUND) as u64);
     assert!(group_allocations(Group::Network) > network_before, "the network group was never counted");
     assert_eq!(after, before, "a thread that owns the world allocated while content was served");
-    report(
-        "allocation.serving.network_rise",
-        floors.last().expect("rounds") - floors.first().expect("rounds"),
-        "bytes",
-    );
+    let rise = floors.last().expect("rounds") - floors.first().expect("rounds");
+    report("allocation.serving.network_rise", rise, "bytes");
+    let copied = i64::try_from((FETCH_ROUNDS - 1) * FETCHES_A_ROUND * payload).expect("a small payload");
+    assert!(rise < copied, "the network runtime kept {rise} bytes, as much as a payload per fetch, {copied}");
 }

@@ -66,7 +66,8 @@ impl fmt::Debug for Wall {
 
 /// A rate a test measured over wall time, in kilobits a second: bytes over a stretch of wall time
 /// follow the host's speed as the stretch does, so like a `Wall` it prints and reports, and nothing
-/// compares it.
+/// compares it. The tests test-shape's step 5 replaces still compare the core's own rate
+/// (`Traffic::sent_kbit_per_s_since`), which goes with them.
 ///
 /// ```compile_fail
 /// let rate = mork_test_support::wall::Kbit::of(1000, mork_test_support::wall::Stopwatch::start().wall());

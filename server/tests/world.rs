@@ -16,7 +16,6 @@ use mork_core::build::{Build, Look};
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
-use mork_core::protocol::Message;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
@@ -515,10 +514,11 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
 /// than the first plus the time at the rate of every byte served before it, less a grain and a
 /// microsecond an answer.
 ///
-/// The clock starts before the first want and stops when the last answer is held, and the bytes
-/// served are read at both ends. The last answer is a probe's, wanted once every other chunk is
-/// held: a chunk never edited, which is answered with its state alone, its size known, and above
-/// the volume, so that it has no column the volume's chunks do not follow.
+/// The clock starts before the first want and stops when a probe's answer is held: a chunk wanted
+/// once every other chunk is held, never edited, and above the volume, so that it has no column the
+/// volume's chunks do not follow. The bytes served are read before the first want and again before
+/// the probe's, so every byte counted was served before the probe was answered; answers still
+/// queued then, or served after it, only leave the bound lower.
 #[test]
 fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     const STREAM_KBIT: u64 = 300;
@@ -538,8 +538,6 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
         server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
     let probe = ChunkPos::new(1, HEIGHT, 1);
-    let unedited = ChunkState { version: 0, hash: 0 };
-    let probe_bytes = Message::ChunkState { pos: probe, state: unedited, payload: Vec::new() }.encode().len();
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
     client.begin_world(&SPEC);
@@ -554,12 +552,14 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     }
     let (mut rate, mut guard) = (PeakRate::start(&server, WINDOW_FRAMES), HangGuard::start());
     let all = chunks.len() + 1;
+    let mut before_probe = None;
     loop {
         let resident = client.view().world.chunks_resident as usize;
         if resident == all {
             break;
         }
-        if resident == chunks.len() && client.view().world.chunks_wanted as usize == chunks.len() {
+        if resident == chunks.len() && before_probe.is_none() {
+            before_probe = Some(answers_sent(&server));
             client.want(probe);
         }
         guard.saw((resident as u64, all as u64));
@@ -568,10 +568,8 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
         std::thread::sleep(Duration::from_millis(2)); // wall: pace
     }
     let took = started.elapsed(); // wall: guard
-    let after = answers_sent(&server);
-
-    // The probe's answer may not be counted yet, which leaves the bound lower.
-    let (answers, bytes) = (after.0 - before.0, (after.1 - before.1).saturating_sub(probe_bytes as u64));
+    let after = before_probe.expect("the probe was wanted");
+    let (answers, bytes) = (after.0 - before.0, after.1 - before.1);
     let spaced =
         Duration::from_micros(bytes * 8000 / STREAM_KBIT).saturating_sub(GRAIN + Duration::from_micros(answers));
     let world = client.view().world;
@@ -647,17 +645,22 @@ fn in_a_row(n: i32) -> VoxelPos {
 ///
 /// The release build `scripts/world.sh` runs holds an edit to that share. A debug build is held to
 /// a coarse empirical guard against a gross regression, not a portable guarantee, as thread CPU
-/// follows the host's speed too: the share of the period, or three times the worst mean recorded
-/// (D-RST3TMLDWCF77PJZ, D-XZPKTZAKR3B25SHE), whichever is more.
+/// follows the host's speed too: the share of the period, or three times the worst debug mean
+/// D-RST3TMLDWCF77PJZ records (D-XZPKTZAKR3B25SHE), whichever is more.
+///
+/// An idle tick's cost is read over ticks after a lead-in, as the server's first ticks may cost
+/// more than its steady idle ones.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::AIR;
 
     /// Edits a pass makes: enough for a mean.
     const EDITS: i32 = 64;
+    /// Ticks after the server starts before an idle tick's cost is read.
+    const LEAD_IN_TICKS: u64 = 30;
     /// Ticks with no edit in them, for an idle tick's cost.
     const IDLE_TICKS: u64 = 60;
-    /// Three times the worst debug mean an edit recorded.
+    /// Three times D-RST3TMLDWCF77PJZ's worst debug mean of an edit, 0.52 ms.
     const DEBUG_EDIT_LIMIT: Duration = Duration::from_micros(1_560);
     let rock = support::rock();
     let passes: [(&str, PassVoxel, u16); 4] = [
@@ -670,11 +673,17 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     let limit = if cfg!(debug_assertions) { share.max(DEBUG_EDIT_LIMIT) } else { share };
 
     let server = start_server(TICK_HZ, None);
-    let idle = wait_for("idle ticks", || server.stats().busy_cpu, |busy| busy.count() >= IDLE_TICKS).mean();
     let read = |server: &Server| {
         let busy = server.stats().busy_cpu;
         (busy.total(), busy.count())
     };
+    let ticks_past = |ticks: u64| {
+        let busy = wait_for("idle ticks", || server.stats().busy_cpu, |busy| busy.count() >= ticks);
+        (busy.total(), busy.count())
+    };
+    let (lead_in, lead_in_ticks) = ticks_past(LEAD_IN_TICKS);
+    let (idled, idled_ticks) = ticks_past(lead_in_ticks + IDLE_TICKS);
+    let idle = idled.saturating_sub(lead_in) / u32::try_from(idled_ticks - lead_in_ticks).expect("few ticks");
     for (what, voxel, block) in passes {
         let ((before, ticks_before), started) = (read(&server), Stopwatch::start());
         support::fill(&server, &(0..EDITS).map(voxel).collect::<Vec<_>>(), block);

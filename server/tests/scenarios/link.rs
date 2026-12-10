@@ -54,6 +54,12 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
 
     let [then] = before.connections[..] else { panic!("one client is connected, not {:?}", before.connections) };
     let [now] = after.connections[..] else { panic!("one client is connected, not {:?}", after.connections) };
+    // The connection's own counter carries the same ticks.
+    let sent = now.sent_bytes - then.sent_bytes;
+    assert!(
+        (ticks * tick_payload_bytes() as u64..=ticks * TICK_WIRE_BYTES_LIMIT).contains(&sent),
+        "the connection sent {sent} bytes for {ticks} ticks"
+    );
 
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));

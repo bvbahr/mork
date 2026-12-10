@@ -610,26 +610,44 @@ mod tests {
         frame
     }
 
+    /// What a load of a fetched payload comes to: a decline, or none, or a failure.
+    type Ended = Result<Option<Decline>, MorkFailure>;
+
     /// The fetch's payload and what it loaded as are freed on the thread that loads it, whether it
-    /// is placed or refused: the thread's own live bytes fall by the scratch's room at least.
+    /// is placed, refused, not a frame at all or cannot be placed: the thread's own live bytes fall
+    /// by the scratch's room at least.
     #[test]
     fn a_fetched_payload_is_freed_whether_it_loads_or_not() {
         let content = SharedContent::load(&compiled("test")).expect("the test content pack loads");
         let announced = MorkContentIdentity::of(&content);
         let other = MorkContentIdentity { structural: !announced.structural, full: !announced.full };
         let (shared, folder, server) = (Shared::new(), Scratch::new("fetched-content"), Fingerprint([7; 32]));
-        let cache = ContentCache::new(folder.path(), 4);
-        let cases: [(&str, &[u8], MorkContentIdentity, Option<Decline>); 3] = [
-            ("content that loads", content.payload(), announced, None),
-            ("content that does not load", b"not content", announced, Some(Decline::ContentUnusable)),
-            ("other content than announced", content.payload(), other, Some(Decline::ContentMismatch)),
+        let cache = ContentCache::new(&folder.path().join("cache"), 4);
+        // A cache whose folder is a file, where nothing can be placed.
+        let blocked = folder.path().join("blocked");
+        std::fs::write(&blocked, "").expect("the file is written");
+        let unplaceable = ContentCache::new(&blocked, 4);
+        let content_frame = frame(content.payload());
+        let cases: [(&str, &ContentCache, Vec<u8>, MorkContentIdentity, Ended); 5] = [
+            ("content that loads", &cache, content_frame.clone(), announced, Ok(None)),
+            (
+                "content that does not load",
+                &cache,
+                frame(b"not content"),
+                announced,
+                Ok(Some(Decline::ContentUnusable)),
+            ),
+            ("other content than announced", &cache, content_frame.clone(), other, Ok(Some(Decline::ContentMismatch))),
+            ("no frame", &cache, b"x".to_vec(), announced, Err(MorkFailure::Protocol)),
+            ("content that cannot be placed", &unplaceable, content_frame, announced, Err(MorkFailure::Cache)),
         ];
-        for (what, payload, announced, declined) in cases {
-            let mut scratch = frame(payload);
+        for (what, cache, mut scratch, announced, ended) in cases {
             let (before, room) = (thread_live_bytes(), i64::try_from(scratch.capacity()).expect("a small payload"));
-            let refused = load_fetched(&shared, &cache, &mut scratch, announced, server).expect("no failure");
+            let refused = load_fetched(&shared, cache, &mut scratch, announced, server);
             let fell = before - thread_live_bytes();
-            assert_eq!(refused.map(|(decline, _)| decline), declined, "{what}");
+            let refused =
+                refused.map(|refused| refused.map(|(decline, _)| decline)).map_err(|Failure(failure)| failure);
+            assert_eq!(refused, ended, "{what}");
             assert_eq!(scratch.capacity(), 0, "{what}: the scratch keeps its room");
             assert!(fell >= room, "{what}: the thread's live bytes fell by {fell}, less than the scratch's {room}");
         }
