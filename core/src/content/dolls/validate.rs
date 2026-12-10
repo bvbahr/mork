@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{
-    Airborne, ClipName, DollContent, DollsContent, FirstPersonContent, MAX_FADE_MS,
+    Airborne, ClipName, DollContent, DollsContent, FirstPersonContent, MAX_AIM_UP_LIMIT_DEGREES, MAX_FADE_MS,
     MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND, MAX_LOWER_BODY_YAW_LIMIT_DEGREES, PITCH_SHARES_PERCENT, PitchContent,
     PitchSharesContent, RoleMap, RoleMapFields,
 };
@@ -43,6 +43,7 @@ impl DollContent {
         )?;
         self.pitch.validate().map_err(|why| format!("pitch.{why}"))?;
         within("action.fade_ms", self.action.fade_ms, MAX_FADE_MS)?;
+        between("action.aim.up_limit_degrees", self.action.aim.up_limit_degrees, 0, MAX_AIM_UP_LIMIT_DEGREES)?;
         self.first_person.validate().map_err(|why| format!("first_person.{why}"))
     }
 }

@@ -15,7 +15,7 @@ fn dolls() -> serde_json::Value {
         "up": {"share_percent": {"spine": 20, "neck": 40, "head": 40}},
         "down": {"share_percent": {"spine": 30, "neck": 30, "head": 40}}
     },
-    "action": {"bone": "spine", "fade_ms": 80, "aim": {"breaking": "upperArm.L", "placing": "upperArm.L"}},
+    "action": {"bone": "spine", "fade_ms": 80, "aim": {"breaking": "upperArm.L", "placing": "upperArm.L", "up_limit_degrees": 30}},
     "first_person": {"hides": ["neck", "head"]}
     }}})
 }
@@ -150,6 +150,18 @@ fn an_action_names_its_layer_its_fade_and_each_role_s_aim() {
     let mut value = dolls();
     value["kinds"]["test:player"]["action"]["aim"].as_object_mut().expect("aims").remove("placing");
     assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no aim").contains("placing"));
+    // The strike may be held to level, or follow the look all the way up, and no further.
+    let up_limit = |degrees: serde_json::Value| {
+        let mut value = dolls();
+        value["kinds"]["test:player"]["action"]["aim"]["up_limit_degrees"] = degrees;
+        parse_alone::<DollsContent>(&value.to_string()).map(|_| ())
+    };
+    assert!(up_limit(json!(0)).is_ok() && up_limit(json!(MAX_AIM_UP_LIMIT_DEGREES)).is_ok());
+    let past = MAX_AIM_UP_LIMIT_DEGREES + 1;
+    assert!(up_limit(json!(past)).expect_err("past a quarter turn").contains("action.aim.up_limit_degrees"));
+    let mut value = dolls();
+    value["kinds"]["test:player"]["action"]["aim"].as_object_mut().expect("aims").remove("up_limit_degrees");
+    assert!(parse_alone::<DollsContent>(&value.to_string()).expect_err("no limit").contains("up_limit_degrees"));
     for key in ["bone", "fade_ms", "aim"] {
         let mut value = dolls();
         value["kinds"]["test:player"]["action"].as_object_mut().expect("an action").remove(key);

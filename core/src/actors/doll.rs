@@ -20,6 +20,7 @@ pub use crate::content::{
 };
 
 use super::arena::Arena;
+use super::compose;
 use super::files::{self, at};
 use super::manifest::DollFiles;
 use super::math::{IDENTITY_Q, Quat, Vec3, mul_mv, quat_to_mat};
@@ -210,6 +211,8 @@ pub struct Action<'a> {
     /// The striking shoulder of the breaking and placing clips, each a bone the layer poses.
     pub aim_breaking: usize,
     pub aim_placing: usize,
+    /// Radians above level past which a steeper look aims the strike no higher.
+    pub aim_up_limit: f64,
 }
 
 impl Action<'_> {
@@ -221,10 +224,20 @@ impl Action<'_> {
         }
     }
 
-    /// How much of the pose a clip of `span` seconds takes at `seconds` into it: faded in from its start, out to
-    /// its end, and none past it.
-    pub fn weight(&self, seconds: f64, span: f64) -> f64 {
-        (seconds.min(span - seconds) / self.fade_seconds).clamp(0.0, 1.0)
+    /// How much of the pose a clip of `span` seconds takes `played` into it: faded in from its start, out to its end,
+    /// and none past it; one cut short fades out from what it took at the cut, over the same fade.
+    pub fn weight(&self, played: compose::Action, span: f64) -> f64 {
+        let at = |seconds: f64| (seconds.min(span - seconds) / self.fade_seconds).clamp(0.0, 1.0);
+        let playing = at(played.seconds);
+        match played.cut {
+            None => playing,
+            Some(cut) => playing.min(at(cut) * (1.0 - (played.seconds - cut) / self.fade_seconds).clamp(0.0, 1.0)),
+        }
+    }
+
+    /// Seconds into `played`, of a clip of `span` seconds, at which it ends: the clip's end, or a fade past its cut.
+    pub fn end(&self, played: compose::Action, span: f64) -> f64 {
+        played.cut.map_or(span, |cut| span.min(cut + self.fade_seconds))
     }
 }
 
@@ -511,7 +524,7 @@ fn read_action<'a>(
         return Err(fault("bone", format_args!("{name} is the rig's root, which would pose the legs too")));
     }
     let posed = arena.collect(0..body.bones.len(), |at| Ok::<_, LoadError>(is_at_or_below(body, at, bone)))?;
-    let ActionAimContent { breaking, placing } = &content.aim;
+    let ActionAimContent { breaking, placing, up_limit_degrees } = &content.aim;
     let aim = |role: &str, name: &str| {
         let field = format!("aim.{role}");
         match body.bone_index(name) {
@@ -538,6 +551,7 @@ fn read_action<'a>(
         fade_seconds,
         aim_breaking: aim("breaking", breaking)?,
         aim_placing: aim("placing", placing)?,
+        aim_up_limit: f64::from(*up_limit_degrees).to_radians(),
     })
 }
 
