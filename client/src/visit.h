@@ -4,15 +4,13 @@
 #include <stdint.h>
 
 #include "mork_core.h"
+#include "visit_log.h"
 
 /* A visit is the whole of what this client does with a server so far: connect, hold a session's
    chunks while listening to some ticks, leave in an orderly way, unless the client that drives it
    says it `stays`. Both mains drive it; call visit_step after every pump. The chunks it holds are
    those around where it looks from, which is the content's centre until it is told otherwise. */
 
-constexpr int VISIT_LOG_LINES = 16;
-/* Wide enough for a decline's text, which is what a player most needs to read whole. */
-constexpr int VISIT_LOG_WIDTH = 280;
 /* Room for a path in the player's folder, wherever --player puts it. */
 constexpr int VISIT_PATH_BYTES = 1024;
 
@@ -80,8 +78,8 @@ typedef struct Visit {
     /* The player's known servers file, which the player mends by hand when it is damaged; empty if
        its path is too long to hold. */
     char known_servers[VISIT_PATH_BYTES];
-    int log_count;
-    char log[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
+    /* What the visit says: the client shows its shown lines (visit_log_shown). */
+    VisitLog log;
 } Visit;
 
 /* The visit takes the session spec, the chunks and the time limit from `settings`, and gives up
@@ -113,7 +111,5 @@ void visit_retry(Visit *visit);
 /* Frees the session's block if the visit still has one. Call only once the core has shut down,
    as only then is the block the client's whatever the visit's stage. */
 void visit_release(Visit *visit);
-/* The text of log line `i` counted from the oldest kept line, or nullptr past the end. */
-const char *visit_log_line(const Visit *visit, int i);
 
 #endif

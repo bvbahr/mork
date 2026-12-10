@@ -22,6 +22,7 @@ pub const MORK_BUILD_ID_BYTES: usize = 20;
 pub const MORK_MAX_ASSET_PACKS: usize = 8;
 pub const MORK_ASSET_PACK_NAME_BYTES: usize = 33;
 pub const MORK_TEXT_BYTES: usize = 256;
+pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 
 /// How many entries the decline texts hold: one per decline code, which start at 1, and the
 /// entry 0 of `MorkDecline::None`, so that a code indexes its own text.
@@ -63,6 +64,7 @@ const _: () = {
     assert!(MORK_MAX_ASSET_PACKS == mork_core::announcement::MORK_MAX_ASSET_PACKS);
     assert!(MORK_ASSET_PACK_NAME_BYTES == mork_core::announcement::MORK_ASSET_PACK_NAME_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
+    assert!(MORK_DECLINE_DETAIL_BYTES == mork_core::protocol::MORK_DECLINE_DETAIL_BYTES);
     assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
 };

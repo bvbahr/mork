@@ -202,8 +202,8 @@ static void draw_text(const MorkView *view)
     screen_text_line(&text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
     screen_text_gap(&text);
-    for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
-        screen_text_line(&text, "%s", visit_log_line(&app.visit, i));
+    for (int i = 0; visit_log_shown(&app.visit.log, i) != nullptr; i++) {
+        screen_text_line(&text, "%s", visit_log_shown(&app.visit.log, i));
     }
     if (visit_done(&app.visit)) {
         screen_text_gap(&text);

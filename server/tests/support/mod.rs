@@ -8,10 +8,12 @@
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::collections::VecDeque;
 use std::ffi::CString;
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use mork_capi::state::{
@@ -883,8 +885,25 @@ fn start_server_on(
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,
         announcement: *announcement,
+        log: keep_server_log_line,
     };
     Server::start(options, key).expect("the server starts")
+}
+
+/// Every line the process's servers wrote to their log, in order. Each scenario finds its own by
+/// what they name, as the servers of tests run side by side share it.
+static SERVER_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn keep_server_log_line(line: fmt::Arguments<'_>) {
+    SERVER_LOG.lock().expect("no test panics while holding the lock").push(line.to_string());
+}
+
+/// Waits for a server to log the line that holds all of `words`, and gives it.
+pub fn server_log_line(words: &[&str]) -> String {
+    let lines = || SERVER_LOG.lock().expect("no test panics while holding the lock").clone();
+    let holds = |line: &String| words.iter().all(|word| line.contains(word));
+    let logged = wait_for("the server to log the line", lines, |lines| lines.iter().any(holds));
+    logged.into_iter().find(holds).expect("the line was waited for")
 }
 
 /// Polls `read` until `done` holds of it, for the server's side of a step.

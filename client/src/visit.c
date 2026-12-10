@@ -1,24 +1,11 @@
 #include "visit.h"
 
 #include <inttypes.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "platform.h"
 #include "report.h"
-
-static void visit_log(Visit *visit, const char *format, ...)
-{
-    char *line = visit->log[visit->log_count % VISIT_LOG_LINES];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(line, VISIT_LOG_WIDTH, format, args);
-    va_end(args);
-    visit->log_count++;
-    printf("%s\n", line);
-    fflush(stdout);
-}
 
 /* Sets what each attempt at the visit starts from; the log runs on across them. */
 static void begin(Visit *visit)
@@ -50,8 +37,9 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->spec = settings->session;
     visit->decline_texts = settings->decline_texts;
     visit->asks_trust = asks_trust;
+    visit->log = visit_log_to_stdout();
     if (mork_core_known_servers(core, visit->known_servers, sizeof visit->known_servers) != MorkResult_Ok) {
-        visit_log(visit, "the player's known servers file has a path too long to show");
+        visit_log_show(&visit->log, "the player's known servers file has a path too long to show");
     }
     begin(visit);
 }
@@ -68,7 +56,7 @@ bool visit_can_retry(const Visit *visit)
 
 void visit_retry(Visit *visit)
 {
-    visit_log(visit, "retrying the join");
+    visit_log_show(&visit->log, "retrying the join");
     begin(visit);
 }
 
@@ -81,29 +69,21 @@ void visit_release(Visit *visit)
     }
 }
 
-const char *visit_log_line(const Visit *visit, int i)
-{
-    int kept = visit->log_count < VISIT_LOG_LINES ? visit->log_count : VISIT_LOG_LINES;
-    if (i < 0 || i >= kept) {
-        return nullptr;
-    }
-    return visit->log[(visit->log_count - kept + i) % VISIT_LOG_LINES];
-}
-
 static void fail(Visit *visit, const char *reason)
 {
-    visit_log(visit, "FAIL: %s", reason);
+    visit_log_show(&visit->log, "FAIL: %s", reason);
     visit->ok = false;
     visit->stage = VISIT_DONE;
 }
 
 static void finish(Visit *visit, const MorkView *view)
 {
-    visit_log(visit, "link: sent %" PRIu64 " datagrams %" PRIu64 " bytes, received %" PRIu64 " datagrams %" PRIu64
-                     " bytes, dropped %" PRIu64,
-              view->link.datagrams_sent, view->link.bytes_sent, view->link.datagrams_received,
-              view->link.bytes_received, view->link.datagrams_dropped);
-    visit_log(visit, "visit-result OK");
+    visit_log_show(&visit->log,
+                   "link: sent %" PRIu64 " datagrams %" PRIu64 " bytes, received %" PRIu64 " datagrams %" PRIu64
+                   " bytes, dropped %" PRIu64,
+                   view->link.datagrams_sent, view->link.bytes_sent, view->link.datagrams_received,
+                   view->link.bytes_received, view->link.datagrams_dropped);
+    visit_log_show(&visit->log, "visit-result OK");
     visit->stage = VISIT_DONE;
 }
 
@@ -121,10 +101,11 @@ static void log_server(Visit *visit, const MorkAnnouncement *announcement)
         }
         used += (size_t)written;
     }
-    visit_log(visit, "server: build %s, asset packs %s", (const char *)announcement->build_id, asset_packs);
+    visit_log_show(&visit->log, "server: build %s, asset packs %s", (const char *)announcement->build_id, asset_packs);
 }
 
-/* Fails the visit with the reason the player is shown: text from content, by the view's code. */
+/* Fails the visit with the reason the player is shown, text from content by the view's code, and
+   keeps what differed in the log, unshown (visit_log_declined). */
 static void declined(Visit *visit, const MorkView *view)
 {
     /* A server that declined at the hello announced nothing; any announcement names its build. */
@@ -132,7 +113,7 @@ static void declined(Visit *visit, const MorkView *view)
         log_server(visit, &view->announcement);
     }
     visit->decline = view->decline;
-    visit_log(visit, "declined: %s", visit->decline_texts[view->decline].chars);
+    visit_log_declined(&visit->log, visit->decline_texts[view->decline].chars, &view->decline_detail);
     fail(visit, "the server declined the join");
 }
 
@@ -145,7 +126,7 @@ void visit_trust(Visit *visit, bool trusted)
         fail(visit, "the core gave an error for the answer about the server's key");
         return;
     }
-    visit_log(visit, trusted ? "trusting the server's key" : "not trusting the server's key");
+    visit_log_show(&visit->log, trusted ? "trusting the server's key" : "not trusting the server's key");
     visit->connect_ns += now_ns() - visit->asked_ns;
     /* The time limit is for the waits on the server, which begin again. */
     visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
@@ -156,7 +137,7 @@ void visit_trust(Visit *visit, bool trusted)
    trusted on first use. */
 static void asked(Visit *visit, const MorkView *view)
 {
-    visit_log(visit, "the server's key is new to this player: %s", view->trust.offered);
+    visit_log_show(&visit->log, "the server's key is new to this player: %s", view->trust.offered);
     visit->trust = view->trust;
     visit->asked_ns = now_ns();
     visit->stage = VISIT_TRUST;
@@ -171,12 +152,12 @@ static void untrusted(Visit *visit, const MorkView *view)
 {
     visit->trust = view->trust;
     if (view->trust.verdict == MorkTrustVerdict_Changed) {
-        visit_log(visit, "the server's key changed: it offers %s, the player trusted %s", view->trust.offered,
-                  view->trust.pinned);
-        visit_log(visit, "the key the player trusted is kept in %s", visit->known_servers);
+        visit_log_show(&visit->log, "the server's key changed: it offers %s, the player trusted %s",
+                       view->trust.offered, view->trust.pinned);
+        visit_log_show(&visit->log, "the key the player trusted is kept in %s", visit->known_servers);
         fail(visit, "the server's key changed");
     } else {
-        visit_log(visit, "the player did not trust the key %s", view->trust.offered);
+        visit_log_show(&visit->log, "the player did not trust the key %s", view->trust.offered);
         fail(visit, "the server is not trusted");
     }
 }
@@ -195,7 +176,7 @@ void visit_forget(Visit *visit)
         fail(visit, "the core gave an error when asked to forget the key trusted at the address");
         return;
     }
-    visit_log(visit, "forgetting the key trusted at %s", visit->address);
+    visit_log_show(&visit->log, "forgetting the key trusted at %s", visit->address);
     /* The file is the player's, and another program may hold it: forgetting is waited for no
        longer than a server is. */
     visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
@@ -207,8 +188,8 @@ void visit_forget(Visit *visit)
 static void unforgotten(Visit *visit, const char *in_time)
 {
     visit->failure = MorkFailure_Pins;
-    visit_log(visit, "could not forget the key trusted at %s: %s could not be read or written%s", visit->address,
-              visit->known_servers, in_time);
+    visit_log_show(&visit->log, "could not forget the key trusted at %s: %s could not be read or written%s",
+                   visit->address, visit->known_servers, in_time);
     fail(visit, "the key trusted at the address is not forgotten");
 }
 
@@ -217,7 +198,7 @@ static void forget_step(Visit *visit, const MorkView *view)
 {
     if (view->state == MorkConnState_Forgotten) {
         visit->forgotten = true;
-        visit_log(visit, "forgot the key trusted at %s: the next join asks afresh", visit->address);
+        visit_log_show(&visit->log, "forgot the key trusted at %s: the next join asks afresh", visit->address);
         visit->stage = VISIT_DONE;
     } else if (view->state == MorkConnState_Failed) {
         unforgotten(visit, "");
@@ -270,9 +251,10 @@ static bool open_session(Visit *visit, const MorkView *view)
     visit->session_bytes = footprint.bytes;
     report_block_frozen("session", visit->session_bytes);
     MorkViewDistance seen = visit->settings->visit_view_distance;
-    visit_log(visit, "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
-                     " up and down",
-              visit->session_bytes, seen.horizontal, seen.vertical);
+    visit_log_show(&visit->log,
+                   "holding a session of %" PRIu64 " bytes, seeing %" PRIu32 " chunks each way and %" PRIu32
+                   " up and down",
+                   visit->session_bytes, seen.horizontal, seen.vertical);
     return look(visit);
 }
 
@@ -316,8 +298,8 @@ static void listen_step(Visit *visit, const MorkView *view)
     if (visit->stays) {
         return;
     }
-    visit_log(visit, "heard %" PRIu64 " ticks, up to server tick %" PRIu64 ", holding %" PRIu32 " chunks",
-              view->ticks_received, view->last_server_tick, view->world.chunks_resident);
+    visit_log_show(&visit->log, "heard %" PRIu64 " ticks, up to server tick %" PRIu64 ", holding %" PRIu32 " chunks",
+                   view->ticks_received, view->last_server_tick, view->world.chunks_resident);
     if (mork_core_session_end(visit->core) != MorkResult_Ok || mork_core_disconnect(visit->core) != MorkResult_Ok) {
         fail(visit, "could not leave");
         return;
@@ -368,14 +350,14 @@ void visit_step(Visit *visit)
             fail(visit, "the core gave an error for the connect");
             return;
         }
-        visit_log(visit, "connecting to %s", visit->address);
+        visit_log_show(&visit->log, "connecting to %s", visit->address);
         visit->stage = VISIT_JOIN;
         break;
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
             visit->joined = true;
             log_server(visit, &view->announcement);
-            visit_log(visit, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
+            visit_log_show(&visit->log, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; the ticks asked for take the time they take. */
             if (view->server_tick_hz > 0) {
                 visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
@@ -392,8 +374,8 @@ void visit_step(Visit *visit)
         } else if (view->state == MorkConnState_Failed) {
             visit->failure = view->failure;
             if (view->failure == MorkFailure_Pins) {
-                visit_log(visit, "the servers this player trusts could not be read or written: %s",
-                          visit->known_servers);
+                visit_log_show(&visit->log, "the servers this player trusts could not be read or written: %s",
+                               visit->known_servers);
             }
             fail(visit, "could not join");
         }

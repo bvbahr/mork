@@ -18,7 +18,7 @@ use crate::inbox::{Inbox, Parcel};
 use crate::movement::MoveInput;
 use crate::net::MorkFailure;
 use crate::net::trust::{Offer, Verdict};
-use crate::protocol::{ActorWire, ActorsHeader, Decline, Refusal};
+use crate::protocol::{ActorWire, ActorsHeader, Decline, MorkDeclineDetail, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
 use crate::world::store::{ChunkState, EditEvent};
@@ -82,7 +82,8 @@ pub enum Event {
     Actor(ActorWire),
     /// The join is declined: by the server's `Declined`, or by the client's own judgement of what
     /// the server announced. What it announced is in `Shared::announced`, which is the default when
-    /// the server declined at the hello. The session is over.
+    /// the server declined at the hello, and what differed in `Shared::decline_detail`. The session
+    /// is over.
     Declined(Decline),
     /// The keys it is about are in `Shared::offered`. `Asked` waits for a `Command::Trust`; the
     /// others end the join, before the client has said anything to the server.
@@ -155,6 +156,9 @@ pub struct Shared {
     announcement: Mutex<MorkAnnouncement>,
     /// The keys of the last trust verdict, for the event that follows it, as the announcement is.
     offer: Mutex<Offer>,
+    /// What differed when the join was last declined, for the event that follows it, as the
+    /// announcement is.
+    decline_detail: Mutex<MorkDeclineDetail>,
     pub inbox: Inbox,
 }
 
@@ -174,6 +178,7 @@ impl Shared {
             last_tick: AtomicU64::new(0),
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
+            decline_detail: Mutex::new(MorkDeclineDetail::NONE),
             inbox: Inbox::new(),
         }
     }
@@ -196,6 +201,18 @@ impl Shared {
     /// API thread: the keys of the last `Trust` event.
     pub fn offered(&self) -> Offer {
         *self.offer.lock().expect("no thread panics while holding the lock")
+    }
+
+    /// Runtime: records what differed, then says the join is declined for `reason`, by whichever
+    /// side declined it.
+    pub async fn decline(&self, reason: Decline, detail: MorkDeclineDetail) {
+        *self.decline_detail.lock().expect("no thread panics while holding the lock") = detail;
+        self.emit(Event::Declined(reason)).await;
+    }
+
+    /// API thread: what differed, as of the last `Declined` event.
+    pub fn decline_detail(&self) -> MorkDeclineDetail {
+        *self.decline_detail.lock().expect("no thread panics while holding the lock")
     }
 
     /// API thread: false when the ring is full. Wakes the runtime without allocating.
