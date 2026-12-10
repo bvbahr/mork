@@ -50,7 +50,8 @@ is what must agree.
 
 ## Consequences
 - Each binary's own needs stay its own: the monotonic clock, sleeps, priorities, exit statuses, the wide calls
-  and argument handling, and the C client's memory and launch reports. Only durations cross the API, never
-  timestamps, so the two monotonic clocks need not agree.
+  and argument handling, and the C client's memory and launch reports. A reading of the client's clock may
+  cross the API, but the core only ever takes differences of the client's own readings, so the two monotonic clocks
+  need not agree.
 - The timing names and clocks are the core's (task/timing-names: `MorkTiming`, `clock::WALL`), and so is the whole line a report prints (`mork_core_timing_line`), which a profile holds too; the player folder and the XDG rule are the core's too (task/player-folder: `mork_core_player_folder`, core/src/folders.rs), and the XDG rule (an empty or relative value is unset) is held to every variable a folder is found by, HOME and APPDATA included. Each C API call they add changes the API digest (task/api-version-bumps).
 - Revisit if the C API ever has to stand without a core, which no client does today.
