@@ -111,9 +111,14 @@ variant_dir() { echo "$out/$1"; }
 # the builds' shared hold of MORK_MEASURE_LOCK is this one, when the first call of a script finds the
 # harness stale: test.sh and deploy.sh ask how the lock is held before they take it, as a shared hold
 # would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc and
-# serde_json and builds in seconds.
+# serde_json and builds in seconds. A script that has built it names the binary it built in
+# MORK_HARNESS, which a checkout's calls then run as it is: cargo's look at whether it is current
+# costs each call more than most calls take, and the suite's steps, the measurement glue above all,
+# call it dozens of times.
 harness() {
-    if [ -f "$here/Cargo.toml" ]; then
+    if [ -f "$here/Cargo.toml" ] && [ -n "${MORK_HARNESS:-}" ]; then
+        MORK_ROOT=$here "$MORK_HARNESS" "$@"
+    elif [ -f "$here/Cargo.toml" ]; then
         MORK_ROOT=$here cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-harness -- "$@"
     else
         MORK_ROOT=$here "$(variant_dir linux)/mork-harness" "$@"
