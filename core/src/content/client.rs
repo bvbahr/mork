@@ -248,7 +248,25 @@ pub struct ControlsContent {
     /// own: they are this client's, and the kit is each world's, which the client learns only as it
     /// joins one.
     pub kit_slot_keys: Vec<String>,
+    /// How the mouse turns the player while the window holds the pointer.
+    pub mouse: MouseContent,
 }
+
+/// How the mouse turns the player, sideways and up and down alike, in the counts its movement is
+/// reported in while the window holds the pointer: a platform's raw input, not the screen's pixels.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MouseContent {
+    /// How many counts turn the player once around: more is slower.
+    pub full_turn_counts: u32,
+    /// Whether moving the mouse away pitches the view down rather than up.
+    pub invert_pitch: bool,
+}
+
+/// The fewest and the most counts a full turn may take: a degree a count is as coarse as aiming at a
+/// block allows, and past the most a count is less than any mouse moves.
+pub const MIN_MOUSE_FULL_TURN_COUNTS: u32 = 360;
+pub const MAX_MOUSE_FULL_TURN_COUNTS: u32 = 1_000_000;
 
 impl ControlsContent {
     /// Each slot's key code, 0 for a slot no key chooses.
@@ -387,6 +405,12 @@ impl Content for ClientContent {
         self.world.remote_easing.validate().map_err(|why| format!("world.remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        between(
+            "controls.mouse.full_turn_counts",
+            self.controls.mouse.full_turn_counts,
+            MIN_MOUSE_FULL_TURN_COUNTS,
+            MAX_MOUSE_FULL_TURN_COUNTS,
+        )?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
         self.controls.validate_kit_slot_keys()?;
         if let Some(kind) = &self.world.actor_kind {
@@ -468,7 +492,8 @@ mod tests {
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
-                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"]}},
+                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
+                              "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
                 "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
@@ -542,6 +567,19 @@ mod tests {
             named(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
             format!("the keys of controls.kit_slot_keys 10 is outside 0..={MAX_KIT_SLOTS}")
         );
+    }
+
+    #[test]
+    fn a_mouse_turns_the_player_once_around_within_its_bounds_of_counts() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let counted = |full_turn_counts: u32| {
+            let mouse = MouseContent { full_turn_counts, ..base.controls.mouse };
+            ClientContent { controls: ControlsContent { mouse, ..base.controls.clone() }, ..base.clone() }.validate()
+        };
+        assert!(counted(MIN_MOUSE_FULL_TURN_COUNTS).is_ok() && counted(MAX_MOUSE_FULL_TURN_COUNTS).is_ok());
+        let coarse = counted(MIN_MOUSE_FULL_TURN_COUNTS - 1).expect_err("coarser than a degree a count");
+        assert!(coarse.contains("controls.mouse.full_turn_counts 359 is outside 360..=1000000"), "{coarse}");
+        assert!(counted(MAX_MOUSE_FULL_TURN_COUNTS + 1).is_err());
     }
 
     #[test]

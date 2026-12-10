@@ -43,6 +43,11 @@ void walk_pitch(Walk *walk, float turns)
     walk->pitch_turns = fminf(fmaxf(turns, -WALK_PITCH_LIMIT_TURNS), WALK_PITCH_LIMIT_TURNS);
 }
 
+float walk_yaw_radians(const Walk *walk)
+{
+    return walk->turns * RADIANS_PER_TURN;
+}
+
 float walk_pitch_radians(const Walk *walk)
 {
     return walk->pitch_turns * RADIANS_PER_TURN;
@@ -72,22 +77,40 @@ static int8_t axis(bool positive, bool negative, float pace)
     return (int8_t)lrintf((float)((positive ? FULL : 0) - (negative ? FULL : 0)) * pace);
 }
 
-/* How far the keys held turn the camera in `dt` seconds, in turns: +1 for `more`, -1 for `less`. */
+/* How far the keys held turn the player in `dt` seconds, in turns: +1 for `more`, -1 for `less`. */
 static float turned(const Walk *walk, WalkKey more, WalkKey less, float dt)
 {
     return walk->turn_rate * dt * (float)((int)walk->held[more] - (int)walk->held[less]);
 }
 
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, float dt)
+/* The turn the turn keys held ask for over `dt` seconds. Looking along +z, +x is on the left: the
+   facing turns from +z toward +x, so turning right is the way it decreases. */
+static Turn keys_turn(const Walk *walk, float dt)
 {
-    /* Looking along +z, +x is on the left: the facing turns from +z toward +x, so turning right is
-       the way it decreases. */
-    walk->turns += turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt);
+    return (Turn){ .turns = turned(walk, WALK_TURN_LEFT, WALK_TURN_RIGHT, dt),
+                   .pitch_turns = turned(walk, WALK_PITCH_UP, WALK_PITCH_DOWN, dt) };
+}
+
+/* Turns the facing by `turn`, wrapped within one turn, and the pitch, held within its limit. */
+static void spend_turn(Walk *walk, Turn turn)
+{
+    walk->turns += turn.turns;
     walk->turns -= floorf(walk->turns);
-    walk_pitch(walk, walk->pitch_turns + turned(walk, WALK_PITCH_UP, WALK_PITCH_DOWN, dt));
-    /* A server that has not said where the player is has not put it in the world. A build asked
-       for meanwhile was aimed at a world the player is not in, so it is dropped, not carried. */
-    if (view->state != MorkConnState_Connected || view->player.tick == 0) {
+    walk_pitch(walk, walk->pitch_turns + turn.pitch_turns);
+}
+
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt)
+{
+    /* A server that has not said where the player is has not put it in the world. */
+    bool placed = view->state == MorkConnState_Connected && view->player.tick != 0;
+    if (placed && !walk->facing_heard) {
+        walk->turns = (float)view->player.yaw / (float)MORK_YAW_STEPS;
+        walk->facing_heard = true;
+    }
+    spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
+    /* A build asked for before the player is placed was aimed at a world it is not in, so it is
+       dropped, not carried. */
+    if (!placed) {
         walk->building = false;
         return true;
     }

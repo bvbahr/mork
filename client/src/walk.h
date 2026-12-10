@@ -5,10 +5,13 @@
 #include <stdint.h>
 
 #include "mork_core.h"
+#include "turn.h"
 
 /* The player's walking, from the keys held to the inputs the server is told: one for each server
    tick, as the server expects, and no more. Turning and looking up and down are on keys too, so
-   that they need nothing of the window but key events. */
+   that a scripted player needs nothing of the window but key events. The walk is the control
+   scheme on foot: it spends the turn the player asks for (turn.h), a played window's mouse's with
+   its turn keys', on the player's facing and pitch. */
 
 /* The steepest pitch the player may have, in turns either way: short of straight up or down, where
    the camera would have no way up left. */
@@ -31,6 +34,12 @@ typedef struct Walk {
     bool held[WALK_KEYS];
     /* The facing, in turns from +z toward +x. */
     float turns;
+    /* Whether `turns` was taken from the server's facing for the player, as it is once, on the first
+       step the server has placed it and before the first input, since the server keeps a
+       character's facing between visits. The server sets the facing from the inputs alone after
+       that; one that comes to set it itself (a teleport, a respawn) needs the walk to take it
+       again, or the next input turns the player back. */
+    bool facing_heard;
     /* How far above level the player looks, in turns. It moves no one; the server hears of it with
        every input, so that others see the player look up and down. */
     float pitch_turns;
@@ -72,6 +81,10 @@ void walk_pace(Walk *walk, float share);
 /* Sets the pitch to `turns` above level, held within `WALK_PITCH_LIMIT_TURNS`. */
 void walk_pitch(Walk *walk, float turns);
 
+/* The way the player faces, in radians from +z toward +x: what the next input tells the server,
+   which sets the player's facing to it. */
+float walk_yaw_radians(const Walk *walk);
+
 /* How far above level the player looks, in radians. */
 float walk_pitch_radians(const Walk *walk);
 
@@ -91,12 +104,12 @@ void walk_build(Walk *walk, const MorkBuild *build);
    world is aimed at. */
 void walk_hand(Walk *walk, uint8_t slot);
 
-/* Turns for the keys held over `dt` seconds, and tells the server what the player wants for the
-   tick after the last one heard, if it has not been told that yet. Nothing until the server has
-   said where the player is. A choice of hand past the kit of `content`, the joined world's, is
-   dropped, said on stderr: a key, a script or a choice made before the join named a slot this world's
-   kit does not have, and the hand stays as it was. False, after saying why on stderr, when the core gives an
-   error. */
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, float dt);
+/* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held
+   over `dt` seconds, and tells the server what the player wants for the tick after the last one
+   heard, if it has not been told that yet. Nothing until the server has said where the player is. A
+   choice of hand past the kit of `content`, the joined world's, is dropped, said on stderr: a key, a
+   script or a choice made before the join named a slot this world's kit does not have, and the hand
+   stays as it was. False, after saying why on stderr, when the core gives an error. */
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt);
 
 #endif
