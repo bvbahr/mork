@@ -90,6 +90,8 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CarriedLights carried;
+    /* The frame's carried lights, listed and binned by tile among its uploads. */
+    CarriedUniforms seen;
     CameraPath path;
     Measure measure;
     /* Whether the camera has been in the player's eyes, which is said once. */
@@ -131,7 +133,7 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
         && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content)
-        && carried_init(&app.carried);
+        && carried_init(&app.carried, (int32_t)view->render_width, (int32_t)view->render_height);
 }
 
 /* The visit's content stage: holds the server's content in place of the client's, with the same
@@ -415,6 +417,7 @@ static bool upload_world(MorkCore *core)
     if (app.visit.stage == VISIT_LISTEN) {
         uploaded = terrain_upload(&app.terrain, core) && carried_upload(&app.carried, core);
     }
+    app.seen = carried_frame(&app.carried, &app.camera, world_aspect());
     terrain_cull(&app.terrain, &app.camera, world_aspect());
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
     actors_scene_upload(&app.actors);
@@ -428,12 +431,11 @@ static void draw_world(const MorkView *view)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
-    CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried);
+    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &app.seen);
     gpu_span_end(GPU_SPAN_TERRAIN);
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &app.seen);
     sg_end_pass();
 }
 

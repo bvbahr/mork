@@ -14,6 +14,7 @@ static_assert(MORK_CHUNK_EDGE_VOXELS % MORK_POOLED_EDGE_2 == 0,
 
 constexpr size_t SLOT_BYTES = MORK_CARRIED_LIGHT_BYTES;
 constexpr size_t GRIDS_BYTES = (size_t)MORK_LIGHT_SLOTS * SLOT_BYTES;
+static_assert(MORK_LIGHT_SLOTS <= 32, "a light is a bit of a tile's mask");
 constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
 
 const char *carried_shader(char *out, size_t capacity, const char *before, const char *after)
@@ -26,24 +27,34 @@ const char *carried_shader(char *out, size_t capacity, const char *before, const
     return out;
 }
 
-bool carried_init(CarriedLights *lights)
+bool carried_init(CarriedLights *lights, int32_t width, int32_t height)
 {
     memset(lights, 0, sizeof *lights);
+    lights->width = width;
+    lights->height = height;
+    lights->columns = carried_tiles_across(width);
+    lights->rows = carried_tiles_across(height);
+    if ((int64_t)lights->columns * lights->rows > CARRIED_TILES_MOST) {
+        fprintf(stderr, "carried lights: a picture %dx%d has more than %d tiles of %d pixels\n", width, height,
+                CARRIED_TILES_MOST, CARRIED_TILE);
+        return false;
+    }
+    size_t bytes = GRIDS_BYTES + (size_t)lights->columns * (size_t)lights->rows * sizeof lights->masks[0];
     lights->grids = sg_make_buffer(&(sg_buffer_desc){
         .usage = { .storage_buffer = true, .copy_dst = true },
-        .size = GRIDS_BYTES,
+        .size = bytes,
         .label = "carried light grids",
     });
     lights->staging = sg_make_buffer(&(sg_buffer_desc){
         .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true },
-        .size = GRIDS_BYTES,
+        .size = bytes,
         .label = "carried light grids staging",
     });
     lights->grids_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = lights->grids });
     if (sg_query_buffer_state(lights->grids) != SG_RESOURCESTATE_VALID
         || sg_query_buffer_state(lights->staging) != SG_RESOURCESTATE_VALID) {
-        fprintf(stderr, "carried lights: the GPU refused a buffer of %zu bytes for %u slots\n", GRIDS_BYTES,
-                (unsigned)MORK_LIGHT_SLOTS);
+        fprintf(stderr, "carried lights: the GPU refused a buffer of %zu bytes for %u slots and their tiles\n",
+                bytes, (unsigned)MORK_LIGHT_SLOTS);
         return false;
     }
     return true;
@@ -57,8 +68,8 @@ bool carried_upload(CarriedLights *lights, MorkCore *core)
         fprintf(stderr, "carried lights: the core gave an error for its slots (result %u)\n", (unsigned)got);
         return false;
     }
-    /* A slot withdrawn is only left out; a slot published is copied, every write to the staging
-       buffer before the first copy from it in the frame. */
+    /* A slot withdrawn is only left out; a slot published is written now and copied by
+       carried_frame, every write to the staging buffer before the first copy from it in the frame. */
     uint64_t copied = slots.changed & slots.live;
     for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
         if ((copied >> slot & 1) != 0) {
@@ -67,20 +78,12 @@ bool carried_upload(CarriedLights *lights, MorkCore *core)
                 .dst = { .buffer = lights->staging, .offset = slot * SLOT_BYTES },
                 .size = SLOT_BYTES,
             });
-        }
-    }
-    for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
-        if ((copied >> slot & 1) != 0) {
-            sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
-                .src = { .buffer = lights->staging, .offset = slot * SLOT_BYTES },
-                .dst = { .buffer = lights->grids, .offset = slot * SLOT_BYTES },
-                .size = SLOT_BYTES,
-            });
             memcpy(lights->corners[slot], slots.slots[slot].corner, sizeof lights->corners[slot]);
             memcpy(lights->colours[slot], slots.slots[slot].colour, sizeof lights->colours[slot]);
             carried_reach(slots.slots[slot].bytes, lights->reach[slot]);
         }
     }
+    lights->written = copied;
     lights->live = slots.live;
     MorkResult taken = mork_core_light_slots_taken(core, slots.sequence);
     if (taken != MorkResult_Ok) {
@@ -196,5 +199,51 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
         }
     }
     seen.count[0] = count;
+    return seen;
+}
+
+CarriedUniforms carried_frame(CarriedLights *lights, const Camera *camera, float aspect)
+{
+    CarriedUniforms seen = carried_seen(lights, camera, aspect);
+    seen.count[1] = lights->columns;
+    int32_t count = seen.count[0];
+    size_t tiles_bytes = (size_t)lights->columns * (size_t)lights->rows * sizeof lights->masks[0];
+    if (count > 0) {
+        /* Each light's box: the voxels within its reach of its grid's centre along the axes
+           together, and the most a fragment's reads take past it, a coarse face's at the coarsest
+           step (terrain's carried_light: three cells of four voxels and two and a half voxels). */
+        float boxes[MORK_LIGHT_SLOTS][4];
+        for (int32_t i = 0; i < count; i++) {
+            for (int axis = 0; axis < 3; axis++) {
+                boxes[i][axis] = seen.reach[i][axis] * VOXEL_METRES - camera->eye.offset[axis];
+            }
+            boxes[i][3] = (seen.reach[i][3] + 3.0f * (float)MORK_POOLED_EDGE_2 + 2.5f + 0.5f) * VOXEL_METRES;
+        }
+        float view_projection[16];
+        camera_view_projection(camera, aspect, view_projection);
+        carried_tiles(view_projection, camera->near, lights->width, lights->height, count, boxes, lights->masks);
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src = { .data = { lights->masks, tiles_bytes } },
+            .dst = { .buffer = lights->staging, .offset = GRIDS_BYTES },
+            .size = tiles_bytes,
+        });
+    }
+    for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
+        if ((lights->written >> slot & 1) != 0) {
+            sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+                .src = { .buffer = lights->staging, .offset = slot * SLOT_BYTES },
+                .dst = { .buffer = lights->grids, .offset = slot * SLOT_BYTES },
+                .size = SLOT_BYTES,
+            });
+        }
+    }
+    lights->written = 0;
+    if (count > 0) {
+        sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+            .src = { .buffer = lights->staging, .offset = GRIDS_BYTES },
+            .dst = { .buffer = lights->grids, .offset = GRIDS_BYTES },
+            .size = tiles_bytes,
+        });
+    }
     return seen;
 }

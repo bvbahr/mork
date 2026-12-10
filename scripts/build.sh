@@ -30,16 +30,16 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform core_digest crash_log launch visit visit_log report camera walk dig headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target sky carried terrain actors_render crowd actors_scene walk dig ui_window"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure world_target sky carried terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs.
-unit_tested_sources="display_line visit_log"
+unit_tested_sources="display_line visit_log camera carried_tiles"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test"
+unit_sources="unit_test_main display_line_test visit_log_test carried_tiles_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes
@@ -229,7 +229,7 @@ built="$built, $dir/ui-test$exe_suffix"
 
 for name in $unit_tested_sources $unit_sources; do compile "$here/client/src/$name.c" "$name"; done
 # shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources) $ldflags
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources) "$target_dir/libmork_capi.a" $ldflags
 built="$built, $dir/unit-test$exe_suffix"
 
 if [ "$build_window" = yes ]; then

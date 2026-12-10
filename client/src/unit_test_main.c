@@ -9,5 +9,6 @@ int main(void)
 {
     display_line_checks();
     visit_log_checks();
+    carried_tiles_checks();
     return check_summary("unit-test", "");
 }

@@ -10,5 +10,7 @@
 void display_line_checks(void);
 /* What a visit's log shows and what it only keeps (visit_log_test.c). */
 void visit_log_checks(void);
+/* Whether the carried lights' tiles hold every light a pixel shows (carried_tiles_test.c). */
+void carried_tiles_checks(void);
 
 #endif

@@ -58,7 +58,10 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
     "  float run = 0.0;\n"                                                                                             \
     "  int last = -1;\n"                                                                                               \
-    "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
+    "  uint mask = carried_count.x > 0 ? carried_mask() : 0u;\n"                                                       \
+    "  while (mask != 0u) {\n"                                                                                         \
+    "    int i = findLSB(mask);\n"                                                                                     \
+    "    mask &= mask - 1u;\n"                                                                                         \
     /* The eight voxels read lie within three of the one the point is in along the axes, and the     \
        middle of that one within one and a half of the point. */                                     \
     "    vec3 off = abs(p - carried_reach[i].xyz);\n"                                                                  \
