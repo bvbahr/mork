@@ -22,6 +22,9 @@ static void begin(Visit *visit)
     visit->joined = false;
     visit->decline = MorkDecline_None;
     visit->client_declined = false;
+    visit->content_staged = false;
+    visit->content_unheld = false;
+    visit->content_decline = MorkDecline_None;
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
@@ -114,29 +117,44 @@ static void declined(Visit *visit, const MorkView *view)
 
 /* The join's content stage: the server's content is held, as the client's own or as this server
    sent it, and the client asks for a seat; else the client has its content loaded in its place and
-   asks then, or declines the join for the reason the load gives. */
+   asks then, or declines the join for the reason the load gives. An answer the core's full queue
+   refuses stays at the stage, said again at the next step; the content is loaded once. */
 static void content_stage(Visit *visit, const MorkView *view)
 {
-    log_server(visit, &view->announcement);
-    if (view->held_content_matches == 0) {
-        char why[MORK_CACHE_WHY_BYTES] = "";
-        MorkDecline decline = MorkDecline_None;
-        if (visit->hold == nullptr
-            || !visit->hold(visit->hold_context, view->announcement.content, &decline, why, sizeof why)) {
-            visit_log_show(&visit->log, "the server's content cannot be held here: %s", why);
-            if (mork_core_decline_join(visit->core, (uint32_t)decline) != MorkResult_Ok) {
-                fail(visit, "the core gave an error for the decline");
-            } else if (decline == MorkDecline_None) {
-                /* Given up without a reason the server is told. */
-                fail(visit, "the server's content could not be held");
+    if (!visit->content_staged) {
+        visit->content_staged = true;
+        log_server(visit, &view->announcement);
+        if (view->held_content_matches == 0) {
+            char why[MORK_CACHE_WHY_BYTES] = "";
+            MorkDecline decline = MorkDecline_None;
+            if (visit->hold == nullptr
+                || !visit->hold(visit->hold_context, view->announcement.content, &decline, why, sizeof why)) {
+                visit_log_show(&visit->log, "the server's content cannot be held here: %s", why);
+                visit->content_unheld = true;
+                visit->content_decline = decline;
             } else {
-                visit->client_declined = true;
+                visit_log_show(&visit->log, "holding the server's content 0x%016" PRIx64,
+                               view->announcement.content.full);
             }
+        }
+    }
+    if (visit->content_unheld) {
+        MorkResult said = mork_core_decline_join(visit->core, (uint32_t)visit->content_decline);
+        if (said == MorkResult_QueueFull) {
             return;
         }
-        visit_log_show(&visit->log, "holding the server's content 0x%016" PRIx64, view->announcement.content.full);
+        if (said != MorkResult_Ok) {
+            fail(visit, "the core gave an error for the decline");
+        } else if (visit->content_decline == MorkDecline_None) {
+            /* Given up without a reason the server is told. */
+            fail(visit, "the server's content could not be held");
+        } else {
+            visit->client_declined = true;
+        }
+        return;
     }
-    if (mork_core_join(visit->core) != MorkResult_Ok) {
+    MorkResult asked = mork_core_join(visit->core);
+    if (asked != MorkResult_Ok && asked != MorkResult_QueueFull) {
         fail(visit, "the core gave an error for the join");
     }
 }

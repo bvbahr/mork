@@ -289,7 +289,7 @@ impl<'a> Doll<'a> {
         // To a tenth of a millimetre, every height alike: the kind's is read as an f32, so its own digits would
         // not show.
         let off = (eye_height - standing).abs();
-        Err(LoadError::Unusable(format!(
+        Err(LoadError::unusable(format!(
             "actor kind {kind}: its eye_height {eye_height:.4} m is {off:.4} m from doll {}'s standing eye at \
              {standing:.4} m, more than the {EYE_SLACK_METRES} m they may differ by",
             self.name
@@ -525,9 +525,11 @@ fn role_error(path: &Path, role: &str, name: &ClipName, why: impl fmt::Display) 
 }
 
 /// An error about the clip `name` that `role` plays, in the file at `path`: the shared content's
-/// fault, which names a clip the file has not, or one of another kind than the role plays.
+/// fault, which names a clip the file has not, or one of another kind than the role plays. The
+/// server is told the file by its motions id in the content, not by where it lies.
 fn role_unusable(path: &Path, role: &str, name: &ClipName, why: impl fmt::Display) -> LoadError {
-    LoadError::Unusable(role_error(path, role, name, why).why().to_owned())
+    let told = format!("motions {}: role {role}'s clip {}: {why}", name.motions, name.clip);
+    LoadError::Unusable { why: role_error(path, role, name, why).why().to_owned(), told }
 }
 
 /// `clip`, which `role` plays for a build, if it ends before the build's age saturates at the fastest tick rate.
@@ -567,7 +569,7 @@ fn read_motions<'f>(
             continue;
         }
         let Some((id, path)) = files.motions.iter().find(|(id, _)| *id == name.motions) else {
-            return Err(LoadError::Unusable(format!(
+            return Err(LoadError::unusable(format!(
                 "doll {}: role {role}'s clip {name} names motions {}, which no motions file of the doll's rig is",
                 files.name, name.motions
             )));

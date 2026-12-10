@@ -80,6 +80,12 @@ typedef struct Visit {
     MorkDecline decline;
     /* Whether it was the client that declined, as the server's content could not be held here. */
     bool client_declined;
+    /* Whether the content stage was met and its content held or found unholdable, and the decline
+       its load gave then: the answer is said again while the core's queue is full, never loaded
+       again. */
+    bool content_staged;
+    bool content_unheld;
+    MorkDecline content_decline;
     /* The server's key while the player is asked about it, or why it was not trusted; its verdict
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;

@@ -135,8 +135,9 @@ bool host_load_content(Host *host, const Options *options, const char *assets_di
    place, into a content block of its own, as a join's content stage asks: the client's own files
    from its --content folder, the actor kinds from `assets_dir` or none. False when it cannot, with
    the load's reason in `decline` (MorkDecline_None for a failure that is no reason to decline a
-   join, as no memory) and its words, which name the client's folders, in `why`; the host then holds
-   no content. */
+   join, as no memory, or a release the core refuses, which is the client's own state and nothing
+   of the server's content) and its words, which name the client's folders, in `why`; the host then
+   holds no content, save after a refused release, which leaves it holding what it held. */
 bool host_hold_content(Host *host, const Options *options, const char *assets_dir, MorkContentIdentity identity,
                        MorkDecline *decline, char *why, size_t why_bytes);
 /* Stops the core and frees its blocks. Safe on a host that did not open. False when the core did

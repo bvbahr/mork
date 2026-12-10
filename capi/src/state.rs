@@ -846,36 +846,16 @@ impl CoreApi {
         identity: MorkContentIdentity,
         content_dir: &'a Path,
     ) -> Result<ContentSource<'a>, ContentFailure> {
-        let cache = cache.ok_or_else(|| ContentFailure {
-            result: MorkResult::BadState,
-            decline: MorkDecline::None,
-            why: "the core is shut down".into(),
-            detail: String::new(),
-        })?;
+        let cache = cache.ok_or_else(|| ContentFailure::of(MorkResult::BadState, "the core is shut down"))?;
         Ok(ContentSource { cache, identity, server, content_dir })
     }
 
-    /// Keeps what the content call's failure would tell a server, for `decline_join`, with every
-    /// folder of the client's it names, `content_dir` or `assets_dir`, taken out; a call that
-    /// succeeded keeps nothing.
-    fn keep_detail<T>(
-        &mut self,
-        outcome: Result<T, ContentFailure>,
-        content_dir: &Path,
-        assets_dir: Option<&Path>,
-    ) -> Result<T, ContentFailure> {
+    /// Keeps what the content call's failure would tell a server, for `decline_join`: its detail,
+    /// which names no folder of the client's (`ContentFailure`); a call that succeeded keeps nothing.
+    fn keep_detail<T>(&mut self, outcome: Result<T, ContentFailure>) -> Result<T, ContentFailure> {
         self.kept_detail = match &outcome {
             Ok(_) => MorkDeclineDetail::NONE,
-            Err(failure) => {
-                let mut detail = failure.detail.clone();
-                let folders = [(Some(content_dir), "the client's content folder"), (assets_dir, "the asset folder")];
-                for (folder, named) in folders {
-                    if let Some(folder) = folder.map(|folder| folder.display().to_string()).filter(|f| !f.is_empty()) {
-                        detail = detail.replace(&folder, named);
-                    }
-                }
-                MorkDeclineDetail::of(format_args!("{detail}"))
-            }
+            Err(failure) => MorkDeclineDetail::of(format_args!("{}", failure.detail)),
         };
         outcome
     }
@@ -892,7 +872,7 @@ impl CoreApi {
     ) -> Result<MorkFootprint, ContentFailure> {
         let measured = Self::content_source(self.cache.as_ref(), self.server, identity, content_dir)
             .and_then(|source| actors::content_footprint(&source, assets_dir, notes));
-        let bytes = self.keep_detail(measured, content_dir, assets_dir)?;
+        let bytes = self.keep_detail(measured)?;
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
 
@@ -916,7 +896,7 @@ impl CoreApi {
             Ok(source) => unsafe { self.actors.load_content(block, len, &source, assets_dir, notes) },
             Err(failure) => Err(failure),
         };
-        self.keep_detail(loaded, content_dir, assets_dir)
+        self.keep_detail(loaded)
     }
 
     /// Gives the content block back, by the lifetime rule `mork_core_content_release` states: an

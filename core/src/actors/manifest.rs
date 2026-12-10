@@ -205,7 +205,7 @@ impl Manifest {
             (Some(mob), None) => (&mob.asset_pack, Drawn::Mob(mob)),
             (None, Some(doll)) => (&doll.asset_pack, Drawn::Doll(doll)),
             (None, None) => {
-                return Err(LoadError::Unusable(format!("model {model} is neither a mob nor a doll of the release")));
+                return Err(LoadError::unusable(format!("model {model} is neither a mob nor a doll of the release")));
             }
             (Some(_), Some(_)) => {
                 return Err(LoadError::Broken(format!(
@@ -214,7 +214,7 @@ impl Manifest {
             }
         };
         if *asset_pack != model.asset_pack {
-            return Err(LoadError::Unusable(format!(
+            return Err(LoadError::unusable(format!(
                 "model {model} is in asset pack {asset_pack} of the release, not in {}",
                 model.asset_pack
             )));
@@ -236,7 +236,7 @@ impl Manifest {
             .map(|(key, kind)| {
                 let drawn =
                     self.resolve(&kind.model).map_err(|error| error.prefixed(format_args!("actor kind {key}")))?;
-                let unusable = |why: String| Err(LoadError::Unusable(format!("{}: {why}", DollsContent::FILE)));
+                let unusable = |why: String| Err(LoadError::unusable(format!("{}: {why}", DollsContent::FILE)));
                 match (&drawn, dolls.contains_key(key)) {
                     (Drawn::Mob(_), true) => unusable(format!("actor kind {key} is not a doll")),
                     (Drawn::Doll(_), false) => unusable(format!("doll kind {key} has no entry")),
@@ -363,7 +363,7 @@ mod tests {
         let manifest = Manifest::parse(MANIFEST).expect("parses");
         let refused = |name: &str| manifest.resolve(&model(name)).expect_err(name);
         let unusable = |name: &str| match refused(name) {
-            LoadError::Unusable(why) => why,
+            LoadError::Unusable { why, .. } => why,
             broken @ LoadError::Broken(_) => panic!("{name}: the content's fault, not the manifest's: {broken}"),
         };
         assert!(unusable("p/ghost").contains("p/ghost is neither a mob nor a doll"));

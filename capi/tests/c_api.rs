@@ -1624,6 +1624,53 @@ fn content_the_client_cannot_run_is_said_to_decline_a_join() {
     assert!(why.ends_with("controls.place_block mork.test:gold is no block a player can place"), "{why}");
 }
 
+/// A decline tells the server its detail as the failure built it, which names no folder of the
+/// client's: under the C client's default folder name, `content`, the detail's own words stay whole
+/// (D-WKXBE4UQWRSC7MZS).
+#[test]
+fn a_decline_under_the_default_content_folder_name_tells_its_detail_whole() {
+    let scratch = Scratch::new("capi-content-default-name");
+    let folder = scratch.path().join("content");
+    std::fs::create_dir(&folder).expect("the folder is made");
+    for entry in std::fs::read_dir(content_folder()).expect("the test content") {
+        let path = entry.expect("an entry").path();
+        if path.is_file() {
+            std::fs::copy(&path, folder.join(path.file_name().expect("a name"))).expect("the file is copied");
+        }
+    }
+    let client_json = folder.join("client.json");
+    let mut client: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&client_json).expect("reads client.json")).expect("JSON");
+    client["content_block_budget_kib"] = serde_json::json!(1);
+    std::fs::write(&client_json, client.to_string()).expect("writes client.json");
+    // The folder by the relative name the C client passes by default; the test has its process to
+    // itself (.config/nextest.toml).
+    std::env::set_current_dir(scratch.path()).expect("into the scratch folder");
+    let content = CString::new("content").expect("no NUL");
+
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (started, core) = process_block.init_as(&player);
+    assert_eq!(started, MorkResult::Ok);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    let identity = seed(core, &content).expect("the content is seeded");
+    let (result, _, decline, _) = measure(core, identity, &content, null());
+    assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::ContentUnusable));
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_decline_join(core, decline as u32) }, MorkResult::Ok);
+    pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
+    // SAFETY: the live core's view, read at once.
+    let told = unsafe { &*mork_core_view(core) }.decline_detail.text().to_owned();
+    assert!(told.contains("past the client's content_block_budget_kib of 1024 bytes"), "{told}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
 /// A load with no asset folder holds the content C reads, and no kinds: a session may hold a world, not actors.
 #[test]
 fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
