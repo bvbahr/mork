@@ -29,6 +29,12 @@ typedef struct CarriedUniforms {
     int32_t at[MORK_LIGHT_SLOTS][4];
     /* Each listed light's colour, sRGB, of full value. */
     float colour[MORK_LIGHT_SLOTS][4];
+    /* Each listed light's reach: the lowest corner of the box of its grid's lit voxels, from the
+       camera's chunk, and the most voxels any lit one is from the grid's centre, counted along the
+       axes; then the box's highest corner, past it. A fragment farther than these, with the margin
+       its reads take, is left dark by the light without reading its grid. */
+    int32_t low[MORK_LIGHT_SLOTS][4];
+    int32_t high[MORK_LIGHT_SLOTS][4];
 } CarriedUniforms;
 
 /* The uniform block's members, for a shader's description. */
@@ -36,7 +42,9 @@ typedef struct CarriedUniforms {
     [(first)] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "carried_eye" },                                        \
     [(first) + 1] = { .type = SG_UNIFORMTYPE_INT4, .glsl_name = "carried_count" },                                    \
     [(first) + 2] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_at" },      \
-    [(first) + 3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_colour" }
+    [(first) + 3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_colour" }, \
+    [(first) + 4] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_low" },     \
+    [(first) + 5] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_high" }
 
 #define CARRIED_TEXT(x) #x
 #define CARRIED_VALUE(x) CARRIED_TEXT(x)
@@ -61,6 +69,8 @@ typedef struct CarriedUniforms {
     "uniform ivec4 carried_count;\n"                                                                                   \
     "uniform ivec4 carried_at[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                                 \
     "uniform vec4 carried_colour[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
+    "uniform ivec4 carried_low[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                               \
+    "uniform ivec4 carried_high[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
     "float carried_cell(int light, int pooled, ivec3 cell) {\n"                                                        \
     "  int side = POOLED_SIDES[pooled];\n"                                                                             \
     "  if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(side)))) {\n"                             \
@@ -82,10 +92,13 @@ typedef struct CarriedLights {
     sg_buffer grids;
     sg_buffer staging;
     sg_view grids_view;
-    /* Each slot as last uploaded: the live ones, and their corners and colours. */
+    /* Each slot as last uploaded: the live ones, and their corners, colours and reach (`carried_reach`):
+       the box of the grid's lit voxels from its corner, low then past high, and the most voxels a lit
+       one is from the grid's centre along the axes, -1 when none is lit. */
     uint64_t live;
     int32_t corners[MORK_LIGHT_SLOTS][3];
     float colours[MORK_LIGHT_SLOTS][3];
+    int32_t reach[MORK_LIGHT_SLOTS][7];
 } CarriedLights;
 
 /* Makes room on the GPU for every slot's light. False, after saying why on stderr, when the GPU
@@ -102,6 +115,9 @@ bool carried_upload(CarriedLights *lights, MorkCore *core);
    CARRIED_GLSL, then `after`, written into `out`, `capacity` bytes long. Joined at init, as C bounds
    the length of one string literal. Null, after saying why on stderr, when it does not fit. */
 const char *carried_shader(char *out, size_t capacity, const char *before, const char *after);
+
+/* A grid's reach, as CarriedLights keeps it, from its bytes. */
+void carried_reach(const uint8_t *bytes, int32_t reach[7]);
 
 /* The lights whose grid `camera` may see in a picture `aspect` times as wide as it is tall. */
 CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect);

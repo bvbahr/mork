@@ -126,7 +126,10 @@ static const char *const TERRAIN_VS =
    is smooth and never below the sim in front of it; a coarse face takes the brighter of the cells
    pooled at its step that it and the voxels in front of it lie in, which hold every voxel its mesh
    lit it from. A point on the edge between two squares of a face, as where a floor meets a wall,
-   takes the voxels in front of both, so rounding never lights it from the wrong one alone. The
+   takes the voxels in front of both, so rounding never lights it from the wrong one alone; on a
+   face of every voxel those are among the blend's four, so a light costs four reads of its grid.
+   A light whose lit voxels are all farther from the face than its reads reach, by their box or by
+   their distance from the grid's centre along the axes, is passed over without a read. The
    rules are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line
    and the picture to the sim. Where a carried light reaches, the hue is gathered over every source
    (`carried_tint`); by day under white sky light that leaves the picture as it was wherever the
@@ -140,8 +143,6 @@ static const char *const TERRAIN_FS_HEAD =
     "const float OPEN = 3.0;\n"
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(
         MORK_CHUNK_EDGE_VOXELS) ");\n"
-    /* How far past its grid a light's coarsest pooled cell reaches. */
-    "const int CARRIED_MARGIN = " GLSL_VALUE(MORK_POOLED_EDGE_2) ";\n"
     SKY_GLSL;
 static const char *const TERRAIN_FS =
     "uniform vec4 fog;\n"
@@ -153,15 +154,6 @@ static const char *const TERRAIN_FS =
     "flat in uint v_block;\n"
     "flat in uint v_face;\n"
     "out vec4 frag;\n"
-    /* A light's level at the face for the voxel in front of it at `at`: that voxel's own, or on a coarse
-       face the brighter of the cells pooled at its step that hold it and the voxel behind it. */
-    "float carried_face(int i, int coarse, ivec3 corner, ivec3 at, ivec3 normal) {\n"
-    "  if (coarse == 0) {\n"
-    "    return carried_cell(i, 0, at - corner);\n"
-    "  }\n"
-    "  ivec3 first = corner >> coarse;\n"
-    "  return max(carried_cell(i, coarse, (at >> coarse) - first), carried_cell(i, coarse, ((at - normal) >> coarse) - first));\n"
-    "}\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
     "  uint axis = v_face >> 1;\n"
@@ -177,12 +169,10 @@ static const char *const TERRAIN_FS =
     "  nudge[axis] = 0.0;\n"
     "  ivec3 front = ivec3(floor(p + out_of - nudge));\n"
     "  ivec3 beyond = ivec3(floor(p + out_of + nudge));\n"
-    "  ivec3 front_u = front, front_v = front;\n"
-    "  front_u[ua] = beyond[ua];\n"
-    "  front_v[va] = beyond[va];\n"
-    "  bool seam = front != beyond;\n"
     "  int coarse = int(v_block >> 16);\n"
-    /* The blend's four voxels in front of the face, by their centres around the point. */
+    "  int edge = 1 << coarse;\n"
+    /* The blend's four voxels in front of the face, by their centres around the point; the voxels in
+       front on either side of the point are among them, at `near` and `far`, 0 or 1 along u and v. */
     "  vec3 q = p + out_of - 0.5;\n"
     "  ivec3 around = ivec3(floor(q));\n"
     "  around[axis] = front[axis];\n"
@@ -190,23 +180,41 @@ static const char *const TERRAIN_FS =
     "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
     "  du[ua] = 1;\n"
     "  dv[va] = 1;\n"
+    "  ivec2 near = ivec2(front[ua] - around[ua], front[va] - around[va]);\n"
+    "  ivec2 far = ivec2(beyond[ua] - around[ua], beyond[va] - around[va]);\n"
     "  float brightest = 0.0;\n"
     "  for (int i = 0; i < carried_count.x; i++) {\n"
     "    ivec3 corner = carried_at[i].xyz;\n"
-    "    ivec3 from = front - corner;\n"
-    "    if (any(lessThan(from, ivec3(-CARRIED_MARGIN))) || any(greaterThanEqual(from, ivec3(CARRIED_SIDE + CARRIED_MARGIN)))) {\n"
+    /* The voxels a face reads lie within a cell's edge of the voxel in front on each axis, and within
+       three edges of it along the axes together. */
+    "    if (any(lessThan(front, carried_low[i].xyz - edge)) || any(greaterThanEqual(front, carried_high[i].xyz + edge))) {\n"
     "      continue;\n"
     "    }\n"
-    "    float level = carried_face(i, coarse, corner, front, normal);\n"
-    "    if (seam) {\n"
-    "      level = max(level, max(carried_face(i, coarse, corner, front_u, normal), carried_face(i, coarse, corner, front_v, normal)));\n"
-    "      level = max(level, carried_face(i, coarse, corner, beyond, normal));\n"
+    "    ivec3 off = abs(front - corner - CARRIED_SIDE / 2);\n"
+    "    if (off.x + off.y + off.z > carried_low[i].w + 3 * edge) {\n"
+    "      continue;\n"
     "    }\n"
+    "    float level;\n"
     "    if (coarse == 0) {\n"
     "      ivec3 b = around - corner;\n"
-    "      float near = mix(carried_cell(i, 0, b), carried_cell(i, 0, b + du), fu);\n"
-    "      float far = mix(carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv), fu);\n"
-    "      level = max(level, mix(near, far, fv));\n"
+    "      vec4 c = vec4(carried_cell(i, 0, b), carried_cell(i, 0, b + du), carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv));\n"
+    "      level = max(max(c[near.x + 2 * near.y], c[far.x + 2 * near.y]), max(c[near.x + 2 * far.y], c[far.x + 2 * far.y]));\n"
+    "      level = max(level, mix(mix(c.x, c.y, fu), mix(c.z, c.w, fu), fv));\n"
+    "    } else {\n"
+    /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
+    "      ivec3 first = corner >> coarse;\n"
+    "      ivec3 cell = (front >> coarse) - first;\n"
+    "      ivec3 across = (beyond >> coarse) - first;\n"
+    "      ivec3 behind = ((front - normal) >> coarse) - first - cell;\n"
+    "      level = max(carried_cell(i, coarse, cell), carried_cell(i, coarse, cell + behind));\n"
+    "      if (cell != across) {\n"
+    "        ivec3 cell_u = cell, cell_v = cell;\n"
+    "        cell_u[ua] = across[ua];\n"
+    "        cell_v[va] = across[va];\n"
+    "        level = max(level, max(carried_cell(i, coarse, cell_u), carried_cell(i, coarse, cell_u + behind)));\n"
+    "        level = max(level, max(carried_cell(i, coarse, cell_v), carried_cell(i, coarse, cell_v + behind)));\n"
+    "        level = max(level, max(carried_cell(i, coarse, across), carried_cell(i, coarse, across + behind)));\n"
+    "      }\n"
     "    }\n"
     "    carried_tint(tint, most, curve, level, carried_colour[i].rgb);\n"
     "    brightest = max(brightest, level);\n"

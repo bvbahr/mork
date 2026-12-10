@@ -78,6 +78,7 @@ bool carried_upload(CarriedLights *lights, MorkCore *core)
             });
             memcpy(lights->corners[slot], slots.slots[slot].corner, sizeof lights->corners[slot]);
             memcpy(lights->colours[slot], slots.slots[slot].colour, sizeof lights->colours[slot]);
+            carried_reach(slots.slots[slot].bytes, lights->reach[slot]);
         }
     }
     lights->live = slots.live;
@@ -88,6 +89,33 @@ bool carried_upload(CarriedLights *lights, MorkCore *core)
         return false;
     }
     return true;
+}
+
+void carried_reach(const uint8_t *bytes, int32_t reach[7])
+{
+    constexpr int32_t SIDE = MORK_CARRIED_GRID_SIDE;
+    constexpr int32_t CENTRE = MORK_CARRIED_GRID_SIDE / 2;
+    int32_t low[3] = { SIDE, SIDE, SIDE }, high[3] = {}, radius = -1;
+    for (int32_t y = 0; y < SIDE; y++) {
+        for (int32_t z = 0; z < SIDE; z++) {
+            for (int32_t x = 0; x < SIDE; x++) {
+                if (bytes[x + SIDE * (z + SIDE * y)] == 0) {
+                    continue;
+                }
+                int32_t at[3] = { x, y, z };
+                int32_t along = 0;
+                for (int axis = 0; axis < 3; axis++) {
+                    low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
+                    high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];
+                    along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];
+                }
+                radius = along > radius ? along : radius;
+            }
+        }
+    }
+    memcpy(reach, low, sizeof low);
+    memcpy(reach + 3, high, sizeof high);
+    reach[6] = radius;
 }
 
 CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect)
@@ -104,7 +132,9 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
     camera_frustum(camera, aspect, &frustum);
     int32_t count = 0;
     for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
-        if ((lights->live >> slot & 1) == 0) {
+        /* A light that lights nothing is never listed. */
+        const int32_t *reach = lights->reach[slot];
+        if ((lights->live >> slot & 1) == 0 || reach[6] < 0) {
             continue;
         }
         float low[3], high[3];
@@ -115,9 +145,10 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
             int64_t from_chunk =
                 (int64_t)lights->corners[slot][axis] - (int64_t)eye->chunk[axis] * MORK_CHUNK_EDGE_VOXELS;
             at[axis] = (int32_t)from_chunk;
-            /* The coarsest pooled copy's cells reach past the grid by less than a cell. */
-            low[axis] = (float)(from_chunk - MORK_POOLED_EDGE_2) * VOXEL_METRES - eye->offset[axis];
-            high[axis] = low[axis] + (float)(MORK_CARRIED_GRID_SIDE + 2 * MORK_POOLED_EDGE_2) * VOXEL_METRES;
+            /* A coarse face reads a cell of the coarsest pooled copy, which reaches past the lit box
+               by less than a cell. */
+            low[axis] = (float)(from_chunk + reach[axis] - MORK_POOLED_EDGE_2) * VOXEL_METRES - eye->offset[axis];
+            high[axis] = (float)(from_chunk + reach[3 + axis] + MORK_POOLED_EDGE_2) * VOXEL_METRES - eye->offset[axis];
         }
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
@@ -125,6 +156,11 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
         memcpy(seen.at[count], at, sizeof at);
         seen.at[count][3] = (int32_t)slot;
         memcpy(seen.colour[count], lights->colours[slot], sizeof lights->colours[slot]);
+        for (int axis = 0; axis < 3; axis++) {
+            seen.low[count][axis] = at[axis] + reach[axis];
+            seen.high[count][axis] = at[axis] + reach[3 + axis];
+        }
+        seen.low[count][3] = reach[6];
         count++;
     }
     seen.count[0] = count;

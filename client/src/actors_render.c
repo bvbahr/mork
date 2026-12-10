@@ -20,8 +20,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    through the terrain's light curve, the picture taking the sources' brightest channel by channel
    as the terrain does (CARRIED_GLSL's `carried_tint`). So it is never below the sim at any voxel of
    its body: in a cave as dark as the cave, under the moon moonlit, beside a glowstick lit by it. A
-   carried light is the brighter of the grid's voxel the fragment is in and the blend of the eight
-   around it. The sun's and the sky's shares shade that light by the surface's facing, as the
+   carried light is the brighter of the grid's voxel the fragment is in, one of the eight around it,
+   and their blend; a light whose lit voxels are all farther than those eight is passed over unread. The sun's and the sky's shares shade that light by the surface's facing, as the
    terrain's faces and occlusion shade a face; where no light is, black, fogged or not, as unlit
    terrain is. Vertex colours are linear, the target is not; the hue, sRGB, is laid on the encoded
    colour, as terrain lays it. */
@@ -45,7 +45,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  }\n"                                                                                                            \
     "  float low = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.z);\n"                                            \
     "  float high = mix(mix(c[4], c[5], f.x), mix(c[6], c[7], f.x), f.z);\n"                                           \
-    "  return max(carried_cell(i, 0, ivec3(floor(p))), mix(low, high, f.y));\n"                                        \
+    "  ivec3 in_it = ivec3(floor(p)) - b;\n"                                                                          \
+    "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                        \
     "}\n"                                                                                                              \
     "vec3 lit(vec3 albedo, vec3 n, vec3 seen, float sky_light_level, float block_level) {\n"                           \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
@@ -56,10 +57,15 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float level = max(sky_level, block_level);\n"                                                                   \
     "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
     "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
-    "    vec3 from = p - vec3(carried_at[i].xyz);\n"                                                                   \
-    "    if (any(lessThan(from, vec3(0.0))) || any(greaterThanEqual(from, vec3(float(CARRIED_SIDE))))) {\n"            \
+    "    ivec3 at = ivec3(floor(p));\n"                                                                                \
+    "    if (any(lessThan(at, carried_low[i].xyz - 1)) || any(greaterThanEqual(at, carried_high[i].xyz + 1))) {\n"    \
     "      continue;\n"                                                                                                \
     "    }\n"                                                                                                          \
+    "    ivec3 off = abs(at - carried_at[i].xyz - CARRIED_SIDE / 2);\n"                                                \
+    "    if (off.x + off.y + off.z > carried_low[i].w + 3) {\n"                                                        \
+    "      continue;\n"                                                                                                \
+    "    }\n"                                                                                                          \
+    "    vec3 from = p - vec3(carried_at[i].xyz);\n"                                                                   \
     "    float carried = carried_at_point(i, from);\n"                                                                 \
     "    carried_tint(tint, most, curve, carried, carried_colour[i].rgb);\n"                                           \
     "    level = max(level, carried);\n"                                                                               \
