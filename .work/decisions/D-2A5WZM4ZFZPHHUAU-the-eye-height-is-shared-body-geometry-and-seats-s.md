@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-05
 read_if:
   - you change an actor kind's habitus, the camera's eye or spawning
