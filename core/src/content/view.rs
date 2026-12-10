@@ -80,9 +80,11 @@ pub struct LightCurveContent {
     pub faces: [f32; 6],
 }
 
-/// What light looks like on an actor, of full brightness: `sun` on a face square to the sun, and
-/// the sky's from `sky_below` on a face looking down to `sky_above` on one looking up. Actors are
-/// lit by the sun and sky, not by the terrain's light levels.
+/// How an actor's surface is shaded by its facing: `sun` on a face square to the sun, and the
+/// sky's from `sky_below` on a face looking down to `sky_above` on one looking up, as shares of the
+/// light it is drawn by. That light is the sim's where it stands, from its actor light and the
+/// carried lights at each fragment (slice/night DESIGN part 3), so the shares shade it as the
+/// terrain's faces shade a face, without changing its level.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ActorLightContent {

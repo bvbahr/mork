@@ -27,7 +27,9 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 /// One quad, packed into three words the client's shader unpacks:
 /// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
 ///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each.
-/// - `1`: the block, 16 bits, then each corner's ambient occlusion, 2 bits each (0 darkest, 3 open).
+/// - `1`: the block, 16 bits, then each corner's ambient occlusion, 2 bits each (0 darkest, 3 open),
+///   then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every voxel), by
+///   which the shader lights a coarse face from the cells a carried light is pooled at.
 /// - `2`: each corner's light, a byte each (`light::Light`).
 ///
 /// Corners go round the face counter-clockwise in its (u, v) plane, u × v along the axis: (0, 0),
@@ -46,12 +48,19 @@ pub struct Corner {
 }
 
 impl Quad {
-    fn new(origin: [usize; 3], face: usize, (w, h): (usize, usize), block: MorkBlockId, corners: [Corner; 4]) -> Self {
+    fn new(
+        grid: Grid,
+        origin: [usize; 3],
+        face: usize,
+        (w, h): (usize, usize),
+        block: MorkBlockId,
+        corners: [Corner; 4],
+    ) -> Self {
         let position = origin[0] | origin[1] << 5 | origin[2] << 10;
         let shape = face << 15 | (w - 1) << 18 | (h - 1) << 22;
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
         let light = corners.iter().enumerate().fold(0, |light, (k, c)| light | u32::from(c.light) << (8 * k));
-        Self([(position | shape) as u32, u32::from(block) | ao << 16, light])
+        Self([(position | shape) as u32, u32::from(block) | ao << 16 | grid.edge.trailing_zeros() << 24, light])
     }
 
     pub fn origin(self) -> [usize; 3] {
@@ -69,6 +78,11 @@ impl Quad {
 
     pub fn block(self) -> MorkBlockId {
         (self.0[1] & 0xffff) as MorkBlockId
+    }
+
+    /// The steps coarser than every voxel its mesh was made at (`Mesher::mesh_coarse`), 0 for every voxel.
+    pub fn level(self) -> usize {
+        (self.0[1] >> 24) as usize
     }
 
     pub fn corner(self, k: usize) -> Corner {
@@ -187,7 +201,7 @@ impl Mesher {
                     let Corner { light, ao } = corners[0];
                     self.mask[u + EDGE * v] = u64::from(block) << 16 | u64::from(light) << 8 | u64::from(ao) | 1 << 40;
                 } else {
-                    out.push(Quad::new(origin((u, v)), face, (1, 1), block, corners));
+                    out.push(Quad::new(Grid::FINE, origin((u, v)), face, (1, 1), block, corners));
                 }
             }
         }
@@ -222,6 +236,7 @@ impl Mesher {
                 let corner = Corner { light: (key >> 8) as u8, ao: key as u8 & 3 };
                 let size = (w * grid.edge, h * grid.edge);
                 out.push(Quad::new(
+                    grid,
                     grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v)),
                     face,
                     size,
@@ -317,7 +332,7 @@ impl Mesher {
                         u64::from(own.block) << 16 | u64::from(light) << 8 | u64::from(ao) | 1 << 40;
                 } else {
                     let origin = grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                    out.push(Quad::new(origin, face, (grid.edge, grid.edge), own.block, corners));
+                    out.push(Quad::new(grid, origin, face, (grid.edge, grid.edge), own.block, corners));
                 }
             }
         }
@@ -579,6 +594,7 @@ mod tests {
             0 => Mesher::new().mesh(volume, &mut quads),
             coarse => Mesher::new().mesh_coarse(volume, coarse, &mut quads),
         }
+        assert!(quads.iter().all(|quad| quad.level() == level), "each quad says the level it was meshed at");
         quads
     }
 
@@ -724,8 +740,11 @@ mod tests {
             Corner { light: 0x7a, ao: 2 },
             Corner { light: 0, ao: 1 },
         ];
-        let quad = Quad::new([16, 0, 7], 5, (16, 3), 300, corners);
-        assert_eq!((quad.origin(), quad.face(), quad.size(), quad.block()), ([16, 0, 7], 5, (16, 3), 300));
-        assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
+        for level in 0..=COARSE_LEVELS {
+            let quad = Quad::new(Grid::coarse(level), [16, 0, 7], 5, (16, 3), 300, corners);
+            let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
+            assert_eq!(made, ([16, 0, 7], 5, (16, 3), 300, level));
+            assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
+        }
     }
 }

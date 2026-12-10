@@ -31,10 +31,11 @@ Out: the C API over the slots (task/glow-draw, criterion 1); the GPU never-darke
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Criterion 1: the coarse level in quad word 1, the slots' GPU mirror, terrain's and actors' shaders.
+Criterion 2: the CPU never-darker test over fine and coarse faces a carried light reaches and over actors' bodies, the shader's rule mirrored in Rust as `mesh.rs`'s `pictured` mirrors terrain's.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1, the GPU mirror and the shaders: a coarse quad says its step in quad word 1's bits 24 to 31 (`mesh.rs` `Quad::level`, held by `a_quad_keeps_what_it_was_made_of` and by every mesh the coarse tests make). `client/src/carried.c` mirrors the slots in one storage buffer sized for all 31 at init (876,556 bytes, and its staging), copying only the slots `changed & live` names and taking them through `sequence`; each frame lists the slots whose grid, grown by the coarsest pooled cell, meets the frustum, corners relative to the camera's chunk, as a fragment uniform block. Terrain's fragment stage rebuilds the voxel from `v_seen` and the camera's offset and reads the step from `v_block`'s high bits: no varying added; a fine face takes the brighter of the grid's voxel in front and the bilinear blend of the four in front, a coarse face the brighter of the cells pooled at its step that it and the voxels in front lie in; the hue is gathered over every source (`carried_tint`), and where no carried light reaches the picture is the same code path as before. Actors take a per-instance sky and block level (`MorkActorsView::lights`) and the carried lights at the fragment's voxel (the brighter of the voxel and the trilinear blend). Shot in software (llvmpipe) by `scripts/glow.sh glow`: the watched doll and its pad lit green by night.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

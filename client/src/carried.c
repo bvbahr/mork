@@ -1,0 +1,126 @@
+#include "carried.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static_assert(MORK_CARRIED_LIGHT_BYTES % 4 == 0, "a slot is a whole number of the shaders' words");
+static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
+
+constexpr size_t SLOT_BYTES = MORK_CARRIED_LIGHT_BYTES;
+constexpr size_t GRIDS_BYTES = (size_t)MORK_LIGHT_SLOTS * SLOT_BYTES;
+constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
+
+const char *carried_shader(char *out, size_t capacity, const char *before, const char *after)
+{
+    int written = snprintf(out, capacity, "%s%s%s", before, CARRIED_GLSL, after);
+    if (written < 0 || (size_t)written >= capacity) {
+        fprintf(stderr, "carried lights: a shader's source is past its %zu bytes\n", capacity);
+        return nullptr;
+    }
+    return out;
+}
+
+bool carried_init(CarriedLights *lights)
+{
+    memset(lights, 0, sizeof *lights);
+    lights->grids = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .storage_buffer = true, .copy_dst = true },
+        .size = GRIDS_BYTES,
+        .label = "carried light grids",
+    });
+    lights->staging = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .staging_buffer = true, .write_transient = true, .copy_src = true },
+        .size = GRIDS_BYTES,
+        .label = "carried light grids staging",
+    });
+    lights->grids_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = lights->grids });
+    if (sg_query_buffer_state(lights->grids) != SG_RESOURCESTATE_VALID
+        || sg_query_buffer_state(lights->staging) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "carried lights: the GPU refused a buffer of %zu bytes for %u slots\n", GRIDS_BYTES,
+                (unsigned)MORK_LIGHT_SLOTS);
+        return false;
+    }
+    return true;
+}
+
+bool carried_upload(CarriedLights *lights, MorkCore *core)
+{
+    MorkLightSlots slots;
+    MorkResult got = mork_core_light_slots(core, &slots);
+    if (got != MorkResult_Ok) {
+        fprintf(stderr, "carried lights: the core gave an error for its slots (result %u)\n", (unsigned)got);
+        return false;
+    }
+    /* A slot withdrawn is only left out; a slot published is copied, every write to the staging
+       buffer before the first copy from it in the frame. */
+    uint64_t copied = slots.changed & slots.live;
+    for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
+        if ((copied >> slot & 1) != 0) {
+            sg_write_buffer_transient(&(sg_write_buffer_desc){
+                .src = { .data = { slots.slots[slot].bytes, SLOT_BYTES } },
+                .dst = { .buffer = lights->staging, .offset = slot * SLOT_BYTES },
+                .size = SLOT_BYTES,
+            });
+        }
+    }
+    for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
+        if ((copied >> slot & 1) != 0) {
+            sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+                .src = { .buffer = lights->staging, .offset = slot * SLOT_BYTES },
+                .dst = { .buffer = lights->grids, .offset = slot * SLOT_BYTES },
+                .size = SLOT_BYTES,
+            });
+            memcpy(lights->corners[slot], slots.slots[slot].corner, sizeof lights->corners[slot]);
+            memcpy(lights->colours[slot], slots.slots[slot].colour, sizeof lights->colours[slot]);
+        }
+    }
+    lights->live = slots.live;
+    MorkResult taken = mork_core_light_slots_taken(core, slots.sequence);
+    if (taken != MorkResult_Ok) {
+        fprintf(stderr, "carried lights: the core gave an error for the slots' taking (result %u)\n",
+                (unsigned)taken);
+        return false;
+    }
+    return true;
+}
+
+CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect)
+{
+    CarriedUniforms seen = {};
+    const MorkPosition *eye = &camera->eye;
+    for (int axis = 0; axis < 3; axis++) {
+        seen.eye[axis] = eye->offset[axis] / VOXEL_METRES;
+    }
+    if (lights->live == 0) {
+        return seen;
+    }
+    Frustum frustum;
+    camera_frustum(camera, aspect, &frustum);
+    int32_t count = 0;
+    for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
+        if ((lights->live >> slot & 1) == 0) {
+            continue;
+        }
+        float low[3], high[3];
+        int32_t at[3];
+        for (int axis = 0; axis < 3; axis++) {
+            /* Within the server's interest of the camera's chunk, so small, wherever the world's
+               voxels are numbered from. */
+            int64_t from_chunk =
+                (int64_t)lights->corners[slot][axis] - (int64_t)eye->chunk[axis] * MORK_CHUNK_EDGE_VOXELS;
+            at[axis] = (int32_t)from_chunk;
+            /* The coarsest pooled copy's cells reach past the grid by less than a cell. */
+            low[axis] = (float)(from_chunk - MORK_POOLED_EDGE_2) * VOXEL_METRES - eye->offset[axis];
+            high[axis] = low[axis] + (float)(MORK_CARRIED_GRID_SIDE + 2 * MORK_POOLED_EDGE_2) * VOXEL_METRES;
+        }
+        if (!frustum_may_see(&frustum, low, high)) {
+            continue;
+        }
+        memcpy(seen.at[count], at, sizeof at);
+        seen.at[count][3] = (int32_t)slot;
+        memcpy(seen.colour[count], lights->colours[slot], sizeof lights->colours[slot]);
+        count++;
+    }
+    seen.count[0] = count;
+    return seen;
+}
