@@ -89,6 +89,7 @@ static struct {
     bool world;
     WorldTarget target;
     TerrainRenderer terrain;
+    CarriedLights carried;
     CameraPath path;
     Measure measure;
     /* Whether the camera has been in the player's eyes, which is said once. */
@@ -129,7 +130,8 @@ static bool open_world(void)
     camera_path_init(&app.path, view);
     measure_init(&app.measure, view);
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
-        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content);
+        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content)
+        && carried_init(&app.carried);
 }
 
 /* The visit's content stage: holds the server's content in place of the client's, with the same
@@ -402,15 +404,16 @@ static float world_aspect(void)
     return (float)app.target.width / (float)app.target.height;
 }
 
-/* The frame's changes to the world on the GPU, outside any pass: the terrain's pages while a
-   session holds them, the terrain seen from this frame's camera, then the actors'. */
+/* The frame's changes to the world on the GPU, outside any pass: the terrain's pages and the
+   carried lights while a session holds them, the terrain seen from this frame's camera, then the
+   actors'. */
 static bool upload_world(MorkCore *core)
 {
     gpu_span_begin(GPU_SPAN_UPLOAD);
     bool uploaded = true;
     CpuScope terrain = cpu_scope_begin();
     if (app.visit.stage == VISIT_LISTEN) {
-        uploaded = terrain_upload(&app.terrain, core);
+        uploaded = terrain_upload(&app.terrain, core) && carried_upload(&app.carried, core);
     }
     terrain_cull(&app.terrain, &app.camera, world_aspect());
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
@@ -419,16 +422,18 @@ static bool upload_world(MorkCore *core)
     return uploaded;
 }
 
-/* The world under the sky of `view`'s clock: its backdrop, fog and light. */
+/* The world under the sky of `view`'s clock: its backdrop, fog and light, and the carried lights
+   this frame's camera may see. */
 static void draw_world(const MorkView *view)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
+    CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky);
+    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried);
     gpu_span_end(GPU_SPAN_TERRAIN);
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
     sg_end_pass();
 }
 

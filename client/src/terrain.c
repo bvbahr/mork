@@ -60,7 +60,10 @@ static const char *const TERRAIN_VS =
     "uniform vec4 eye_offset;\n"
     /* The corner's sky light, block light and ambient occlusion. */
     "out vec3 v_light;\n"
+    /* Relative to the camera, which with the camera's offset in its chunk is the world voxel's place:
+       no varying more (L-Q3SNOLQFDSZW5XB5). */
     "out vec3 v_seen;\n"
+    /* The block, and above it the steps coarser than every voxel the quad was meshed at. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n"
     "void main() {\n"
@@ -96,7 +99,7 @@ static const char *const TERRAIN_VS =
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
     "  uint lit = light >> (8u * k);\n"
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
-    "  v_block = look & 0xffffu;\n"
+    "  v_block = look & 0xffffu | (look >> 24) << 16;\n"
     "  v_face = face;\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
@@ -115,13 +118,33 @@ static const char *const TERRAIN_VS =
    measured); this draws the same picture without it. Occlusion and the face's share then scale the
    brightness by content's factors, which shade the face without changing the level. A place of no
    light is black, and fog leaves it black (SKY_GLSL's `fade`). Block colours are given in linear
-   terms, converted once (`light_of`); the target is sRGB. */
-static const char *const TERRAIN_FS =
+   terms, converted once (`light_of`); the target is sRGB.
+
+   Each carried light whose grid meets the view is a source of its own, at its level and in its
+   colour (slice/night DESIGN part 3, "The picture"). A face of every voxel takes the brighter of
+   the grid's voxel in front of it and the blend of the four in front of it around the point, so it
+   is smooth and never below the sim in front of it; a coarse face takes the brighter of the cells
+   pooled at its step that it and the voxels in front of it lie in, which hold every voxel its mesh
+   lit it from. A point on the edge between two squares of a face, as where a floor meets a wall,
+   takes the voxels in front of both, so rounding never lights it from the wrong one alone; on a
+   face of every voxel those are among the blend's four, so a light costs four reads of its grid.
+   A light whose lit voxels are all farther from the face than its reads reach, by their box or by
+   their distance from the grid's centre along the axes, is passed over without a read. The
+   rules are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line
+   and the picture to the sim. Where a carried light reaches, the hue is gathered over every source
+   (`carried_tint`); by day under white sky light that leaves the picture as it was wherever the
+   carried light is dimmer than the sky, and adds it where it is brighter. The world voxel is
+   rebuilt from `v_seen` and the camera's offset, and the quad's step rides in `v_block`'s high bits,
+   so no varying is added. */
+static const char *const TERRAIN_FS_HEAD =
     "#version 430\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
     /* An open corner's occlusion: the most its two bits hold. */
     "const float OPEN = 3.0;\n"
-    SKY_GLSL
+    "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(
+        MORK_CHUNK_EDGE_VOXELS) ");\n"
+    SKY_GLSL;
+static const char *const TERRAIN_FS =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
     "uniform vec4 faces[2];\n"
@@ -131,15 +154,94 @@ static const char *const TERRAIN_FS =
     "flat in uint v_block;\n"
     "flat in uint v_face;\n"
     "out vec4 frag;\n"
+    /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
+    "float carried_light(inout vec3 tint, inout float most) {\n"
+    "  uint axis = v_face >> 1;\n"
+    "  uint ua = (axis + 1u) % 3u, va = (axis + 2u) % 3u;\n"
+    /* Half a voxel out of the face, and the face's normal. */
+    "  vec3 out_of = vec3(0.0);\n"
+    "  out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;\n"
+    "  ivec3 normal = ivec3(sign(out_of));\n"
+    "  vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n"
+    /* The voxel in front, from either side of the point along the face: a point on the edge between two
+       squares, as where a floor meets a wall, takes both, so it is never lit from the wrong one alone. */
+    "  vec3 nudge = vec3(1.0 / 256.0);\n"
+    "  nudge[axis] = 0.0;\n"
+    "  ivec3 front = ivec3(floor(p + out_of - nudge));\n"
+    "  ivec3 beyond = ivec3(floor(p + out_of + nudge));\n"
+    "  int coarse = int(v_block >> 16);\n"
+    "  int edge = 1 << coarse;\n"
+    /* The blend's four voxels in front of the face, by their centres around the point; the voxels in
+       front on either side of the point are among them, at `near` and `far`, 0 or 1 along u and v. */
+    "  vec3 q = p + out_of - 0.5;\n"
+    "  ivec3 around = ivec3(floor(q));\n"
+    "  around[axis] = front[axis];\n"
+    "  float fu = q[ua] - float(around[ua]), fv = q[va] - float(around[va]);\n"
+    "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
+    "  du[ua] = 1;\n"
+    "  dv[va] = 1;\n"
+    "  ivec2 near = ivec2(front[ua] - around[ua], front[va] - around[va]);\n"
+    "  ivec2 far = ivec2(beyond[ua] - around[ua], beyond[va] - around[va]);\n"
+    /* The voxels a face reads lie within three cell edges of the voxel in front along the axes
+       together, and the middle of that voxel within two voxels of the point. */
+    "  float margin = float(3 * edge) + 2.5;\n"
+    "  float brightest = 0.0, run = 0.0;\n"
+    /* The light's index, the same in every fragment, so a light's uniforms are read once for many;
+       a run's end is the light before it of another colour, gathered at nothing where nothing lit. */
+    "  for (int i = 0; i < carried_count.x; i++) {\n"
+    "    if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {\n"
+    "      carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);\n"
+    "      run = 0.0;\n"
+    "    }\n"
+    "    vec3 off = abs(p - carried_reach[i].xyz);\n"
+    "    if (off.x + off.y + off.z > carried_reach[i].w + margin) {\n"
+    "      continue;\n"
+    "    }\n"
+    "    ivec3 corner = carried_at[i].xyz;\n"
+    "    float level;\n"
+    "    if (coarse == 0) {\n"
+    "      ivec3 b = around - corner;\n"
+    "      vec4 c = vec4(carried_cell(i, 0, b), carried_cell(i, 0, b + du), carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv));\n"
+    "      level = max(max(c[near.x + 2 * near.y], c[far.x + 2 * near.y]), max(c[near.x + 2 * far.y], c[far.x + 2 * far.y]));\n"
+    "      level = max(level, mix(mix(c.x, c.y, fu), mix(c.z, c.w, fu), fv));\n"
+    "    } else {\n"
+    /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
+    "      ivec3 first = corner >> coarse;\n"
+    "      ivec3 cell = (front >> coarse) - first;\n"
+    "      ivec3 across = (beyond >> coarse) - first;\n"
+    "      ivec3 behind = ((front - normal) >> coarse) - first - cell;\n"
+    "      level = max(carried_cell(i, coarse, cell), carried_cell(i, coarse, cell + behind));\n"
+    "      if (cell != across) {\n"
+    "        ivec3 cell_u = cell, cell_v = cell;\n"
+    "        cell_u[ua] = across[ua];\n"
+    "        cell_v[va] = across[va];\n"
+    "        level = max(level, max(carried_cell(i, coarse, cell_u), carried_cell(i, coarse, cell_u + behind)));\n"
+    "        level = max(level, max(carried_cell(i, coarse, cell_v), carried_cell(i, coarse, cell_v + behind)));\n"
+    "        level = max(level, max(carried_cell(i, coarse, across), carried_cell(i, coarse, across + behind)));\n"
+    "      }\n"
+    "    }\n"
+    "    run = max(run, level);\n"
+    "    brightest = max(brightest, level);\n"
+    "  }\n"
+    "  carried_tint(tint, most, curve, run, carried_colour[carried_count.x - 1].rgb);\n"
+    "  return brightest;\n"
+    "}\n"
     "void main() {\n"
     "  float sky_level = v_light.x * sky.w;\n"
-    "  float level = max(sky_level, v_light.y);\n"
+    "  vec3 tint = vec3(0.0);\n"
+    "  float most = 0.0;\n"
+    "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
+    "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
     "  float open = mix(curve.z, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
-    "  vec3 albedo = colours[min(v_block, KINDS - 1u)].rgb;\n"
+    "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
     "  vec3 lit = pow(albedo * (bright * open * face), vec3(1.0 / GAMMA));\n"
-    "  if (v_light.y < sky_level) {\n"
+    "  if (carried > 0.0) {\n"
+    "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
+    "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
+    "    lit *= tint / most;\n"
+    "  } else if (v_light.y < sky_level) {\n"
     "    vec3 hue = sky_light.rgb;\n"
     "    if (v_light.y > 0.0) {\n"
     "      hue = max(hue, vec3(pow(brightness(curve, v_light.y) / bright, 1.0 / GAMMA)));\n"
@@ -157,11 +259,19 @@ typedef struct TerrainPlacement {
     float eye_offset[4];
 } TerrainPlacement;
 
+/* Room for the fragment stage's source, joined at init (`carried_shader`). */
+constexpr size_t TERRAIN_FS_CAPACITY = 16384;
+
 static sg_pipeline make_pipeline(void)
 {
+    static char fragment[TERRAIN_FS_CAPACITY];
+    const char *source = carried_shader(fragment, sizeof fragment, TERRAIN_FS_HEAD, TERRAIN_FS);
+    if (source == nullptr) {
+        return (sg_pipeline){};
+    }
     sg_shader shader = sg_make_shader(&(sg_shader_desc){
         .vertex_func.source = TERRAIN_VS,
-        .fragment_func.source = TERRAIN_FS,
+        .fragment_func.source = source,
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .size = sizeof(TerrainPlacement),
@@ -189,10 +299,18 @@ static sg_pipeline make_pipeline(void)
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
             },
         },
+        .uniform_blocks[3] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(CarriedUniforms),
+            .glsl_uniforms = { CARRIED_UNIFORMS(0) },
+        },
         .views = {
             [0].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 0 },
             [1].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 1 },
             [2].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 2 },
+            [3].storage_buffer = {
+                .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
+            },
         },
         .label = "terrain shader",
     });
@@ -456,7 +574,8 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
     return camera_same(&renderer->culled_for, camera) && renderer->culled_aspect == aspect;
 }
 
-void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky)
+void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
+                  const CarriedLights *carried, const CarriedUniforms *seen)
 {
     if (renderer->drawn_count == 0) {
         return;
@@ -468,10 +587,11 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     camera_view_projection(camera, aspect, placement.view_proj);
     sg_apply_pipeline(renderer->pipeline);
     sg_apply_bindings(&(sg_bindings){
-        .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view },
+        .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view, carried->grids_view },
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));
     sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
+    sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
     sg_draw(0, QUAD_VERTICES, (int)(renderer->drawn_count * MORK_RUN_QUADS));
 }

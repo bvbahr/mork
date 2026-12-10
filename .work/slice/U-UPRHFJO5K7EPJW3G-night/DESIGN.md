@@ -310,6 +310,36 @@ source (sky, block and every carried light) is drawn at its own level in its own
 brightest channel by channel: with white light it is today's picture, and since every colour has a full channel the
 brightest channel is never below the brightest source drawn alone.
 
+**Merging: fewer lights for the GPU** (the owner's crowd call, crowd-fix = merge-on-cpu). Lights that overlap are
+drawn as one, merged on the CPU, so the GPU shades fewer grids where carriers crowd. The rule
+(`core/src/replica/lights.rs#Lit`, `#merge_lights`):
+
+- **What overlaps**: carried lights of exactly one colour whose lit voxels together fit one grid. A light of level
+  `L` lights the voxels within `L - 1` of its eye on each axis (its grid's centre), a box `2L - 1` across; lights
+  overlap when the box holding all of theirs is at most `CARRIED_GRID_SIDE` (29) on every axis: glowsticks (level
+  8, 15 across) merge while their eyes are within 14 voxels of each other on every axis. Lights of other colours are
+  never merged, since the picture's brightest channel of two colours is not one colour's; a dark light is left
+  alone.
+- **Which merge**: a group grows from the light farthest from the middle of the lights left (the first slot on a
+  tie), by the nearest light left (by the largest axis of the eyes' distance, then the first slot) whose lit box
+  still fits with the group's, each tried once; then the next group from those left, until none is left. Growing
+  from a crowd's edge leaves the rest of it whole, as covering a line from its end does, which is the fewest grids
+  along a line; elsewhere it is greedy, not the fewest possible. Deterministic; the light a group grew from leads it
+  and its slot holds the merged grid. (A first cut took the largest group first: it split the walkers' row into
+  three grids where two fit.)
+- **Position and intensity**: the merged grid is centred on the box its lights light (its lowest corner the box's,
+  less half the spare voxels on each axis, rounded down), in the shared colour, at the brightest level of its lights.
+  Its grid is, voxel by voxel, the brightest of the lights' grids, each shifted from its own corner to the merged
+  one, and its pooled copies are pooled from that grid as a job pools its own. Within one colour
+  the picture already takes the brightest of the lights' levels at each voxel, so the merged grid draws exactly the
+  picture its lights drawn apart draw: nothing darker, nothing brighter, and a light that overlaps none is drawn as
+  before.
+- **When**: at the end of each pump that published or withdrew a light, on the API thread, into a third buffer of the
+  lead's slot (`session::MERGED_BUFFER`) that no job writes. A lead is merged again when its lights changed, or any of
+  them was published anew; a slot whose drawing changed is marked changed for the client. The C API's slots are the
+  lights as drawn: a slot merged into another's is not live, and the lead's slot names the slots it holds
+  (`MorkLightSlot::merges`). `Replica::light_slots` still tells of every light alone, for the tests and the check.
+
 **The server.** The server needs no grid this slice. Perception (slice 12) asks the same core function for the
 point it judges, over the chunks of the sim's reach, which cover a light's 7 m around every player.
 
@@ -422,7 +452,7 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | Item kinds and their lights | the content block, `ItemsContent` | item count × a kind (≈ 24 bytes), at most `MORK_MAX_ITEM_KINDS` | content load |
 | Kit table | the server's block | `characters × (kit_slots + 1)` bytes | server start (D-NQZOY45L24TQMRQ7) |
 | Light slots: identity, origin, versions, due, a job out | the session block | `MAX_ACTORS` × a header | session freeze (D-VJ4AJBXXRDPTBKNA) |
-| A slot's light, published and second buffer | the session block | 2 × the slot's bytes: `CARRIED_LIGHT_BYTES` for a point grid with its pooled copies; 71,474 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
+| A slot's light, published, second and merged buffer | the session block | 3 × the slot's bytes: `CARRIED_LIGHT_BYTES` for a point grid with its pooled copies; 71,474 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
 | Actor lights | the session block | `MAX_ACTORS` × 2 levels, published and second | session freeze |
 | A flood's scratch | each worker's scratch, beside `LightVolume`'s | the largest box flooded: an `ActorBox`, `ACTOR_BOX_SIDE` a side (B-YPZKNWQ6F4WOIWVI) | worker start |
 | The check's samples, sorted by chunk | the process block, only when the client is started for checks | the render target's pixels × (a 16-byte sample + a 4-byte index): 18.4 MB at 1280 × 720 | process init |
@@ -442,9 +472,13 @@ The C API (D-WAITJHUJJGGWCIPM):
   `*out` is borrowed until the next pump; what it holds is `capi/src/lights.rs#MorkLightSlots` and `#MorkLightSlot`:
   a slot by slot number, its fields the carrier's identity, its light and its bytes, the masks of slots that hold a
   light and of slots changed since the last acknowledgement, and the sequence of publications. A slot's corner is the
-  world voxel of its grid's lowest corner, not relative to the camera's chunk: where it becomes camera-relative for
-  the GPU, as terrain is (D-ZS43UVPNS5JBWJAV), is task/glow-shade's to settle before its mirror merges. The slots hold
-  point lights alone; the cone's fields come with Part 4.
+  world voxel of its grid's lowest corner, not relative to the camera's chunk. Settled in task/glow-shade: it
+  becomes camera-relative in the C client, as terrain does (D-ZS43UVPNS5JBWJAV): each frame `carried_seen`
+  (`client/src/carried.c`) takes the camera's chunk times the chunk's edge from each listed light's corner in 64-bit
+  integers, which a light within the server's interest leaves small, and hands the GPU that offset in voxels, with
+  the eye's offset in its chunk as a float; no world coordinate reaches a float. A lead's slot holds the merged light
+  (Part 3, Merging), its `merges` the other slots it draws, which are then not live. The slots hold point lights
+  alone; the cone's fields come with Part 4.
 - `MorkResult mork_core_light_slots_taken(MorkCore *core, uint64_t through)`
   (`capi/src/ffi.rs#mork_core_light_slots_taken`): acknowledges the changes up to the sequence `through`, as
   `mork_core_terrain_taken` does; a `through` past the latest is `MorkResult_BadArgument` and acknowledges nothing,

@@ -601,7 +601,7 @@ impl ActorBox {
 
 /// Fills a carried light's pooled copies from its grid, whose lowest corner is `corner`: each cell
 /// the brightest of the grid's voxels in it.
-fn pool(corner: VoxelPos, bytes: &mut [u8]) {
+pub(crate) fn pool(corner: VoxelPos, bytes: &mut [u8]) {
     let corner_at = [corner.x, corner.y, corner.z];
     for (&edge, &offset) in POOLED_EDGES.iter().zip(&POOLED_OFFSETS) {
         let (side, first) = (pooled_side(edge), pooled_corner(corner, edge));
