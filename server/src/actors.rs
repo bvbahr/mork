@@ -3,9 +3,10 @@
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
 use mork_core::actors::position::MorkPosition;
+use mork_core::build::BuildKind;
 use mork_core::content::ServerPlayersContent;
 use mork_core::movement::ActorState;
-use mork_core::protocol::{ActorWire, INCARNATIONS, MAX_ACTORS};
+use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
 use mork_core::world::coords::VOXELS_PER_METRE;
 use mork_core::world::worldgen::surface_height;
 
@@ -14,6 +15,28 @@ pub(crate) struct Actor {
     /// Its kind's number in the actors content: the habitus it moves by and the model it is drawn as.
     pub(crate) kind: u8,
     pub(crate) state: ActorState,
+    /// The last build it made, `None` until it has made one: clients are told it as state, its age with it.
+    pub(crate) last_build: Option<Built>,
+}
+
+/// A build an actor made: what it did and the tick it took effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Built {
+    pub(crate) kind: BuildKind,
+    pub(crate) tick: u64,
+}
+
+impl Actor {
+    /// An actor of `kind` in `state` that has built nothing yet.
+    pub(crate) const fn new(kind: u8, state: ActorState) -> Self {
+        Self { kind, state, last_build: None }
+    }
+
+    /// What clients are told of it at `tick`, as `id` in its `incarnation`.
+    fn wire(&self, id: u16, incarnation: u8, tick: u64) -> ActorWire {
+        let last_build = self.last_build.map(|built| LastBuild::aged(built.kind, tick.saturating_sub(built.tick)));
+        ActorWire { id, incarnation, kind: self.kind, state: self.state, last_build }
+    }
 }
 
 pub(crate) struct ActorTable {
@@ -93,6 +116,7 @@ const NOBODY: ActorWire = ActorWire {
         yaw: 0,
         pitch: 0,
     },
+    last_build: None,
 };
 
 impl Interest {
@@ -100,8 +124,15 @@ impl Interest {
         Self { wire: [NOBODY; MAX_ACTORS], rank: [0.0; MAX_ACTORS], len: 0 }
     }
 
-    /// The actors `own` is told of, with `horizontal_m` and `vertical_m` of interest each way.
-    pub(crate) fn select(&mut self, table: &ActorTable, own: u16, horizontal_m: f32, vertical_m: f32) -> &[ActorWire] {
+    /// The actors `own` is told of at `tick`, with `horizontal_m` and `vertical_m` of interest each way.
+    pub(crate) fn select(
+        &mut self,
+        table: &ActorTable,
+        own: u16,
+        tick: u64,
+        horizontal_m: f32,
+        vertical_m: f32,
+    ) -> &[ActorWire] {
         self.len = 0;
         let Some(centre) = table.get(own).map(|actor| actor.state.position) else { return &[] };
         for (id, incarnation, actor) in table.iter() {
@@ -111,7 +142,7 @@ impl Interest {
                 continue;
             }
             let rank = if id == own { -1.0 } else { dx * dx + dy * dy + dz * dz };
-            self.offer(rank, ActorWire { id, incarnation, kind: actor.kind, state: actor.state });
+            self.offer(rank, actor.wire(id, incarnation, tick));
         }
         &self.wire[..self.len]
     }
@@ -148,10 +179,7 @@ mod tests {
     /// A player `x` m along from the origin.
     fn walker(x: f32) -> Actor {
         let position = MorkPosition { chunk: [0; 3], offset: [x, 0.0, 0.0] };
-        Actor {
-            kind: test_options(|_| {}).habitus_table.player_kind(),
-            state: ActorState { position, ..ActorState::default() },
-        }
+        Actor::new(test_options(|_| {}).habitus_table.player_kind(), ActorState { position, ..ActorState::default() })
     }
 
     #[test]
@@ -196,10 +224,14 @@ mod tests {
         let near = table.spawn(walker(3.0)).expect("room");
         let far = table.spawn(walker(7.9)).expect("room");
         let mut interest = Interest::new();
-        assert_eq!(ids(interest.select(&table, own, 5.0, 5.0)), [own, near]);
-        assert_eq!(ids(interest.select(&table, own, 0.0, 5.0)), [own], "interest of nothing is still itself");
-        assert_eq!(ids(interest.select(&table, far, 2.0, 5.0)), [far]);
-        assert_eq!(ids(interest.select(&table, 3, 5.0, 5.0)), [] as [u16; 0], "a client with no actor hears of none");
+        assert_eq!(ids(interest.select(&table, own, 0, 5.0, 5.0)), [own, near]);
+        assert_eq!(ids(interest.select(&table, own, 0, 0.0, 5.0)), [own], "interest of nothing is still itself");
+        assert_eq!(ids(interest.select(&table, far, 0, 2.0, 5.0)), [far]);
+        assert_eq!(
+            ids(interest.select(&table, 3, 0, 5.0, 5.0)),
+            [] as [u16; 0],
+            "a client with no actor hears of none"
+        );
     }
 
     #[test]
@@ -211,7 +243,7 @@ mod tests {
             table.spawn(walker(step as f32 * 0.01)).expect("room");
         }
         let mut interest = Interest::new();
-        let told = interest.select(&table, own, 100.0, 100.0);
+        let told = interest.select(&table, own, 0, 100.0, 100.0);
         assert_eq!(told.len(), MAX_ACTORS);
         assert!(told.iter().any(|actor| actor.id == own));
         let farthest = told.iter().map(|actor| actor.state.position.offset[0]).fold(0.0, f32::max);
@@ -219,6 +251,20 @@ mod tests {
             farthest <= (MAX_ACTORS as f32 - 1.0) * 0.01 + 1e-4,
             "the nearest {MAX_ACTORS} are told, not {farthest}"
         );
+    }
+
+    #[test]
+    fn an_actor_is_told_its_last_build_aged_to_the_tick_and_no_older_than_the_wire_says() {
+        let mut table = ActorTable::new(1);
+        let own = table.spawn(walker(0.0)).expect("room");
+        let mut interest = Interest::new();
+        let told = |interest: &mut Interest, table: &ActorTable, tick| interest.select(table, own, tick, 1.0, 1.0)[0];
+        assert_eq!(told(&mut interest, &table, 9).last_build, None, "nothing built yet");
+        table.get_mut(own).expect("spawned").last_build = Some(Built { kind: BuildKind::Place, tick: 100 });
+        for (tick, age) in [(100, 0), (101, 1), (355, 255), (356, 255), (u64::MAX, 255)] {
+            let last = told(&mut interest, &table, tick).last_build;
+            assert_eq!(last, Some(LastBuild { kind: BuildKind::Place, age }), "at tick {tick}");
+        }
     }
 
     #[test]

@@ -1,16 +1,19 @@
 //! The other players as the client draws them: the server's last word on each, and the actor in
 //! the table that shows it. The server tells of an actor at tick rate; between its words the
 //! actor carries on at the velocity it was last told, and every frame it is eased toward where
-//! that puts it, so that a step of the server is never seen as a jump.
+//! that puts it, so that a step of the server is never seen as a jump. Its last build is anchored
+//! alike: each word says how many ticks ago it took effect, and the table plays it on from there
+//! by frame time until the next word.
 //!
 //! The entries are made once, with the session, and never grow past the table's capacity.
 
+use mork_core::actors::compose::Action;
 use mork_core::actors::motion::Motion;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, Table};
 use mork_core::content::{MS_PER_SECOND, MorkRemoteEasing};
 use mork_core::movement::{ActorState, heading_radians};
-use mork_core::protocol::ActorWire;
+use mork_core::protocol::{ActorWire, LastBuild};
 
 #[cfg(test)]
 mod tests;
@@ -56,13 +59,16 @@ impl Remote {
 pub struct Remotes {
     entries: Vec<Remote>,
     easing: Easing,
+    /// Seconds a tick of the server takes, which a build's age is told in.
+    tick_seconds: f64,
     /// Actors of the frame being read that are yet to arrive.
     expecting: u8,
 }
 
 impl Remotes {
-    pub fn new(capacity: usize, easing: Easing) -> Self {
-        Self { entries: Vec::with_capacity(capacity), easing, expecting: 0 }
+    /// Entries for `capacity` actors of a server ticking at `tick_hz`.
+    pub fn new(capacity: usize, easing: Easing, tick_hz: u32) -> Self {
+        Self { entries: Vec::with_capacity(capacity), easing, tick_seconds: 1.0 / f64::from(tick_hz), expecting: 0 }
     }
 
     /// A frame of `count` actors begins; they follow one by one.
@@ -123,8 +129,13 @@ impl Remotes {
         remote.age = 0.0;
         remote.named = true;
         let motion = Motion::from_state(&wire.state);
+        // A build whose age saturated is long past, and plays nothing.
+        let action = wire.last_build.and_then(|last: LastBuild| {
+            Some(Action { kind: last.kind, seconds: f64::from(last.ticks()?) * self.tick_seconds })
+        });
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, motion);
+        let _ = table.set_action(remote.handle, action);
     }
 
     /// An actor the frame did not name has left the player's interest or the world.

@@ -352,6 +352,63 @@ fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
 }
 
 #[test]
+fn the_action_layer_is_below_the_root_aims_within_itself_and_fades_within_its_clips() {
+    let files = files();
+    let base = fixtures::player_doll();
+    let (bone, posed, aims) = load_with(&files, &base, |doll| {
+        let names = doll.rig.body.names;
+        let posed: Vec<&str> = (0..names.len()).filter(|&at| doll.action.posed[at]).map(|at| names[at]).collect();
+        let aims = (names[doll.action.aim_breaking].to_owned(), names[doll.action.aim_placing].to_owned());
+        (names[doll.action.bone].to_owned(), posed.join(" "), aims)
+    })
+    .expect("the base doll loads");
+    assert_eq!((bone.as_str(), aims), ("spine", ("upperArm.L".to_owned(), "upperArm.L".to_owned())));
+    for name in ["spine", "neck", "head", "upperArm.L", "hand.R"] {
+        assert!(posed.split(' ').any(|bone| bone == name), "{name} is posed: {posed}");
+    }
+    for name in ["pelvis", "thigh.L", "foot.R"] {
+        assert!(!posed.split(' ').any(|bone| bone == name), "{name} walks on: {posed}");
+    }
+    let with = |change: &dyn Fn(&mut DollContent)| {
+        let mut doll_content = base.clone();
+        change(&mut doll_content);
+        load_with(&files, &doll_content, |_| ()).expect_err("refused")
+    };
+    assert_names(
+        &with(&|doll| doll.action.bone = "tail".into()),
+        &files.rig,
+        "action.bone: tail is no bone of the rig",
+    );
+    assert_names(
+        &with(&|doll| doll.action.bone = "pelvis".into()),
+        &files.rig,
+        "action.bone: pelvis is the rig's root",
+    );
+    assert_names(
+        &with(&|doll| doll.action.aim.placing = "thigh.L".into()),
+        &files.rig,
+        "action.aim.placing: thigh.L is not posed by the layer's bone",
+    );
+    assert_names(
+        &with(&|doll| doll.action.aim.breaking = "tail".into()),
+        &files.rig,
+        "action.aim.breaking: tail is no bone",
+    );
+    assert_names(
+        &with(&|doll| doll.action.fade_ms = 300),
+        &files.rig,
+        "action.fade_ms: 300 ms in and out is longer than role breaking's clip",
+    );
+    let (_, locomotion) = files.motions.iter().find(|(id, _)| id == "doll_locomotion").expect("locomotion");
+    let looping = role_map(RoleMapFields { placing: clip("doll_locomotion/walk"), ..fields() });
+    assert_names(
+        &refused(&files, &looping),
+        locomotion,
+        "role placing's clip walk: a looping clip, where a build plays once",
+    );
+}
+
+#[test]
 fn duplicate_reversed_and_equal_speed_gaits_are_refused() {
     let files = files();
     let duplicate = RoleMap::try_from(RoleMapFields { gaits: vec![clip("doll_locomotion/walk"); 2], ..fields() });

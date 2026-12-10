@@ -1,18 +1,21 @@
 //! Stateful replicas through the same receive/advance/table path the client uses: two replicas fed the same
-//! snapshot stream derive the same doll state, input and palette every frame, the pitch's bend among them.
+//! snapshot stream derive the same doll state, input and palette every frame, the pitch's bend and the build's
+//! strike among them.
 
 use super::*;
 use mork_core::actors::arena::OwnedBlock;
-use mork_core::actors::compose::FigureInput;
+use mork_core::actors::compose::{Action, FigureInput};
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Figure;
 use mork_core::actors::stamp::STAMP_FILE;
+use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_core::movement::{MAX_PITCH, pitch_radians};
-use mork_core::protocol::{ActorsHeader, actors_in, encode_actors};
+use mork_core::protocol::{ActorsHeader, LastBuild, actors_in, encode_actors};
 
 const OWN: u16 = 99;
+const TICK_HZ: u32 = 20;
 const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
 
 fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) {
@@ -61,32 +64,38 @@ fn advance(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f3
 fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
     with_tables(|rigs, a, b, kind| {
         let easing = Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 });
-        let mut left = Remotes::new(2, easing);
-        let mut right = Remotes::new(2, easing);
-        let own = ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default() };
+        let mut left = Remotes::new(2, easing, TICK_HZ);
+        let mut right = Remotes::new(2, easing, TICK_HZ);
+        let own = ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default(), last_build: None };
         let mut state = ActorState { position: CAMERA, ..ActorState::default() };
+        let (breaking, placing) = (BuildKind::Break, BuildKind::Place);
+        let built = |kind, age| Some(LastBuild { kind, age });
+        // A build lands at tick 1, a snapshot is lost, and one at tick 6 is told after its clip is over; a placing
+        // lands at tick 7 under a pitch, and its saturated age at the end says it is long past.
         let stream = [
-            ([0.0, 0.0, 0.0], true, 0, 0),
-            ([0.0, 0.0, 1.5], true, 0, 4000),
-            ([0.0, 0.0, 5.0], true, 0, MAX_PITCH),
-            ([3.0, 4.0, 0.0], false, 16384, 2000),
-            ([3.0, 0.0, 0.0], false, 16384, -6000),
-            ([3.0, -4.0, 0.0], false, 16384, -MAX_PITCH),
-            ([0.0, 0.0, -2.0], true, 0, -1),
-            ([2.0, 0.0, 0.5], true, 0, 9000),
-            ([0.0, 0.0, 0.0], true, 32768, 0),
+            ([0.0, 0.0, 0.0], true, 0, 0, None),
+            ([0.0, 0.0, 1.5], true, 0, 4000, built(breaking, 0)),
+            ([0.0, 0.0, 5.0], true, 0, MAX_PITCH, built(breaking, 2)),
+            ([3.0, 4.0, 0.0], false, 16384, 2000, built(breaking, 3)),
+            ([3.0, 0.0, 0.0], false, 16384, -6000, built(breaking, 4)),
+            ([3.0, -4.0, 0.0], false, 16384, -MAX_PITCH, built(breaking, 5)),
+            ([0.0, 0.0, -2.0], true, 0, -1, built(breaking, 10)),
+            ([2.0, 0.0, 0.5], true, 0, 9000, built(placing, 0)),
+            ([2.0, 0.0, 0.5], true, 0, 9000, built(placing, 1)),
+            ([0.0, 0.0, 0.0], true, 32768, 0, built(placing, u8::MAX)),
         ];
         let (mut airborne, mut turned, mut pitched) = (false, false, false);
-        for (tick, (velocity, grounded, yaw, pitch)) in (0u64..).zip(stream) {
+        let mut struck = Vec::new();
+        for (tick, (velocity, grounded, yaw, pitch, last_build)) in (0u64..).zip(stream) {
             state = ActorState { velocity, grounded, yaw, pitch, ..state };
-            let remote = ActorWire { id: 1, incarnation: 0, kind, state };
+            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_build };
             let bytes = snapshot(tick, &[own, remote]);
             assert_eq!(receive(&mut left, rigs, a, &bytes), Some(own.state));
             assert_eq!(receive(&mut right, rigs, b, &bytes), Some(own.state));
             let ah = left.entries[0].handle;
             let bh = right.entries[0].handle;
             assert_ne!(ah, bh);
-            for _ in 0..3 {
+            for frame in 1..=3u8 {
                 advance(&mut left, rigs, a, 1.0 / 60.0);
                 advance(&mut right, rigs, b, 1.0 / 60.0);
                 assert_eq!(a.rows(), 1, "own actor is not drawn");
@@ -105,6 +114,19 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 turned |= doll.lower_body_turn != 0.0;
                 assert_eq!(doll.pitch, f64::from(pitch_radians(pitch)), "the pitch heard at tick {tick}");
                 pitched |= doll.pitch != 0.0;
+                // Anchored to the age told, and played on by frame time.
+                let expected = last_build.and_then(|last| {
+                    let seconds = f64::from(last.ticks()?) / f64::from(TICK_HZ) + f64::from(frame) / 60.0;
+                    let span = match &rigs.kinds[usize::from(kind)].figure {
+                        Figure::Doll(doll) => doll.clips.action(last.kind).span,
+                        Figure::Mob { .. } => unreachable!("a doll"),
+                    };
+                    (seconds < span).then_some(last.kind)
+                });
+                assert_eq!(doll.action.map(|action| action.kind), expected, "the build played at tick {tick}");
+                if let Some(Action { kind, seconds }) = doll.action {
+                    struck.push((kind, (seconds * 60.0).round()));
+                }
                 assert_eq!(left.entries[0].told, right.entries[0].told);
             }
             state.position = state.position.moved(velocity.map(|v| v * 0.05)).expect("short step");
@@ -113,18 +135,21 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             airborne && turned && pitched,
             "the stream reaches the airborne fade, the lower-body turn and the pitch"
         );
+        assert!(struck.iter().any(|(kind, _)| *kind == breaking), "a break plays: {struck:?}");
+        assert!(struck.iter().any(|(kind, _)| *kind == placing), "a placing plays: {struck:?}");
     });
 }
 
 #[test]
 fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
     with_tables(|rigs, table, _, kind| {
-        let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 }));
+        let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 }), TICK_HZ);
         let mut actor = ActorWire {
             id: 1,
             incarnation: 0,
             kind,
             state: ActorState { position: CAMERA, velocity: [2.0, 3.0, -4.0], ..ActorState::default() },
+            last_build: None,
         };
         receive(&mut remotes, rigs, table, &snapshot(0, &[actor]));
         advance(&mut remotes, rigs, table, 0.05);

@@ -15,8 +15,8 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use crate::content::{
-    Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap,
-    RoleMapFields,
+    ActionAimContent, ActionContent, Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT,
+    PitchContent, PitchSharesContent, RoleMap, RoleMapFields,
 };
 
 use super::arena::Arena;
@@ -30,6 +30,7 @@ use super::rig::{
     Body, Extent, LoadError, Look, PoseClip, PoseRef, Stance, positive, resolve_bone, resolve_pose_clip, resolve_stance,
 };
 use super::rigs::MAX_BONES;
+use crate::build::BuildKind;
 use crate::content::within;
 
 /// The revision of skelly-assets' doll rig format this reader is written for. Another revision may move or
@@ -134,6 +135,14 @@ impl<'a> DollClips<'a> {
         }
     }
 
+    /// The clip a build of `kind` plays, once.
+    pub const fn action(&self, kind: BuildKind) -> &PoseClip<'a> {
+        match kind {
+            BuildKind::Break => &self.breaking,
+            BuildKind::Place => &self.placing,
+        }
+    }
+
     /// Loading guarantees nonempty, strictly speed-ordered gaits; no search or fallback by clip name.
     pub fn gait_blend(&self, speed: f64) -> GaitBlend<'a> {
         let last = self.gaits.len() - 1;
@@ -188,6 +197,36 @@ pub struct PitchShare {
     pub share: f64,
 }
 
+/// How a build plays over the walk (`ActionContent`), in the units the composer plays it in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Action<'a> {
+    /// The bone the layer poses, below the rig's root, with every bone below it.
+    pub bone: usize,
+    /// For each bone of the rig, whether the layer poses it: `bone` and its descendants.
+    pub posed: &'a [bool],
+    /// Seconds the layer takes to fade in at the clip's start, and out before its end; both fit every action clip.
+    pub fade_seconds: f64,
+    /// The striking shoulder of the breaking and placing clips, each a bone the layer poses.
+    pub aim_breaking: usize,
+    pub aim_placing: usize,
+}
+
+impl Action<'_> {
+    /// The striking shoulder of a build of `kind`.
+    pub const fn aim(&self, kind: BuildKind) -> usize {
+        match kind {
+            BuildKind::Break => self.aim_breaking,
+            BuildKind::Place => self.aim_placing,
+        }
+    }
+
+    /// How much of the pose a clip of `span` seconds takes at `seconds` into it: faded in from its start, out to
+    /// its end, and none past it.
+    pub fn weight(&self, seconds: f64, span: f64) -> f64 {
+        (seconds.min(span - seconds) / self.fade_seconds).clamp(0.0, 1.0)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Doll<'a> {
     pub name: &'a str,
@@ -200,6 +239,8 @@ pub struct Doll<'a> {
     pub lower_body: LowerBody,
     /// How the upper body bends to the pitch.
     pub pitch: Pitch<'a>,
+    /// How a build plays over the walk.
+    pub action: Action<'a>,
 }
 
 impl<'a> Doll<'a> {
@@ -213,6 +254,7 @@ impl<'a> Doll<'a> {
         let clips = read_clips(arena, files, &rig, &resolved.body, &doll_content.clips)?;
         let lower_body = read_lower_body(files, &resolved.body, &doll_content.lower_body)?;
         let pitch = read_pitch(arena, files, &resolved.body, &doll_content.pitch)?;
+        let action = read_action(arena, files, &resolved.body, &clips, &doll_content.action)?;
         Ok(Self {
             name: arena.str(&files.name)?,
             parts,
@@ -222,6 +264,7 @@ impl<'a> Doll<'a> {
             airborne_fade: AirborneFade { seconds: f64::from(doll_content.airborne.fade_ms) / 1000.0 },
             lower_body,
             pitch,
+            action,
         })
     }
 
@@ -405,6 +448,68 @@ fn read_pitch_shares<'a>(
     })
 }
 
+/// Whether `bone` is `ancestor` or below it in `body`.
+fn is_at_or_below(body: &Body<'_>, bone: usize, ancestor: usize) -> bool {
+    let mut at = Some(bone);
+    while let Some(here) = at {
+        if here == ancestor {
+            return true;
+        }
+        at = body.bones[here].parent;
+    }
+    false
+}
+
+/// The action layer found in the rig: its bone below the root, so the legs walk on under it, the bones it poses,
+/// each role's aim among them, and a fade that both ends of each action clip have room for.
+fn read_action<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    body: &Body<'_>,
+    clips: &DollClips<'_>,
+    content: &ActionContent,
+) -> Result<Action<'a>, LoadError> {
+    let fault = |field: &str, why: fmt::Arguments<'_>| {
+        at(&files.rig, format_args!("doll {}: action.{field}: {why}", files.name))
+    };
+    let name = &content.bone;
+    let Some(bone) = body.bone_index(name) else {
+        return Err(fault("bone", format_args!("{name} is no bone of the rig")));
+    };
+    if body.bones[bone].parent.is_none() {
+        return Err(fault("bone", format_args!("{name} is the rig's root, which would pose the legs too")));
+    }
+    let posed = arena.collect(0..body.bones.len(), |at| Ok::<_, LoadError>(is_at_or_below(body, at, bone)))?;
+    let ActionAimContent { breaking, placing } = &content.aim;
+    let aim = |role: &str, name: &str| {
+        let field = format!("aim.{role}");
+        match body.bone_index(name) {
+            None => Err(fault(&field, format_args!("{name} is no bone of the rig"))),
+            Some(aim) if !posed[aim] => Err(fault(&field, format_args!("{name} is not posed by the layer's bone"))),
+            Some(aim) if body.bones[aim].joint.is_none() => {
+                Err(fault(&field, format_args!("{name} states no joint limits")))
+            }
+            Some(aim) => Ok(aim),
+        }
+    };
+    let fade_seconds = f64::from(content.fade_ms) / 1000.0;
+    for (role, clip) in [("breaking", &clips.breaking), ("placing", &clips.placing)] {
+        if 2.0 * fade_seconds > clip.span {
+            return Err(fault(
+                "fade_ms",
+                format_args!("{} ms in and out is longer than role {role}'s clip of {} s", content.fade_ms, clip.span),
+            ));
+        }
+    }
+    Ok(Action {
+        bone,
+        posed,
+        fade_seconds,
+        aim_breaking: aim("breaking", breaking)?,
+        aim_placing: aim("placing", placing)?,
+    })
+}
+
 /// A motions file a role names, read once.
 struct MotionsFile<'f> {
     id: &'f str,
@@ -492,8 +597,12 @@ fn read_clips<'a>(
     let resolve = |path: &Path, role: &str, name: &ClipName, raw: &raw::PoseClip| {
         resolve_pose_clip(arena, body, raw, &name.to_string()).map_err(|error| role_error(path, role, name, error))
     };
-    let pose = |role: &str, name: &ClipName| -> Result<PoseClip<'a>, LoadError> {
+    // An action clip plays once from the moment its build took effect.
+    let action = |role: &str, name: &ClipName| -> Result<PoseClip<'a>, LoadError> {
         let (path, raw) = pose_raw(role, name)?;
+        if raw.looping {
+            return Err(role_unusable(path, role, name, "a looping clip, where a build plays once"));
+        }
         resolve(path, role, name, &raw)
     };
     // An airborne clip plays once from the moment its stage starts, and holds its last frame.
@@ -559,7 +668,7 @@ fn read_clips<'a>(
         rising: airborne("rising", &roles.rising)?,
         falling: airborne("falling", &roles.falling)?,
         landing: airborne("landing", &roles.landing)?,
-        breaking: pose("breaking", &roles.breaking)?,
-        placing: pose("placing", &roles.placing)?,
+        breaking: action("breaking", &roles.breaking)?,
+        placing: action("placing", &roles.placing)?,
     })
 }

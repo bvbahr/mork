@@ -8,8 +8,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::arena::{Arena, Full};
 use super::compose::{
-    ActorInput, CommonInput, DollInput, FigureInput, MobInput, Scratch, advance_stance_weight, attack_clip_time,
-    target_stance_weight,
+    Action, ActorInput, CommonInput, DollInput, FigureInput, MobInput, Scratch, advance_stance_weight,
+    attack_clip_time, target_stance_weight,
 };
 use super::doll::Doll;
 use super::glb::MorkActorVertex;
@@ -134,6 +134,8 @@ struct DollState {
     /// Whether travel is behind the facing, so the gait plays backwards; it flips only `REVERSE_SLACK` past a
     /// quarter turn either way, so a sideways move does not flicker between the two.
     reversed: bool,
+    /// The build it plays until its clip ends.
+    action: Option<Action>,
 }
 
 /// Radians either side of a quarter turn between travel and facing over which a doll keeps the way it was
@@ -257,13 +259,19 @@ impl DollState {
             airborne: self.airborne,
             lower_body_turn: self.lower_body_turn,
             pitch: f64::from(motion.pitch),
+            action: self.action,
         }
     }
 
     /// Fades toward the airborne pose off the ground and back on it, turns the lower body toward travel, and
     /// moves the gait phase by `travelled` metres over the blended stride, backwards when travel is behind the
-    /// facing; in the air the phase holds. A doll that stops plays its next move forward until travel says not.
+    /// facing; in the air the phase holds. A doll that stops plays its next move forward until travel says not. A
+    /// build plays on until its clip ends.
     fn advance(&mut self, doll: &Doll<'_>, motion: Motion, travelled: f64, dt: f64) {
+        self.action = self
+            .action
+            .map(|action| Action { seconds: action.seconds + dt, ..action })
+            .filter(|action| action.seconds < doll.clips.action(action.kind).span);
         let support = motion.support();
         if support == self.support {
             self.stage_seconds += dt;
@@ -424,6 +432,18 @@ impl<'a> Table<'a> {
             return Err(ActorError::BadArgument);
         }
         self.actor_mut(handle)?.motion = motion;
+        Ok(())
+    }
+
+    /// The build the actor plays, `seconds` into it, from here on advanced by each pump; `None` stops any. A mob
+    /// ignores it: it plays the crowd's attacks.
+    pub fn set_action(&mut self, handle: MorkActorHandle, action: Option<Action>) -> Result<(), ActorError> {
+        if action.is_some_and(|action| !(action.seconds.is_finite() && action.seconds >= 0.0)) {
+            return Err(ActorError::BadArgument);
+        }
+        if let FigureState::Doll(doll) = &mut self.actor_mut(handle)?.figure {
+            doll.action = action;
+        }
         Ok(())
     }
 

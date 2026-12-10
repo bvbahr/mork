@@ -29,6 +29,10 @@
         up: { share_percent: { spine: 20, neck: 40, head: 40 } },
         down: { share_percent: { spine: 30, neck: 30, head: 40 } },
       },
+      // A build's strike poses the spine and all above it, so the legs walk on under it; it fades in over the
+      // jab's 90 ms wind-up and out over as long at the end of its recovery. The jab strikes with the left
+      // fist, so the left shoulder takes the pitch the spine leaves.
+      action: { bone: 'spine', fade_ms: 90, aim: { breaking: 'upperArm.L', placing: 'upperArm.L' } },
     },
   },
   actors: {

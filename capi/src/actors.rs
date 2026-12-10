@@ -323,7 +323,8 @@ impl Actors {
         }
     }
 
-    /// Places the table in the session block, after the world; `check_session` has accepted it.
+    /// Places the table in the session block, after the world, for a server of `tick_hz`; `check_session` has
+    /// accepted it.
     ///
     /// # Safety
     /// As `CoreApi::begin_session`'s block.
@@ -333,6 +334,7 @@ impl Actors {
         len: usize,
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
+        tick_hz: u32,
     ) {
         if spec.actors == 0 {
             return;
@@ -341,7 +343,7 @@ impl Actors {
         let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), rigs) else {
             unreachable!("`check_session` accepted the spec, which needs the rigs");
         };
-        self.remotes = Some(Remotes::new(spec.actors as usize, self.easing));
+        self.remotes = Some(Remotes::new(spec.actors as usize, self.easing, tick_hz));
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
