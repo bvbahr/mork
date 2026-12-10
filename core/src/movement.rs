@@ -259,6 +259,26 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
     }
 }
 
+/// An actor of `habitus` standing in the middle of the voxel column (`x`, `z`), on the highest
+/// solid voxel of every column its box covers there, as `top` gives the highest of a column, and
+/// resting on it as a step leaves an actor that stands: nothing solid is in its box or above it, so
+/// it neither falls nor is stopped where it stands. `None` where that is past the world's numbers.
+pub fn stand(habitus: &MorkHabitus, x: i32, z: i32, mut top: impl FnMut(i32, i32) -> i32) -> Option<ActorState> {
+    // The columns either side of its own that a box this wide reaches past the middle of its voxel
+    // into, with a hair's breadth ignored as `Collider::layers` does: content bounds the radius to
+    // a few metres.
+    #[allow(clippy::cast_possible_truncation)]
+    let reach = ((habitus.radius - VOXEL_METRES / 2.0 - SKIN) / VOXEL_METRES).ceil().max(0.0) as i32;
+    let under = (-reach..=reach)
+        .flat_map(|dz| (-reach..=reach).map(move |dx| (x.wrapping_add(dx), z.wrapping_add(dz))))
+        .map(|(x, z)| top(x, z))
+        .max()
+        .expect("a box covers its own column");
+    let position =
+        MorkPosition::of_voxel_centre([x, under.checked_add(1)?, z]).moved([0.0, SKIN - VOXEL_METRES / 2.0, 0.0])?;
+    Some(ActorState { position, grounded: true, ..ActorState::default() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +337,23 @@ mod tests {
         let state = run(&floor(), standing_at(4.0, 4.0), MoveInput::default(), 30);
         assert!(state.grounded);
         assert!((metres(&state)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn an_actor_stood_on_a_column_rests_on_the_highest_its_box_covers_and_stays_there() {
+        // A post in the next column, which the box reaches into, two voxels over the floor, and a
+        // taller one two columns over, which it does not.
+        let mut scene = floor();
+        scene.solid.push(([5, 8, 4], [5, 9, 4]));
+        scene.solid.push(([6, 8, 4], [6, 30, 4]));
+        let top = |x, z| (-64..=64).rev().find(|&y| scene.solid([x, y, z])).expect("the floor");
+        let stood = stand(&habitus(), 4, 4, top).expect("a place");
+        assert!(stood.grounded);
+        assert!((metres(&stood)[Y] - (5.0 + SKIN)).abs() < 1e-5, "on the post's top face, not {}", metres(&stood)[Y]);
+        assert!((metres(&stood)[X] - 2.25).abs() < 1e-5 && (metres(&stood)[Z] - 2.25).abs() < 1e-5, "its own column");
+        let still = run(&scene, stood, MoveInput::default(), 30);
+        assert_eq!(still.position, stood.position, "it neither falls nor is pushed");
+        assert!(still.grounded);
     }
 
     #[test]

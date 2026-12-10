@@ -15,14 +15,23 @@ success_criteria:
 # task/spawn-standing
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A new player spawns standing on its spawn column's ground, buildings and edits included, instead of
+dropping from a fixed height above the terrain seed's surface, which reads as a fault on every join.
 
 ## Scope
-In: TODO
-Out: TODO
+In: where a new player is placed (server/src/actors.rs#spawn_state, core/src/movement.rs#stand), the
+column search it rests on (core/src/world/store.rs#ChunkStore::topmost_below), `spawn_height_m` out of
+content and code, the tests and scripts that waited for a player to land.
+Out: where a returning character is restored (where it was left); avoiding a built-over spawn column
+(D-2A5WZM4ZFZPHHUAU: the column is a function of the seat).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The store is the world's truth: an edited chunk is held whole, and every other chunk is the terrain
+seed's, which the voxel path (`block_at`) defines bit for bit. What the sim's residency will hold of
+the spawn column is therefore known at the join without any chunk resident, so the player is placed
+on the tick it joins and waits, standing, for its chunks before it steps (D-4CXQJOFPTWSCCYRH), as
+before. Static allocation and per-build determinism hold: the search allocates nothing and reads only
+the store and the seed.
 
 ### Origin
 Promoted from backlog: B-BERSMNCMPEO32DWV A player spawns standing on its column's ground, not dropped from above it
@@ -35,8 +44,7 @@ The owner (2026-12-09, judging play-in-eyes): a player spawns a few metres up an
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Run the full suite and the walkers, action and pitch scripts in software; push for CI is the lead's (no push from the coder); report the join's wait and the search's cost.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,3 +60,4 @@ The owner (2026-12-09, judging play-in-eyes): a player spawns a few metres up an
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 a new player stands on its spawn column's highest solid voxel over the box it covers, found in the store and the seed at the join (ChunkStore::topmost_below, movement::stand); spawn_height_m gone

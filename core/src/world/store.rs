@@ -9,9 +9,10 @@ use std::cell::RefCell;
 use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
-use super::coords::{ChunkPos, VOLUME, VoxelPos};
+use super::coords::{ChunkPos, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::light::NO_TOP;
 use super::table::PosTable;
-use super::worldgen::{Generator, MorkWorldgen, block_at};
+use super::worldgen::{Generator, MorkWorldgen, block_at, column_top};
 
 const _: () = assert!(VOLUME <= 1 << 16, "an edit names its voxel in sixteen bits");
 
@@ -57,6 +58,33 @@ pub fn generated_chunk(worldgen: &MorkWorldgen, terrain_seed: u64, pos: ChunkPos
 /// The state of an unedited chunk: version zero and the hash of what the terrain seed makes of it.
 pub fn generated_state(worldgen: &MorkWorldgen, terrain_seed: u64, pos: ChunkPos) -> ChunkState {
     ChunkState { version: 0, hash: chunk_hash(generated_chunk(worldgen, terrain_seed, pos).iter().copied()) }
+}
+
+/// The topmost voxel of a voxel column below `from` that `is` holds, where the terrain seed's own is
+/// `seed_top`, `edited` says which chunks (by height) differ from the seed's and `is` reads a voxel.
+/// What no edit touched holds nothing `is` holds above `seed_top` and holds `seed_top` itself, so a
+/// chunk the edits left alone is skipped, or answered, without a voxel read: a search from a roof,
+/// or from the top of the world, costs the voxels of the chunks edited under it, not its height
+/// above the ground.
+fn topmost_below(from: i32, seed_top: i32, edited: impl Fn(i32) -> bool, mut is: impl FnMut(i32) -> bool) -> i32 {
+    let mut y = from - 1;
+    while y >= MIN_Y {
+        let bottom = (y >> SHIFT) << SHIFT;
+        if !edited(y >> SHIFT) {
+            if seed_top < bottom {
+                y = bottom - 1;
+                continue;
+            }
+            if seed_top <= y {
+                return seed_top;
+            }
+        }
+        if let Some(found) = (bottom..=y).rev().find(|&voxel| is(voxel)) {
+            return found;
+        }
+        y = bottom - 1;
+    }
+    NO_TOP
 }
 
 struct Edited {
@@ -121,6 +149,18 @@ impl ChunkStore {
     pub fn block(&self, at: VoxelPos) -> MorkBlockId {
         self.edited(at.chunk())
             .map_or_else(|| block_at(&self.worldgen, self.terrain_seed, at), |chunk| chunk.blocks[at.index()])
+    }
+
+    /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
+    /// edits included; `NO_TOP` where there is none.
+    pub fn topmost_below(&self, at: VoxelPos, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        let column = at.chunk().column();
+        topmost_below(
+            at.y,
+            column_top(&self.worldgen, self.terrain_seed, at.x, at.z, &is),
+            |chunk_y| self.edited(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
+            |y| is(self.block(VoxelPos::new(at.x, y, at.z))),
+        )
     }
 
     /// Copies the edited chunk `pos` into `out`, and says which state that is: the copy a worker
@@ -289,5 +329,33 @@ mod tests {
         assert!(edit(&mut store, at(0), changing(at(0))).is_ok());
         assert_eq!(edit(&mut store, at(1), changing(at(1))), Err(EditError::StoreFull));
         assert_eq!(edit(&mut store, at(1), block_at(&worldgen(), SEED, at(1))), Ok(None), "a no-op needs no room");
+    }
+
+    /// The voxel reads `topmost_below` takes for a roof at `roof`, over ground at `ground` with the
+    /// roof's own chunk the only one edited, and what it found.
+    fn reads_for_a_roof(roof: i32, ground: i32) -> (usize, i32) {
+        let mut reads = 0;
+        let found = topmost_below(
+            roof,
+            ground,
+            |chunk_y| chunk_y == roof >> SHIFT,
+            |_| {
+                reads += 1;
+                false
+            },
+        );
+        (reads, found)
+    }
+
+    #[test]
+    fn removing_a_roof_costs_what_is_edited_under_it_not_its_height() {
+        let ground = 30;
+        let roof = ground + 40;
+        let (low, found) = reads_for_a_roof(roof, ground);
+        assert_eq!(found, ground, "the ground is the next voxel down");
+        // The same place in a chunk, a thousand voxels higher.
+        let (high, _) = reads_for_a_roof(roof + 1024, ground);
+        assert_eq!(high, low, "a roof far above reads as many voxels as one near");
+        assert!(high <= 1 << SHIFT, "only the roof's own chunk is read");
     }
 }

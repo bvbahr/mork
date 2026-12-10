@@ -4,11 +4,13 @@
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::BuildKind;
-use mork_core::content::ServerPlayersContent;
-use mork_core::movement::ActorState;
+use mork_core::content::{MorkHabitus, ServerPlayersContent};
+use mork_core::movement::{ActorState, stand};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
-use mork_core::world::coords::VOXELS_PER_METRE;
-use mork_core::world::worldgen::surface_height;
+use mork_core::world::VoxelPos;
+use mork_core::world::block::MorkBlockTable;
+use mork_core::world::coords::MAX_Y;
+use mork_core::world::store::ChunkStore;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Actor {
@@ -83,16 +85,21 @@ impl ActorTable {
     }
 }
 
-/// Where the player of `seat` stands: above the terrain of the seat's spawn column, high enough
-/// to land.
-pub(crate) fn spawn_state(players: &ServerPlayersContent, seat: usize, terrain_seed: u64) -> ActorState {
+/// Where a new player of `seat`, an actor of `habitus`, stands: in the seat's spawn column, on the
+/// highest voxel there that `table` says is solid, as `world` has it now, its buildings and edits
+/// included. What the sim will hold of those chunks is what the world has, so the player stands
+/// there however late they are held, and stands still until they are.
+pub(crate) fn spawn_state(
+    players: &ServerPlayersContent,
+    habitus: &MorkHabitus,
+    seat: usize,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> ActorState {
     let seat = i32::try_from(seat).expect("content bounds the seats");
     let x = players.spawn_x + seat * players.spawn_spacing_voxels;
-    let ground = surface_height(terrain_seed, x, players.spawn_z);
-    let height_voxels = i32::try_from(players.spawn_height_m * VOXELS_PER_METRE)
-        .expect("content bounds a spawn height to the world's height");
-    let voxel = [x, ground + height_voxels + 1, players.spawn_z];
-    ActorState { position: MorkPosition::of_voxel_centre(voxel), ..ActorState::default() }
+    let top = |x, z| world.topmost_below(VoxelPos::new(x, MAX_Y, z), |block| table.solid(block));
+    stand(habitus, x, players.spawn_z, top).expect("content bounds the spawn columns to the world")
 }
 
 /// The actors one client is told of: those within its interest, the nearest first when more than a
@@ -171,10 +178,8 @@ impl Interest {
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss)] // small counts and heights
 mod tests {
-    use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
-
     use super::*;
-    use crate::block::test_options;
+    use crate::block::{test_options, test_shared, test_worldgen};
 
     /// A player `x` m along from the origin.
     fn walker(x: f32) -> Actor {
@@ -268,38 +273,28 @@ mod tests {
     }
 
     #[test]
-    fn a_player_spawns_above_the_ground_of_its_column() {
-        let players = ServerPlayersContent {
-            input_lead_ticks: 4,
-            stale_after_ticks: 4,
-            spawn_x: -3,
-            spawn_z: 5,
-            spawn_spacing_voxels: 40,
-            spawn_height_m: 6,
-            keep_character_after_s: 0,
-        };
-        let state = spawn_state(&players, 0, 7);
-        let height = state.position.chunk[1] as f32 * CHUNK_EDGE_METRES as f32 + state.position.offset[1];
-        let ground = surface_height(7, -3, 5) as f32 * VOXEL_METRES;
-        assert!((height - ground - 6.0).abs() < 1.0, "six metres above the surface, not {}", height - ground);
-        assert!(state.position.is_valid());
-    }
-
-    #[test]
-    fn each_seat_spawns_in_a_column_of_its_own_along_x() {
+    fn each_seat_spawns_standing_in_a_column_of_its_own_along_x() {
         let players = ServerPlayersContent {
             input_lead_ticks: 4,
             stale_after_ticks: 4,
             spawn_x: 10,
             spawn_z: 5,
             spawn_spacing_voxels: 40,
-            spawn_height_m: 6,
             keep_character_after_s: 0,
         };
-        let spawned = |seat| spawn_state(&players, seat, 7).position;
-        assert_eq!(spawned(0), MorkPosition::of_voxel_centre([10, surface_height(7, 10, 5) + 13, 5]));
-        let (second, third) = (spawned(1), spawned(2));
-        assert_eq!(second, MorkPosition::of_voxel_centre([50, surface_height(7, 50, 5) + 13, 5]));
-        assert_eq!(third, MorkPosition::of_voxel_centre([90, surface_height(7, 90, 5) + 13, 5]));
+        let (options, table) = (test_options(|_| {}), test_shared().table());
+        let world = ChunkStore::new(7, *test_worldgen(), table.kinds, 1);
+        let solid = |[x, y, z]: [i32; 3]| table.solid(world.block(VoxelPos::new(x, y, z)));
+        for (seat, x) in [(0, 10), (1, 50), (2, 90)] {
+            let state = spawn_state(&players, options.habitus_table.player(), seat, &world, &table);
+            let [vx, feet, vz] = state.position.voxel();
+            assert_eq!((vx, vz), (x, 5), "seat {seat}'s column");
+            assert!(state.grounded && state.position.is_valid());
+            // The box of the test set's player, 0.3 m either side of a voxel's middle, covers its
+            // column and the next each way.
+            let covered = |y| (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| [x + dx, y, 5 + dz]));
+            assert!(covered(feet - 1).any(solid), "seat {seat} stands on what its box covers");
+            assert!((feet..MAX_Y).flat_map(covered).all(|at| !solid(at)), "and nothing is in it or above it");
+        }
     }
 }
