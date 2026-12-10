@@ -50,7 +50,7 @@ Each decline reason (protocol digest, worldgen version, structural and full cont
 
 
 ## Next
-CI on the branch; then review.
+Review (pi), then merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -72,6 +72,10 @@ the server's log (`server/tests/scenarios/handshake.rs` unless named):
   the log's name for a reason is its `declines.json` field: `declines.rs#a_decline_text_is_named_by_its_field`.
 - Local, targeted: `cargo test -p mork-core -p mork-server --lib` (265 and 61 passed), `--test scenarios --
   handshake a_full_table_gives` (11 passed).
+- CI: run 48448696175 on 33972f07, linux and windows green (run 48447942473 on be83ce72 failed: rustfmt, a
+  101-line `decode`, and the header lacking the detail's size, all fixed in 33972f07). Main moved since the base
+  (d389ae8e) only in `.work` records of slice/cache and the project, so the branch merged with main builds the same
+  code.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -103,3 +107,4 @@ the server's log (`server/tests/scenarios/handshake.rs` unless named):
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the detail on the wire and in both logs, every reason; ALPN to mork/handshake3
+- 2026-12-10 CI green on both jobs (run 48448696175)
