@@ -257,9 +257,11 @@ surface's facing, as the terrain's `faces` and `occluded` shade a face (Part 5 s
 
 **Light slots: what has a light, apart from what is drawn.** The client's session block holds `MAX_ACTORS` light
 slots, one per actor the server can tell of in a frame, its own included: every actor told of whose wielded item has
-a light gets its grid, whether or not the client draws its model (an actor of a kind the client lacks, or past
-`remote_actors`, is undrawn, `Remotes::entry_for`, and its light still lights the ground). The slots follow the actors
-frame, not `Remotes`' entries. Light interest is actor interest: the server tells of every actor within its interest
+a light, and whose kind the client's content has, gets its grid, whether or not the client draws its model (an actor
+past `remote_actors` is undrawn, `Remotes::entry_for`, and its light still lights the ground). An actor of a kind the
+client lacks is told to the slots as unlit, and shows no glow until the content is there (D-SQ2DTK2XMIEMFHXM, task
+glow-draw): this changed from the design the owner reviewed, under which its light still lit the ground. The slots
+follow the actors frame, not `Remotes`' entries. Light interest is actor interest: the server tells of every actor within its interest
 (the content's `interest` extent), and every light told of is kept whatever the camera faces; a grid is drawn when its box meets the view,
 so a carrier behind the camera lights the ground in front of it. An actor beyond the server's interest is not told
 of, and neither its body nor its light is shown, by day or by night, as today.
@@ -296,8 +298,8 @@ light of a new item, or of an actor newly told of, is drawn once its first grid 
 picture lacks it, as it lacks a chunk not yet built. How long that is, a pump or two in the measured runs, is a perf
 line of task 3 (publication latency, p99), so it is seen and not assumed.
 
-**The C API.** `mork_core_light_slots(core, MorkLightSlots *out)` and `mork_core_light_slots_taken(core, uint32_t
-changed_through)` (the contract is in Storage and API, below). The C client only uploads and draws.
+**The C API.** `mork_core_light_slots(core, MorkLightSlots *out)` and `mork_core_light_slots_taken(core, uint64_t
+through)` (the contract is in Storage and API, below). The C client only uploads and draws.
 
 **The picture.** The terrain's fragment stage takes, for each published grid whose box meets the view, the level
 of the voxel in front of the face and the blend of the levels around the point, and uses the brighter: smooth, and
@@ -434,16 +436,19 @@ allocation tests, which also run a session's load, its release and worker comple
 
 The C API (D-WAITJHUJJGGWCIPM):
 
-- `MorkResult mork_core_light_slots(MorkCore *core, MorkLightSlots *out)`: `MorkResult_Ok` and `*out` filled only
-  when a session is connected; `MorkResult_NotConnected` otherwise and `*out` untouched; `MorkResult_BadArgument`
-  for a null `out`. `*out` is borrowed until the next pump: `count` (at most `MAX_ACTORS`), and per slot its actor id
-  and incarnation (its source's identity), shape, colour, level, the grid's or box's corner relative to the camera's
-  chunk (as the terrain's pages are camera-relative, D-ZS43UVPNS5JBWJAV), and for a cone its eye, direction, half
-  angle and range, every number finite; the slots' bytes; and `changed`, a sequence number and the bitmask of slots
-  published since the last acknowledgement.
-- `MorkResult mork_core_light_slots_taken(MorkCore *core, uint32_t through)`: acknowledges the changes up to
-  sequence `through`, as `mork_core_terrain_taken` does; a `through` past the latest is
-  `MorkResult_BadArgument` and acknowledges nothing.
+- `MorkResult mork_core_light_slots(MorkCore *core, MorkLightSlots *out)` (`capi/src/ffi.rs#mork_core_light_slots`):
+  `*out` is written only on `MorkResult_Ok`, while a session's world is held; `MorkResult_BadState` while none is
+  (`capi/src/state.rs#light_slots`), and `MorkResult_BadArgument` for a null `out`, each leaving `*out` untouched.
+  `*out` is borrowed until the next pump; what it holds is `capi/src/lights.rs#MorkLightSlots` and `#MorkLightSlot`:
+  a slot by slot number, its fields the carrier's identity, its light and its bytes, the masks of slots that hold a
+  light and of slots changed since the last acknowledgement, and the sequence of publications. A slot's corner is the
+  world voxel of its grid's lowest corner, not relative to the camera's chunk: where it becomes camera-relative for
+  the GPU, as terrain is (D-ZS43UVPNS5JBWJAV), is task/glow-shade's to settle before its mirror merges. The slots hold
+  point lights alone; the cone's fields come with Part 4.
+- `MorkResult mork_core_light_slots_taken(MorkCore *core, uint64_t through)`
+  (`capi/src/ffi.rs#mork_core_light_slots_taken`): acknowledges the changes up to the sequence `through`, as
+  `mork_core_terrain_taken` does; a `through` past the latest is `MorkResult_BadArgument` and acknowledges nothing,
+  and no session's world held is `MorkResult_BadState`.
 - The actors' rows gain `wielded` and their actor light (two levels).
 - `MorkResult mork_core_check_light(MorkCore *core, const MorkLightFrame *frame, const MorkLightSample *samples,
   uint32_t count, MorkLightCheck *out)`: `frame` holds the settle epoch and `clock_tick` of the view drawn. A null
@@ -569,8 +574,10 @@ Server (scenario, `server/tests/scenarios/night.rs`):
   with kits and a hand change. The client's session footprint counts the light slots; no heap across steady pumps
   with carriers moving, nor across a session's load, release and the workers' completions.
 
-C client: the C API test drives a session with a carried light and reads the view, the slots' bounds and the
-acknowledgement; the shots of Part 5, each under the GPU check once it lands.
+C client: the C API test reads the slots' refusals, bounds and acknowledgement through the C API with no actor
+told of (`capi/tests/c_api.rs#the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds`); a session
+with a carried light is driven by `every_client_sees_the_glowstick_wielded`, above; the shots of Part 5, each under
+the GPU check once it lands.
 
 ## Alternatives considered
 
