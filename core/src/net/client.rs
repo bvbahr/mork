@@ -120,10 +120,13 @@ impl Answers {
     /// Ends the reader and gives back the inbox buffers of the answers it never delivered. The
     /// reader claims a buffer only once it holds a channel slot and sends the answer in the same
     /// step, so each buffer is either in the channel, which this empties, or already an event on
-    /// the ring, which the API thread frees.
-    fn end(mut self, shared: &Shared) {
+    /// the ring, which the API thread frees. The reader has ended before the channel is emptied:
+    /// one aborted while it ran goes on to its next await, and could send after it otherwise.
+    async fn end(mut self, shared: &Shared) {
         if let Some(task) = self.task.take() {
             task.abort();
+            // Its result is the session's to judge while it lives (`serve`); here it only ends.
+            let _ = task.await;
         }
         self.events.close();
         while let Ok(event) = self.events.try_recv() {
@@ -219,8 +222,9 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
     };
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
-    answers.end(shared);
-    outcome
+    answers.end(shared).await;
+    shared.emit(outcome?).await;
+    Ok(())
 }
 
 async fn disconnect_asked(shared: &Shared) {
@@ -505,6 +509,8 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
     Ok(())
 }
 
+/// Serves a joined session until it ends, and gives back the event that says it ended well, for
+/// the caller to send once the reader has ended: what the session says last, it says last.
 async fn serve(
     shared: &'static Shared,
     connection: &quinn::Connection,
@@ -512,7 +518,7 @@ async fn serve(
     inputs: &mut quinn::SendStream,
     answers: &mut Answers,
     scratch: &mut Vec<u8>,
-) -> Result<(), Failure> {
+) -> Result<Event, Failure> {
     let mut newest_actors = 0;
     loop {
         select! {
@@ -520,14 +526,8 @@ async fn serve(
                 Ok(bytes) => on_datagram(shared, &bytes, &mut newest_actors).await?,
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
-                        Some(CloseCode::Done) => {
-                            shared.emit(Event::Closed).await;
-                            Ok(())
-                        }
-                        Some(CloseCode::Replaced) => {
-                            shared.emit(Event::Replaced).await;
-                            Ok(())
-                        }
+                        Some(CloseCode::Done) => Ok(Event::Closed),
+                        Some(CloseCode::Replaced) => Ok(Event::Replaced),
                         Some(CloseCode::Violation) | None => Err(Failure(MorkFailure::Protocol)),
                     };
                 }
@@ -546,8 +546,7 @@ async fn serve(
             command = shared.next_command() => match command {
                 Command::Disconnect => {
                     say_goodbye(connection, send, scratch).await;
-                    shared.emit(Event::Closed).await;
-                    return Ok(());
+                    return Ok(Event::Closed);
                 }
                 Command::Want { pos, full } => {
                     write_message(send, &Message::Want { pos, full }, scratch).await?;

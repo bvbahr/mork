@@ -488,6 +488,7 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
         // Unpumped, the answers fill the inbox, and the reader waits for a buffer to be freed.
         wait_for("an answer to wait for an inbox buffer", || client.parks_waited(), |&now| now > waited);
         client.disconnect();
+        // Closed comes once the reader has ended, so the next visit's count moves by its own alone.
         client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
         client.end_world();
     }
