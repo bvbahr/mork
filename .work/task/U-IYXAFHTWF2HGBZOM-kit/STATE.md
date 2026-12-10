@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -104,3 +104,4 @@ Measured and merged with main (d96ff35f). Next: the lead's CI run on linux and w
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 main merged in; items content, the kit table and the wielded byte on the wire, with their tests
 - 2026-12-10 terrain measured interleaved with main on rob1 (ten runs, within its share); main merged again after task/action
+- 2026-12-10 phase execute → finalize
