@@ -21,7 +21,8 @@ out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
 # Each checkout's folder names the checkout it belongs to in its file `checkout`, written by the first
 # script that runs once the folder is there, and written again by one that finds it naming another
 # path (a folder copied whole): prune-builds.sh removes a folder only when the checkout its record
-# names is gone. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
+# names is gone, or, in a folder that cargo run bare made with no record, the checkout its build
+# names. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
 # sourced from `bash -c`, which finds another checkout) writes none. It is written beside and renamed
 # into place, so a prune never reads half of one.
 checkout_record=$out/checkout
