@@ -1,0 +1,383 @@
+//! The light slots (slice/night DESIGN part 3): one for each actor the server's last frame told
+//! of, which holds the light its body stands in and, while it wields an item that gives light, the
+//! grid of that light around its eye. A slot is lit by a worker in the box around the actor's body
+//! (`world::light::ActorBox`), from the chunks and column tops of the box as the client holds them,
+//! which the job pins as a mesh job does; it is due again when the actor's body, eye or light
+//! changes, or the chunks or tops of its box do.
+//!
+//! A job writes the one of the slot's two buffers that is not published, and its result is
+//! published whole, on this thread, when its completion is taken: the client never sees a grid
+//! half written, nor one of an actor the slot no longer holds. A slot whose actor leaves the
+//! frame, is replaced or puts its light away withdraws it at once; a job under way for it is an
+//! orphan, whose completion only gives back what it pinned.
+
+// A box's sides and chunk counts are a few dozen: every cast between them and voxel coordinates
+// is exact.
+#![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+
+use crate::clock;
+use crate::session::{LIGHT_SLOTS, LightJob, NO_SLOT, SlotState, Task};
+use crate::world::light::{
+    ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, MAX_LIGHT,
+    box_chunk_offset, carried_corner,
+};
+use crate::world::{ChunkPos, ColumnPos, VoxelPos};
+
+use super::Replica;
+
+/// What the client says of one actor of the server's frame, which its slot is lit from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LitActor {
+    pub id: u16,
+    pub incarnation: u8,
+    /// The voxels its body spans, which must fit an actor's box (`Body::fits`).
+    pub body: Body,
+    /// The voxel its eye is in, one of its body's.
+    pub eye: VoxelPos,
+    /// The level of the light it carries; 0 for none.
+    pub level: u8,
+}
+
+impl LitActor {
+    fn is(&self, id: u16, incarnation: u8) -> bool {
+        (self.id, self.incarnation) == (id, incarnation)
+    }
+}
+
+/// A carried light as published: what the client mirrors of a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Carried {
+    /// The buffer of the slot that holds it.
+    pub buffer: u32,
+    /// Its grid's lowest voxel.
+    pub corner: VoxelPos,
+    pub level: u8,
+}
+
+/// A light slot, as the API thread keeps it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct LightSlot {
+    /// The actor the slot is of; `None` for a free slot.
+    actor: Option<LitActor>,
+    /// The frame being read has named the actor.
+    named: bool,
+    /// What is published is not what the actor and its box are now.
+    pub(super) due: bool,
+    /// The slot's tenancy the job under way is for: a job for an actor withdrawn is an orphan
+    /// even when the same actor is back in the slot.
+    pub(super) job: Option<u32>,
+    /// Counts the actors the slot has held: bumped each time one is withdrawn.
+    tenancy: u32,
+    /// The light its body stands in, once a job found it.
+    actor_light: Option<ActorLight>,
+    carried: Option<Carried>,
+    /// The change of the slots this slot's carried light last changed at.
+    changed_at: u64,
+}
+
+/// The light slots' share of the replica, beside its tables.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Lights {
+    /// Actors of the frame being read that are yet to come.
+    expecting: u8,
+    /// Actors of the frame being read that found no slot free when told of: they take the slots of
+    /// those the frame did not name when it ends, so that no actor named later loses its slot.
+    waiting: [Option<LitActor>; LIGHT_SLOTS as usize],
+    /// How many times a carried light was published or withdrawn, and how many of those the client
+    /// has taken.
+    changes: u64,
+    taken: u64,
+}
+
+/// A published carried light, for the client to mirror.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LightSlotView {
+    pub slot: u32,
+    pub id: u16,
+    pub incarnation: u8,
+    pub carried: Carried,
+    /// Its bytes: the grid and its pooled copies, `CARRIED_LIGHT_BYTES` long, valid until the next pump.
+    pub bytes: *const u8,
+}
+
+/// The chunks an actor's box meets, from its first, on each axis.
+fn box_chunks(body: Body) -> (ChunkPos, ChunkPos) {
+    let origin = body.box_origin();
+    let side = ACTOR_BOX_SIDE as i32 - 1;
+    let last = VoxelPos::new(origin.x + side, origin.y + side, origin.z + side);
+    (origin.chunk(), last.chunk())
+}
+
+impl Replica {
+    /// A frame of `count` actors begins; they follow one by one (`light_actor`).
+    pub fn light_frame(&mut self, count: u8) {
+        self.lights.expecting = count;
+        // A frame cut short by a lost datagram never ended: who waited in it is told of again.
+        self.lights.waiting = [None; LIGHT_SLOTS as usize];
+        for slot in self.tables.lights.iter_mut() {
+            slot.named = false;
+        }
+        if count == 0 {
+            self.end_light_frame();
+        }
+    }
+
+    /// One actor of the frame. One past the frame's count is ignored, as the actors told of are.
+    pub fn light_actor(&mut self, actor: LitActor) {
+        if self.lights.expecting == 0 {
+            return;
+        }
+        self.lights.expecting -= 1;
+        // What the client tells is checked as the server's records are: a body too big for a box,
+        // an eye outside it or a level past the brightest is no actor to light.
+        let lit = actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT;
+        if lit {
+            self.tell_light(actor);
+        }
+        if self.lights.expecting == 0 {
+            self.end_light_frame();
+        }
+    }
+
+    fn tell_light(&mut self, actor: LitActor) {
+        let slots = &mut self.tables.lights;
+        let at = slots.iter().position(|slot| slot.actor.is_some_and(|held| held.id == actor.id));
+        let at = match at {
+            Some(at) if slots[at].actor.is_some_and(|held| held.is(actor.id, actor.incarnation)) => at,
+            Some(at) => {
+                // The id was let go and given to another, which a lost frame may have hidden.
+                self.withdraw_light(at);
+                at
+            }
+            None => {
+                // A free slot, or else a wait for the frame's end, which frees the slots of those
+                // it did not name: a frame tells of no more actors than there are slots.
+                let Some(free) = slots.iter().position(|slot| slot.actor.is_none()) else {
+                    let waiting = &mut self.lights.waiting;
+                    let place = waiting.iter_mut().find(|place| place.is_none());
+                    *place.expect("a frame tells of no more actors than there are slots") = Some(actor);
+                    return;
+                };
+                free
+            }
+        };
+        let slot = &mut self.tables.lights[at];
+        slot.named = true;
+        let before = slot.actor.replace(actor);
+        let moved =
+            before.is_none_or(|before| (before.body, before.eye, before.level) != (actor.body, actor.eye, actor.level));
+        slot.due |= moved;
+        if actor.level == 0 && slot.carried.is_some() {
+            // Put away: withdrawn at once, not when the next job is done.
+            slot.carried = None;
+            self.light_changed(at);
+        }
+    }
+
+    /// An actor the frame did not name has left the player's interest or the world; those that
+    /// waited take the slots it frees.
+    fn end_light_frame(&mut self) {
+        for at in 0..self.tables.lights.len() {
+            let slot = &self.tables.lights[at];
+            if slot.actor.is_some() && !slot.named {
+                self.withdraw_light(at);
+            }
+        }
+        for place in 0..self.lights.waiting.len() {
+            if let Some(actor) = self.lights.waiting[place].take() {
+                self.tell_light(actor);
+            }
+        }
+    }
+
+    /// Frees the slot of an actor gone: its light is withdrawn, and a job under way is an orphan.
+    fn withdraw_light(&mut self, at: usize) {
+        let slot = &mut self.tables.lights[at];
+        let had = slot.carried.is_some();
+        if slot.job.is_some() {
+            self.api.cancel(Task::Light(u32::try_from(at).expect("light slots are few")));
+        }
+        let tenancy = slot.tenancy.wrapping_add(1);
+        *slot = LightSlot { job: slot.job, tenancy, changed_at: slot.changed_at, ..LightSlot::default() };
+        if had {
+            self.light_changed(at);
+        }
+    }
+
+    fn light_changed(&mut self, at: usize) {
+        self.lights.changes += 1;
+        self.tables.lights[at].changed_at = self.lights.changes;
+    }
+
+    /// The chunk at `pos` changed, arrived or was let go: the slots whose box meets it are due.
+    pub(super) fn light_chunk_changed(&mut self, pos: ChunkPos) {
+        for slot in self.tables.lights.iter_mut() {
+            let Some(actor) = slot.actor else { continue };
+            let (first, last) = box_chunks(actor.body);
+            let within = |at: i32, low: i32, high: i32| (low..=high).contains(&at);
+            if within(pos.x, first.x, last.x) && within(pos.y, first.y, last.y) && within(pos.z, first.z, last.z) {
+                slot.due = true;
+            }
+        }
+    }
+
+    /// The tops of the column at `pos` moved between `low` and `high`: the slots whose box they
+    /// light are due.
+    pub(super) fn light_column_changed(&mut self, pos: ColumnPos, low: i32, high: i32) {
+        let (reach, side) = (i32::from(MAX_LIGHT), ACTOR_BOX_SIDE as i32 - 1);
+        for slot in self.tables.lights.iter_mut() {
+            let Some(actor) = slot.actor else { continue };
+            let (first, last) = box_chunks(actor.body);
+            let origin = actor.body.box_origin();
+            let meets = (first.x..=last.x).contains(&pos.x) && (first.z..=last.z).contains(&pos.z);
+            // Sky light from a moved top reaches as far as it floods.
+            if meets && low.saturating_sub(reach) <= origin.y + side && high.saturating_add(reach) >= origin.y {
+                slot.due = true;
+            }
+        }
+    }
+
+    /// Asks for the slots due whose boxes are there to be lit, each when no job of it is under way.
+    pub(super) fn light_due(&mut self) {
+        if self.ending {
+            return;
+        }
+        for at in 0..self.tables.lights.len() {
+            let slot = self.tables.lights[at];
+            let Some(actor) = slot.actor.filter(|_| slot.due && slot.job.is_none()) else { continue };
+            let light = u32::try_from(at).expect("light slots are few");
+            if self.api.state(Task::Light(light)) != SlotState::Free {
+                continue;
+            }
+            let Some(job) = self.light_job_for(actor, slot.carried) else { continue };
+            if !self.api.request_light(light, &job, clock::now_ns()) || !self.pool.submit(Task::Light(light)) {
+                self.api.unrequest(Task::Light(light));
+                // The queue has no room: the rest would find none either.
+                break;
+            }
+            for source in job.sources.into_iter().filter(|&source| source != NO_SLOT) {
+                self.tables.pins[source as usize] += 1;
+            }
+            for column in job.columns.into_iter().filter(|&column| column != NO_SLOT) {
+                self.tables.columns[column as usize].pins += 1;
+            }
+            let slot = &mut self.tables.lights[at];
+            (slot.job, slot.due) = (Some(slot.tenancy), false);
+        }
+    }
+
+    /// The job that lights `actor`'s box as held, into the buffer not published; `None` while a
+    /// chunk of the box the client wants is yet to arrive, or the tops of a column it follows are
+    /// being found.
+    fn light_job_for(&self, actor: LitActor, carried: Option<Carried>) -> Option<LightJob> {
+        let (first, _) = box_chunks(actor.body);
+        let mut sources = [NO_SLOT; ACTOR_BOX_CHUNKS];
+        for (n, source) in sources.iter_mut().enumerate() {
+            let [dx, dy, dz] = box_chunk_offset(n).map(|d| i32::try_from(d).expect("a box is a few chunks"));
+            let Some(index) = self.entry_of(ChunkPos::new(first.x + dx, first.y + dy, first.z + dz)) else { continue };
+            let entry = &self.tables.entries[index];
+            match entry.resident {
+                Some(held) => *source = held.slot,
+                None if entry.refused.is_some() => {}
+                None => return None,
+            }
+        }
+        let mut columns = [NO_SLOT; ACTOR_BOX_COLUMNS];
+        for (c, column) in columns.iter_mut().enumerate() {
+            let (dx, dz) = (c % ACTOR_BOX_CHUNKS_A_SIDE, c / ACTOR_BOX_CHUNKS_A_SIDE);
+            let pos = ColumnPos::new(first.x + dx as i32, first.z + dz as i32);
+            let Some(record) = self.tables.column_of.get(pos.key()) else { continue };
+            if !self.tables.columns[record as usize].is_lit() {
+                return None;
+            }
+            *column = record;
+        }
+        let buffer = carried.map_or(0, |carried| 1 - carried.buffer);
+        Some(LightJob { body: actor.body, eye: actor.eye, level: actor.level, buffer, sources, columns })
+    }
+
+    pub(super) fn complete_light(&mut self, light: u32) {
+        let task = Task::Light(light);
+        self.api.delivered(task);
+        let job = self.api.light_job(light);
+        let ready = self.api.state(task) == SlotState::Ready;
+        let found = self.api.actor_light(light);
+        assert!(self.api.release(task), "a light slot given back had its completion delivered");
+        for source in job.sources.into_iter().filter(|&source| source != NO_SLOT) {
+            self.unpin(source);
+        }
+        for column in job.columns.into_iter().filter(|&column| column != NO_SLOT) {
+            self.tables.columns[column as usize].pins -= 1;
+            self.retop(column as usize);
+            self.bury_column(column);
+        }
+        let at = light as usize;
+        let slot = &mut self.tables.lights[at];
+        let Some(tenancy) = slot.job.take() else { unreachable!("a light job delivered was under way") };
+        let Some(actor) = slot.actor.filter(|_| slot.tenancy == tenancy) else {
+            // The actor left, or the slot is another's now, or the same actor's again, which a job
+            // begun before it left was not for.
+            self.stats.jobs_orphaned += 1;
+            return;
+        };
+        if !ready {
+            // Cancelled with the session.
+            return;
+        }
+        slot.actor_light = Some(found);
+        let had = slot.carried;
+        // A light put away while the job ran stays away.
+        slot.carried = (job.level > 0 && actor.level > 0).then(|| Carried {
+            buffer: job.buffer,
+            corner: carried_corner(job.eye),
+            level: job.level,
+        });
+        if slot.carried.is_some() || had.is_some() {
+            self.light_changed(at);
+        }
+    }
+
+    /// The light the body of actor `id` stands in, once its slot was lit.
+    pub fn actor_light(&self, id: u16) -> Option<ActorLight> {
+        self.tables.lights.iter().find(|slot| slot.actor.is_some_and(|actor| actor.id == id))?.actor_light
+    }
+
+    /// The carried lights published, slot by slot.
+    pub fn light_slots(&self) -> impl Iterator<Item = LightSlotView> + '_ {
+        self.tables.lights.iter().enumerate().filter_map(|(at, slot)| {
+            let (actor, carried) = (slot.actor?, slot.carried?);
+            let light = u32::try_from(at).expect("light slots are few");
+            Some(LightSlotView {
+                slot: light,
+                id: actor.id,
+                incarnation: actor.incarnation,
+                carried,
+                bytes: self.api.light_buffer(light, carried.buffer),
+            })
+        })
+    }
+
+    /// How many times a carried light was published or withdrawn, and the slots that changed since
+    /// the client took the changes through `light_slots_taken`, a bit each.
+    pub fn light_changes(&self) -> (u64, u64) {
+        let taken = self.lights.taken;
+        let mask = self
+            .tables
+            .lights
+            .iter()
+            .enumerate()
+            .fold(0u64, |mask, (at, slot)| if slot.changed_at > taken { mask | 1 << at } else { mask });
+        (self.lights.changes, mask)
+    }
+
+    /// The client has mirrored the changes through `through`; false for one not yet made.
+    pub fn light_slots_taken(&mut self, through: u64) -> bool {
+        if through > self.lights.changes {
+            return false;
+        }
+        self.lights.taken = self.lights.taken.max(through);
+        true
+    }
+}
+
+const _: () = assert!(LIGHT_SLOTS as usize <= u64::BITS as usize, "a slot changed is a bit of a word");
