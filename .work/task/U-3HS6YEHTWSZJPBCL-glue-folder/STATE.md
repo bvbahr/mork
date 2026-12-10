@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -102,3 +102,4 @@ Ready for review and CI on both jobs (the lead's, after push); then merge, and t
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the glue works in a folder of its own run; its stand-in harness builds in the checkout's cargo tree
+- 2026-12-10 phase execute → finalize
