@@ -238,7 +238,8 @@ pub struct ServerPlayersContent {
     pub spawn_z: i32,
     /// How many voxels along x each seat's column is from the one before, so that players who
     /// join together do not stand in one another; 0 puts every seat in one column, which a
-    /// scenario wanting them to end in one place asks for.
+    /// scenario wanting them to end in one place asks for. A seat whose column is built over
+    /// stands short of half way to the next one's at most (`server/src/actors.rs#search_columns`).
     pub spawn_spacing_voxels: i32,
     /// How long a character must have been played to be kept for good. Until then a player new to
     /// a full table may take its place, so that keys made to join once cannot fill the table and
