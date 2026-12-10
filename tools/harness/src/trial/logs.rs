@@ -143,11 +143,12 @@ fn summary(text: &str) -> Option<Timing> {
     })
 }
 
-/// `timing <name> [<clock>]: <summary>`.
-fn timing(line: &str) -> Option<(String, Timing)> {
+/// `timing <name> [<clock>]: <summary>`: the name, the clock and the summary. A play profile holds the
+/// same lines (profile.rs).
+pub fn timing(line: &str) -> Option<(&str, &str, Timing)> {
     let (name, rest) = line.strip_prefix("timing ")?.split_once(" [")?;
-    let (_, figures) = rest.split_once("]: ")?;
-    Some((name.to_owned(), summary(figures)?))
+    let (clock, figures) = rest.split_once("]: ")?;
+    Some((name, clock, summary(figures)?))
 }
 
 /// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; resident <bytes> bytes; gpu
@@ -233,8 +234,8 @@ impl Logs {
         let broken = |line: &str| format!("the line '{line}' does not read as its kind");
         for line in text.lines() {
             if line.starts_with("timing ") {
-                let (name, figures) = timing(line).ok_or_else(|| broken(line))?;
-                logs.timings.insert(name, figures);
+                let (name, _, figures) = timing(line).ok_or_else(|| broken(line))?;
+                logs.timings.insert(name.to_owned(), figures);
             } else if line.starts_with("window: ") {
                 if !line.starts_with("window: none") {
                     logs.window = Some(window(line).ok_or_else(|| broken(line))?);

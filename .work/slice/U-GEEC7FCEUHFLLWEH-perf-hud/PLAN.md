@@ -46,7 +46,7 @@ churn).
   - Perf: the allocator's cost per allocation in a bench; the frame run's worker and pump timings against task 2's,
     as a data point.
 
-- [ ] **4. The figures' layout, levels and keys, as the owner picked them.**
+- [x] **4. The figures' layout, levels and keys, as the owner picked them.**
   - Changes: the recent window's compact lines for play and its table for a closer look in `draw_text` through
     `client/src/screen_text.h`, formatted at the cadence and drawn each frame; the levels the key steps through as
     a content cycle, the owner's four (state lines and compact figures, state lines and table, compact figures

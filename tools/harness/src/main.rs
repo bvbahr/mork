@@ -1,8 +1,8 @@
 //! mork's test harness: the measurement law. The stamp every measurement carries (stamp.rs, with the
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
 //! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), and the
-//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), and the
-//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
+//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), a play
+//! profile read back (profile.rs), and the suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
@@ -11,6 +11,7 @@ mod identity;
 mod ledger;
 mod lock;
 mod machine;
+mod profile;
 mod stamp;
 mod suite_times;
 mod sys;
@@ -87,6 +88,10 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                and reaps all it leaves, and says how the script ended in the file
   trial compare <report.json>...
                                the reports of one trial from several machines, side by side
+  profile <file>               reads a play profile, which the client writes to profiles/ in its player
+                               folder: what made it, that it is no measurement, and the frames that
+                               stood out, with their systems and heap counts; fails on a line that does
+                               not read as its kind or a column it does not know
   ledger <servers.txt>         fails unless the ledger of server tests keeps its form and names only tests
                                that `cargo nextest list --message-format json`, on stdin, listed
   suite-times <junit> [<main's junit>...]
@@ -212,6 +217,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["trial", "hold", folder] => trial::hold(Path::new(folder)),
         ["trial", "supervise", ended, script, arguments @ ..] => trial::supervise(Path::new(ended), script, arguments),
         ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
+        ["profile", file] => profile::show(file, &fs::read_to_string(file)?, out),
         ["ledger", file] => ledger::check(file, &fs::read_to_string(file)?, &io::read_to_string(io::stdin())?, out),
         ["suite-times", run, main @ ..] => {
             let main: Vec<String> = main.iter().map(fs::read_to_string).collect::<Result<_, _>>()?;
