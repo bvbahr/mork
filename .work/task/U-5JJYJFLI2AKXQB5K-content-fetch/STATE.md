@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MXTSFWNDMKIC4E7Y
 owner:
   - BR
@@ -195,3 +195,4 @@ Held for the owner: merged 98427bad and harvested; hello-patience on drive-calls
   peers one scenario, client tags only, path-free decline details, the C client's content stage through a full
   queue; the suite's added time cut
 - 2026-12-10 merged main (f6f20481): kit, first-person and glow beside the content stage; the wire re-pinned
+- 2026-12-10 phase execute → finalize

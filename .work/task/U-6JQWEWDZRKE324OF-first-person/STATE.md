@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -68,3 +68,4 @@ Held for the owner's five calls on drive-calls/2026-12-10-first-person (dert she
 - 2026-12-10 review fixes: the sweep measures faces, the strike exemption is named and pinned, a stale first-person handle is refused
 - 2026-12-10 the sweep culls faces by bone and patch spheres against a 0.25 m margin: 5 s, its findings unchanged
 - 2026-12-10 merged main (task/kit): the server tests' others_wielded passes no eye and leaves the own row out
+- 2026-12-10 phase execute → finalize

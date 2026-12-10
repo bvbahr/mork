@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -82,3 +82,4 @@ Held for the owner: merged 743e76eb; the calls spawn-no-wait, spawn-highest and 
 - 2026-12-10 the scenarios that need held ground wait for the player to step (ScriptedClient::stepping, an input stamped inside the lead, not late on a busy host); the ledge walk levels its ground (support::level), as the test world is nowhere flat for long
 - 2026-12-10 review fixes: stand searches down for room for the box inside the world (a roof at the top puts the player under it; a pillar to the top in a covered column, the world's floor), spawn_state caches each column's search and goes no lower than the seed's ground (pillar case 0.26 ms release); the headless client and the tests that need a stepping player wait for an applied input; the test spawn row moves to z -24, where every seat at 32, 4 and 2 apart stands on ground, tested; an ignored test prints the shipped seats' heights
 - 2026-12-10 Merged main (314a4c6b, task/first-person): the scripted key hold moved into walk_script/walk_step on main; it now also waits for the first input applied, so headless_main's own hold went.
+- 2026-12-10 phase execute → finalize
