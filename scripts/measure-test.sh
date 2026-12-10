@@ -181,6 +181,27 @@ frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$w
 frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
     "$work/frames-held.log" 0 "window: 1200 frames" doll-grounded ""
 
+# An unsynced run's frames on a 60 Hz screen (frames_unsynced_gates), each case its median interval and
+# the slower of its GPU's and main thread's work, in microseconds: light work whose frames come a
+# presenting cost behind it passes, as the view trial's 32 m rung on the reference machine's integrated
+# GPU (887 against 575) and on its Radeon (3,551 against 2,495) did, while a frame limiter at 120 fps
+# over the same light work, which beats the refresh, is still caught, and so is the first interval past
+# the work's share and the presenting allowance (D-5Z5Q2DZOX7OJWKY5).
+# paced <exit wanted> <what> <interval> <work> <line wanted>
+paced() {
+    status=0
+    (frames_client_log=/dev/null; frames_unsynced_gates "$3" "$4" 60) > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$1" ] || { echo "measure-test: $2 exited $status, not $1:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -qF -- "$5" "$work/out" || { echo "measure-test: $2 did not say '$5':" >&2; cat "$work/out" >&2; failed=1; }
+}
+slower="slower than $frames_interval_tenths_limit tenths of the 575 us of work in them"
+paced 0 "light work a presenting cost behind, on an integrated GPU" 887 575 "unsynced: frames beat the 60 Hz refresh"
+paced 0 "light work a presenting cost behind, on a Radeon" 3551 2495 "unsynced: frames beat the 60 Hz refresh"
+paced 1 "a 120 fps frame limiter over light work on a 60 Hz screen" 8333 575 "frames came every 8333 us at their median, $slower"
+past=$((575 * frames_interval_tenths_limit / 10 + frames_present_allowance_us + 1))
+paced 1 "frames just past the work's share and the presenting allowance" "$past" 575 "frames came every $past us at their median, $slower"
+paced 0 "frames at the work's share and the presenting allowance" "$((past - 1))" 575 "unsynced: frames beat the 60 Hz refresh"
+
 # A world run's log (libtest_lines): libtest's announcement of a test is ended where the scenario's
 # first line follows it on the same line, as the players trial's first rung on the reference machine
 # printed it (its figures cut short here; tools/harness/src/trial/logs.rs reads the whole line from the
