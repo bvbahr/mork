@@ -259,9 +259,10 @@ The content block holds everything the client's loaded content becomes (D-VJ4AJB
 - The server's memory is its own block (D-NQZOY45L24TQMRQ7); it builds its options from `SharedContent` as above.
 
 As built (task 3), the C client loads its block from its own `--content` folder before it connects
-(`client/src/launch.c#host_load_content`), and the net task judges the announcement against the held identity,
-which `mork_core_connect` copies into its command. Task 4 keeps that order, loading by identity from the cache; task
-5 moves the load after the announcement.
+(`client/src/launch.c#host_load_content`), and the net task judges the announcement against the held identity:
+`mork_core_connect` queues a reference to it in `Command::Connect` (`capi/src/state.rs#CoreApi::connect`), which the
+net task copies when it takes the command (`core/src/net/client.rs#drive`). Task 4 keeps that order, loading by
+identity from the cache; task 5 moves the load after the announcement.
 
 ### 4. The client's content cache and the join's content stage
 
@@ -286,6 +287,12 @@ player sees on that server alone, which it decides anyway, and the content ident
 (D-SVTMN53MHEW7BS6X), stays a check between honest peers and is never taken as proof across servers. The cost is
 that servers of the same non-base content each send it once; task 5 measures the bytes of a fetch.
 
+The separation holds for loaded content as well as for files: an equal identity is not enough to reuse what is
+held. The core's held record (`capi/src/actors.rs#Held`) keeps the content's **origin**, `install` or the server
+fingerprint whose entry it was loaded from, set by the load from the entry it read. Held content serves a join only
+when its identity is the announced one and its origin is `install` or the announcing server's fingerprint; otherwise
+the client releases it and loads the announcing server's entry, though the identities are equal.
+
 **The cache folder.** `MorkConfig` gains `cache_dir`, read once at init, which the client fills from `--cache` or from
 `mork_core_cache_folder(out, capacity)`, the counterpart of `mork_core_player_folder`, as it fills `player_dir`
 (D-GFA2WEPZTFD5MWA7: a path the contract states is the core's, written whole into a buffer the caller lends).
@@ -298,37 +305,65 @@ lacks. A client with no cache folder and no `--cache` fails to start, as one wit
 so the full digest is the key. The structural identity still keys what a world's stored data depends on: the save
 (slice 11), and a client's cache of a world's data is checked against it (decided below).
 
-**Placed by one rename, verified at every load.** An entry is written beside its name as
-`<name>.partial-<process id>`, and renamed onto its name. A rename of one file is atomic on Linux and on Windows
-(std's rename replaces the target, and std opens files sharing delete), so the cache needs no lock: two clients
-placing one key write the same verified bytes, and a reader sees an old whole entry, a new whole one, or none.
+**Placed by one rename, verified at every load.** Each placing writes its own temporary file beside the name,
+`<name>.partial-<process id>-<n>`, where `n` is a per-process counter, created exclusively (`create_new`; a name
+that exists is skipped for the next `n`), so no two writers, in one process or in two, ever share one. The writer
+writes the payload, closes the file and renames it onto the name; on any failure it removes its own temporary
+file and no other. A rename of one file is atomic on Linux and on Windows (std's rename replaces the target, and
+std opens files sharing delete), so the cache needs no lock, and a reader sees an old whole entry, a new whole one,
+or none. Two placings of one key may write different bytes: the identity is of the parsed values, while the payload
+keeps each file's text (`core/src/identity.rs#MorkContentIdentity::of`, `core/src/content/shared.rs#SharedContent`),
+so two independently verified payloads of one key may replace each other, and either is a valid entry.
 The build tools' placing (`tools/support/src/placing.rs`, D-6APLHSJFZUOZ2F3A) is for folders and stays theirs.
-Only a payload the one load verified as its key is placed. A load by identity reads the entry through the one load
-again and compares; an entry that no longer loads as its key is removed. The cache refuses (malformed input) what
-does not verify, and never keeps it.
+Only a payload the one load verified as its key is placed. A load by identity first takes the entry's size from
+its metadata and refuses one past `MAX_SHARED_CONTENT_BYTES` before allocating, then reads at most that many bytes
+plus one (a file that grew since is refused too), runs the one load and compares; an entry that is too large or no
+longer loads as its key is removed. The cache refuses (malformed input) what does not verify, and never keeps it.
 
 **Bounded.** The number of entries is `client.json`'s `content_cache_entries`, held to a mechanism bound with a
-floor of 4. Recency is the entry's modification time, set at every load. The bound is enforced at placing only:
-placing past it removes the oldest files under `<cache>/content/`, entries of any owner or protocol and leftover
-partial files alike, but no partial file younger than an hour (a write takes milliseconds; an older one is a
-crash's leftover), and then an owner's folder it left empty, so that servers joined once leave no folders behind.
-An entry another process holds may be removed: a loaded block reads no file, so that costs a
-later fetch, not a fault.
+floor of 4. Recency is the entry's modification time, set at every load. The bound is enforced at placing, after the
+rename, by one scan of `<cache>/content/`:
+
+- **What counts.** Entries, of any owner or protocol, count toward the bound. Partial files do not: one younger than
+  an hour belongs to a write under way (a write takes milliseconds) and is left; an older one is a crash's leftover
+  and is removed. A writer holds at most one partial file at a time and removes its own on failure, so the young
+  ones are at most the placings under way, each bounded by `MAX_SHARED_CONTENT_BYTES`.
+- **Strict alone, eventual together.** A placing with no other at work leaves at most `content_cache_entries`
+  entries. Placings that overlap each prune what their scan saw, so together they may leave up to one entry over
+  the bound for each other placing under way; the next placing alone brings the count back. No lock is taken for
+  this: the excess is bounded by the placings under way and lasts until the next one.
+- **Bounded bookkeeping.** The scan keeps the newest `content_cache_entries` entries it has met in a fixed heap
+  ordered by modification time; an entry that falls out of it, being older than all kept, is removed at once. Its
+  memory is that heap and one path, however many owners and files the folder holds, and it is freed before the
+  placing returns.
+- **Owner folders.** An owner's folder the scan leaves empty is removed, so servers joined once leave no folders
+  behind.
+- **A removal that fails** (a file another program holds open on Windows, a folder made read-only) leaves that file,
+  writes the path and the system's error to the client's log, and does not fail the placing: the entry just placed
+  is whole and verified, and the next placing tries again. The cache can then stay over its bound only by files the
+  system will not let the client remove.
+
+An entry another process holds may be removed: a loaded block reads no file, so that costs a later fetch, not a
+fault.
 
 **Seeded from the client's own folder.** At start the client places its own `--content` folder through one call,
 `mork_core_content_seed(core, content_dir, out_identity)` (named for what it does, as `mork_core_cache_folder` is
 the folder's name): it loads the folder through the one load and
 places the payload as an `install` entry, replacing an entry of that identity (the folder is the player's own
 install), and returns the identity. A fresh client joining a base-content server, and single-player
-(D-B55FU43Y54ZJ5EEM: the same install on loopback), then fetch nothing.
+(D-B55FU43Y54ZJ5EEM: the same install on loopback), then fetch nothing. A seed that cannot read the folder fails as
+the content does today; one that cannot write the cache (no room, no permission) fails the start with
+`StartFailure::CacheUnusable`, whose plain text in `start_failures.json` says the game could not use its cache folder
+and that its output says which and why, and the client's log holds the folder and the system's error.
 
-**Loaded one way.** The content block is always loaded by identity: `mork_core_content_footprint` and
-`_content_load` take the core, an identity, the client's own content folder (for its local files) and the asset
-folder, and read the shared content from the cache entry. The entry is looked up under `install` and, while a
-join's content stage is open (`AwaitingContent`, part 4's fetch), under the announcing server's fingerprint, which
-the core took from the handshake; no call names an owner, so the client cannot reach one server's entry for
-another. One path to a loaded block, whatever filled the cache. `client.json` and the client's other local files
-are read from `content_dir` alone, by both `mork_core_load_settings` and the content load, and never from the cache.
+**Loaded one way.** The content block is always loaded by identity: `mork_core_content_footprint` and `_content_load`
+take the core, an identity, the client's own content folder (for its local files) and the asset folder, and read the
+shared content from the cache entry. The entry is looked up under `install` first and, while a join's content stage is
+open (`AwaitingContent`, part 4's fetch), under the announcing server's fingerprint, which the core took from the
+handshake; no call names an owner, so the client cannot reach one server's entry for another. The load records the
+origin of the entry it read in the held record (above). One path to a loaded block, whatever filled the cache.
+`client.json` and the client's other local files are read from `content_dir` alone, by both `mork_core_load_settings`
+and the content load, and never from the cache.
 
 **What a server can send is closed (D-KLDRXVXUNT5YLWRL).** A payload and an entry hold `SharedContent`'s files
 only, which are JSON read with `deny_unknown_fields`. Every local file, the UI script (`ui.json` and the Luau it
@@ -347,25 +382,53 @@ digest and the worldgen version as today. Content is then not judged equal or no
    `ChunkState` is to its bound, and read in place. No file name comes off the wire, and a new shared file is sent
    by construction. The net thread buffers it in the join's scratch, verifies it through the one load, and places
    it under the server's fingerprint. A payload that does not load in this build is declined with
-   `ContentUnusable` ("this client cannot run this server's content"); one that loads as another identity than
-   announced with `ContentMismatch` ("the server sent content that is not what it announced"), the announced and
-   the sent identities written to the client's log (D-WKXBE4UQWRSC7MZS). Either way nothing is placed. One
-   `ContentWant` a connection; a second is a protocol breach.
-3. The core's view shows the state `AwaitingContent` with the announcement. The C client releases its content block
-   if it holds another identity (no session is open), sizes and loads one for the announced identity, and calls
-   `mork_core_join(core)`, which sends Join and is `BadState` unless the held identity is the announced one. A load
+   `ContentUnusable`; one that loads as another identity than announced with `ContentMismatch`. Either way nothing
+   is placed. A placing that fails for the cache's own sake (no room, no permission) ends the join as
+   `MorkFailure::Cache`, not a decline: the server is not at fault. One `ContentWant` a connection; a second is a
+   protocol breach.
+3. The core's view shows the state `AwaitingContent` with the announcement, and `held_content_matches`, a byte, 1
+   when the held content is the announced identity from an origin this server may use (`install` or its
+   fingerprint, "Each server's content is kept apart"). When it is 0, the C client releases its content block (no
+   session is open), sizes and loads one for the announced identity, which reads this server's entry or the
+   install's, and prepares what depends on content alone (the actors' meshes, the palette's colours). It then calls
+   `mork_core_join(core)`, which sends Join and is `BadState` unless the held content matches by identity and
+   origin. A load
    that fails hands its out `MorkDecline` (part 3) to `mork_core_decline_join(core, decline)`, which sends
    `Declined` with it, or ends the connection without one for `MorkDecline_None`. A wanted asset pack that the
    given asset folder lacks, or holds at another digest, is such a failure: the load sets `AssetPackMissing`
    (part 2's rule, as task 3 built it), and the join is declined with it; nothing is fetched.
 4. Only then does the server ask the sim for a seat, so a client fetching content holds no seat, as a client that
    declines holds none today.
+5. On `Welcome` the view shows `Connected`, and the session is made as today: `mork_core_session_footprint` and
+   `mork_core_session_begin`, which needs `Connected` and builds the replica from `Welcome`'s terrain seed
+   (`capi/src/state.rs#CoreApi::begin_session`). Content and what depends on it alone are prepared before Join; the
+   session, its block and the world in it only after Welcome.
+
+A disconnect during `AwaitingContent` gives up the join as one during `Connecting` does (the view shows `Closing`,
+then `Closed`); the held content stays held, and a later connect starts the content stage again.
+
+**What each new failure tells the player and the log** (D-WKXBE4UQWRSC7MZS). The screen gets the plain text, the
+log the detail. Declines carry their detail through task/decline-detail's one mechanism (U-AOFUG2QT6VNTECGN, which
+makes every decline log on both sides what differed); task 5 builds on it and adds no logging path of its own, and
+the cache failures below use the same mechanism on the client's side.
+
+| Failure | On screen | In the log |
+|---|---|---|
+| `ContentUnusable`, a payload that does not load in this build | `declines.json`'s `content_unusable` | the one load's error: the file and the value it refused |
+| `ContentMismatch` | `declines.json`'s new `content_mismatch`: the server sent other content than it announced; try again, or tell the server's host | the announced identity and the sent one |
+| `AssetPackMissing` | `declines.json`'s `asset_pack_missing` | the load's `why`: the pack, the digest wanted and the one found |
+| the cache cannot be written or read during a join | the base UI's own stage for `MorkFailure_Cache`, as it has one for the known servers file: the game could not use its cache folder; its output says which | the folder or file and the system's error |
+| the cache cannot be written at start | `start_failures.json`'s `cache_unusable` | the folder and the system's error |
+| a cache file that could not be removed | nothing: play goes on | the path and the system's error |
+
+The scenario tests read the log for each of these, not only the code and the `why`.
 
 **Connect needs no content.** The net task no longer reads the held identity, so `mork_core_connect` with no
 content held is no longer `BadState`, and `mork_core_content_release` no longer refuses while the view shows
-`Connecting` or `Closing`: both rules (part 3) guarded that read. Release stays `BadState` while a session is open
-or ending, and a session still needs held content of the announced identity. The C client opens its world and its
-actors' scenes once the content is held, after `AwaitingContent`, not at start.
+`Connecting` or `Closing`: both rules (part 3) guarded that read. The two session guards stay: release is `BadState`
+while a session is open or `Ending`, and a session needs held content of the announced identity. The C client
+prepares content-bound state once the content is held, in `AwaitingContent`, and opens its world in the session
+after Welcome, not at start.
 
 **The fetch's bytes on the client (D-VJ4AJBXXRDPTBKNA).** The payload is held in the join's scratch on the net
 thread, which already reads and writes the pins, bounded by `MAX_SHARED_CONTENT_BYTES`; the one load's parse is the
@@ -416,15 +479,25 @@ In `server/tests/scenarios/` (a new `cache.rs` beside `handshake.rs`), each agai
 - **Another server's content:** a client seeded from the base set joins a server of the `skewed` set, fetches it,
   and plays on the server's palette (held identity, the block table in `mork_core_content`).
 - **Seeded:** a client seeded from the base set joins a base server with no fetch.
-- **Per server:** a client that fetched the `skewed` set from one server fetches it again from a second server of
-  the same set, though the cache holds that identity; the cache then holds an entry under each server's fingerprint.
+- **Per server:** a client that fetched and holds the `skewed` set from one server leaves it and, without a restart,
+  connects to a second server of the same set: `held_content_matches` is 0, it releases and fetches again, though the
+  identity is held and cached, and joins; the cache then holds an entry under each server's fingerprint.
+- **Per server, a forged identity:** a second server announcing the identity the client holds from the first
+  (`start_server_announcing`), as a forged digest would, while sending its own content: the client does not reuse
+  what it holds, fetches, and declines with `ContentMismatch`.
 - **Refusal:** a server announcing an identity its payload does not have (`start_server_announcing` with a changed
-  full digest) is declined with `ContentMismatch`, and the cache gains no entry.
+  full digest) is declined with `ContentMismatch`, the cache gains no entry, and the client's log holds both
+  identities.
 - **Unusable:** a payload that does not load in the client's build (a scripted server sending a value past a bound)
-  is declined with `ContentUnusable`, and the cache gains no entry.
+  is declined with `ContentUnusable`, the cache gains no entry, and the client's log names the file and the value.
 - **Missing asset pack:** a client whose given asset folder lacks a pack the server's content wants declines with
-  `AssetPackMissing` and fetches no asset pack; the test reads the decline code and the load's `why`, which names
-  the pack.
+  `AssetPackMissing` and fetches no asset pack; the test reads the decline code and the client's log, which names
+  the pack and both digests.
+- **Cache unusable:** a client whose cache folder cannot be written fetches, fails the join as `MorkFailure_Cache`,
+  sends no decline, and its log names the folder and the system's error.
+- **Leaving while the content stage waits:** a disconnect in `AwaitingContent` ends in `Closed` with the content
+  still held; the content can then be released (`Closing` and `Closed` with no session), and a second connect
+  fetches nothing and joins.
 - **No asset folder:** a client loading with a null `assets_dir` joins and holds no kinds.
 - **Closed fetch (D-KLDRXVXUNT5YLWRL):** a server whose folder has another `ui.json`, UI script and `client.json`
   sends none of them; the client's held local content and UI script are its own folder's.
@@ -442,13 +515,26 @@ Core and C API tests, in their tasks:
 - **Reordering changes no identity:** two `assets.json` texts listing the same asset packs in different orders
   parse to equal identities.
 - **The eviction bound:** placing past `content_cache_entries` removes the oldest by modification time, of any
-  owner, leaves a young partial file and removes an owner's folder it emptied, and a load refreshes an entry's time.
+  owner, leaves a young partial file and removes an old one, removes an owner's folder it emptied, and a load
+  refreshes an entry's time.
+- **At capacity, together:** placings started together into a full cache, from threads of one process and from two
+  processes, each leave a whole entry of their own key; the count is within the bound plus the placings that
+  overlapped, and one more placing alone brings it to the bound.
+- **Many partial files:** a cache holding more young partial files than its bound keeps them and still holds the
+  entries to the bound; old ones are removed.
+- **An oversized entry** (past `MAX_SHARED_CONTENT_BYTES` on disk) is refused and removed by its size, without being
+  read whole.
+- **A removal that fails** (a read-only owner folder): the placing succeeds, and the log names the file.
+- **Temporary files:** two placings of one key in one process use two temporary files, and a failed placing leaves
+  no temporary file of its own and touches no other's.
 - **Owners kept apart:** an entry placed under one server's fingerprint is not found for another server, and an
   `install` entry is found for any.
 - **The cache folder on Windows:** `%LOCALAPPDATA%\mork`, beside `the_player_folder_is_under_appdata`.
-- **C API:** a content load leaves no net heap; release is `BadState` while any session is open (task 3); connect
-  with no content held is accepted, and release during `Connecting` is not refused (task 5); a join before the
-  announced content is held is `BadState`; each failure of part 3's table sets its `MorkDecline` (task 3).
+- **C API:** a content load leaves no net heap; release is `BadState` while any session is open (task 3) and
+  throughout `Ending` (task 5); connect with no content held is accepted, and release during `Connecting` and during
+  `Closing` with no session is not refused (task 5); a join before the announced content is held, or with content
+  of the announced identity from another server's entry, is `BadState`; each failure of part 3's table sets its
+  `MorkDecline` (task 3); a seed into an unwritable cache fails with the start failure's code.
 
 ### 6. Splitting
 
@@ -567,7 +653,8 @@ Each is made by the lead on main as its task lands.
   carries no content; releasing it while any session is open is an error; the footprint and load name the decline;
   it is loaded from the cache by identity (task 4); a fetch's bytes are the join's transient scratch on the net
   thread, and the release contract loses its `Connecting` and `Closing` clause, as `Command::Connect` no longer
-  borrows the held identity (task 5); the no-net-heap rule is held by a test of the whole load through the C API.
+  borrows the held identity; held content records its origin and serves a join only from `install` or the
+  announcing server (task 5); the no-net-heap rule is held by a test of the whole load through the C API.
 - **D-6APLHSJFZUOZ2F3A** (task 3): its last Consequence becomes: the client's own "no unpacked assets" line stays
   product output, for a client with no asset folder, which joins and draws no actors; a folder given but lacking a
   wanted pack declines the join with `AssetPackMissing` (task 5).
