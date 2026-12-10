@@ -302,3 +302,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: review 29 filed (be118adb; 0 Must, 7 Should, 5 Nit), its fixer started; the lead released ci-margin's owner hold at its merge (the fetched-once scenario's short view distance keeps its assertions), as the lead's call; merged task/content-cache and task/day deleted on the remotes, task/glow-shade pushed
 - 2026-12-10 drive: main green at 705b81b2 (CI 48525266803, both jobs, non-drawn steps 78 of 105 s): ci-margin, glue-folder and glow-draw merged
 - 2026-12-10 drive: review 29's fixes merged (1e68ddb6; not counted as a merge); main's CI next
+- 2026-12-10 drive: glow-shade's crowd still over budget after the cheap cut and binning (7 carriers: GPU 18-19 ms of 14); the fix (merge on CPU, cap, or accept) asked on drive-calls/2026-12-10-glow-crowd.ask.json, with the stray target/ folders and the demo branch; coder on the unblocked rest
