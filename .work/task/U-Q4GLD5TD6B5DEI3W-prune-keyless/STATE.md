@@ -47,6 +47,7 @@ Review, then CI (linux and windows) on the branch tip; then the lead merges and 
 - Criterion 2 (kept when not proven; test): prune-builds-test.sh adds keyless folders whose dep-info names a gone checkout (dead, removed), whose binary metadata names one (dead, removed), whose dep-info names a checkout that is there (live, kept), and whose dep-info names only a gone path of another key (unknown, kept), beside the existing keyless folder naming nothing (unknown, kept). Passes; with `built_from` disabled it fails ("a dry run named dead: …"). The stated limit, shown by the scratch workspace: `cargo test -p b --lib` of a crate with no workspace dependency, and a bin-only crate's tests, name the checkout only in executables' debug info and stay unknown; in mork that is `cargo test -p mork-harness` alone (or `--lib` of mork-test-support / mork-tool-support).
 - Criterion 3: `mise run check` passed, 41 s of its 60 s; the suite's "prune builds" step (`scripts/prune-builds-test.sh` under mise) passes. CI pending.
 - Real share, dry run with the change (2026-12-10): 7 dead folders, 50G; 0 unknown, as before the change: the five keyless folders of 2026-12-09 had already been removed by hand, so none remains to show.
+- Merged to main as 8d107564 after main merged in (prune test and check 32 s); CI 48534583008 green on its rerun (74 of 105 s; the first try's linux job aborted on the join among seven, a known wall-clock flake, B-LCRKFUSRH743OFQ5). Lead's review of the script: the key match is the proof, unknown kept.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,9 +56,9 @@ Review, then CI (linux and windows) on the branch tip; then the lead merges and 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: amend D-KMHXC6H3SEWTS7QP: a folder with no record is judged by the path its build names (cargo dep-info or library metadata) whose key is the folder's name, by the same lookup; "no record" alone no longer makes a folder unknown, only no path of its key among those its build names
-- [ ] learning: a bare `cargo test` names the workspace's path only in the metadata of the workspace libraries it compiles (`*.rmeta`) and in executables' debug info; its dep-info (`deps/*.d`) names workspace sources relative to the workspace root, and only a `cargo build`'s uplifted `<profile>/*.d` names them absolutely
-- [ ] backlog: a keyless folder built only by `cargo test -p mork-harness` (no workspace dependency) stays unknown; reading the test executables' DWARF comp_dir, or recording the checkout from mise's env, would close it if such folders turn up
+- [x] decision (D-KMHXC6H3SEWTS7QP amended): amend D-KMHXC6H3SEWTS7QP: a folder with no record is judged by the path its build names (cargo dep-info or library metadata) whose key is the folder's name, by the same lookup; "no record" alone no longer makes a folder unknown, only no path of its key among those its build names
+- [x] learning (L-F2KTXHF442YSOWH6): a bare `cargo test` names the workspace's path only in the metadata of the workspace libraries it compiles (`*.rmeta`) and in executables' debug info; its dep-info (`deps/*.d`) names workspace sources relative to the workspace root, and only a `cargo build`'s uplifted `<profile>/*.d` names them absolutely
+- [x] backlog (B-U7SU63QMODFICWIE): a keyless folder built only by `cargo test -p mork-harness` (no workspace dependency) stays unknown; reading the test executables' DWARF comp_dir, or recording the checkout from mise's env, would close it if such folders turn up
 
 ## Log
 - 2026-12-10 initialized
