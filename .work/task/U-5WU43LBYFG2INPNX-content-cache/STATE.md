@@ -29,10 +29,12 @@ core's, written into a lent buffer (D-GFA2WEPZTFD5MWA7). Built in five parts, ea
 
 
 ## Next
-CI on this branch (parts 4 and 5 together: the C client must follow the C API in the same commit). Locally, 7 of
-12 content tests of `c_api` failed with "assets/.unpacked: the folder is laid out otherwise: unpack it again", a
-stale local unpack (the assets folder, not the cache), unconfirmed before the weekly budget ran out: CI decides.
-Then: the client manual's `--cache`, the scripted-client handoff note, the perf line by bare `mise run deploy`.
+Review and finalize. Handoff to task 5 (the join's content stage), for the scripted client
+(`server/tests/support/mod.rs`): each `ScriptedClient` holds its own cache in a `Scratch`, so no two tests share
+entries; `load_content` seeds from the test content and loads by the seeded identity, and `untidy` panics on any
+note, as a cache only its own client touches has nothing it cannot tidy. Task 5 passes the server's fingerprint where
+`CoreApi::content_source` now gives `server: None`, reads `Held.origin` (its `#[expect(dead_code)]` goes), and gives
+the scripted client the content stage; a test that wants a server's entry places it through the join, not by hand.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
