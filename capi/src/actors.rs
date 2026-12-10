@@ -31,6 +31,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::ActorWire;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::day::Day;
 use mork_core::world::worldgen::MorkWorldgen;
 
 use crate::remotes::{Easing, Remotes};
@@ -177,11 +178,12 @@ impl ContentFiles {
         Ok(Self { shared, origin, references, budget_bytes, kinds })
     }
 
-    /// Places the content in `arena`, the record first, then the kinds.
+    /// Places the content in `arena`, the record first, then the day, then the kinds.
     fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
         let content = arena.place(MorkContent::of(&self.shared, self.references))?;
+        let day = arena.place(self.shared.time().day())?;
         let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds)).transpose()?;
-        Ok(Held { content, rigs, origin: self.origin })
+        Ok(Held { content, day, rigs, origin: self.origin })
     }
 
     /// Fails unless a block of `bytes` is within the client's budget for it.
@@ -232,10 +234,12 @@ impl From<ActorError> for MorkResult {
     }
 }
 
-/// Loaded content, in the content block: the record, and the kinds when an asset folder was given.
-/// The record's identity is the one a session's world must announce (D-VJ4AJBXXRDPTBKNA).
+/// Loaded content, in the content block: the record, the day the sky is computed from, and the
+/// kinds when an asset folder was given. The record's identity is the one a session's world must
+/// announce (D-VJ4AJBXXRDPTBKNA).
 struct Held<'a> {
     content: &'a MorkContent,
+    day: &'a Day,
     rigs: Option<Rigs<'a>>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
@@ -305,6 +309,11 @@ impl Actors {
     /// The held content's record.
     pub fn content(&self) -> Option<&'static MorkContent> {
         self.content.as_ref().map(|held| held.content)
+    }
+
+    /// The held content's day: its game time factor, start and phases.
+    pub fn day(&self) -> Option<&'static Day> {
+        self.content.as_ref().map(|held| held.day)
     }
 
     /// The held kinds: none while no content is held, or content was loaded without an asset folder.

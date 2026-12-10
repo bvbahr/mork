@@ -3,7 +3,6 @@ use serde::Deserialize;
 use super::{Content, LocalFile, MAX_WINDOW_EDGE, WindowContent, at_least, between, within};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::world::coords::WORLD_HEIGHT_METRES;
-use crate::world::light::MAX_LIGHT;
 
 /// The most viewpoints a scripted camera flies.
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
@@ -47,7 +46,6 @@ pub struct ViewContent {
     /// sRGB: what the window shows around the world's picture where their shapes differ.
     pub letterbox: [u8; 3],
     pub fov_y_degrees: f32,
-    pub sky: SkyContent,
     pub fog: FogContent,
     pub light: LightCurveContent,
     pub actor_light: ActorLightContent,
@@ -63,27 +61,6 @@ pub struct CrosshairContent {
     pub aimed: [u8; 3],
     /// sRGB, while none is.
     pub unaimed: [u8; 3],
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct SkyContent {
-    /// sRGB; the fog fades to it too.
-    pub colour: [u8; 3],
-    /// How bright the sky is, of `MAX_LIGHT`: sky light is seen scaled by it.
-    pub level: u8,
-    /// The direction the sun shines from, which lights the actors; the terrain is lit by its
-    /// light levels alone.
-    pub sun: [f32; 3],
-}
-
-impl SkyContent {
-    /// `sun` as a unit vector; `None` when it has no length to divide by, which validation refuses.
-    #[must_use]
-    pub fn sun_direction(&self) -> Option<[f32; 3]> {
-        let length = self.sun.iter().map(|d| d * d).sum::<f32>().sqrt();
-        length.is_normal().then(|| self.sun.map(|d| d / length))
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -116,6 +93,17 @@ pub struct ActorLightContent {
     pub sun: f32,
     pub sky_below: f32,
     pub sky_above: f32,
+    /// The direction the sun shines from; the terrain is lit by its light levels alone.
+    pub sun_from: [f32; 3],
+}
+
+impl ActorLightContent {
+    /// `sun_from` as a unit vector; `None` when it has no length to divide by, which validation refuses.
+    #[must_use]
+    pub fn sun_direction(&self) -> Option<[f32; 3]> {
+        let length = self.sun_from.iter().map(|d| d * d).sum::<f32>().sqrt();
+        length.is_normal().then(|| self.sun_from.map(|d| d / length))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -162,7 +150,6 @@ impl Content for ViewContent {
         within("render.width", self.render.width, MAX_WINDOW_EDGE)?;
         within("render.height", self.render.height, MAX_WINDOW_EDGE)?;
         between("fov_y_degrees", self.fov_y_degrees, MIN_FOV_Y_DEGREES, MAX_FOV_Y_DEGREES)?;
-        between("sky.level", u32::from(self.sky.level), 0, u32::from(MAX_LIGHT))?;
         let fog = self.fog;
         if !(0.0 <= fog.start_m && fog.start_m < fog.end_m && fog.end_m <= MAX_FOG_METRES) {
             return Err(format!(
@@ -171,8 +158,8 @@ impl Content for ViewContent {
             ));
         }
         between("camera.near_m", self.camera.near_m, MIN_NEAR_METRES, MAX_NEAR_METRES)?;
-        if self.sky.sun_direction().is_none() {
-            return Err(format!("sky.sun {:?} is not a direction", self.sky.sun));
+        if self.actor_light.sun_direction().is_none() {
+            return Err(format!("actor_light.sun_from {:?} is not a direction", self.actor_light.sun_from));
         }
         let light = self.light;
         if !(light.falloff > 0.0 && light.falloff <= 1.0 && (0.0..1.0).contains(&light.floor)) {
@@ -323,8 +310,9 @@ mod tests {
         let fov = |fov_y_degrees| ViewContent { fov_y_degrees, ..base.clone() };
         assert_eq!(fov(10.0).validate(), Err("fov_y_degrees 10 is outside 20..=120".to_owned()));
         assert!(fov(120.0).validate().is_ok() && fov(f32::NAN).validate().is_err());
-        let sun = |sun| ViewContent { sky: SkyContent { sun, ..base.sky }, ..base.clone() };
-        assert!(sun([0.0; 3]).validate().is_err() && sun([f32::NAN, 1.0, 0.0]).validate().is_err());
+        let sun_from =
+            |sun_from| ViewContent { actor_light: ActorLightContent { sun_from, ..base.actor_light }, ..base.clone() };
+        assert!(sun_from([0.0; 3]).validate().is_err() && sun_from([f32::NAN, 1.0, 0.0]).validate().is_err());
         let actor_sun =
             |sun| ViewContent { actor_light: ActorLightContent { sun, ..base.actor_light }, ..base.clone() };
         assert_eq!(actor_sun(1.1).validate(), Err("actor_light.sun 1.1 is outside 0..=1".to_owned()));

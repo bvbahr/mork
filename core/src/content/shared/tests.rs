@@ -72,7 +72,7 @@ fn the_base_set_is_under_a_quarter_of_what_a_payload_holds() {
 fn a_payload_cut_short_running_on_or_past_the_bound_is_refused() {
     let payload = test_shared().payload();
     let short = SharedContent::from_payload(&payload[..payload.len() - 1]).expect_err("cut short").to_string();
-    assert!(short.starts_with("dolls.json: the payload ends "), "{short}");
+    assert!(short.starts_with("time.json: the payload ends "), "{short}");
     let mut longer = payload.to_vec();
     longer.push(b' ');
     let longer = SharedContent::from_payload(&longer).expect_err("running on").to_string();
@@ -101,4 +101,11 @@ fn every_rule_between_shared_files_is_held_once_by_the_one_load() {
     let entry = base_dolls["kinds"].as_object().and_then(|kinds| kinds.values().next()).expect("a base doll").clone();
     let doll = changed(DollsContent::FILE, |dolls| dolls["kinds"]["missing:kind"] = entry);
     assert_eq!(doll, "dolls.json: unknown actor kind missing:kind");
+}
+
+/// A shared file's own refusal is named by its file, then the key and the value (`time.json`'s, for one).
+#[test]
+fn a_shared_files_refusal_names_the_file_the_key_and_the_value() {
+    let phase = changed(TimeContent::FILE, |time| time["day"]["phases"]["mork.test:night"]["sky_level"] = 16.into());
+    assert_eq!(phase, "time.json: day phase mork.test:night: sky_level 16 is outside 0..=15");
 }

@@ -342,13 +342,13 @@ impl ScriptedClient {
 
     /// Tells the server what the player wants for the tick after the last one heard; its sequence number.
     pub fn walk(&mut self, input: MoveInput) -> u32 {
-        let tick = self.view().last_server_tick + 1;
+        let tick = self.view().clock_tick + 1;
         self.send_input(tick, input)
     }
 
     /// `walk`, unless an input for the next tick has been sent already.
     pub fn walk_once_a_tick(&mut self, input: MoveInput) {
-        let tick = self.view().last_server_tick + 1;
+        let tick = self.view().clock_tick + 1;
         if tick > self.last_input_tick {
             self.last_input_tick = tick;
             self.send_input(tick, input);
@@ -362,7 +362,7 @@ impl ScriptedClient {
 
     /// Stands still and builds, at the tick after the last one heard; the input's sequence number.
     pub fn build(&mut self, build: Build) -> u32 {
-        let tick = self.view().last_server_tick + 1;
+        let tick = self.view().clock_tick + 1;
         self.send(tick, MoveInput::default(), Some(build))
     }
 
@@ -374,7 +374,7 @@ impl ScriptedClient {
     /// Stands still and makes the build `choose` picks, unless an input for the next tick has been
     /// sent already; whether it built.
     pub fn build_once_a_tick(&mut self, choose: impl FnOnce(&mut Self, u64) -> Option<Build>) -> bool {
-        let tick = self.view().last_server_tick + 1;
+        let tick = self.view().clock_tick + 1;
         if tick <= self.last_input_tick {
             return false;
         }
@@ -577,6 +577,11 @@ impl ScriptedClient {
 
     pub fn worker_timings(&mut self) -> (Distribution, Distribution) {
         self.core().worker_timings()
+    }
+
+    /// Drops every `Tick` datagram the core hears from now on, or no more of them, as if each were lost.
+    pub fn ignore_ticks(&mut self, ignore: bool) {
+        self.core().ignore_ticks(ignore);
     }
 
     fn core(&mut self) -> &mut CoreApi {
@@ -881,6 +886,7 @@ fn start_server_on(
         blocks: shared().table(),
         worldgen: shared().worldgen(),
         habitus_table: shared().actors().habitus_table(),
+        game_time_at_start_ms: u64::from(shared().time().day().start_ms()),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,

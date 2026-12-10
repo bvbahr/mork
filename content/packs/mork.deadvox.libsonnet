@@ -3,6 +3,7 @@ local ids = import '../packs.libsonnet';
 local contentPack = import '../lib/pack.libsonnet';
 
 local siteGeneration = import 'mork.deadvox.site-generation.libsonnet';
+local dayCycle = import 'mork.day-cycle.libsonnet';
 local contentPacks = [
   [ids.naturalWorld, import 'mork.natural-world.libsonnet'],
   [ids.buildingBlocks, import 'mork.building-blocks.libsonnet'],
@@ -20,5 +21,10 @@ local contentPacks = [
   'actors.json': {
     kinds: contentPack.merged(contentPacks, 'actors'),
     player: ids.body + ':player',
+  },
+  'time.json': {
+    // Game seconds a wall second (D-ACRGUUGY43XFEXGW): a game day in three real hours, a value of the game.
+    game_time_factor: 8,
+    day: dayCycle.day { phases: contentPack.keyed(ids.dayCycle, dayCycle.day.phases) },
   },
 }

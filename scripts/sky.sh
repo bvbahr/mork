@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Day and night evidence (slice/night, task 1), not a gameplay or budget scenario:
+# `sky.sh day|night|day-enclosed|night-enclosed` shoots, into sky-<set>-viewpoints in the run folder,
+# the viewpoints of that content set: the standing ones, the open sky and the cave among them, in a world
+# started at noon (content/sets/day.jsonnet) or at midnight (night.jsonnet); or a tunnel no light
+# reaches, deep in fog, then (day-enclosed.jsonnet, night-enclosed.jsonnet). bundle-run.sh's runs
+# sky-day, sky-night, sky-day-enclosed and sky-night-enclosed.
+set -euo pipefail
+shopt -s inherit_errexit
+. "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/frames.sh"
+case "${1:-}" in
+    day | night | day-enclosed | night-enclosed) ;;
+    *) echo "usage: sky.sh day|night|day-enclosed|night-enclosed" >&2; exit 2 ;;
+esac
+frames_run "sky-$1" "$1" 300 synced
