@@ -21,8 +21,10 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 - [ ] A review of the revised DESIGN.md; the owner's sheet: day-length, unlit-black, cone-shadows, criteria-wording
 - [x] 1. day (tracer); merges once day-length and unlit-black are answered
 - [x] 2. kit (tracer); merged a2437ca4 (CI 48488545529), closed ab7c37a9
-- [ ] 3. glow (tracer): the core half merged 716e4523 (task/glow U-5DWCWPASYBQVMSTS); the draw half is task/glow-draw
-  U-RPLKHXZCGF4SVGVI (the C API) and task/glow-shade U-YDHYHDBS33R24GMJ (the drawing); then the demo, the client manual, the note and the direction review
+- [ ] 3. glow (tracer): implemented and merged, the core half 716e4523 (task/glow U-5DWCWPASYBQVMSTS), the C API
+  082de421 (task/glow-draw U-RPLKHXZCGF4SVGVI), the drawing aa98af73 (task/glow-shade U-YDHYHDBS33R24GMJ; seven
+  carriers' GPU cost left to B-WW25B7AYDF52GNDP). Still to do: the demo, the client manual, the note and the direction
+  review
 - [ ] 4. hand
 - [ ] 5. check
 - [ ] 6. beam (once cone-shadows is answered)
@@ -116,8 +118,9 @@ Perf: on the reference machine, against the standing run: the grid and actor-lig
 (`MorkTiming`, new timings) and the jobs per second while two carriers walk as the held volume streams (the mesh jobs
 contending); publication latency in pumps, p50 and p99; the bytes uploaded a frame for the slots; the session block's
 and the GPU's bytes for the slots; the GPU per frame and the frame thread CPU in the night shot run with one and with
-two carriers, and in a shot of a test set with `MAX_ACTORS` carriers (the most the slots hold) for the light loop. A
-light loop that shows is binned by tile (backlog if it fits rob1's share).
+two carriers, and in a shot of a test set with `MAX_ACTORS` carriers (the most the slots hold) for the light loop. The
+light loop's cost with a crowd in view was met by merging overlapping lights on the CPU, not by GPU tile binning
+(D-DM4OXZNMGQ7R2LQA); what is left of a view-covering grid's GPU cost is B-WW25B7AYDF52GNDP.
 
 ### 4. hand: choosing what is wielded (DESIGN part 4)
 Changes:

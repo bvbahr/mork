@@ -51,8 +51,11 @@ use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::{Scratch, thread_live_bytes};
 
-/// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
-pub const STEP_LIMIT: Duration = Duration::from_secs(20);
+/// Longest any scenario step may take; a step that needs more is a hang, not a slow link. It is a
+/// hang guard, far above any step's time on a loaded host or a shared runner, never a bound on how
+/// fast a step is (slice/test-shape, which replaces it with the suite's one hang guard; at 20 s it
+/// was twice the join among seven's 10 to 11 s on CI and aborted it).
+pub const STEP_LIMIT: Duration = Duration::from_secs(60);
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Where this process's scenarios keep their crash log. The hook aborts the process after writing
@@ -530,15 +533,23 @@ impl ScriptedClient {
     }
 
     /// The light each figure drawn is drawn by after a frame of the actors, as `others` steps it, as the C
-    /// client reads it from the view's rows, the player's own among them.
-    pub fn figures_lit(&mut self) -> Vec<MorkActorLight> {
+    /// client reads it from the view's rows: the player's own, if it is drawn, and each other player's.
+    pub fn figures_lit(&mut self) -> (Option<MorkActorLight>, Vec<MorkActorLight>) {
         let at = self.player().position;
         assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
         let actors = self.core().actors().expect("the core runs");
         let view = actors.view().expect("a session holds actors");
         // SAFETY: the view is valid until the next actors call, and this reads it at once.
-        let lights = unsafe { std::slice::from_raw_parts(view.lights, view.rows as usize) };
-        lights.to_vec()
+        let (lights, handles) = unsafe {
+            let rows = view.rows as usize;
+            (std::slice::from_raw_parts(view.lights, rows), std::slice::from_raw_parts(view.handles, rows))
+        };
+        let own = actors.own();
+        let mut lit = (None, Vec::new());
+        for (light, handle) in lights.iter().zip(handles) {
+            if Some(*handle) == own { lit.0 = Some(*light) } else { lit.1.push(*light) }
+        }
+        lit
     }
 
     /// The light slots as the C client reads them (`mork_core_light_slots`), after a pump; borrowed
@@ -546,6 +557,19 @@ impl ScriptedClient {
     pub fn light_slots(&mut self) -> MorkLightSlots {
         self.view();
         self.core().light_slots().expect("a session's world is held")
+    }
+
+    /// A frame of the C client's (`client/src/window_main.c`) as the slots see it: a pump, a frame
+    /// of the actors and their view read, and the light slots read and taken as their mirror copies them. The slots as
+    /// read, borrowed until the next pump.
+    pub fn light_frame(&mut self) -> MorkLightSlots {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        // The actors' view, which the client reads every frame to draw them.
+        std::hint::black_box(self.core().actors().expect("the core runs").view().expect("a session holds actors"));
+        let slots = self.core().light_slots().expect("a session's world is held");
+        assert_eq!(self.core().light_slots_taken(slots.sequence), MorkResult::Ok);
+        slots
     }
 
     /// Says the client has copied the light slots' changes through `through`.
@@ -595,6 +619,18 @@ impl ScriptedClient {
             }
         }
         heights.into_iter().flatten().collect()
+    }
+
+    /// What the player's own figure is composed from after a frame of the actors, seen from outside.
+    pub fn own_input(&mut self) -> ActorInput {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let view = actors.view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        let handles = unsafe { std::slice::from_raw_parts(view.handles, view.rows as usize) };
+        let row = handles.iter().position(|handle| Some(*handle) == actors.own()).expect("the own actor is drawn");
+        actors.input_at(row).expect("a drawn row")
     }
 
     /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.

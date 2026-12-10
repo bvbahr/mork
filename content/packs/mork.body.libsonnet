@@ -31,8 +31,14 @@
       },
       // A build's strike poses the spine and all above it, so the legs walk on under it; it fades in over the
       // jab's 90 ms wind-up and out over as long at the end of its recovery. The jab strikes with the left
-      // fist, so the left shoulder takes the pitch the spine leaves.
-      action: { bone: 'spine', fade_ms: 90, aim: { breaking: 'upperArm.L', placing: 'upperArm.L' } },
+      // fist, so the left shoulder takes the pitch the spine leaves, up to 25 degrees above level: aimed more
+      // steeply up, the jab swings the arm across the eye, nearer it than the near plane (the owner's cap-aim,
+      // 2026-12-10; 25 is the steepest the first-person sweep finds clear, core/tests/first_person.rs).
+      action: {
+        bone: 'spine',
+        fade_ms: 90,
+        aim: { breaking: 'upperArm.L', placing: 'upperArm.L', up_limit_degrees: 25 },
+      },
       // Seen from its own eyes the doll draws no neck and no head, which the eye sits in; the chest, the arms
       // and the legs stay in view below the eye.
       first_person: { hides: ['neck', 'head'] },

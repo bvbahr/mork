@@ -119,7 +119,7 @@ fn config() -> MorkConfig {
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
         cache_dir: idle_cache().as_ptr(),
-        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
+        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
         pump: client.pump,
         content_cache_entries: client.content_cache_entries,
     }
@@ -784,8 +784,15 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
 /// What `mork_core_light_slots` writes, or its error, for which it writes nothing.
 fn light_slots(core: *mut MorkCore) -> Result<MorkLightSlots, MorkResult> {
     let unwritten = MorkLightSlots {
-        slots: [MorkLightSlot { actor: 7, incarnation: 7, level: 7, colour: [7.0; 3], corner: [7; 3], bytes: null() };
-            MORK_LIGHT_SLOTS as usize],
+        slots: [MorkLightSlot {
+            actor: 7,
+            incarnation: 7,
+            level: 7,
+            colour: [7.0; 3],
+            corner: [7; 3],
+            bytes: null(),
+            merges: 7,
+        }; MORK_LIGHT_SLOTS as usize],
         live: 7,
         changed: 7,
         sequence: 7,

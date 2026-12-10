@@ -579,14 +579,17 @@ deployed_with 5 "a deploy of a run that failed whose logs came back whole" whole
 
 # A checkout's harness outside the suite, a deploy's among them, runs through cargo, which the suite's
 # MORK_HARNESS skips: one deploy runs both stand-ins that way, and env.sh's `harness` is asked once
-# without it. Each builds nothing outside the build folder, so no target/ appears in this checkout
-# (L-OWVC7D42TOTTMAQK); a warm cargo run costs a fraction of a second a call.
-[ -e "$here/target" ] && had_target=1 || had_target=0
+# without it. Each builds nothing outside the build folder, so nothing is written under this checkout's
+# target/ (L-OWVC7D42TOTTMAQK), whether or not a stray one from before is there: a file in it newer
+# than the marker made before them fails; a warm cargo run costs a fraction of a second a call.
+built_since=$work/before-cargo
+touch "$built_since"
 MORK_HARNESS='' deployed_with 0 "a deploy whose harness runs through cargo" whole 0 status run/client-test.log provenance
 named=$(MORK_HARNESS='' harness stamp part "$template/provenance" name) || named="the harness failed"
 [ "$named" = deploy-test ] \
     || { echo "measure-test: env.sh's harness through cargo named the bundle '$named', not deploy-test" >&2; failed=1; }
-[ "$had_target" = 1 ] || [ ! -e "$here/target" ] \
-    || { echo "measure-test: the harness through cargo built in $here/target, outside the build" >&2; failed=1; }
+written=$(find "$here/target" -newer "$built_since" -print -quit 2> /dev/null || true)
+[ -z "$written" ] \
+    || { echo "measure-test: the harness through cargo built in $here/target ($written), outside the build" >&2; failed=1; }
 
 exit "$failed"

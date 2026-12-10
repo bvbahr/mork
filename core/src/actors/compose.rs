@@ -81,11 +81,20 @@ pub struct DollInput {
     pub action: Option<Action>,
 }
 
-/// A build a figure plays: what it does, and seconds since it took effect.
+/// A build a figure plays: what it does, seconds since it took effect, and the seconds into it at which it was cut
+/// short, if it was: from there it fades out over the layer's fade, as a build the server refused does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Action {
     pub kind: BuildKind,
     pub seconds: f64,
+    pub cut: Option<f64>,
+}
+
+impl Action {
+    /// A build of `kind`, `seconds` into it, playing on to its clip's end.
+    pub const fn playing(kind: BuildKind, seconds: f64) -> Self {
+        Self { kind, seconds, cut: None }
+    }
 }
 
 /// Everything compose needs to work in, placed once for the largest rig it serves and reused for
@@ -226,8 +235,8 @@ impl Doll<'_> {
     /// authored speed being where its blend from the idle completes; faded toward the airborne pose by
     /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`; its upper body faded to the strike of
     /// `doll.action`; bent by `doll.pitch`, each pitch bone its share of looking up or down and no further than its
-    /// joint allows; and the strike's shoulder turned by what of the pitch the bones below it did not take. A mob's attack,
-    /// flinch and head yaw do not reach the doll.
+    /// joint allows; and the strike's shoulder turned by what of the pitch, up to the strike's upward limit, the bones
+    /// below it did not take. A mob's attack, flinch and head yaw do not reach the doll.
     ///
     /// # Panics
     /// If the rig is larger than `scratch` was placed for.
@@ -261,7 +270,7 @@ impl Doll<'_> {
             self.turn_lower_body(&mut pose, doll.lower_body_turn);
         }
         let strike = doll.action.and_then(|action| {
-            let weight = self.action.weight(action.seconds, self.clips.action(action.kind).span);
+            let weight = self.action.weight(action, self.clips.action(action.kind).span);
             (weight > 0.0).then_some((action, weight))
         });
         // The striking shoulder's turn in the actor's frame before the pitch bends what carries it.
@@ -346,9 +355,11 @@ impl Doll<'_> {
     }
 
     /// Turns the striking `shoulder`, whose turn in the actor's frame was `level` before the pitch bent what carries
-    /// it, `weight` of the way to `level` turned by the whole `pitch` radians about the actor's sideways axis: it
-    /// takes whatever of the pitch the bones below it did not, so the strike follows the look. Held to its limits.
+    /// it, `weight` of the way to `level` turned by the whole `pitch` radians about the actor's sideways axis, or by
+    /// the action's upward limit when the look is steeper: it takes whatever of that the bones below it did not, so
+    /// the strike follows the look. Held to its limits.
     fn aim(&self, pose: &mut Pose<'_>, shoulder: usize, level: &Mat3, pitch: f64, weight: f64) {
+        let pitch = pitch.min(self.action.aim_up_limit);
         if pitch == 0.0 {
             return;
         }

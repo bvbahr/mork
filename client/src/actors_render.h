@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "carried.h"
 #include "sky.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
@@ -27,6 +28,12 @@ typedef struct ActorLighting {
     LightCurve curve;
 } ActorLighting;
 
+/* An actor's light as its vertex stage takes it: the sky light and the block light its body stands in. */
+typedef struct ActorLightLevels {
+    float sky;
+    float block;
+} ActorLightLevels;
+
 typedef struct ActorsRenderer {
     sg_pipeline actor_pipeline;
     ActorLighting lighting;
@@ -40,6 +47,10 @@ typedef struct ActorsRenderer {
     sg_view palette_view;
     sg_sampler nearest;
     sg_buffer placements;
+    /* Each row's light, as the vertex stage takes it, and the actors there is room for. */
+    sg_buffer lights;
+    ActorLightLevels *light_levels;
+    uint32_t capacity;
     /* Each kind's rows as last uploaded: what is drawn, until the next upload. */
     MorkKindRange drawn[MORK_MAX_ACTOR_KINDS];
 } ActorsRenderer;
@@ -58,8 +69,9 @@ void actors_render_shutdown(ActorsRenderer *renderer);
    stay drawn until the next upload, so the view may be gone by the draw. */
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
-/* Inside the world's pass, under the frame's sky. */
-void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky);
+/* Inside the world's pass, under the frame's sky, lit by the carried lights `seen` lists from `carried`. */
+void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
+                        const CarriedLights *carried, const CarriedUniforms *seen);
 
 /* The load last uploaded: the actors drawn, the triangles their meshes hold, and the bones posed. */
 typedef struct ActorsLoad {

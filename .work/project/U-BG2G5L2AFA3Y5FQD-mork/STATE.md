@@ -44,8 +44,8 @@ starts in shared-world, because the first slice already loads content; moddable 
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - task/ci-margin (U-G4R6FGL2KAJZFM7K, from B-CL5LKDCO7HXV6JC7): CI's non-drawn steps cut from 94-108 s to 76-77 s of 105, no assertion weakened (L-UFLJ4CIJEFEELKTO); merged 2168117e.
 - task/glue-folder (U-3HS6YEHTWSZJPBCL, from B-3IAUGL2CP436LRAN): two measurement-glue runs of one checkout no longer clash, and no stray harness build outside the build folder (L-OWVC7D42TOTTMAQK); merged 92b90761.
-- task/prune-keyless (U-Q4GLD5TD6B5DEI3W, from B-3K5I5CQLJCEBRXZW): a build folder with no record is judged by the checkout its build names (D-KMHXC6H3SEWTS7QP amended); merged 8d107564.
-- task/fixtures-pin-key (U-DYQW6DT2VB2C6H3Y, from B-5HU4C6VACFLMA4PG): reference.pin keys the fixtures, so a label-only change remakes them; merged c4c57fa5.
+- task/prune-keyless (U-Q4GLD5TD6B5DEI3W, from B-3K5I5CQLJCEBRXZW): a build folder with no record is judged by the paths its build names and their ancestors (D-KMHXC6H3SEWTS7QP amended); merged 8d107564. It had no perf surface: a host's maintenance script, off the game and the suite, at a few tenths of a second per keyless folder it lists (its Harvest lacked the `perf:` line; review 30, finding 6).
+- task/fixtures-pin-key (U-DYQW6DT2VB2C6H3Y, from B-5HU4C6VACFLMA4PG): reference.pin keys the fixtures, hashed whole, so any edit to the pin, a label (a line's tag), a comment or a space, remakes them; merged c4c57fa5. It had no perf surface: a cache key, off the game and the suite's timed steps, whose one cost is a fixtures rebuild (about 200 s on CI) at each edit to the pin (its Harvest lacked the `perf:` line; review 30, findings 6 and 11).
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -310,3 +310,9 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/fixtures-pin-key merged (c4c57fa5) and closed; merge 3 of 3 since review 29: overarching review due
 - 2026-12-10 drive: main green at 0dedbe83 (CI 48542600823, both jobs, 80 of 105 s) after 7622c6e0's two aborts on the join among seven; review 30 filed (0 Must, 9 Should, 5 Nit), its fixer started; glow-shade held for the crowd call
 - 2026-12-10 drive: slice/test-shape opened from B-LCRKFUSRH743OFQ5 on the owner's word (top priority): wall-clock bounds out of the suite, performance in shared measured scenarios, test growth disciplined
+- 2026-12-10 drive: fix/review-30 merged (6e748dfc)
+- 2026-12-10 drive: applied the first-person, spawn-fetch, trials, glow and glow-crowd answers; opened task/first-person-calls (U-X2OJNCDQ2MVFOBQG) and task/spawn-next-column (U-EUOQQ7XVDVGEKYJS); deleted the demo branch (its commits were all in main) and the three stray target/ folders (306 MB)
+- 2026-12-10 drive: fix/step-limit merged (aa3f2b2a) ahead of slice/test-shape; test-shape's design back for a second pass after its review (4 Must, 14 Should, 7 Nit)
+- 2026-12-10 drive: task/first-person-calls merged (ecf4f170) and closed
+- 2026-12-10 drive (paused for a harness restart): spawn-next-column bb8c828b suite green on deb15 (105 s), CI on the branch pending, then merge and close (amend D-2A5W per its Harvest; close B-UZ6JVOUIAQ6NFHTB); glow-shade 316b592e held on drive-calls/2026-12-10-glow-merge; test-shape held on drive-calls/2026-12-10-test-shape
+- 2026-12-10 drive: merged spawn-next-column (c9adde8a, CI green) and glow-shade (aa98af73, CI green; owner merge-then-gpu, B-WW25B7AYDF52GNDP), both closed; with first-person-calls, merge 3 of 3 since review 30: overarching review 31 running; started task/step-ease (U-A6JUQW4VHHAANC7Q)

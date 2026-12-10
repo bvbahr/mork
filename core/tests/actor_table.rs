@@ -477,7 +477,7 @@ fn a_doll_ignores_a_mobs_attack_flinch_and_head_yaw() {
 #[test]
 fn a_dolls_build_plays_on_from_where_it_was_set_and_ends_with_its_clip() {
     with_one_doll(|rigs, table, handle, doll| {
-        let action = |kind, seconds| Some(Action { kind, seconds });
+        let action = |kind, seconds| Some(Action::playing(kind, seconds));
         let playing = |table: &Table<'_>| doll_input(table, rigs, handle).1.action;
         table.pump(rigs, 0.0, FAR, None).expect("pumped");
         let standing = table.palette_row(0).to_vec();
@@ -513,7 +513,7 @@ fn a_dolls_build_plays_on_from_where_it_was_set_and_ends_with_its_clip() {
     let (mob, _) = first_mob(&rigs);
     let handle = table.spawn(&rigs, mob, 3, FAR, 0.0).expect("room");
     let before = table.input_of(&rigs, handle).expect("a live mob");
-    table.set_action(handle, Some(Action { kind: BuildKind::Break, seconds: 0.1 })).expect("a mob takes the call");
+    table.set_action(handle, Some(Action::playing(BuildKind::Break, 0.1))).expect("a mob takes the call");
     assert_eq!(table.input_of(&rigs, handle).expect("a live mob"), before, "and ignores it");
 }
 

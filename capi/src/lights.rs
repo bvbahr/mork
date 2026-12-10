@@ -1,6 +1,8 @@
 //! The carried lights as the C client mirrors them (slice/night DESIGN part 3, "The C API"): a light
 //! slot for each actor the server's last frame told of, its published grid borrowed from the
-//! session block, and which slots changed since the client last said it had copied them.
+//! session block, and which slots changed since the client last said it had copied them. Lights of
+//! one colour that fit one grid are drawn as one (DESIGN part 3, "Merging"): the slot that draws
+//! them holds their merged grid and says which it draws, and the others are not live.
 
 use mork_core::replica::Replica;
 use mork_core::session::LIGHT_SLOTS;
@@ -52,11 +54,20 @@ pub struct MorkLightSlot {
     pub corner: [i32; 3],
     /// Its `MORK_CARRIED_LIGHT_BYTES` bytes, borrowed from the session block until the next pump.
     pub bytes: *const u8,
+    /// The other slots whose lights its bytes hold too, merged, a bit each; 0 for its own alone.
+    pub merges: u64,
 }
 
 impl MorkLightSlot {
-    const NONE: Self =
-        Self { actor: 0, incarnation: 0, level: 0, colour: [0.0; 3], corner: [0; 3], bytes: std::ptr::null() };
+    const NONE: Self = Self {
+        actor: 0,
+        incarnation: 0,
+        level: 0,
+        colour: [0.0; 3],
+        corner: [0; 3],
+        bytes: std::ptr::null(),
+        merges: 0,
+    };
 }
 
 /// The light slots, valid until the next pump (`mork_core_light_slots`).
@@ -65,7 +76,7 @@ impl MorkLightSlot {
 pub struct MorkLightSlots {
     /// By slot number.
     pub slots: [MorkLightSlot; MORK_LIGHT_SLOTS as usize],
-    /// A bit for each slot that holds a published light.
+    /// A bit for each slot that holds a published light the client draws: not one merged into another's.
     pub live: u64,
     /// A bit for each slot whose light was published or withdrawn since the changes the client took
     /// (`mork_core_light_slots_taken`), through `sequence`.
@@ -79,7 +90,7 @@ impl MorkLightSlots {
     pub fn of(replica: &Replica) -> Self {
         let mut out =
             Self { slots: [MorkLightSlot::NONE; MORK_LIGHT_SLOTS as usize], live: 0, changed: 0, sequence: 0 };
-        for view in replica.light_slots() {
+        for view in replica.drawn_lights() {
             let carried = view.carried;
             out.slots[view.slot as usize] = MorkLightSlot {
                 actor: u32::from(view.id),
@@ -88,6 +99,7 @@ impl MorkLightSlots {
                 colour: srgb(carried.colour),
                 corner: [carried.corner.x, carried.corner.y, carried.corner.z],
                 bytes: view.bytes,
+                merges: view.merges,
             };
             out.live |= 1 << view.slot;
         }

@@ -79,6 +79,7 @@ Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-
   - Slowest: `a_join_among_seven_idle_players_misses_no_tick` 21.9 s, then the view distance walked, 18.6 s.
   - Log: /tmp/claude-1002/s/904752232464/scratchpad/test-shape-suite.log (scratch).
 - CI baselines: run 48545518480 (suite 119 of 120 s, undrawn 78 of 105, nextest 57.5 s); 48542600823 (122 s); 48535547901 (121 s); 48538913471 (SIGABRT at world.rs:968, `STEP_LIMIT`); 48548226154 (the no-net-heap-after-fetch failure).
+- Stopgap merged aa3f2b2a: STEP_LIMIT 60 s (a hang guard). CI 48551232365 green, 91 of 105 s (the join among seven ran past 20 s and finished instead of aborting). Main's runs at db722032 had failed on it and once on the fetch heap test (B-NX7QXJ3SLDLTOPVP).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -110,8 +111,11 @@ Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 main's CI at db722032 failed once on allocation.rs's a_join_with_a_fetch_leaves_no_net_heap_on_the_client (3 MB left, passed on the same code before): a heap count read at a moment, after a 100 ms settle, may race a free; B-NX7QXJ3SLDLTOPVP; told to the designer for the inventory
 - 2026-12-10 round 1: DESIGN.md and PLAN.md written; the inventory covers settle windows and moment reads after the coordinator's report of CI run 48548226154
 - 2026-12-10 design review 1 (review-design-1.md): 4 Must, 14 Should, 7 Nit; design pass 2 answers each
 - 2026-12-10 design review 2 (review-design-2.md): 1 Must, 11 Should, 7 Nit; design pass 3 answers each: the size-keyed count is replaced by a thread test of the fetch stage's free, phases are timed and gated, the ledger is compiled in and grandfathered, MAD is cut
+- 2026-12-10 stopgap ahead of PLAN step 2 (main red on the join among seven twice): STEP_LIMIT 20 s -> 60 s, a hang guard only; step 2 still renames it and the other guards
+- 2026-12-10 design: pass 1 (5bb914d8), review 1 (4 Must, 14 Should, 7 Nit), pass 2 (4ddc2eea), review 2 (1 Must, 11 Should, 7 Nit), pass 3 (04bb6662) answering all; the lead checked pass 3's Must (no .await between the fetch's parse and its free, core/src/net/client.rs:326-347); the decision and seven calls to the owner on drive-calls/2026-12-10-test-shape
 - 2026-12-10 design pass 4: an independent check of the owner sheet's recommendations (1 agree, 6 with changes, 1 disagree), each point verified against the code: rate ceilings leave the suite for a pacer lower bound (pacer.rs charges after sending, so no whole-phase invariant), crowd and viewer targets pinned, breaches recorded failed at once with frozen references, the cadence's skip rule by exclusion and its costs stated, the CPU limits labelled as provisional coarse guards, the "any host" exceptions named; the sheet rewritten to match
 - 2026-12-10 design pass 4b: a second check of the sheet (4 agree, 4 with changes): the pacer check named a timing smoke check with matched events and a derived bound, coverage cursors per scenario that void, branch and bisect runs never move, the skip's exclusions narrowed to records and docs, a miss on deb15's first counted run left to the owner's review; the sheet rewritten to match

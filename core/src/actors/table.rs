@@ -333,7 +333,7 @@ impl DollState {
         self.action = self
             .action
             .map(|action| Action { seconds: action.seconds + dt, ..action })
-            .filter(|action| action.seconds < doll.clips.action(action.kind).span);
+            .filter(|action| action.seconds < doll.action.end(*action, doll.clips.action(action.kind).span));
         let support = motion.support();
         if support == self.support {
             self.stage_seconds += dt;
@@ -506,11 +506,21 @@ impl<'a> Table<'a> {
     /// The build the actor plays, `seconds` into it, from here on advanced by each pump; `None` stops any. A mob
     /// ignores it: it plays the crowd's attacks.
     pub fn set_action(&mut self, handle: MorkActorHandle, action: Option<Action>) -> Result<(), ActorError> {
-        if action.is_some_and(|action| !(action.seconds.is_finite() && action.seconds >= 0.0)) {
+        let time = |seconds: f64| seconds.is_finite() && seconds >= 0.0;
+        if action.is_some_and(|action| !(time(action.seconds) && action.cut.is_none_or(time))) {
             return Err(ActorError::BadArgument);
         }
         if let FigureState::Doll(doll) = &mut self.actor_mut(handle)?.figure {
             doll.action = action;
+        }
+        Ok(())
+    }
+
+    /// Cuts the build the actor plays short where it is: it fades out from here over the layer's fade, and ends. One
+    /// already cut fades on from its cut; a mob, or a doll that plays none, has nothing to cut.
+    pub fn cut_action(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
+        if let FigureState::Doll(DollState { action: Some(action), .. }) = &mut self.actor_mut(handle)?.figure {
+            action.cut = action.cut.or(Some(action.seconds));
         }
         Ok(())
     }
@@ -586,11 +596,12 @@ impl<'a> Table<'a> {
     }
 
     /// Advances every actor by `dt` seconds, composes it, and writes the view relative to `camera`. The actor of
-    /// `first_person`, if it is a doll, is drawn as seen from its eye: it faces the eye's yaw and looks along its
-    /// pitch, stands where it was last placed, as the eye does over it, its row shifted level so that its posed eye
-    /// lies straight below or above the eye, and its hidden bones collapsed. Any other actor, and that one without
-    /// an eye, is drawn whole where it walks. A `first_person` whose actor is gone is a `StaleHandle`, and nothing
-    /// moves.
+    /// `first_person` faces the eye's yaw, looks along its pitch and stands where it was last placed, as the eye does
+    /// over it. If it is a doll, it is drawn as seen from its eye: its row shifted level so that its posed eye lies
+    /// straight below or above the eye, and the bones its first person hides collapsed. A kind whose content names
+    /// nothing to hide from its eyes, a mob's, has no row: the eye is somewhere inside its body, which drawn whole
+    /// would block the view. Any other actor, and that one without an eye, is drawn whole where it walks. A
+    /// `first_person` whose actor is gone is a `StaleHandle`, and nothing moves.
     #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
     pub fn pump(
         &mut self,
@@ -625,9 +636,12 @@ impl<'a> Table<'a> {
             let xforms = &mut self.xforms[..kind.figure.body().bones.len()];
             for (slot, entry) in self.slots.iter().enumerate() {
                 let Some(actor) = entry.actor.as_ref().filter(|actor| actor.kind == index) else { continue };
+                let seen = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
+                if seen.is_some() && matches!(kind.figure, Figure::Mob { .. }) {
+                    continue;
+                }
                 kind.figure.compose(&actor.input(kind), &mut self.scratch, xforms);
                 let mut offset = camera.to(&actor.position);
-                let seen = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
                 if let (Some(eye), Figure::Doll(doll)) = (seen, &kind.figure) {
                     let [x, _, z] = doll.posed_eye(xforms);
                     doll.hide_for_first_person(xforms);

@@ -12,7 +12,8 @@
 # of a set whose last viewpoint carries `measure` (client/src/measure.h), whose close ends the visit.
 #
 # frames_watched=1, set before the call, has a headless player join first, idle where the server spawns
-# it, so that the windowed client draws it as another player. That player has no orderly stop: it is
+# it (or playing as the array frames_watched_args says), so that the windowed client draws it as another
+# player. That player has no orderly stop: it is
 # stopped once the windowed client is done, and the server waits for its session to be counted lost
 # after the set's idle_timeout_ms.
 #
@@ -184,7 +185,7 @@ frames_run() {
     [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
     server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$frames_sessions"
     if [ "${frames_watched:-0}" = 1 ]; then
-        frames_seat "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content"
+        frames_seat "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content" ${frames_watched_args[@]+"${frames_watched_args[@]}"}
         frames_watched_pid=$player_pid
     fi
 

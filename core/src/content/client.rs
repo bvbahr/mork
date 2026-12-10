@@ -122,7 +122,8 @@ pub struct ClientWorldContent {
     pub actor_kind: Option<String>,
     /// How many players' actors, the client's own among them, the table has room for beyond `actors`.
     pub remote_actors: u32,
-    /// How the players' actors follow the server, the client's own too unless it is seen from its eyes.
+    /// How the players' actors follow the server, the client's own too unless it is seen from its eyes,
+    /// and how its own, seen from them, rises up a step.
     pub remote_easing: MorkRemoteEasing,
     /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
     /// distance fill at each level of detail, voxel by voxel first: measured on the base world,
@@ -196,10 +197,14 @@ pub const MS_PER_SECOND: u32 = 1000;
 const MAX_REMOTE_BLEND_PER_S: u32 = 1000;
 /// The longest a silent actor may be carried on, in milliseconds.
 const MAX_REMOTE_CARRY_MS: u32 = 5000;
+/// The longest the own actor may take to rise up a step, in milliseconds: past it the view lags a walk up stairs by
+/// more than a step.
+const MAX_STEP_EASE_MS: u32 = 1000;
 
 /// How the players' actors follow the server, as the client draws them, its own too unless it is seen from its
-/// eyes: two values that only mean something together, so one record, as `MorkPumpLimits` and `MorkHabitus` are. The client
-/// hands the core its content's (`MorkSettings::remote_easing` into `MorkConfig::remote_easing`).
+/// eyes, and how its own, seen from them, rises up a step: values that only mean something together, so one record,
+/// as `MorkPumpLimits` and `MorkHabitus` are. The client hands the core its content's (`MorkSettings::remote_easing`
+/// into `MorkConfig::remote_easing`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -212,6 +217,10 @@ pub struct MorkRemoteEasing {
     /// velocity it was last told, before it is held where it is: past it the server is gone, or
     /// the actor, and walking on would only walk it through walls.
     pub carry_ms: u32,
+    /// How long, in milliseconds, the player's own actor seen from its eyes, and the eye with it,
+    /// take to rise up a step the sim lifted it up at once (D-4DJW22T654YXHX4K): quick at first,
+    /// settling at the end. The others are eased by `blend_per_s` already.
+    pub step_ms: u32,
 }
 
 impl MorkRemoteEasing {
@@ -219,7 +228,8 @@ impl MorkRemoteEasing {
     /// a client hands it to the same bounds as the content it came from.
     pub fn validate(&self) -> Result<(), String> {
         within("blend_per_s", self.blend_per_s, MAX_REMOTE_BLEND_PER_S)?;
-        within("carry_ms", self.carry_ms, MAX_REMOTE_CARRY_MS)
+        within("carry_ms", self.carry_ms, MAX_REMOTE_CARRY_MS)?;
+        within("step_ms", self.step_ms, MAX_STEP_EASE_MS)
     }
 }
 
@@ -423,7 +433,7 @@ mod tests {
                 "world": {{"view_distance": {{"horizontal_m": {horizontal}, "vertical_m": {vertical},
                                      "coarse_beyond_m": [48, 96]}},
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
-                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250}},
+                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
