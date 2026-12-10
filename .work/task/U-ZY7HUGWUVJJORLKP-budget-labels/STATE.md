@@ -36,9 +36,13 @@ Remove the label from the four budgets, and the field, its report entry and its 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+CI on the branch (ci.yml, linux and windows); then review and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: trials.json's four budgets carry only kpi, limit and ref; `Budget` has no deferral field, `Plan::budget` knows only kpi, limit_us, limit_bytes, ref and systems (so a stray label is refused as an unknown field), and the report writes none. `rg deferred tools/harness` finds nothing.
+- Criterion 2: report.json's budgets are `{kpi, ref, limit_*[, systems]}` and a broken budget `{kpi, said}`; report.md's "Budgets judged" says each as `<kpi> at most <limit> (<record>)`, and a limit's qualifiers are the composited GPU bound, the queue's pressure and the trial cap (`tools/harness/src/trial/report.rs#budget_said`, `#qualified`). The tests read it: `the_report_names_each_limit_what_bound_it_and_both_spreads_and_renders_a_row_a_run` holds both budgets' lines and the broken budget's entry whole. Locally (targeted, 2026-12-10): `cargo test -p mork-harness trial::` 28 passed, `--test trial` 1 passed, `cargo fmt --check` clean.
+- Criterion 3: slice/limits' DESIGN.md example drops the label from its budget and broken-budget entries, and its report.md wording says each budget is judged with its limit and its record.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,7 +51,10 @@ Remove the label from the four budgets, and the field, its report entry and its 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: none; the unit changes how a trial report labels its budgets, not what is measured or judged, and no budget's value.
+- [ ] backlog: D-I3IQ65MTM54VNXKW, which the deferral cited, has no file under .work/decisions, yet tools/harness/src/verdict.rs and scripts/{play,budget,frames,world,bench,ui-screen}.sh still cite it for the measured run's gate; for the lead to point them at the record that now carries the gate.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 removed the deferral label from trials.json, the harness's plan and report and their tests, and slice/limits' DESIGN.md
