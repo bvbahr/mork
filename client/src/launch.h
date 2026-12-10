@@ -62,12 +62,13 @@ typedef struct Options {
     bool crash_test;
     /* The client's player, driven as a player at the keys drives one, which the headless client
        tells the server every tick of the visit so that others see it: the scenarios play pitched and
-       walking players with it, the windowed client's seen from its eyes (`eyes`). `pitch_turns` is how far above level it looks, in turns (below when
-       negative); `held_keys` the keys it holds, a bit for each WalkKey, from once it first stands on
-       the ground; `pace` how far it pushes the movement keys, a share of the way (walk.h), 1 unless
-       given. Any of them sets `walks`; without it, or builds, the client tells the server nothing.
-       `pitch_given` says --pitch was given, which holds a builder's pitch where it would otherwise
-       look down at the ground ahead (dig.h). */
+       walking players with it, the windowed client's seen from its eyes (`eyes_shot_path`).
+       `pitch_turns` is how far above level it looks, in turns (below when negative); `held_keys` the
+       keys it holds, a bit for each WalkKey, from once it first stands on the ground; `pace` how far
+       it pushes the movement keys, a share of the way (walk.h), 1 unless given. Any of them sets
+       `walks`; without it, or builds, the headless client tells the server nothing. `pitch_given`
+       says --pitch was given, which holds a builder's pitch where it would otherwise look down at
+       the ground ahead (dig.h). */
     float pitch_turns;
     uint32_t held_keys;
     float pace;
@@ -77,10 +78,12 @@ typedef struct Options {
        the default beside the client, without which it plays with no actors (`assets_given`). */
     const char *assets_dir;
     bool assets_given;
-    /* The windowed client's scripted run (--shot or --ticks) sees from the player's eyes, as a run for
-       play does, its own body drawn below them, while it flies no viewpoint and its visit ends as any
-       scripted run's: the scenarios show the first-person view with it. */
-    bool eyes;
+    /* With --eyes PATH the windowed client's scripted run (--shot or --ticks) sees from the player's
+       eyes, as a run for play does, its own body drawn below them, and flies no viewpoint. Once the
+       visit has heard its ticks, with its session still held, it saves the world's picture there,
+       then its visit ends as any scripted run's: the scenarios shoot the first-person view with it.
+       Nullptr for none. */
+    const char *eyes_shot_path;
     /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
     uint32_t actors;
     bool actors_given;
