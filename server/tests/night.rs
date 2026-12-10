@@ -1,20 +1,28 @@
 //! Night falls on the server's clock (slice/night, DESIGN part 1): a client draws the sky of the newest
 //! server tick it heard, computed from the shared day and the game time the server's welcome tells, so
-//! that its sky is the server's at that tick whichever datagrams carried it. Its own binary, because
-//! every scenario here runs on the test set with a day short enough to watch
-//! (content/sets/test-nightfall.jsonnet), and a process runs on one content set.
+//! that its sky is the server's at that tick whichever datagrams carried it. And a player spawns with the
+//! spawn kit (DESIGN part 2): its character keeps the kit across its sessions, a stranger in its place starts
+//! anew, and every client sees what each player wields. Its own binary, because every scenario here runs on
+//! the test set with a day short enough to watch (content/sets/test-nightfall.jsonnet), and a process runs on
+//! one content set.
 
 mod support;
 
 use std::cell::Cell;
+use std::net::SocketAddr;
+use std::time::Duration;
 
 use mork_capi::sky::MorkSky;
-use mork_capi::state::MorkView;
+use mork_capi::state::{MorkConnState, MorkView};
+use mork_core::session::MorkSessionSpec;
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_server::Server;
-use support::{ScriptedClient, shared, start_server};
+use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;
+/// A watcher's session: room for a few other players, and few chunks, as it watches no terrain.
+const WATCHER: MorkSessionSpec =
+    MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
 /// Ticks a scenario watches the sky for: two seconds, 48 game minutes at the set's 1440x.
 const WATCHED_TICKS: u64 = 60;
 
@@ -87,5 +95,94 @@ fn night_falls_on_the_servers_clock() {
         last.set(level);
         level == night_thousandths
     });
+    server.stop();
+}
+
+/// The item a new character wields: the spawn kit's first, which gives light (the test set's glowstick).
+fn spawn_wielded() -> u8 {
+    let items = shared().items();
+    let first = items.spawn_kit().items()[0];
+    let (_, kind) = items.kinds.iter().nth(usize::from(first) - 1).expect("the spawn kit wields an item first");
+    assert!(kind.light.is_some(), "the item wielded first gives light");
+    first
+}
+
+/// Enters the server at `address` as `player`, and waits until the server has said where its actor is.
+fn entered(player: &Player, address: SocketAddr) -> ScriptedClient {
+    let mut client = ScriptedClient::start_as(player, None);
+    client.enter(address);
+    client.pump_until("the server to tell the player's actor", |view| view.player.tick > 0);
+    client
+}
+
+fn leave(client: &mut ScriptedClient) {
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+}
+
+#[test]
+fn a_new_character_spawns_with_the_kit_and_its_first_slot_wielded() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let mut client = entered(&Player::new(), server.local_addr());
+    assert_eq!(client.player().wielded, spawn_wielded(), "the server tells the player what it wields");
+    server.stop();
+}
+
+/// The player's character keeps its kit and its hand across its sessions; until a hand can change (night task
+/// 4) they are the spawn kit's, and `characters.rs`'s tests keep a changed kit across them.
+#[test]
+fn a_character_taken_up_again_keeps_its_kit_and_hand() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let player = Player::new();
+    let mut first = entered(&player, server.local_addr());
+    leave(&mut first);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
+    let mut again = entered(&player, server.local_addr());
+    assert_eq!(again.player().wielded, spawn_wielded());
+    assert_eq!(server.stats().characters_replaced, 0, "the character was taken up again, not made anew");
+    server.stop();
+}
+
+/// A stranger who takes the place of a character that came and went starts with the spawn kit, its first slot
+/// wielded: the row is written whole (`characters.rs` shows a changed kit gone).
+#[test]
+fn a_replaced_character_starts_with_the_spawn_kit() {
+    support::choose_content("test-nightfall");
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        content.capacity.players = 1;
+        content.capacity.characters = 1;
+        content.players.keep_character_after_s = 1;
+        content
+    });
+    let mut passing = entered(&Player::new(), server.local_addr());
+    leave(&mut passing);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
+    let mut stranger = entered(&Player::new(), server.local_addr());
+    assert_eq!(server.stats().characters_replaced, 1, "the stranger took the place of the one who came and went");
+    assert_eq!(stranger.player().wielded, spawn_wielded());
+    server.stop();
+}
+
+/// The wire half (night task 2): a second client draws the first player's figure wielding the item it was
+/// spawned with, from the server's actors frames, as the first player's own view says it. The light half, the
+/// light slots, comes with night task 3.
+#[test]
+fn every_client_sees_the_glowstick_wielded() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let mut watcher = ScriptedClient::start(None);
+    watcher.enter(server.local_addr());
+    watcher.load_actors();
+    watcher.begin_world(&WATCHER);
+    let mut carrier = entered(&Player::new(), server.local_addr());
+    assert_eq!(carrier.player().wielded, spawn_wielded());
+    let mut seen = Vec::new();
+    watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
+        seen = watcher.others_wielded();
+        !seen.is_empty()
+    });
+    assert_eq!(seen, [spawn_wielded()], "the watcher draws the carrier wielding it");
     server.stop();
 }
