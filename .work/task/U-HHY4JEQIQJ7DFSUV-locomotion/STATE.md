@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-08
+awaiting: owner
 success_criteria:
   - 'slice/avatar PLAN.md step 3''s done-when criteria hold: two replicas fed the same snapshot stream derive identical states per tick; a scenario takes a scripted player through idle, walk, run and jump; shots from a second client'
   - CI green on the branch
@@ -24,7 +25,7 @@ One table, one motion input; clip selection is dolls.json; work is in mork.
 
 
 ## Next
-Shots from a second client on task/locomotion-shots: scripts/walkers.sh, drawn in CI's Scenarios step. Next: the owner judges the shots, then review, merge and finalize.
+Awaiting the owner: the gaits and the jump close-up on the sheet drive-calls/2026-12-10-locomotion/2026-12-10-locomotion.ask.json (dert shelf). Merged at b4b992f3 (CI 48480478195 green); on accept, harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,6 +45,7 @@ Shots from a second client on task/locomotion-shots: scripts/walkers.sh, drawn i
 - Shots from a second client: scripts/walkers.sh (content set walkers) seats six headless players on a building's flat roof, each holding one way of moving from once it lands (`--hold KEY,...`, `--pace SHARE`, headless only; Walk's pace scales the movement axes, 1 at the keyboard): idle; strafe, walk and back at 0.3 of the way (1.5 m/s) and run at full, each with a turn key so it circles inside its viewpoint; jump held in place. A windowed watcher flies seven viewpoints (row, idle, strafe, walk, back, jump, run) and shoots them; frames_seat/frames_seats_held (frames.sh) seat the players and fail the run if one left before the shots, now shared by pitch.sh. Local software runs (`MORK_SOFTWARE_RENDER=1 mise exec -- scripts/walkers.sh`) exit 0 with all seven shot with the session held. The last one's seven shots, its output (walkers.log) and every process's log: http://10.11.1.15:8765/_/s/vxqnx6gnks. In them (generated evidence; the owner's judgement of the gait is pending): idle stands; strafe steps sideways; walk and back in mid-stride; run in a running pose; jump with terrain showing between its feet and the roof's edge while its neighbours stand on it (http://10.11.1.15:8765/_/s/dmh7srvxnm).
 - Full CI at f742ed90 passed: CI run 48475235607 (linux check, test and Scenarios with walkers.sh; windows). Its walkers shots (shots-linux, fetched with scripts/ci-shots.sh): http://10.11.1.15:8765/_/s/ak4hrxgnpz, the run's every shot: http://10.11.1.15:8765/_/s/hkgqwli3v2. Row, idle, strafe, walk, back and run show what the local run showed, the jump doll in the air in the row shot; the jump close-up caught it at its landing, its feet level with its neighbours', so whether a close-up shows it in the air depends on when the viewpoint comes up in its 0.67 s jumps. The owner's judgement of the gait is pending. It is in CI's Scenarios step and bundle-run.sh's runs as evidence (walkers), not a measurement.
 - doll-close.sh and its content set retired: walkers gives the gait close up as a player, grounded; doll-grounded stands in for it as the example evidence run in measure-test.sh, budget.sh and the harness's tests.
+- Merged to main b4b992f3 (CI 48480478195 green on the branch merged with the reconciled main); bundle-run.sh's lists read whole (fe34accd), a pipefail race main had too.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
