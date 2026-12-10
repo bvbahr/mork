@@ -14,14 +14,14 @@ success_criteria:
 # task/deploy-fetch
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+deploy.sh's exit status is what a deploy is judged by; a fetch of the logs that failed or was cut short must fail it, as its header says, rather than exit 0 on whatever part of run/ arrived.
 
 ## Scope
-In: TODO
-Out: TODO
+In: deploy.sh's fetch of the logs and its header; a test of deploy.sh against a stand-in target in measure-test.sh.
+Out: the run, the shipping of the bundle and the cleanup on the target, which are unchanged.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The exit status stays the run's, except for logs that did not come back whole or hold no complete stamp (deploy.sh's header). Tested with a stand-in target only: the reference machine is the lead's while this runs.
 
 ### Origin
 Promoted from backlog: B-R4W7IBJCD3XA3DDJ Deploy fails when the logs come back incomplete
@@ -37,6 +37,7 @@ deploy.sh's header says logs that did not come back fail the deploy, but its fet
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The whole suite (`mise run test`) and CI on the branch, then the lead's review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,7 +49,9 @@ deploy.sh's header says logs that did not come back fail the deploy, but its fet
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- perf: no runtime surface: the change is the status of one pipeline after the run, on the build host, and a test step of a few seconds in measure-test.sh (five stand-in deploys, each 0 to 1 s by its own report; the whole measurement glue step took 6 s in an unmeasured suite); nothing measured, no gap left.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 deploy.sh keeps the fetch's status and requires the provenance; measure-test.sh runs deploy.sh against a stand-in target (whole, cut, lost)
