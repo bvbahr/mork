@@ -13,8 +13,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    is drawn at the sky's level through the terrain's light curve, in the sky light's hue, as under
    open sky, the sun's and the sky's shares shading it: outdoors the sim's light, and in a cave
    brighter than the sim, never darker, until actors are lit where they stand; under a sky of no
-   light, black, fogged or not, as unlit terrain is. Vertex colours and the sky light are linear; the
-   target is not. */
+   light, black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not;
+   the sky light's hue, sRGB, is laid on the encoded colour, as terrain lays it. */
 #define LIGHTING                                                                                                       \
     SKY_GLSL "uniform vec4 sun;\n"                                                                                     \
     "uniform vec4 fog;\n"                                                                                              \
@@ -26,10 +26,9 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
     "  float level = sky.w * curve.w;\n"                                                                               \
-    "  vec3 light = brightness(curve, level) * sky_light.rgb;\n"                                                       \
-    "  vec3 c = albedo * light * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"                               \
+    "  float light = brightness(curve, level) * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"              \
     "  float fogged = clamp((distance - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                        \
-    "  return fade(pow(c, vec3(1.0 / GAMMA)), level, fogged);\n"                                                       \
+    "  return fade(pow(albedo * light, vec3(1.0 / GAMMA)) * sky_light.rgb, level, fogged);\n"                          \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, and the frame's sky. */

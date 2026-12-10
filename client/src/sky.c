@@ -16,7 +16,7 @@ SkyUniforms sky_uniforms(const MorkSky *sky, uint32_t max_light)
     float share = (float)sky->level_thousandths / (LEVEL_THOUSANDTHS * (float)max_light);
     return (SkyUniforms){
         .sky = { colour[0], colour[1], colour[2], share },
-        .sky_light = { linear(light[0]), linear(light[1]), linear(light[2]), 0.0f },
+        .sky_light = { light[0], light[1], light[2], 0.0f },
     };
 }
 

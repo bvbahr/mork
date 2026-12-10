@@ -16,7 +16,7 @@ typedef struct SkyUniforms {
        level, from the sky's level unrounded, so the picture is never darker than the sim
        (D-DN5S2O3ILYK6OQWP). */
     float sky[4];
-    /* The hue of sky light, of full value, linear: converted once a frame here, not per fragment. */
+    /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows. */
     float sky_light[4];
 } SkyUniforms;
 

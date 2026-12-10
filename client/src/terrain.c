@@ -106,15 +106,16 @@ static const char *const TERRAIN_VS =
    (D-DN5S2O3ILYK6OQWP). Sky light is drawn at its level scaled by the sky's, in the sky light's hue,
    block light at its own in white, and the picture takes the brighter channel by channel: under
    white sky light that is the brighter level's, and a light colour of full value never darkens the
-   level. The curve is evaluated once where it can be: where block light is at least the sky's
-   level, no channel of the sky's can pass it, so its brightness alone is drawn in white; where
-   there is no block light, as nearly everywhere outdoors, the sky's alone in its hue; only between
-   the two are both drawn and compared. Real branches, as whole stretches of a frame take one way,
-   which a select would not spare the work of the other (measured, task/day). Occlusion and the
-   face's share then scale the brightness by content's factors, which shade the face without
-   changing the level. A place of no light is black, and fog leaves it black (SKY_GLSL's `fade`).
-   Colours are given in linear terms, converted once (`light_of`, `sky_uniforms`); the target is
-   sRGB. */
+   level. The light stays one brightness, of the brighter level, and its hue is laid on the encoded
+   colour last: encoding is a power, so it scales a product factor by factor. Where block light is
+   at least the sky's level the hue is white and nothing is laid on; where there is none, as nearly
+   everywhere outdoors, it is the sky light's, as given; only between the two is it the brighter of
+   the sky light's and the block light's share of the brightness, per channel. A vector light
+   carried through the stage cost terrain about 0.5 ms at p99 on the reference machine (task/day,
+   measured); this draws the same picture without it. Occlusion and the face's share then scale the
+   brightness by content's factors, which shade the face without changing the level. A place of no
+   light is black, and fog leaves it black (SKY_GLSL's `fade`). Block colours are given in linear
+   terms, converted once (`light_of`); the target is sRGB. */
 static const char *const TERRAIN_FS =
     "#version 430\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
@@ -134,17 +135,17 @@ static const char *const TERRAIN_FS =
     "  float sky_level = v_light.x * sky.w;\n"
     "  float level = max(sky_level, v_light.y);\n"
     "  float bright = brightness(curve, level);\n"
-    "  vec3 light = vec3(bright);\n"
-    "  if (v_light.y < sky_level) {\n"
-    "    light = bright * sky_light.rgb;\n"
-    "    if (v_light.y > 0.0) {\n"
-    "      light = max(light, vec3(brightness(curve, v_light.y)));\n"
-    "    }\n"
-    "  }\n"
     "  float open = mix(curve.z, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block, KINDS - 1u)].rgb;\n"
-    "  vec3 lit = pow(albedo * light * (open * face), vec3(1.0 / GAMMA));\n"
+    "  vec3 lit = pow(albedo * (bright * open * face), vec3(1.0 / GAMMA));\n"
+    "  if (v_light.y < sky_level) {\n"
+    "    vec3 hue = sky_light.rgb;\n"
+    "    if (v_light.y > 0.0) {\n"
+    "      hue = max(hue, vec3(pow(brightness(curve, v_light.y) / bright, 1.0 / GAMMA)));\n"
+    "    }\n"
+    "    lit *= hue;\n"
+    "  }\n"
     "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
     "  frag = vec4(fade(lit, level, fogged), 1.0);\n"
     "}\n";
