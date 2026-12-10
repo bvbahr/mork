@@ -257,6 +257,7 @@ impl ScriptedClient {
             cache_dir: cache_dir.as_ptr(),
             remote_easing: client.world.remote_easing,
             pump: client.pump,
+            profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
         };
         let footprint = state::footprint(&config).expect("the config is accepted");

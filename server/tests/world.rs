@@ -2086,3 +2086,110 @@ mod mesh_job {
         ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)
     }
 }
+
+/// The shipped client's counting allocator against the system's alone: an allocation and its free,
+/// of a size the net runtime's churn has, through each, so the difference is the count's cost. Timed
+/// in batches on the thread's CPU, the two interleaved batch by batch so that a host's drift falls on
+/// both. One run a process, by name through `scripts/world.sh`: `--ignored --exact heap::bench`.
+// An allocator is called through its unsafe trait, as the global allocator's caller does.
+#[allow(unsafe_code)]
+mod heap {
+    use std::alloc::{GlobalAlloc, Layout, System};
+
+    use mork_core::thread_cpu;
+    use mork_heap::CountingAllocator;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    /// Allocations and frees a timed batch.
+    const BATCH: u32 = 10_000;
+    const BATCHES: usize = 200;
+    /// Bytes an allocation asks for: a small buffer, as most of the runtime's are.
+    const SIZE: usize = 64;
+
+    /// The thread's CPU on one allocation and its free through `allocator`, over a batch.
+    fn batch(allocator: &impl GlobalAlloc, layout: Layout) -> Duration {
+        let started = thread_cpu::used();
+        for _ in 0..BATCH {
+            // SAFETY: the layout has a non-zero size, and what is allocated is freed with it.
+            unsafe {
+                let at = allocator.alloc(layout);
+                assert!(!at.is_null(), "the system allocates");
+                allocator.dealloc(std::hint::black_box(at), layout);
+            }
+        }
+        thread_cpu::since(started).expect("the system tells the thread's CPU") / BATCH
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let layout = Layout::from_size_align(SIZE, 8).expect("a valid layout");
+        let (mut counting, mut system) = (Vec::with_capacity(BATCHES), Vec::with_capacity(BATCHES));
+        for _ in 0..BATCHES {
+            counting.push(batch(&CountingAllocator, layout));
+            system.push(batch(&System, layout));
+        }
+        counting.sort_unstable();
+        system.sort_unstable();
+        let p50 = |sorted: &[Duration]| percentile(sorted, 0.5).as_nanos();
+        println!(
+            "heap bench [{}]: {BATCHES} batches of {BATCH} allocations of {SIZE} bytes and their frees; an allocation \
+             and its free p50 {} ns counted, {} ns the system's alone",
+            thread_cpu::CLOCK,
+            p50(&counting),
+            p50(&system)
+        );
+    }
+}
+
+/// The frame's boundary alone, as the client calls it once a frame (`mork_core_frame_begin`): the
+/// workers' running totals read and differenced into the row that ends, and the next row begun over
+/// the oldest. Too small for a frame run to see beside a frame's work, so it is timed here, in
+/// batches on the thread's CPU, of a core holding its content, its ring full. One run a process, by
+/// name through `scripts/world.sh`: `--ignored --exact frame_boundary::bench`.
+mod frame_boundary {
+    use mork_capi::state::MorkResult;
+    use mork_core::thread_cpu;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    /// Boundaries a timed batch, so the clock's own reading is a small part of a batch.
+    const BATCH: u32 = 1000;
+    /// Batches timed, after untimed ones that fill the base content's ring.
+    const BATCHES: usize = 200;
+    const UNTIMED: u32 = 4;
+    /// The frame interval the boundaries are stamped at.
+    const INTERVAL_NS: u64 = 16_666_667;
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let mut client = ScriptedClient::start(None);
+        let core = client.core();
+        let mut start_ns = 0;
+        let mut boundaries = |count: u32| {
+            for _ in 0..count {
+                start_ns += INTERVAL_NS;
+                assert_eq!(core.begin_frame(start_ns), MorkResult::Ok);
+            }
+        };
+        boundaries(BATCH * UNTIMED);
+        let mut each: Vec<Duration> = (0..BATCHES)
+            .map(|_| {
+                let started = thread_cpu::used();
+                boundaries(BATCH);
+                thread_cpu::since(started).expect("the system tells the thread's CPU") / BATCH
+            })
+            .collect();
+        each.sort_unstable();
+        println!(
+            "frame-boundary bench [{}]: {BATCHES} batches of {BATCH} boundaries; a boundary p50 {} p99 {} ns",
+            thread_cpu::CLOCK,
+            percentile(&each, 0.5).as_nanos(),
+            percentile(&each, 0.99).as_nanos()
+        );
+    }
+}

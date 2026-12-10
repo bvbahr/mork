@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkFirstPersonEye;
@@ -20,7 +20,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::content::{
     CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WORKER_THREADS,
-    MIN_CONTENT_CACHE_ENTRIES, MorkPumpLimits, MorkRemoteEasing, SharedContent, between, within,
+    MIN_CONTENT_CACHE_ENTRIES, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, SharedContent, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -46,9 +46,11 @@ use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::lights::MorkLightSlots;
+use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
+use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
-use crate::timings::{MorkTiming, Timings};
+use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
 /// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
@@ -114,6 +116,9 @@ pub struct MorkConfig {
     pub remote_easing: MorkRemoteEasing,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,
+    /// The frames whose rows the process block holds and the profiles the player's folder keeps;
+    /// from `MorkSettings::profiling`.
+    pub profiling: MorkProfiling,
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
 }
@@ -128,6 +133,7 @@ impl MorkConfig {
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
         between(
             "content_cache_entries",
             self.content_cache_entries,
@@ -237,6 +243,8 @@ pub enum MorkResult {
     CacheUnusable = 16,
     /// The system names no folder for the user's cache, as `NoPlayerFolder` says of the player's.
     NoCacheFolder = 17,
+    /// A profile could not be written in the player's folder: no room, no permission.
+    ProfileUnwritten = 18,
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
@@ -609,6 +617,8 @@ pub struct CoreApi {
     game_time_at_start_ms: u64,
     timings: &'static Timings,
     pump: MorkPumpLimits,
+    /// Where the player's profiles go, and how many are kept there.
+    profiles: Profiles,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
     /// The content cache, every content load's source, until shutdown releases it as it does the pins.
@@ -623,11 +633,17 @@ pub struct CoreApi {
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
 
+/// Where the frames' rows start in the process block: past the core, on a boundary they are aligned
+/// for.
+const ROWS_AT: usize = size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT);
+const _: () = assert!(BLOCK_ALIGNMENT.is_multiple_of(align_of::<FrameRow>()));
+
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     check_digest(config.api_digest)?;
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
-    Ok(MorkFootprint { bytes: size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
+    let rows = config.profiling.frames_kept as usize * size_of::<FrameRow>();
+    Ok(MorkFootprint { bytes: (ROWS_AT + rows).next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
 }
 
 /// The link conditions the config asks for, clean ones included; `None` when they are out of range.
@@ -661,14 +677,9 @@ unsafe fn folder_arg(text: *const c_char) -> Option<PathBuf> {
     unsafe { CStr::from_ptr(text) }.to_str().ok().map(PathBuf::from)
 }
 
-/// The player's key and pins, from the folder the config names. A key that cannot be used is
-/// an error with the reason, which names the file and says what the player can do about it.
-///
-/// # Safety
-/// `config.player_dir` must be null or a NUL-terminated string.
-unsafe fn player_key(config: &MorkConfig) -> Result<(Credential, Pins), CallError> {
-    // SAFETY: from the caller.
-    let folder = unsafe { folder_arg(config.player_dir) }.ok_or(MorkResult::BadArgument)?;
+/// The player's key and pins, from the player's folder. A key that cannot be used is an error with
+/// the reason, which names the file and says what the player can do about it.
+fn player_key(folder: &Path) -> Result<(Credential, Pins), CallError> {
     let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
         .map_err(|error| CallError { result: MorkResult::NoPlayerKey, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
@@ -689,7 +700,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         return Err(MorkResult::BadBlock.into());
     }
     // SAFETY: the caller guarantees the config's string.
-    let (player, pins) = unsafe { player_key(config) }?;
+    let player_dir = unsafe { folder_arg(config.player_dir) }.ok_or(MorkResult::BadArgument)?;
+    let (player, pins) = player_key(&player_dir)?;
     let pins = Arc::new(pins);
     // SAFETY: the caller guarantees the config's string.
     let cache_dir = unsafe { folder_arg(config.cache_dir) }.ok_or(MorkResult::BadArgument)?;
@@ -706,13 +718,17 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     let at = core.as_ptr();
     // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
     // in its place, because `api` refers to it, as it does to the pool and the timings, which are
-    // made in their places too; the block outlives the runtime, which `shutdown`
-    // ends before the client frees it.
+    // made in their places too, the timings over the frames' rows past the core, which zeroed bytes
+    // make empty; the block outlives the runtime, which `shutdown` ends before the client frees it.
     unsafe {
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
         addr_of_mut!((*at).pool).write(Pool::new());
-        Timings::init_in_place(addr_of_mut!((*at).timings));
+        // The block is aligned to `BLOCK_ALIGNMENT`, and so is `ROWS_AT`, which a row's alignment divides.
+        #[allow(clippy::cast_ptr_alignment)]
+        let rows_at = block.add(ROWS_AT).cast::<FrameRow>();
+        let rows = std::slice::from_raw_parts(rows_at, config.profiling.frames_kept as usize);
+        Timings::init_in_place(addr_of_mut!((*at).timings), rows);
         let timings: &'static Timings = &*addr_of!((*at).timings);
         let shared: &'static Shared = &*addr_of!((*at).shared);
         let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
@@ -734,6 +750,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             game_time_at_start_ms: 0,
             timings,
             pump: config.pump,
+            profiles: Profiles::new(&player_dir, config.profiling.profiles_kept),
             pins: Some(pins.clone()),
             cache: Some(cache.clone()),
             server: None,
@@ -816,6 +833,8 @@ impl CoreApi {
         self.link = None;
         self.pins = None;
         self.cache = None;
+        // The folder's path is on the heap; the default holds none.
+        self.profiles = Profiles::default();
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as
@@ -1356,6 +1375,76 @@ impl CoreApi {
     pub fn timing_summary(&self, code: u32) -> Result<MorkSummary, MorkResult> {
         let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
         Ok(self.timings.summary(timing, self.pool))
+    }
+
+    /// The line the reports print for the timing whose code is given, empty while it has counted
+    /// nothing.
+    pub fn timing_line(&self, code: u32) -> Result<MorkText, MorkResult> {
+        let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
+        let summary = self.timings.summary(timing, self.pool);
+        Ok(if summary.count == 0 { MorkText::EMPTY } else { MorkText::written(TimingLine { timing, summary }) })
+    }
+
+    /// Begins a frame that began at `start_ns`: what is counted from here on is its row's.
+    pub fn begin_frame(&self, start_ns: u64) -> MorkResult {
+        self.timings.begin_frame(start_ns, self.pool);
+        MorkResult::Ok
+    }
+
+    /// Keeps the process's resident bytes, as the client read them, in the frames' rows.
+    pub fn note_resident(&self, bytes: u64) -> MorkResult {
+        self.timings.note_resident(bytes);
+        MorkResult::Ok
+    }
+
+    /// What each timing whose code is given counted over the frames of the recent window, into `out`
+    /// by place, one walk of the window for all of them. Nothing is written when a code names no
+    /// timing, there are more codes than timings, or `out` is not as long as `codes`.
+    pub fn recent_frames(&self, codes: &[u32], window_ms: u32, out: &mut [MorkRecent]) -> MorkResult {
+        let mut timings = [MorkTiming::Pump; MORK_TIMINGS];
+        if codes.len() > timings.len() || codes.len() != out.len() {
+            return MorkResult::BadArgument;
+        }
+        for (timing, code) in timings.iter_mut().zip(codes) {
+            let Some(named) = MorkTiming::from_code(*code) else {
+                return MorkResult::BadArgument;
+            };
+            *timing = named;
+        }
+        self.timings.recent(&timings[..codes.len()], window_ms, out);
+        MorkResult::Ok
+    }
+
+    /// What the Rust heap counted over the frames of the recent window, and the resident bytes read in
+    /// them.
+    pub fn recent_heap(&self, window_ms: u32, out: &mut MorkRecentHeap) -> MorkResult {
+        *out = self.timings.recent_heap(window_ms);
+        MorkResult::Ok
+    }
+
+    /// When a profile taken now is taken, since the Unix epoch, and the file it goes to.
+    pub fn profile_file(&self) -> (Duration, PathBuf) {
+        let taken = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        (taken, self.profiles.path(taken))
+    }
+
+    /// Marks the frame under way as the one a profile is written in (`Timings::mark_capture`).
+    pub fn mark_capture(&self) {
+        self.timings.mark_capture();
+    }
+
+    /// What the profile taken at `taken` says, made by `cause` with `gpu` drawing, its figures
+    /// `gpu_trail` frames late.
+    pub fn profile(&self, cause: MorkProfileCause, gpu: &str, gpu_trail: u32, taken: Duration) -> String {
+        let content = self.actors.held().map(|(identity, _)| identity);
+        let maker = profile::Maker { cause, gpu, gpu_trail, content, taken };
+        profile::text(&maker, self.timings, self.pool)
+    }
+
+    /// Writes the profile `profile` made at the path `profile_file` gave, keeping the newest: what
+    /// could not be removed of the older ones on success, and the reason on a failure.
+    pub fn write_profile(&self, path: &Path, text: &str) -> Result<String, CallError> {
+        self.profiles.write(path, text).map_err(|why| CallError { result: MorkResult::ProfileUnwritten, why })
     }
 
     /// Advances the core: merges what the runtime has produced. Bounded, never blocks. Timed as the

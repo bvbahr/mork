@@ -430,6 +430,7 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "mork-core",
+ "mork-heap",
  "mork-test-support",
  "serde_json",
  "tokio",
@@ -474,12 +475,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mork-heap"
+version = "0.0.0"
+
+[[package]]
 name = "mork-server"
 version = "0.0.0"
 dependencies = [
  "bytes",
  "mork-capi",
  "mork-core",
+ "mork-heap",
  "mork-test-support",
  "tokio",
 ]
@@ -488,6 +494,7 @@ dependencies = [
 name = "mork-test-support"
 version = "0.0.0"
 dependencies = [
+ "mork-heap",
  "proc-macro2",
  "syn 2.0.119",
 ]

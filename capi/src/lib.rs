@@ -6,6 +6,7 @@
 pub mod actors;
 mod ffi;
 pub mod lights;
+pub mod profile;
 mod remotes;
 pub mod settings;
 pub mod sky;
@@ -13,3 +14,15 @@ pub mod state;
 pub mod timings;
 
 pub use ffi::*;
+
+// The Rust heap of the client's process, counted into the frames' rows (`timings`): the C client has
+// no Rust allocator of its own to install, so the library it links installs it. The C side's own
+// allocations go to the C library's allocator and are not counted.
+#[cfg(all(feature = "heap-counts", not(test)))]
+#[global_allocator]
+static HEAP: mork_heap::CountingAllocator = mork_heap::CountingAllocator;
+
+// The lib tests count through the tests' allocator, which counts the same process totals.
+#[cfg(test)]
+#[global_allocator]
+static COUNTING: mork_test_support::CountingAllocator = mork_test_support::CountingAllocator;

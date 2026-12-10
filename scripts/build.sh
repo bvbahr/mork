@@ -39,10 +39,10 @@ window_sources="platform core_digest crash_log launch visit report window_main s
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs.
-unit_tested_sources="display_line visit_log kit_keys mouse"
+unit_tested_sources="display_line visit_log kit_keys figures mouse"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test kit_keys_test mouse_test"
+unit_sources="unit_test_main display_line_test visit_log_test kit_keys_test figures_test mouse_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes
@@ -142,7 +142,9 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/scripts/zig-dlltool.sh"
     export CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh"
     export AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh"
-    cargo build --release $cargo_target -p mork-capi -p mork-server
+    # The library the C client links counts the process's heap with its own allocator; the Rust
+    # binaries and tests that link the library do not take it.
+    cargo build --release $cargo_target -p mork-capi -p mork-server --features mork-capi/heap-counts
     # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`), and
     # the harness those runs are stamped and judged by, which a bundle cannot build.
     if [ "$for_bundle" = yes ]; then

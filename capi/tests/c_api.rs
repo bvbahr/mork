@@ -13,12 +13,13 @@ use std::time::Duration;
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
-use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
+use mork_capi::profile::{MorkProfileCause, PROFILES};
+use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
-use mork_capi::timings::{MORK_TIMINGS, MorkTiming, MorkTimingInfo};
+use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
@@ -28,9 +29,13 @@ use mork_capi::{
     mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
     mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
     mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_info,
+    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line,
     mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
     mork_position_moved, mork_position_to,
+};
+use mork_capi::{
+    mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
+    mork_core_record_timing, mork_core_timings_clear, mork_core_write_profile,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
@@ -38,7 +43,8 @@ use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkRemoteEasing, SharedContent,
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, MorkRemoteEasing,
+    SharedContent,
 };
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
@@ -122,6 +128,7 @@ fn config() -> MorkConfig {
         cache_dir: idle_cache().as_ptr(),
         remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
         pump: client.pump,
+        profiling: client.profiling,
         content_cache_entries: client.content_cache_entries,
     }
 }
@@ -1812,35 +1819,226 @@ fn the_settings_are_loaded_or_explained() {
     assert!(!reason.is_empty(), "an error says why");
 }
 
+/// What `mork_core_timing_line` says of the timing of `timing`, a code, and its result.
+fn timing_line(core: *mut MorkCore, timing: u32) -> (MorkResult, String) {
+    let mut out = MaybeUninit::<MorkText>::zeroed();
+    // SAFETY: the handle is the caller's, and `out` is valid for a write.
+    let result = unsafe { mork_core_timing_line(core, timing, out.as_mut_ptr()) };
+    // SAFETY: zeroed, and written only whole.
+    (result, text_of(&unsafe { out.assume_init() }.chars))
+}
+
 #[test]
-fn every_timing_code_is_named_with_its_clock_and_no_other_code_is() {
-    let info = |code: u32| {
-        let mut out = MaybeUninit::<MorkTimingInfo>::zeroed();
-        // SAFETY: `out` is valid for a write.
-        let result = unsafe { mork_core_timing_info(code, out.as_mut_ptr()) };
-        // SAFETY: zeroed, and written only whole.
-        (result, unsafe { out.assume_init() })
-    };
-    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
-    let mut seen = Vec::new();
-    for code in 0..codes {
-        let (result, texts) = info(code);
-        assert_eq!(result, MorkResult::Ok, "timing {code}");
-        let (name, clock) = (text_of(&texts.name.chars), text_of(&texts.clock.chars));
-        assert!(!name.is_empty() && !clock.is_empty(), "timing {code} is named {name:?} on {clock:?}");
-        assert!(!seen.contains(&name), "{name:?} names two timings");
-        seen.push(name);
-    }
-    let (result, frame) = info(MorkTiming::Frame as u32);
+fn a_timings_line_is_its_summary_named_and_empty_until_it_counts() {
+    let block = Block::new();
+    let (result, core) = block.init();
     assert_eq!(result, MorkResult::Ok);
-    assert_eq!(text_of(&frame.name.chars), "frame");
-    assert_eq!(text_of(&frame.clock.chars), thread_cpu::CLOCK, "the clock the core itself reads by");
-    let (past_the_end, untouched) = info(codes);
-    assert_eq!(past_the_end, MorkResult::BadArgument, "a code that names no timing");
-    let zeroed = |text: &[c_char]| text.iter().all(|&char| char == 0);
-    assert!(zeroed(&untouched.name.chars) && zeroed(&untouched.clock.chars), "and leaves `out` as it was");
+    let line = |code: u32| timing_line(core, code);
+    assert_eq!(line(MorkTiming::Frame as u32), (MorkResult::Ok, String::new()), "nothing counted yet");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, 1_500_000) }, MorkResult::Ok);
+    let (result, frame) = line(MorkTiming::Frame as u32);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(frame, format!("timing frame [{}]: {}", thread_cpu::CLOCK, timing_summary(core, MorkTiming::Frame)));
+    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
+    assert_eq!(line(codes), (MorkResult::BadArgument, String::new()), "a code that names no timing");
     // SAFETY: a null `out` is the error under test.
-    assert_eq!(unsafe { mork_core_timing_info(0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
+    assert_eq!(unsafe { mork_core_timing_line(core, 0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn the_process_block_holds_the_frames_kept() {
+    let kept = |frames_kept: u32| {
+        let profiling = MorkProfiling { frames_kept, ..config().profiling };
+        footprint(&MorkConfig { profiling, ..config() })
+    };
+    let (two, more) = (kept(2).expect("accepted"), kept(1002).expect("accepted"));
+    // A row's start more than makes up for the block's rounding.
+    assert!(more.bytes - two.bytes >= 1000 * 2 * 4 * MORK_TIMINGS, "a row holds a sum and a count per timing");
+    assert_eq!(kept(1).err(), Some(MorkResult::BadArgument), "a row for the frame under way alone");
+}
+
+/// What `mork_core_recent_frames` says of the timings of `codes` over `window_ms`, and its result;
+/// a figure it did not write has 7 frames.
+fn recent_of(core: *mut MorkCore, codes: &[u32], window_ms: u32) -> (MorkResult, Vec<MorkRecent>) {
+    let mut out = vec![MorkRecent { frames: 7, ..MorkRecent::default() }; codes.len()];
+    // SAFETY: the handle is the caller's, and the arrays are as long as said.
+    let result = unsafe { mork_core_recent_frames(core, codes.as_ptr(), codes.len(), window_ms, out.as_mut_ptr()) };
+    (result, out)
+}
+
+/// What `mork_core_recent_frames` says of `timing` over `window_ms`, and its result.
+fn recent(core: *mut MorkCore, timing: MorkTiming, window_ms: u32) -> (MorkResult, MorkRecent) {
+    let (result, out) = recent_of(core, &[timing as u32], window_ms);
+    (result, out[0])
+}
+
+#[test]
+fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
+    let block = Block::new();
+    let (result, core) = block.init();
+    assert_eq!(result, MorkResult::Ok);
+    // Frames begun 10 ms apart on the client's clock.
+    for frame in 1..=3_u64 {
+        // SAFETY: the handle is live.
+        assert_eq!(unsafe { mork_core_frame_begin(core, frame * 10_000_000) }, MorkResult::Ok);
+        // SAFETY: the handle is live.
+        assert_eq!(unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, frame * 1000) }, MorkResult::Ok);
+    }
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_frame_begin(core, 40_000_000) }, MorkResult::Ok);
+    let (result, frames) = recent(core, MorkTiming::Frame, 60_000);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!((frames.frames, frames.counted, frames.mean_us, frames.worst_us), (3, 3, 2, 3));
+    assert_eq!(frames.span_us, 30_000, "the frames' starts are those the client gave");
+    assert_eq!(recent(core, MorkTiming::Gpu, 60_000).1.counted, 0, "nothing was timed on the GPU");
+    let (result, untouched) = recent(core, MorkTiming::Frame, 60_000);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(untouched, frames, "reading writes nothing");
+    let (result, both) = recent_of(core, &[MorkTiming::Gpu as u32, MorkTiming::Frame as u32], 60_000);
+    assert_eq!((result, both[1]), (MorkResult::Ok, frames), "each by its place");
+    assert_eq!(both[0].counted, 0);
+    let past = u32::try_from(MORK_TIMINGS).expect("a few timings");
+    let (result, out) = recent_of(core, &[MorkTiming::Frame as u32, past], 1000);
+    assert_eq!((result, out[0].frames), (MorkResult::BadArgument, 7), "an error writes nothing");
+    assert_eq!(recent_of(core, &[0; MORK_TIMINGS + 1], 1000).0, MorkResult::BadArgument, "more than there are");
+    assert_eq!(recent_of(core, &[], 1000).0, MorkResult::BadArgument, "none");
+    let asked = MorkTiming::Frame as u32;
+    // SAFETY: a null `out` is the error under test.
+    let unwritable = unsafe { mork_core_recent_frames(core, &raw const asked, 1, 1000, null_mut()) };
+    assert_eq!(unwritable, MorkResult::BadArgument);
+    let mut heap = MorkRecentHeap { resident_bytes: 7, ..MorkRecentHeap::default() };
+    // SAFETY: the handle is live and `heap` is valid for a write.
+    assert_eq!(unsafe { mork_core_recent_heap(core, 60_000, &raw mut heap) }, MorkResult::Ok);
+    assert_eq!(heap.resident_bytes, 0, "written: the client handed over no resident bytes");
+    // SAFETY: a null `out` is the error under test.
+    assert_eq!(unsafe { mork_core_recent_heap(core, 1000, null_mut()) }, MorkResult::BadArgument);
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_timings_clear(core) }, MorkResult::Ok);
+    assert_eq!(recent(core, MorkTiming::Frame, 60_000).1, MorkRecent::default(), "cleared with the timings");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    assert_eq!(recent(core, MorkTiming::Frame, 1000).0, MorkResult::BadArgument, "a core shut down");
+    // SAFETY: a handle shut down is the error under test.
+    assert_eq!(unsafe { mork_core_frame_begin(core, 50_000_000) }, MorkResult::BadArgument);
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_frame_resident(core, 1) }, MorkResult::BadArgument);
+    // SAFETY: as above; `heap` is valid for a write.
+    assert_eq!(unsafe { mork_core_recent_heap(core, 1000, &raw mut heap) }, MorkResult::BadArgument);
+}
+
+/// `mork_core_write_profile` for `cause` into a path buffer of `capacity`, drawn by the GPU named
+/// `gpu`: its result, the path and the reason.
+fn write_profile_by(core: *mut MorkCore, cause: u32, capacity: usize, gpu: &[u8]) -> (MorkResult, String, String) {
+    let gpu = CString::new(gpu).expect("no NUL");
+    let mut path = vec![b'?'.cast_signed(); 4096];
+    path[4095] = 0;
+    let mut why = [b'?'.cast_signed(); 1024];
+    why[1023] = 0;
+    // SAFETY: the handle is the caller's, the string NUL-terminated, the buffers as large as said.
+    let result = unsafe {
+        mork_core_write_profile(
+            core,
+            cause,
+            gpu.as_ptr(),
+            4,
+            path.as_mut_ptr(),
+            capacity.min(path.len()),
+            why.as_mut_ptr(),
+            why.len(),
+        )
+    };
+    (result, text_of(&path), text_of(&why))
+}
+
+/// `write_profile_by` a test's GPU.
+fn write_profile(core: *mut MorkCore, cause: u32, capacity: usize) -> (MorkResult, String, String) {
+    write_profile_by(core, cause, capacity, b"a test's GPU")
+}
+
+#[test]
+fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the_summary() {
+    let player = Player::new();
+    let block = Block::new();
+    let (result, core) = block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let profiles = std::path::Path::new(player.dir.to_str().expect("text")).join(PROFILES);
+    let frames = 5_u64;
+    for frame in 1..=frames {
+        // SAFETY: the handle is live.
+        assert_eq!(unsafe { mork_core_frame_begin(core, frame * 16_666_667) }, MorkResult::Ok);
+        // SAFETY: the handle is live.
+        let recorded = unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, frame * 1_234_000) };
+        assert_eq!(recorded, MorkResult::Ok);
+    }
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_frame_resident(core, 123_456_789) }, MorkResult::Ok);
+    let (result, path, why) = write_profile(core, 7, 4096);
+    assert_eq!((result, path.starts_with('?')), (MorkResult::BadArgument, true), "no cause has code 7");
+    assert_eq!(why, "");
+    let (result, path, _) = write_profile(core, MorkProfileCause::Key as u32, 8);
+    assert_eq!((result, path.starts_with('?')), (MorkResult::BadArgument, true), "no room for the path");
+    assert!(!profiles.exists(), "and nothing written");
+    let (result, path, why) = write_profile(core, MorkProfileCause::Key as u32, 4096);
+    assert_eq!((result, why.as_str()), (MorkResult::Ok, ""));
+    let path = std::path::PathBuf::from(path);
+    assert_eq!(path.parent(), Some(profiles.as_path()));
+    let text = std::fs::read_to_string(&path).expect("the profile is written");
+    for part in ["cause key", "gpu a test's GPU", "gpu-trail 4"] {
+        assert!(text.lines().any(|line| line == part), "no {part:?} in {text}");
+    }
+    let columns: Vec<&str> =
+        text.lines().find_map(|line| line.strip_prefix("columns: ")).expect("the rows' columns").split(' ').collect();
+    assert_eq!(columns[..2], ["start-us", "capture"]);
+    assert_eq!(columns[2 + MORK_TIMINGS..], ["allocations", "frees", "bytes", "live-bytes", "resident-bytes"]);
+    assert_eq!(columns.len(), 2 + MORK_TIMINGS + 5, "a column for every timing, the core's and the workers' too");
+    let at = columns.iter().position(|column| *column == "frame").expect("a column of the frame's CPU");
+    let rows: Vec<&str> =
+        text.lines().filter(|line| line.starts_with("whole ") || line.starts_with("under-way ")).collect();
+    assert!(rows.last().is_some_and(|row| row.starts_with("under-way ")), "the last frame is under way: {text}");
+    let marked: Vec<&str> = rows.iter().filter_map(|row| row.split(' ').nth(2)).collect();
+    assert_eq!(marked.last(), Some(&"yes"), "the frame the profile is written in is the capture's: {text}");
+    assert!(marked[..marked.len() - 1].iter().all(|mark| *mark == "no"), "{text}");
+    assert!(rows.last().is_some_and(|row| row.ends_with(" 123456789")), "the resident bytes read: {text}");
+    let cells: Vec<(u64, u64)> = rows
+        .iter()
+        .filter_map(|line| line.split_once(' ').map(|(_, row)| row))
+        .map(|row| {
+            let cell = row.split(' ').nth(at).expect("a cell a column");
+            let (micros, count) = cell.split_once('/').expect("micros/count");
+            (micros.parse().expect("a number"), count.parse().expect("a number"))
+        })
+        .collect();
+    assert_eq!(cells.len(), usize::try_from(frames).expect("a few"), "a row a frame");
+    let summary = timing_summary(core, MorkTiming::Frame);
+    let (micros, count) = cells.iter().fold((0, 0), |(micros, count), cell| (micros + cell.0, count + cell.1));
+    assert_eq!(count, summary.count);
+    // Whole microseconds a frame, so the summary's mean is exact.
+    assert_eq!(micros, summary.mean_us * summary.count, "the rows sum to what the summary counted");
+    let (_, line) = timing_line(core, MorkTiming::Frame as u32);
+    assert!(text.lines().any(|held| held == line), "the summary is the line the client's log prints: {text}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn a_gpus_name_that_is_not_utf8_is_still_its_name() {
+    let player = Player::new();
+    let block = Block::new();
+    let (result, core) = block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let (result, path, _) = write_profile_by(core, MorkProfileCause::Quit as u32, 4096, b"Radeon \xe9 \xe2\x82");
+    assert_eq!(result, MorkResult::Ok);
+    let text = std::fs::read_to_string(&path).expect("the profile is written");
+    assert!(text.lines().any(|line| line == "gpu Radeon \u{fffd} \u{fffd}"), "{text}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// What `mork_core_timing_summary` says of `timing`.
+fn timing_summary(core: *mut MorkCore, timing: MorkTiming) -> MorkSummary {
+    let mut summary = MorkSummary::default();
+    // SAFETY: the handle is the caller's, and `summary` is valid for a write.
+    assert_eq!(unsafe { mork_core_timing_summary(core, timing as u32, &raw mut summary) }, MorkResult::Ok);
+    summary
 }
 
 #[test]

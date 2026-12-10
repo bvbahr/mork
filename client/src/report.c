@@ -87,25 +87,15 @@ void report_queue(const MorkWorkerStats *workers)
 
 void report_timings(MorkCore *core)
 {
-    /* The core names each timing and the clock it is read on (D-GFA2WEPZTFD5MWA7). */
+    /* The core writes each timing's line, naming it and the clock it is read on (D-GFA2WEPZTFD5MWA7),
+       as a profile holds it. */
     for (uint32_t code = 0; code < MORK_TIMINGS; code++) {
-        MorkTimingInfo info = {};
-        MorkResult named = mork_core_timing_info(code, &info);
-        if (named != MorkResult_Ok) {
-            fprintf(stderr, "the core gave an error for the name of timing %u (result %u)\n", (unsigned)code,
-                    (unsigned)named);
-            continue;
-        }
-        MorkSummary summary = {};
-        MorkResult read = mork_core_timing_summary(core, code, &summary);
+        MorkText line = {};
+        MorkResult read = mork_core_timing_line(core, code, &line);
         if (read != MorkResult_Ok) {
-            fprintf(stderr, "the core gave an error for timing %s (result %u)\n", info.name.chars, (unsigned)read);
-        } else if (summary.count > 0) {
-            printf("timing %s [%s]: p50 %" PRIu64 "..%" PRIu64 " p95 %" PRIu64 "..%" PRIu64 " p99 %" PRIu64 "..%" PRIu64
-                   " max %" PRIu64 " mean %" PRIu64 " us, %" PRIu64 " counted\n",
-                   info.name.chars, info.clock.chars, summary.p50_low_us, summary.p50_high_us, summary.p95_low_us,
-                   summary.p95_high_us, summary.p99_low_us, summary.p99_high_us, summary.max_us, summary.mean_us,
-                   summary.count);
+            fprintf(stderr, "the core gave an error for timing %u (result %u)\n", (unsigned)code, (unsigned)read);
+        } else if (line.chars[0] != '\0') {
+            printf("%s\n", line.chars);
         }
     }
     if (untimed_scopes > 0) {

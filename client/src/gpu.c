@@ -4,9 +4,6 @@
 
 #include "platform.h"
 
-/* Frames a timer query has to come back before its query is used again. A frame's result is
-   usually in one or two frames later; four leaves room for a driver that queues more. */
-constexpr int GPU_TIMER_RING = 4;
 /* A span is timed by a timestamp at its start and one at its end, so spans may nest. */
 constexpr int GPU_STAMPS = 2 * GPU_SPANS;
 
@@ -44,10 +41,10 @@ static const char *gl_text(GLenum name)
     return text != nullptr ? text : "unknown";
 }
 
-void gpu_report(void)
+void gpu_describe(char *out, size_t capacity)
 {
-    printf("gpu vendor %s | renderer %s | version %s\n", gl_text(GL_VENDOR), gl_text(GL_RENDERER), gl_text(GL_VERSION));
-    fflush(stdout);
+    snprintf(out, capacity, "vendor %s | renderer %s | version %s", gl_text(GL_VENDOR), gl_text(GL_RENDERER),
+             gl_text(GL_VERSION));
 }
 
 static GLuint queries[GPU_TIMER_RING][GPU_STAMPS];
@@ -113,7 +110,7 @@ static bool query_read(int slot, int stamp, uint64_t *ticks)
 
 /* The adapter that the swap chain's device draws on, by its description; "unknown" when any step of
    asking fails. sokol_app hands out the swap chain, and the device is reached through it. */
-void gpu_report(void)
+void gpu_describe(char *out, size_t capacity)
 {
     /* The description is 128 wide characters, each at most three bytes of UTF-8, and a terminator. */
     char renderer[3 * 128 + 1] = "unknown";
@@ -142,9 +139,8 @@ void gpu_report(void)
         }
         ID3D11Device_Release(device);
     }
-    printf("gpu vendor 0x%04x | renderer %s | version Direct3D 11 feature level 0x%x\n", vendor_id, renderer,
-           feature_level);
-    fflush(stdout);
+    snprintf(out, capacity, "vendor 0x%04x | renderer %s | version Direct3D 11 feature level 0x%x", vendor_id,
+             renderer, feature_level);
 }
 
 /* A frame's timestamps sit inside a disjoint query that gives their clock's frequency and says
@@ -240,6 +236,14 @@ static bool query_read(int slot, int stamp, uint64_t *ticks)
 #else
 #error "gpu.c has no way to ask this graphics backend for its adapter or its timings"
 #endif
+
+void gpu_report(void)
+{
+    char description[GPU_DESCRIPTION_BYTES];
+    gpu_describe(description, sizeof description);
+    printf("gpu %s\n", description);
+    fflush(stdout);
+}
 
 static struct {
     bool live;

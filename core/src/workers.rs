@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
-use crate::metrics::{Distribution, Histogram, MorkSummary};
+use crate::metrics::{Distribution, Histogram};
 use crate::session::{
     ColumnMode, JobKind, NO_SLOT, OPEN_TOPS, Outcome, PAGE_QUADS, Session, Task, TopsChanged, WorkerSide,
 };
@@ -114,6 +114,15 @@ pub struct Pool {
     topping: Histogram,
     /// The worker thread's CPU on each light job: what lighting the box around an actor costs.
     lighting: Histogram,
+}
+
+/// The workers' histograms (`Pool::jobs`), as `Pool` describes each.
+pub struct JobHistograms<'a> {
+    pub service: &'a Histogram,
+    pub latency: &'a Histogram,
+    pub meshing: &'a Histogram,
+    pub topping: &'a Histogram,
+    pub lighting: &'a Histogram,
 }
 
 impl Default for Pool {
@@ -222,28 +231,22 @@ impl Pool {
         (self.service.snapshot(), self.latency.snapshot())
     }
 
-    /// The same, summed up in place, without allocating.
-    pub fn summaries(&self) -> (MorkSummary, MorkSummary) {
-        (self.service.summary(), self.latency.summary())
+    /// The histograms the workers count their jobs into, to read in place: summed up, or their
+    /// running totals.
+    pub fn jobs(&self) -> JobHistograms<'_> {
+        JobHistograms {
+            service: &self.service,
+            latency: &self.latency,
+            meshing: &self.meshing,
+            topping: &self.topping,
+            lighting: &self.lighting,
+        }
     }
 
-    /// The worker threads' CPU on each mesh job, summed up in place.
-    pub fn meshing(&self) -> MorkSummary {
-        self.meshing.summary()
-    }
-
-    /// The worker threads' CPU on each column job, summed up in place.
-    pub fn topping(&self) -> MorkSummary {
-        self.topping.summary()
-    }
-
-    /// The worker threads' CPU on each light job, summed up in place.
-    pub fn lighting(&self) -> MorkSummary {
-        self.lighting.summary()
-    }
-
-    /// Forgets how long jobs have run so far, so that a measured window counts its own
-    /// (`Histogram::clear`).
+    /// Forgets how long jobs have run so far, so that a test's measurement counts its own
+    /// (`Histogram::clear`). A live core clears its timings through `Timings::clear`, which takes the
+    /// frames' running totals again with them.
+    #[cfg(test)]
     pub fn clear_timings(&self) {
         for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting] {
             histogram.clear();

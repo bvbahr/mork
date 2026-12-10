@@ -3179,7 +3179,7 @@ mod tests {
                 });
                 assert!(level == 0 || replica.light_changes().0 > changes, "published");
             }
-            println!("light job, level {level}, {STEPS} steps [thread cpu]: {}", pool.lighting());
+            println!("light job, level {level}, {STEPS} steps [thread cpu]: {}", pool.jobs().lighting.summary());
         }
         pool.stop();
         worker.join().expect("the worker ends");

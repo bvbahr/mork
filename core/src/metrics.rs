@@ -7,7 +7,7 @@
 //! lies between them, and a budget is judged on the upper one.
 
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::time::Duration;
 
 /// Buckets per doubling of the value, as a power of two: a bucket spans at most 1/64 of the values
@@ -15,7 +15,7 @@ use std::time::Duration;
 const SUB_BITS: u32 = 6;
 const SUBS: u64 = 1 << SUB_BITS;
 /// Longest duration kept apart, in microseconds, about 12 days; anything longer counts as this.
-const MAX_MICROS: u64 = (1 << 40) - 1;
+pub const MAX_MICROS: u64 = (1 << 40) - 1;
 const BUCKETS: usize = bucket_of(MAX_MICROS) + 1;
 
 /// The bucket a value, in microseconds, is counted in: exact below `SUBS`, then `SUBS` buckets per
@@ -120,6 +120,8 @@ pub struct Histogram {
     buckets: [AtomicU64; BUCKETS],
     total_micros: AtomicU64,
     max_micros: AtomicU64,
+    /// The durations counted, beside their buckets' sum, so that the running totals are two loads.
+    count: AtomicU64,
 }
 
 impl Default for Histogram {
@@ -128,16 +130,52 @@ impl Default for Histogram {
             buckets: std::array::from_fn(|_| AtomicU64::new(0)),
             total_micros: AtomicU64::new(0),
             max_micros: AtomicU64::new(0),
+            count: AtomicU64::new(0),
         }
     }
 }
 
+/// What a histogram has counted in all since it was made or cleared: the microseconds and the
+/// durations. Two reads' difference is what was counted between them, which a reader per frame takes
+/// without summing the buckets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub micros: u64,
+    pub count: u64,
+}
+
+impl Totals {
+    /// What was counted between `earlier` and this read of the same histogram; nothing when it was
+    /// cleared between them.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Self {
+        Self { micros: self.micros.saturating_sub(earlier.micros), count: self.count.saturating_sub(earlier.count) }
+    }
+}
+
+/// The whole microseconds a duration counts as, in a histogram and wherever else a duration it
+/// counts is kept beside it, so the two agree to the microsecond up to the smaller of their bounds.
+#[must_use]
+pub fn micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(MAX_MICROS).min(MAX_MICROS)
+}
+
 impl Histogram {
     pub fn record(&self, duration: Duration) {
-        let micros = u64::try_from(duration.as_micros()).unwrap_or(MAX_MICROS).min(MAX_MICROS);
+        let micros = micros(duration);
         self.buckets[bucket_of(micros)].fetch_add(1, Relaxed);
         self.total_micros.fetch_add(micros, Relaxed);
         self.max_micros.fetch_max(micros, Relaxed);
+        // Last, and releasing the adds before it: a reader that sees the count sees its micros.
+        self.count.fetch_add(1, Release);
+    }
+
+    /// The running totals, read in place: two loads. A duration another thread is recording may be
+    /// in the micros and not yet the count, never the reverse, so a reader that waits for the count
+    /// to grow takes every duration's micros with it or before it.
+    pub fn totals(&self) -> Totals {
+        let count = self.count.load(Acquire);
+        Totals { micros: self.total_micros.load(Relaxed), count }
     }
 
     pub fn snapshot(&self) -> Distribution {
@@ -156,14 +194,16 @@ impl Histogram {
 
     /// Forgets everything counted, so that what follows is counted on its own: a measured window's
     /// start. It allocates nothing and takes no lock, so a duration recorded by another thread while
-    /// it runs may be kept in part (its bucket but not its total, or the reverse); the thread that
-    /// clears records nothing meanwhile, and a window of hundreds of durations does not feel one.
+    /// it runs may be kept in part (any of its bucket, its total and its count, and not the others),
+    /// and the count stay one off the buckets' sum for the window; the thread that clears records
+    /// nothing meanwhile, and a window of hundreds of durations does not feel one.
     pub fn clear(&self) {
         for bucket in &self.buckets {
             bucket.store(0, Relaxed);
         }
         self.total_micros.store(0, Relaxed);
         self.max_micros.store(0, Relaxed);
+        self.count.store(0, Relaxed);
     }
 }
 
@@ -251,6 +291,23 @@ mod tests {
         for bucket in 1..BUCKETS {
             assert_eq!(bounds_of(bucket - 1).1 + 1, bounds_of(bucket).0, "a gap or an overlap before bucket {bucket}");
         }
+    }
+
+    #[test]
+    fn the_running_totals_are_what_the_summary_counts_and_their_difference_what_came_between() {
+        let histogram = Histogram::default();
+        histogram.record(Duration::from_micros(7));
+        let earlier = histogram.totals();
+        for micros in [5, 1_000_000, 12] {
+            histogram.record(Duration::from_micros(micros));
+        }
+        let totals = histogram.totals();
+        let summary = histogram.summary();
+        assert_eq!(totals, Totals { micros: 1_000_024, count: summary.count });
+        assert_eq!(totals.since(earlier), Totals { micros: 1_000_017, count: 3 });
+        histogram.clear();
+        assert_eq!(histogram.totals(), Totals::default());
+        assert_eq!(histogram.totals().since(totals), Totals::default(), "a clear between two reads counts nothing");
     }
 
     #[test]
