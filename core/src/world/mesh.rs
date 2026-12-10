@@ -428,10 +428,12 @@ mod tests {
     use crate::content::tests_support::{test_block, test_shared};
     use crate::world::ChunkPos;
     use crate::world::chunk::air;
+    use crate::world::coords::VoxelPos;
     use crate::world::coords::{AREA, SHIFT, local_xyz};
     use crate::world::day::LEVEL_THOUSANDTHS;
     use crate::world::light::{
-        MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, block, neighbour, neighbour_offset, perceived, sky,
+        CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, CARRIED_LIGHT_BYTES, MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP,
+        POOLED_EDGES, POOLED_OFFSETS, block, neighbour, neighbour_offset, perceived, pool, pooled_side, sky,
     };
     use crate::world::worldgen::Generator;
 
@@ -729,6 +731,223 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The client's carried light rules, copied from its shaders (`client/src/terrain.c`,
+    /// `actors_render.c`, `carried.h`), which draw in floating point: they compute nothing the sim
+    /// does, so the world's integer rule does not bind them.
+    #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
+    mod carried_picture {
+        use super::*;
+
+        /// A carried light's level at `cell` of its copy pooled `pooled` steps coarser than every voxel
+        /// (0 the grid itself), counted from the copy's first cell, and 0 past the copy: carried.h's
+        /// `carried_cell`.
+        fn carried_cell(bytes: &[u8], pooled: usize, cell: [i32; 3]) -> f32 {
+            let (side, at) = match pooled {
+                0 => (CARRIED_GRID_SIDE, 0),
+                coarse => (pooled_side(POOLED_EDGES[coarse - 1]), POOLED_OFFSETS[coarse - 1]),
+            };
+            if cell.iter().any(|&c| !(0..side as i32).contains(&c)) {
+                return 0.0;
+            }
+            let [x, y, z] = cell.map(|c| c as usize);
+            f32::from(bytes[at + x + side * (z + side * y)])
+        }
+
+        /// GLSL's `mix`.
+        fn mix_of(a: f32, b: f32, t: f32) -> f32 {
+            a * (1.0 - t) + b * t
+        }
+
+        fn less(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {
+            std::array::from_fn(|k| a[k] - b[k])
+        }
+
+        /// How lit a carried light whose grid's lowest corner is `corner` draws the point `p`, in world
+        /// voxels, of a face `face` of a quad meshed `coarse` steps coarser than every voxel: terrain.c's
+        /// `carried_light` for one light.
+        fn pictured_carried(bytes: &[u8], corner: [i32; 3], face: usize, coarse: usize, p: [f32; 3]) -> f32 {
+            let (axis, ua, va) = AXES[face / 2];
+            let mut out_of = [0.0; 3];
+            out_of[axis] = if face % 2 == 1 { 0.5 } else { -0.5 };
+            let front: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k]).floor() as i32);
+            if coarse > 0 {
+                let own: [i32; 3] = std::array::from_fn(|k| (p[k] - out_of[k]).floor() as i32);
+                let first = corner.map(|c| c >> coarse);
+                let cell = |at: [i32; 3]| carried_cell(bytes, coarse, less(at.map(|c| c >> coarse), first));
+                return cell(own).max(cell(front));
+            }
+            let q: [f32; 3] = std::array::from_fn(|k| p[k] + out_of[k] - 0.5);
+            let mut around = q.map(|c| c.floor() as i32);
+            around[axis] = front[axis];
+            let (fu, fv) = (q[ua] - around[ua] as f32, q[va] - around[va] as f32);
+            let at = |du: i32, dv: i32| {
+                let mut c = around;
+                c[ua] += du;
+                c[va] += dv;
+                carried_cell(bytes, 0, less(c, corner))
+            };
+            let blend = mix_of(mix_of(at(0, 0), at(1, 0), fu), mix_of(at(0, 1), at(1, 1), fu), fv);
+            carried_cell(bytes, 0, less(front, corner)).max(blend)
+        }
+
+        /// A carried light's bytes, its grid's levels any from 0 to `MAX_LIGHT` by `salt`, pooled.
+        fn rough_grid(corner: VoxelPos, salt: u32) -> Vec<u8> {
+            let mut bytes = vec![0; CARRIED_LIGHT_BYTES];
+            for (i, level) in bytes[..CARRIED_GRID_VOXELS].iter_mut().enumerate() {
+                let h = (i as u32 ^ salt).wrapping_mul(0x9e37_79b1);
+                *level = ((h ^ h >> 16) % (u32::from(MAX_LIGHT) + 1)) as u8;
+            }
+            pool(corner, &mut bytes);
+            bytes
+        }
+
+        #[test]
+        fn a_face_a_carried_light_reaches_is_no_darker_than_its_grid_in_front_of_it() {
+            // Points across each unit square of a face, or each cell's square of a coarse one.
+            const ACROSS: [f32; 3] = [0.05, 0.5, 0.95];
+            for (seed, centre) in scenes() {
+                let (volume, _) = generated(seed, centre);
+                let first = [centre.x << SHIFT, centre.y << SHIFT, centre.z << SHIFT];
+                // Grids meeting the chunk at a corner, across it and along an edge, by levels that
+                // jump: the rule holds of any grid, not only of those a flood makes.
+                for (k, offset) in [[-20, -3, 9], [-6, -6, -6], [7, -25, 2]].into_iter().enumerate() {
+                    let corner = VoxelPos::new(first[0] + offset[0], first[1] + offset[1], first[2] + offset[2]);
+                    let at = [corner.x, corner.y, corner.z];
+                    let bytes = rough_grid(corner, k as u32);
+                    let grid = |v: [i32; 3]| carried_cell(&bytes, 0, less(v, at));
+                    let mut reached = 0;
+                    for level in 0..=COARSE_LEVELS {
+                        let edge = 1 << level;
+                        for quad in meshed(&volume, level) {
+                            let (axis, ua, va) = AXES[quad.face() / 2];
+                            let (w, h) = quad.size();
+                            let squares = (0..h).step_by(edge).flat_map(|v| (0..w).step_by(edge).map(move |u| (u, v)));
+                            for ((u, v), (fu, fv)) in squares.flat_map(|uv| {
+                                ACROSS.into_iter().flat_map(move |fu| ACROSS.into_iter().map(move |fv| (uv, (fu, fv))))
+                            }) {
+                                let mut p: [f32; 3] =
+                                    std::array::from_fn(|k| (first[k] + quad.origin()[k] as i32) as f32);
+                                p[ua] += (u as f32 + fu) * edge as f32;
+                                p[va] += (v as f32 + fv) * edge as f32;
+                                let drawn = pictured_carried(&bytes, at, quad.face(), level, p);
+                                // The voxels whose light the face stands for: the one in front of the
+                                // point, or every voxel of the cells it and the cell in front hold.
+                                let mut front = p.map(|c| c.floor() as i32);
+                                let mut own = front;
+                                if quad.face() % 2 == 1 {
+                                    own[axis] -= 1;
+                                } else {
+                                    front[axis] -= 1;
+                                }
+                                let lit = if level == 0 {
+                                    grid(front)
+                                } else {
+                                    let cells =
+                                        [own, front].map(|v| v.map(|c| c.div_euclid(edge as i32) * edge as i32));
+                                    cells
+                                        .iter()
+                                        .flat_map(|cell| {
+                                            (0..edge as i32).flat_map(move |y| {
+                                                (0..edge as i32).flat_map(move |z| {
+                                                    (0..edge as i32)
+                                                        .map(move |x| [cell[0] + x, cell[1] + y, cell[2] + z])
+                                                })
+                                            })
+                                        })
+                                        .map(grid)
+                                        .fold(0.0, f32::max)
+                                };
+                                assert!(
+                                    drawn >= lit,
+                                    "{centre:?} grid {k} level {level} {quad:?} at {p:?}: {drawn} < {lit}"
+                                );
+                                reached += usize::from(lit > 0.0);
+                            }
+                        }
+                    }
+                    assert!(reached > 0, "{centre:?} grid {k} reaches the chunk's faces: {reached}");
+                }
+            }
+        }
+
+        /// `actors_render.c`'s `carried_at_point`: a carried light's level at `p`, in voxels from its
+        /// grid's lowest corner.
+        fn carried_at_point(bytes: &[u8], p: [f32; 3]) -> f32 {
+            let q = p.map(|c| c - 0.5);
+            let b = q.map(|c| c.floor() as i32);
+            let f: [f32; 3] = std::array::from_fn(|k| q[k] - b[k] as f32);
+            let c = |dx: i32, dy: i32, dz: i32| carried_cell(bytes, 0, [b[0] + dx, b[1] + dy, b[2] + dz]);
+            let low = mix_of(mix_of(c(0, 0, 0), c(1, 0, 0), f[0]), mix_of(c(0, 0, 1), c(1, 0, 1), f[0]), f[2]);
+            let high = mix_of(mix_of(c(0, 1, 0), c(1, 1, 0), f[0]), mix_of(c(0, 1, 1), c(1, 1, 1), f[0]), f[2]);
+            carried_cell(bytes, 0, p.map(|c| c.floor() as i32)).max(mix_of(low, high, f[1]))
+        }
+
+        #[test]
+        fn an_actor_is_drawn_no_darker_than_a_carried_light_lights_the_voxel_it_shows() {
+            let bytes = rough_grid(VoxelPos::new(-7, 3, -30), 11);
+            let side = CARRIED_GRID_SIDE as u32;
+            for i in 0..20_000u32 {
+                let h = i.wrapping_mul(0x9e37_79b1);
+                // Points over the grid, a few hundredths of a voxel apart, edges and centres among them.
+                let p = [h % 2909, (h >> 11) % 2909, (h >> 22) % 997].map(|c| (c % (side * 100)) as f32 / 100.0);
+                let voxel = p.map(|c| c.floor() as i32);
+                assert!(carried_at_point(&bytes, p) >= carried_cell(&bytes, 0, voxel), "at {p:?}");
+            }
+        }
+
+        /// The light curve's `brightness` (client/src/sky.h) under a curve of `falloff` and `floor`.
+        fn brightness(falloff: f32, floor: f32, level: f32) -> f32 {
+            if level > 0.0 { ((f32::from(MAX_LIGHT) - level) * falloff.log2()).exp2().max(floor) } else { 0.0 }
+        }
+
+        /// The picture's encoded light in each channel of the sources `(level, colour)`, as `terrain.c` and
+        /// `actors_render.c` draw them: the brightest level's encoded brightness, in the hue `carried_tint`
+        /// gathers.
+        fn gathered(curve: (f32, f32), sources: &[(f32, [f32; 3])]) -> [f32; 3] {
+            let encoded = |level| brightness(curve.0, curve.1, level).powf(1.0 / 2.2);
+            let (mut tint, mut most) = ([0.0f32; 3], 0.0f32);
+            for &(level, colour) in sources.iter().filter(|(level, _)| *level > 0.0) {
+                tint = std::array::from_fn(|c| tint[c].max(colour[c] * encoded(level)));
+                most = most.max(encoded(level));
+            }
+            let level = sources.iter().map(|(level, _)| *level).fold(0.0, f32::max);
+            tint.map(|t| if most > 0.0 { encoded(level) * t / most } else { 0.0 })
+        }
+
+        #[test]
+        fn the_sources_are_gathered_channel_by_channel_and_a_dimmer_one_adds_nothing() {
+            let white = [1.0; 3];
+            let glowstick = [98.0 / 255.0, 1.0, 129.0 / 255.0];
+            let moon = [0.55, 0.65, 1.0];
+            for curve in [(0.8, 0.04), (0.5, 0.0), (1.0, 0.0), (0.9, 0.5)] {
+                let encoded = |level| brightness(curve.0, curve.1, level).powf(1.0 / 2.2);
+                for (sky, block, carried) in
+                    [(15.0, 0.0, 8.0), (4.0, 0.0, 8.0), (4.9, 3.0, 2.5), (0.0, 0.0, 8.0), (10.6, 12.0, 14.0)]
+                {
+                    let sources = [(sky, moon), (block, white), (carried, glowstick)];
+                    let drawn = gathered(curve, &sources);
+                    // Each source is drawn no darker in any channel than it alone would be.
+                    for (level, colour) in sources {
+                        for c in 0..3 {
+                            assert!(drawn[c] >= colour[c] * encoded(level) - 1e-6, "{curve:?} {sources:?} channel {c}");
+                        }
+                    }
+                    // A carried light no brighter than white light that is there changes nothing.
+                    let unlit = gathered(curve, &[(sky, white), (block, white)]);
+                    let lit = gathered(curve, &[(sky, white), (block, white), (carried, glowstick)]);
+                    if carried <= sky.max(block) {
+                        assert_eq!(lit, unlit, "{curve:?} {sources:?}");
+                    } else {
+                        let brighter = encoded(carried) > encoded(sky.max(block));
+                        assert_eq!(lit[1] > unlit[1], brighter, "a brighter one shows: {curve:?} {sources:?}");
+                    }
+                }
+            }
+            // No light at all draws black, whatever the hue.
+            assert_eq!(gathered((0.8, 0.04), &[(0.0, white), (0.0, glowstick)]), [0.0; 3]);
         }
     }
 
