@@ -56,6 +56,11 @@ Run the full suite and the walkers, action and pitch scripts in software; push f
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-2A5WZM4ZFZPHHUAU amended (lead): the spawn column stays a function of the seat, and a new player stands on that column's highest solid voxel over the voxel columns its box covers, buildings and edits included, found at the join in the store and the seed (server/src/actors.rs#spawn_state, core/src/movement.rs#stand); its Why's 'needs no search of the world' now reads 'no search for a column'; refs add core/src/movement.rs#stand and core/src/world/store.rs#ChunkStore::topmost_below
+- [ ] backlog: B-OZ6LMGI4EJ3UCC3D (spawns on its own column, not the highest ground under its collider) is done by this unit: close it at merge
+- [ ] backlog: B-VXMLRC5DXCKQLQL7's note 'can land in solid ground' no longer holds (a spawn never stands in a solid voxel); B-AIOMJ7QD6BYJOW3U's mentions of spawn_height_m are stale (the field is gone): the lead edits both notes
+- [ ] learning: a player's grounded flag is no sign the sim steps it: a new player is grounded from its first word and stalls until its chunks are held, so a test that needs held ground waits for an input applied (applied_seq) or for residency_settled, not for grounded
+- [ ] perf: the spawn search was measured on deb15 (release, base worldgen, 20000 columns under load ~28): 290 voxel reads at p50, 491 at p99, 1591 at most per join (3x3 columns), 52 us at p50, so at most ~0.3 ms a join and ~2.3 ms for the 8 joins a tick can admit against the 8 ms p99 budget; a tower roof 9 us; a column with all 128 chunks edited 0.2 ms. Not done: column_top re-derives the surface and the plot per voxel through block_at (the voxel path's definition), which a per-column path could cut by about two thirds; left, as joins are rare and bounded by pending_joins. No measured run on the reference machine.
 
 ## Log
 - 2026-12-10 initialized
