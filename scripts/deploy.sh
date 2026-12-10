@@ -112,6 +112,7 @@ remote() { ssh -o BatchMode=yes -n "$host" "$1"; }
 remote_run() { ssh -q -o BatchMode=yes -n -tt "$host" "$1"; }
 
 # What this run left on either machine goes, however it ended.
+handed=""
 bundle=""
 folder=""
 root=$(quote "$remote_root")
@@ -119,6 +120,7 @@ root=$(quote "$remote_root")
 run_env=$(quote ${MORK_DEPLOY_ENV:-})
 # shellcheck disable=SC2329 # called by the trap
 cleanup() {
+    [ -z "$handed" ] || rm -f -- "$handed"
     [ -z "$bundle" ] || rm -rf -- "$bundle"
     # The root goes too, once nothing else lives in it. The wait for the lock is bounded: a process
     # the run left behind there still holds it, and would hold deploy's exit for ever; a quarter of an
@@ -132,12 +134,13 @@ trap 'exit 143' TERM
 
 began=$(date +%s)
 # The bundle is made of what was just built, and names the code that the build recorded: the identity
-# sampled once the build ended is the one bundle.sh holds the build to (build_lock, env.sh). Both
-# build, so both hold this host's measurement lock shared, on a descriptor of this shell's that is
-# closed once the bundle is made.
+# the build handed over is the one bundle.sh holds the build to (build_lock, env.sh). Both build, so
+# both hold this host's measurement lock shared, on a descriptor of this shell's that is closed once
+# the bundle is made.
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_lock_shared deploy "$MORK_MEASURE_LOCK"
-"$here/scripts/build.sh" linux --bundle
-built=$(bundle_identity)
+handed=$(mktemp)
+"$here/scripts/build.sh" linux --bundle "$handed"
+built=$(cat "$handed")
 bundle=$("$here/scripts/bundle.sh" "$built")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"

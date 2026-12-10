@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Assembles the release bundle from what `build.sh linux --bundle` built: `bundle.sh <identity>`,
-# printing its folder. <identity> is the build's, as its caller sampled it once its build ended
-# (bundle_identity, env.sh): a bundle is of the build its caller made, and a build of other code
-# that ran since is refused.
+# printing its folder. <identity> is the one the caller's build handed it (build.sh's identity file):
+# a bundle is of the build its caller made, and a build of other code that ran since is refused
+# (build_lock, env.sh).
 # The bundle is laid out like a checkout that has been built, so the run scripts work in it
 # unchanged: scripts/ and content/ at the root, the binaries where env.sh looks for them under
 # out/ (bundle-run.sh points MORK_OUT there). A machine with a shell and a GPU driver can run it;
@@ -19,9 +19,9 @@ expected=$1
 
 # No build of the checkout changes what is read here while it is read (build_lock, env.sh).
 build_lock_take bundle
-# The binaries must come from the one build that the identity names, and that build must be the
-# caller's.
-identity=$(bundle_identity)
+# The binaries must come from the one build that the identity names, and that build must be of the
+# caller's code: a build of the same code since is as good as the caller's.
+identity=$(harness stamp built "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)")
 if [ "$identity" != "$expected" ]; then
     echo "bundle: the build is $(printf '%s\n' "$identity" | harness stamp part - name), not" \
         "$(printf '%s\n' "$expected" | harness stamp part - name), the build this bundle is of: another build" \

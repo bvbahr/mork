@@ -132,9 +132,9 @@ harness() {
 # what the build made, so a second waits for the first. A run that reads a build (the suite, play,
 # the measured runs) holds nothing: a build of the same checkout under it clears what it reads. Nor
 # does a caller that builds and then bundles hold it between the two (deploy.sh, bundle-archive.sh):
-# it samples its build's identity once the build ends (bundle_identity), while a build that came
-# after its own and has not finished has cleared the identities and fails the sample, and bundle.sh
-# refuses a build of other code than the sample names, not waiting for it.
+# its build hands it the identity it recorded while still holding the lock (build.sh's identity
+# file), and bundle.sh, which waits for a build that came after, refuses that build if it is of
+# other code than the identity names.
 # Builds of other checkouts share only the third-party store, which needs no lock (store_put).
 # build_lock_take <who>: takes it on descriptor 8, saying on stderr under <who> that it waits; it is
 # let go when the script and what it started end.
@@ -190,9 +190,6 @@ server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
 # The optimised world scenarios are a third artefact, which only the bundle ships (build.sh's
 # --bundle), with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
-# bundle_identity: the identity the bundle's build (`build.sh linux --bundle`) recorded beside all
-# three; fails unless they agree.
-bundle_identity() { harness stamp built "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"; }
 
 # libtest_lines: the output of a Rust test binary run one test at a time and uncaptured
 # (`--test-threads 1 --nocapture`, as world.sh runs the scenarios), filtered so that every line its
