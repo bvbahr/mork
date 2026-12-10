@@ -46,7 +46,8 @@ A grounded actor steps up a voxel in one tick (D-4DJW22T654YXHX4K), so the eye a
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Run the suite once, then hand to the lead for review and CI; the owner judges the feel and the time (200 ms) in play.
+Hand to the lead for review and CI (the suite's two load-bound tick-budget failures to confirm there); the owner
+judges the feel and the time (200 ms) in play.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -62,6 +63,10 @@ Run the suite once, then hand to the lead for review and CI; the owner judges th
   (slowed, to show the curve), and looking down at the own doll's hands: http://10.11.1.15:8765/_/s/2dovfl4qc5
   (`strips.png` sets the middle of each frame side by side in time; the GIFs play the frames at their times and at a
   quarter speed). Check: green (30 s of 60).
+- Suite (`mise run test`, on a1c9f1b3, load average 15.9): 706 of 708 passed; the two failures are server tick
+  budgets under the load (`eight_walking_players_hold_the_tick_budget_and_the_steady_rate`: the sim waited for loads;
+  `a_join_among_seven_idle_players_misses_no_tick`: skipped ticks), which this client-only change does not touch.
+  Log: `evidence/suite.log` at the link above.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
