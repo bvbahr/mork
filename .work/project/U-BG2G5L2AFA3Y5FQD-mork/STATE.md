@@ -277,3 +277,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: merged task/hud-look (f548f3bc, CI 48481531231 green, pi verified), D-3UEHKHOBQGEXZVHF recorded, harvested and closed; merge 2 of 3 since the review at 63594f01
 - 2026-12-10 drive: opened task/first-person (U-6JQWEWDZRKE324OF, avatar step 6) from task/action's tip; a coder started
 - 2026-12-10 drive: merged task/action (f828c217, CI 48484090323 green), its decisions recorded; held for the owner's sheet 2026-12-10-action; merge 3 of 3 since the review at 63594f01 — overarching review 26 due
+- 2026-12-10 drive: overarching review 26 (63594f01..3d209102, report review-overarching-2026-12-10d.md beside shared-world): five findings, four fixed, one backlog (B-FAVMUAPB7MRZ6YTC); merge 0 of 3 since the review at this commit
