@@ -423,17 +423,20 @@ static bool upload_world(MorkCore *core)
 }
 
 /* The world under the sky of `view`'s clock: its backdrop, fog and light, and the carried lights
-   this frame's camera may see. */
+   this frame's camera may see. The actors go first, as they stand in front of the terrain far more
+   often than behind it, so that the depth test hides the terrain behind them before its fragments,
+   the dearer ones under a carried light, are shaded; the terrain's depth test keeps the actors in
+   front where the two meet, as drawing them last did. */
 static void draw_world(const MorkView *view)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried);
     gpu_span_end(GPU_SPAN_TERRAIN);
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
     sg_end_pass();
 }
 

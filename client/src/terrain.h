@@ -15,7 +15,7 @@
    may see and that hold a face that may point at it, from its own copy of the live list and the
    headers, so the terrain last uploaded is still culled for a moving camera once the session has
    ended. What terrain costs the GPU follows the slots listed, which is why it lists runs rather
-   than pages. The vertex shader makes each quad's four vertices from its packed words, placed
+   than pages, and the fragments it shades, which is why it lists the nearest pages first. The vertex shader makes each quad's four vertices from its packed words, placed
    relative to the camera's chunk, so precision never falls off with distance from the world's
    origin; a page's slots past its quad count draw nothing. GL only for now: the shaders are GLSL
    4.3, which storage buffers need. */
@@ -32,6 +32,14 @@ typedef struct TerrainLight {
     /* Each block kind's colour, in linear terms. */
     float colours[MORK_BLOCK_KINDS][4];
 } TerrainLight;
+
+/* A page the camera may see: the square of the distance from the camera to its chunk's middle, and
+   the facings of the faces in its chunk that may point at the camera. */
+typedef struct TerrainSeenPage {
+    float distance;
+    uint32_t page;
+    uint32_t facing;
+} TerrainSeenPage;
 
 typedef struct TerrainRenderer {
     uint32_t page_count;
@@ -51,6 +59,9 @@ typedef struct TerrainRenderer {
     uint32_t *live_pages;
     uint32_t live_count;
     int32_t *page_headers;
+    /* The pages the camera may see, as last culled, with how far each is from it, which culling
+       sorts them by. */
+    TerrainSeenPage *seen_pages;
     /* The runs drawn, as last culled, each a page's number times its runs plus the run's, how many,
        and for which camera and picture. */
     uint32_t *drawn_runs;
