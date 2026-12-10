@@ -325,3 +325,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: overarching review 32 (hand, step-ease, test-shape step 2, grid-gpu): 1 Must (a key with no content held crashes the client), 3 Should, 4 Nit; fixes go to fix/review-32
 - 2026-12-10 drive: fix/review-32 merged (da34cb75): a key with no content held no longer crashes the windowed client; its pi review (review-fix-32.md) passes the crash fix; record faults go to slice/test-shape, the wording nits fixed on main. Review counter: 1 of 3 since review 32.
 - 2026-12-10 drive: task/hand closed on the owner's eyeball-hand answers (choose-hand ok, second-light-look ok); D-TKTNTXRXZDPJEZTA, D-UHPSJ722ZYLIDYK3
+- 2026-12-10 drive: merged task/deploy-bundle-identity (aa93d2ca) and closed it; review findings sent to mouse-look, perf-hud, test-shape and night-tune
