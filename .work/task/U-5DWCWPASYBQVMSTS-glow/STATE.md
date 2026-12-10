@@ -31,7 +31,7 @@ Out: to task/glow-draw (U-RPLKHXZCGF4SVGVI): the C API (`mork_core_light_slots` 
 
 
 ## Next
-The mesh-job A/B on rob1 (main, branch, branch, main, ... ten runs), its table in Evidence; then the suite and the lead's merge
+A/B again after the merge (merged branch against main 600c3aee), as the kit merge moved the bench; then the suite and the lead's merge
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +39,7 @@ The mesh-job A/B on rob1 (main, branch, branch, main, ... ten runs), its table i
 - Criterion 2 (core): replica tests a_carried_light_is_published_whole_and_follows_its_carrier (publication whole, buffer flip, put away at once, pins given back), a_block_placed_beside_a_carried_light_casts_its_shadow (wall placed), a_light_job_done_late_is_published_only_for_the_actor_it_was_for (late completion, actor replaced and gone, every one of LIGHT_SLOTS actors lit, release with jobs under way); session footprint test counts the light slots; core lib 312 pass
 - Lead's review of task/kit: wielded is unchecked on the wire; ItemsContent::wielded_light takes a number past the kinds held as an empty hand, never indexing out of range (items test a_wielded_number_past_the_kinds_held_lights_as_an_empty_hand: 0, unlit, 3, 200, 255 give none); step 3 must look item lights up only through it
 - Slot tests of their own: jobs_done_out_of_order_each_publish_their_own_actor_s_light (the later job taken back first; each publishes its own slot, pins given back), a_full_frame_lights_every_actor_and_the_next_full_frame_takes_the_slots_of_those_gone (LIGHT_SLOTS = MAX_ACTORS actors lit, one past the count not told of, a full frame of others takes the slots of those gone, release with jobs under way). No heap: the_light_slots_allocate_nothing_across_steady_pumps_a_load_and_a_release (API thread: 12 relit steps, a chunk loaded into the box and let go, the carrier leaving, the session's release with completions taken back: 0 allocations; checked to fail on one) and world::light a_light_job_s_box_allocates_nothing_once_made (the worker's flood, actor light and carried grid: 0)
+- Mesh-job A/B on the reference machine (mise run deploy U-5DWCWPASYBQVMSTS world --ignored --exact mesh_job::bench; 1014 jobs a pass, 4 passes, thread CPU), main f5b14522 against task/glow 5f609431, order main, branch, branch, main, main, branch, branch, main, main, branch; all ten valid (others 0.2-0.6 % of the CPU, governor powersave), none void. p50/p99/mean us, main then branch: runs 1-2 941/1236/870 vs 893/1190/838; 3-4 894/1193/838 (branch) vs 939/1243/870 (main); 5-6 940/1238/870 vs 893/1189/839; 7-8 894/1191/839 (branch) vs 937/1243/868 (main); 9-10 939/1274/872 vs 892/1188/835. Main p50 937-941, branch 892-894: the generic flood is 5 % faster, beyond a spread of 4 us. An extra run picked up main a2437ca4 (task/kit merged) by mistake: 866/1157/802, faster than both, so the bench moves with code outside the mesh job (layout); kept as void for the A/B and repeated pinned to f5b14522 (run 9). Logs: the scratchpad's U-5DWCWPASYBQVMSTS/ab-*.txt and MORK_OUT/deploy/U-5DWCWPASYBQVMSTS-*/world
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -57,3 +58,4 @@ The mesh-job A/B on rob1 (main, branch, branch, main, ... ten runs), its table i
 - 2026-12-10 Step 2: LIGHT_SLOTS slots in the session block, Task::Light jobs, publication on the API thread, slot tests
 - 2026-12-10 Suite at 72412b54: rust tests 653/658 and 655/658 under load 22-25, every failure a server world timing test that passes alone; client and unit steps linux and asan pass; wielded_light bounds the item lookup
 - 2026-12-10 Rescoped to the core half at the lead's word: steps 3 to 6 are task/glow-draw (U-RPLKHXZCGF4SVGVI); the frustum case, the C API test, the never-darker test, shots and the PLAN perf line go there
+- 2026-12-10 Mesh-job A/B on the reference machine, ten valid runs: task/glow 5 % faster than main; main 600c3aee (task/kit merged) merged in
