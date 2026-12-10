@@ -273,3 +273,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: opened task/kit (U-IYXAFHTWF2HGBZOM), night task 2 (frontier tracer), from task/action's tip 729bba2e as both change the actor record
 - 2026-12-10 drive: merged task/locomotion-shots (b4b992f3, CI 48480478195 green), the unit held for the owner's sheet drive-calls/2026-12-10-locomotion; merge 3 of 3 since the review at 694ac49c: an overarching review is due
 - 2026-12-10 drive: overarching review 25 (694ac49c..7f13c00d, pi): five findings, all fixed directly; report beside shared-world (review-overarching-2026-12-10c.md); merge 0 of 3 since the review at 7f13c00d
+- 2026-12-10 drive: merged task/budget-labels (4b9f75ec, CI 48477458438 green, suite green on the merged tree), harvested and closed; B-QBEDHTUZT6FDNUK2 done; merge 1 of 3 since the review at 63594f01
