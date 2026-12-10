@@ -20,13 +20,20 @@ Owner, 2026-12-09: fixtures that test mork's limits, run on the reference machin
 In: the actors, view and players trials, each stepping one dimension until a D-CBCY4M2MH23FPM7A budget breaks; the steady window, p95 and the `window:` line in the client and core; the void verdict in every frame run that measures (budget_run_measures) and in world.sh (B-AHDLGENGYCIIONZC); one report (JSON and a Markdown table, side by side by `compare`); packaging as bundle-run entries for deploy and as an archive the owner runs by hand on Linux; the display detected into the render path (DESIGN.md).
 Out: an edits trial and a UI script trial (Harvest; owner call C5); the trials' software checks in CI (Harvest); Windows (C4); new budgets (none set here; the GPU and memory ones are confirmed on rob1's Radeon, owner 2026-12-10); the standing frame scenario's own window.
 
-Plan: both units are merged: task/trial-instruments, then, after task/harness-language's step 1, task/trial-driver in the harness crate (4914b45a). Now task/trial-rungs fixes the two defects rob1's trials found (Evidence). Left for the criteria: the actors, view and players trials on the reference machine, on its Radeon, which judges the budgets (the owner, 2026-12-10: D-CBCY4M2MH23FPM7A, D-MGVB3Y5TZOICNH6Y; deb15's deploy env sets DRI_PRIME=1) (`mise run deploy <unit> trial-actors`, `trial-players`); the owner's machine, by hand from `mise run bundle`'s archive through a dert link, its results archive sent back and held by `harness trial hold`; then `harness trial compare` on the two machines' reports. The workers' queue stays at 16,384 (the owner, 2026-12-09): a deeper queue did not shorten the view's join (L-O4XVKRUNRQACBUCB). What bounds the 160 m join is not established; B-6XLF3BQTXLYEMPEQ studies it when the frontier needs a larger view.
+Plan: its units are merged: task/trial-instruments, then, after task/harness-language's step 1, task/trial-driver in the harness crate (4914b45a), then task/trial-rungs (f245969e), which fixed the two defects rob1's trials found; the view and players trials have run on the reference machine's Radeon, which judges the budgets (the owner, 2026-12-10: D-CBCY4M2MH23FPM7A, D-MGVB3Y5TZOICNH6Y; deb15's deploy env sets DRI_PRIME=1) (Evidence). The workers' queue stays at 16,384 (the owner, 2026-12-09): a deeper queue did not shorten the view's join (L-O4XVKRUNRQACBUCB). What bounds the 160 m join is not established; B-6XLF3BQTXLYEMPEQ studies it when the frontier needs a larger view.
 
 ## Context & constraints
 - Uses deploy's locks and the `power` stamp part (task/reference-machine, merged). The reference machine draws on agent1's own X11 session on :0, compositor off (MORK_DEPLOY_ENV=MORK_DISPLAY=:0).
 - Two units in sequence: task/trial-instruments merges before harness-language step 1 starts (it touches frames.sh, env.sh and bundle-run.sh, which step 1 waits on); task/trial-driver, harness code, goes in harness-language's crate after step 1.
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
+## Next
+Left for the criteria, with no child open:
+- the actors trial on the reference machine's Radeon (`mise run deploy <unit> trial-actors`)
+- the owner's machine, by hand from `mise run bundle`'s archive through a dert link, its results archive sent back and
+  held by `harness trial hold`
+- `harness trial compare` on the two machines' reports
+- the owner's answers on drive-calls/2026-12-10-trials (the presenting allowance, the 160 m rung)
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

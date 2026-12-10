@@ -103,8 +103,9 @@ pub struct MorkConfig {
     /// The user's cache folder, where the content cache keeps the content the client runs
     /// (`content::cache`), made when content is first placed there. Read once, by init.
     pub cache_dir: *const c_char,
-    /// How quickly the other players' actors close on where the server has them, and how long a
-    /// silent one is carried on at its last velocity; from `MorkSettings::remote_easing`.
+    /// How quickly the players' actors close on where the server has them, the client's own too unless it is
+    /// seen from its eyes, and how long a silent one is carried on at its last velocity; from
+    /// `MorkSettings::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,

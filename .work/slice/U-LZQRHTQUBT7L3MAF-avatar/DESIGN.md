@@ -189,7 +189,7 @@ pitch.**
   `dolls.json`'s `first_person.hides`, checked at load. The region mask (vertex region, per-row mask; two `u32`,
   GLSL 410 has no 64-bit integers; ≈51 regions per doll make a 64 cap tight) is deferred to dressing, which needs
   regions inside a bone. Hiding belongs to the eye pass, not to every pass, once slice 10's flashlight casts shadows
-  from a light at the eye, inside the head (a backlog item, in the Harvest).
+  from a light at the eye, inside the head (B-ZOND2E2NNMDZ3CSW).
 - **The camera path.** The pump takes an explicit, **nullable first-person eye** (position, yaw, pitch). Only with it
   does the own row anchor and hide; without it (the camera path and its viewpoints, `place_camera` in
   `client/src/window_main.c`; the frame scenario; shots) the own row draws whole, as any actor, so shots can show the
@@ -207,14 +207,11 @@ pitch.**
   the player, checked at load against the counter bone's twist) and `lower_body.turn_rate_degrees_per_second`. The
   gait reverses past a quarter turn between travel and facing by `REVERSE_SLACK` (10°, `table.rs`) either way, so
   the wire's quantised yaw cannot flicker it; a stop forgets it.
-- **Near plane.** A view corner lies `near·√(1 + tan²(fovy/2)(1 + aspect²))` from the eye: 0.174 m at `near_m` 0.1,
-  70°, 16:9 (`content/local/view.libsonnet`). A core test sweeps pitch -90°..90° × every mapped clip's phases,
-  including the strike's guard frames, at the base set's fov and the widest aspect the test names, and asserts no
-  unhidden own-body vertex lies within that radius, and that the own row's soles stay on the ground. The chest top and
-  deltoids sit ≈ 0.12-0.2 m from the eye, so expect the test to ask for `near_m` 0.05 (corner 0.087 m); depth
-  precision at the 128 m view distance holds. Content may set a fov up to 120° and `near_m` up to 0.125
-  (`FOV_Y_DEGREES`, `NEAR_METRES` in `core/src/content/view.rs`), past what the sweep proves; task 6 bounds them by the
-  sweep or checks the corner radius at load.
+- **Near plane.** The near plane's corner stays inside the own body's first-person clearance, checked at view
+  content's load (D-AU2CCJZVZMBZ6TH4: `FIRST_PERSON_CLEARANCE_METRES` and `ViewContent::near_corner_metres` in
+  `core/src/content/view.rs`; the sweep that proves the clearance is `core/tests/first_person.rs`). Strikes aimed
+  steeply up cross the eye, which no near plane clears; how they are seen is the owner's call (strike-up, sheet
+  drive-calls/2026-12-10-first-person).
 - **Dig and place from the eyes:** the jab enters the lower right of the view, aimed down by the residual pitch.
 
 ## 5. C API

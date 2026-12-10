@@ -122,7 +122,7 @@ pub struct ClientWorldContent {
     pub actor_kind: Option<String>,
     /// How many players' actors, the client's own among them, the table has room for beyond `actors`.
     pub remote_actors: u32,
-    /// How the other players' actors follow the server.
+    /// How the players' actors follow the server, the client's own too unless it is seen from its eyes.
     pub remote_easing: MorkRemoteEasing,
     /// Pages of quads (`session::PAGE_QUADS` a page) the meshes of one chunk column of the view
     /// distance fill at each level of detail, voxel by voxel first: measured on the base world,
@@ -192,13 +192,13 @@ impl ClientWorldContent {
 /// Content gives its times in milliseconds; the client works in seconds.
 pub const MS_PER_SECOND: u32 = 1000;
 
-/// The fastest the other players' actors may be eased: past it a frame closes the whole gap.
+/// The fastest the players' actors may be eased: past it a frame closes the whole gap.
 const MAX_REMOTE_BLEND_PER_S: u32 = 1000;
 /// The longest a silent actor may be carried on, in milliseconds.
 const MAX_REMOTE_CARRY_MS: u32 = 5000;
 
-/// How the other players' actors follow the server, as the client draws them: two values that only
-/// mean something together, so one record, as `MorkPumpLimits` and `MorkHabitus` are. The client
+/// How the players' actors follow the server, as the client draws them, its own too unless it is seen from its
+/// eyes: two values that only mean something together, so one record, as `MorkPumpLimits` and `MorkHabitus` are. The client
 /// hands the core its content's (`MorkSettings::remote_easing` into `MorkConfig::remote_easing`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

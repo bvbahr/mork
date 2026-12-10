@@ -37,10 +37,10 @@ owner's play before the slice deepens.
 | The never-darker check | `core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it` | A CPU test of mesh corners against the sim; the GPU check is backlog (B-3KNEWSGNVUHM32VD), the spike's at 06f11ca. |
 | Actors' light | `client/src/actors_render.c`, `view.json` `actor_light` | Lit by a fixed sun and sky, not by the light levels; drawn the same by day, by night and in a cave. |
 | The actors a client is told of | `server/src/actors.rs#Interest`, `protocol::MAX_ACTORS` | Those within the server's interest (96 m by 48 m in the local set), nearest first, at most `MAX_ACTORS` (31 at 36 bytes an actor), its own always. |
-| The actors a client draws | `capi/src/remotes.rs` | At most `remote_actors` (16) and only of kinds it has: an actor told of may be left undrawn (remotes.rs:103–122). |
-| The kit | `server/src/characters.rs#Kit` | An empty struct in each character, waiting for this slice; a character may be replaced by a stranger's (characters.rs:90–101). |
-| Items | none | No content type, no number on the wire. D-KXNRJ3JUHPPXMNEZ already names items among what peers number. |
-| The actor on the wire | `protocol::ActorWire { id, incarnation, kind, state }` | No field for what an actor wields. |
+| The actors a client draws | `capi/src/remotes.rs#Remotes` | At most `remote_actors`, its own among them, and only of kinds it has: an actor told of may be left undrawn (`Remotes::entry_for`). |
+| The kit | `server/src/characters.rs#Kits`, `Kit` | A row of the kit table in the server's block for every character, with its wielded slot (D-P4LVRTC4GUFM4IHU); a character may be replaced by a stranger's (`Characters::create`). |
+| Items | `core/src/content/items.rs#ItemsContent`, `LightShape` | Item kinds numbered as D-KXNRJ3JUHPPXMNEZ says, their lights, `kit_slots` and the spawn kit; a light is a point only until task 6 (B-7HLZBAHHXMOUANL6). |
+| The actor on the wire | `protocol::ActorWire` | Each actor's last build and the item it wields, told every frame; the record is at its datagram's limit (L-LV4XWVD3MPHJB3NI). |
 | A flashlight | the spike only (06f11ca: `sim.rs#Cone`, a shadow pass, the GPU check) | D-ZS43UVPNS5JBWJAV budgets its shadow pass (1.1 ms on rob1); nothing in mork. |
 | Frame runs | `scripts/frames.sh#frames_run`, `frames_watched`; the gate in `scripts/budget.sh` by `bundle-run.sh`'s lists | A run with a second, headless player the windowed client draws; a run measures only if `bundle-run.sh` lists it. |
 
@@ -183,8 +183,7 @@ caves by day too). Level 0 has no light by definition, so the 0 is a limit of th
 **Content.** A new shared file, `items.json` (`core/src/content/items.rs#ItemsContent`):
 
 - `kinds`: a keyed map, `<content pack>:<name>` to `{ light: null | { shape, level, colour, cone } }`. `shape` is
-  `point` or `cone`; `level` is 1..=`MAX_LIGHT`; `colour` full-value as above; `cone` (`half_angle_degrees` 1..=89,
-  `range_m` up to `MAX_CONE_RANGE_M`, 20, a bound of the mechanism that sizes a beam's box, Part 4) only for a cone.
+  `point` (task 6 adds `cone`, Part 4); `level` is 1..=`MAX_LIGHT`; `colour` full-value as above.
   Items are numbered by their rank among the names (D-KXNRJ3JUHPPXMNEZ), from 1, 0 being an empty slot, up to a
   bound of the mechanism (`MORK_MAX_ITEM_KINDS`, 255, a byte on the wire).
 - `kit_slots`: how many slots a kit has, 1..=`MAX_KIT_SLOTS` (9, one key each).
@@ -205,7 +204,7 @@ holds the values). The engine knows a point light and a cone light, which a seco
 `characters × kit_slots` from content at start and frozen (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7), indexed by the
 character's id, with the wielded slot beside it, so `Character` stays plain data of fixed size and a saved character
 is its row (slice 11b). The table has a row for every character, so it is never full on its own. A character made
-new, and one put in the place of another (characters.rs:90–101), is given the spawn kit, its first wielded slot: the
+new, and one put in the place of another (`Characters::create`), is given the spawn kit, its first wielded slot: the
 row is written whole, so nothing of the replaced character's kit survives. A character taken up again keeps its kit
 and its hand (the milestone's 11a: "its kit does once slice 10 gives it items"). The actor table gains `wielded: u8`,
 the item number of the wielded slot or 0, set when the character's actor enters the world and when the hand changes
@@ -250,7 +249,7 @@ surface's facing, as the terrain's `faces` and `occluded` shade a face (Part 5 s
 **Light slots: what has a light, apart from what is drawn.** The client's session block holds `MAX_ACTORS` light
 slots, one per actor the server can tell of in a frame, its own included: every actor told of whose wielded item has
 a light gets its grid, whether or not the client draws its model (an actor of a kind the client lacks, or past
-`remote_actors`, is undrawn, remotes.rs:103–122, and its light still lights the ground). The slots follow the actors
+`remote_actors`, is undrawn, `Remotes::entry_for`, and its light still lights the ground). The slots follow the actors
 frame, not `Remotes`' entries. Light interest is actor interest: the server tells of every actor within its interest
 (96 m by 48 m), and every light told of is kept whatever the camera faces; a grid is drawn when its box meets the view,
 so a carrier behind the camera lights the ground in front of it. An actor beyond the server's interest is not told
@@ -281,7 +280,7 @@ the picture is never darker than the sim over that state. The CPU tests judge a 
 names by keeping that state in the test; the GPU check judges only frames whose publications are all of the current
 state (Part 5), so it needs no past state kept.
 That is the contract terrain has today: a mesh is drawn until its successor is built (replica.rs:1698–1745), and a
-remote actor is eased toward where it was told (remotes.rs:1–4), so no picture equals the replica of this instant.
+remote actor is eased toward where it was told (`Remotes::advance`), so no picture equals the replica of this instant.
 Between a change and its job's publication the picture shows the state before: a carrier's light a voxel behind it,
 or for a pump a new wall lit from the side it now shuts off, which is brighter, never darker, than that state. A
 light of a new item, or of an actor newly told of, is drawn once its first grid is published; until then the
@@ -316,6 +315,10 @@ them.
 look (yaw and pitch, already on the wire), a point within the cone's half angle and range is lit at a level that falls
 linearly from the item's to 0 at the range, if the straight line from the eye to it crosses no opaque voxel (a voxel
 walk in the eye's chunk frame, D-NSOU4ADVCOQXUYOB). It answers for a point, not a voxel, as perception asks.
+
+**Content.** Task 6 adds `cone` to a light's `shape` (B-7HLZBAHHXMOUANL6; until then content cannot name a light the
+engine would ignore): `cone` (`half_angle_degrees` 1..=89, `range_m` up to `MAX_CONE_RANGE_M`, a bound of the
+mechanism that sizes a beam's box, below) only for a cone, each refused at load past its bound.
 
 **The beam's pose and its box.** A beam has two parts with different lives:
 
@@ -394,7 +397,7 @@ failures it adds:
 
 | Failure | Who meets it | On screen | In the log | Test |
 |---|---|---|---|---|
-| `time.json` or `items.json` invalid (a phase out of range, a light colour not of full value, a spawn kit naming no item or past `kit_slots`, a range past `MAX_CONE_RANGE_M`) | operator at start; player on join | the server does not start; the client declines with `ContentUnusable`'s text, as for any content it cannot run | `ContentError::Invalid` naming the file, the key and the value, as the content loads report today (core/src/content/mod.rs:65) | the content tests assert the detail's file, key and value |
+| `time.json` or `items.json` invalid (a phase out of range, a light colour not of full value, a spawn kit naming no item or past `kit_slots`; from task 6, a range past `MAX_CONE_RANGE_M`) | operator at start; player on join | the server does not start; the client declines with `ContentUnusable`'s text, as for any content it cannot run | `ContentError::Invalid` naming the file, the key and the value, as the content loads report today (core/src/content/mod.rs:65) | the content tests assert the detail's file, key and value |
 | A hand past `kit_slots` from a peer | operator | none (no player sees it) | the server's session log: the field, its value, the kit's slots, the peer; the session ends as a malformed input's does | a scenario test sends one through the raw protocol and reads the log line |
 | The light slots' storage past what the GPU reads | player at start | the client stops with the plain message terrain's storage check gives (terrain.c:232–235) | the bytes asked and the limit | the C API test reads the message with a limit set low |
 
@@ -417,8 +420,7 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | GPU: the slots' mirror and its staging | `terrain.c`, as the pages' (terrain.c:188–197, 310) | `MAX_ACTORS` × a slot's bytes, twice | renderer init |
 | GPU: the check's target and readback | `terrain.c`, in check runs only | the render size × 16 bytes | renderer init |
 
-At `MAX_ACTORS` 34 (31 since task/kit; task/glow measured its slots at 1.77 MB) the point grids were 1.9 MB in the session block and 1.9 MB on the GPU with its staging, the
-beams' boxes 4.9 MB and 4.9 MB: within the memory budget's 2 GiB and 1 GiB. Each footprint is stated at its freeze and counted by the
+Each footprint is stated at its freeze (`mork_core_session_footprint`, which the C API tests read), held to the memory budget, and counted by the
 allocation tests, which also run a session's load, its release and worker completions, not only steady pumps.
 
 The C API (D-WAITJHUJJGGWCIPM):

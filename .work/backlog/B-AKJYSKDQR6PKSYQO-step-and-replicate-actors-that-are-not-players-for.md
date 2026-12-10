@@ -9,4 +9,4 @@ The milestone's zombie and the horde after it need actors that are not players t
 
 ## Notes
 - Only seats step: actors that are not players never run the movement step, and residency holds chunks only around players.
-- Replication sends every actor's full state every tick, at most 35 actors a datagram (`MAX_ACTORS`, core/src/protocol.rs, with pitch's 2 bytes); that cannot carry a horde.
+- Replication sends every actor's full state every tick, at most `protocol::MAX_ACTORS` a datagram, already at its assert's floor with no room for another actor byte (L-LV4XWVD3MPHJB3NI); that cannot carry a horde.

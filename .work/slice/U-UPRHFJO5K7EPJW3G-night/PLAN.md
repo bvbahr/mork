@@ -20,8 +20,9 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 
 - [ ] A review of the revised DESIGN.md; the owner's sheet: day-length, unlit-black, cone-shadows, criteria-wording
 - [x] 1. day (tracer); merges once day-length and unlit-black are answered
-- [ ] 2. kit (tracer)
-- [ ] 3. glow (tracer); then the demo, the client manual, the note and the direction review
+- [x] 2. kit (tracer); merged a2437ca4 (CI 48488545529), closed ab7c37a9
+- [ ] 3. glow (tracer): the core half merged 716e4523 (task/glow U-5DWCWPASYBQVMSTS); the draw half is task/glow-draw
+  U-RPLKHXZCGF4SVGVI; then the demo, the client manual, the note and the direction review
 - [ ] 4. hand
 - [ ] 5. check
 - [ ] 6. beam (once cone-shadows is answered)
@@ -68,7 +69,7 @@ Changes:
 - New `core/src/content/items.rs#ItemsContent` (`Structural` for names and `kit_slots`, tunable for lights and the
   spawn kit), a field of `SharedContent`, in `PROTOCOL_SOURCES`; `items.json` from new content packs
   `mork.chemical-lights` (the glowstick) and, from task 6, `mork.light-sources`; the spawn kit in `mork.deadvox`'s
-  composition. `MORK_MAX_ITEM_KINDS`, `MAX_KIT_SLOTS`, `MAX_CONE_RANGE_M`.
+  composition. `MORK_MAX_ITEM_KINDS`, `MAX_KIT_SLOTS`; a light is a point only (the cone is task 6's, B-7HLZBAHHXMOUANL6).
 - `server/src/characters.rs`: `Kit` as a row of a kit table in the server's block (`characters × kit_slots`), the
   wielded slot beside it; a new or replaced character's row is the spawn kit, its first wielded slot; a character
   taken up again keeps both. `server/src/block.rs` counts the table.
@@ -157,6 +158,8 @@ Changes:
   `perceived`; the beam's pose in the slot's header from each actors frame; its opacity box, built by cone jobs from
   frozen inputs (343 chunks, 49 columns, `MAX_CONE_JOBS_OUT` out) and published with its eye; the chunk slots'
   reserve.
+- `core/src/content/items.rs#LightShape`: `Cone` (`half_angle_degrees`, `range_m` up to `MAX_CONE_RANGE_M`) and its
+  refusals (B-7HLZBAHHXMOUANL6).
 - `items.json`: the flashlight in `mork.light-sources`; the spawn kit's second slot.
 - `capi`: cone lights in `MorkLightSlots` (eye, direction, half angle, range, the box).
 - `client/src/terrain.c`, `actors_render.c`: the beam with an outward soft edge, occluded per the answer to

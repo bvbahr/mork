@@ -38,6 +38,7 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Task 1 (day, U-5RFBKF3TATFB4GUA) merged at bad293bb: pi review, three verifies; the owner's terrain rule met over ten interleaved runs (mean -0.03 ms p99, highest 6.66 of 7). Harvest D-IBRULKICUTKAUGUH, L-T3JN3IRE76XQBCEZ, L-Q3SNOLQFDSZW5XB5, B-WFJSH6YEFUK3QFE3.
+- Task 2 (kit, U-IYXAFHTWF2HGBZOM) merged at a2437ca4 (CI 48488545529), closed ab7c37a9: fallback review, pi timing out on this host. Perf: base set's server block +1,280 B (D-P4LVRTC4GUFM4IHU), no allocation in steady ticks; an actor 35 → 36 B, a full actors datagram 1,146 → 1,142 B, steady send rate 771 → 769 kbit/s, inside run-to-run spread (L-LV4XWVD3MPHJB3NI); terrain GPU p99 mean Δ −0.29 ms against main, highest 5.44 of 7 ms over ten interleaved runs on the reference machine; the cone and its range bound wait for task 6 (B-7HLZBAHHXMOUANL6).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

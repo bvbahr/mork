@@ -9,3 +9,4 @@ The own head and neck are hidden by collapsing their bones in every pass, which 
 
 ## Notes
 Once slice 10's flashlight casts shadows from the eye, the own head and neck are hidden only in the eye pass, so they still cast. From slice/avatar's design.
+Filed again by task/first-person (U-6JQWEWDZRKE324OF), whose eye view hides the own head: take it up with the first shadow-casting carried light, whose light sits inside the head.
