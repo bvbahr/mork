@@ -55,6 +55,7 @@ The slices and their order are in PLAN.md.
 - Owner's LAN demo, rob1 server at 9253ffd on 0.0.0.0:7777, about 40 min, stopped 2026-12-07 (log: scratchpad demo/server.log): 71677 ticks, 0 missed; tick busy p99 147 us, max 8.2 ms; tick lateness p99 3.1 ms, max 51 ms (powersave, host shared with builds); 5 sessions, 4 clean, 1 replaced, 0 lost; inputs late 395, refused 0; want pushbacks 891; 28329 chunks served, 0 answers dropped; 2 builds applied, none denied; peak send 153 kbit/s.
 - Review 29 (review-overarching-2026-12-10g.md): 0 Must, 7 Should, 5 Nit; fixes merged 1e68ddb6, CI 48529331584 green (76 of 105 s): doll parts and motions refused when listed twice, D-SW75/D-K5AJ in line with MORK_HARNESS, the cargo path tested again, the machine names and night DESIGN's dead refs gone; leftovers in B-HNIR3OZ6MEFIRBP4.
 - Review 30's fixes (fix/review-30) merged 6e748dfc, CI 48546370913 green (77 of 105 s): night DESIGN matches the shipped C API and marks the unknown-kind change; the figure-light test can fail (checked by breaking it); a slot publishes the colour its job asked for, with a test failing on the old code; D-KMHX retitled; measure-test's stray-target check can fail.
+- Review 31's fixes merged at 2cf529c9 (fix/review-31): all ten findings fixed or filed (B-63OB62Q6TRLYZ7JJ, B-DFD5E7ISSGPXTMQH); finding 1's acceptability is the owner's on drive-calls/2026-12-10-review-31.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
