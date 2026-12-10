@@ -54,6 +54,7 @@ Round 1 (decision): plan and design on branch slice/test-shape, then a fresh rev
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Stopgap merged aa3f2b2a: STEP_LIMIT 60 s (a hang guard). CI 48551232365 green, 91 of 105 s (the join among seven ran past 20 s and finished instead of aborting). Main's runs at db722032 had failed on it and once on the fetch heap test (B-NX7QXJ3SLDLTOPVP).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -66,3 +67,5 @@ Round 1 (decision): plan and design on branch slice/test-shape, then a fresh rev
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 main's CI at db722032 failed once on allocation.rs's a_join_with_a_fetch_leaves_no_net_heap_on_the_client (3 MB left, passed on the same code before): a heap count read at a moment, after a 100 ms settle, may race a free; B-NX7QXJ3SLDLTOPVP; told to the designer for the inventory
+- 2026-12-10 stopgap ahead of PLAN step 2 (main red on the join among seven twice): STEP_LIMIT 20 s -> 60 s, a hang guard only; step 2 still renames it and the other guards
