@@ -1,0 +1,59 @@
+diff --git a/content/sets/night-tune-cave.jsonnet b/content/sets/night-tune-cave.jsonnet
+new file mode 100644
+index 00000000..546f881b
+--- /dev/null
++++ b/content/sets/night-tune-cave.jsonnet
+@@ -0,0 +1,16 @@
++// task/night-tune's look shots (untracked, not committed): glow-cave.jsonnet's carrier, the camera held long enough
++// on its way in for the carrier to reach the tunnel's end before the viewpoints are shot, so every look's shots see
++// it standing in one place.
++local overlay = import '../lib/overlay.libsonnet';
++
++overlay.change(import 'glow-cave.jsonnet', {
++  'view.json': {
++    camera: {
++      viewpoints: [
++        { name: 'settle', eye_m: [-156.0, -14.8, 186.75], target_m: [-155.25, -17.0, 190.7], hold_ms: 12000 },
++        { name: 'behind', eye_m: [-155.25, -16.5, 187.75], target_m: [-155.25, -17.0, 190.7], hold_ms: 1000 },
++        { name: 'above', eye_m: [-156.0, -14.8, 186.75], target_m: [-155.25, -17.0, 190.7], hold_ms: 1000 },
++      ],
++    },
++  },
++})
+diff --git a/scripts/night-tune-shots.sh b/scripts/night-tune-shots.sh
+new file mode 100755
+index 00000000..b77e16ea
+--- /dev/null
++++ b/scripts/night-tune-shots.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++# task/night-tune's look shots (untracked, not committed): the windowed client as the glowstick's own carrier, seen
++# from its eyes, by night on glow's pad (open) and walked into glow-cave's tunnel (cave), into <run>/eyes.
++set -euo pipefail
++shopt -s inherit_errexit
++. "$(dirname "$0")/env.sh"
++. "$(dirname "$0")/frames.sh"
++display_needed night-tune-shots
++assets_needed night-tune
++mkdir -p "$run_dir/eyes"
++cd "$here"
++guard=180
++
++eyes() {
++    name=$1 set=$2 ticks=$3
++    shift 3
++    server_start "$run_dir/eyes-$name-server.log" "$guard" "$set"
++    log=$run_dir/eyes-$name.log
++    window_client "$log" "$guard" --ui-clicks trust --content "$(content_dir "$set")" \
++        --ticks "$ticks" --shot "$run_dir/eyes-$name-window.png" --eyes "$run_dir/eyes/$name.png" "$@" "$address" \
++        || { echo "the client failed for $name" >&2; tail -n 30 "$log" >&2; exit 1; }
++    kill "$server_pid" 2> /dev/null || true
++    wait "$server_pid" 2> /dev/null || true
++}
++
++eyes open glow 90 --pitch -0.1
++eyes cave glow-cave 360 --pitch -0.2 --hold forward --pace 0.3
++# The carrier seen in the tunnel by another player, once it stands at the tunnel's end (night-tune-cave.jsonnet).
++frames_watched=1
++frames_watched_args=(--hold forward --pace 0.3)
++frames_run glow-cave night-tune-cave 600 synced

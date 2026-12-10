@@ -1,0 +1,62 @@
+diff --git a/client/src/sky.h b/client/src/sky.h
+index 31852ede..94e561d5 100644
+--- a/client/src/sky.h
++++ b/client/src/sky.h
+@@ -38,7 +38,7 @@ typedef struct LightCurve {
+     "uniform vec4 sky;\n"                                                                                              \
+     "uniform vec4 sky_light;\n"                                                                                        \
+     "float brightness(vec4 curve, float level) {\n"                                                                    \
+-    "  return level > 0.0 ? max(exp2((curve.w - level) * curve.x), curve.y) : 0.0;\n"                                 \
++    "  return level > 0.0 ? max(exp2((curve.w - level) * curve.x), curve.y) * min(level, 1.0) : 0.0;\n"               \
+     "}\n"                                                                                                              \
+     "vec3 fade(vec3 drawn, float level, float fogged) {\n"                                                             \
+     "  return level > 0.0 ? mix(drawn, sky.rgb, fogged) : vec3(0.0);\n"                                               \
+diff --git a/client/src/terrain.c b/client/src/terrain.c
+index 7b7e3777..aded45a4 100644
+--- a/client/src/terrain.c
++++ b/client/src/terrain.c
+@@ -171,17 +171,17 @@ static const char *const TERRAIN_FS =
+     "  ivec3 beyond = ivec3(floor(p + out_of + nudge));\n"
+     "  int coarse = int(v_block >> 16);\n"
+     "  int edge = 1 << coarse;\n"
+-    /* The blend's four voxels in front of the face, by their centres around the point; the voxels in
+-       front on either side of the point are among them, at `near` and `far`, 0 or 1 along u and v. */
+-    "  vec3 q = p + out_of - 0.5;\n"
+-    "  ivec3 around = ivec3(floor(q));\n"
+-    "  around[axis] = front[axis];\n"
+-    "  float fu = q[ua] - float(around[ua]), fv = q[va] - float(around[va]);\n"
++    /* The face's square the point is in, the voxel in front of it in the middle of the nine read
++       around it: each corner of the square takes the brightest of the four voxels in front around it,
++       as the mesh lights its corners, and the point blends the four corners, so the light is smooth
++       across squares and never below the voxel in front, which every corner holds. */
++    "  vec3 r = p + out_of;\n"
++    "  ivec3 square = ivec3(floor(r));\n"
++    "  square[axis] = front[axis];\n"
++    "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
+     "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
+     "  du[ua] = 1;\n"
+     "  dv[va] = 1;\n"
+-    "  ivec2 near = ivec2(front[ua] - around[ua], front[va] - around[va]);\n"
+-    "  ivec2 far = ivec2(beyond[ua] - around[ua], beyond[va] - around[va]);\n"
+     /* The voxels a face reads lie within three cell edges of the voxel in front along the axes
+        together, and the middle of that voxel within two voxels of the point. */
+     "  float margin = float(3 * edge) + 2.5;\n"
+@@ -200,10 +200,14 @@ static const char *const TERRAIN_FS =
+     "    ivec3 corner = carried_at[i].xyz;\n"
+     "    float level;\n"
+     "    if (coarse == 0) {\n"
+-    "      ivec3 b = around - corner;\n"
+-    "      vec4 c = vec4(carried_cell(i, 0, b), carried_cell(i, 0, b + du), carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv));\n"
+-    "      level = max(max(c[near.x + 2 * near.y], c[far.x + 2 * near.y]), max(c[near.x + 2 * far.y], c[far.x + 2 * far.y]));\n"
+-    "      level = max(level, mix(mix(c.x, c.y, fu), mix(c.z, c.w, fu), fv));\n"
++    "      ivec3 b = square - corner - du - dv;\n"
++    "      float m[9];\n"
++    "      for (int k = 0; k < 9; k++) {\n"
++    "        m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);\n"
++    "      }\n"
++    "      float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));\n"
++    "      float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));\n"
++    "      level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);\n"
+     "    } else {\n"
+     /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
+     "      ivec3 first = corner >> coarse;\n"
