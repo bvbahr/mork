@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -54,7 +54,7 @@ Review by the lead, then merge and finalize.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: none; the unit changes how a trial report labels its budgets, not what is measured or judged, and no budget's value.
+- [x] perf: none; the unit changes how a trial report labels its budgets, not what is measured or judged, and no budget's value.
 
 ## Log
 - 2026-12-10 initialized
@@ -64,3 +64,4 @@ Review by the lead, then merge and finalize.
 - 2026-12-10 merged main (10c1c796, D-RU5OXNOXJ2EKDEIZ states the gate); criterion 4 added from the Harvest note; the gate's comments repointed from D-I3IQ65MTM54VNXKW to D-RU5OXNOXJ2EKDEIZ
 - 2026-12-10 CI run 48471770749 green on linux and windows
 - 2026-12-10 2026-12-10 lead (deb15): pi's review ran (one Must, one Should); D-V5L3RY3OGNJDL3DT restores the gate's contract and the comments cite it; live records citing the deleted decisions repointed
+- 2026-12-10 phase execute → finalize
