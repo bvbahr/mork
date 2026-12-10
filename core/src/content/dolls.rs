@@ -71,7 +71,8 @@ pub struct PitchContent {
 
 /// How a build plays over the walk: the breaking or placing clip poses `bone` and every bone below it, faded in and
 /// out over `fade_ms` at each end of the clip, so the legs keep walking under a strike. The bone named for the role in
-/// `aim` is the striking shoulder: it takes the pitch its parents' shares leave, so the strike follows the look. Asset
+/// `aim` is the striking shoulder: it takes the pitch its parents' shares leave, so the strike follows the look, up to
+/// `aim.up_limit_degrees` above level, past which a steeper look aims the strike no higher. Asset
 /// resolution checks the bones are the rig's, each aim within the layer, and that the clips are long enough for both
 /// fades (`doll::read_action`).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -91,13 +92,19 @@ pub struct FirstPersonContent {
     pub hides: Vec<String>,
 }
 
-/// The striking shoulder of each build's clip.
+/// The striking shoulder of each build's clip, and the steepest look up, in degrees, that the strike follows: seen from
+/// the eyes, an arm aimed steeply up swings across the eye, nearer it than the near plane (`core/tests/first_person.rs`).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ActionAimContent {
     pub breaking: String,
     pub placing: String,
+    pub up_limit_degrees: u32,
 }
+
+/// The most a strike's aim may be held to above level, in degrees: a quarter turn, the steepest a look goes, so a limit
+/// of it holds nothing.
+pub const MAX_AIM_UP_LIMIT_DEGREES: u32 = 90;
 
 /// One direction's bend: each bone named takes `share_percent` of the pitch, and the shares make the whole of it.
 /// Each bend is held to its bone's joint limits, so a steep pitch bends as far as the rig allows and no further.
@@ -207,11 +214,12 @@ impl Identified for DollsContent {
                     into.u32(*share);
                 }
             }
-            let ActionContent { bone, fade_ms, aim: ActionAimContent { breaking, placing } } = action;
+            let ActionContent { bone, fade_ms, aim: ActionAimContent { breaking, placing, up_limit_degrees } } = action;
             into.text(bone);
             into.u32(*fade_ms);
             into.text(breaking);
             into.text(placing);
+            into.u32(*up_limit_degrees);
             let FirstPersonContent { hides } = first_person;
             into.texts(hides.iter().map(String::as_str));
         }

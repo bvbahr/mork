@@ -19,7 +19,7 @@ fn selection(kind: &str, placing: &str) -> String {
         lower_body: {{ counter_bone: 'spine', yaw_limit_degrees: 60, turn_rate_degrees_per_second: 360 }},
         pitch: {{ up: {{ share_percent: {{ spine: 20, neck: 40, head: 40 }} }},
                  down: {{ share_percent: {{ spine: 30, neck: 30, head: 40 }} }} }},
-        action: {{ bone: 'spine', fade_ms: 80, aim: {{ breaking: 'upperArm.L', placing: 'upperArm.L' }} }},
+        action: {{ bone: 'spine', fade_ms: 80, aim: {{ breaking: 'upperArm.L', placing: 'upperArm.L', up_limit_degrees: 30 }} }},
         first_person: {{ hides: ['neck', 'head'] }} }}) }} }} }}"
     )
 }

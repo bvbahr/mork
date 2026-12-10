@@ -9,7 +9,7 @@ use mork_core::actors::compose::{Action, CommonInput, DollInput, Scratch};
 use mork_core::actors::doll::{Doll, PitchShare};
 use mork_core::actors::layers::{apply_bend, joint_angles, joint_rotation};
 use mork_core::actors::manifest::{Drawn, Manifest};
-use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_y, transpose};
+use mork_core::actors::math::{IDENTITY, Mat3, mul_mm, mul_mv, rot_x, rot_y, transpose};
 use mork_core::actors::motion::Support;
 use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
 use mork_core::actors::rig::{Pose, PoseRef};
@@ -245,7 +245,7 @@ fn angle_between(a: &Mat3, b: &Mat3) -> f64 {
 
 /// A build's strike poses the layer's bones as its clip does in the actor's frame and leaves the legs walking, over
 /// a turned lower body too; it fades in from its start and out to its end; and under a pitch the striking shoulder
-/// takes what the spine's share leaves, so the strike turns with the look.
+/// takes what the spine's share leaves, so the strike turns with the look, up to the aim's upward limit.
 #[test]
 fn a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_look() {
     with_doll(|doll| {
@@ -257,7 +257,7 @@ fn a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_
         let phased = DollInput { gait_phase: 2.0, ..DollInput::default() };
         let (kind, clip, fade) = (BuildKind::Break, doll.clips.breaking, doll.action.fade_seconds);
         let striking =
-            |seconds, state: &DollInput| DollInput { action: Some(Action { kind, seconds }), ..state.clone() };
+            |seconds, state: &DollInput| DollInput { action: Some(Action::playing(kind, seconds)), ..state.clone() };
         let walk = posed(&doll, &walking, &phased, &mut scratch);
         let mid = clip.span / 2.0;
         assert!(fade < mid, "the base doll's strike is whole between its fades");
@@ -315,18 +315,25 @@ fn a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_
             }
         }
         // Under a pitch the shoulder's world turn follows the look about the actor's sideways axis: the spine's
-        // share through the spine, the rest at the shoulder.
+        // share through the spine, the rest at the shoulder; a look up steeper than the aim's limit aims at the limit.
         let shoulder = doll.action.aim(kind);
         assert_eq!(body.names[shoulder], "upperArm.L");
         let still = CommonInput::default();
-        for pitch in [0.4, -0.4] {
+        let up_limit = doll.action.aim_up_limit;
+        let steep = 1.2;
+        assert!(0.4 < up_limit && up_limit < steep, "the base strike's aim is limited between the looks tried");
+        for pitch in [0.4, -0.4, steep] {
             let level = posed(&doll, &still, &striking(mid, &DollInput::default()), &mut scratch);
             let looking = DollInput { pitch, ..DollInput::default() };
             let aimed = posed(&doll, &still, &striking(mid, &looking), &mut scratch);
             let turn = angle_between(&level[shoulder].r, &aimed[shoulder].r);
-            assert!((turn - pitch.abs()).abs() < 1e-6, "the shoulder turns {turn} for a pitch of {pitch}");
-            let ahead = |pose: &[BoneXform]| mul_mv(&pose[shoulder].r, &[0.0, 0.0, 1.0])[1];
-            assert!((ahead(&aimed) - ahead(&level)) * pitch > 0.0, "the strike turns toward the look {pitch}");
+            let aim = pitch.min(up_limit);
+            assert!((turn - aim.abs()).abs() < 1e-6, "the shoulder turns {turn} for a pitch of {pitch}, not {aim}");
+            // The turn in the actor's frame is about its sideways axis, lifting what points ahead for a look up.
+            let world = mul_mm(&aimed[shoulder].r, &transpose(&level[shoulder].r));
+            let about_x = rot_x(-aim.to_degrees());
+            let off = world.iter().zip(&about_x).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            assert!(off < 1e-6, "the strike turns toward the look {pitch}, off by {off}");
         }
     });
 }
