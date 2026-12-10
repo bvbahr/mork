@@ -23,7 +23,7 @@ use mork_core::actors::stamp::Stamp;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNote, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable, SharedContent,
+    CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable, SharedContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
@@ -163,10 +163,10 @@ impl ContentFiles {
     fn read(
         source: &ContentSource<'_>,
         assets_dir: Option<&Path>,
-        note: CacheNote<'_>,
+        notes: &mut CacheNotes,
     ) -> Result<Self, ContentFailure> {
         let (shared, origin) =
-            source.cache.load(source.identity, source.server, note).map_err(|why| ContentFailure::broken(&why))?;
+            source.cache.load(source.identity, source.server, notes).map_err(|why| ContentFailure::broken(&why))?;
         let content_dir = source.content_dir;
         let client = ClientContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
         let references = client
@@ -214,9 +214,9 @@ fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles
 pub fn content_footprint(
     source: &ContentSource<'_>,
     assets_dir: Option<&Path>,
-    note: CacheNote<'_>,
+    notes: &mut CacheNotes,
 ) -> Result<usize, ContentFailure> {
-    let files = ContentFiles::read(source, assets_dir, note)?;
+    let files = ContentFiles::read(source, assets_dir, notes)?;
     let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
     files.hold_to_budget(bytes)?;
     Ok(bytes)
@@ -279,12 +279,12 @@ impl Actors {
         len: usize,
         source: &ContentSource<'_>,
         assets_dir: Option<&Path>,
-        note: CacheNote<'_>,
+        notes: &mut CacheNotes,
     ) -> Result<(), ContentFailure> {
         if self.content.is_some() {
             return Err(ContentFailure::of(MorkResult::BadState, MorkDecline::None, "content is already loaded"));
         }
-        let files = ContentFiles::read(source, assets_dir, note)?;
+        let files = ContentFiles::read(source, assets_dir, notes)?;
         // SAFETY: from the caller; the block outlives what is placed in it, which is dropped before
         // it is given back.
         let arena = unsafe { Arena::fill(block, len) }.ok_or_else(|| {

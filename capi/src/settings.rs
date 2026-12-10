@@ -36,6 +36,9 @@ pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
+/// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
+/// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
+pub const MORK_CACHE_WHY_BYTES: usize = 16384;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
 /// The least memory the UI may be drawn in: ui-test draws in exactly this at `MORK_UI_MAX_TEXT_PX`.
@@ -48,6 +51,8 @@ const _: () = {
     assert!(MORK_UI_MIN_DRAW_HEAP_KIB == mork_core::content::MIN_UI_DRAW_HEAP_KIB);
     assert!(MORK_UI_MAX_TEXT_PX == mork_core::content::MAX_UI_TEXT_PX);
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
+    // A reason keeps a room of its own beside the notes, which are written whole.
+    assert!(MORK_CACHE_WHY_BYTES >= mork_core::content::MAX_CACHE_NOTES_TEXT_BYTES + 2 * MORK_TEXT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);

@@ -12,7 +12,7 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
-use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
+use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
@@ -250,7 +250,7 @@ fn hold_content(core: *mut MorkCore) -> Block {
 /// writes ends.
 fn seed(core: *mut MorkCore, content: &CStr) -> Result<MorkContentIdentity, (MorkResult, String)> {
     let mut identity = MorkContentIdentity { structural: 0, full: 0 };
-    let mut why = [b'?'.cast_signed(); 1024];
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
     // SAFETY: the handle is live, the string NUL-terminated, the out-params valid for writes.
     let result =
         unsafe { mork_core_content_seed(core, content.as_ptr(), &raw mut identity, why.as_mut_ptr(), why.len()) };
@@ -273,7 +273,7 @@ fn measure(
     assets: *const c_char,
 ) -> (MorkResult, MorkFootprint, MorkDecline, String) {
     let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    let mut why = [b'?'.cast_signed(); 1024];
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
     let mut decline = MorkDecline::ServerFull;
     // SAFETY: the handle is live, the strings NUL-terminated or null, the out-params valid for writes.
     let result = unsafe {
@@ -990,7 +990,7 @@ fn the_content_footprint_explains_an_error() {
     assert_eq!((measured.bytes, measured.alignment), (SENTINEL, SENTINEL), "an error writes nothing");
     assert!(why.contains(&format!("holds no entry {:016x}.", other.full)), "{why}");
     let block = Block::of(&MorkFootprint { bytes: 1 << 20, alignment: 64 });
-    let mut why = [b'?'.cast_signed(); 1024];
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
     let mut decline = MorkDecline::ServerFull;
     // SAFETY: the handle is live; the block is valid for its whole size; the strings are NUL-terminated, the
     // out-params valid for writes.
@@ -1042,6 +1042,54 @@ fn a_seed_places_the_clients_content_where_the_load_reads_it() {
     assert_eq!(unsafe { &*mork_core_content(core) }.identity, identity);
     assert_eq!(shutdown(core), MorkResult::Ok);
     drop(content_block);
+}
+
+/// A `why` that cannot hold all the cache may say is refused before anything is read or written, so that
+/// nothing the cache could not tidy is ever cut from it.
+#[test]
+fn a_content_call_with_a_why_short_of_the_caches_is_refused() {
+    let process_block = Block::new();
+    let (started, core) = process_block.init();
+    assert_eq!(started, MorkResult::Ok);
+    let content = content_dir();
+    let mut identity = MorkContentIdentity { structural: 0, full: 0 };
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES - 1];
+    // SAFETY: the handle is live, the string NUL-terminated, the out-params valid for writes of their sizes.
+    let result =
+        unsafe { mork_core_content_seed(core, content.as_ptr(), &raw mut identity, why.as_mut_ptr(), why.len()) };
+    assert_eq!(result, MorkResult::BadArgument);
+    assert_eq!(text_of(&why), "", "the call still writes `why`, empty");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// A content call that fails says what the cache could not tidy as well, after its reason: here an
+/// entry changed on disk, which the measure refuses, in a folder made read-only, which keeps it.
+#[cfg(unix)]
+#[test]
+fn a_measure_that_fails_says_what_the_cache_could_not_tidy_after_its_reason() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let cache = Scratch::new("capi-cache-untidy");
+    let cache_dir = CString::new(cache.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+    let process_block = Block::new();
+    let config = MorkConfig { cache_dir: cache_dir.as_ptr(), ..config() };
+    let (started, core) = init(process_block.0, process_block.1.size(), &raw const config);
+    assert_eq!(started, MorkResult::Ok);
+    let content = content_dir();
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let install = cache.path().join("content").join("install");
+    let entry = std::fs::read_dir(&install).expect("the install folder").next().expect("its entry").expect("an entry");
+    std::fs::write(entry.path(), b"not content").expect("changed on disk");
+    let mode = |mode| std::fs::set_permissions(&install, std::fs::Permissions::from_mode(mode)).expect("its mode set");
+    mode(0o555);
+    let (result, _, decline, why) = measure(core, identity, &content, null());
+    mode(0o755);
+    assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::None));
+    let path = entry.path().display().to_string();
+    let mut lines = why.lines();
+    assert!(lines.next().is_some_and(|reason| reason.starts_with(&path)), "the reason first: {why}");
+    assert!(lines.next().is_some_and(|note| note.starts_with(&format!("{path}: not removed: "))), "{why}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 /// A cache folder the content cannot be placed in, here a file where the folder should be, fails the seed with
@@ -1127,7 +1175,7 @@ fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, Strin
         let (sized, room, _, _) = measure(core, test_identity, &test_content, assets_dir().as_ptr());
         assert_eq!(sized, MorkResult::Ok);
         let block = Block::of(&MorkFootprint { bytes: 2 * room.bytes, alignment: room.alignment });
-        let mut why = [b'?'.cast_signed(); 1024];
+        let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
         let mut decline = MorkDecline::ServerFull;
         // SAFETY: the handle is live; the block is valid for its whole size; the strings are NUL-terminated or
         // null, the out-params valid for writes.
@@ -1204,7 +1252,7 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
     assert_eq!(result, MorkResult::Ok);
     let content_block = Block::of(&measured);
     let loaded_with = |assets: &CString| {
-        let mut why = [b'?'.cast_signed(); 1024];
+        let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
         let mut decline = MorkDecline::ServerFull;
         // SAFETY: the handle is live; the block is valid for its whole size.
         let result = unsafe {
@@ -1534,8 +1582,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(result, MorkResult::Ok);
     let content_block = Block::of(&measured);
     let load = |len: usize| {
-        let mut why = [b'?'.cast_signed(); 256];
-        why[255] = 0;
+        let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+        why[MORK_CACHE_WHY_BYTES - 1] = 0;
         // SAFETY: the handle is live; the block is valid for its whole size, and so for `len`.
         let result = unsafe {
             mork_core_content_load(

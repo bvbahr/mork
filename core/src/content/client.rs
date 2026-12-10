@@ -29,8 +29,8 @@ pub const MAX_SLOTS: u32 = 1 << 16;
 /// machine (D-CBCY4M2MH23FPM7A), past which no block could be lent.
 pub const MAX_CONTENT_BLOCK_BUDGET_KIB: u32 = 2 * 1024 * 1024;
 
-/// The fewest entries the content cache keeps: the client's own content and those of a few servers,
-/// so that a placing never evicts the entry it is about to load.
+/// The fewest entries the content cache keeps: room for the client's own content and those of a few
+/// servers.
 pub const MIN_CONTENT_CACHE_ENTRIES: u32 = 4;
 
 /// The most entries the content cache keeps: a bound of the mechanism, which a pruning scan holds in

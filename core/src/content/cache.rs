@@ -10,6 +10,11 @@
 //! removed when it is no longer its key. The entries of every owner together are held to
 //! `client.json`'s `content_cache_entries` by a scan after each placing, which removes the least
 //! recently loaded.
+//!
+//! What the cache cannot tidy, a file it cannot remove, a folder it cannot scan, an entry whose time it
+//! cannot read or set, does not fail the call: each is a note naming the path and the system's error,
+//! for the client's log (`CacheNotes`). A call keeps at most `MAX_CACHE_NOTES`, and once it has them it
+//! tidies no further, so every failure it met is told and what it left waits for the next call's tidy.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -88,9 +93,78 @@ impl std::fmt::Display for CacheError {
 
 impl std::error::Error for CacheError {}
 
-/// A note of something the cache could not tidy (a file it could not remove, an entry whose time it
-/// could not set), for the client's log; the call it came from still did what it was asked.
-pub type CacheNote<'a> = &'a mut dyn FnMut(&str);
+/// The most notes one cache call keeps: past them it stops tidying (`CacheNotes`).
+pub const MAX_CACHE_NOTES: usize = 8;
+
+/// The bytes a note takes at most, a path in the cache and the system's error; one longer, for a cache
+/// folder with a path longer than any the client lends, is cut at a character boundary and ends in
+/// `NOTE_CUT`.
+pub const MAX_CACHE_NOTE_BYTES: usize = 1536;
+
+/// The line that ends the notes of a call that stopped tidying.
+const STOPPED: &str = "the cache stopped tidying there: what it left waits for its next tidy";
+
+/// The bytes the notes of one call take at most as text, `CacheNotes`'s `Display`: each note and its
+/// line break, and the line of a call that stopped tidying.
+pub const MAX_CACHE_NOTES_TEXT_BYTES: usize = MAX_CACHE_NOTES * (MAX_CACHE_NOTE_BYTES + 1) + STOPPED.len();
+
+/// What ends a note cut to `MAX_CACHE_NOTE_BYTES`.
+const NOTE_CUT: &str = "…";
+
+/// What the cache could not tidy in one call, for the client's log: each a path and the system's error,
+/// at most `MAX_CACHE_NOTES`. The call it came from still did what it was asked, or failed for its own
+/// reason, which these go with. Once full the cache tidies no further in the call, so no failure is met
+/// that is not told.
+#[derive(Debug)]
+pub struct CacheNotes(Vec<String>);
+
+impl Default for CacheNotes {
+    fn default() -> Self {
+        Self(Vec::with_capacity(MAX_CACHE_NOTES))
+    }
+}
+
+impl CacheNotes {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The notes, one a line.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+
+    /// Whether the call may tidy further: it holds fewer notes than `MAX_CACHE_NOTES`.
+    fn tidying(&self) -> bool {
+        self.0.len() < MAX_CACHE_NOTES
+    }
+
+    /// Notes that `path` was not `done`: the system's `error`.
+    fn note(&mut self, path: &Path, done: &str, error: &std::io::Error) {
+        debug_assert!(self.tidying(), "a full call tidies no further");
+        let mut note = format!("{}: {done}: {error}", path.display());
+        if note.len() > MAX_CACHE_NOTE_BYTES {
+            note.truncate(note.floor_char_boundary(MAX_CACHE_NOTE_BYTES - NOTE_CUT.len()));
+            note.push_str(NOTE_CUT);
+        }
+        self.0.push(note);
+    }
+}
+
+impl std::fmt::Display for CacheNotes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (n, note) in self.0.iter().enumerate() {
+            if n > 0 {
+                f.write_str("\n")?;
+            }
+            f.write_str(note)?;
+        }
+        if !self.tidying() {
+            write!(f, "\n{STOPPED}")?;
+        }
+        Ok(())
+    }
+}
 
 /// The content cache in the folder `<cache>/content`, held to `entries` entries.
 #[derive(Clone, Debug)]
@@ -120,7 +194,7 @@ impl ContentCache {
         &self,
         origin: ContentOrigin,
         shared: &SharedContent,
-        note: CacheNote<'_>,
+        notes: &mut CacheNotes,
     ) -> Result<MorkContentIdentity, CacheError> {
         let identity = MorkContentIdentity::of(shared);
         let entry = self.entry_path(origin, identity);
@@ -130,10 +204,10 @@ impl ContentCache {
         let written = file.write_all(shared.payload());
         drop(file);
         if let Err(error) = written.and_then(|()| std::fs::rename(&partial, &entry)) {
-            remove(&partial, note);
+            remove(&partial, notes);
             return Err(unwritable(&entry, &error));
         }
-        self.prune(note);
+        self.prune(notes);
         Ok(identity)
     }
 
@@ -144,7 +218,7 @@ impl ContentCache {
         &self,
         identity: MorkContentIdentity,
         server: Option<Fingerprint>,
-        note: CacheNote<'_>,
+        notes: &mut CacheNotes,
     ) -> Result<(SharedContent, ContentOrigin), CacheError> {
         let origins = [Some(ContentOrigin::Install), server.map(ContentOrigin::Server)];
         let mut refused = None;
@@ -152,14 +226,16 @@ impl ContentCache {
             let path = self.entry_path(origin, identity);
             match load_entry(&path, identity) {
                 Ok((shared, file)) => {
-                    if let Err(error) = file.set_modified(SystemTime::now()) {
-                        note(&format!("{}: its time could not be set: {error}", path.display()));
+                    if notes.tidying()
+                        && let Err(error) = file.set_modified(SystemTime::now())
+                    {
+                        notes.note(&path, "its time not set", &error);
                     }
                     return Ok((shared, origin));
                 }
                 Err(Entry::Absent) => {}
                 Err(Entry::Refused(why)) => {
-                    remove(&path, note);
+                    remove(&path, notes);
                     refused = Some(why);
                 }
             }
@@ -176,53 +252,102 @@ impl ContentCache {
     /// Holds the entries of every owner to the bound by one scan: the newest `entries` by
     /// modification time are kept in a heap of that many, and each that falls out of it, older than
     /// all kept, is removed at once. A partial file is not counted; one past `PARTIAL_LEFTOVER_AGE`
-    /// is removed. An owner's folder the scan leaves empty is removed after it. With no other placing at work
-    /// it leaves at most `entries`; placings that overlap may leave one more for each other one,
-    /// which the next placing alone removes.
-    fn prune(&self, note: CacheNote<'_>) {
+    /// is removed. An owner's folder the scan leaves empty is removed after it. With no other placing
+    /// at work it leaves at most `entries`; placings that overlap may leave one more for each other
+    /// one, which the next placing alone removes. A folder or file it cannot read is noted and passed
+    /// over, so the cache may then hold more than its bound, as it says; one another placing removed
+    /// meanwhile is no failure. It stops when the call's notes are full.
+    fn prune(&self, notes: &mut CacheNotes) {
         let bound = usize::try_from(self.entries).expect("the bound is a usize");
         let mut newest: BinaryHeap<Reverse<(SystemTime, PathBuf)>> = BinaryHeap::with_capacity(bound + 1);
-        let owners = match std::fs::read_dir(&self.root) {
-            Ok(owners) => owners,
-            Err(error) => {
-                note(&format!("{}: not scanned: {error}", self.root.display()));
-                return;
-            }
-        };
         let now = SystemTime::now();
-        for owner in owners.flatten() {
-            let folder = owner.path();
-            let Ok(files) = std::fs::read_dir(&folder) else { continue };
-            for file in files.flatten() {
-                let name = file.file_name();
-                let Some(name) = name.to_str() else { continue };
-                let Ok(modified) = file.metadata().and_then(|metadata| metadata.modified()) else { continue };
-                if is_partial(name) {
+        for folder in folders(&self.root, notes) {
+            let files = match std::fs::read_dir(&folder) {
+                Ok(files) => files,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    notes.note(&folder, "not scanned", &error);
+                    continue;
+                }
+            };
+            for file in files {
+                if !notes.tidying() {
+                    return;
+                }
+                let file = match file {
+                    Ok(file) => file,
+                    Err(error) => {
+                        notes.note(&folder, "not scanned to its end", &error);
+                        break;
+                    }
+                };
+                let path = file.path();
+                // A name that is no text is none of the cache's.
+                let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+                let (partial, entry) = (is_partial(name), is_entry(name));
+                if !partial && !entry {
+                    continue;
+                }
+                let modified = match file.metadata().and_then(|metadata| metadata.modified()) {
+                    Ok(modified) => modified,
+                    Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        notes.note(&path, "its time not read", &error);
+                        continue;
+                    }
+                };
+                if partial {
                     let age = now.duration_since(modified).unwrap_or_default();
                     if age > PARTIAL_LEFTOVER_AGE {
-                        remove(&file.path(), note);
+                        remove(&path, notes);
                     }
-                } else if is_entry(name) {
-                    newest.push(Reverse((modified, file.path())));
+                } else {
+                    newest.push(Reverse((modified, path)));
                     if newest.len() > bound {
                         let Reverse((_, oldest)) = newest.pop().expect("the heap is past its bound");
-                        remove(&oldest, note);
+                        remove(&oldest, notes);
                     }
                 }
             }
         }
         drop(newest);
         // Once every entry the scan let go is gone, so a folder emptied by the last is seen empty.
-        for owner in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
-            let folder = owner.path();
+        for folder in folders(&self.root, notes) {
+            if !notes.tidying() {
+                return;
+            }
             match std::fs::remove_dir(&folder) {
                 Err(error) if !matches!(error.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => {
-                    note(&format!("{}: not removed: {error}", folder.display()));
+                    notes.note(&folder, "not removed", &error);
                 }
                 _ => {}
             }
         }
     }
+}
+
+/// The owners' folders in `root`, as far as it can be read: a failure to read it is noted, and none
+/// at all is no failure, as before the first placing.
+fn folders(root: &Path, notes: &mut CacheNotes) -> Vec<PathBuf> {
+    let owners = match std::fs::read_dir(root) {
+        Ok(owners) => owners,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            notes.note(root, "not scanned", &error);
+            return Vec::new();
+        }
+    };
+    let mut folders = Vec::new();
+    for owner in owners {
+        match owner {
+            Ok(owner) => folders.push(owner.path()),
+            Err(error) => {
+                notes.note(root, "not scanned to its end", &error);
+                break;
+            }
+        }
+    }
+    folders
 }
 
 /// An entry's name: its full digest, then the protocol digest it is laid out for, so that two builds
@@ -301,12 +426,13 @@ fn load_entry(path: &Path, identity: MorkContentIdentity) -> Result<(SharedConte
     Ok((shared, file))
 }
 
-/// Removes `path`, noting a failure; one already gone is not one.
-fn remove(path: &Path, note: CacheNote<'_>) {
+/// Removes `path` while the call is tidying, noting a failure; one already gone is not one.
+fn remove(path: &Path, notes: &mut CacheNotes) {
+    if !notes.tidying() {
+        return;
+    }
     match std::fs::remove_file(path) {
-        Err(error) if error.kind() != ErrorKind::NotFound => {
-            note(&format!("{}: not removed: {error}", path.display()));
-        }
+        Err(error) if error.kind() != ErrorKind::NotFound => notes.note(path, "not removed", &error),
         _ => {}
     }
 }

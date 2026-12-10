@@ -308,7 +308,8 @@ static void log_untidy(const char *why)
 bool host_load_content(Host *host, const Options *options, const char *assets_dir, HostFailure *failure)
 {
     *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
-    char why[CACHE_WHY_BYTES] = "";
+    /* The reason of a failure and what the cache could not tidy, which the core writes whole. */
+    char why[MORK_CACHE_WHY_BYTES] = "";
     MorkContentIdentity identity = {};
     uint64_t seeding_ns = now_ns();
     MorkResult seeded = mork_core_content_seed(host->core, options->content_dir, &identity, why, sizeof why);

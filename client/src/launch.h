@@ -10,9 +10,6 @@
 
 constexpr size_t PLAYER_FOLDER_BYTES = 1024;
 constexpr size_t CACHE_FOLDER_BYTES = 1024;
-/* What the core says of the content cache: a file in it and the system's error, a line for each
-   file it could not tidy. */
-constexpr size_t CACHE_WHY_BYTES = 4 * CACHE_FOLDER_BYTES;
 /* A reason that names no path. */
 constexpr size_t REASON_CAPACITY = 256;
 

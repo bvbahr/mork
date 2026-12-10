@@ -38,9 +38,47 @@ fn server(byte: u8) -> ContentOrigin {
     ContentOrigin::Server(Fingerprint([byte; 32]))
 }
 
-/// Notes nothing: what a test of a cache that tidies everything expects.
-fn quiet() -> impl FnMut(&str) {
-    |note: &str| panic!("the cache noted {note}")
+/// Notes that must stay empty: what a test of a cache that tidies everything expects, checked when
+/// they are dropped, at the end of the call's statement.
+struct Quiet(CacheNotes);
+
+fn quiet() -> Quiet {
+    Quiet(CacheNotes::default())
+}
+
+impl std::ops::Deref for Quiet {
+    type Target = CacheNotes;
+    fn deref(&self) -> &CacheNotes {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Quiet {
+    fn deref_mut(&mut self) -> &mut CacheNotes {
+        &mut self.0
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.is_empty(), "the cache noted {}", self.0);
+        }
+    }
+}
+
+/// How long a writer of the two-process test waits for the other at the start line.
+const START_LINE_WAIT: Duration = Duration::from_secs(30);
+
+/// Marks `scratch`'s `mine` file and waits for its `theirs`: both writers of the two-process test
+/// start their placings together.
+fn start_line(scratch: &Path, mine: &str, theirs: &str) {
+    std::fs::write(scratch.join(mine), b"").expect("the start line is marked");
+    let since = std::time::Instant::now();
+    while !scratch.join(theirs).exists() {
+        assert!(since.elapsed() < START_LINE_WAIT, "the other writer never came to the start line");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// The files under the cache's content folder, entries and partial ones, by owner folder and name.
@@ -300,6 +338,7 @@ fn child() -> bool {
     let cache = ContentCache::new(Path::new(&root), BOUND);
     if let Some(places) = std::env::var_os(CHILD_PLACES) {
         let first: u32 = places.to_str().and_then(|n| n.parse().ok()).expect("a number");
+        start_line(Path::new(&root), "child-ready", "parent-ready");
         for overhang in first..first + 8 {
             cache.place(server(9), &content(overhang), &mut quiet()).expect("placed");
         }
@@ -338,6 +377,7 @@ fn placings_together_from_two_processes_leave_whole_entries_within_the_bound() {
         &scratch,
         (CHILD_PLACES, "20"),
     );
+    start_line(scratch.path(), "parent-ready", "child-ready");
     for overhang in 30..38 {
         cache.place(server(8), &content(overhang), &mut quiet()).expect("placed");
     }
@@ -391,16 +431,112 @@ fn a_removal_that_fails_is_noted_and_the_placing_kept() {
     }
     let folder = path.parent().expect("its owner's folder").to_owned();
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).expect("made read-only");
-    let mut notes = Vec::new();
-    let placed = cache.place(ContentOrigin::Install, &content(10), &mut |note: &str| notes.push(note.to_owned()));
+    let mut notes = CacheNotes::default();
+    let placed = cache.place(ContentOrigin::Install, &content(10), &mut notes);
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("made writable");
     let placed = placed.expect("the placing is kept");
     assert!(cache.entry_path(ContentOrigin::Install, placed).exists());
     assert!(path.exists(), "the file the system would not let go is left");
     assert!(
         notes.iter().any(|note| note.contains(&path.display().to_string()) && note.contains("not removed")),
-        "{notes:?}"
+        "{notes}"
     );
+}
+
+/// Owner folders made read-only, or unreadable to the scan.
+#[cfg(unix)]
+fn set_mode(folder: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).expect("its mode set");
+}
+
+/// More removals that fail than a call keeps notes of: the call notes `MAX_CACHE_NOTES` of them, each
+/// with its path, says that it stopped tidying there, and tries no more, so no failure it met goes
+/// untold; the placing is kept.
+#[cfg(unix)]
+#[test]
+fn more_failures_than_the_notes_hold_stop_the_tidy_and_say_so() {
+    let scratch = Scratch::new("content-cache");
+    let roomy = ContentCache::new(scratch.path(), 64);
+    let stuck = u32::try_from(MAX_CACHE_NOTES).expect("a few") + 4;
+    for overhang in 1..=stuck {
+        let placed = roomy.place(server(1), &content(overhang), &mut quiet()).expect("placed");
+        age(&roomy.entry_path(server(1), placed), MINUTE);
+    }
+    let folder = roomy.root.join(server(1).folder());
+    set_mode(&folder, 0o555);
+    let mut notes = CacheNotes::default();
+    let placed = ContentCache::new(scratch.path(), BOUND).place(ContentOrigin::Install, &content(40), &mut notes);
+    set_mode(&folder, 0o755);
+    placed.expect("the placing is kept");
+    assert_eq!(notes.iter().count(), MAX_CACHE_NOTES, "{notes}");
+    let folder = folder.display().to_string();
+    assert!(notes.iter().all(|note| note.starts_with(&folder) && note.contains(": not removed: ")), "{notes}");
+    assert!(notes.to_string().ends_with(STOPPED), "{notes}");
+    assert_eq!(entries(&roomy), usize::try_from(stuck).expect("a few") + 1, "nothing was removed");
+}
+
+/// A folder the scan cannot read, or whose files' times it cannot read, is noted with its path and the
+/// system's error and passed over; the placing is kept, and the cache may then hold more than its bound.
+#[cfg(unix)]
+#[test]
+fn a_folder_or_time_the_scan_cannot_read_is_noted_and_passed_over() {
+    let scratch = Scratch::new("content-cache");
+    let cache = ContentCache::new(scratch.path(), BOUND);
+    let hidden = cache.place(server(1), &content(1), &mut quiet()).expect("placed");
+    let timeless = cache.place(server(2), &content(2), &mut quiet()).expect("placed");
+    let (unreadable, unsearchable) = (cache.root.join(server(1).folder()), cache.root.join(server(2).folder()));
+    // No listing at all; a listing whose files cannot be looked at.
+    set_mode(&unreadable, 0o000);
+    set_mode(&unsearchable, 0o444);
+    let mut notes = CacheNotes::default();
+    let placed = cache.place(ContentOrigin::Install, &content(3), &mut notes);
+    set_mode(&unreadable, 0o755);
+    set_mode(&unsearchable, 0o755);
+    placed.expect("the placing is kept");
+    let timeless = cache.entry_path(server(2), timeless).display().to_string();
+    let unreadable = unreadable.display().to_string();
+    assert!(notes.iter().any(|note| note.starts_with(&format!("{unreadable}: not scanned: "))), "{notes}");
+    assert!(notes.iter().any(|note| note.starts_with(&format!("{timeless}: its time not read: "))), "{notes}");
+    assert!(cache.entry_path(server(1), hidden).exists());
+}
+
+/// An entry refused at load that cannot be removed fails the load as missing, and the failure to
+/// remove it is noted with it, not lost.
+#[cfg(unix)]
+#[test]
+fn a_refused_entry_that_stays_is_noted_beside_the_loads_failure() {
+    let scratch = Scratch::new("content-cache");
+    let cache = ContentCache::new(scratch.path(), BOUND);
+    let identity = cache.place(ContentOrigin::Install, &content(1), &mut quiet()).expect("placed");
+    let path = cache.entry_path(ContentOrigin::Install, identity);
+    std::fs::write(&path, b"not content").expect("changed on disk");
+    let folder = path.parent().expect("its owner's folder").to_owned();
+    set_mode(&folder, 0o555);
+    let mut notes = CacheNotes::default();
+    let loaded = cache.load(identity, None, &mut notes);
+    set_mode(&folder, 0o755);
+    assert!(matches!(loaded, Err(CacheError::Missing(_))), "{loaded:?}");
+    let path = path.display().to_string();
+    assert!(notes.iter().any(|note| note.starts_with(&format!("{path}: not removed: "))), "{notes}");
+}
+
+/// A placing that fails removes its own temporary file and no other writer's: here its rename meets a
+/// folder where the entry should be.
+#[test]
+fn a_placing_that_fails_removes_its_own_partial_and_leaves_another_writers() {
+    let scratch = Scratch::new("content-cache");
+    let cache = ContentCache::new(scratch.path(), BOUND);
+    let shared = content(1);
+    let entry = cache.entry_path(ContentOrigin::Install, MorkContentIdentity::of(&shared));
+    std::fs::create_dir_all(entry.join("in the way")).expect("a folder where the entry goes");
+    let theirs = partial(&entry, u64::MAX);
+    std::fs::write(&theirs, b"another writer's").expect("written");
+    let placed = cache.place(ContentOrigin::Install, &shared, &mut quiet());
+    let Err(CacheError::Unwritable(why)) = placed else { panic!("{placed:?}") };
+    assert!(why.starts_with(&entry.display().to_string()), "{why}");
+    assert!(theirs.exists(), "the other writer's file is left");
+    assert_eq!(partials(&cache), 1, "its own is gone");
 }
 
 impl ContentOrigin {

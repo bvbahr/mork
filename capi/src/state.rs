@@ -18,7 +18,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::content::{
-    CacheError, CacheNote, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WORKER_THREADS,
+    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WORKER_THREADS,
     MIN_CONTENT_CACHE_ENTRIES, MorkPumpLimits, MorkRemoteEasing, SharedContent, between, within,
 };
 use mork_core::identity::MorkContentIdentity;
@@ -779,12 +779,12 @@ impl CoreApi {
 
     /// Loads the shared content of `content_dir`, the client's own folder, through the one load and
     /// places it in the content cache as an `install` entry, replacing one of its identity: the
-    /// content every load then reads by that identity. What the cache could not tidy is `note`d.
-    pub fn seed_content(&self, content_dir: &Path, note: CacheNote<'_>) -> Result<MorkContentIdentity, CallError> {
+    /// content every load then reads by that identity. What the cache could not tidy is in `notes`.
+    pub fn seed_content(&self, content_dir: &Path, notes: &mut CacheNotes) -> Result<MorkContentIdentity, CallError> {
         let cache = self.cache.as_ref().ok_or(MorkResult::BadState)?;
         let shared = SharedContent::load(content_dir)
             .map_err(|why| CallError { result: MorkResult::BadContent, why: why.to_string() })?;
-        cache.place(ContentOrigin::Install, &shared, note).map_err(|error| CallError {
+        cache.place(ContentOrigin::Install, &shared, notes).map_err(|error| CallError {
             result: match error {
                 CacheError::Unwritable(_) => MorkResult::CacheUnusable,
                 CacheError::Missing(_) => MorkResult::BadContent,
@@ -818,10 +818,10 @@ impl CoreApi {
         identity: MorkContentIdentity,
         content_dir: &Path,
         assets_dir: Option<&Path>,
-        note: CacheNote<'_>,
+        notes: &mut CacheNotes,
     ) -> Result<MorkFootprint, ContentFailure> {
         let source = Self::content_source(self.cache.as_ref(), identity, content_dir)?;
-        Ok(MorkFootprint { bytes: actors::content_footprint(&source, assets_dir, note)?, alignment: BLOCK_ALIGNMENT })
+        Ok(MorkFootprint { bytes: actors::content_footprint(&source, assets_dir, notes)?, alignment: BLOCK_ALIGNMENT })
     }
 
     /// Loads the content into `block`, with its kinds when `assets_dir` is given; the failure says
@@ -837,11 +837,11 @@ impl CoreApi {
         identity: MorkContentIdentity,
         content_dir: &Path,
         assets_dir: Option<&Path>,
-        note: CacheNote<'_>,
+        notes: &mut CacheNotes,
     ) -> Result<(), ContentFailure> {
         let source = Self::content_source(self.cache.as_ref(), identity, content_dir)?;
         // SAFETY: from the caller.
-        unsafe { self.actors.load_content(block, len, &source, assets_dir, note) }
+        unsafe { self.actors.load_content(block, len, &source, assets_dir, notes) }
     }
 
     /// Gives the content block back, by the lifetime rule `mork_core_content_release` states: an

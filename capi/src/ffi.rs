@@ -40,6 +40,7 @@ use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::CacheNotes;
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -50,7 +51,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
-use crate::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
+use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use crate::state::{
     self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
     MorkTerrain, MorkView,
@@ -264,6 +265,25 @@ unsafe fn failed(why: *mut c_char, why_len: usize, decline: *mut MorkDecline, fa
     // SAFETY: from the caller.
     unsafe { report(why, why_len, decline, failure.decline, &failure.why) };
     failure.result
+}
+
+/// `failed`, for a content call that read the cache: what it could not tidy follows the reason.
+///
+/// # Safety
+/// As `report`.
+unsafe fn failed_with_notes(
+    why: *mut c_char,
+    why_len: usize,
+    decline: *mut MorkDecline,
+    failure: &ContentFailure,
+    notes: &CacheNotes,
+) -> MorkResult {
+    // SAFETY: from the caller.
+    unsafe {
+        let result = failed(why, why_len, decline, failure);
+        explain_with_notes(why, why_len, &failure.why, notes);
+        result
+    }
 }
 
 /// Writes `text` to `why` (when not null) as a NUL-terminated string, cut short to `why_len`
@@ -592,20 +612,30 @@ pub unsafe extern "C" fn mork_core_cache_folder(out: *mut c_char, capacity: usiz
     unsafe { write_path(&folder, out, capacity) }
 }
 
-/// Collects what the content cache could not tidy (a file it could not remove, an entry whose time
-/// it could not set), one line each, for `why` on a call that otherwise succeeded.
-#[derive(Default)]
-struct Notes(String);
-
-impl Notes {
-    fn note(&mut self) -> impl FnMut(&str) + '_ {
-        |note: &str| {
-            if !self.0.is_empty() {
-                self.0.push('\n');
-            }
-            self.0.push_str(note);
+/// Writes to `why` (when not null) what a content call that read or wrote the cache says: `reason`, cut
+/// short as `explain` cuts it, so that `notes`, what the cache could not tidy, follow it whole on a line
+/// of their own; either may be empty. `why_len` holds `MORK_CACHE_WHY_BYTES`, which the call checked.
+///
+/// # Safety
+/// `why` must be null or valid for writes of `why_len` bytes.
+unsafe fn explain_with_notes(why: *mut c_char, why_len: usize, reason: &str, notes: &CacheNotes) {
+    let notes = notes.to_string();
+    let text = match (reason.is_empty(), notes.is_empty()) {
+        (_, true) => reason.to_owned(),
+        (true, false) => notes,
+        (false, false) => {
+            let room = why_len.saturating_sub(notes.len() + 2);
+            format!("{}\n{notes}", &reason[..reason.floor_char_boundary(room)])
         }
-    }
+    };
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, &text) };
+}
+
+/// Whether `why` is null or holds `MORK_CACHE_WHY_BYTES`, as the content calls that read or write the
+/// cache need, so that what the cache could not tidy is never cut.
+fn cache_why(why: *const c_char, why_len: usize) -> bool {
+    why.is_null() || why_len >= MORK_CACHE_WHY_BYTES
 }
 
 /// Loads the shared content of `content_dir`, the client's own folder, and places it in the content
@@ -613,10 +643,12 @@ impl Notes {
 /// `out_identity` on `MorkResult_Ok`: the identity `mork_core_content_footprint` and
 /// `mork_core_content_load` then read it by. A folder whose content does not load is
 /// `MorkResult_BadContent`; a cache that cannot be written, `MorkResult_CacheUnusable`, the start
-/// failure `MorkStartFailure_CacheUnusable`. `why` (when not null) is written on every return, as
-/// `mork_core_load_settings` writes it: the reason, naming the file and the system's error, on a
-/// failure; on `MorkResult_Ok`, what the cache could not tidy, one line each, which the client logs,
-/// or empty.
+/// failure `MorkStartFailure_CacheUnusable`. `why`, when not null, must hold `MORK_CACHE_WHY_BYTES`,
+/// else the call is `MorkResult_BadArgument`, and is written on every return, as
+/// `mork_core_load_settings` writes it: the reason of a failure, naming the file and the system's
+/// error, and after it, on any return, what the cache could not tidy, a path and the system's error a
+/// line, at most `MAX_CACHE_NOTES` and then a line saying the cache stopped tidying, which the client
+/// logs; or empty.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `content_dir` null or a NUL-terminated
@@ -637,21 +669,21 @@ pub unsafe extern "C" fn mork_core_content_seed(
     let Some(content_dir) = (unsafe { path_arg(content_dir) }) else {
         return MorkResult::BadArgument;
     };
-    if out_identity.is_null() {
+    if out_identity.is_null() || !cache_why(why, why_len) {
         return MorkResult::BadArgument;
     }
-    let mut notes = Notes::default();
+    let mut notes = CacheNotes::default();
     // SAFETY: the caller guarantees the handle, `out_identity` and `why`.
     unsafe {
         enter(core, |api| {
-            let seeded = api.seed_content(content_dir, &mut notes.note());
+            let seeded = api.seed_content(content_dir, &mut notes);
             match seeded {
                 Ok(identity) => {
-                    explain(why, why_len, &notes.0);
+                    explain_with_notes(why, why_len, "", &notes);
                     deliver(out_identity, Ok(identity))
                 }
                 Err(error) => {
-                    explain(why, why_len, &error.why);
+                    explain_with_notes(why, why_len, &error.why, &notes);
                     error.result
                 }
             }
@@ -692,20 +724,20 @@ pub unsafe extern "C" fn mork_core_content_footprint(
     else {
         return MorkResult::BadArgument;
     };
-    if out.is_null() {
+    if out.is_null() || !cache_why(why, why_len) {
         return MorkResult::BadArgument;
     }
-    let mut notes = Notes::default();
+    let mut notes = CacheNotes::default();
     // SAFETY: the caller guarantees the handle, `out`, `decline` and `why`.
     unsafe {
         enter(core, |api| {
-            let measured = api.content_footprint(identity, content_dir, assets_dir, &mut notes.note());
+            let measured = api.content_footprint(identity, content_dir, assets_dir, &mut notes);
             match measured {
                 Ok(footprint) => {
-                    explain(why, why_len, &notes.0);
+                    explain_with_notes(why, why_len, "", &notes);
                     deliver(out, Ok(footprint))
                 }
-                Err(failure) => failed(why, why_len, decline, &failure),
+                Err(failure) => failed_with_notes(why, why_len, decline, &failure, &notes),
             }
         })
     }
@@ -743,20 +775,23 @@ pub unsafe extern "C" fn mork_core_content_load(
     else {
         return MorkResult::BadArgument;
     };
+    if !cache_why(why, why_len) {
+        return MorkResult::BadArgument;
+    }
     if block.is_null() {
         return MorkResult::BadBlock;
     }
-    let mut notes = Notes::default();
+    let mut notes = CacheNotes::default();
     // SAFETY: the caller guarantees the handle and the block.
     unsafe {
         enter(core, |api| {
-            let loaded = api.load_content(block.cast(), len, identity, content_dir, assets_dir, &mut notes.note());
+            let loaded = api.load_content(block.cast(), len, identity, content_dir, assets_dir, &mut notes);
             match loaded {
                 Ok(()) => {
-                    explain(why, why_len, &notes.0);
+                    explain_with_notes(why, why_len, "", &notes);
                     MorkResult::Ok
                 }
-                Err(failure) => failed(why, why_len, decline, &failure),
+                Err(failure) => failed_with_notes(why, why_len, decline, &failure, &notes),
             }
         })
     }

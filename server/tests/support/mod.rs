@@ -24,7 +24,7 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
+use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -252,14 +252,23 @@ impl ScriptedClient {
     /// content block, with its kinds from `assets` when given, as the C client does at start.
     fn load_content(&mut self, assets: Option<&Path>) {
         let content = content_folder();
-        let identity = self.core().seed_content(&content, &mut untidy).expect("the content is seeded");
-        let footprint =
-            self.core().content_footprint(identity, &content, assets, &mut untidy).expect("the content is usable");
+        let identity = self.core().seed_content(&content, &mut Untidy::default()).expect("the content is seeded");
+        let footprint = self
+            .core()
+            .content_footprint(identity, &content, assets, &mut Untidy::default())
+            .expect("the content is usable");
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it or is shut down.
         let loaded = unsafe {
-            self.core().load_content(lent.at.as_ptr(), lent.layout.size(), identity, &content, assets, &mut untidy)
+            self.core().load_content(
+                lent.at.as_ptr(),
+                lent.layout.size(),
+                identity,
+                &content,
+                assets,
+                &mut Untidy::default(),
+            )
         };
         loaded.expect("the content loads");
         self.content_block = Some(lent);
@@ -297,18 +306,27 @@ impl ScriptedClient {
         assert!(self.content_block.is_none(), "the core holds no content");
         let content = content_folder();
         let before = thread_live_bytes();
-        let identity = self.core().seed_content(&content, &mut untidy).expect("the content is seeded");
+        let identity = self.core().seed_content(&content, &mut Untidy::default()).expect("the content is seeded");
         let seeded = thread_live_bytes() - before;
         let before = thread_live_bytes();
-        let footprint =
-            self.core().content_footprint(identity, &content, assets, &mut untidy).expect("the content is usable");
+        let footprint = self
+            .core()
+            .content_footprint(identity, &content, assets, &mut Untidy::default())
+            .expect("the content is usable");
         let measured = thread_live_bytes() - before;
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         let before = thread_live_bytes();
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it.
         let loaded = unsafe {
-            self.core().load_content(lent.at.as_ptr(), lent.layout.size(), identity, &content, assets, &mut untidy)
+            self.core().load_content(
+                lent.at.as_ptr(),
+                lent.layout.size(),
+                identity,
+                &content,
+                assets,
+                &mut Untidy::default(),
+            )
         };
         let filled = thread_live_bytes() - before;
         loaded.expect("the content loads");
@@ -664,10 +682,30 @@ impl ScriptedClient {
     }
 }
 
-/// What a scenario's cache, its client's own and tidied by it alone, never has: a file it could not
-/// tidy.
-fn untidy(note: &str) {
-    panic!("the client's cache noted {note}");
+/// The notes of a scenario's cache, its client's own and tidied by it alone, which never has a file it
+/// could not tidy: checked when they are dropped, at the end of the call's statement.
+#[derive(Default)]
+struct Untidy(CacheNotes);
+
+impl std::ops::Deref for Untidy {
+    type Target = CacheNotes;
+    fn deref(&self) -> &CacheNotes {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Untidy {
+    fn deref_mut(&mut self) -> &mut CacheNotes {
+        &mut self.0
+    }
+}
+
+impl Drop for Untidy {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.is_empty(), "the client's cache noted {}", self.0);
+        }
+    }
 }
 
 impl Drop for ScriptedClient {
