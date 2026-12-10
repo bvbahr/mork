@@ -1114,7 +1114,10 @@ mod tests {
             "the walk waits for its chunks, so it has a stall to be the same through"
         );
         assert!(early_stats.steps_stalled < WALK_TICKS && early.last() != early.first(), "and then it walks");
-        assert_eq!(early_stats.load_overruns, 0);
+        // Built on the ticking thread between ticks, none is late, whatever the host.
+        assert_eq!(early_stats.load_overruns, 0); // wall: count
+        // Ticks run back to back, so a slower host only falls further behind.
+        // wall: guard
         assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
         assert_eq!(late_stats.steps_stalled, early_stats.steps_stalled);
         assert_eq!(late, early, "tick for tick");

@@ -870,7 +870,7 @@ impl ScriptedClient {
                 return self.view();
             }
             guard.check(format_args!("{state:?}, at {now:?}"));
-            std::thread::sleep(PUMP_INTERVAL);
+            std::thread::sleep(PUMP_INTERVAL); // wall: pace
         }
     }
 
@@ -909,7 +909,7 @@ impl ScriptedClient {
             if done(self) {
                 return count;
             }
-            std::thread::sleep(frame);
+            std::thread::sleep(frame); // wall: pace
         }
         panic!("not done within {limit} frames");
     }
@@ -938,7 +938,7 @@ impl ScriptedClient {
                 guard.saw(progress);
             }
             guard.check(what);
-            std::thread::sleep(PUMP_INTERVAL);
+            std::thread::sleep(PUMP_INTERVAL); // wall: pace
         }
     }
 }
@@ -997,13 +997,15 @@ pub fn server_content() -> ServerContent {
 /// How long a test server waits for a join's seat, and for a silent session, before it gives up on
 /// the client: half of `HANG_GUARD`, so that a client starved on a loaded host is not let go by a
 /// timer, and a wait the timer decides still ends before the guard gives up.
-const TEST_PATIENCE_MS: u32 = 30_000;
+fn test_patience_ms() -> u32 {
+    u32::try_from(HANG_GUARD.as_millis() / 2).expect("a patience of milliseconds a u32 holds")
+}
 
 /// The server content in `folder`, with the test's patience: a test that is about a patience sets
 /// its own over it.
 fn load_server_content(folder: &Path) -> ServerContent {
     let content = ServerContent::load(folder).expect("the server content loads");
-    ServerContent { join_patience_ms: TEST_PATIENCE_MS, idle_timeout_ms: TEST_PATIENCE_MS, ..content }
+    ServerContent { join_patience_ms: test_patience_ms(), idle_timeout_ms: test_patience_ms(), ..content }
 }
 
 /// How many of the operators' requests the content has a server take in a tick.
@@ -1379,6 +1381,6 @@ pub fn wait_for<T>(what: &str, mut read: impl FnMut() -> T, done: impl Fn(&T) ->
             return value;
         }
         guard.check(what);
-        std::thread::sleep(PUMP_INTERVAL);
+        std::thread::sleep(PUMP_INTERVAL); // wall: pace
     }
 }
