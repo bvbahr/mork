@@ -35,7 +35,7 @@ deploy.sh builds, then bundles, in two calls that each take build_lock; bundle.s
 
 
 ## Next
-Criteria hold on the branch; hand back for review and merge.
+Fixing the pi review's findings (review.md: 0 Must, 3 Should, 3 Nit) on task/deploy-bundle-identity: build.sh hands its caller the identity it recorded while it still holds build_lock, so nothing is sampled unlocked (S1, S2); the decision's and env.sh's wording made true (S3); the Nits. Then check, the suite and CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

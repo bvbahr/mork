@@ -23,7 +23,7 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 - [x] 2. kit (tracer); merged a2437ca4 (CI 48488545529), closed ab7c37a9
 - [ ] 3. glow (tracer): implemented and merged, the core half 716e4523 (task/glow U-5DWCWPASYBQVMSTS), the C API
   082de421 (task/glow-draw U-RPLKHXZCGF4SVGVI), the drawing aa98af73 (task/glow-shade U-YDHYHDBS33R24GMJ; seven
-  carriers' GPU cost left to B-WW25B7AYDF52GNDP). On the demo server at 6737cff7 (10.11.1.21:7777),
+  carriers' GPU cost brought inside the budgets by D-U7L7SO3U36QOEKYE). On the demo server at 6737cff7 (10.11.1.21:7777),
   the client manual updated (dert shelf, demo/client-manual.md), the note beside the milestone (tracer-night.md).
   Still to do: the direction review
 - [x] 4. hand
@@ -121,7 +121,7 @@ contending); publication latency in pumps, p50 and p99; the bytes uploaded a fra
 and the GPU's bytes for the slots; the GPU per frame and the frame thread CPU in the night shot run with one and with
 two carriers, and in a shot of a test set with `MAX_ACTORS` carriers (the most the slots hold) for the light loop. The
 light loop's cost with a crowd in view was met by merging overlapping lights on the CPU, not by GPU tile binning
-(D-DM4OXZNMGQ7R2LQA); what is left of a view-covering grid's GPU cost is B-WW25B7AYDF52GNDP.
+(D-DM4OXZNMGQ7R2LQA), then by drawing actors first and terrain nearest first (D-U7L7SO3U36QOEKYE).
 
 ### 4. hand: choosing what is wielded (DESIGN part 4)
 Changes:

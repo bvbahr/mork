@@ -94,8 +94,8 @@ void walk_hand(Walk *walk, uint8_t slot);
 /* Turns for the keys held over `dt` seconds, and tells the server what the player wants for the
    tick after the last one heard, if it has not been told that yet. Nothing until the server has
    said where the player is. A choice of hand past the kit of `content`, the joined world's, is
-   dropped, said on stderr: it was made before the join or by a script, for a kit this world does not
-   have, and the hand stays as it was. False, after saying why on stderr, when the core gives an
+   dropped, said on stderr: a key, a script or a choice made before the join named a slot this world's
+   kit does not have, and the hand stays as it was. False, after saying why on stderr, when the core gives an
    error. */
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, float dt);
 
