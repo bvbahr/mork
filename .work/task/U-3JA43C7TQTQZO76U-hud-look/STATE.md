@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -47,6 +47,7 @@ The lead: CI on the branch after the review's fixes and main's merge, then merge
 - `mise run check`: `check took 49 s of its 60 s budget`, ok; again at the commit hook, `check took 39 s of its 60 s budget`.
 - `mise run test` at 03ceece0, four runs on a host at load 11 to 28 on 8 cores (other coders' suites): each failed only in mork-server's world tests that time ticks under in-process clients (L-2F3F3OPZ7SQ2PKS6), 3 or 4 of 585 per run, e.g. `Summary [ 49.797s] 585 tests run: 582 passed (8 slow), 3 failed, 2 skipped` with `the sim waited for loads the threads had not finished` in eight_players_opening_their_view_distances_at_once_keep_the_tick_rate, eight_walking_players_hold_the_tick_budget_and_the_steady_rate and a_join_among_seven_idle_players_misses_no_tick (other runs added the_client_view_distance_walked_in_a_straight_line_holds_the_budgets, a_tick_full_of_edits_to_fresh_chunks_holds_the_budget and roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again). This unit touches nothing the server reads (ui.json is the client's). Run alone, `-j 1`: `5 tests run: 5 passed`. The steps after the Rust tests, which the suite stops before, run one by one: rust doc tests, client linux and asan (`ok: abrupt ends`), unit linux and asan (`unit-test: 28 checks, 0 failed`), ui analyze (`ui-analyze: the mods check, and 4 scripts are rejected`), ui linux (`ui-test: 520 checks, 0 failed, 23 cases`) and asan (`ui-test: 523 checks, 0 failed, 23 cases`), window smoke, ui and play (each its `ok:` line), all status 0. CI on the branch is the lead's.
 - After the review's fixes and main's merge (0faf98ac): `mise run check` `check took 42 s of its 60 s budget` (the commit hook went over its budget five times at load 19 to 34, then passed at 45 s and 34 s). `mise run test`: `Summary [  63.337s] 627 tests run: 624 passed (9 slow), 3 failed, 2 skipped`, the three the tick-timing world tests above; run again alone, `-j 1`: `3 tests run: 3 passed (2 slow)`. The steps after, one by one, all status 0: ui linux `ui-test: 568 checks, 0 failed, 23 cases`, asan `571 checks, 0 failed`, the rest as above. CI before this round: run 48476365850, green.
+- Merged to main f548f3bc (CI 48481531231 green; pi review, its fixes verified; the full suite green on the merged tree). D-3UEHKHOBQGEXZVHF recorded on main.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,16 +56,17 @@ The lead: CI on the branch after the review's fixes and main's merge, then merge
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: record D-3UEHKHOBQGEXZVHF on main, keeping its id, from decision.md (Evidence)
-- [ ] decision: D-E3M5JKX5GOP42VBN's Consequences say the rest of the look moving into content is B-DKKLK4KZJUO7GTXH; with this unit merged it is D-3UEHKHOBQGEXZVHF, and the lead edits the record on main to say so (and drops B-DKKLK4KZJUO7GTXH, which this unit consumed)
-- [ ] backlog: B-ZFTDS2W7A3CP5U4E (the owner once preferred a dot to the plus) is now one line of content/local/look.libsonnet; the owner since called the crosshair fine as it is, so the lead may drop it or put it on a sheet
-- [ ] learning: the crosshair is drawn only in play, so no --shot or --ui-shots shot shows it; a played window under Xvfb captured with xwd does (the scratch crosshair-shot.sh and xwd2png.py under the unit's evidence folder); a candidate for scripts/ if crosshair shots are wanted again
-- [ ] backlog: a crosshair's size is the text's (text_px), as the font is baked at one size; a larger "in-your-face" crosshair than a longer glyph needs a mechanism that draws a mark by lines or bakes a second size
-- [ ] perf: the look adds no work per frame: the style is set once where the font is configured, and the crosshair and lines draw as before with their values read from the look instead of literals. Two small overlay sets (crosshair-off, crosshair-shape, of the test set) join every content compile; the suite's whole content compile stayed at `content and actor fixtures: 1 s`. No gap left.
-- [ ] backlog: mork-server's world tests that assert "the sim waited for loads the threads had not finished" fail 3 or 4 a run under the shared host's load (11 to 28 on 8 cores), so a local suite cannot pass while other coders run theirs; they pass alone
+- [x] decision: record D-3UEHKHOBQGEXZVHF on main, keeping its id, from decision.md (Evidence)
+- [x] decision: D-E3M5JKX5GOP42VBN's Consequences say the rest of the look moving into content is B-DKKLK4KZJUO7GTXH; with this unit merged it is D-3UEHKHOBQGEXZVHF, and the lead edits the record on main to say so (and drops B-DKKLK4KZJUO7GTXH, which this unit consumed)
+- [x] backlog: B-ZFTDS2W7A3CP5U4E (the owner once preferred a dot to the plus) is now one line of content/local/look.libsonnet; the owner since called the crosshair fine as it is, so the lead may drop it or put it on a sheet
+- [x] learning: the crosshair is drawn only in play, so no --shot or --ui-shots shot shows it; a played window under Xvfb captured with xwd does (the scratch crosshair-shot.sh and xwd2png.py under the unit's evidence folder); a candidate for scripts/ if crosshair shots are wanted again
+- [x] backlog: a crosshair's size is the text's (text_px), as the font is baked at one size; a larger "in-your-face" crosshair than a longer glyph needs a mechanism that draws a mark by lines or bakes a second size
+- [x] perf: the look adds no work per frame: the style is set once where the font is configured, and the crosshair and lines draw as before with their values read from the look instead of literals. Two small overlay sets (crosshair-off, crosshair-shape, of the test set) join every content compile; the suite's whole content compile stayed at `content and actor fixtures: 1 s`. No gap left.
+- [x] backlog: mork-server's world tests that assert "the sim waited for loads the threads had not finished" fail 3 or 4 a run under the shared host's load (11 to 28 on 8 cores), so a local suite cannot pass while other coders run theirs; they pass alone
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the look whole in content/local/look.libsonnet; D-3UEHKHOBQGEXZVHF recorded; shots before and after match but for per-run text
 - 2026-12-10 review (pi): the resize edge's colours into the look, with a mod's colours tested in every slot; D-3UEHKHOBQGEXZVHF out of the branch, narrowed to the host as it is, its text handed to the lead; main (60f84a04) merged
+- 2026-12-10 phase execute → finalize

@@ -21,4 +21,4 @@ The UI's text reads over a backing of one colour at two opacities: the windows d
 A window hides what is behind it, a line as little of the world as it can. The background draw list draws in call order, so a line backs itself without knowing its block's extent, and the gaps between blocks stay clear. A backed crosshair would hide the block it aims at. Recorded because D-KLDRXVXUNT5YLWRL makes the HUD a Luau screen in time: then a backed line without a window becomes a node kind or a window flag, and screen_text's rectangle is the mechanism to move.
 
 ## Consequences
-What a modder controls of the backing is ui.json's look alone until the HUD moves to Luau; the rest of the look moving into content is B-DKKLK4KZJUO7GTXH.
+What a modder controls of the backing is ui.json's look alone until the HUD moves to Luau; the rest of the look is content since task/hud-look (D-3UEHKHOBQGEXZVHF).
