@@ -246,3 +246,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: night sheet answered and applied (8x, black always, walk-all, 'wielded'); slice/night released, task 1 next
 - 2026-12-10 drive: frontier: task/day (U-5RFBKF3TATFB4GUA), night's tracer step 1, started
 - 2026-12-10 drive: frontier: task/day (U-5RFBKF3TATFB4GUA), night's tracer step 1, started
+- 2026-12-10 drive: parallel 2 (owner, 2026-12-10); depth: slice/cache's design folded with the owner's answers (asset-source own-install, content-reach per-server) before task 4
