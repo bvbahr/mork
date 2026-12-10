@@ -18,9 +18,9 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [features]
 # What a figure is composed from, read per drawn row, a client that drops its `Tick` datagrams, and
-# what the core's `test-peers` lets a test wait on, for a server's scenario tests; no release build
+# what the core's `test-hooks` lets a test wait on, for a server's scenario tests; no release build
 # has them.
-test-inputs = ["mork-core/test-peers"]
+test-inputs = ["mork-core/test-hooks"]
 
 [dev-dependencies]
 # The payload a stub server sends a client that asks for its content.

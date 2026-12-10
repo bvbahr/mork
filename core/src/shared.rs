@@ -163,10 +163,10 @@ pub struct Shared {
     ticks_received: AtomicU64,
     last_tick: AtomicU64,
     /// Whether `Tick` datagrams are dropped as they arrive, so a test loses them alone.
-    #[cfg(feature = "test-peers")]
+    #[cfg(feature = "test-hooks")]
     ignore_ticks: std::sync::atomic::AtomicBool,
     /// How many answers have waited for an inbox buffer, so a test knows the reader has.
-    #[cfg(feature = "test-peers")]
+    #[cfg(feature = "test-hooks")]
     parks_waited: AtomicU64,
     /// What the server last announced, for the event that follows it: the ring's slots are small,
     /// and an announcement is read once per join.
@@ -197,9 +197,9 @@ impl Shared {
             wake: Notify::new(),
             ticks_received: AtomicU64::new(0),
             last_tick: AtomicU64::new(0),
-            #[cfg(feature = "test-peers")]
+            #[cfg(feature = "test-hooks")]
             ignore_ticks: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(feature = "test-peers")]
+            #[cfg(feature = "test-hooks")]
             parks_waited: AtomicU64::new(0),
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
@@ -302,7 +302,7 @@ impl Shared {
     /// Runtime: copies a chunk or a column's heights into the inbox, waiting while the API thread
     /// has no buffer to give.
     pub async fn park(&self, bytes: &[u8]) -> Option<Parcel> {
-        #[cfg(feature = "test-peers")]
+        #[cfg(feature = "test-hooks")]
         let mut waited = false;
         loop {
             if bytes.len() > crate::world::codec::MAX_ENCODED_BYTES {
@@ -311,7 +311,7 @@ impl Shared {
             if let Some(parcel) = self.inbox.put(bytes) {
                 return Some(parcel);
             }
-            #[cfg(feature = "test-peers")]
+            #[cfg(feature = "test-hooks")]
             if !std::mem::replace(&mut waited, true) {
                 self.parks_waited.fetch_add(1, Relaxed);
             }
@@ -330,23 +330,23 @@ impl Shared {
 
     /// Runtime: whether a `Tick` datagram is dropped as it arrives, as if lost; only a test asks for it.
     fn ignores_ticks(&self) -> bool {
-        #[cfg(feature = "test-peers")]
+        #[cfg(feature = "test-hooks")]
         let ignores = self.ignore_ticks.load(Relaxed);
-        #[cfg(not(feature = "test-peers"))]
+        #[cfg(not(feature = "test-hooks"))]
         let ignores = false;
         ignores
     }
 
     /// API thread: drops every `Tick` datagram from now on, or no more of them, so that a test of
     /// a client's clock loses them and nothing else; no shipped build has it.
-    #[cfg(feature = "test-peers")]
+    #[cfg(feature = "test-hooks")]
     pub fn ignore_ticks(&self, ignore: bool) {
         self.ignore_ticks.store(ignore, Relaxed);
     }
 
     /// Any thread: how many answers have waited for an inbox buffer, as the runtime parked them;
     /// no shipped build has it.
-    #[cfg(feature = "test-peers")]
+    #[cfg(feature = "test-hooks")]
     pub fn parks_waited(&self) -> u64 {
         self.parks_waited.load(Relaxed)
     }

@@ -75,7 +75,7 @@ async fn forget(shared: &Shared, link: &Link, address: SocketAddr) -> Result<(),
 /// What a server answers to a hello that claims `protocol_digest`, for a test to stand in for a
 /// client of another protocol: this core can speak no protocol but its own. It trusts any server,
 /// as a player of its own with no pins, so no shipped build has it.
-#[cfg(feature = "test-peers")]
+#[cfg(feature = "test-hooks")]
 pub async fn hello_with_digest(address: SocketAddr, protocol_digest: u64) -> Result<Message, Failure> {
     let endpoint = open_endpoint(
         &Link {

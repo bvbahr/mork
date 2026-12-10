@@ -1082,7 +1082,7 @@ impl Replica {
     /// again, and no column's heights waiting for their tops. What is drawn, its light with it, is
     /// then what the replica holds: a scenario that waits for this waits for an event, not for the
     /// drawing to look still for a while.
-    #[cfg(any(test, feature = "test-peers"))]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn is_at_rest(&self) -> bool {
         !self.pool.has_tasks_out()
             && self.tables.to_mesh.is_empty()

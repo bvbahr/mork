@@ -6,7 +6,7 @@ pub mod conditioner;
 pub mod counters;
 pub mod server;
 mod socket;
-#[cfg(feature = "test-peers")]
+#[cfg(feature = "test-hooks")]
 pub mod test_peers;
 mod tls;
 pub mod trust;
@@ -82,7 +82,7 @@ async fn read_frame_if(
 
 /// `read_frame`, decoded: for the test peers, as the server reads only what a client sends
 /// (`read_frame_if`).
-#[cfg(feature = "test-peers")]
+#[cfg(feature = "test-hooks")]
 async fn read_message(stream: &mut RecvStream, bytes: &mut Vec<u8>) -> Result<Message, Failure> {
     read_frame(stream, bytes).await?;
     Message::decode(bytes).ok_or(Failure(MorkFailure::Protocol))
