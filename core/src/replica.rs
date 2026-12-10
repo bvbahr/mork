@@ -32,7 +32,9 @@
 
 use std::time::Duration;
 
+mod check;
 mod lights;
+pub use check::{BadSamples, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
 pub use lights::{Carried, LightSlotView, LitActor};
 
 use crate::actors::arena::{Arena, Full};
@@ -678,6 +680,11 @@ pub struct Replica {
     /// The session is being given back: its jobs are cancelled and nothing new starts.
     ending: bool,
     lights: lights::Lights,
+    /// Raised by every change to what a frame draws from the replica: a chunk's or column's, an
+    /// edit heard, a mesh, light or actor light published, a light slot's actor or box changed. A
+    /// frame drawn while `settled` holds is the replica's state for as long as it does not move
+    /// (slice/night DESIGN part 5), which the never-darker check judges against.
+    settle_epoch: u64,
     stats: MorkWorldStats,
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
     /// player aims at, which a build aimed before it shows is judged against the old world by.
@@ -721,6 +728,7 @@ impl Replica {
             dying_columns: 0,
             ending: false,
             lights: lights::Lights::default(),
+            settle_epoch: 0,
             stats: MorkWorldStats::default(),
             edits_shown,
         }
@@ -1082,7 +1090,6 @@ impl Replica {
     /// again, and no column's heights waiting for their tops. What is drawn, its light with it, is
     /// then what the replica holds: a scenario that waits for this waits for an event, not for the
     /// drawing to look still for a while.
-    #[cfg(any(test, feature = "test-peers"))]
     pub fn is_at_rest(&self) -> bool {
         !self.pool.has_tasks_out()
             && self.tables.to_mesh.is_empty()
@@ -1092,6 +1099,21 @@ impl Replica {
             && self.tables.retry_columns.is_empty()
             && self.tables.out_of_pages.is_empty()
             && self.tables.columns.iter().all(|column| column.pending.is_none())
+    }
+
+    /// Whether a frame drawn now is the replica's state: at rest, and no light slot due or being
+    /// lit. It stays so until `settle_epoch` moves.
+    pub fn settled(&self) -> bool {
+        self.is_at_rest() && self.lights_settled()
+    }
+
+    pub fn settle_epoch(&self) -> u64 {
+        self.settle_epoch
+    }
+
+    /// Something a frame draws from changed, or will once a job is done.
+    fn unsettle(&mut self) {
+        self.settle_epoch += 1;
     }
 
     /// What the client must do to its copy of the mesh pages, until it says it has.
@@ -1306,6 +1328,8 @@ impl Replica {
     /// built when that is done; any other is a gap, which the server's state turns into a refetch.
     fn on_edit(&mut self, edit: &EditEvent) {
         let Some(index) = self.entry_of(edit.pos) else { return };
+        // What the player aims at reads it at once (`block`), before a job builds it in.
+        self.unsettle();
         let entry = &mut self.tables.entries[index];
         let target = ChunkState { version: edit.version, hash: edit.hash };
         // A digest may have told of this version before its edit arrived; the edit still applies.
@@ -1606,6 +1630,7 @@ impl Replica {
     fn complete_mesh(&mut self, mesh: u32) {
         let task = Task::Mesh(mesh);
         self.api.delivered(task);
+        self.unsettle();
         let owner = std::mem::replace(&mut self.tables.mesh_owner[mesh as usize], NO_ENTRY);
         let job = self.api.mesh_job(mesh);
         for source in job.sources.into_iter().filter(|&source| source != NO_SLOT) {
@@ -1842,6 +1867,7 @@ impl Replica {
 mod tests {
     use mork_test_support::wall::HangGuard;
 
+    use super::check::LEVEL_TOLERANCE;
     use super::*;
     use crate::content::tests_support::base_pump;
     use crate::session::{
@@ -1850,7 +1876,7 @@ mod tests {
     use crate::world::block::AIR;
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
-    use crate::world::light::{MAX_LIGHT, carried_corner};
+    use crate::world::light::{MAX_LIGHT, SkyLevels, carried_corner};
     use crate::world::sky::encode_heights;
     use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
@@ -2845,6 +2871,123 @@ mod tests {
         });
         let view = replica.light_slots().next().expect("published");
         assert!(grid_at(&view, beyond) < 6, "lit around the wall, from farther");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A check run's pixel showing the middle of voxel `at`, seen from `eye`, drawn at `level` under
+    /// a light curve of `CURVE`.
+    fn pixel(eye: &crate::actors::position::MorkPosition, at: VoxelPos, level: f32) -> MorkLightSample {
+        use crate::world::coords::{CHUNK_EDGE_METRES, VOXELS_PER_METRE};
+        let metres = |chunk: i32, offset: f32| f64::from(chunk) * f64::from(CHUNK_EDGE_METRES) + f64::from(offset);
+        let seen = std::array::from_fn(|axis| {
+            let middle = f64::from([at.x, at.y, at.z][axis]) + 0.5;
+            #[allow(clippy::cast_possible_truncation)] // near the eye
+            let seen = (middle / f64::from(VOXELS_PER_METRE) - metres(eye.chunk[axis], eye.offset[axis])) as f32;
+            seen
+        });
+        MorkLightSample { brightness: (level / f32::from(MAX_LIGHT)).powf(CURVE), seen }
+    }
+
+    const CURVE: f32 = 1.6;
+    /// Midnight: no sky light, so only the carried light lights what the check judges.
+    const MIDNIGHT: SkyLevels = SkyLevels { level: 0, floor: 0 };
+
+    /// A carrier's light, settled, and the frame a check run would draw of it: its eye, and the
+    /// voxel beside it that its light reaches at 7.
+    fn settled_carrier() -> (Replica, &'static Pool, std::thread::JoinHandle<()>, LitActor, MorkLightFrame, VoxelPos) {
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let walker = carrier(3, 1, standing_place(), 8);
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the light settled", Replica::settled);
+        let eye = crate::actors::position::MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0, light_exponent: CURVE };
+        (replica, pool, worker, walker, drawn, VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z))
+    }
+
+    /// The check judges a pixel against the sim's light found afresh, the carried light's grid
+    /// flooded again: drawn at the sim's level it passes, a hair darker it fails, naming the voxel.
+    #[test]
+    fn a_settled_frame_is_judged_against_the_sims_light_found_afresh() {
+        let (replica, pool, worker, walker, drawn, beside) = settled_carrier();
+        let mut check = LightCheck::new(16);
+        let judged = |check: &mut LightCheck, samples: &[MorkLightSample]| {
+            replica.check_light(check, &drawn, samples, MIDNIGHT).expect("pixels the core can read")
+        };
+        let at_level = judged(&mut check, &[pixel(&drawn.eye, beside, 7.0), pixel(&drawn.eye, walker.eye, 8.0)]);
+        assert_eq!((at_level.settled, at_level.judged, at_level.lit, at_level.darker), (1, 2, 2, 0));
+        assert!(at_level.worst <= LEVEL_TOLERANCE, "float noise at most: {}", at_level.worst);
+
+        let darker = judged(&mut check, &[pixel(&drawn.eye, beside, 6.9), pixel(&drawn.eye, walker.eye, 8.0)]);
+        assert_eq!((darker.judged, darker.darker), (2, 1));
+        assert_eq!(darker.worst_voxel, [beside.x, beside.y, beside.z]);
+        assert!((darker.worst - 0.1).abs() < 0.01, "a tenth of a level short: {}", darker.worst);
+
+        let mut on_side = pixel(&drawn.eye, beside, 0.0);
+        on_side.seen[0] -= 0.25; // on the side between the eye's voxel and the one beside it
+        let mut on_edge = on_side;
+        on_edge.seen[1] -= 0.25;
+        let far = pixel(&drawn.eye, VoxelPos::new(beside.x + 64, beside.y, beside.z), 0.0);
+        let sorted = judged(&mut check, &[on_side, on_edge, far]);
+        assert_eq!((sorted.judged, sorted.skipped, sorted.outside, sorted.darker), (1, 1, 1, 1));
+        assert!((sorted.worst - 7.0).abs() < 0.01, "a side judged by the dimmer of its two open voxels");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// What is drawn is the replica's only while it is settled at the frame's epoch: an edit, or a
+    /// carrier's step, between drawing and readback leaves the frame unjudged, never passed.
+    #[test]
+    fn an_edit_or_a_carriers_step_after_drawing_leaves_the_frame_unsettled() {
+        let (mut replica, pool, worker, walker, drawn, beside) = settled_carrier();
+        let mut check = LightCheck::new(4);
+        let black = [pixel(&drawn.eye, beside, 0.0)];
+        assert_eq!(replica.check_light(&mut check, &drawn, &black, MIDNIGHT).map(|out| out.darker), Ok(1));
+
+        let mut blocks = generated_at_origin();
+        let stone = crate::content::tests_support::test_block("stone");
+        let wall = VoxelPos::new(beside.x + 1, beside.y, beside.z);
+        blocks[wall.index()] = stone;
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        let index = u16::try_from(wall.index()).expect("a chunk's voxel");
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, block: stone, hash }));
+        assert_eq!(replica.check_light(&mut check, &drawn, &black, MIDNIGHT), Ok(MorkLightCheck::default()));
+        advance_until(&mut replica, "the edit settled", Replica::settled);
+        assert_eq!(
+            replica.check_light(&mut check, &drawn, &black, MIDNIGHT),
+            Ok(MorkLightCheck::default()),
+            "settled again, but not as drawn"
+        );
+
+        let drawn = MorkLightFrame { settle_epoch: replica.settle_epoch(), ..drawn };
+        assert_eq!(replica.check_light(&mut check, &drawn, &black, MIDNIGHT).map(|out| out.settled), Ok(1));
+        frame(
+            &mut replica,
+            &[carrier(3, 1, VoxelPos::new(walker.body.low.x, walker.body.low.y, walker.body.low.z + 1), 8)],
+        );
+        assert_eq!(replica.check_light(&mut check, &drawn, &black, MIDNIGHT), Ok(MorkLightCheck::default()));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A pixel the core cannot read, or more than the check was made for, is refused.
+    #[test]
+    fn the_check_refuses_what_is_no_pixel_of_a_picture() {
+        let (replica, pool, worker, _, drawn, beside) = settled_carrier();
+        let mut check = LightCheck::new(1);
+        let good = pixel(&drawn.eye, beside, 7.0);
+        let refused = |frame: &MorkLightFrame, samples: &[MorkLightSample]| {
+            replica.check_light(&mut LightCheck::new(2), frame, samples, MIDNIGHT) == Err(BadSamples)
+        };
+        assert!(replica.check_light(&mut check, &drawn, &[good, good], MIDNIGHT) == Err(BadSamples), "past its pixels");
+        assert!(refused(&drawn, &[MorkLightSample { brightness: 1.5, ..good }]));
+        assert!(refused(&drawn, &[MorkLightSample { brightness: f32::NAN, ..good }]));
+        assert!(refused(&drawn, &[MorkLightSample { seen: [f32::INFINITY, 0.0, 0.0], ..good }]));
+        assert!(refused(&MorkLightFrame { light_exponent: 0.0, ..drawn }, &[good]));
+        assert!(!refused(&drawn, &[good]));
 
         pool.stop();
         worker.join().expect("the worker ends");

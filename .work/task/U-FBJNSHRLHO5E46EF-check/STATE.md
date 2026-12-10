@@ -41,8 +41,7 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+capi: mork_core_check_light, the check's storage at init, settle_epoch and settled in the view; then the client's second target and the shot suite
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -58,3 +57,4 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-11 the core's half: the settle epoch, settled, and the check's oracle over the replica (core/src/replica/check.rs), with module tests
