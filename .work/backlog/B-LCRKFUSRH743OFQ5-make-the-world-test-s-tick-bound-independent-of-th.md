@@ -1,5 +1,6 @@
 ---
 created: 2026-12-04
+needs: owner
 ---
 
 # B-LCRKFUSRH743OFQ5 World tests' wall-time bounds hold only on an unloaded host and the optimised profile
@@ -18,3 +19,4 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 - 2026-12-08, task/tick-waits (owner, tick-wait-bound = judge-overruns): the tick-budget helper (server/tests/support/mod.rs#assert_tick_budget) now holds `load_overruns` to zero for all ten of its callers, and `missed_ticks` for server/tests/scenarios/link.rs too, which held it before only in world.rs. Both join this item's wall-time bounds: a load's deadline runs on generation threads that share the cores with the scenario's own clients.
 - Overarching review 5: rename the two join tests (eight_players_opening_their_view_distances_at_once_keep_the_tick_rate, a_join_among_seven_idle_players_misses_no_tick) for what they hold, the tick budget too, when their bounds are settled.
 - 2026-12-10, deb15 (8 cores, two other sessions sharing it, load 11 to 34): the load_overruns, skipped-tick and view-opening assertions fail 3 to 7 a full suite while coders run theirs, and pass alone (task/hud-look, task/action, task/locomotion); every coder reruns them by hand. Main with task/action merged (load about 7): a_join_among_seven_idle_players_misses_no_tick aborted with 'the view distance did not open' after 22.8 s in the suite, and passed alone 3 of 3 in 9.4 s. Folded from B-NCJNIN7BS6XSXR2M (overarching review 26).
+- 2026-12-10: the owner's call asked on drive-calls/2026-12-10-world-bounds (dert shelf): judge the wall-clock bounds only on a measured run, give headroom, or move the tests out of the suite.
