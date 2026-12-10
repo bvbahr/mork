@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -62,11 +62,11 @@ Every criterion has its evidence; finalize is the lead's.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the world draws its actors first and terrain's pages by ring of chunks, nearest first, terrain strictly nearer in its depth test, so a carried light's fragment loop runs for few hidden fragments without a pass more or a change to the picture (refs `client/src/window_main.c#draw_world`, `client/src/terrain.c#list_seen`)
-- [ ] learning: in walkers' close-up views on the reference machine, terrain's overdraw cost about 1.9 ms of its p99 under two view-covering carried grids; testing each light by its lit box as well cost about 0.35 ms more than it saved, as merged grids' boxes cover the view (refs `client/src/carried.h`, the carried loop's test)
-- [ ] learning: a per-frame comparison sort of the seen pages cost the reference machine's frame thread about 2.5 ms at p99 in the frame run's wide views, unseen in walkers' close ones; an order by ring of chunks costs nothing measurable and keeps the GPU gain, so judge a cull's CPU on a wide view too (refs `client/src/terrain.c#list_seen`)
-- [ ] perf: walkers (seven carriers) terrain p99 7.4-7.7 → 5.4-6.2 ms, GPU 14.5 → 11.7-11.8; frame (one carrier) terrain 5.0-5.2 → 4.1, GPU 7.8-8.1 → 7.3-7.4; frame CPU and terrain-upload within main's spread; actors +0.03 ms in frame
-- [ ] process: the build host the agents moved to (D-RU5OXNOXJ2EKDEIZ) has `MORK_DEPLOY_HOST` but no `MORK_DEPLOY_LOCK`, so every deploy from it fails at once; `mise run setup` (or `doctor`) could say so before a unit plans a measurement
+- [x] decision (D-U7L7SO3U36QOEKYE): the world draws its actors first and terrain's pages by ring of chunks, nearest first, terrain strictly nearer in its depth test, so a carried light's fragment loop runs for few hidden fragments without a pass more or a change to the picture (refs `client/src/window_main.c#draw_world`, `client/src/terrain.c#list_seen`)
+- [x] learning (L-ABW7MWOMT4JOWVFK): in walkers' close-up views on the reference machine, terrain's overdraw cost about 1.9 ms of its p99 under two view-covering carried grids; testing each light by its lit box as well cost about 0.35 ms more than it saved, as merged grids' boxes cover the view (refs `client/src/carried.h`, the carried loop's test)
+- [x] learning (L-YI4MHUBTJH6IPEKV): a per-frame comparison sort of the seen pages cost the reference machine's frame thread about 2.5 ms at p99 in the frame run's wide views, unseen in walkers' close ones; an order by ring of chunks costs nothing measurable and keeps the GPU gain, so judge a cull's CPU on a wide view too (refs `client/src/terrain.c#list_seen`)
+- [x] perf (in the closing commit): walkers (seven carriers) terrain p99 7.4-7.7 → 5.4-6.2 ms, GPU 14.5 → 11.7-11.8; frame (one carrier) terrain 5.0-5.2 → 4.1, GPU 7.8-8.1 → 7.3-7.4; frame CPU and terrain-upload within main's spread; actors +0.03 ms in frame
+- [x] process (B-3EHG4PJT73FIRCUD): the build host the agents moved to (D-RU5OXNOXJ2EKDEIZ) has `MORK_DEPLOY_HOST` but no `MORK_DEPLOY_LOCK`, so every deploy from it fails at once; `mise run setup` (or `doctor`) could say so before a unit plans a measurement
 
 ## Log
 - 2026-12-10 initialized
@@ -75,3 +75,4 @@ Every criterion has its evidence; finalize is the lead's.
 - 2026-12-10 owner set MORK_DEPLOY_LOCK on the build host; released
 - 2026-12-10 candidates 1 and 2 measured, with the actors drawn first beside 1; overdraw chosen
 - 2026-12-10 the frame run found the sort's CPU cost in wide views; pages ordered by ring instead
+- 2026-12-10 phase execute → finalize
