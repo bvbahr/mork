@@ -78,3 +78,4 @@ answers. Task 4 (layout, levels, keys) waits for the owner's answers on `drive-c
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 designed: DESIGN.md and PLAN.md; six owner's calls on the sheet drive-calls/2026-12-10-perf-hud
+- 2026-12-10 drive: task 1's pi review (review-task1.md: 0 Must, 6 Should, 10 Nit) waits for fixes on slice/perf-hud when a coder slot frees; then task 1 merges.
