@@ -7,9 +7,7 @@ use crate::world::day::{MAX_GAME_TIME_FACTOR, MS_PER_DAY};
 
 /// A day of two phases at 6 and 18, the second's values changed by `change`.
 fn time(change: impl FnOnce(&mut Value)) -> Result<TimeContent, String> {
-    let phase = |at_hour: f64, sky_level: u8| {
-        json!({ "at_hour": at_hour, "sky_level": sky_level, "sky_colour": [1, 2, 3], "light_colour": [255, 200, 100] })
-    };
+    let phase = |at_hour: f64, sky_level: u8| json!({ "at_hour": at_hour, "sky_level": sky_level, "sky_colour": [1, 2, 3], "light_colour": [255, 200, 100] });
     let mut value = json!({
         "game_time_factor": 8,
         "day": { "start_hour": 19, "phases": { "t:dawn": phase(6.0, 15), "t:dusk": phase(18.0, 4) } },

@@ -123,8 +123,7 @@ impl Day {
     /// game time with it.
     pub fn game_ms(&self, at_start_ms: u64, tick_hz: u32, tick: u64) -> u128 {
         assert!(tick_hz > 0, "a sim ticks");
-        u128::from(at_start_ms)
-            + u128::from(tick) * u128::from(self.game_time_factor) * 1000 / u128::from(tick_hz)
+        u128::from(at_start_ms) + u128::from(tick) * u128::from(self.game_time_factor) * 1000 / u128::from(tick_hz)
     }
 
     /// `game_ms` as a time of day.
