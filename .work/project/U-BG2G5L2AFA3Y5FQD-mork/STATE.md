@@ -291,3 +291,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/content-fetch merged (98427bad), held for hello-patience; merge 3 of 3 since the review at e42e3894: an overarching review is due
 - 2026-12-10 drive: overarching review 28 at a43f9a41 (range e42e3894..a43f9a41): eleven findings, nine direct fixes on review-28-fixes, glow-draw narrowed, the judged suite run deferred to an unloaded host; merge 0 of 3 since the review at this commit
 - 2026-12-10 drive: review 28's fixes merged (b5115771; records and docs, and the spawn's covered columns derived with a test; not counted as a merge)
+- 2026-12-10 drive: task/model-identity merged and closed; merge 1 of 3 since the review at a43f9a41
