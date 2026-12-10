@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -50,8 +50,8 @@ The review's findings (review.md) are fixed on task/deploy-bundle-identity and C
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a bundle is of its caller's build by the identity the build hands over under build_lock, not by holding the lock across both calls nor by sampling after the build; carried by D-PWALBU6IOERJVPIA's rewording, so no new record
-- [ ] perf: no performance surface: one small file written by the build and read by its caller; bundle.sh's identity check is the `harness stamp built` call it already made; nothing deferred
+- [x] decision: a bundle is of its caller's build by the identity the build hands over under build_lock, not by holding the lock across both calls nor by sampling after the build; carried by D-PWALBU6IOERJVPIA's rewording, so no new record
+- [x] perf: no performance surface: one small file written by the build and read by its caller; bundle.sh's identity check is the `harness stamp built` call it already made; nothing deferred
 
 ## Log
 - 2026-12-10 initialized
@@ -59,3 +59,5 @@ The review's findings (review.md) are fixed on task/deploy-bundle-identity and C
 - 2026-12-10 bundle.sh takes its caller's sampled identity; deploy.sh and bundle-archive.sh pass it; measure-test.sh covers both cases
 - 2026-12-10 resumed after review 32's pause: main merged, suite and negative controls run again
 - 2026-12-10 review (review.md) fixed: build.sh hands its caller the identity under build_lock (S1, S2), wording made true (S3), refs, bundle-archive.sh case and wrapping (N1-N3); criteria 1 and 2 reworded to the handover
+- 2026-12-10 merged aa93d2ca (check + suite green on the merge); pi verify: all six fixed, four nits left as they are
+- 2026-12-10 phase execute → finalize
