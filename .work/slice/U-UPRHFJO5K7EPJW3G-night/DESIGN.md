@@ -320,10 +320,13 @@ drawn as one, merged on the CPU, so the GPU shades fewer grids where carriers cr
   8, 15 across) merge while their eyes are within 14 voxels of each other on every axis. Lights of other colours are
   never merged, since the picture's brightest channel of two colours is not one colour's; a dark light is left
   alone.
-- **Which merge**: a group grows from each light by the nearest light left (by the largest axis of the eyes'
-  distance, then the first slot) whose lit box still fits with the group's, each tried once; the largest group is
-  merged, the first slot's on a tie, and the rest are grouped again until no group holds two. Deterministic and
-  greedy, not the fewest grids possible; the group's first light leads it and its slot holds the merged grid.
+- **Which merge**: a group grows from the light farthest from the middle of the lights left (the first slot on a
+  tie), by the nearest light left (by the largest axis of the eyes' distance, then the first slot) whose lit box
+  still fits with the group's, each tried once; then the next group from those left, until none is left. Growing
+  from a crowd's edge leaves the rest of it whole, as covering a line from its end does, which is the fewest grids
+  along a line; elsewhere it is greedy, not the fewest possible. Deterministic; the light a group grew from leads it
+  and its slot holds the merged grid. (A first cut took the largest group first: it split the walkers' row into
+  three grids where two fit.)
 - **Position and intensity**: the merged grid is centred on the box its lights light (its lowest corner the box's,
   less half the spare voxels on each axis, rounded down), in the shared colour, at the brightest level of its lights.
   Its grid is, voxel by voxel, the brightest of the lights' grids, each shifted from its own corner to the merged

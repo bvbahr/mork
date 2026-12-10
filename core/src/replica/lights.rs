@@ -212,6 +212,85 @@ pub(crate) fn merge_grid(merged: &mut [u8], corner: VoxelPos, other: &[u8], at: 
     }
 }
 
+/// The lights merged, slot by slot: those each slot's grid holds besides its own light, a bit each,
+/// that grid's lowest corner, and the slot whose grid holds a light merged into another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Groups {
+    pub merges: [u64; LIGHT_SLOTS as usize],
+    pub corners: [Option<VoxelPos>; LIGHT_SLOTS as usize],
+    pub drawn_by: [Option<u8>; LIGHT_SLOTS as usize],
+}
+
+/// How the published lights `carried`, slot by slot, are drawn (DESIGN part 3, "Merging"): lights
+/// of one colour whose lit voxels fit one grid (`Lit::with`) are drawn as one, in a grid centred on
+/// what they light. A group grows from the light farthest from the middle of those left (the first
+/// slot on a tie), by the nearest of those left whose light still fits it (on the largest axis,
+/// then the first slot), and leads it, until no light is left: a group grown from the edge of a
+/// crowd leaves the rest of it whole, as covering a line from its end does. A dark light, which
+/// lights nothing, is left alone.
+pub(crate) fn merged_groups(carried: &[Option<Carried>; LIGHT_SLOTS as usize]) -> Groups {
+    let carried = carried.map(|light| light.filter(|light| light.level > 0));
+    let lit = carried.map(|light| light.map(|light| Lit::of(&light)));
+    let apart = |a: usize, b: usize| match (carried[a], carried[b]) {
+        (Some(a), Some(b)) => {
+            let (a, b) = (a.corner, b.corner);
+            (a.x - b.x).abs().max((a.y - b.y).abs()).max((a.z - b.z).abs())
+        }
+        _ => i32::MAX,
+    };
+    let mut left: u64 = lit.iter().enumerate().fold(0, |mask, (at, c)| mask | u64::from(c.is_some()) << at);
+    let mut groups = Groups {
+        merges: [0; LIGHT_SLOTS as usize],
+        corners: [None; LIGHT_SLOTS as usize],
+        drawn_by: [None; LIGHT_SLOTS as usize],
+    };
+    while left != 0 {
+        // The group that grows from `lead`: the lights it holds besides `lead`'s, and their box.
+        let group = |lead: usize| {
+            let mut joined = lit[lead].expect("a light left is lit");
+            let (mut held, mut tried) = (0u64, 1u64 << lead);
+            while let Some(next) = (0..lit.len())
+                .filter(|&other| left & !tried & 1 << other != 0)
+                .min_by_key(|&other| (apart(lead, other), other))
+            {
+                tried |= 1 << next;
+                if let Some(with) = joined.with(lit[next].expect("a light left is lit")) {
+                    (joined, held) = (with, held | 1 << next);
+                }
+            }
+            (held, joined)
+        };
+        // Distances from the middle, scaled by the count left so that they stay whole.
+        let corner = |at: usize| {
+            let corner = carried[at].expect("a light left is lit").corner;
+            [corner.x, corner.y, corner.z].map(i64::from)
+        };
+        let count = i64::from(left.count_ones());
+        let sum = (0..lit.len()).filter(|&at| left & 1 << at != 0).fold([0i64; 3], |sum, at| {
+            let corner = corner(at);
+            std::array::from_fn(|axis| sum[axis] + corner[axis])
+        });
+        let from_middle = |at: usize| {
+            let corner = corner(at);
+            (0..3).map(|axis: usize| (corner[axis] * count - sum[axis]).pow(2)).sum::<i64>()
+        };
+        let lead = (0..lit.len())
+            .filter(|&at| left & 1 << at != 0)
+            .max_by(|&a, &b| from_middle(a).cmp(&from_middle(b)).then(b.cmp(&a)))
+            .expect("a light is left");
+        let (held, joined) = group(lead);
+        left &= !(held | 1 << lead);
+        if held == 0 {
+            continue;
+        }
+        (groups.merges[lead], groups.corners[lead]) = (held, Some(joined.corner()));
+        for other in (0..lit.len()).filter(|&other| held & 1 << other != 0) {
+            groups.drawn_by[other] = Some(lead as u8);
+        }
+    }
+    groups
+}
+
 /// The chunks an actor's box meets, from its first, on each axis.
 fn box_chunks(body: Body) -> (ChunkPos, ChunkPos) {
     let origin = body.box_origin();
@@ -384,12 +463,8 @@ impl Replica {
     }
 
     /// Merges the carried lights again when one was published or withdrawn since they were last
-    /// merged: lights of one colour whose lit voxels fit one grid (`Lit::with`) are drawn as one, in
-    /// a grid centred on what they light. A group grows from each light by the nearest of those left
-    /// whose light still fits it (on the largest axis, then the first slot), and the largest group
-    /// is merged, the first light's on a tie, its light leading it, until no group holds two; a
-    /// dark light, which lights nothing, is left alone. A slot whose merging changed, or one of
-    /// whose lights did, is changed for the client.
+    /// merged, into the groups `merged_groups` makes. A slot whose merging changed, or one of whose
+    /// lights did, is changed for the client.
     pub(super) fn merge_lights(&mut self) {
         if self.lights.changes == self.lights.merged_through {
             return;
@@ -397,46 +472,8 @@ impl Replica {
         let since = self.lights.merged_through;
         let slots = &self.tables.lights;
         let carried: [Option<Carried>; LIGHT_SLOTS as usize] =
-            std::array::from_fn(|at| slots[at].actor.and(slots[at].carried).filter(|light| light.level > 0));
-        let lit = carried.map(|light| light.map(|light| Lit::of(&light)));
-        let apart = |a: usize, b: usize| match (carried[a], carried[b]) {
-            (Some(a), Some(b)) => {
-                let (a, b) = (a.corner, b.corner);
-                (a.x - b.x).abs().max((a.y - b.y).abs()).max((a.z - b.z).abs())
-            }
-            _ => i32::MAX,
-        };
-        let mut left: u64 = lit.iter().enumerate().fold(0, |mask, (at, c)| mask | u64::from(c.is_some()) << at);
-        let mut merges = [0u64; LIGHT_SLOTS as usize];
-        let mut corners = [None::<VoxelPos>; LIGHT_SLOTS as usize];
-        let mut drawn_by = [None::<u8>; LIGHT_SLOTS as usize];
-        loop {
-            // The group that grows from `lead`: the lights it holds besides `lead`'s, and their box.
-            let group = |lead: usize| {
-                let mut joined = lit[lead].expect("a light left is lit");
-                let (mut held, mut tried) = (0u64, 1u64 << lead);
-                while let Some(next) = (0..lit.len())
-                    .filter(|&other| left & !tried & 1 << other != 0)
-                    .min_by_key(|&other| (apart(lead, other), other))
-                {
-                    tried |= 1 << next;
-                    if let Some(with) = joined.with(lit[next].expect("a light left is lit")) {
-                        (joined, held) = (with, held | 1 << next);
-                    }
-                }
-                (held, joined)
-            };
-            let best = (0..lit.len())
-                .filter(|&lead| left & 1 << lead != 0)
-                .map(|lead| (group(lead), lead))
-                .max_by(|((a, _), at_a), ((b, _), at_b)| a.count_ones().cmp(&b.count_ones()).then(at_b.cmp(at_a)));
-            let Some(((held, joined), lead)) = best.filter(|((held, _), _)| *held != 0) else { break };
-            (merges[lead], corners[lead]) = (held, Some(joined.corner()));
-            left &= !(held | 1 << lead);
-            for other in (0..lit.len()).filter(|&other| held & 1 << other != 0) {
-                drawn_by[other] = Some(lead as u8);
-            }
-        }
+            std::array::from_fn(|at| slots[at].actor.and(slots[at].carried));
+        let Groups { merges, corners, drawn_by } = merged_groups(&carried);
         // The lights published or withdrawn since, before this marks any changed.
         let moved =
             (0..carried.len()).fold(0u64, |mask, at| mask | u64::from(self.tables.lights[at].changed_at > since) << at);
