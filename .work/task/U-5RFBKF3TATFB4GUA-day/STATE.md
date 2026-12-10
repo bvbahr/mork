@@ -32,8 +32,9 @@ D-DN5S2O3ILYK6OQWP holds: tested in mesh.rs, the pictured light is never darker 
 
 ## Next
 awaiting the owner: terrain's GPU residual, sheet drive-calls/2026-12-10-terrain-residual.ask.json (pi verify: Must 2 needs the owner's acceptance)
-The lead: review and merge task/day; the owner judges how night looks (the shots below) and terrain's
-residual at p99 (perf, below).
+The owner ruled "measure first" with a threshold fixed beforehand; the interleaved runs meet it (Evidence:
+accept), so the lead can clear the gate. The lead: review and merge task/day; the owner judges how night
+looks (the shots below).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -123,6 +124,25 @@ residual at p99 (perf, below).
     terrain is made cheaper before merge.
   - Reported: the five pairs, the mean and range of the differences in terrain p99, p50 and p95, and
     the verdict.
+  - Done: main 2c5eaf71 against task/day 78113fd8 (the merge 9cec3c19 and the cache tests' fix; CI run
+    48467952696 green on linux and windows). All ten runs valid (other processes 1.5–2.9 % of the CPU),
+    none void. Terrain's GPU time in µs, each figure the lower edge of the timer's 64 µs bin:
+
+    | pair | main p99 / p50 / p95 | branch p99 / p50 / p95 | Δ p99 | Δ p50 | Δ p95 |
+    |---|---|---|---|---|---|
+    | runs 1–2 | 6464 / 5056 / 6400 | 6464 / 4928 / 6400 | 0 | −128 | 0 |
+    | runs 3–4 | 6528 / 5056 / 6400 | 6400 / 5120 / 6208 | −128 | +64 | −192 |
+    | runs 5–6 | 6592 / 5120 / 6400 | 6528 / 5120 / 6464 | −64 | 0 | +64 |
+    | runs 7–8 | 6592 / 5120 / 6528 | 6592 / 5056 / 6528 | 0 | −64 | 0 |
+    | runs 9–10 | 6528 / 5120 / 6400 | 6592 / 5120 / 6528 | +64 | 0 | +128 |
+
+    Differences (branch minus main): p99 mean −26 µs, range −128 to +64; p50 mean −26, range −128 to
+    +64; p95 mean 0, range −192 to +128. The branch's highest terrain p99 is 6592–6655 µs.
+  - Verdict: accept. Every branch run's terrain p99 is at most 7.0 ms, and the mean p99 difference
+    (−0.03 ms) is at most 0.3 ms. No terrain residual is measurable at the timer's resolution.
+  - Beside it, per frame p99, GPU: main 8.7–9.6 ms, branch 9.0–9.7 ms (bins' lower edges). Launch to first frame swung as
+    before: main 277–2822 ms, branch 294–4175 ms. Logs: the scratchpad's U-5RFBKF3TATFB4GUA-ab-*.txt
+    and the deploy folders on rob1.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -151,3 +171,4 @@ residual at p99 (perf, below).
 - 2026-12-10 pi's review answered: unlit black through fog, enclosed shots (48455942005), hours, terrain's cost cut to main's spread, start-up swinging on main too
 - 2026-12-10 CI green on 0fb89a88 (48460580067), its shots as before
 - 2026-12-10 pi's verify: start-up's cause left unexplained; a launch-to-init-end mark added, CI green on 3c498b94 (48464253543)
+- 2026-12-10 main 2c5eaf71 merged (CI 48467952696 green); ten interleaved frame runs against it: terrain's residual accepted by the owner's pre-set rule
