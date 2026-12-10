@@ -132,7 +132,8 @@ impl MorkAnnouncement {
             let (theirs, ours) = (server.content, client.content);
             if client.worldgen_version != server.worldgen_version {
                 let (client, server) = (client.worldgen_version, server.worldgen_version);
-                let detail = MorkDeclineDetail::of(format_args!("the worldgen version: client {client}, server {server}"));
+                let detail =
+                    MorkDeclineDetail::of(format_args!("the worldgen version: client {client}, server {server}"));
                 Some((Decline::WorldgenVersion, detail))
             } else if ours.structural != theirs.structural {
                 let detail = digests("the content's structural identity", ours.structural, theirs.structural);

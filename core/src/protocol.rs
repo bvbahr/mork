@@ -628,6 +628,11 @@ impl<'a> Reader<'a> {
         self.array().map(i8::from_le_bytes)
     }
 
+    /// A decline's reason, which is malformed unless it is one of the codes.
+    fn decline(&mut self) -> Option<Decline> {
+        Decline::from_byte(self.u8()?)
+    }
+
     /// A decline's detail, which is malformed unless it is printable text and its padding.
     fn decline_detail(&mut self) -> Option<MorkDeclineDetail> {
         Some(MorkDeclineDetail { text: self.array()? }).filter(MorkDeclineDetail::is_well_formed)
@@ -1088,9 +1093,7 @@ impl Message {
             }
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
             Tag::Join => Self::Join,
-            Tag::Declined => {
-                Self::Declined { reason: Decline::from_byte(reader.u8()?)?, detail: reader.decline_detail()? }
-            }
+            Tag::Declined => Self::Declined { reason: reader.decline()?, detail: reader.decline_detail()? },
             Tag::ChunkState => {
                 let (pos, state) = (reader.pos()?, reader.state()?);
                 let len = usize::try_from(reader.u32()?).ok().filter(|_| tag.trailing_len(fixed).is_some())?;

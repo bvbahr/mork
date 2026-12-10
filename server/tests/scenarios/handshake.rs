@@ -64,7 +64,8 @@ fn declined_for_server_skew(skew: fn(&mut MorkAnnouncement), detail: &str) -> (M
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
     let view = client.view();
     assert_eq!(view.decline_detail.text(), detail);
-    let reason = Decline::all().into_iter().find(|reason| MorkDecline::from(*reason) == view.decline).expect("a reason");
+    let reason =
+        Decline::all().into_iter().find(|reason| MorkDecline::from(*reason) == view.decline).expect("a reason");
     server_log_line(&[&key, &format!("declined by the client for {}: {detail}", reason.name())]);
     (view.decline, view.announcement)
 }

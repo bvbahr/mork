@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd};
 use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
-use mork_core::announcement::MorkAnnouncement;
 use mork_core::protocol::{Decline, Message, MorkDeclineDetail};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
