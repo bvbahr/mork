@@ -37,6 +37,19 @@ fn the_shipped_items_hold_their_rules_and_spawn_with_a_lit_item_wielded() {
     assert!(items(|_| {}).is_ok());
 }
 
+/// A wielded number is read off the wire unchecked: an empty hand, an unlit item and a number past the
+/// kinds held all give no light, and none is out of range.
+#[test]
+fn a_wielded_number_past_the_kinds_held_lights_as_an_empty_hand() {
+    let content = items(|_| {}).expect("valid");
+    let lamp = content.item_number("t:lamp").expect("a kind");
+    let rope = content.item_number("t:rope").expect("a kind");
+    assert_eq!(content.wielded_light(lamp).map(|light| light.level), Some(8));
+    for wielded in [0, rope, 3, 200, u8::MAX] {
+        assert_eq!(content.wielded_light(wielded), None, "item {wielded}");
+    }
+}
+
 /// Items are numbered by their rank among the keys from 1, so 0 is an empty slot; the spawn kit fills its
 /// slots in order and leaves the rest empty.
 #[test]
