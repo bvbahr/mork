@@ -68,11 +68,11 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Round 1 (decision): the design and plan are written on slice/test-shape (DESIGN.md, PLAN.md). Next:
-1. A fresh review of DESIGN.md through pi, its Must and Should findings fixed.
-2. The owner's sheet: accept the draft decision, and answer DESIGN.md's five questions (results store, CI's 105 s, regression rule, per-test allowance, debug CPU limits).
+Round 1 (decision), design pass 2 written (DESIGN.md, PLAN.md). It answers review-design-1.md's 25 findings (4 Must, 14 Should, 7 Nit); DESIGN's last table maps each one to where it is answered. Next:
+1. A second review of DESIGN.md, if the lead wants one.
+2. The owner's sheet: accept the draft decision, and answer the five questions (results store, CI's 105 s, regression rule, debug CPU limits, criterion 5's rewording).
 
-No code until then. Round 2 follows PLAN.md steps 2 to 7.
+No code until then. Round 2 follows PLAN.md steps 2 to 7. fix/step-limit (40fd45d2) already set `STEP_LIMIT` to 60 s ahead of step 2.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -91,18 +91,25 @@ No code until then. Round 2 follows PLAN.md steps 2 to 7.
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: once the owner accepts it, the lead records DESIGN.md's draft decision on main, as structural ("The suite asserts only what holds on any host; …").
-- [ ] decision: amend D-4DCUEZRCVRYPM5K4's CI bullet: CI holds no time and shows growth against main (per owner question 2).
-- [ ] decision: amend D-CBCY4M2MH23FPM7A's Consequences: `load_overruns` and `missed_ticks` are `world` figures, not assertions.
+- [ ] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: growth shows at every merge, with the ledger; the 105 s hold stays as the tripwire, or goes, per owner question 2.
+- [ ] decision: amend D-CBCY4M2MH23FPM7A. In its Decision, "the standing frame scenario and the bench" becomes "… and the world scenario". In its Consequences, `load_overruns` and `missed_ticks` are `world` figures, not suite assertions.
+- [ ] decision: amend D-RST3TMLDWCF77PJZ's Why and Consequences: the tests no longer measure the game's timing; the release-only bounds are held in the measured `world` scenario.
+- [ ] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed is a performance backlog item the lead files, naming the commit or range.
+- [ ] decision: on the owner's answer to question 5, reword criterion 5 on main as DESIGN.md proposes.
 - [ ] learning: a hang guard set at about 2× normal acts as a wall bound. `STEP_LIMIT` (20 s) against a 10 to 11 s CI test aborted CI run 48538913471. Set guards from the slowest run seen, several times over.
-- [ ] learning: a count is host-independent only when it is read after an event the code emits. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed (CI run 48548226154: fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]).
-- [ ] backlog: the lead's item on the no-net-heap-after-fetch failure (coordinator, 2026-12-10) is answered by DESIGN.md's allocation.rs:480 row and closes with PLAN step 3.
-- [ ] backlog: B-C3LCB4HC637CIQQK (the scenario lines of passing tests) is absorbed by the measured run's `figure` lines and report. Close it at step 5.
-- [ ] backlog: B-5MJ655G37MPYXPNP's figure moves to `world`'s desk phase. Note that in the item at step 5.
-- [ ] backlog: overarching review 5's rename request for the two joins tests is settled by step 4, which merges them into `world`'s join phase.
-- [ ] backlog: bench.sh is retired once `world`'s measured run is in Evidence (step 5). Check the backlog items that cite bench.
-- [ ] perf: design round only, so nothing is measured yet. The design moves every wall-time budget check into the `world` and `frame` measured runs on the reference machine after each merge. The gap until step 5: the release limits stay asserted in `world.sh`.
+- [ ] learning: a count is host-independent only when it is read after an event the code emits after the free, on the thread that frees or ordered after it. A shared group's byte total is not, because the counting allocator charges a free to the freeing thread and quinn frees connection state in its driver after a drain timer, with no hook. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed (CI run 48548226154: fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]).
+- [ ] backlog: the lead's item on the no-net-heap-after-fetch failure (coordinator, 2026-12-10) is answered by DESIGN.md's allocation.rs:480 row and closes with PLAN step 4b.
+- [ ] backlog: B-C3LCB4HC637CIQQK (the scenario lines of passing tests) is absorbed by the measured run's `figure` lines and report. Close it at step 6.
+- [ ] backlog: B-5MJ655G37MPYXPNP's figure moves to `world`'s desk phase. Note that in the item at step 6.
+- [ ] backlog: overarching review 5's rename request for the two joins tests is settled by step 5, which merges them into `world::crowd`'s join phase.
+- [ ] backlog: the drawn evidence visits in CI's Scenarios step (doll-grounded, sky × 4, crowd, pitch, walkers, action, first-person) are one visit per feature, the drawn side of the accretion. Fold them into `frame`'s visit as steps with shots (DESIGN.md, Inventory, Elsewhere).
+- [ ] backlog: a stepped sim clock for tests, if a count proxy flakes (DESIGN.md, Alternatives).
+- [ ] process: add a line to slice/limits' STATE: `scenarios` reads trials.json's `budgets`, and the server's figures are added there (DESIGN.md, slice/limits).
+- [ ] backlog: bench.sh is retired once `world`'s measured run is in Evidence (step 6). Check the backlog items that cite bench.
+- [ ] perf: design round only, so nothing is measured yet. The design moves every wall-time budget check into the `world` and `frame` measured runs on the reference machine, run coalesced on main's head. The gap until step 6: the release limits stay asserted in `world.sh`.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 round 1: DESIGN.md and PLAN.md written; the inventory covers settle windows and moment reads after the coordinator's report of CI run 48548226154
+- 2026-12-10 design review 1 (review-design-1.md): 4 Must, 14 Should, 7 Nit; design pass 2 answers each
