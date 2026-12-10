@@ -55,9 +55,9 @@ milestone's wording of the revised unlit-black call, records the learnings and t
 - The built look shot from the six places (software, gpc21), on the sheet's shelf folder as `final-*.png`: open
   ground dim under the moon, the sealed tunnel black past the glowstick's pool.
 - Measuring, 2026-12-10 22:00: walkers failed (the watching client) and frame outlived its 720 s guard on main
-  (7b8e800d) and the branch alike; rob1's `xset q` says "Monitor is Off" (DPMS, 600 s), which holds presentation to
+  (7b8e800d) and the branch alike; the reference machine's `xset q` says "Monitor is Off" (DPMS, 600 s), which holds presentation to
   about once a second (L-BPTSVAKYFEEHHH7C). Nothing measured.
-- Measured once rob1's desktop was on screen, two rounds, main (7b8e800d) and the branch (c6eb6253) interleaved,
+- Measured once the reference machine's desktop was on screen, two rounds, main (7b8e800d) and the branch (c6eb6253) interleaved,
   from clean clones; the frame runs valid (others 0.0 to 0.6 % of the CPU). p99 in ms:
   - walkers (seven carriers): terrain 6.02 and 6.08 → 7.10 and 6.98; GPU 12.03 and 12.03 → 12.80 and 12.93; actors
     4.16 and 3.84 → 4.06 and 4.67.
@@ -72,9 +72,12 @@ milestone's wording of the revised unlit-black call, records the learnings and t
   floors 1, 2 and 3 and main, from above, at the tunnel's mouth and under the rock; 12 shots on the sheet's shelf
   folder. Under the rock the mean brightness is 0.077 on main, 0.031, 0.042 and 0.057 at floors 1, 2 and 3; the
   other two places barely change, being open to the moon at level 4. The sheet passes `dert check` (sound).
-- The owner answered the night-floor sheet: floor-2 and ship-blend, without comments. The night's floor is 2 in
+- The owner answered the night-floor sheet: floor-2 and ship-blend, without comments, ship-blend against the
+  lead's recommendation of the corner grid, so accepting seven carriers' terrain at its 7 ms budget or just over
+  (7.10 in one round), recorded in D-POPK6KKQKG2YHS3Z. The night's floor is 2 in
   `content/packs/mork.day-cycle.libsonnet` (the day's stays 1, below which no reaching sky light falls by day).
-  `mise run check` (21 s of 60) and the suite (73 s of 120) pass with it.
+  `mise run check` (21 s of 60) and the suite (73 s of 120) pass with it, and CI (run 48661884470); the core's
+  mirror of the base day (`core/src/world/day.rs`, `base_day`) has the night at 2 too.
 
 ## Harvest
 - [ ] learning: the picture's light curve made a carried light's edge its largest step: today's curve gives the glowstick's last lit voxel 0.24 of full brightness, then black, about seven times the average step inward (0.035); when picking a curve, judge its step at level 0, not only its falloff (refs client/src/sky.h, content/local/view.libsonnet)
@@ -82,10 +85,10 @@ milestone's wording of the revised unlit-black call, records the learnings and t
 - [ ] learning: the never-darker rule is tested on light levels, so it passes under any curve; a curve that draws low levels near black meets its letter and not its purpose, and the curve, in each client's local view.json, is not something the server can judge by (refs core/src/content/view.rs, core/src/world/mesh.rs)
 - [x] decision: D-XYRAJCMSOPZD7246 "Night is pitch black only where neither sky light nor a light source reaches; sky light that reaches is at least the phase's floor" (amends D-DN5S2O3ILYK6OQWP, revises the night slice's unlit-black call; the night floor 2, the owner's floor-2)
 - [x] decision: D-IKUFEJPLYD5D3JUI "Perception counts a voxel as seen from a threshold light level in shared content" (amends D-DN5S2O3ILYK6OQWP)
-- [x] decision: D-POPK6KKQKG2YHS3Z "Night's look: an even light curve, and carried light blended across voxel corners in the shader" (with the owner's ship-blend over the corner grid, and why)
-- [ ] backlog: the corner grid for carried light, for when a judged scene has many carriers: the blend's nine reads a light put seven carriers' terrain p99 at its 7 ms budget on rob1 (D-POPK6KKQKG2YHS3Z); a grid of each light's corner levels, built by the light job, would read four a light as main did (expected near main's 6.0 ms), at 28,276 to 30,887 bytes a carried light, +244 KB of session block and +162 KB on the GPU, changes to the light job, the actor shader and the merge and never-darker tests, and a spill of up to a voxel at slab edges to show the owner before it merges (task/night-tune DESIGN.md, A)
-- [ ] perf: rob1, two interleaved rounds against main 7b8e800d, p99: walkers (seven carriers) terrain 6.02-6.08 → 6.98-7.10 ms against its 7 ms budget, GPU 12.03 → 12.80-12.93 against 14; frame (one carrier) terrain 4.10 → 4.10, GPU 7.30 → 7.23-7.36. The corner blend's nine reads a light cost about 1 ms of terrain under two view-covering grids and nothing measurable under one; the curve and the floor nothing. Shipped as built on the owner's ship-blend (D-POPK6KKQKG2YHS3Z); the corner grid is the backlog line above
-- [ ] process: a drawn run deployed to rob1 while its monitor is in DPMS off fails late and unexplained (walkers' watching client exits; frame outlives its 720 s guard after its wait for a quiet host), main and branch alike; deploy, or bundle-run.sh before a drawn run, could ask `xset q` and refuse at once with "the target's monitor is off" (refs scripts/deploy.sh, scripts/bundle-run.sh)
+- [x] decision: D-POPK6KKQKG2YHS3Z "Night's look: an even light curve, and carried light blended across voxel corners in the shader" (with the owner's ship-blend over the lead's recommended corner grid)
+- [ ] backlog: the corner grid for carried light, for when a judged scene has many carriers: the blend's nine reads a light put seven carriers' terrain p99 at its 7 ms budget or just over on the reference machine (6.98 and 7.10 ms; D-POPK6KKQKG2YHS3Z); a grid of each light's corner levels, built by the light job, would read four a light as main did (expected near main's 6.0 ms), at 28,276 to 30,887 bytes a carried light, +244 KB of session block and +162 KB on the GPU, changes to the light job, the actor shader and the merge and never-darker tests, and a spill of up to a voxel at slab edges to show the owner before it merges (task/night-tune DESIGN.md, A)
+- [ ] perf: the reference machine, two interleaved rounds against main 7b8e800d, p99: walkers (seven carriers) terrain 6.02-6.08 → 6.98-7.10 ms against its 7 ms budget, GPU 12.03 → 12.80-12.93 against 14; frame (one carrier) terrain 4.10 → 4.10, GPU 7.30 → 7.23-7.36. The corner blend's nine reads a light cost about 1 ms of terrain under two view-covering grids and nothing measurable under one; the curve and the floor nothing. Shipped as built on the owner's ship-blend, terrain at or just over its budget accepted (D-POPK6KKQKG2YHS3Z); the corner grid is the backlog line above
+- [ ] process: a drawn run deployed to the reference machine while its monitor is in DPMS off fails late and unexplained (walkers' watching client exits; frame outlives its 720 s guard after its wait for a quiet host), main and branch alike; deploy, or bundle-run.sh before a drawn run, could ask `xset q` and refuse at once with "the target's monitor is off" (refs scripts/deploy.sh, scripts/bundle-run.sh)
 
 ## Log
 - 2026-12-10 initialized
@@ -94,7 +97,8 @@ milestone's wording of the revised unlit-black call, records the learnings and t
 - 2026-12-10 sheet revised after pi's check: dim-end's threshold in shared content and a 1.5 exponent shot; blend-cost measures the prototype first
 - 2026-12-10 owner (sheet drive-calls/2026-12-10-night-tune, dert shelf): look D, 'moonlight is not unlit … pitch black is only when there are no ambient light nor light sources' (NVGs later show shadows at night); dim-end perception-threshold; blend-cost measure-prototype
 - 2026-12-10 built the curve, the blend and the sky's floor (look D with the floor as the sky's)
-- 2026-12-10 shot and through CI; the measurement held: rob1's monitor is in DPMS off and no drawn run completes there
+- 2026-12-10 shot and through CI; the measurement held: the reference machine's monitor is in DPMS off and no drawn run completes there
 - 2026-12-10 pi's review of look D applied; the night floor's value put on a sheet for the owner (drive-calls/2026-12-10-night-floor)
-- 2026-12-10 measured on rob1 once its desktop was on: seven carriers' terrain at the 7 ms budget; held for the lead's call
+- 2026-12-10 measured on the reference machine once its desktop was on: seven carriers' terrain at the 7 ms budget or just over; held for the lead's call
 - 2026-12-10 owner (sheet drive-calls/2026-12-10-night-floor, dert shelf): floor-2, ship-blend; the night floor set to 2, decisions D-XYRAJCMSOPZD7246, D-IKUFEJPLYD5D3JUI and D-POPK6KKQKG2YHS3Z recorded
+- 2026-12-10 pi's final review applied: the lead's corner-grid recommendation and the budget's overrun recorded with the owner's choice, the core's base day at floor 2

@@ -133,8 +133,9 @@ The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on 
   "night is black without light" (D-XYRAJCMSOPZD7246).
 - `dim-end`: **perception-threshold** (D-IKUFEJPLYD5D3JUI).
 - `blend-cost`: **measure-prototype**: the nine-read shader measured first; the corner grid only if it misses.
-- On the night-floor sheet: `floor` **floor-2**; `blend` **ship-blend**, the shader blend as built although seven
-  carriers put terrain's p99 at its 7 ms budget (D-POPK6KKQKG2YHS3Z; the corner grid is a backlog line in STATE's
+- On the night-floor sheet: `floor` **floor-2**; `blend` **ship-blend**, against the lead's recommendation of the
+  corner grid: the shader blend as built although seven carriers put terrain's p99 at its 7 ms budget or just over,
+  7.10 in one round (D-POPK6KKQKG2YHS3Z; the corner grid is a backlog line in STATE's
   Harvest, for when a judged scene has many carriers).
 
 ## What is built: D, the floor as the sky's

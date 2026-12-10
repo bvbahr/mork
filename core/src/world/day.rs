@@ -196,15 +196,15 @@ mod tests {
 
     /// The base set's day, as `mork.day-cycle` has it.
     fn base_day(factor: u32) -> Day {
-        let floored = |phase: Phase| Phase { sky_floor: 1, ..phase };
+        let floored = |sky_floor: u8, phase: Phase| Phase { sky_floor, ..phase };
         Day::new(
             factor,
             19 * HOUR,
             &[
-                floored(phase(7, 15, DAY_SKY, WHITE)),
-                floored(phase(5, 4, NIGHT_SKY, MOON)),
-                floored(Phase { at_ms: 20 * HOUR + HOUR / 2, ..phase(0, 4, NIGHT_SKY, MOON) }),
-                floored(phase(18, 15, DAY_SKY, WHITE)),
+                floored(1, phase(7, 15, DAY_SKY, WHITE)),
+                floored(2, phase(5, 4, NIGHT_SKY, MOON)),
+                floored(2, Phase { at_ms: 20 * HOUR + HOUR / 2, ..phase(0, 4, NIGHT_SKY, MOON) }),
+                floored(1, phase(18, 15, DAY_SKY, WHITE)),
             ],
         )
     }
@@ -260,7 +260,7 @@ mod tests {
         // From night (20:30) to dawn (05:00) the level holds through midnight, either side.
         for ms in [20 * HOUR + HOUR / 2, MS_PER_DAY - 1, 0, 3 * HOUR, 5 * HOUR] {
             let night =
-                Sky { level_thousandths: 4000, floor_thousandths: 1000, sky_colour: NIGHT_SKY, light_colour: MOON };
+                Sky { level_thousandths: 4000, floor_thousandths: 2000, sky_colour: NIGHT_SKY, light_colour: MOON };
             assert_eq!(day.sky(ms), night);
         }
         // Across midnight between two phases of different levels, the mix is one line, the floor's too.
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(sky.level_thousandths, 14_999);
         assert_eq!(sky.sim_levels(), SkyLevels { level: 14, floor: 1 });
         assert_eq!(day.sky(18 * HOUR).sim_levels().level, 15);
-        assert_eq!(day.sky(20 * HOUR + HOUR / 2).sim_levels(), SkyLevels { level: 4, floor: 1 });
+        assert_eq!(day.sky(20 * HOUR + HOUR / 2).sim_levels(), SkyLevels { level: 4, floor: 2 });
         let rising =
             Day::new(1, 0, &[phase(0, 4, NIGHT_SKY, MOON), Phase { sky_floor: 3, ..phase(2, 4, NIGHT_SKY, MOON) }]);
         assert_eq!(rising.sky(HOUR + 1).sim_levels().floor, 1, "1500 thousandths, rounded down");
@@ -307,18 +307,18 @@ mod tests {
     fn the_base_day_is_pinned() {
         let day = base_day(8);
         let table = [
-            (0, 4000, NIGHT_SKY, MOON),
-            (5 * HOUR, 4000, NIGHT_SKY, MOON),
-            (6 * HOUR, 9500, [80, 99, 122], [223, 234, 255]),
-            (7 * HOUR, 15000, DAY_SKY, WHITE),
-            (12 * HOUR, 15000, DAY_SKY, WHITE),
-            (19 * HOUR, 10600, [94, 116, 142], [229, 238, 255]),
-            (20 * HOUR, 6200, [38, 47, 59], [203, 221, 255]),
-            (20 * HOUR + HOUR / 2, 4000, NIGHT_SKY, MOON),
-            (MS_PER_DAY - 1, 4000, NIGHT_SKY, MOON),
+            (0, 4000, 2000, NIGHT_SKY, MOON),
+            (5 * HOUR, 4000, 2000, NIGHT_SKY, MOON),
+            (6 * HOUR, 9500, 1500, [80, 99, 122], [223, 234, 255]),
+            (7 * HOUR, 15000, 1000, DAY_SKY, WHITE),
+            (12 * HOUR, 15000, 1000, DAY_SKY, WHITE),
+            (19 * HOUR, 10600, 1400, [94, 116, 142], [229, 238, 255]),
+            (20 * HOUR, 6200, 1800, [38, 47, 59], [203, 221, 255]),
+            (20 * HOUR + HOUR / 2, 4000, 2000, NIGHT_SKY, MOON),
+            (MS_PER_DAY - 1, 4000, 2000, NIGHT_SKY, MOON),
         ];
-        for (ms, level_thousandths, sky_colour, light_colour) in table {
-            let sky = Sky { level_thousandths, floor_thousandths: 1000, sky_colour, light_colour };
+        for (ms, level_thousandths, floor_thousandths, sky_colour, light_colour) in table {
+            let sky = Sky { level_thousandths, floor_thousandths, sky_colour, light_colour };
             assert_eq!(day.sky(ms), sky, "{ms}");
         }
         // Full night comes 11 min 15 s of wall time after a 19:00 start at 8×.
