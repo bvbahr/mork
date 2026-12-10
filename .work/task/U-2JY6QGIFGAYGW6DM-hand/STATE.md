@@ -38,6 +38,7 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 - night.rs (10/10 pass): a_hand_of_an_empty_slot_empties_the_hand, a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log (Violation close, the logged line asserted whole, the loss counted), every_client_sees_a_change_of_hand (the carrier's own view, the watcher's figure and the watcher's light slot at the candle's level), a_character_taken_up_again_keeps_its_kit_and_hand (the hand chosen in the first session); pilot.rs a_hand_is_chosen_once_at_the_tick_its_input_applies and inputs_that_fold_or_apply_together_keep_the_last_hand_any_of_them_chose; characters.rs a_character_wields_what_the_slot_it_takes_holds_and_an_empty_slot_empties_its_hand; protocol.rs an_input_s_hand_is_the_byte_before_its_build_and_any_byte_decodes and the re-pinned wire; client.rs the_kit_slot_keys_are_keys_each_chosen_once_and_no_more_than_a_kit_has_slots; c_api.rs a_build_and_an_aim_are_checked_as_they_come_from_c (BadArgument at kit_slots and 255, Ok at the last slot)
 - shots, software-rendered under Xvfb (glow.sh, MORK_SOFTWARE_RENDER=1), the watched player seen from the corner viewpoint: glow, the spawn glowstick's green pad http://10.11.1.21:8765/_/s/syzy74ti5e; glow-hand, the same player after --hand 1 takes the kit's second slot, a dimmer amber glowstick (level 6, against glow's 8) http://10.11.1.21:8765/_/s/dvvazcqvt7; glow-unlit, no light http://10.11.1.21:8765/_/s/7kq3f3g3mm; all six shots http://10.11.1.21:8765/_/s/sv75mxnyxt
 - mise run check passes; mise run test passes: 725 tests run, 725 passed, 5 skipped, ui-test 572 checks 0 failed, 72 s of its 120 s budget (identity.rs's kit-slots case now moves the test pack's 3 slots to 4)
+- CI run 48594637170 on d1c4a121 (task/hand): linux success, windows success
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,3 +57,4 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 check, suite and CI green; night PLAN step 4 ticked

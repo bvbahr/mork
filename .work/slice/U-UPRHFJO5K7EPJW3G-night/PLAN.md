@@ -25,7 +25,7 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
   082de421 (task/glow-draw U-RPLKHXZCGF4SVGVI), the drawing aa98af73 (task/glow-shade U-YDHYHDBS33R24GMJ; seven
   carriers' GPU cost left to B-WW25B7AYDF52GNDP). Still to do: the demo, the client manual, the note and the direction
   review
-- [ ] 4. hand
+- [x] 4. hand
 - [ ] 5. check
 - [ ] 6. beam (once cone-shadows is answered)
 - [ ] 7. night-budget
