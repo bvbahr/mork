@@ -1,13 +1,203 @@
 # Design
 
 ## Problem
-TODO
+The owner judges a branch by playing it on their own machine, and what they feel there (a stutter, a slow area) reaches
+the lead as words. The numbers that would say what happened exist, but only as one summary printed when the client
+quits (`client/src/report.c#report_timings`) or when a measured window closes: cumulative since the start, so a
+stutter of three frames is a slightly higher max an hour later, and nothing says which frames, which system, or what
+the heap did.
+
+Two things are missing, and they are one thing seen twice:
+- the figures, live, in the debug text (`client/src/window_main.c#draw_text`), over a recent window;
+- the frames behind those figures, written to a file the owner can send back and the lead can read.
+
+What the client times today, and on which clock, is settled (D-NBONQOCRU2UWE2FN, `capi/src/timings.rs#MorkTiming`):
+every duration, the client's own included, is handed to histograms in the core. Nothing keeps a duration per frame,
+and the shipped client counts no allocation at all: the counting allocator is the tests' (`test-support/src/lib.rs`).
 
 ## Approach
-TODO
+
+### One source: rows of the timings, kept beside their histograms
+The core's timings gain a **frame ring**: one row per frame, holding for each timing what it counted in that frame
+(its sum and how many durations made it), the frame's start on the run's clock, and the heap's counts. A row is filled
+by the same calls that fill the histograms (`Timings::record_clients`, the core's own pump timings) and, for the
+worker threads' jobs, by the difference of their histograms' running totals between two frames. The client marks the
+frame boundary with one call a frame, where it records the frame interval today.
+
+So there is one path a duration takes, and three readers of what it left:
+
+| Reader | Reads | Through |
+|---|---|---|
+| the quit and window summaries | the histograms, whole run or window | `mork_core_timing_summary` (unchanged) |
+| the debug text | the ring's newest rows | a new call that sums up a recent window |
+| the profile file | the whole ring, and the same summaries | a new call that writes it |
+
+They cannot disagree about a frame because none of them measures anything: a figure that is wrong is wrong in all
+three, and found once.
+
+The ring lives in the core, not in the C client, for the reasons the histograms do (`capi/src/timings.rs`, top): the
+core already receives every duration and makes some the client never sees (the pump, the workers' jobs); what a
+client's report states must be stated the same way by any client on the C API (D-GFA2WEPZTFD5MWA7, D-3HPAQES75JLJC2T7);
+and the player folder's contents are the core's, which is where the file goes. The C client keeps what only it can
+know and hands it over: the frame boundary, its GPU's name, how many frames the GPU timer's results trail by, and the
+process's resident bytes (`client/src/platform.c`, which reads them on both systems already).
+
+The ring is static (D-PSG42SGCEEZ762OS): its rows are a declared capacity in the client's content, it is part of the
+process block the client lends, sized at the footprint and frozen with it. A full ring overwrites its oldest row,
+which is what "recent" means; nothing grows.
+
+A measured window that opens clears the ring with the histograms (`mork_core_timings_clear`), so a window's rows and
+its summary cover the same frames.
+
+### Windowing: mean and worst over about a second, redrawn a few times a second
+A per-frame figure flickers too fast to read, and a percentile over sixty frames is one frame's value under another
+name. So a shown figure is the **mean and the worst** per frame over the recent window, which are both true of sixty
+frames, and the pair says what a percentile is asked for: the usual cost, and whether a frame stood out. The text is
+recomputed at a cadence slower than the frame, so its digits hold still long enough to read; between two recomputes
+the same lines are drawn again, not formatted again.
+
+The window's length and the cadence are content (`content/local/client.libsonnet`), with the ring's capacity, how
+many profile files are kept and what the text shows at start: values a tester wants different, bounded by the
+mechanism in the core's content types.
+
+The fps is the frames in the window over the wall time they spanned, and the frame interval (wall) is shown beside the
+main thread's CPU and the GPU's time, not folded into them: the gap between the interval and the work is vsync's wait
+and presenting (L-BPTSVAKYFEEHHH7C, L-OZNIB5CZTFPYQMXY), and showing the three apart is what keeps an fps far above
+the refresh, or a wait, from being read as work.
+
+The GPU's times are those of timed frames only: the timer drops a result that is late rather than wait for it
+(`client/src/gpu.h`), so the text says how many of the window's frames were timed, as the summaries say how many went
+untimed. A GPU figure arrives some frames after its frame was drawn. A row holds what arrived in it, the file names
+the trail, and the reader shifts the GPU columns by it; the debug text's window is long against the trail and needs
+no shift.
+
+No budget is drawn beside a figure and no figure changes colour over one. A budget is judged on the reference machine,
+on a measured run, under a stamp (PILLARS.md, One reference machine); a number on the owner's desktop, composited and
+at whatever governor (L-HIBYQSNT77ESV437, L-B4FDU6J4UGHQGRBS), set against it would look like a verdict.
+
+### Allocation churn: the Rust heap's counts, and the process's resident bytes
+The client's own code allocates before its blocks freeze and not after; what can churn in play is the third-party
+heap behind the core's boundary (tokio and quinn on the net runtime), which D-PSG42SGCEEZ762OS names as the measured
+exception, and which nothing measures in a shipped client. So the client's library installs a counting allocator:
+allocations, frees, bytes asked for and live bytes, process totals, read into each row as the frame's difference.
+The text shows them a frame (mean and worst) with the live bytes, and the resident bytes with their change over the
+window, which also catches what the allocator cannot see: C's malloc in the graphics driver and sokol.
+
+The counter is one mechanism, not a second beside the tests': it lives where both the client's library and
+test-support can reach it without test-support being linked into a binary, and test-support's allocator counts the
+process totals through it, keeping its own thread groups on top. It is installed only in the library the C client
+links (a feature the client's build names), because a server test binary links the client's library and installs
+test-support's allocator itself, and a process has one.
+
+Attribution by owner of the code and peak bytes stay B-HFQL4VYHNZAJF3MU's; this slice gives the shipped client its
+first count, not that rework.
+
+### In the debug text, drawn by C
+The debug text is the window's own, drawn by C through `client/src/screen_text.h`, and is not the Luau UI
+(D-KLDRXVXUNT5YLWRL's UI is the HUD and the screens). The figures join it there and not in the base UI script: they
+time the UI and its script, so they must not be drawn by them; they must show while a script is parked; and a UI
+script sees only what the player's client shows a mod, which a profiler is not yet. The call that sums up the window
+is on the C API, so putting the figures in the UI's view model later is a field, not a second instrument.
+
+### The toggle
+One key steps the debug text through its levels (what the owner picks on the sheet: hidden, a compact line, the full
+text), and another writes a profile. The level a run starts at is content, so a scripted run's shots keep the text
+they are compared by, and the A/B run of criterion 3 is two content sets on one build. The keys sit in the C table
+the walk's keys are in (`window_main.c`), as every key the client has today is there.
+
+### Cost
+- **Always, shown or not:** a row is filled as its timings are recorded (an add beside each histogram's), and stepped
+  once a frame (the workers' totals and the heap's counters read, one row written). No allocation, no lock, no system
+  call. This is always on because the capture is retrospective: a stutter the owner just felt must already be in the
+  ring when they press the key, whatever the text showed.
+- **The allocator:** a few relaxed atomic adds per Rust allocation. The API thread makes none in steady play, so the
+  cost falls on the net runtime's threads.
+- **The resident bytes** are read at the text's cadence, not per frame: it is a system call.
+- **Shown:** the window summed up and the lines formatted at the cadence; the lines drawn each frame through Dear
+  ImGui with the rest of the text. That lands in the `draw` timing and in the GPU's UI share, where criterion 3
+  measures it.
+- **The GPU timer** already runs in every windowed run, play included (`window_main.c#init`); the slice adds nothing
+  to it.
+- **Writing a profile** stalls the frame that asked for it, on the main thread, for as long as the file takes. The row
+  after it is marked as the capture's, so the stall is never read as the game's. It follows the window it captured, so
+  it cannot be in it.
+- **Memory:** the ring's rows, stated with the process block's footprint; under a mebibyte at the base content's
+  capacity.
+
+### The profile file
+A profile is a text file of lines, in the shapes the harness already reads, because that is what both ends have: the
+client's reports and the stamp are lines (`client/src/report.h`, `tools/harness/src/stamp.rs`), and a file a person
+can open says what a stutter was before any tool is run.
+
+- **What made it**, a part and its value per line, as a stamp's parts are: the build (the core's `BUILD_ID`, which is
+  the commit and the tree's changes), both content identities, the host, its CPU and thread count, the GPU that drew,
+  when it was taken and by what (the key, or quitting). These name the commit, the content and the machine. It is not
+  a stamp: it says nothing of the machine's load, governor or power, which a play session cannot answer for, and the
+  reader says so.
+- **The summaries**, the `timing` lines the client prints on quit, for the run so far, from the same histograms.
+- **The rows**, a line naming the columns and then a line per frame, oldest first. The columns are named by the
+  core's timing names, so a timing added later is a column, not a new format, and a reader refuses a column it does
+  not know as it refuses a misspelt timing today (`tools/harness/src/trial/logs.rs#TIMINGS`).
+
+It goes to `profiles/` in the player folder, named by when it was taken; the folder keeps the newest few and the core
+removes the oldest as it writes, a bound like every other. The client says the path it wrote in its log and, for a
+few seconds, in the debug text, so the owner knows what to send.
+
+A profile is written when the capture key is pressed, and when a run for play quits. A scripted run writes one only
+when its command line asks, which is how the suite makes one to read.
+
+**Sending it back** is the owner's move (the sheet asks which): dert's Drop page takes the file and a note from the
+browser, and the lead finds it with `dert drops --latest`; files.lan is the other road.
+
+**Reading it** is a harness command over the file: it prints what made it, says it is a play profile and no
+measurement, and then the frames that stood out, each with its systems, GPU spans and heap counts beside the window's
+usual ones. A line that does not read as its kind fails the read as a broken instrument, as a rung's logs do. The
+harness links nothing of the workspace (`tools/harness/Cargo.toml`), so the writer and the reader are two files that
+must agree, and the suite's play run says so: it has the real client write a profile and the harness read it.
+
+## What stays out
+- **A span timeline** (Tracy, or begin and end events per scope): the sheet asks. The rows answer "which frames, which
+  system, how much"; a timeline answers "in what order, nested how", which no stutter has yet needed. Tracy's client
+  is C++ and its own allocation and threads inside the measured process, against the lean client
+  (D-3HPAQES75JLJC2T7).
+- **Budgets and verdicts on the owner's machine**, as above.
+- **Allocation by owner, peaks, and the C side's malloc** (B-HFQL4VYHNZAJF3MU).
+- **The server's figures.** A profile is the client's; the server prints its counters when it stops. A single-player
+  server's tick in the same file waits for a need.
+- **The figures in the Luau UI**, and **keys as content**: every key is in C today, and moving them is its own change.
+- **Profiles from measured runs.** A measured run's evidence stays its log and stamp; the rows could serve it later
+  through the same call.
+- **Uploading from the client.** The client writes a file; a person sends it.
 
 ## Alternatives considered
-TODO: and why they lost. These are harvest candidates for decision records.
+- **The ring in the C client.** It sees the frame, but not the pump's or the workers' timings without new reads of the
+  core, and it would write into a folder whose contents are the core's with file calls the client's platform layer
+  lacks on one system. Lost to one mechanism beside the histograms.
+- **A second recording path for the overlay** (the client keeping its own last-second averages). The shortest to
+  write and exactly the duplicate the owner's note rules out.
+- **Percentiles in the debug text**, to match the reports. Sixty frames do not hold a p99.
+- **JSON rows.** The harness could read them, but the C client's reports and the stamp are lines, a person reads
+  lines, and the client has no JSON writer to keep honest.
+- **Recording only while shown or after a key.** Cheaper by nanoseconds, and the stutter that made the owner reach
+  for the key is gone.
+- **Resident bytes alone as churn.** No allocator in the shipped client, but steady play moves the resident set by
+  nothing while the net runtime allocates every frame; it would show a flat line over the thing asked about.
+- **Writing the file from another thread.** No stall, but a copy of the ring to hand over, for a stall that falls
+  outside the captured window.
 
 ## Risks & open questions
-- TODO
+- The owner's calls are on the sheet `drive-calls/2026-12-10-perf-hud` on the shelf: layout, the levels and where a
+  run starts, the keys, the timeline, what churn counts, and how a profile comes back. The plan's first task does not
+  wait for them; the layout task does.
+- A global allocator in the client's library conflicts with a test binary that links it and installs its own. The
+  feature is the guard; the first task proves the workspace's tests and the client both link.
+- The worker totals are read while workers record, so a job's count and its sum can fall in neighbouring rows
+  (`Histogram::record` is two adds). A row is one frame's reading, not an invariant; the reader must not assert that
+  a row's sum divides by its count.
+- The host's name and CPU model are read by the core on Linux as the harness reads them
+  (`tools/harness/src/machine.rs`), a second reading the harness's crate rule forces; where the system does not say,
+  the part says unknown.
+- Each new call changes the API digest, and the content's new values change the client's content types: client,
+  core and content move together, as the header check enforces.
+- Criterion 3 is judged on the reference machine against p99s that move by a tenth of a millisecond between rounds
+  (L-TREXIWCPV5R5QWPQ), so the A/B is interleaved rounds of one build, shown against hidden, not one run of each.

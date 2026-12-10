@@ -16,20 +16,31 @@ success_criteria:
 # slice/perf-hud
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+What the owner feels while playing a branch on their own machine becomes numbers: the client's timings and heap
+counts shown live in the debug text, and the recent frames behind them written to a file the owner sends back.
 
 ## Scope
-In: TODO
-Out: TODO
+In: a ring of per-frame rows beside the core's timing histograms; the debug text's figures over a recent window; the
+Rust heap's counts in the shipped client; a profile file in the player folder, on a key and on quitting a play run;
+the harness command that reads it.
+Out: a span timeline, budgets or verdicts on the owner's machine, allocation by code owner (B-HFQL4VYHNZAJF3MU), the
+server's figures, the figures in the Luau UI, keys as content, profiles from measured runs (DESIGN.md, What stays out).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Every duration the client times already reaches histograms in the core, each on its named clock
+  (D-NBONQOCRU2UWE2FN, `capi/src/timings.rs`); the figures and the file read those, and measure nothing again.
+- The ring is a declared capacity in the block the client lends (D-PSG42SGCEEZ762OS).
+- The debug text is C's own (`client/src/screen_text.h`), not the Luau UI (D-KLDRXVXUNT5YLWRL).
+- A figure on the owner's machine is a data point, never a judgement against a budget (PILLARS.md, One reference
+  machine; D-CBCY4M2MH23FPM7A).
+- The owner's calls are on the sheet `drive-calls/2026-12-10-perf-hud` on the shelf.
 
 ### Origin
 Promoted from backlog: B-24TW37W3BWZJVPCI Performance figures in the client's debug text: fps, frame time, per-system time, memory churn
 
 ### Why
-TODO: the need or problem, and who has it.
+The owner tests branches by playing them, and a stutter felt there reaches the lead as words: the numbers exist only
+as one summary printed on quit, cumulative since the start, which says neither which frames nor which system.
 
 ### Notes
 The owner asked on 2026-12-10, while planning to play branches on their own machine: the debug text (client/src/window_main.c#draw_text) should show performance figures live: fps, frame time, how long each system takes, and memory churn. Today the text shows only the visit's state (connection, ticks, chunks, terrain runs, actors, link); the numbers exist only in measured runs' reports.
@@ -44,6 +55,8 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+A design review of DESIGN.md and PLAN.md, then PLAN.md's task 1, the tracer, which waits for none of the sheet's
+answers. Task 4 (layout, levels, keys) waits for the owner's answers on `drive-calls/2026-12-10-perf-hud`.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,7 +68,13 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the per-frame rows live in the core beside the histograms, and the debug text, the profile and the reports read that one source (DESIGN.md, One source)
+- [ ] decision: a play profile names its build, content and machine but is no stamp and is never judged against a budget
+- [ ] backlog: key bindings as content; every key is in `client/src/window_main.c`'s table today
+- [ ] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice
+- [ ] perf: (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 designed: DESIGN.md and PLAN.md; six owner's calls on the sheet drive-calls/2026-12-10-perf-hud
