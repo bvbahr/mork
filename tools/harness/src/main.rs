@@ -306,12 +306,12 @@ mod tests {
         assert!(out.contains("the suite is void, neither pass nor fail: its stamp does not hold"), "{out}");
 
         // run-verdict <run> <stamp> <why> <render path> <measures|nothing>
-        let (status, out, _) = called(&["run-verdict", "doll-close", stamp, "its window was short", "", "nothing"]);
+        let (status, out, _) = called(&["run-verdict", "doll-grounded", stamp, "its window was short", "", "nothing"]);
         assert_eq!(
             (status, out.as_str()),
-            (0, "doll-close is not judged, as it measures nothing: its window was short\n")
+            (0, "doll-grounded is not judged, as it measures nothing: its window was short\n")
         );
-        assert_eq!(called(&["run-verdict", "doll-close", stamp, "", "", "maybe"]).0, 2, "an answer that is neither");
+        assert_eq!(called(&["run-verdict", "doll-grounded", stamp, "", "", "maybe"]).0, 2, "an answer that is neither");
     }
 
     #[test]

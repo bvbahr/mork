@@ -100,7 +100,7 @@ frames_log() {
 frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
 frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
 : > "$work/frame-server.log"
-: > "$work/doll-close-server.log"
+: > "$work/doll-grounded-server.log"
 # frames_judged <exit wanted> <what> <ended stamp> <client log> <client status> <line wanted> [<run> [<display>]]:
 # the run is frame, a measurement, unless named, on X display :0 unless one is given, empty for none;
 # others' limit is 7 %, which counts.stamp keeps to and busy.stamp passes.
@@ -145,18 +145,18 @@ frames_judged 124 "a frame run that holds, whose client failed" "$work/counts.st
 # its client did.
 frames_judged 2 "a frame run drawn by llvmpipe on a named display, loaded, whose client failed" \
     "$work/llvmpipe-busy.stamp" "$work/frames-whole.log" 124 "frame drew with a software renderer on X display :0"
-# On a host past the load limit, a measurement is void, while evidence (doll-close), which measures
+# On a host past the load limit, a measurement is void, while evidence (doll-grounded), which measures
 # nothing, is not judged: it fails as its frames or its client did, and is never void.
 frames_judged "$void" "a measured frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
     "$work/frames-whole.log" 0 \
     "frame is void, neither pass nor fail: other processes used more than 7 % of the machine's CPU; run it again"
 frames_judged 1 "an evidence frame run on a loaded host, whose frames fail a gate" "$work/busy.stamp" \
-    "$work/frames-whole.log" 0 "the GPU left 50 of 100 frames untimed" doll-close
+    "$work/frames-whole.log" 0 "the GPU left 50 of 100 frames untimed" doll-grounded
 frames_judged 124 "an evidence frame run on a loaded host, whose client failed" "$work/busy.stamp" \
-    "$work/frames-whole.log" 124 "window: 1200 frames" doll-close
+    "$work/frames-whole.log" 124 "window: 1200 frames" doll-grounded
 frames_judged 1 "an evidence frame run whose window closed short, whose frames fail a gate" "$work/counts.stamp" \
-    "$work/frames-short.log" 0 "doll-close is not judged, as it measures nothing: its measured window closed short" \
-    doll-close
+    "$work/frames-short.log" 0 "doll-grounded is not judged, as it measures nothing: its measured window closed short" \
+    doll-grounded
 
 # A frame run fails, as its last gate, unless it shot a viewpoint and shot each with its session held
 # (frames_held). Each case is an evidence run off any display whose GPU timed all but 2 of its frames,
@@ -167,17 +167,17 @@ frames_log "window: 1200 frames over 20000 ms, 60 fps" 2 > "$work/frames-unshot.
 { cat "$work/frames-held.log"; echo "shot: viewpoint far, 10 runs of 64 quads drawn, session ended"; } \
     > "$work/frames-ended.log"
 frames_judged 0 "a frame run whose every viewpoint was shot with its session held" "$work/counts.stamp" \
-    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-grounded ""
 frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
-    "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-close ""
+    "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-grounded ""
 frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
-    "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-close ""
+    "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-grounded ""
 # Evidence drawn by llvmpipe is refused on a named display as a measurement is, and is not off one,
 # where a software renderer is what was asked for.
 frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$work/llvmpipe.stamp" \
-    "$work/frames-held.log" 0 "doll-close drew with a software renderer on X display :0" doll-close
+    "$work/frames-held.log" 0 "doll-grounded drew with a software renderer on X display :0" doll-grounded
 frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
-    "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
+    "$work/frames-held.log" 0 "window: 1200 frames" doll-grounded ""
 
 # Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs,
 # ui-screen and the shot.
@@ -205,10 +205,10 @@ measures() {
 }
 measures yes frame :0 ""
 measures yes crowd :0 1
-measures no doll-close :0 ""
+measures no doll-grounded :0 ""
 measures no pitch :0 ""
 measures no frame "" 1
-measures no doll-close "" 1
+measures no doll-grounded "" 1
 measures yes bench "" ""
 measures yes bench "" 1
 measures yes world "" 1
@@ -387,13 +387,13 @@ gated_wait() {
     [ "$1:$gated_lock" != "start:$lock" ] || grep -qx "held exclusive" "$work/out" \
         || { echo "measure-test: $2 started without holding the lock exclusively:" >&2; cat "$work/out" >&2; failed=1; }
 }
-gated_wait start "an evidence frame run on a real display, on a limit every share exceeds" doll-close :0 ""
+gated_wait start "an evidence frame run on a real display, on a limit every share exceeds" doll-grounded :0 ""
 gated_wait void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
 gated_wait start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
 gated_wait void "a bench, on a limit every share exceeds" bench "" ""
 gated_wait void "a shot on a real display, on a limit every share exceeds" shot :0 ""
 gated_wait start "a software shot, on a limit every share exceeds" shot "" 1
-gated_wait start "an evidence run given the lock, off powersave and on a limit every share exceeds" doll-close :0 "" lock
+gated_wait start "an evidence run given the lock, off powersave and on a limit every share exceeds" doll-grounded :0 "" lock
 gated_wait void "a measurement given the lock, off powersave" world "" "" lock
 
 # The gate hands the harness its answer by the run's name, so the verdict follows it (the verdict's

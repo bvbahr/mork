@@ -2,13 +2,40 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 constexpr int8_t FULL = 127;
 constexpr float RADIANS_PER_TURN = 6.2831853f;
 
+/* Each key's name, in WalkKey's order. */
+static const char *const KEY_NAMES[WALK_KEYS] = {
+    "forward", "back", "left", "right", "turn-left", "turn-right", "pitch-up", "pitch-down", "jump",
+};
+
+void walk_init(Walk *walk, float turn_rate)
+{
+    *walk = (Walk){ .turn_rate = turn_rate, .pace = 1.0f };
+}
+
 void walk_key(Walk *walk, WalkKey key, bool down)
 {
     walk->held[key] = down;
+}
+
+bool walk_key_named(const char *name, size_t length, WalkKey *key)
+{
+    for (int i = 0; i < WALK_KEYS; i++) {
+        if (strlen(KEY_NAMES[i]) == length && memcmp(KEY_NAMES[i], name, length) == 0) {
+            *key = (WalkKey)i;
+            return true;
+        }
+    }
+    return false;
+}
+
+void walk_pace(Walk *walk, float share)
+{
+    walk->pace = fminf(fmaxf(share, 0.0f), 1.0f);
 }
 
 void walk_pitch(Walk *walk, float turns)
@@ -27,9 +54,10 @@ void walk_build(Walk *walk, const MorkBuild *build)
     walk->building = true;
 }
 
-static int8_t axis(bool positive, bool negative)
+/* The axis the keys held make, pushed `pace` of the way. */
+static int8_t axis(bool positive, bool negative, float pace)
 {
-    return (int8_t)((positive ? FULL : 0) - (negative ? FULL : 0));
+    return (int8_t)lrintf((float)((positive ? FULL : 0) - (negative ? FULL : 0)) * pace);
 }
 
 /* How far the keys held turn the camera in `dt` seconds, in turns: +1 for `more`, -1 for `less`. */
@@ -60,8 +88,9 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
     int16_t pitch = (int16_t)lrintf(walk->pitch_turns * (float)MORK_YAW_STEPS);
     uint32_t seq = 0;
-    MorkResult sent = mork_core_send_input(core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK]),
-                                           axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT]), yaw, pitch,
+    MorkResult sent = mork_core_send_input(core, tick,
+                                           axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
+                                           axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch,
                                            walk->held[WALK_JUMP] ? 1 : 0, walk->building ? &walk->build : nullptr,
                                            &seq);
     /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the

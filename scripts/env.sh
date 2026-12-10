@@ -255,7 +255,8 @@ player_join() {
     player_pid=$!
     stop_on_exit "$player_pid"
     for _ in $(seq "$((player_join_seconds * 10))"); do
-        ! grep -q '^joined: ' "$player_join_log" || return 0
+        # -s: the background player may not have opened its log yet.
+        ! grep -qs '^joined: ' "$player_join_log" || return 0
         kill -0 "$player_pid" 2> /dev/null || break
         sleep 0.1
     done

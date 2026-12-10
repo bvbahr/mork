@@ -610,13 +610,13 @@ mod tests {
         let said = judged(
             0,
             "a run that measures nothing and gives its own reason",
-            "doll-close",
+            "doll-grounded",
             &busy,
             "its window was short",
             "",
             Nothing,
         );
-        assert_eq!(said, "doll-close is not judged, as it measures nothing: its window was short\n");
+        assert_eq!(said, "doll-grounded is not judged, as it measures nothing: its window was short\n");
     }
 
     /// A view rung run whose window never opened is the view's join cap only where the gate finds no
