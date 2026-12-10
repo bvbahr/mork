@@ -10,12 +10,12 @@ use std::cell::Cell;
 
 use mork_capi::sky::MorkSky;
 use mork_capi::state::MorkView;
-use mork_core::world::day::{Day, LEVEL_THOUSANDTHS};
+use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_server::Server;
 use support::{ScriptedClient, shared, start_server};
 
 const TICK_HZ: u32 = 30;
-/// Ticks a scenario watches the sky for: two seconds, two game hours' share of 48 game minutes.
+/// Ticks a scenario watches the sky for: two seconds, 48 game minutes at the set's 1440x.
 const WATCHED_TICKS: u64 = 60;
 
 fn day() -> Day {
@@ -73,8 +73,10 @@ fn night_falls_on_the_servers_clock() {
     let (server, mut client) = session();
     let night = day().phases().iter().map(|phase| phase.sky_level).min().expect("phases");
     let night_thousandths = u32::from(night) * LEVEL_THOUSANDTHS;
-    // The first tick whose game time is the night phase's.
-    let nightfall = (0..).find(|tick| servers_sky(*tick).level_thousandths == night_thousandths).expect("night falls");
+    // The first tick of the world's first game day whose game time is the night phase's.
+    let day_ticks = u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day().game_time_factor()) * 1000);
+    let nightfall =
+        (0..day_ticks).find(|tick| servers_sky(*tick).level_thousandths == night_thousandths).expect("night falls");
     assert!(client.view().clock_tick < nightfall, "the client joined before night, at tick {nightfall}");
     let last = Cell::new(client.view().sky.level_thousandths);
     client.pump_until("night to fall", |view| {
