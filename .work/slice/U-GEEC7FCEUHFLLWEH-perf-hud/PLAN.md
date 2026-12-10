@@ -1,7 +1,8 @@
 # Plan
 
 Each step is a task, done in order on this branch; DESIGN.md says why. Tasks 1 to 3 need none of the sheet's answers;
-task 4 takes the layout, levels and keys, task 3 the churn answer, task 5 the road back.
+task 4 takes the layout, levels and the keys' defaults, task 5 the road back. What churn counts is settled
+(DESIGN.md, Allocation churn).
 
 ## Steps
 
@@ -44,7 +45,8 @@ task 4 takes the layout, levels and keys, task 3 the churn answer, task 5 the ro
 
 - [ ] **4. The figures' layout, levels and keys, as the owner picked them.**
   - Changes: the recent window's lines in `draw_text` through `client/src/screen_text.h`, formatted at the cadence
-    and drawn each frame; the level key and the capture key in the key table; the window's length, the cadence and the
+    and drawn each frame; the level key and the capture key as content beside `controls.kit_slot_keys`, F9 leaving
+    `window_main.c`, with names for the function keys in `core/src/content/keys.rs`; the window's cadence and the
     start level as content, with content sets for the text hidden and shown; the path of a written profile shown in
     the text for a while; the client manual's keys.
   - Shown by: shots of each level over a held view, on a dert sheet for the owner's approval (criterion 4); a unit

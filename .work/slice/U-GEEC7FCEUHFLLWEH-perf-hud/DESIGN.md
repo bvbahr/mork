@@ -76,7 +76,8 @@ on a measured run, under a stamp (PILLARS.md, One reference machine); a number o
 at whatever governor (L-HIBYQSNT77ESV437, L-B4FDU6J4UGHQGRBS), set against it would look like a verdict.
 
 ### Allocation churn: the Rust heap's counts, and the process's resident bytes
-The client's own code allocates before its blocks freeze and not after; what can churn in play is the third-party
+The client's own code allocates nothing in steady play (C mallocs at its start and for a shot, not each frame); what
+can churn in play is the third-party
 heap behind the core's boundary (tokio and quinn on the net runtime), which D-PSG42SGCEEZ762OS names as the measured
 exception, and which nothing measures in a shipped client. So the client's library installs a counting allocator:
 allocations, frees, bytes asked for and live bytes, process totals, read into each row as the frame's difference.
@@ -102,8 +103,10 @@ is on the C API, so putting the figures in the UI's view model later is a field,
 ### The toggle
 One key steps the debug text through its levels (what the owner picks on the sheet: hidden, a compact line, the full
 text), and another writes a profile. The level a run starts at is content, so a scripted run's shots keep the text
-they are compared by, and the A/B run of criterion 3 is two content sets on one build. The keys sit in the C table
-the walk's keys are in (`window_main.c`), as every key the client has today is there.
+they are compared by, and the A/B run of criterion 3 is two content sets on one build. Both keys are content values
+beside the kit slot keys (`controls.kit_slot_keys` in `content/local/client.libsonnet`, named through
+`core/src/content/keys.rs`), as the content holds the values; keys.rs gains names for the function keys. Until the
+owner picks the defaults the tracer writes a profile on F9, fixed in `window_main.c`.
 
 ### Cost
 - **Always, shown or not:** a row is filled as its timings are recorded (an add beside each histogram's), and stepped
@@ -121,8 +124,12 @@ the walk's keys are in (`window_main.c`), as every key the client has today is t
 - **Writing a profile** stalls the frame that asked for it, on the main thread, for as long as the file takes. The row
   after it is marked as the capture's, so the stall is never read as the game's. It follows the window it captured, so
   it cannot be in it.
-- **Memory:** the ring's rows, stated with the process block's footprint; under a mebibyte at the base content's
-  capacity.
+- **Memory:** the ring's rows, stated with the process block's footprint, and bounded by the rows the content keeps
+  (`MorkProfiling::frames_kept`, at most `MAX_FRAMES_KEPT`). A row has a cell for every timing from the first task, so
+  the core's and the workers' timings (task 2) add no bytes; the heap's counts (task 3) add a few words. At the base
+  content's 3600 rows the rows are some 600 KB, about 720 KB with the heap's counts, under a mebibyte of rows; the
+  process block, 0.67 MB before them, grows by that much and so passes a mebibyte itself, which the footprint line
+  states.
 
 ### The profile file
 A profile is a text file of lines, in the shapes the harness already reads, because that is what both ends have: the
@@ -164,7 +171,8 @@ must agree, and the suite's play run says so: it has the real client write a pro
 - **Allocation by owner, peaks, and the C side's malloc** (B-HFQL4VYHNZAJF3MU).
 - **The server's figures.** A profile is the client's; the server prints its counters when it stops. A single-player
   server's tick in the same file waits for a need.
-- **The figures in the Luau UI**, and **keys as content**: every key is in C today, and moving them is its own change.
+- **The figures in the Luau UI**, and **the walk's keys as content**: they stay in `window_main.c`'s table
+  (B-VXMLRC5DXCKQLQL7); only the slice's two keys join the kit slot keys in content.
 - **Profiles from measured runs.** A measured run's evidence stays its log and stamp; the rows could serve it later
   through the same call.
 - **Uploading from the client.** The client writes a file; a person sends it.
@@ -187,8 +195,8 @@ must agree, and the suite's play run says so: it has the real client write a pro
 
 ## Risks & open questions
 - The owner's calls are on the sheet `drive-calls/2026-12-10-perf-hud` on the shelf: layout, the levels and where a
-  run starts, the keys, the timeline, what churn counts, and how a profile comes back. The plan's first task does not
-  wait for them; the layout task does.
+  run starts, the keys' defaults, the timeline, and how a profile comes back. What churn counts is the lead's, settled
+  as Allocation churn above. The plan's first task does not wait for them; the layout task does.
 - A global allocator in the client's library conflicts with a test binary that links it and installs its own. The
   feature is the guard; the first task proves the workspace's tests and the client both link.
 - The worker totals are read while workers record, so a job's count and its sum can fall in neighbouring rows

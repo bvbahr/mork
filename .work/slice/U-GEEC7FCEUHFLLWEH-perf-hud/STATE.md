@@ -80,7 +80,6 @@ PLAN.md's task 2, every timing in a row. Task 4 (layout, levels, keys) waits for
 -->
 - [ ] decision: the per-frame rows live in the core beside the histograms, and the debug text, the profile and the reports read that one source (DESIGN.md, One source)
 - [ ] decision: a play profile names its build, content and machine but is no stamp and is never judged against a budget
-- [ ] backlog: key bindings as content; every key is in `client/src/window_main.c`'s table today
 - [ ] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice
 - [ ] perf: (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
 - [ ] perf: task 1, a data point on the build host, software render, one run each: the frame run's `frame` mean 42350
@@ -97,3 +96,5 @@ PLAN.md's task 2, every timing in a row. Task 4 (layout, levels, keys) waits for
 - 2026-12-10 designed: DESIGN.md and PLAN.md; six owner's calls on the sheet drive-calls/2026-12-10-perf-hud
 - 2026-12-10 task 1 in code: the frame ring, the three calls, the line and the profile on F9 and on quitting play
 - 2026-12-10 task 1 done: a play run's profile, the shot, the frame run beside main's
+- 2026-12-10 the lead settled the keys (content beside the kit slot keys) and churn (DESIGN.md); the design's memory
+  claim is of the rows, the block passing a mebibyte
