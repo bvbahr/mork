@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -115,3 +115,4 @@ After the review and both merges (6deb5774, 0a2ca485), the full suite four times
 - 2026-12-10 two CI runs of the branch, 79 and 89 s; the build host's suite 119 s on main, 96 s on the branch; held for the owner
 - 2026-12-10 review: the clean roof asserts a delta for every edit and no refetch; main merged twice (the lead's d0010e71, then content-fetch)
 - 2026-12-10 content-fetch's fetched-once scenario on the short view distance; CI 86, 77, 76 s; held for the owner
+- 2026-12-10 phase execute → finalize
