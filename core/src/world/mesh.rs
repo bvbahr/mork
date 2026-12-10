@@ -509,8 +509,8 @@ mod tests {
     /// `sky.c`'s floor it takes, in levels (`carried_picture::the_copies_stand_for_the_shaders_as_they_are_written`).
     const SKY_LIT_GLSL: [&str; 1] = ["return max(sky_light_level * sky.w, min(sky_light_level, 1.0) * sky_light.w);"];
     const SKY_FLOOR_C: [&str; 2] = [
-        "float floor = (float)sky->floor_thousandths / LEVEL_THOUSANDTHS;",
-        ".sky_light = { light[0], light[1], light[2], floor },",
+        "float sky_floor = (float)sky->floor_thousandths / LEVEL_THOUSANDTHS;",
+        ".sky_light = { light[0], light[1], light[2], sky_floor },",
     ];
 
     /// How lit a corner of light `light` is drawn under a sky of `level` and `floor` thousandths, as
@@ -748,12 +748,30 @@ mod tests {
         }
     }
 
-    /// The client's carried light rules, copied from its shaders (`client/src/terrain.c`,
-    /// `actors_render.c`, `carried.h`), which draw in floating point: they compute nothing the sim
-    /// does, so the world's integer rule does not bind them.
+    /// The client's light rules, copied from its shaders (`client/src/terrain.c`, `actors_render.c`,
+    /// `carried.h`, `sky.h`), which draw in floating point: they compute nothing the sim does, so the
+    /// world's integer rule does not bind them.
     #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
     mod carried_picture {
         use super::*;
+
+        /// `sky_lit` (`SKY_LIT_GLSL`) at any level of sky light, whole or blended: under a sky whose
+        /// level is `share` of the brightest and a floor of `floor` levels.
+        fn sky_lit(sky_light_level: f32, share: f32, floor: f32) -> f32 {
+            (sky_light_level * share).max(sky_light_level.min(1.0) * floor)
+        }
+
+        #[test]
+        fn the_sky_s_floor_ramps_in_below_sky_light_1_and_is_nothing_where_none_reaches() {
+            let moon = 4.0 / f32::from(MAX_LIGHT);
+            for floor in [1.0, 2.0, 3.0] {
+                assert_eq!(sky_lit(0.0, moon, floor), 0.0, "floor {floor}");
+                assert_eq!(sky_lit(0.5, moon, floor), floor / 2.0, "floor {floor}");
+                assert_eq!(sky_lit(1.0, moon, floor), floor, "floor {floor}");
+            }
+            // Where the sky's own light is above the floor, the floor changes nothing.
+            assert_eq!(sky_lit(15.0, moon, 1.0), 4.0);
+        }
 
         /// The sources the copies below are of. Each copy names the GLSL lines it stands for, and
         /// `the_copies_stand_for_the_shaders_as_they_are_written` finds each line in its source: a
@@ -865,11 +883,11 @@ mod tests {
             "vec3 off = abs(p - carried_reach[i].xyz);",
             "if (off.x + off.y + off.z > carried_reach[i].w + margin) {",
             "ivec3 b = square - corner - du - dv;",
+            "for (int k = 0; k < 9; k++) {",
             "m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);",
             "float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));",
             "float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));",
             "level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);",
-            "for (int k = 0; k < 9; k++) {",
             "ivec3 cell = (front >> coarse) - first;",
             "ivec3 across = (beyond >> coarse) - first;",
             "ivec3 behind = ((front - normal) >> coarse) - first - cell;",
@@ -1135,7 +1153,7 @@ mod tests {
         }
 
         const BRIGHTNESS_GLSL: [&str; 2] =
-            ["#define SKY_GAMMA 2.2f", "return level > 0.0 ? pow(min(level / curve.w, 1.0), curve.x) : 0.0;"];
+            ["#define SKY_GAMMA 2.2f", "return level > 0.0 ? pow(min(level / curve.z, 1.0), curve.x) : 0.0;"];
 
         /// The light curve's `brightness` (client/src/sky.h) under a curve of `exponent`.
         fn brightness(exponent: f32, level: f32) -> f32 {

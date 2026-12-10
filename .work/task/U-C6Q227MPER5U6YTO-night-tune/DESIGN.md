@@ -54,8 +54,10 @@ camera until the carrier stands still.
   curve's content are unchanged in meaning.
 - Look: the staircase and the strip at the pool's edge go; the pool stays flat (0.49 to 0.24) and its last voxel
   still drops from 0.24, now over half a voxel to a voxel. Less change than the owner asked for.
-- Brighter than the sim: each corner is the brightest voxel around it, so the pool draws about half a level
-  brighter than the sim and fades across one voxel the sim calls unlit. The rule allows brighter; unlit places stay
+- Brighter than the sim: each corner is the brightest voxel around it, as the mesh's corners are, so the pool draws
+  half a level to a level brighter than the sim mid-square, and up to two at a corner where light falls along both
+  of the face's directions (corners at L, L+1, L+1 and L+2 over a voxel in front at L), and fades across one voxel
+  the sim calls unlit. The rule allows brighter; unlit places stay
   black but for that one-voxel fade at a pool's edge.
 - Cost risk: the carried loop is terrain's main cost under lights (D-U7L7SO3U36QOEKYE, L-QT67UVKE6JXLTGUE). Nine
   reads for four, about +0.5 to 1.5 ms terrain p99 a view-covering grid (estimate): one carrier stays inside; seven
@@ -101,7 +103,7 @@ camera until the carrier stands still.
 
 - Look: a round, soft pool around the carrier on the pad and up the tunnel's walls, no steps across squares and none
   at the edge, black beyond but for A's one-voxel fade. The carrier, seen by another player, reads as the source of
-  a glow.
+  a glow. Brighter than the sim as A is: half a level to a level mid-square, up to two at a corner.
 - Cost: B's (none) plus A's corner blend. The prototype's shader is measured first; the corner grid comes in only
   if seven carriers miss the terrain or GPU budget, and its slab-edge spill goes to the owner as a shot before it
   merges.
@@ -145,11 +147,17 @@ The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on 
   it, so it changes only the night; a moonless night or a mod sets its own.
   - The sim takes it too (`core/src/world/light.rs#perceived`, `SkyLevels`): a voxel any sky light reaches is
     perceived at the floor at least, one reached by none is not. One model for the picture and perception
-    (D-DN5S2O3ILYK6OQWP's why), so slice 12 counts the moonlit overhang as lit, as the picture shows it.
+    (D-DN5S2O3ILYK6OQWP's why), so the moonlit overhang is perceived at the floor, as the picture draws it;
+    whether that level counts as seen is slice 12's threshold (`dim-end`).
   - The picture draws it unrounded (`MorkSky::floor_thousandths`, `SKY_GLSL`'s `sky_lit` for terrain and actors),
     ramping in below sky light 1, so a face blending toward a corner no sky light reaches fades to black instead
     of stepping at the floor. A face's level is never below the sim's: every corner is at least the voxel in
     front, so where that voxel has sky light the blend is at least 1 and the floor is whole.
+  - Its value is the owner's to pick: at the 2.2 curve level 1 draws at 0.07 encoded, so a floor
+    of 1 shows sheltered-but-reached places barely, and darker than main's old curve floor (0.24) drew them. The
+    sheet `drive-calls/2026-12-10-night-floor` sets floors of 1, 2 and 3 beside main under an overhang and at a
+    cave's mouth (tooling in `looks/floor-shots.diff`), recommending 2: shapes show under the rock at half the
+    brightness of open moonlight, so shelter still reads as shadow.
   - Not the prototype's D, which floored every place, sealed caves and the inside of the rock's faces included.
 - **What holds it** (`core/src/world/mesh.rs`, `light.rs`, `day.rs`, `content/time`): every face no darker than
   the sim under skies with and without a floor; the copies of `sky_lit`, the curve and the blend checked against

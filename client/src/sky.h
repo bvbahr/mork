@@ -21,8 +21,8 @@ typedef struct SkyUniforms {
     float sky_light[4];
 } SkyUniforms;
 
-/* The light curve as `brightness` below takes it: its exponent, a slot unused, a pass's own value and
-   the brightest level. */
+/* The light curve as `brightness` below takes it: its exponent, a pass's own value and the brightest
+   level; the fourth is free. */
 typedef struct LightCurve {
     float curve[4];
 } LightCurve;
@@ -46,7 +46,7 @@ typedef struct LightCurve {
     "  return max(sky_light_level * sky.w, min(sky_light_level, 1.0) * sky_light.w);\n"                               \
     "}\n"                                                                                                              \
     "float brightness(vec4 curve, float level) {\n"                                                                    \
-    "  return level > 0.0 ? pow(min(level / curve.w, 1.0), curve.x) : 0.0;\n"                                         \
+    "  return level > 0.0 ? pow(min(level / curve.z, 1.0), curve.x) : 0.0;\n"                                         \
     "}\n"                                                                                                              \
     "vec3 fade(vec3 drawn, float level, float fogged) {\n"                                                             \
     "  return level > 0.0 ? mix(drawn, sky.rgb, fogged) : vec3(0.0);\n"                                               \
