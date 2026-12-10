@@ -493,6 +493,9 @@ pub struct MorkPlayer {
     pub applied_tick: u64,
     /// The last input the server refused, as stamped too far ahead or for a full queue.
     pub refused_seq: u32,
+    /// The item in the player's hand, a number among the items content's, 0 for an empty hand: as the
+    /// server last said, not predicted.
+    pub wielded: u8,
 }
 
 /// Read-only view of the core, borrowed: valid until the next pump.
@@ -1301,8 +1304,8 @@ impl CoreApi {
                 let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
                 if let Some(own) = self.actors.on_actor(&wire, own) {
                     let player = &mut self.view.player;
-                    (player.tick, player.position, player.velocity, player.grounded, player.yaw) =
-                        (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw);
+                    (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
+                        (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw, wire.wielded);
                     player.heading_radians = heading_radians(own.yaw);
                 }
             }

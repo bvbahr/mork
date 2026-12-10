@@ -418,6 +418,16 @@ impl ScriptedClient {
         placements.iter().map(|placement| placement.offset).collect()
     }
 
+    /// The item each other player's figure wields after a frame of the actors, as `others` steps it, as the
+    /// C client reads it from the view's rows.
+    pub fn others_wielded(&mut self) -> Vec<u8> {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
+        let view = self.core().actors().expect("the core runs").view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        unsafe { std::slice::from_raw_parts(view.wielded, view.rows as usize) }.to_vec()
+    }
+
     /// How each other player's figure is drawn after a frame of the actors, as `others` steps it: the lowest
     /// and highest point of its posed mesh, in metres above the player's own position, each vertex placed as
     /// the actor shader places it (`client/src/actors_render.c`), by its bone's palette transform and the row's
@@ -893,6 +903,7 @@ fn start_server_on(
         worldgen: shared().worldgen(),
         habitus_table: shared().actors().habitus_table(),
         game_time_at_start_ms: u64::from(shared().time().day().start_ms()),
+        spawn_kit: shared().items().spawn_kit(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,
