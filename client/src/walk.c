@@ -101,10 +101,16 @@ static void spend_turn(Walk *walk, Turn turn)
 
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt)
 {
+    /* A server that has not said where the player is has not put it in the world. */
+    bool placed = view->state == MorkConnState_Connected && view->player.tick != 0;
+    if (placed && !walk->facing_heard) {
+        walk->turns = (float)view->player.yaw / (float)MORK_YAW_STEPS;
+        walk->facing_heard = true;
+    }
     spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
-    /* A server that has not said where the player is has not put it in the world. A build asked
-       for meanwhile was aimed at a world the player is not in, so it is dropped, not carried. */
-    if (view->state != MorkConnState_Connected || view->player.tick == 0) {
+    /* A build asked for before the player is placed was aimed at a world it is not in, so it is
+       dropped, not carried. */
+    if (!placed) {
         walk->building = false;
         return true;
     }

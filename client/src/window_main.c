@@ -104,11 +104,11 @@ static struct {
     Walk walk;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
     Turn asked_turn;
-    /* Whether the pointer was asked for and is not held yet, since which frame, and whether its
+    /* Whether the pointer was asked for and is not held yet, since when (now_ms), and whether its
        refusal was said (watch_pointer). */
     struct {
         bool asked;
-        uint64_t asked_at;
+        uint64_t asked_at_ms;
         bool refusal_said;
     } pointer;
     Dig dig;
@@ -386,16 +386,19 @@ static void walk_event(const sapp_event *event)
    (B-VXMLRC5DXCKQLQL7). */
 constexpr sapp_keycode FREE_POINTER_KEY = SAPP_KEYCODE_ESCAPE;
 
-/* Frames a pointer asked for may take to be held: sokol takes it at the end of the frame it was asked
-   for in, and retries each frame after while the platform refuses it. */
-constexpr uint64_t POINTER_HOLD_FRAMES = 30;
+/* Milliseconds a pointer asked for may take to be held: sokol takes it at the end of the frame it was
+   asked for in, and retries each frame after while the platform refuses it. */
+constexpr uint64_t POINTER_HOLD_MS = 500;
 
-/* Asks for the pointer for the world, and watches that the window comes to hold it (watch_pointer). */
+/* Asks for the pointer for the world, and watches that the window comes to hold it (watch_pointer):
+   from the first click while it is not held, so that clicking on does not put the watch off. */
 static void take_pointer(void)
 {
     sapp_lock_mouse(true);
-    app.pointer.asked = true;
-    app.pointer.asked_at = app.frames;
+    if (!app.pointer.asked) {
+        app.pointer.asked = true;
+        app.pointer.asked_at_ms = now_ms();
+    }
 }
 
 static void free_pointer(void)
@@ -451,7 +454,7 @@ static void free_pointer_for_ui(void)
     }
 }
 
-/* Says once on stderr when a pointer asked for is still not held `POINTER_HOLD_FRAMES` later: the
+/* Says once on stderr when a pointer asked for is still not held `POINTER_HOLD_MS` later: the
    platform refused it (another program holds the pointer, or the session lets none take it), so
    the mouse turns nothing and each click asks for it again rather than breaking or placing. */
 static void watch_pointer(void)
@@ -463,14 +466,14 @@ static void watch_pointer(void)
         app.pointer.asked = false;
         return;
     }
-    if (app.frames - app.pointer.asked_at < POINTER_HOLD_FRAMES) {
+    if (now_ms() - app.pointer.asked_at_ms < POINTER_HOLD_MS) {
         return;
     }
     app.pointer.asked = false;
     if (!app.pointer.refusal_said) {
         app.pointer.refusal_said = true;
-        fprintf(stderr, "pointer: asked for %" PRIu64 " frames ago and not held: the mouse turns nothing, and each click"
-                        " asks for it again\n", POINTER_HOLD_FRAMES);
+        fprintf(stderr, "pointer: asked for %" PRIu64 " ms ago and not held: the mouse turns nothing, and each click"
+                        " asks for it again\n", POINTER_HOLD_MS);
     }
 }
 

@@ -34,6 +34,12 @@ typedef struct Walk {
     bool held[WALK_KEYS];
     /* The facing, in turns from +z toward +x. */
     float turns;
+    /* Whether `turns` was taken from the server's facing for the player, as it is once, on the first
+       step the server has placed it and before the first input, since the server keeps a
+       character's facing between visits. The server sets the facing from the inputs alone after
+       that; one that comes to set it itself (a teleport, a respawn) needs the walk to take it
+       again, or the next input turns the player back. */
+    bool facing_heard;
     /* How far above level the player looks, in turns. It moves no one; the server hears of it with
        every input, so that others see the player look up and down. */
     float pitch_turns;
