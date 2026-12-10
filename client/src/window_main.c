@@ -375,14 +375,15 @@ static void walk_event(const sapp_event *event)
 static_assert(SAPP_KEYCODE_0 == '0' && SAPP_KEYCODE_9 == '9' && SAPP_KEYCODE_A == 'A' && SAPP_KEYCODE_Z == 'Z',
               "a digit's and a letter's key code is the character it types");
 
-/* A kit slot's key takes the slot into the hand, if the kit of the world played has the slot. */
+/* A kit slot's key takes the slot into the hand; walk_step drops it if the kit of the world played lacks
+   the slot. No content is read here: a key may come while none is held. */
 static void hand_event(const sapp_event *event)
 {
     if (event->type != SAPP_EVENTTYPE_KEY_DOWN || event->key_repeat) {
         return;
     }
     uint8_t slot = 0;
-    if (kit_key_slot(app.settings.kit_slot_keys, app.host.content->kit_slots, (uint32_t)event->key_code, &slot)) {
+    if (kit_key_slot(app.settings.kit_slot_keys, (uint32_t)event->key_code, &slot)) {
         walk_hand(&app.walk, slot);
     }
 }
