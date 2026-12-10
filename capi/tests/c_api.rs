@@ -1920,10 +1920,10 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     assert_eq!(unsafe { mork_core_frame_begin(core, 50_000_000) }, MorkResult::BadArgument);
 }
 
-/// `mork_core_write_profile` for `cause` into a path buffer of `capacity`: its result, the path and
-/// the reason.
-fn write_profile(core: *mut MorkCore, cause: u32, capacity: usize) -> (MorkResult, String, String) {
-    let gpu = CString::new("a test's GPU").expect("no NUL");
+/// `mork_core_write_profile` for `cause` into a path buffer of `capacity`, drawn by the GPU named
+/// `gpu`: its result, the path and the reason.
+fn write_profile_by(core: *mut MorkCore, cause: u32, capacity: usize, gpu: &[u8]) -> (MorkResult, String, String) {
+    let gpu = CString::new(gpu).expect("no NUL");
     let mut path = vec![b'?'.cast_signed(); 4096];
     path[4095] = 0;
     let mut why = [b'?'.cast_signed(); 1024];
@@ -1941,6 +1941,11 @@ fn write_profile(core: *mut MorkCore, cause: u32, capacity: usize) -> (MorkResul
         )
     };
     (result, text_of(&path), text_of(&why))
+}
+
+/// `write_profile_by` a test's GPU.
+fn write_profile(core: *mut MorkCore, cause: u32, capacity: usize) -> (MorkResult, String, String) {
+    write_profile_by(core, cause, capacity, b"a test's GPU")
 }
 
 #[test]
@@ -1992,6 +1997,12 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     // Whole microseconds a frame, so the summary's mean is exact.
     assert_eq!(micros, summary.mean_us * summary.count, "the rows sum to what the summary counted");
     assert!(text.contains(&format!("timing frame [{}]: ", thread_cpu::CLOCK)), "and the summary: {text}");
+    // A profile is named by its millisecond.
+    std::thread::sleep(Duration::from_millis(2));
+    let (result, path, _) = write_profile_by(core, MorkProfileCause::Key as u32, 4096, b"Radeon \xe9 \xe2\x82");
+    assert_eq!(result, MorkResult::Ok, "a GPU's name that is not UTF-8 is still its name");
+    let text = std::fs::read_to_string(&path).expect("the profile is written");
+    assert!(text.lines().any(|line| line == "gpu Radeon \u{fffd} \u{fffd}"), "{text}");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

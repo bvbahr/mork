@@ -1388,16 +1388,21 @@ impl CoreApi {
         MorkResult::Ok
     }
 
-    /// The file a profile taken now goes to, and what it says, made by `cause` with `gpu` drawing.
-    pub fn profile(&self, cause: MorkProfileCause, gpu: &str) -> (PathBuf, String) {
+    /// When a profile taken now is taken, since the Unix epoch, and the file it goes to.
+    pub fn profile_file(&self) -> (Duration, PathBuf) {
         let taken = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let content = self.actors.held().map(|(identity, _)| identity);
-        let maker = profile::Maker { cause, gpu, content, taken };
-        (self.profiles.path(taken), profile::text(&maker, self.timings, self.pool))
+        (taken, self.profiles.path(taken))
     }
 
-    /// Writes the profile `profile` made at its path, keeping the newest: what could not be removed
-    /// of the older ones on success, and the reason on a failure.
+    /// What the profile taken at `taken` says, made by `cause` with `gpu` drawing.
+    pub fn profile(&self, cause: MorkProfileCause, gpu: &str, taken: Duration) -> String {
+        let content = self.actors.held().map(|(identity, _)| identity);
+        let maker = profile::Maker { cause, gpu, content, taken };
+        profile::text(&maker, self.timings, self.pool)
+    }
+
+    /// Writes the profile `profile` made at the path `profile_file` gave, keeping the newest: what
+    /// could not be removed of the older ones on success, and the reason on a failure.
     pub fn write_profile(&self, path: &Path, text: &str) -> Result<String, CallError> {
         self.profiles.write(path, text).map_err(|why| CallError { result: MorkResult::ProfileUnwritten, why })
     }

@@ -83,7 +83,9 @@ fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) 
     writeln!(text, "host {}", machine::host().unwrap_or_else(unknown))?;
     writeln!(text, "cpu-model {}", machine::cpu_model().unwrap_or_else(unknown))?;
     writeln!(text, "threads {}", machine::threads().map_or_else(unknown, |threads| threads.to_string()))?;
-    writeln!(text, "gpu {}", maker.gpu)?;
+    // A part is a line: a line break in the driver's name would make one of its own.
+    let gpu: String = maker.gpu.chars().map(|char| if char.is_control() { ' ' } else { char }).collect();
+    writeln!(text, "gpu {gpu}")?;
     writeln!(text, "taken {}.{:09}", maker.taken.as_secs(), maker.taken.subsec_nanos())?;
     writeln!(text, "cause {}", maker.cause.name())?;
     timings.write_summaries(pool, text)?;
@@ -188,7 +190,7 @@ mod tests {
         let pool = Pool::new();
         let maker = Maker {
             cause: MorkProfileCause::Key,
-            gpu: "a GPU",
+            gpu: "a\nGPU",
             content: Some(MorkContentIdentity { structural: 1, full: 0xab }),
             taken: Duration::new(1_765_000_000, 5),
         };
@@ -196,7 +198,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "profile play, no measurement");
         assert!(lines.contains(&"content 0000000000000001 00000000000000ab"));
-        assert!(lines.contains(&"gpu a GPU"));
+        assert!(lines.contains(&"gpu a GPU"), "a line break in the GPU's name is no line of its own");
         assert!(lines.contains(&"taken 1765000000.000000005"));
         assert!(lines.contains(&"cause key"));
         for part in ["build ", "host ", "cpu-model ", "threads ", "columns: start-us "] {

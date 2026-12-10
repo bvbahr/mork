@@ -1474,9 +1474,10 @@ pub unsafe extern "C" fn mork_core_recent_frames(
 /// machine, `gpu`, the GPU that drew as the client names it, when, and `cause`, a
 /// `MorkProfileCause` code), the timings' summaries for the run so far, and the rows of the frames
 /// kept, oldest first. It removes the oldest profiles past those the client's content keeps. On
-/// `MorkResult_Ok` the file's path is written to `path`, NUL-terminated. `MorkResult_BadArgument`,
-/// with nothing written, for a code no cause has, a `gpu` null or not UTF-8, or a `path` null or
-/// with too little `capacity` for the file's path; `MorkResult_ProfileUnwritten` when the system
+/// `MorkResult_Ok` the file's path is written to `path`, NUL-terminated. `gpu` is taken as UTF-8,
+/// what is not read as the replacement character. `MorkResult_BadArgument`, with nothing written,
+/// for a code no cause has, a null `gpu`, or a `path` null or with too little `capacity` for the
+/// file's path; `MorkResult_ProfileUnwritten` when the system
 /// would not write it. `why`, when not null, is written on every return: the file and the system's
 /// error of a failure; on success what older profiles could not be removed, a line each, which the
 /// client logs; or empty.
@@ -1505,18 +1506,18 @@ pub unsafe extern "C" fn mork_core_write_profile(
     if gpu.is_null() || path.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: non-null, and the caller promises a NUL-terminated string.
-    let Ok(gpu) = unsafe { CStr::from_ptr(gpu) }.to_str() else {
-        return MorkResult::BadArgument;
-    };
+    // SAFETY: non-null, and the caller promises a NUL-terminated string. A driver's name need not be
+    // UTF-8, or may be cut inside a character, and is no less the GPU's for it.
+    let gpu = String::from_utf8_lossy(unsafe { CStr::from_ptr(gpu) }.to_bytes());
     // SAFETY: the caller guarantees the handle, `path` and `why`.
     unsafe {
         enter(core, |api| {
-            let (file, text) = api.profile(cause, gpu);
+            let (taken, file) = api.profile_file();
             // The path is the player folder's text and a name of digits, so it is text.
             let Some(file_text) = file.to_str().filter(|text| text.len() < capacity) else {
                 return MorkResult::BadArgument;
             };
+            let text = api.profile(cause, &gpu, taken);
             // SAFETY (each call below): from the caller.
             match api.write_profile(&file, &text) {
                 Ok(untidy) => {
