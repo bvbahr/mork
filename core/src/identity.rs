@@ -25,11 +25,12 @@ const STRUCTURAL_SCHEMA_DIGEST: u64 = source_digest(&STRUCTURAL_SOURCES);
 /// The source that defines the structural identity: this file, which hashes and composes it, the
 /// FNV-1a it is built from, and each content type that is `Structural`, with the numbering that says
 /// what a stored number means.
-const STRUCTURAL_SOURCES: [&[u8]; 5] = [
+const STRUCTURAL_SOURCES: [&[u8]; 6] = [
     include_bytes!("identity.rs"),
     include_bytes!("world/hash.rs"),
     include_bytes!("content/actors.rs"),
     include_bytes!("content/blocks.rs"),
+    include_bytes!("content/items.rs"),
     include_bytes!("content/worldgen.rs"),
 ];
 
@@ -51,12 +52,13 @@ impl MorkContentIdentity {
     /// destructured without `..`, so one added to it does not compile until it is fed here.
     pub fn of(shared: &SharedContent) -> Self {
         // The payload is the files' text, which are identified by their values.
-        let SharedContent { blocks, worldgen, actors, assets, dolls, time, payload: _ } = shared;
+        let SharedContent { blocks, worldgen, actors, assets, dolls, time, items, payload: _ } = shared;
         let mut structural = IdentityHasher::new();
         structural.u64(STRUCTURAL_SCHEMA_DIGEST);
         blocks.feed_structural(&mut structural);
         worldgen.feed_structural(&mut structural);
         actors.feed_structural(&mut structural);
+        items.feed_structural(&mut structural);
         // The full digest continues from the structural one, so it covers everything it does.
         let mut full = structural;
         blocks.feed_tunable(&mut full);
@@ -65,6 +67,7 @@ impl MorkContentIdentity {
         assets.feed_tunable(&mut full);
         dolls.feed_tunable(&mut full);
         time.feed_tunable(&mut full);
+        items.feed_tunable(&mut full);
         Self { structural: structural.finish(), full: full.finish() }
     }
 }

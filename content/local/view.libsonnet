@@ -6,7 +6,7 @@
   "light": { "falloff": 0.8, "floor": 0.04, "occluded": 0.55, "faces": [0.8, 0.8, 0.5, 1.0, 0.65, 0.65] },
   "actor_light": { "sun": 0.9, "sky_below": 0.18, "sky_above": 0.38, "sun_from": [0.45, 0.8, 0.35] },
   "camera": {
-    "near_m": 0.1,
+    "near_m": 0.05,
     "travel_ms": 2500,
     "viewpoints": [
       { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },

@@ -36,7 +36,7 @@ owner's play before the slice deepens.
 | How a drawn piece follows the replica | `core/src/replica.rs` (replica.rs:7–17, 1698–1745) | A mesh is made on a worker from the chunk slots it pins and is drawn until its successor is done: the picture is always of a state the replica had, a job behind the newest. |
 | The never-darker check | `core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it` | A CPU test of mesh corners against the sim; the GPU check is backlog (B-3KNEWSGNVUHM32VD), the spike's at 06f11ca. |
 | Actors' light | `client/src/actors_render.c`, `view.json` `actor_light` | Lit by a fixed sun and sky, not by the light levels; drawn the same by day, by night and in a cave. |
-| The actors a client is told of | `server/src/actors.rs#Interest`, `protocol::MAX_ACTORS` | Those within the server's interest (96 m by 48 m in the local set), nearest first, at most `MAX_ACTORS` (35 at 32 bytes an actor), its own always. |
+| The actors a client is told of | `server/src/actors.rs#Interest`, `protocol::MAX_ACTORS` | Those within the server's interest (96 m by 48 m in the local set), nearest first, at most `MAX_ACTORS` (31 at 36 bytes an actor), its own always. |
 | The actors a client draws | `capi/src/remotes.rs` | At most `remote_actors` (16) and only of kinds it has: an actor told of may be left undrawn (remotes.rs:103–122). |
 | The kit | `server/src/characters.rs#Kit` | An empty struct in each character, waiting for this slice; a character may be replaced by a stranger's (characters.rs:90–101). |
 | Items | none | No content type, no number on the wire. D-KXNRJ3JUHPPXMNEZ already names items among what peers number. |
@@ -211,9 +211,8 @@ and its hand (the milestone's 11a: "its kit does once slice 10 gives it items").
 the item number of the wielded slot or 0, set when the character's actor enters the world and when the hand changes
 (Part 4); actors that are not players hold 0 until a kind is given a kit.
 
-**The wire.** `ActorWire` gains `wielded: u8`: `ACTOR_BYTES` 32 → 33, `MAX_ACTORS` 35 → 34, above the assert of
-31 (protocol.rs:138), which holds while an actor takes at most 36 bytes; slice/avatar's planned bytes are counted
-against it by whichever lands second. The actor's pitch is already in its state, which a cone needs.
+**The wire.** `ActorWire` gains `wielded: u8`: after slice/avatar's last build, `ACTOR_BYTES` 35 → 36 and `MAX_ACTORS`
+32 → 31, exactly the assert's floor, so another actor byte needs a decision first (L-LV4XWVD3MPHJB3NI). The actor's pitch is already in its state, which a cone needs.
 
 **The client's core.** Each actor told of carries its `wielded`, its own player's too, from the server's actors
 frame, not predicted (prediction is slices 8 and 9).
@@ -418,7 +417,7 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | GPU: the slots' mirror and its staging | `terrain.c`, as the pages' (terrain.c:188–197, 310) | `MAX_ACTORS` × a slot's bytes, twice | renderer init |
 | GPU: the check's target and readback | `terrain.c`, in check runs only | the render size × 16 bytes | renderer init |
 
-At `MAX_ACTORS` 34 the point grids are 1.9 MB in the session block and 1.9 MB on the GPU with its staging, the
+At `MAX_ACTORS` 34 (31 since task/kit; task/glow measured its slots at 1.77 MB) the point grids were 1.9 MB in the session block and 1.9 MB on the GPU with its staging, the
 beams' boxes 4.9 MB and 4.9 MB: within the memory budget's 2 GiB and 1 GiB. Each footprint is stated at its freeze and counted by the
 allocation tests, which also run a session's load, its release and worker completions, not only steady pumps.
 

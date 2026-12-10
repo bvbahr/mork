@@ -5,25 +5,37 @@
 //! no seat plays and that has not been played long enough to be kept for good, and is declined when
 //! there is none. Keys cost nothing to make, so without that, keys that join once and go would
 //! fill the table and lock every new player out. What each character keeps is plain data, apart
-//! from which seat plays it, so that saving the table is writing it out.
+//! from which seat plays it, so that saving the table is writing it out. A character's kit is its row
+//! of the kit table beside it, sized from the items content's slots (DESIGN part 2 of slice/night), so
+//! that a character stays of one size whatever a kit holds.
 
 use mork_core::actors::position::MorkPosition;
+use mork_core::content::SpawnKit;
 use mork_core::movement::ActorState;
 use mork_core::net::trust::Fingerprint;
 
-/// What a character holds. Nothing yet: items come with the slice that adds them, and they live
-/// here, so that whatever keeps a character keeps them with it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Kit {}
+/// What a character has, slot by slot: an item number in each, 0 an empty slot, and the slot it
+/// wields; an empty slot wielded is an empty hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Kit<'a> {
+    pub(crate) items: &'a [u8],
+    pub(crate) wielded_slot: u8,
+}
 
-/// What the server keeps of one player between its sessions.
+impl Kit<'_> {
+    /// The item in the wielded slot, 0 for an empty hand.
+    pub(crate) fn wielded(&self) -> u8 {
+        self.items[usize::from(self.wielded_slot)]
+    }
+}
+
+/// What the server keeps of one player between its sessions, besides its kit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Character {
     pub(crate) player: Fingerprint,
     pub(crate) position: MorkPosition,
     /// Which way the character faces, in 65536ths of a turn.
     pub(crate) yaw: u16,
-    pub(crate) kit: Kit,
     /// Ticks the character has been played, over the sessions that have ended.
     pub(crate) played: u64,
 }
@@ -61,22 +73,60 @@ pub(crate) enum Placed {
     Replaced(CharacterId),
 }
 
+/// The kits of the characters, a row for every place in the table, by the same index: each row's
+/// items, `slots` of them, and its wielded slot. Made with the table, so it is never full on its own.
+struct Kits {
+    slots: usize,
+    items: Box<[u8]>,
+    wielded: Box<[u8]>,
+}
+
+impl Kits {
+    fn new(capacity: usize, slots: usize) -> Self {
+        Self {
+            slots,
+            items: vec![0; capacity * slots].into_boxed_slice(),
+            wielded: vec![0; capacity].into_boxed_slice(),
+        }
+    }
+
+    fn get(&self, id: CharacterId) -> Kit<'_> {
+        Kit { items: &self.items[id * self.slots..][..self.slots], wielded_slot: self.wielded[id] }
+    }
+
+    /// Writes the row of `id` whole as `spawn`, its first slot wielded, so nothing of the kit it held survives.
+    fn reset(&mut self, id: CharacterId, spawn: &SpawnKit) {
+        self.items[id * self.slots..][..self.slots].copy_from_slice(spawn.items());
+        self.wielded[id] = 0;
+    }
+}
+
 pub(crate) struct Characters {
     kept: Vec<Character>,
     /// The seat that plays each character, by the same index, while one does.
     seats: Vec<Option<Seated>>,
+    kits: Kits,
+    /// What a new character's kit is.
+    spawn_kit: SpawnKit,
     /// Ticks of play after which a character is kept for good.
     keep_after: u64,
 }
 
 impl Characters {
-    pub(crate) fn new(capacity: usize, keep_after_ticks: u64) -> Self {
-        Self { kept: Vec::with_capacity(capacity), seats: Vec::with_capacity(capacity), keep_after: keep_after_ticks }
+    pub(crate) fn new(capacity: usize, keep_after_ticks: u64, spawn_kit: SpawnKit) -> Self {
+        Self {
+            kept: Vec::with_capacity(capacity),
+            seats: Vec::with_capacity(capacity),
+            kits: Kits::new(capacity, spawn_kit.slots()),
+            spawn_kit,
+            keep_after: keep_after_ticks,
+        }
     }
 
-    /// The heap of a table made for `capacity` characters.
-    pub(crate) const fn bytes(capacity: usize) -> usize {
-        capacity * (size_of::<Character>() + size_of::<Option<Seated>>())
+    /// The heap of a table made for `capacity` characters whose kits have `kit_slots` slots: each
+    /// character's row of the kit table is a byte a slot and its wielded slot's.
+    pub(crate) const fn bytes(capacity: usize, kit_slots: usize) -> usize {
+        capacity * (size_of::<Character>() + size_of::<Option<Seated>>() + kit_slots + 1)
     }
 
     /// The character of `player`, if it has one here.
@@ -84,20 +134,24 @@ impl Characters {
         self.kept.iter().position(|character| character.player == player)
     }
 
-    /// A new character for `player`, entering as `state`: in a place of its own while the table
-    /// has one, else in the place of the character `replaceable` names; none when there is none.
+    /// A new character for `player`, entering as `state` with the spawn kit: in a place of its own
+    /// while the table has one, else in the place of the character `replaceable` names, whose kit
+    /// goes with it; none when there is none.
     pub(crate) fn create(&mut self, player: Fingerprint, state: &ActorState) -> Option<Placed> {
-        let mut character =
-            Character { player, position: MorkPosition::default(), yaw: 0, kit: Kit::default(), played: 0 };
+        let mut character = Character { player, position: MorkPosition::default(), yaw: 0, played: 0 };
         character.keep(state);
-        if self.kept.len() < self.kept.capacity() {
+        let placed = if self.kept.len() < self.kept.capacity() {
             self.kept.push(character);
             self.seats.push(None);
-            return Some(Placed::Added(self.kept.len() - 1));
-        }
-        let id = self.replaceable()?;
-        self.kept[id] = character;
-        Some(Placed::Replaced(id))
+            Placed::Added(self.kept.len() - 1)
+        } else {
+            let id = self.replaceable()?;
+            self.kept[id] = character;
+            Placed::Replaced(id)
+        };
+        let (Placed::Added(id) | Placed::Replaced(id)) = placed;
+        self.kits.reset(id, &self.spawn_kit);
+        Some(placed)
     }
 
     /// The character a player new to a full table takes the place of: of those no seat plays and
@@ -116,6 +170,11 @@ impl Characters {
 
     pub(crate) fn get(&self, id: CharacterId) -> &Character {
         &self.kept[id]
+    }
+
+    /// The character's kit, which it keeps across its sessions.
+    pub(crate) fn kit(&self, id: CharacterId) -> Kit<'_> {
+        self.kits.get(id)
     }
 
     /// The seat that plays the character, while one does.
@@ -154,6 +213,27 @@ mod tests {
         Fingerprint([byte; 32])
     }
 
+    /// The test content's spawn kit.
+    fn spawn_kit() -> SpawnKit {
+        crate::block::test_shared().items().spawn_kit()
+    }
+
+    /// A table of `capacity` characters with the test content's spawn kit.
+    fn new_table(capacity: usize) -> Characters {
+        Characters::new(capacity, KEEP_AFTER, spawn_kit())
+    }
+
+    /// Gives the character a kit of its own, unlike the spawn kit, and wields its last slot, as play
+    /// will once a hand can change.
+    fn change_kit(table: &mut Characters, id: CharacterId) {
+        let slots = table.kits.slots;
+        for (slot, item) in table.kits.items[id * slots..][..slots].iter_mut().enumerate() {
+            *item = u8::try_from(slot).expect("few") + 7;
+        }
+        table.kits.wielded[id] = u8::try_from(slots - 1).expect("few");
+        assert_ne!(table.kit(id), Kit { items: spawn_kit().items(), wielded_slot: 0 });
+    }
+
     fn at(x: i32) -> ActorState {
         ActorState {
             position: MorkPosition { chunk: [x, 0, 0], offset: [0.5; 3] },
@@ -171,7 +251,7 @@ mod tests {
 
     /// A table of `capacity` characters, each played once for the ticks given, in turn.
     fn played(capacity: usize, ticks: &[u64]) -> Characters {
-        let mut table = Characters::new(capacity, KEEP_AFTER);
+        let mut table = new_table(capacity);
         for (index, &ticks) in ticks.iter().enumerate() {
             let id = added(table.create(player(u8::try_from(index).expect("few") + 1), &at(0)));
             table.take_up(id, 0, 1000);
@@ -182,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_character_is_found_by_its_player_and_enters_where_it_was_kept_at_rest() {
-        let mut table = Characters::new(2, KEEP_AFTER);
+        let mut table = new_table(2);
         let id = added(table.create(player(1), &at(3)));
         assert_eq!(table.find(player(1)), Some(id));
         assert_eq!(table.find(player(2)), None);
@@ -196,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_character_is_played_from_one_seat_until_let_go_and_counts_its_play() {
-        let mut table = Characters::new(1, KEEP_AFTER);
+        let mut table = new_table(1);
         let id = added(table.create(player(1), &at(0)));
         assert_eq!(table.seat(id), None);
         table.take_up(id, 3, 10);
@@ -206,6 +286,38 @@ mod tests {
         table.take_up(id, 1, 40);
         table.let_go(id, 45);
         assert_eq!(table.get(id).played, 20, "both sessions count");
+    }
+
+    #[test]
+    fn a_new_character_has_the_spawn_kit_with_its_first_slot_wielded() {
+        let spawn = spawn_kit();
+        assert!(spawn.items()[0] != 0, "the test content's spawn kit wields an item first");
+        let mut table = new_table(2);
+        let id = added(table.create(player(1), &at(0)));
+        assert_eq!(table.kit(id), Kit { items: spawn.items(), wielded_slot: 0 });
+        assert_eq!(table.kit(id).wielded(), spawn.items()[0]);
+    }
+
+    #[test]
+    fn a_character_taken_up_again_keeps_its_kit_and_its_hand() {
+        let mut table = new_table(1);
+        let id = added(table.create(player(1), &at(0)));
+        table.take_up(id, 0, 10);
+        change_kit(&mut table, id);
+        let changed = (table.kit(id).items.to_vec(), table.kit(id).wielded_slot);
+        table.keep(id, &at(4));
+        table.let_go(id, 20);
+        assert_eq!(table.find(player(1)), Some(id));
+        table.take_up(id, 0, 30);
+        assert_eq!((table.kit(id).items.to_vec(), table.kit(id).wielded_slot), changed);
+    }
+
+    #[test]
+    fn a_character_put_in_the_place_of_another_starts_with_the_spawn_kit_and_its_first_slot_wielded() {
+        let mut table = played(1, &[0]);
+        change_kit(&mut table, 0);
+        assert_eq!(table.create(player(9), &at(0)), Some(Placed::Replaced(0)));
+        assert_eq!(table.kit(0), Kit { items: spawn_kit().items(), wielded_slot: 0 }, "nothing of the kit survives");
     }
 
     #[test]

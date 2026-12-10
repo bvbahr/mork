@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MorkHabitusTable, ServerContent};
+use mork_core::content::{MorkHabitusTable, ServerContent, SpawnKit};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
@@ -49,6 +49,8 @@ pub struct ServerOptions {
     /// welcome tells (`Message::Welcome`): the content's day start (`Day::start_ms`) until a save
     /// keeps the game time (slice 11b).
     pub game_time_at_start_ms: u64,
+    /// The kit a new character starts with, from the items content, whose slots size the kit table.
+    pub spawn_kit: SpawnKit,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
@@ -67,11 +69,11 @@ pub struct ServerOptions {
     pub log: fn(fmt::Arguments<'_>),
 }
 
-/// The bytes the server allocates at start for `content` and a shared content's payload of
-/// `payload_bytes`, which the capacities and the payload's length alone decide. The network
-/// runtime's and the transport's heap, and the threads' stacks, are not in it.
-pub fn block_bytes(content: &ServerContent, payload_bytes: usize) -> usize {
-    Block::bytes(content, payload_bytes)
+/// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
+/// content's payload of `payload_bytes`, which the capacities and the payload's length alone
+/// decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
+pub fn block_bytes(content: &ServerContent, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
+    Block::bytes(content, spawn_kit, payload_bytes)
 }
 
 pub struct Server {

@@ -49,8 +49,10 @@ is bounded through its hello and its payload's send by `content_patience_ms`. Ma
 wire re-pinned. A second review's findings are fixed: the announcement's send and a server's decline are within
 the join's bound, the server reads only a client's tags, every decline-carrying failure has a path-free detail of
 its own, the C client retries a full queue at its content stage; the suite's time this unit adds is cut from about
-18 s to about 6 s of test time. Next: CI on linux and windows within its budget, then the lead's review and
-merge.
+18 s to about 6 s of test time. Main (f6f20481: task/kit, task/first-person, task/glow) is merged in, the wire
+re-pinned and the server block sized for the kit table and the payload both. Next: CI on linux and windows
+within its budget, then the lead's review and merge. The Harvest's one-patience decision awaits the owner's
+call `hello-patience` (drive-calls/2026-12-10-spawn-fetch, dert shelf).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -124,6 +126,15 @@ merge.
   settling 100 ms and their fetches four at once, three measured rounds. A connection closed without waiting out
   its draining was tried and dropped: the next round's connections then overlap the last's on the server, whose
   heap steps 166 KB.
+- Merge of main f6f20481 (kit, first-person, glow): the wire re-pinned to 11_926_975_357_993_020_552; the server
+  block sized for the kit table and the payload both (`Block::bytes(content, spawn_kit, payload_bytes)`); the
+  payload is seven shared files, items.json last. `mise run check` ok. Two full `mise run test` runs at load 10
+  to 23: the first 688/695, the cache scenarios' six-file payload check failing (fixed) and five world tests
+  aborting under load, which pass alone; the second 693/695, `a_join_among_seven_idle_players_misses_no_tick` and
+  `the_client_view_distance_walked_in_a_straight_line_holds_the_budgets` aborting, both passing alone; the
+  suite's later steps run by hand in its order all exit 0 (doc tests, client, unit and ui on linux and asan, the
+  three window steps). `scripts/walkers.sh` and `scripts/action.sh` with MORK_SOFTWARE_RENDER=1 exit 0, the
+  shots showing the gaits and blocks placed.
 - The perf line: `mise run deploy U-5JJYJFLI2AKXQB5K client-test` at 6a365cb438 (exit 0; logs under
   `$MORK_OUT/deploy/U-5JJYJFLI2AKXQB5K-6a365cb438/client-test/`), one visit each, client-test being evidence and
   not a quiet-host measurement.
@@ -196,3 +207,4 @@ merge.
 - 2026-12-10 second review: the announcement's and the decline's sends under the join's bound, the stalled
   peers one scenario, client tags only, path-free decline details, the C client's content stage through a full
   queue; the suite's added time cut
+- 2026-12-10 merged main (f6f20481): kit, first-person and glow beside the content stage; the wire re-pinned

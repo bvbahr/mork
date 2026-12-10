@@ -82,7 +82,8 @@ void actors_scene_report(const ActorsScene *scene)
            load.bones);
 }
 
-bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye)
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye,
+                         const MorkFirstPersonEye *first_person)
 {
     if (!scene->started && !start(scene, corner)) {
         return false;
@@ -90,7 +91,7 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
     CpuScope script = cpu_scope_begin();
     bool scripted = crowd_script(&scene->crowd, dt);
     cpu_scope_end(scene->core, MorkTiming_ActorsScript, script);
-    if (!scripted || core_failed(mork_core_actors_pump(scene->core, dt, eye), "the actors' pump")) {
+    if (!scripted || core_failed(mork_core_actors_pump(scene->core, dt, eye, first_person), "the actors' pump")) {
         return false;
     }
     scene->composed = !core_failed(mork_core_actors_view(scene->core, &scene->view), "the actors' view");

@@ -26,6 +26,7 @@ pub struct DollContent {
     pub lower_body: LowerBodyContent,
     pub pitch: PitchContent,
     pub action: ActionContent,
+    pub first_person: FirstPersonContent,
 }
 
 /// The most a cross-fade may take: past it a jump has landed before its pose has arrived.
@@ -79,6 +80,15 @@ pub struct ActionContent {
     pub bone: String,
     pub fade_ms: u32,
     pub aim: ActionAimContent,
+}
+
+/// How the player's own doll is drawn seen from its eyes: the bones in `hides` collapse to their joints, so no part
+/// of what they carry is drawn around the eye. Asset resolution checks each is a bone of the rig, that the eye's bone
+/// is among them, and that every bone below one of them is too (`doll::read_first_person`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FirstPersonContent {
+    pub hides: Vec<String>,
 }
 
 /// The striking shoulder of each build's clip.
@@ -172,7 +182,8 @@ impl Identified for DollsContent {
         let Self { kinds } = self;
         into.texts(kinds.keys().map(String::as_str));
         for doll in kinds.values() {
-            let DollContent { clips, airborne: AirborneContent { fade_ms }, lower_body, pitch, action } = doll;
+            let DollContent { clips, airborne: AirborneContent { fade_ms }, lower_body, pitch, action, first_person } =
+                doll;
             let RoleMapFields { idle, gaits, rising, falling, landing, breaking, placing } = &**clips;
             idle.feed(into);
             into.u32(u32::try_from(gaits.len()).expect("a content list is short"));
@@ -201,6 +212,8 @@ impl Identified for DollsContent {
             into.u32(*fade_ms);
             into.text(breaking);
             into.text(placing);
+            let FirstPersonContent { hides } = first_person;
+            into.texts(hides.iter().map(String::as_str));
         }
     }
 }

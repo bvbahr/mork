@@ -10,10 +10,12 @@
 //!   quads are its), a link each to the next page of the same mesh, the free page stack, and the
 //!   pages' quads, `PAGE_QUADS` each. The client mirrors headers and quads on the GPU one to one,
 //!   so a page is drawn from where it is;
+//! - one `LightHeader` per light slot, `LIGHT_SLOTS` of them, then two carried lights' bytes per
+//!   slot (`world::light::CARRIED_LIGHT_BYTES`): the one published and the one its next job writes;
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
-//! - A task's record (a chunk slot, a column record or a mesh slot) is the API thread's while
+//! - A task's record (a chunk slot, a column record, a mesh slot or a light slot) is the API thread's while
 //!   Free or delivered, and one worker's from Queued until it publishes a terminal state with a
 //!   release store. The API thread may say meanwhile that it no longer wants the task done,
 //!   which a worker that has not begun it heeds.
@@ -40,9 +42,14 @@ use std::sync::atomic::{
 
 use crate::actors::arena::Arena;
 use crate::content::MAX_SLOTS;
+use crate::protocol::MAX_ACTORS;
 use crate::replica::Tables;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
-use crate::world::light::{ColumnTops, NEIGHBOUR_COLUMNS, NEIGHBOURS};
+use crate::world::coords::{AREA, VoxelPos};
+use crate::world::light::{
+    ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
+    NEIGHBOURS, NO_TOP,
+};
 use crate::world::mesh::Quad;
 use crate::world::sky::Heights;
 use crate::world::worldgen::MorkWorldgen;
@@ -73,8 +80,18 @@ const _: () = {
 pub const MAX_MESH_PAGES: u32 = 1 << 18;
 /// The end of a mesh's chain of pages, and a mesh that has none.
 pub const NO_PAGE: u32 = u32::MAX;
-/// A neighbour a mesh job has no chunk of: its voxels are what the column tops make of them.
+/// A neighbour a mesh job has no chunk of: its voxels are what the column tops make of them. Also a
+/// column a light job has no record of, which it takes as open sky (`OPEN_TOPS`).
 pub const NO_SLOT: u32 = u32::MAX;
+/// The light slots a session holds: one for each actor a frame of the server can tell of, whether
+/// or not the client draws it (slice/night DESIGN part 3).
+#[allow(clippy::cast_possible_truncation)] // an actor count is a byte
+pub const LIGHT_SLOTS: u32 = MAX_ACTORS as u32;
+/// The bytes of one of a light slot's buffers: a carried light's, at the block's alignment.
+pub const LIGHT_BUFFER_BYTES: usize = CARRIED_LIGHT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
+/// The tops of a column no chunk the client wants is lit from, which a light job reads as open sky:
+/// the brightest it can be, so a light near the held volume's edge is never darker for want of it.
+pub static OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
 
 /// What the client asks of a session: how many chunks it holds resident, the spare slots in which
 /// a chunk's next version is built while its current one is in use, how many actors it draws, the
@@ -112,13 +129,14 @@ pub enum InitError {
     BadBlock,
 }
 
-/// What a worker is asked to do, and the record it is done in: a chunk slot, a mesh slot or a
-/// column record. It travels the queues as one word, its kind in the top bits.
+/// What a worker is asked to do, and the record it is done in: a chunk slot, a mesh slot, a
+/// column record or a light slot. It travels the queues as one word, its kind in the top bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     Chunk(u32),
     Mesh(u32),
     Column(u32),
+    Light(u32),
 }
 
 const TASK_KIND_SHIFT: u32 = 30;
@@ -131,6 +149,7 @@ impl Task {
             Self::Chunk(index) => index,
             Self::Mesh(index) => 1 << TASK_KIND_SHIFT | index,
             Self::Column(index) => 2 << TASK_KIND_SHIFT | index,
+            Self::Light(index) => 3 << TASK_KIND_SHIFT | index,
         }
     }
 
@@ -140,6 +159,7 @@ impl Task {
             0 => Self::Chunk(index),
             1 => Self::Mesh(index),
             2 => Self::Column(index),
+            3 => Self::Light(index),
             _ => unreachable!("a task word is one `encode` made"),
         }
     }
@@ -231,6 +251,25 @@ pub struct ColumnJob {
     pub x: i32,
     pub z: i32,
     pub mode: ColumnMode,
+}
+
+/// What a worker is asked to light in a light slot: the box around one actor's body, for the
+/// light the body stands in and, when it carries a light, the grid of that light around its eye.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LightJob {
+    pub body: Body,
+    /// The voxel the carried light floods from.
+    pub eye: VoxelPos,
+    /// The carried light's level; 0 for none, when only the actor light is found.
+    pub level: u8,
+    /// Which of the slot's two buffers the grid is written to.
+    pub buffer: u32,
+    /// The chunk slot of each chunk of the box, by `light::box_chunk`; `NO_SLOT` for one the client
+    /// does not hold.
+    pub sources: [u32; ACTOR_BOX_CHUNKS],
+    /// The column record of each chunk column of the box, by `light::box_column`; `NO_SLOT` for one
+    /// the client follows no column of.
+    pub columns: [u32; ACTOR_BOX_COLUMNS],
 }
 
 /// The tops a column job changed, as the range of heights they moved among: those between the
@@ -365,7 +404,22 @@ struct ColumnHeader {
     changed: [AtomicI32; 2],
 }
 
+#[repr(C, align(64))]
+struct LightHeader {
+    ticket: Ticket,
+    /// The body's lowest and highest voxel, x, y, z each.
+    body: [AtomicI32; 6],
+    eye: [AtomicI32; 3],
+    level: AtomicU32,
+    buffer: AtomicU32,
+    /// The worker's output: the actor light, sky in the high nibble.
+    lit: AtomicU32,
+    sources: [AtomicU32; ACTOR_BOX_CHUNKS],
+    columns: [AtomicU32; ACTOR_BOX_COLUMNS],
+}
+
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<LightHeader>() == 7 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
 
@@ -420,6 +474,8 @@ struct Layout {
     page_links_offset: usize,
     free_pages_offset: usize,
     pages_offset: usize,
+    lights_offset: usize,
+    light_buffers_offset: usize,
     tables_offset: usize,
     tables_bytes: usize,
     total: usize,
@@ -448,6 +504,8 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         page_links_offset: region(pages * size_of::<u32>()),
         free_pages_offset: region(pages * size_of::<u32>()),
         pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>()),
+        lights_offset: region(LIGHT_SLOTS as usize * size_of::<LightHeader>()),
+        light_buffers_offset: region(LIGHT_SLOTS as usize * 2 * LIGHT_BUFFER_BYTES),
         tables_offset: region(tables_bytes),
         tables_bytes,
         total: at,
@@ -489,6 +547,7 @@ impl Session {
             block.write_bytes(0, layout.payloads_offset);
             block.add(layout.columns_offset).write_bytes(0, layout.tops_offset - layout.columns_offset);
             block.add(layout.meshes_offset).write_bytes(0, layout.page_headers_offset - layout.meshes_offset);
+            block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -565,12 +624,26 @@ impl Session {
         unsafe { &*self.record(self.layout.columns_offset, self.columns, column) }
     }
 
+    fn light_header(&self, light: u32) -> &LightHeader {
+        // SAFETY: a header region, set up by init.
+        unsafe { &*self.record(self.layout.lights_offset, LIGHT_SLOTS, light) }
+    }
+
     fn ticket(&self, task: Task) -> &Ticket {
         match task {
             Task::Chunk(slot) => &self.header(slot).ticket,
             Task::Mesh(mesh) => &self.mesh_header(mesh).ticket,
             Task::Column(column) => &self.column_header(column).ticket,
+            Task::Light(light) => &self.light_header(light).ticket,
         }
+    }
+
+    /// Buffer `buffer` of light slot `light`, `CARRIED_LIGHT_BYTES` long.
+    fn light_buffer_ptr(&self, light: u32, buffer: u32) -> *mut u8 {
+        assert!(light < LIGHT_SLOTS && buffer < 2, "light slot {light}'s buffer {buffer} is outside the session");
+        let at = (light as usize * 2 + buffer as usize) * LIGHT_BUFFER_BYTES;
+        // SAFETY: init reserved two buffers per light slot inside the block.
+        unsafe { self.base.add(self.layout.light_buffers_offset + at) }
     }
 
     fn payload(&self, slot: u32) -> *mut u8 {
@@ -633,6 +706,21 @@ impl Session {
         let header = self.column_header(column);
         let [x, z] = header.column.each_ref().map(|axis| axis.load(Relaxed));
         ColumnJob { seed: header.seed.load(Relaxed), x, z, mode: ColumnMode::from_raw(header.mode.load(Relaxed)) }
+    }
+
+    /// The job a light slot was given.
+    pub fn light_job(&self, light: u32) -> LightJob {
+        let header = self.light_header(light);
+        let [lx, ly, lz, hx, hy, hz] = header.body.each_ref().map(|axis| axis.load(Relaxed));
+        let [ex, ey, ez] = header.eye.each_ref().map(|axis| axis.load(Relaxed));
+        LightJob {
+            body: Body { low: VoxelPos::new(lx, ly, lz), high: VoxelPos::new(hx, hy, hz) },
+            eye: VoxelPos::new(ex, ey, ez),
+            level: u8::try_from(header.level.load(Relaxed)).expect("a light level was stored"),
+            buffer: header.buffer.load(Relaxed),
+            sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
+            columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
+        }
     }
 
     /// The tops a delivered Ready column job moved.
@@ -753,6 +841,28 @@ impl ApiSide {
         })
     }
 
+    pub fn request_light(&self, light: u32, job: &LightJob, now_ns: u64) -> bool {
+        let header = self.light_header(light);
+        self.request(Task::Light(light), now_ns, || {
+            let Body { low, high } = job.body;
+            for (cell, axis) in header.body.iter().zip([low.x, low.y, low.z, high.x, high.y, high.z]) {
+                cell.store(axis, Relaxed);
+            }
+            for (cell, axis) in header.eye.iter().zip([job.eye.x, job.eye.y, job.eye.z]) {
+                cell.store(axis, Relaxed);
+            }
+            header.level.store(u32::from(job.level), Relaxed);
+            header.buffer.store(job.buffer, Relaxed);
+            header.lit.store(0, Relaxed);
+            for (cell, source) in header.sources.iter().zip(job.sources) {
+                cell.store(source, Relaxed);
+            }
+            for (cell, column) in header.columns.iter().zip(job.columns) {
+                cell.store(column, Relaxed);
+            }
+        })
+    }
+
     /// Undoes a request whose job the queue refused.
     pub fn unrequest(&self, task: Task) {
         let ticket = self.ticket(task);
@@ -823,6 +933,18 @@ impl ApiSide {
             let bytes = unsafe { std::slice::from_raw_parts(self.payload(slot), self.width.chunk_bytes()) };
             self.width.block(bytes, index)
         })
+    }
+
+    /// The actor light a delivered Ready light job found.
+    pub fn actor_light(&self, light: u32) -> ActorLight {
+        let lit = self.light_header(light).lit.load(Relaxed);
+        ActorLight { sky: (lit >> 4 & 0x0f) as u8, block: (lit & 0x0f) as u8 }
+    }
+
+    /// Buffer `buffer` of light slot `light`: a carried light's grid and its pooled copies. One a
+    /// delivered Ready job wrote is untouched until a job is requested to write it again.
+    pub fn light_buffer(&self, light: u32, buffer: u32) -> *const u8 {
+        self.light_buffer_ptr(light, buffer).cast_const()
     }
 
     /// The mesh a delivered Ready mesh slot holds.
@@ -925,6 +1047,22 @@ impl WorkerSide<'_> {
         unsafe { &*self.session.heights(column) }
     }
 
+    /// The buffer a light job writes its carried light to.
+    ///
+    /// # Safety
+    /// The light slot is Writing and owned by the calling worker, and the API thread reads the
+    /// buffer only once the job is delivered.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn light_buffer_mut(&self, light: u32, buffer: u32) -> &mut [u8] {
+        // SAFETY: from the caller; the buffer is `CARRIED_LIGHT_BYTES` long inside the block.
+        unsafe { std::slice::from_raw_parts_mut(self.session.light_buffer_ptr(light, buffer), CARRIED_LIGHT_BYTES) }
+    }
+
+    /// Says what light the light job found its actor's body stands in.
+    pub fn set_actor_light(&self, light: u32, lit: ActorLight) {
+        self.session.light_header(light).lit.store(u32::from(lit.sky) << 4 | u32::from(lit.block), Relaxed);
+    }
+
     /// Says which tops the column job moved.
     pub fn set_changed(&self, column: u32, changed: TopsChanged) {
         let header = self.session.column_header(column);
@@ -988,7 +1126,6 @@ impl WorkerSide<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::coords::AREA;
     use std::alloc::{Layout as AllocLayout, alloc_zeroed, dealloc};
 
     /// A palette of `kinds` blocks, for the footprint, which reads nothing else of it.
@@ -1018,6 +1155,13 @@ mod tests {
         let narrow = footprint(&SPEC, &palette(256)).expect("accepted");
         let wide = footprint(&SPEC, &palette(257)).expect("accepted");
         assert_eq!(wide - narrow, 5 * 4096, "five slots, each one byte a voxel wider");
+        let lights = layout(&SPEC, VoxelWidth::for_kinds(256).expect("a width"));
+        let lights = lights.expect("accepted");
+        assert_eq!(
+            (lights.light_buffers_offset - lights.lights_offset, lights.tables_offset - lights.light_buffers_offset),
+            (LIGHT_SLOTS as usize * 7 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 2 * LIGHT_BUFFER_BYTES),
+            "the block holds every light slot, its header and its two buffers"
+        );
         for refused in [
             MorkSessionSpec { resident_chunks: 0, spare_slots: 0, ..SPEC },
             MorkSessionSpec { spare_slots: 0, ..SPEC },
@@ -1032,7 +1176,7 @@ mod tests {
 
     #[test]
     fn a_task_survives_its_trip_through_a_word() {
-        for task in [Task::Chunk(0), Task::Mesh(MAX_SLOTS - 1), Task::Column(7)] {
+        for task in [Task::Chunk(0), Task::Mesh(MAX_SLOTS - 1), Task::Column(7), Task::Light(LIGHT_SLOTS - 1)] {
             assert_eq!(Task::decode(task.encode()), task);
         }
     }
@@ -1074,6 +1218,22 @@ mod tests {
         let worker = unsafe { api.worker_side() };
         // SAFETY: as above.
         assert_eq!(unsafe { worker.column_input(3) }, &[7; AREA]);
+        let light = LightJob {
+            body: Body { low: VoxelPos::new(-3, 4, -5), high: VoxelPos::new(-2, 7, -4) },
+            eye: VoxelPos::new(-2, 7, -4),
+            level: 8,
+            buffer: 1,
+            sources: std::array::from_fn(|n| if n % 3 == 0 { NO_SLOT } else { u32::try_from(n).expect("few") }),
+            columns: std::array::from_fn(|c| u32::try_from(c).expect("few")),
+        };
+        assert!(api.request_light(LIGHT_SLOTS - 1, &light, 14));
+        assert_eq!(api.light_job(LIGHT_SLOTS - 1), light);
+        worker.set_actor_light(LIGHT_SLOTS - 1, ActorLight { sky: 12, block: 7 });
+        assert_eq!(api.actor_light(LIGHT_SLOTS - 1), ActorLight { sky: 12, block: 7 });
+        // SAFETY: as above; the job is the test's own.
+        unsafe { worker.light_buffer_mut(LIGHT_SLOTS - 1, 1) }.fill(9);
+        // SAFETY: the buffer was written above, whole.
+        assert_eq!(unsafe { api.light_buffer(LIGHT_SLOTS - 1, 1).add(CARRIED_LIGHT_BYTES - 1).read() }, 9);
         // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
     }

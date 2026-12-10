@@ -138,10 +138,10 @@ pub struct MorkSettings {
     /// What the client asks of a session: the held volume of chunks, the spare slots and the
     /// actors it draws.
     pub session: MorkSessionSpec,
-    /// The room for other players' actors the session's table needs besides its own actors, for a
-    /// client that draws them: the client adds it to `session.actors`.
+    /// The room for the players' actors, the client's own among them, that the session's table needs
+    /// besides its own actors, for a client that draws them: the client adds it to `session.actors`.
     pub remote_actors: u32,
-    /// How the other players' actors follow the server: goes into `MorkConfig::remote_easing`.
+    /// How the players' actors follow the server: goes into `MorkConfig::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,

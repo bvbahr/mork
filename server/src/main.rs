@@ -84,6 +84,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent), String> {
         worldgen: shared.worldgen(),
         habitus_table: shared.actors().habitus_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
+        spawn_kit: shared.items().spawn_kit(),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,
@@ -137,7 +138,7 @@ fn main() -> ExitCode {
         announcement.content.full,
         shared.payload().len()
     );
-    println!("block {} bytes", mork_server::block_bytes(&options.content, shared.payload().len()));
+    println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
     let server = match Server::start(options, shared.payload(), &key) {
         Ok(server) => server,
         Err(error) => {

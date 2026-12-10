@@ -1,7 +1,7 @@
 //! Poses: sampling a clip, blending two poses, and forward kinematics to rigid bone transforms. Every function
 //! writes into a caller-owned buffer.
 
-use super::math::{IDENTITY, Mat3, Vec3, clamp, mat_to_quat, quat_to_mat, slerp};
+use super::math::{IDENTITY, Mat3, Vec3, clamp, mat_to_quat, mul_mv, quat_to_mat, slerp};
 use super::rig::{Body, Easing, Pose, PoseClip, PoseRef};
 
 /// A bone's rigid transform from rest to posed: `p' = r * p + t`.
@@ -13,6 +13,12 @@ pub struct BoneXform {
 
 impl BoneXform {
     pub const IDENTITY: Self = Self { r: IDENTITY, t: [0.0; 3] };
+
+    /// Where the transform puts the rest point `p`.
+    pub fn apply(&self, p: &Vec3) -> Vec3 {
+        let [x, y, z] = mul_mv(&self.r, p);
+        [x + self.t[0], y + self.t[1], z + self.t[2]]
+    }
 }
 
 /// World transforms of every bone for `rot` about each bone's head, the root translated by `root`.

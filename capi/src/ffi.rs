@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use mork_core::actors::motion::Motion;
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
+use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::CacheNotes;
 use mork_core::folders;
@@ -1019,23 +1019,30 @@ pub unsafe extern "C" fn mork_core_actor_set_head_yaw(
 }
 
 /// Advances every actor by `dt` seconds and composes the frame's view relative to `camera`.
+/// With `first_person`, the player's own actor is drawn as seen from that eye, which the camera looks
+/// out from: it faces the eye's yaw and looks along its pitch, its body stands below the eye, and what
+/// the eye sits in is not drawn. With null it is drawn whole, as any player, so a camera elsewhere
+/// shows it from outside. A `first_person` with a number that is not finite, or a pitch past a
+/// quarter turn, is a `MorkResult_BadArgument`.
 /// Bounded synchronous work, which allocates nothing.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid.
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `first_person`
+/// null or valid.
 #[must_use = "an error means the view is the previous frame's"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_actors_pump(
     core: *mut MorkCore,
     dt: f32,
     camera: *const MorkPosition,
+    first_person: *const MorkFirstPersonEye,
 ) -> MorkResult {
     // SAFETY: the caller guarantees validity.
-    let Some(camera) = (unsafe { camera.as_ref() }) else {
+    let (Some(camera), eye) = (unsafe { camera.as_ref() }, unsafe { first_person.as_ref() }) else {
         return MorkResult::BadArgument;
     };
     // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.pump_actors(dt, *camera)) }
+    unsafe { enter(core, |api| api.pump_actors(dt, *camera, eye.copied())) }
 }
 
 /// The last pumped frame of the actors, stored in `out`. Its arrays are borrowed from the session
