@@ -8,7 +8,6 @@ pub mod announcement;
 pub mod build;
 pub mod clock;
 pub mod content;
-pub mod draft;
 mod fifo;
 pub mod folders;
 pub mod identity;

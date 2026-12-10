@@ -6,12 +6,11 @@
 //! figures are data points, never judged against a budget.
 
 use std::fmt::{self, Write as _};
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mork_core::draft::Draft;
 use mork_core::identity::{BUILD_ID, MorkContentIdentity};
 use mork_core::machine;
 use mork_core::workers::Pool;
@@ -120,17 +119,25 @@ impl Profiles {
         self.folder.join(format!("{PREFIX}{}-{:03}{SUFFIX}", taken.as_secs(), taken.subsec_millis()))
     }
 
-    /// Writes `text` as the profile at `path`, which `path` made, whole or not at all, then removes
+    /// Writes `text` as the profile at `path`, which `path` made, never over another, then removes
     /// the oldest profiles past those kept, never this one. Fails, naming the file and the system's
-    /// error, when the profile could not be written or one is there already; what could not be
-    /// removed, a line each, is what it returns otherwise.
+    /// error, when the profile could not be written, and then removes what it wrote of it, or when
+    /// one is there already; what could not be removed, a line each, is what it returns otherwise.
+    ///
+    /// A plain write, not synced: it is written in a frame, and a sync's wait on a slow disk would
+    /// be the capture's stall. A profile is a data point, not a player's keys, so one cut short by
+    /// a crash in the next instant is lost, and one cut short as it is written reads as cut short:
+    /// its rows end mid-line, and the folder's bound counts it.
     pub fn write(&self, path: &Path, text: &str) -> Result<String, String> {
         let unwritten = |error: io::Error| format!("{}: {error}", path.display());
         fs::create_dir_all(&self.folder).map_err(unwritten)?;
-        if fs::exists(path).map_err(unwritten)? {
-            return Err(unwritten(io::Error::from(io::ErrorKind::AlreadyExists)));
+        let mut file = File::create_new(path).map_err(unwritten)?;
+        if let Err(error) = file.write_all(text.as_bytes()) {
+            drop(file);
+            // A failure on a failure: the error that stopped the write is the one to say.
+            let _ = fs::remove_file(path);
+            return Err(unwritten(error));
         }
-        Draft::write(path, text.as_bytes()).and_then(Draft::place).map_err(unwritten)?;
         Ok(self.prune(path))
     }
 

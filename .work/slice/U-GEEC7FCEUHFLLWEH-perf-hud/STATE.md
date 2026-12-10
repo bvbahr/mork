@@ -143,6 +143,10 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   dev-dependency cycle would link two sets of totals
 - [ ] decision: a row's live bytes are the process's at the frame's end, and its resident bytes the last reading,
   carried until the next
+- [ ] decision: a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
+  written in a frame, and a data point needs no player's keys' durability (verify of task 1's review, nits)
+- [ ] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
+  interval and none of the jobs after its boundary, not as an empty row
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
@@ -172,3 +176,7 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   allocations, frees and bytes, the live bytes and the resident bytes
 - 2026-12-10 task 2's review fixed (findings in the lead's scratchpad): S1 to S3, N1, N3 to N5 and N7 in code or
   docs; N2 and N6 said where they hold; N8's figures are task 3's
+- 2026-12-10 task 1's verify fixed: D-GFA2WEPZTFD5MWA7 and D-NBONQOCRU2UWE2FN name `mork_core_timing_line`; a
+  profile is a plain write, so no sync stalls the frame, no draft is left behind and none is replaced; `Draft`
+  stays in trust.rs, its only user; an F9 in a scripted run's last frame stays unwritten, as a scripted run writes
+  no profile
