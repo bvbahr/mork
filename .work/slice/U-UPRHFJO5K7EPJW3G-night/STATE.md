@@ -4,14 +4,13 @@ parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
-awaiting: owner
 created: 2026-12-10
 success_criteria:
   - 'server time drives day and night from content values (D-ACRGUUGY43XFEXGW): the server''s tick-derived time of day reaches every client, and the sky''s light follows it'
   - night is black where no light reaches and moonlit blue under open sky; the sim's light model and the picture agree, and the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP)
-  - 'the spawn kit, from content, holds a glowstick: the first held item and the first moving light, its light from content, seen by every client'
-  - the shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other held light
-  - night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time, the kit and the held light; the frame budget is measured on the reference machine for the night scene
+  - 'the spawn kit, from content, holds a glowstick: the first wielded item and the first carried light, its light from content, seen by every client'
+  - the shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other carried light
+  - night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time, the kit and the carried light; the frame budget is measured on the reference machine for the night scene
   - 'the tracer first (CLAUDE.local.md''s Drive): a narrow end-to-end increment of full quality merges and goes to the owner''s play before the slice deepens'
 ---
 
@@ -25,17 +24,17 @@ server's clock and gives players the first lights they carry, the milestone's cr
 In: time of day from content and the server's tick; the sky's level in the sim's model and the picture; black and
 moonlit night; items, the kit and the spawn kit; carried point and cone lights in the core's model and the picture;
 choosing the hand; the GPU never-darker check; the night frame run (DESIGN.md, PLAN.md).
-Out: perception (slice 12), saving game time and kits (11b), items' models in hand, a moving sun, weather, fog in
+Out: perception (slice 12), saving game time and kits (11b), wielded items' models, a moving sun, weather, fog in
 caves (B-VRP67MFGP7V6DLPL), brightness and gamma (B-JY4HKYVLDYMUESVT).
 
 ## Context & constraints
 Design and plan in DESIGN.md and PLAN.md; four owner calls there (day-length, unlit-black, cone-shadows,
 criteria-wording); the reference machine's budgets stay open on the owner's earlier call. The
-criteria's "held item" and "held light" are written "in hand" and "carried light" in code (D-WBK5FRXWG7ZVCJJW).
+criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WBK5FRXWG7ZVCJJW keeps "held" for chunks).
 
 
 ## Next
-Awaiting the owner's night sheet (drive-calls/2026-12-10-night.ask.json): day-length and unlit-black gate task 1's merge, cone-shadows gates task 6, criteria-wording gates no code. Then task 1 (day) as the tracer's first step.
+Task 1 (day), the tracer's first step: the owner's gates on it are answered. Starts when the owner says go (weekly usage near its cap, 2026-12-10).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,3 +54,4 @@ Awaiting the owner's night sheet (drive-calls/2026-12-10-night.ask.json): day-le
 - 2026-12-10 revised again for pi's verify: the clock over Tick and Actors datagrams, the GPU check on settled frames, the beam's pose and the cone job's inputs
 - 2026-12-10 design reviewed by pi (review, two verifies): ready for the owner's sheet and task 1; the cone-shadows wording fixed as the last verify asked
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 owner's night sheet (2026-12-10): day-length 8x, 'tunable in mods/settings' (it is: GameTimeFactor is shared content in time.json, set by the content a server runs, so a mod or a server's own composition changes it); unlit-black always; cone-shadows walk-all (the walk measured first in task 6, the call comes back with numbers if it misses the budget); criteria-wording restate, in the owner's word 'wielded' (applied to the criteria, DESIGN and PLAN: `wielded` replaces `in_hand`)

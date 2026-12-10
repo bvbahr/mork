@@ -6,7 +6,7 @@ merges the tracer goes on the demo server, the client manual is updated, a note 
 milestone and a direction review runs. Tasks 4 to 7 deepen the slice to its criteria. DESIGN.md's parts say what and
 why; this says what each task changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
-Order: 1, 2, 3, one after another (2 needs 1's content set for night shots; 3 needs 2's `in_hand`); then 4, 5, 6, 7.
+Order: 1, 2, 3, one after another (2 needs 1's content set for night shots; 3 needs 2's `wielded`); then 4, 5, 6, 7.
 5 (the GPU check) comes before 6 (the cone) so the cone is built against the check.
 
 Owner gates (DESIGN.md, Calls for the owner), on one sheet: `day-length` and `unlit-black` gate task 1's merge (it
@@ -63,23 +63,23 @@ the sky at night; content refusals with their detail and identity effects; shots
 Perf: one uniform block a frame more per pass and a pump's sky arithmetic, a few integer operations; shown by the
 standing frame run on the reference machine before and after (frame thread CPU and GPU per frame), expected flat.
 
-### 2. kit: a spawn kit from content, the glowstick in hand, seen by every client (DESIGN part 2)
+### 2. kit: a spawn kit from content, the glowstick wielded, seen by every client (DESIGN part 2)
 Changes:
 - New `core/src/content/items.rs#ItemsContent` (`Structural` for names and `kit_slots`, tunable for lights and the
   spawn kit), a field of `SharedContent`, in `PROTOCOL_SOURCES`; `items.json` from new content packs
   `mork.chemical-lights` (the glowstick) and, from task 6, `mork.light-sources`; the spawn kit in `mork.deadvox`'s
   composition. `MORK_MAX_ITEM_KINDS`, `MAX_KIT_SLOTS`, `MAX_CONE_RANGE_M`.
 - `server/src/characters.rs`: `Kit` as a row of a kit table in the server's block (`characters × kit_slots`), the
-  slot in hand beside it; a new or replaced character's row is the spawn kit, its first slot in hand; a character
+  wielded slot beside it; a new or replaced character's row is the spawn kit, its first wielded slot; a character
   taken up again keeps both. `server/src/block.rs` counts the table.
-- `server/src/actors.rs`: `Actor::in_hand`, set as the character's actor enters the world.
-- `core/src/protocol.rs`: `ActorWire::in_hand` (`ACTOR_BYTES` 33, `MAX_ACTORS` 34); the golden pin re-pinned.
-- `capi`: each actor row carries `in_hand`; `MorkPlayer` says the item in its hand.
+- `server/src/actors.rs`: `Actor::wielded`, set as the character's actor enters the world.
+- `core/src/protocol.rs`: `ActorWire::wielded` (`ACTOR_BYTES` 33, `MAX_ACTORS` 34); the golden pin re-pinned.
+- `capi`: each actor row carries `wielded`; `MorkPlayer` says the item in its hand.
 Holds: kits are plain data in the server's block; no allocation in steady ticks.
 Shown by: content tests (refusals with their detail; names and `kit_slots` move the structural identity, light
 values and the spawn kit only the full digest; round trips); `characters.rs` unit tests for the kit table, a
 replacement included; `night.rs`'s spawn-kit, reconnect and replacement tests and the wire half of
-`every_client_sees_the_glowstick_in_hand`; `allocation.rs` with the kit table; CI green on both jobs.
+`every_client_sees_the_glowstick_wielded`; `allocation.rs` with the kit table; CI green on both jobs.
 Perf: the server block's bytes before and after (`characters × (kit_slots + 1)` bytes and a byte an actor); the
 actors datagram a byte an actor larger, its rate unchanged: the steady send rate from the standing run on the
 reference machine.
@@ -99,14 +99,14 @@ Changes:
   grids, their shares as shading; `ActorLightContent`'s doc rewritten.
 - `scripts/`: a night shot run with a watched player carrying the glowstick (`frames_watched`).
 - The demo: `client-manual.md` on the shelf says night falls about 11 minutes after the server starts and the
-  glowstick is in hand from spawn.
+  glowstick is wielded from spawn.
 Holds: by day, a glowstick adds light only where it is brighter than the sky, channel by channel; actors in a cave are
 as dark as the cave.
 Shown by: the flood equivalence test (a grid against a block of the same level), the wall test, the pooled copies'
 test and the actor light's; the slot tests (out-of-order and late completion, a carrier moving, a wall placed, an
 actor replaced or gone, a session released, `remote_actors` full with a seventeenth carrier, a carrier outside the
 frustum); the CPU never-darker test over fine and coarse faces a carried light reaches and over actors' bodies;
-`every_client_sees_the_glowstick_in_hand` in full; the C API test reading the slots, their bounds and the
+`every_client_sees_the_glowstick_wielded` in full; the C API test reading the slots, their bounds and the
 acknowledgement; the allocation tests (session footprint with slots; no heap across steady pumps while carriers move,
 nor across a load, a release and the workers' completions); shots by night with and without the glowstick, an actor
 in the cave among them; CI green on both jobs.
@@ -117,11 +117,11 @@ and the GPU's bytes for the slots; the GPU per frame and the frame thread CPU in
 two carriers, and in a shot of a test set with `MAX_ACTORS` carriers (the most the slots hold) for the light loop. A
 light loop that shows is binned by tile (backlog if it fits rob1's share).
 
-### 4. hand: choosing what is in hand (DESIGN part 4)
+### 4. hand: choosing what is wielded (DESIGN part 4)
 Changes:
 - `core/src/protocol.rs`: `Input::hand`; the server applies it at the tick boundary; an empty slot empties the hand;
   a slot past `kit_slots` ends the session as a malformed input, its field, value and bound in the server's log; the
-  actor's `in_hand` follows.
+  actor's `wielded` follows.
 - `capi`: `mork_core_send_input` takes the slot, `MorkResult_BadArgument` past `kit_slots`; `client.json` controls
   bind a key to each slot; the client's input sends it.
 - The spawn kit gains a second slot's item only with task 6; until then a test content set holds two glowsticks of
@@ -163,7 +163,7 @@ Changes:
 - D-ZS43UVPNS5JBWJAV's amendment, as answered and measured, is the lead's.
 Shown by: the cone tests (the walk in the box equal to the sim's; turning in place, moving within a voxel, crossing
 voxels and chunks, late completion); the cone job's input tests (missing chunks and columns, contention with
-streaming); `the_flashlight_in_hand_is_seen_by_every_client`;
+streaming); `the_flashlight_wielded_is_seen_by_every_client`;
 the GPU check over night shots with the flashlight, own and watched, on near and coarse terrain; CI green on both
 jobs.
 Perf: the occlusion's GPU time per beam and, for shadow maps, the pages each pass draws, with the own beam and with

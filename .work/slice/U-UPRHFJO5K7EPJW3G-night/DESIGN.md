@@ -13,7 +13,7 @@ nothing in mork has a time of day. The criteria ask for five things that do not 
    light follows it.
 2. Night is black where no light reaches and moonlit blue under open sky; the sim's light model and the picture
    agree, and the picture is never darker than the sim.
-3. A spawn kit, from content, holds a glowstick: the first item a character has in hand and the first light that
+3. A spawn kit, from content, holds a glowstick: the first item a character wields and the first light that
    moves, seen by every client.
 4. The shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other light a player carries.
 5. Night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time,
@@ -40,7 +40,7 @@ owner's play before the slice deepens.
 | The actors a client draws | `capi/src/remotes.rs` | At most `remote_actors` (16) and only of kinds it has: an actor told of may be left undrawn (remotes.rs:103–122). |
 | The kit | `server/src/characters.rs#Kit` | An empty struct in each character, waiting for this slice; a character may be replaced by a stranger's (characters.rs:90–101). |
 | Items | none | No content type, no number on the wire. D-KXNRJ3JUHPPXMNEZ already names items among what peers number. |
-| The actor on the wire | `protocol::ActorWire { id, incarnation, kind, state }` | No field for what an actor has in hand. |
+| The actor on the wire | `protocol::ActorWire { id, incarnation, kind, state }` | No field for what an actor wields. |
 | A flashlight | the spike only (06f11ca: `sim.rs#Cone`, a shadow pass, the GPU check) | D-ZS43UVPNS5JBWJAV budgets its shadow pass (1.1 ms on rob1); nothing in mork. |
 | Frame runs | `scripts/frames.sh#frames_run`, `frames_watched`; the gate in `scripts/budget.sh` by `bundle-run.sh`'s lists | A run with a second, headless player the windowed client draws; a run measures only if `bundle-run.sh` lists it. |
 
@@ -50,9 +50,9 @@ What is missing, per criterion:
    compute alike, the game time at the sim's start sent in the welcome, and a sky the picture draws from it.
 2. The sky level from the clock in `perceived` and in the shader; level 0 drawn black; the sky's colours moved where
    the sim's level is (shared content); moonlit phases in content; actors lit by the light where they stand.
-3. Items in content, a kit table on the server, the spawn kit, the item in hand on the wire, carried lights in the
+3. Items in content, a kit table on the server, the spawn kit, the wielded item on the wire, carried lights in the
    core's light model, and the picture drawing them.
-4. A cone light in the model and the picture, and choosing what is in hand.
+4. A cone light in the model and the picture, and choosing what is wielded.
 5. The GPU check back, night shots, a night frame run.
 
 ## Terms
@@ -61,9 +61,9 @@ D-WBK5FRXWG7ZVCJJW gives "held" to the chunks alone (the held volume, held chunk
 and "held light" take plain words of their own here and in code (call `criteria-wording`):
 
 - **kit**: what a character has, slot by slot (`Kit`, already named).
-- **in hand**: the kit slot a character's actor has in hand, and the item in it (`in_hand`). An empty slot in hand
+- **wielded**: the kit slot a character's actor wields, and the item in it (`wielded`). An empty wielded slot
   is an empty hand.
-- **carried light**: a light whose source moves with the actor that has its item in hand (`CarriedLight`).
+- **carried light**: a light whose source moves with the actor that wields its item (`CarriedLight`).
 - **point light** and **cone light**: the two shapes a carried light takes, in the engine's words, not deadvox's
   (D-3POLEMZNRYHNLS6C); "glowstick" and "flashlight" are content names.
 - **actor light**: the sim's light where an actor stands, by which it is drawn (Part 3).
@@ -78,14 +78,14 @@ and "held light" take plain words of their own here and in code (call `criteria-
 Everything that decides how lit a point is lives in the core and runs alike on server and client; the server owns
 only the inputs (its tick, its game time at start, each actor's kit and hand), and clients derive the rest. Light
 stays derived and never travels (D-X64KZJS6PXJEYSZI): what travels is the game time at the sim's start, once, and
-the item each actor has in hand, as actor state.
+the item each actor wields, as actor state.
 
 ```
 content (shared)          server                       wire                    client core                 C client
 time.json ─────────┐      Clock tick ──────────────┐   Welcome                 day::sky(heard tick) ────┐  terrain, actors,
 items.json ──┐     │      game time at start ──────┼─► + game_time_at_start ─► MorkView.sky ────────────┼─► fog, backdrop
              │     └────► (both ends: day::sky)    │                                                    │
-             └──► kit table, spawn kit, in hand ───┴─► ActorWire.in_hand ────► light slots, one per ─┐   │
+             └──► kit table, spawn kit, wielded ───┴─► ActorWire.wielded ────► light slots, one per ─┐   │
                                                                                actor told of: jobs  │   │
                                                                                on workers publish ──┴───┴─► shaders sample
                                                                                grids, actor lights
@@ -178,7 +178,7 @@ and in a cave today's behaviour, brighter than the sim and never darker.
 voxel no light reaches is black, day or night, as D-DN5S2O3ILYK6OQWP says (call `unlit-black`: it darkens unlit
 caves by day too). Level 0 has no light by definition, so the 0 is a limit of the mechanism, not a value.
 
-### Part 2. The kit and the item in hand
+### Part 2. The kit and the wielded item
 
 **Content.** A new shared file, `items.json` (`core/src/content/items.rs#ItemsContent`):
 
@@ -188,7 +188,7 @@ caves by day too). Level 0 has no light by definition, so the 0 is a limit of th
   Items are numbered by their rank among the names (D-KXNRJ3JUHPPXMNEZ), from 1, 0 being an empty slot, up to a
   bound of the mechanism (`MORK_MAX_ITEM_KINDS`, 255, a byte on the wire).
 - `kit_slots`: how many slots a kit has, 1..=`MAX_KIT_SLOTS` (9, one key each).
-- `spawn_kit`: the item names a new character's kit starts with, in slot order, the first in hand. An ordered list of
+- `spawn_kit`: the item names a new character's kit starts with, in slot order, the first wielded. An ordered list of
   names that is one value of the file, which D-KXNRJ3JUHPPXMNEZ allows; checked at load against `kinds` and
   `kit_slots`.
 
@@ -203,19 +203,19 @@ holds the values). The engine knows a point light and a cone light, which a seco
 
 **The server.** `Kit` stops being empty: a character's kit is a row of a kit table in the server's block, sized
 `characters × kit_slots` from content at start and frozen (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7), indexed by the
-character's id, with the slot in hand beside it, so `Character` stays plain data of fixed size and a saved character
+character's id, with the wielded slot beside it, so `Character` stays plain data of fixed size and a saved character
 is its row (slice 11b). The table has a row for every character, so it is never full on its own. A character made
-new, and one put in the place of another (characters.rs:90–101), is given the spawn kit, its first slot in hand: the
+new, and one put in the place of another (characters.rs:90–101), is given the spawn kit, its first wielded slot: the
 row is written whole, so nothing of the replaced character's kit survives. A character taken up again keeps its kit
-and its hand (the milestone's 11a: "its kit does once slice 10 gives it items"). The actor table gains `in_hand: u8`,
-the item number of the slot in hand or 0, set when the character's actor enters the world and when the hand changes
+and its hand (the milestone's 11a: "its kit does once slice 10 gives it items"). The actor table gains `wielded: u8`,
+the item number of the wielded slot or 0, set when the character's actor enters the world and when the hand changes
 (Part 4); actors that are not players hold 0 until a kind is given a kit.
 
-**The wire.** `ActorWire` gains `in_hand: u8`: `ACTOR_BYTES` 32 → 33, `MAX_ACTORS` 35 → 34, above the assert of
+**The wire.** `ActorWire` gains `wielded: u8`: `ACTOR_BYTES` 32 → 33, `MAX_ACTORS` 35 → 34, above the assert of
 31 (protocol.rs:138), which holds while an actor takes at most 36 bytes; slice/avatar's planned bytes are counted
 against it by whichever lands second. The actor's pitch is already in its state, which a cone needs.
 
-**The client's core.** Each actor told of carries its `in_hand`, its own player's too, from the server's actors
+**The client's core.** Each actor told of carries its `wielded`, its own player's too, from the server's actors
 frame, not predicted (prediction is slices 8 and 9).
 
 ### Part 3. Carried lights and actor lights
@@ -249,7 +249,7 @@ one beside a glowstick is lit by it. `actor_light`'s sun and sky shares stay, as
 surface's facing, as the terrain's `faces` and `occluded` shade a face (Part 5 says what the check judges).
 
 **Light slots: what has a light, apart from what is drawn.** The client's session block holds `MAX_ACTORS` light
-slots, one per actor the server can tell of in a frame, its own included: every actor told of whose item in hand has
+slots, one per actor the server can tell of in a frame, its own included: every actor told of whose wielded item has
 a light gets its grid, whether or not the client draws its model (an actor of a kind the client lacks, or past
 `remote_actors`, is undrawn, remotes.rs:103–122, and its light still lights the ground). The slots follow the actors
 frame, not `Remotes`' entries. Light interest is actor interest: the server tells of every actor within its interest
@@ -306,7 +306,7 @@ point it judges, over the chunks of the sim's reach, which cover a light's 7 m a
 
 ### Part 4. The flashlight: a cone light, and choosing the hand
 
-**Choosing the hand.** `Message::Input` gains `hand: u8`, the kit slot the player wants in hand, applied at the
+**Choosing the hand.** `Message::Input` gains `hand: u8`, the kit slot the player wants to wield, applied at the
 tick boundary like the rest of the input (D-NQZOY45L24TQMRQ7). An empty slot is an empty hand, a choice a player may
 make like any other, not a failure. A slot past `kit_slots` is never sent: the API refuses it
 (`MorkResult_BadArgument`, as a pitch past straight up is), and a server that receives one treats it as the malformed
@@ -390,7 +390,7 @@ the watched player, the own flashlight, the night sky.
 ### Reporting
 
 D-WKXBE4UQWRSC7MZS: every failure an end user meets has a plain message on screen and its detail in the log, and a
-test reads the detail. This slice adds no failure a player meets in play: an empty slot in hand is an empty hand. The
+test reads the detail. This slice adds no failure a player meets in play: an empty wielded slot is an empty hand. The
 failures it adds:
 
 | Failure | Who meets it | On screen | In the log | Test |
@@ -434,7 +434,7 @@ The C API (D-WAITJHUJJGGWCIPM):
 - `MorkResult mork_core_light_slots_taken(MorkCore *core, uint32_t through)`: acknowledges the changes up to
   sequence `through`, as `mork_core_terrain_taken` does (capi/src/ffi.rs:1135); a `through` past the latest is
   `MorkResult_BadArgument` and acknowledges nothing.
-- The actors' rows gain `in_hand` and their actor light (two levels).
+- The actors' rows gain `wielded` and their actor light (two levels).
 - `MorkResult mork_core_check_light(MorkCore *core, const MorkLightFrame *frame, const MorkLightSample *samples,
   uint32_t count, MorkLightCheck *out)`: `frame` holds the settle epoch and `clock_tick` of the view drawn. A null
   `core`, `frame` or `out`, a null `samples` with `count > 0`, `count` past the render target's pixels, a core
@@ -474,7 +474,7 @@ whole:
 
 - time from content, the server's tick and game time at start, the welcome's field, the core's integer sky, the
   picture's sky of the newest tick heard, black for level 0, colours from the day cycle; `view.json` loses its sky;
-- `items.json` with the glowstick, the kit table, the spawn kit, `ActorWire::in_hand`, kits kept across a reconnect
+- `items.json` with the glowstick, the kit table, the spawn kit, `ActorWire::wielded`, kits kept across a reconnect
   and reset on a replacement;
 - point lights in the core's model; light slots for every actor told of, with their jobs and publication; actor
   lights; the light-slots view; terrain and actors drawn by them;
@@ -548,13 +548,13 @@ Server (scenario, `server/tests/scenarios/night.rs`):
   follows the server's sky through its actors frames while chunks and actors keep arriving; one whose `Tick`s and
   actors frames are both dropped for a while shows the sky of the last it heard, then the server's again.
 - `night_falls_on_the_servers_clock`: a set with a short day; the sky level reaches the moon's level and comes back.
-- `a_new_character_spawns_with_the_kit_and_its_first_slot_in_hand`; `a_character_taken_up_again_keeps_its_kit_and_hand`
+- `a_new_character_spawns_with_the_kit_and_its_first_slot_wielded`; `a_character_taken_up_again_keeps_its_kit_and_hand`
   (a reconnect, after a hand change once task 4 lands); `a_replaced_character_starts_with_the_spawn_kit` (a stranger
-  takes the place of a character with a changed kit and hand: the row is the spawn kit, its first slot in hand).
-- `every_client_sees_the_glowstick_in_hand`: a second client's actors show the first player's `in_hand`, and its
+  takes the place of a character with a changed kit and hand: the row is the spawn kit, its first wielded slot).
+- `every_client_sees_the_glowstick_wielded`: a second client's actors show the first player's `wielded`, and its
   light slots a point light at that player's eye, its grid lit around them.
 - `a_hand_of_an_empty_slot_empties_the_hand`, `a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log`, and
-  `the_flashlight_in_hand_is_seen_by_every_client` (Part 4).
+  `the_flashlight_wielded_is_seen_by_every_client` (Part 4).
 - `server/tests/allocation.rs`: the kit table counted in the block's footprint; no allocation across steady ticks
   with kits and a hand change. The client's session footprint counts the light slots; no heap across steady pumps
   with carriers moving, nor across a session's load, release and the workers' completions.
@@ -585,7 +585,7 @@ acknowledgement; the shots of Part 5, each under the GPU check once it lands.
   a second limit (D-VJ4AJBXXRDPTBKNA); a table sized from `kit_slots` is exact.
 - **The spawn kit in `server.json`**: a server-only value, but the kit is the game's rule, which mods change through
   content packs; `actors.json`'s `player` is the precedent.
-- **An empty slot in hand refused.** A refusal a player makes by pressing a key, which would need a reason on the
+- **An empty wielded slot refused.** A refusal a player makes by pressing a key, which would need a reason on the
   wire and on screen for a choice the game can simply honour.
 
 ## Risks & open questions
@@ -622,9 +622,9 @@ acknowledgement; the shots of Part 5, each under the GPU check once it lands.
 - Actors are drawn by the sim's light over their body's voxels; their shares are shading.
 - Colours are full-value hues; the check judges the brightest channel of the lit colour; sources combine channel
   by channel at their brightest.
-- The kit is a table in the server's block, `characters × kit_slots`; the spawn kit's first slot is in hand; a
-  replaced character's row is the spawn kit; an empty slot in hand is an empty hand.
-- "In hand", "carried light", "point light", "cone light", "actor light" in code and docs, never "held"
+- The kit is a table in the server's block, `characters × kit_slots`; the spawn kit's first slot is wielded; a
+  replaced character's row is the spawn kit; an empty wielded slot is an empty hand.
+- "Wielded", "carried light", "point light", "cone light", "actor light" in code and docs, never "held"
   (D-WBK5FRXWG7ZVCJJW).
 
 Harvest candidates at close: a decision for the day's clock and its transport (the newest tick heard); one for carried
@@ -680,9 +680,9 @@ occludes every beam; they differ in how. Every answer amends D-ZS43UVPNS5JBWJAV,
   number of one.
 
 **criteria-wording: The slice's criteria say "held item" and "held light".** The naming decision gives "held" to the
-chunks a client keeps (D-WBK5FRXWG7ZVCJJW), and the code and docs write "in hand" and "carried light".
+chunks a client keeps (D-WBK5FRXWG7ZVCJJW), and the code and docs write "wielded" and "carried light". Answered 2026-12-10: restate, in the owner's word "wielded".
 
-- **Restate the criteria (recommended):** criterion 3 "the first item in hand and the first carried light",
+- **Restate the criteria (recommended):** criterion 3 "the first wielded item and the first carried light",
   criterion 4 "as the other carried light", criterion 5 "the kit and the carried light". One word for one thing
   everywhere.
 - Keep the criteria as written: the owner's words stay, and the slice's evidence maps them to the code's.
@@ -699,7 +699,7 @@ chunks a client keeps (D-WBK5FRXWG7ZVCJJW), and the code and docs write "in hand
 | Day light colour | `#ffffff` | Today's picture by day |
 | Glowstick | point light, level 8 (about 3.5 m), `#62ff81` | skelly's glowstick |
 | Flashlight | cone light, level 15, half angle 30°, range 20 m, `#fff1d8` | skelly's flashlight |
-| Spawn kit | glowstick in hand; the flashlight in slot 2 once it lands | |
+| Spawn kit | glowstick wielded; the flashlight in slot 2 once it lands | |
 | Kit slots | 4 | |
 
 ## Records
