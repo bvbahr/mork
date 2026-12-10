@@ -10,4 +10,4 @@ A client can make the server buffer a control message of the largest allowed len
 ## Notes
 The control reader (core/src/net/server.rs, Session::new) reads any tag through read_message, so a ChunkState header with the largest allowed length is buffered whole before want_of refuses it (server/src/session.rs). The input stream now refuses such a message at its first byte through read_frame_if; give the server's control reader its own tag set the same way. Found by the Fable review of task/input-stream.
 - Merged from B-A4FEX2CXGOYDFNLH: the session's inbound channel (core/src/net/server.rs, INBOUND_MESSAGES) carries protocol Message values, each as large as the largest variant. Box or split the large variants, then measure the item and block sizes again. Suggested: the reader's own tag set can come with a control-only message type, which leaves out the server-to-client variants; box or split what is left.
-- The join's deadline is B-NQ3YZEI32CKFWL4S's, the connection cap B-7YKVF46JR7RUJEPJ's.
+- The join's deadline is D-KYR4DJWGXA6T6D4N's, the connection cap B-7YKVF46JR7RUJEPJ's.

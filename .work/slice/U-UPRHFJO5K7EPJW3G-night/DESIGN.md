@@ -653,7 +653,8 @@ the GPU check once it lands.
 - **The light loop's GPU cost.** Each fragment tests every light slot whose box meets the view. Two players cost
   little; the bound is `MAX_ACTORS`. Measured in task 3: seven carriers in view were over the budgets, and lights
   that overlap are now merged on the CPU (D-DM4OXZNMGQ7R2LQA, "Merging" above), which put seven at the budget line
-  rather than inside it. Making a grid that covers the view cheaper on the GPU is still open, B-WW25B7AYDF52GNDP.
+  rather than inside it. Drawing actors first and terrain nearest first then brought seven inside it
+  (D-U7L7SO3U36QOEKYE).
 - **Publication latency.** A grid is a worker job behind the mesh jobs; while a join streams chunks it may wait
   longer. Task 3 measures it with carriers walking while the held volume streams; whether a pump or two reads as lag
   is the owner's eye in play.
