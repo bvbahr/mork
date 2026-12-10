@@ -13,8 +13,8 @@ Owner gates (DESIGN.md, Calls for the owner), on one sheet: `day-length` and `un
 may be built with their recommended values, which are content and one line of the curve, but does not merge on an
 unanswered call); `cone-shadows` gates task 6's start, and its amendment of D-ZS43UVPNS5JBWJAV waits on task 6's
 measurement; `criteria-wording` gates nothing in code and is the lead's to apply to STATE.md after the answer. The
-reference machine's frame, GPU and memory budgets stay open on the owner's earlier call (D-CBCY4M2MH23FPM7A,
-D-I3IQ65MTM54VNXKW): task 7 measures and reports against rob1's figures and accepts nothing.
+reference machine's frame, GPU and memory budgets are confirmed on rob1's Radeon (owner, 2026-12-10,
+D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 
 ## Steps
 

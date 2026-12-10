@@ -636,8 +636,8 @@ D-ZS43UVPNS5JBWJAV as `cone-shadows` is answered.
 Taste values are content: each has a default here and the owner tunes it in play. The calls below are the ones a
 default would decide for the owner, on one sheet in this order. `day-length` and `unlit-black` gate task 1's merge;
 `cone-shadows` gates task 6; `criteria-wording` gates nothing in code. The reference machine's frame, GPU and memory
-budgets stay open on the owner's earlier call (D-CBCY4M2MH23FPM7A, D-I3IQ65MTM54VNXKW); this slice measures against
-rob1's figures and does not accept them (task 7).
+budgets are confirmed on rob1's Radeon (owner, 2026-12-10, D-CBCY4M2MH23FPM7A); task 7 judges this slice's
+valid measured runs against them.
 
 **day-length: How fast does game time run?** Game time runs at a fixed multiple of real time (D-ACRGUUGY43XFEXGW),
 and every timed thing in the game (reading, crafting, how long a glowstick burns later) is written in game time. The
@@ -716,8 +716,8 @@ Where the design meets the records:
 - **D-DN5S2O3ILYK6OQWP's "never darker than the sim"** does not say over which state. This design reads it as over
   the state the client holds, each drawn piece over the state it was made from, as terrain has met it since the
   replica (Part 3); the harvest states it in the light decision's successor.
-- **D-CBCY4M2MH23FPM7A's frame and GPU shares** are rob1's and open on the owner's call (D-I3IQ65MTM54VNXKW); task 7
-  reports against them and accepts nothing.
+- **D-CBCY4M2MH23FPM7A's frame and GPU shares** are rob1's, confirmed by the owner (2026-12-10); task 7 judges
+  against them.
 
 ## Review
 
