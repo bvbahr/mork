@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - In a play run the window client looks with the mouse under pointer lock, the OS cursor hidden while locked; a key or focus loss frees the pointer for the UI
   - Sensitivity (and invert, if any) is a content value in the client's controls, bounds-checked
@@ -51,6 +50,7 @@ Held for the owner's play on main (f8c91a09): feel, pointer cases, lock on click
 - CI 48621560046 on c6b841b6: linux (check and test) and windows green. 48619859103, on a130f25a, had its linux job cancelled by that dispatch's concurrency group.
 - On the review's fixes (85ad277f): check 0 (48 s of 60 s). Locally the suite failed once on `clients_agree_on_every_chunk_after_edits_on_a_lossy_link` ("the sim skipped ticks", load 15) and, rerun once, on `a_join_with_a_fetch_leaves_no_net_heap_on_the_client` (load 40), 730 of 731 passed each time; neither touches the client's C. CI 48632373330's first linux attempt failed on that same allocation test (3 MB left, B-NX7QXJ3SLDLTOPVP, as main's 48548226154 and slice/test-shape's 48630435429 did); its linux job rerun once went green, with windows green.
 - On the verify's fixes (7cfd88f7): check 0 (22 s of 60 s); suite 0 the first time (76 s of 120 s, 731 passed, unit-test 37 checks); CI 48637394611 linux and windows green on its first attempt.
+- Owner's play (drive-calls/2026-12-10-mouse-look, dert shelf): feel good as it is; pointer all fine (no case went wrong, rejoin facing included); lock on the first click as now
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -64,7 +64,7 @@ Held for the owner's play on main (f8c91a09): feel, pointer cases, lock on click
 - [x] backlog: keys held when the window loses focus stay held, as no key-up comes; pointer lock makes alt-tab mid-walk likelier (review N3)
 - [x] backlog: Escape is taken even while the pointer is free, so whoever gives it a second meaning moves the pointer's use of it (review N2); belongs with B-VXMLRC5DXCKQLQL7's key table
 - [x] backlog: `full_turn_counts` is in raw device counts, which differ between a mouse and an X11 touchpad, and Windows under Remote Desktop reports absolute raw positions sokol marks untested (review N4, N5); a note for whoever tunes the mouse per device
-- [ ] decision: the eye, the own body and the aim face the walk's local facing, seeded once from the server's at the join; the server stays the authority (it sets facing from the input), and a server that sets facing itself (teleport, respawn) needs the walk to take it again
+- [x] decision (D-HR6SQVUPUB32GVK5): the eye, the own body and the aim face the walk's local facing, seeded once from the server's at the join; the server stays the authority (it sets facing from the input), and a server that sets facing itself (teleport, respawn) needs the walk to take it again
 - [x] perf: the mouse adds a few multiplies and adds per move event and one flag call per frame, no allocation and no frame work to measure; no gap
 
 ## Log
@@ -77,3 +77,4 @@ Held for the owner's play on main (f8c91a09): feel, pointer cases, lock on click
 - 2026-12-10 the verify's fixes: the walk takes the server's facing at the join, heading_radians gone, the pointer watch by time; CI 48637394611 green
 - 2026-12-10 merged f8c91a09 (check + suite green on the merge); harvest recorded: B-64ZSMWMD5FLKFPLA, B-GNGCRCL62SKUF27Q, B-C6LMKZAYII7TLV4Q, a note on B-VXMLRC5DXCKQLQL7
 - 2026-12-10 overarching review 33: reparented from slice/avatar (U-LZQRHTQUBT7L3MAF), whose scope leaves mouse look out, to milestone/shared-world; the eye's facing gains a decision line in Harvest; the pi outputs kept beside the unit
+- 2026-12-10 owner: mouse look good, pointer all fine, first-click lock kept
