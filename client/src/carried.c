@@ -131,20 +131,17 @@ static bool listed_after(const CarriedUniforms *seen, int32_t a, int32_t b)
 
 static void listed_swap(CarriedUniforms *seen, int32_t a, int32_t b)
 {
-    int32_t at[4], low[4], high[4];
-    float colour[4];
+    int32_t at[4];
+    float colour[4], reach[4];
     memcpy(at, seen->at[a], sizeof at);
-    memcpy(low, seen->low[a], sizeof low);
-    memcpy(high, seen->high[a], sizeof high);
     memcpy(colour, seen->colour[a], sizeof colour);
+    memcpy(reach, seen->reach[a], sizeof reach);
     memcpy(seen->at[a], seen->at[b], sizeof at);
-    memcpy(seen->low[a], seen->low[b], sizeof low);
-    memcpy(seen->high[a], seen->high[b], sizeof high);
     memcpy(seen->colour[a], seen->colour[b], sizeof colour);
+    memcpy(seen->reach[a], seen->reach[b], sizeof reach);
     memcpy(seen->at[b], at, sizeof at);
-    memcpy(seen->low[b], low, sizeof low);
-    memcpy(seen->high[b], high, sizeof high);
     memcpy(seen->colour[b], colour, sizeof colour);
+    memcpy(seen->reach[b], reach, sizeof reach);
 }
 
 CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect)
@@ -186,10 +183,9 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
         seen.at[count][3] = (int32_t)slot;
         memcpy(seen.colour[count], lights->colours[slot], sizeof lights->colours[slot]);
         for (int axis = 0; axis < 3; axis++) {
-            seen.low[count][axis] = at[axis] + reach[axis];
-            seen.high[count][axis] = at[axis] + reach[3 + axis];
+            seen.reach[count][axis] = (float)(at[axis] + MORK_CARRIED_GRID_SIDE / 2) + 0.5f;
         }
-        seen.low[count][3] = reach[6];
+        seen.reach[count][3] = (float)reach[6];
         count++;
     }
     /* Lights of one colour next to one another, so that the shaders gather each colour once, at its

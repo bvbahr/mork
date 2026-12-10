@@ -789,14 +789,13 @@ mod tests {
             std::array::from_fn(|k| a[k] - b[k])
         }
 
-        const CARRIED_REACH_C: [&str; 7] = [
+        const CARRIED_REACH_C: [&str; 6] = [
             "if (bytes[x + SIDE * (z + SIDE * y)] == 0) {",
             "high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];",
             "along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];",
             "if ((lights->live >> slot & 1) == 0 || reach[6] < 0) {",
-            "seen.low[count][axis] = at[axis] + reach[axis];",
-            "seen.high[count][axis] = at[axis] + reach[3 + axis];",
-            "seen.low[count][3] = reach[6];",
+            "seen.reach[count][axis] = (float)(at[axis] + MORK_CARRIED_GRID_SIDE / 2) + 0.5f;",
+            "seen.reach[count][3] = (float)reach[6];",
         ];
 
         /// A grid's reach, from its corner: the box of its lit voxels, low then past high, and the most
@@ -829,13 +828,11 @@ mod tests {
             reach
         }
 
-        /// Whether a light of `reach` whose grid's lowest corner is `corner` is passed over at `at`, by
-        /// reads `margin` voxels round it on each axis and `3 * margin` along them together.
-        fn passed_over(reach: &Reach, corner: [i32; 3], at: [i32; 3], margin: i32) -> bool {
-            let from = less(at, corner);
-            reach.radius < 0
-                || (0..3).any(|k| from[k] < reach.low[k] - margin || from[k] >= reach.high[k] + margin)
-                || from.iter().map(|c| (c - CENTRE).abs()).sum::<i32>() > reach.radius + 3 * margin
+        /// Whether a light of `reach` whose grid's lowest corner is `corner` is passed over at the point
+        /// `p`, by reads whose voxels lie within `margin` of it along the axes together.
+        fn passed_over(reach: &Reach, corner: [i32; 3], p: [f32; 3], margin: f32) -> bool {
+            let centre: [f32; 3] = std::array::from_fn(|k| (corner[k] + CENTRE) as f32 + 0.5);
+            reach.radius < 0 || (0..3).map(|k| (p[k] - centre[k]).abs()).sum::<f32>() > reach.radius as f32 + margin
         }
 
         const CARRIED_LIGHT_GLSL: [&str; 25] = [
@@ -851,9 +848,9 @@ mod tests {
             "float fu = q[ua] - float(around[ua]), fv = q[va] - float(around[va]);",
             "ivec2 near = ivec2(front[ua] - around[ua], front[va] - around[va]);",
             "ivec2 far = ivec2(beyond[ua] - around[ua], beyond[va] - around[va]);",
-            "if (any(lessThan(front, carried_low[i].xyz - edge)) || any(greaterThanEqual(front, carried_high[i].xyz + edge))) {",
-            "ivec3 off = abs(front - corner - CARRIED_SIDE / 2);",
-            "if (off.x + off.y + off.z > carried_low[i].w + 3 * edge) {",
+            "float margin = float(3 * edge) + 2.5;",
+            "vec3 off = abs(p - carried_reach[i].xyz);",
+            "if (off.x + off.y + off.z > carried_reach[i].w + margin) {",
             "vec4 c = vec4(carried_cell(i, 0, b), carried_cell(i, 0, b + du), carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv));",
             "level = max(max(c[near.x + 2 * near.y], c[far.x + 2 * near.y]), max(c[near.x + 2 * far.y], c[far.x + 2 * far.y]));",
             "level = max(level, mix(mix(c.x, c.y, fu), mix(c.z, c.w, fu), fv));",
@@ -885,7 +882,7 @@ mod tests {
             nudge[axis] = 0.0;
             let front: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] - nudge[k]).floor() as i32);
             let beyond: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] + nudge[k]).floor() as i32);
-            if passed_over(reach, corner, front, 1 << coarse) {
+            if passed_over(reach, corner, p, (3 << coarse) as f32 + 2.5) {
                 return 0.0;
             }
             if coarse == 0 {
@@ -1039,11 +1036,9 @@ mod tests {
             assert!(reached.iter().all(|&squares| squares > 0), "every grid reaches faces: {reached:?}");
         }
 
-        const CARRIED_AT_POINT_GLSL: [&str; 10] = [
-            "ivec3 at = ivec3(floor(p));",
-            "if (any(lessThan(at, carried_low[i].xyz - 1)) || any(greaterThanEqual(at, carried_high[i].xyz + 1))) {",
-            "ivec3 off = abs(at - carried_at[i].xyz - CARRIED_SIDE / 2);",
-            "if (off.x + off.y + off.z > carried_low[i].w + 3) {",
+        const CARRIED_AT_POINT_GLSL: [&str; 8] = [
+            "vec3 off = abs(p - carried_reach[i].xyz);",
+            "if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {",
             "vec3 q = p - 0.5;",
             "vec3 f = q - vec3(b);",
             "c[k] = carried_cell(i, 0, b + ivec3(k & 1, k >> 2, (k >> 1) & 1));",
@@ -1055,7 +1050,7 @@ mod tests {
         /// `actors_render.c`'s `carried_at_point` and the test it is asked after: a carried light's level
         /// at `p`, in voxels from its grid's lowest corner.
         fn carried_at_point(words: &[u32], reach: &Reach, p: [f32; 3]) -> f32 {
-            if passed_over(reach, [0; 3], p.map(|c| c.floor() as i32), 1) {
+            if passed_over(reach, [0; 3], p, 4.5) {
                 return 0.0;
             }
             let q = p.map(|c| c - 0.5);
@@ -1118,18 +1113,18 @@ mod tests {
         const GATHERED_TERRAIN_GLSL: [&str; 6] = [
             "float level = max(max(sky_level, v_light.y), carried);",
             "lit *= tint / most;",
-            "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
-            "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
+            "if (last >= 0 && carried_colour[i] != carried_colour[last]) {",
+            "carried_tint(tint, most, curve, run, carried_colour[last].rgb);",
             "run = max(run, level);",
-            "carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);",
+            "carried_tint(tint, most, curve, run, carried_colour[max(last, 0)].rgb);",
         ];
         const GATHERED_ACTORS_GLSL: [&str; 6] = [
             "level = max(level, carried);",
             "vec3 hue = most > 0.0 ? tint / most : vec3(0.0);",
-            "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
-            "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
+            "if (last >= 0 && carried_colour[i] != carried_colour[last]) {",
+            "carried_tint(tint, most, curve, run, carried_colour[last].rgb);",
             "run = max(run, carried);",
-            "carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);",
+            "carried_tint(tint, most, curve, run, carried_colour[max(last, 0)].rgb);",
         ];
         /// `carried.c` lists the lights by colour, so that each colour's run is gathered once.
         const LISTED_BY_COLOUR_C: [&str; 2] = [

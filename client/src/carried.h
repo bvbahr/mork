@@ -29,12 +29,11 @@ typedef struct CarriedUniforms {
     int32_t at[MORK_LIGHT_SLOTS][4];
     /* Each listed light's colour, sRGB, of full value. */
     float colour[MORK_LIGHT_SLOTS][4];
-    /* Each listed light's reach: the lowest corner of the box of its grid's lit voxels, from the
-       camera's chunk, and the most voxels any lit one is from the grid's centre, counted along the
-       axes; then the box's highest corner, past it. A fragment farther than these, with the margin
-       its reads take, is left dark by the light without reading its grid. */
-    int32_t low[MORK_LIGHT_SLOTS][4];
-    int32_t high[MORK_LIGHT_SLOTS][4];
+    /* Each listed light's reach: the middle of its grid's centre voxel, in voxels from the camera's
+       chunk's lowest corner, and the most voxels any lit one is from the centre voxel, counted along
+       the axes. A fragment farther than that, with the margin its reads take, is left dark by the
+       light without reading its grid: one test of a vector a light. */
+    float reach[MORK_LIGHT_SLOTS][4];
 } CarriedUniforms;
 
 /* The uniform block's members, for a shader's description. */
@@ -43,8 +42,7 @@ typedef struct CarriedUniforms {
     [(first) + 1] = { .type = SG_UNIFORMTYPE_INT4, .glsl_name = "carried_count" },                                    \
     [(first) + 2] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_at" },      \
     [(first) + 3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_colour" }, \
-    [(first) + 4] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_low" },     \
-    [(first) + 5] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_high" }
+    [(first) + 4] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "carried_reach" }
 
 #define CARRIED_TEXT(x) #x
 #define CARRIED_VALUE(x) CARRIED_TEXT(x)
@@ -71,8 +69,7 @@ typedef struct CarriedUniforms {
     "uniform ivec4 carried_count;\n"                                                                                   \
     "uniform ivec4 carried_at[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                                 \
     "uniform vec4 carried_colour[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
-    "uniform ivec4 carried_low[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                               \
-    "uniform ivec4 carried_high[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
+    "uniform vec4 carried_reach[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
     "float carried_cell(int light, int pooled, ivec3 cell) {\n"                                                        \
     "  int side = POOLED_SIDES[pooled];\n"                                                                             \
     "  if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(side)))) {\n"                             \
