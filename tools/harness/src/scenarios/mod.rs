@@ -110,14 +110,11 @@ pub struct Judged {
 
 impl Judged {
     fn hold(&mut self, budget: &Budget, figure: &str, value: f64) {
-        match self.held.iter_mut().find(|held| held.kpi == budget.kpi) {
-            Some(held) => {
-                held.figures.insert(figure.to_owned(), value);
-            }
-            None => {
-                self.held.push(Held { kpi: budget.kpi.clone(), figures: BTreeMap::from([(figure.to_owned(), value)]) })
-            }
+        if !self.held.iter().any(|held| held.kpi == budget.kpi) {
+            self.held.push(Held { kpi: budget.kpi.clone(), figures: BTreeMap::new() });
         }
+        let held = self.held.iter_mut().find(|held| held.kpi == budget.kpi).expect("pushed if it was not there");
+        held.figures.insert(figure.to_owned(), value);
         // A limit is a whole number in its unit; a figure past it by any amount breaks it.
         #[allow(clippy::cast_precision_loss)]
         let limit = budget.limit as f64;

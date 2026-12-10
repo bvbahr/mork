@@ -676,6 +676,8 @@ mod tests {
     use crate::stamp::tests::{good, work};
     use std::time::Duration;
 
+    /// A moment `seconds` into 1970, which no clock read gives.
+    // wall: synthetic
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)
     }

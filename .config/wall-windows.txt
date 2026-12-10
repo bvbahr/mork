@@ -1,18 +1,4 @@
-# Wall-clock windows that still decide a test's outcome (scripts/wall-check.sh), each until the step of
-# slice/test-shape that removes it (its PLAN.md). `<path>: <the line, trimmed>`, once for each line of
-# the file that reads so: a line more fails the check, and so does an entry no line uses, so this list
-# only shrinks.
-
-# 4a and 5, then 6: what a release run still holds to a bound until the measured run judges it.
-# `assert_tick_budget`'s wall half, `load_overruns` and `missed_ticks` held to none, which 4a split
-# off, and the wall clock of the tick's work printed beside it, in support and in the tests that print
-# it; and the joins' JOIN_LIMIT, which `world::crowd` keeps from the tests it replaced in 5.
-server/tests/support/mod.rs: format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
-server/tests/support/mod.rs: (stats.load_overruns, "loads the sim waited for, which the threads had not finished"),
-server/tests/support/mod.rs: (stats.missed_ticks, "ticks the sim skipped"),
-server/tests/world.rs: println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
-server/tests/world.rs: stats.missed_ticks
-server/tests/world.rs: stats.missed_ticks
-server/tests/support/world.rs: let started = Instant::now();
-server/tests/support/world.rs: welcomed[n] = welcomed[n].or_else(|| Some(started.elapsed()));
-server/tests/support/world.rs: Some(seq) if applied >= seq => stepping[n] = stepping[n].or_else(|| Some(started.elapsed())),
+# Wall-clock windows that still decide a test's outcome (scripts/wall-check.sh): none. A test asserts
+# no host's speed; the measured run judges what a host's speed decides, by trials.json's budgets
+# (D-XZPKTZAKR3B25SHE). `<path>: <the line, trimmed>`, once for each line of the file that reads so: a
+# line more fails the check, and so does an entry no line uses, so this list only shrinks.

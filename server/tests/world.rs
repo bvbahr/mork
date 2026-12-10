@@ -690,7 +690,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
         support::fill(&server, &(0..at_once).map(|n| in_a_fresh_chunk(round * at_once + n)).collect::<Vec<_>>(), rock);
     }
     let stats = server.stop();
-    println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
+    println!("edit cost: fresh chunks {at_once} at once: {}", tick_busy(&stats));
     assert_tick_budget(&stats, TICK_HZ);
 }
 
@@ -842,12 +842,7 @@ mod roof {
         );
         let stats = server.stop();
         let roof_rate = Kbit::of(roof_bytes, took);
-        println!(
-            "roof: {} edits; the roof streamed at {roof_rate}; {}; {} missed ticks",
-            stats.edits_applied,
-            tick_busy(&stats),
-            stats.missed_ticks
-        );
+        println!("roof: {} edits; the roof streamed at {roof_rate}; {}", stats.edits_applied, tick_busy(&stats));
         let name = if link.is_none() { "world.roof.clean" } else { "world.roof.lossy" };
         roof_rate.report(&format!("{name}.burst"));
         steady.report(&format!("{name}.steady"));
@@ -1422,16 +1417,14 @@ mod dig {
         let stats = server.stop();
         println!(
             "dig: {PLAYERS} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
-             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}; \
-             {} missed ticks",
+             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}",
             stats.edits_applied,
             stats.builds_ignored(),
             touched.len(),
             seen.edits_applied,
             seen.refetches,
             seen.digests_differing,
-            tick_busy(&stats),
-            stats.missed_ticks
+            tick_busy(&stats)
         );
         assert_tick_budget(&stats, TICK_HZ);
         seen
