@@ -83,9 +83,10 @@ It checks:
 3. code against itself: the codebase is homogeneous: the same term for the same thing everywhere (code, comments, docs,
    content), one way of doing one thing, patterns that diverged between slices, shortcuts that became tech debt
 4. docs against code: PILLARS.md, AGENTS.md, open units' docs and code comments against what the code does
-5. the suite against the rule for adding a test (below): the test times of the merges' CI runs since the last review
-   (`scripts/suite-times.sh`) and the entries `server/tests/servers.txt` gained since, each reason judged against the
-   shared scenarios that could have held the test
+5. the suite against the rule for adding a test (below): a fresh suite run's test times held against main's last
+   passing CI runs (`scripts/suite-times.sh <junit>`, run by the lead and saved beside the report) and the entries
+   `server/tests/servers.txt` gained since the last review, each reason judged against the shared scenarios that could
+   have held the test
 
 Either side can be wrong. A mismatch is not settled by assuming the docs are right: sometimes the code is wrong,
 sometimes the docs rest on an incorrect assumption. Each finding says which side is wrong and why.

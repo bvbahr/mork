@@ -9,3 +9,4 @@ PILLARS "One reference machine" says records, docs and code call it the referenc
 
 ## Notes
 Either sweep them (a past measurement names where it ran as "the reference machine at the time" or by its decision), or narrow the rule to present-tense claims, so a dated measurement may keep its machine's name. Narrowing is a relaxation of a PILLARS rule, so it is the owner's call; the sweep needs none.
+- Overarching review 34 adds the units' logs and the history: the project unit's Log line for the debug-text sheet ("rob1's display"), and the commit subjects of 5c80afbf and 8c513793, which no sweep can reach; a rule narrowed to present-tense claims would cover both kinds. The units' documents name it too (limits, night, suite-stamp, test-shape, the milestone's PLAN), mostly as where a measurement ran.

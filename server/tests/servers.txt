@@ -2,7 +2,9 @@
 # server is a phase of a shared scenario first (AGENTS.md, Adding a test); a test that starts its own
 # is listed here as `<test binary's crate name>::<test path> <why no shared scenario holds it>`, below
 # the last heading, and support refuses one that is not listed (support/ledger.rs). `harness ledger`
-# holds every line to a test there is, so the list shrinks as tests go.
+# holds every line to a test there is, so the list shrinks as tests go. capi's tests are not listed:
+# their `StubServer` is a stub of the C API's protocol, not the game's server, and no world phase
+# could hold what they test.
 
 ## before 2026-12-10, not judged
 allocation::a_content_seed_footprint_fill_and_release_each_leave_no_net_heap
@@ -106,3 +108,4 @@ world::roof::the_roof_is_known_on_a_lossy_link_by_its_digests
 world::the_client_view_distance_walked_in_a_straight_line_holds_the_budgets
 
 ## since 2026-12-10, each with its reason
+world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
