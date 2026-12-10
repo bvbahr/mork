@@ -2824,6 +2824,32 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
+    /// An item swapped while its slot's job runs is published first as the job was asked for, its
+    /// level and its colour together, and then as the swap made it, by the job the swap made due.
+    #[test]
+    fn a_light_swapped_while_its_job_runs_is_published_as_the_job_was_asked_for() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        let glowstick = carrier(1, 1, far, 8);
+        frame(&mut replica, &[glowstick]);
+        replica.advance();
+        assert!(replica.tables.lights[0].job.is_some(), "being lit");
+        let lamp = LitActor { level: 12, colour: [90, 160, 255], ..glowstick };
+        frame(&mut replica, &[lamp]);
+        replica.advance();
+
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let as_published =
+            |replica: &Replica| published(replica).first().map(|(_, _, carried)| (carried.level, carried.colour));
+        advance_until(&mut replica, "the first job done", |replica| as_published(replica).is_some());
+        assert_eq!(as_published(&replica), Some((8, glowstick.colour)), "one moment's light, level and colour");
+        advance_until(&mut replica, "the swap published", |replica| as_published(replica) == Some((12, lamp.colour)));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
     /// `count` carriers spread along x from `far`, with ids from `first`.
     fn crowd(first: u16, count: u32, far: VoxelPos) -> Vec<LitActor> {
         (0..count)
