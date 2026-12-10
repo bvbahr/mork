@@ -74,8 +74,11 @@ residual at p99 (perf, below).
     one level, near and far differ in a few hundred pixels inside one actor's box, as two CI runs of
     unchanged lit code differ too (run to run). Its every shot http://rob1.lan:8765/_/s/k5wjenfjhd,
     day-enclosed http://rob1.lan:8765/_/s/cw7vptkdcg, night-enclosed http://rob1.lan:8765/_/s/pxal7k2uax.
-  - Start-up: not the sky. Launch to first frame swings on main itself (322, 1443, 1649 ms) as on the
-    branch (288 to 1944 ms); launch-to-init is 166–200 ms on either side; the swing is after init.
+  - Start-up: unexplained. Launch to first frame swings on main itself (322, 1443, 1649 ms) as on the
+    branch (229 to 1944 ms). launch-to-init marks init's entry, before `sg_setup`, terrain's and actors'
+    shaders, so it says nothing of where the swing lies; it could include shader creation. A
+    `launch-to-init-end` mark (init's end; frames.sh requires it) now splits the client's start from its
+    first frame; measuring the GPU's wake apart is B-PYQWHCN7EXOY4HQR's.
 - Perf, the standing frame run (`mise run deploy U-5RFBKF3TATFB4GUA frame`) on the reference machine,
   rob1 while britkab2 is under maintenance (D-XOGMLIGS5HT6DYH4), powersave, run one after another. Every
   run listed was valid (other processes 1.2–4.2 % of the CPU, at most 7 %); one more, Y1, was void (13.4 %)
@@ -100,8 +103,8 @@ residual at p99 (perf, below).
     light carried through the stage. 0fb89a88 sits at main's p50 (4.95–5.1 against 4.7–5.0) and
     p95 (6.2–6.4 against 6.3 in B3); at p99, 6.5–6.9 against main's 6.1–6.6, a residual of at most about
     0.3 ms and inside the run-to-run spread. For the owner, accepted by no one here.
-  - Start-up spread, launch to first frame: main 322–1649 ms, the branch 229–1944 ms over six runs;
-    launch-to-init 118–200 ms throughout. Not the sky.
+  - Start-up spread, launch to first frame: main 322–1649 ms over three runs, the branch 229–1944 ms
+    over six; the same swing on both, its cause unexplained (above).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -127,5 +130,6 @@ residual at p99 (perf, below).
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 day built: core day, time.json, Welcome's game time, capi clock and sky, client sky uniforms, scenarios
 - 2026-12-10 CI green (48446926801); day and night shots in CI (48450095747); perf measured on rob1, before and after
-- 2026-12-10 pi's review answered: unlit black through fog, enclosed shots (48455942005), hours, terrain's cost cut to main's spread, start-up found to be noise on main too
+- 2026-12-10 pi's review answered: unlit black through fog, enclosed shots (48455942005), hours, terrain's cost cut to main's spread, start-up swinging on main too
 - 2026-12-10 CI green on 0fb89a88 (48460580067), its shots as before
+- 2026-12-10 pi's verify: start-up's cause left unexplained; a launch-to-init-end mark added

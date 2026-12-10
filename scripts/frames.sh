@@ -67,6 +67,7 @@ frames_unsynced_interval_tenths=9
 frames_reported='mark launch-to-init:
 mark content-footprint:
 mark content-load:
+mark launch-to-init-end:
 mark launch-to-first-frame:
 mark connect-to-first-chunk:
 mark connect-to-near-meshed:

@@ -174,6 +174,9 @@ static void init(void)
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings, true);
+    /* What the client's own start took on top: the graphics setup, the content, the world's and the
+       actors' pipelines and shaders. The rest, to the first frame, is that frame's. */
+    report_launch_mark("launch-to-init-end");
 }
 
 /* The visit's state and log over the world, in the frame ui_window_update began. */
