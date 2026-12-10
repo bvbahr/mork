@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - Options for a smoother night look with a carried light are shown to the owner as shots on a dert sheet (recommendations checked through pi)
   - The owner's chosen look is built, held by the night tests, and inside the GPU and terrain budgets on the reference machine
@@ -26,7 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Awaiting the owner on drive-calls/2026-12-10-night-floor (dert shelf): the night floor (1, 2, 3) and the blend (corner grid or ship the shader blend: terrain p99 7.1/7.0 against 7 with seven carriers). Branch task/night-tune fb151bd9
+Owner answered (drive-calls/2026-12-10-night-floor): floor 2, ship the shader blend. The worker finishes on task/night-tune; then review and merge
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,3 +42,4 @@ Awaiting the owner on drive-calls/2026-12-10-night-floor (dert shelf): the night
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 owner (sheet drive-calls/2026-12-10-night-tune, dert shelf): look D, 'moonlight is not unlit … pitch black is only when there are no ambient light nor light sources' (NVGs later show shadows at night); dim-end perception-threshold; blend-cost measure-prototype
+- 2026-12-10 2026-12-10 owner (drive-calls/2026-12-10-night-floor): floor-2; blend ship-blend (over the corner grid recommended)
