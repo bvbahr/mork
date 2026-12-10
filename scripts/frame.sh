@@ -5,7 +5,7 @@
 # has, and meets its share here. It reports, under the run's stamp, the GPU time of the frames (all
 # their work, uploads included, as the budget has it) and their CPU time, each also by system, the
 # client's memory at each block's freeze and its wall-time marks. frames.sh holds the gates. Another
-# set, such as figures-shown and figures-hidden, which rounds of one build interleave to judge what
+# set, such as figures-shown and figures-off, which rounds of one build interleave to judge what
 # the debug text's figures cost, is the same run on other content, whose digest its client's log names.
 set -euo pipefail
 shopt -s inherit_errexit

@@ -55,14 +55,14 @@ churn).
     level) at the play-start level in both layouts, the compact one included; the level key (F3) and the capture
     key (F9) as content beside `controls.kit_slot_keys`, F9 leaving `window_main.c`, with names for the function
     keys in `core/src/content/keys.rs` and the walk's keys refused to them; the window's cadence and the start level
-    as content, with content sets for the text hidden and shown; the path of a written profile shown in the text
+    as content, with content sets for the figures shown and off (`figures-shown`, `figures-off`); the path of a written profile shown in the text
     for a while; the client manual's keys.
   - Shown by: shots of each level over a held view, on the dert sheet `drive-calls/2026-12-10-debug-text`, which the
     owner answered (criterion 4); a unit test of the lines' text from a made-up window
     (`client/src/display_line_test.c`'s kind) and of the cadence; scripted runs' existing shots unmoved at their
     content's level.
   - Perf: criterion 3. The standing frame run through `mise run deploy` on the reference machine, interleaved rounds
-    of one build with the text shown and hidden; `frame`, `draw`, `ui`, `gpu` p99 beside their spread between rounds.
+    of one build with the figures shown and off; `frame`, `draw`, `ui`, `gpu` p99 beside their spread between rounds.
 
 - [ ] **5. The harness reads a profile.**
   - Changes: a `profile` command in `tools/harness` that reads the file's parts, summaries and rows, shifts the GPU
