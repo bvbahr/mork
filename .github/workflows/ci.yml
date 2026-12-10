@@ -31,6 +31,10 @@ jobs:
     # shots' upload added since (44 s, run 48162525368); 2.4× the slowest warm run, that one
     # (10.0 min).
     timeout-minutes: 24
+    # Reading main's runs and their kept test times takes actions: read (scripts/suite-times.sh).
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System packages
@@ -85,9 +89,27 @@ jobs:
       # software-drawn ones, which a runner's speed swings most (scripts/test.sh); the whole suite's
       # budget is judged on the build host (AGENTS.md, Drive).
       - name: Test
+        id: test
         run: mise run test
         env:
           MORK_CI: "1"
+      # The Rust tests' times, kept for later runs to hold theirs against and shown in the job's
+      # summary against main's last runs (scripts/suite-times.sh), so that the suite's growth shows at
+      # every merge (D-XZPKTZAKR3B25SHE); a failed run's too, from the tests that ran. Kept for 30 days,
+      # so that main's last five outlive a quiet week.
+      - name: Keep the test times
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ github.job }}
+          path: ${{ env.RUN_DIR }}/nextest/suite/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Test times against main
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: mise exec -- scripts/suite-times.sh "$RUN_DIR/nextest/suite/junit.xml" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Pinned assets
         run: mise run assets -- --remote
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and

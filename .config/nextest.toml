@@ -14,6 +14,13 @@ final-status-level = "slow"
 # stuck where nothing gives up, and ending it names it instead of leaving it to the job's timeout.
 slow-timeout = { period = "10s", terminate-after = 12 }
 
+# The suite's run (scripts/test.sh): the default, and each test's time written for `harness
+# suite-times`, so that the suite's growth shows at every merge against main (D-XZPKTZAKR3B25SHE).
+# Kept to the suite, which names where nextest keeps it, as a store under the checkout would sit in
+# its tree: nextest places the file at suite/junit.xml in that store.
+[profile.suite.junit]
+path = "junit.xml"
+
 # The server's scenario binaries hold most of the run's test time: started first, they run beside
 # the short tests rather than after them, which would leave the run waiting on them alone at its end.
 [[profile.default.overrides]]

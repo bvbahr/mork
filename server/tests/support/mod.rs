@@ -52,6 +52,8 @@ use mork_server::{Server, ServerOptions};
 use mork_test_support::wall::{HANG_GUARD, HangGuard, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
+mod ledger;
+
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Where this process's scenarios keep their crash log. The hook aborts the process after writing
@@ -228,6 +230,7 @@ impl ScriptedClient {
 
     /// `start_holding_nothing`, on the cache folder `shared` when given, else on one of its own.
     fn start_on_cache(player: &Player, link: Option<LinkConditions>, shared: Option<PathBuf>) -> Self {
+        ledger::hold_the_running_test();
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass. Under the suite each test has a
         // process of its own (.config/nextest.toml), so the abort ends only the test that panicked;
@@ -1234,6 +1237,7 @@ impl ScriptedServer {
     }
 
     fn start_answering(announcement: MorkAnnouncement, payload: Vec<u8>, together: Option<usize>) -> Self {
+        ledger::hold_the_running_test();
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
         let credential = Credential::generate();
@@ -1340,6 +1344,7 @@ fn start_server_on(
     key: &Credential,
     listen: SocketAddr,
 ) -> Server {
+    ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen,
