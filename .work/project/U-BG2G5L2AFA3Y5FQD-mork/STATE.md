@@ -311,3 +311,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: main green at 0dedbe83 (CI 48542600823, both jobs, 80 of 105 s) after 7622c6e0's two aborts on the join among seven; review 30 filed (0 Must, 9 Should, 5 Nit), its fixer started; glow-shade held for the crowd call
 - 2026-12-10 drive: slice/test-shape opened from B-LCRKFUSRH743OFQ5 on the owner's word (top priority): wall-clock bounds out of the suite, performance in shared measured scenarios, test growth disciplined
 - 2026-12-10 drive: fix/review-30 merged (6e748dfc)
+- 2026-12-10 drive: applied the first-person, spawn-fetch, trials, glow and glow-crowd answers; opened task/first-person-calls (U-X2OJNCDQ2MVFOBQG) and task/spawn-next-column (U-EUOQQ7XVDVGEKYJS); deleted the demo branch (its commits were all in main) and the three stray target/ folders (306 MB)

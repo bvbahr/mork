@@ -11,7 +11,6 @@ success_criteria:
   - every live decline code has a text and every retired one none (the decline-text test)
   - the C API's tests of PLAN.md task 5 pass (a join before content is held, another server's content of the announced identity, a decline from the client, a connect with no content held, releases during Connecting and Closing, a release refused throughout Ending), and the C client's own tests and shots
   - 'CI green on linux and windows; the perf line: join time cached and fetched, bytes per fetch, the server block''s growth and the three parses of a fetched entry, measured on the reference machine through mise run deploy'
-awaiting: owner
 ---
 
 # task/content-fetch
@@ -125,6 +124,7 @@ Held for the owner: merged 98427bad and harvested; hello-patience on drive-calls
   `$MORK_OUT/deploy/U-5JJYJFLI2AKXQB5K-6a365cb438/client-test/`), one visit each, client-test being evidence and
   not a quiet-host measurement.
 - Merged to main as 98427bad after CI 48511617673 on d9a5f2e4 (linux and windows green; non-drawn steps 99 of 105 s), the coder's suite on the merged tree (every test passing, world timing tests alone) and a second review (all six findings closed; the welcome's deadline deferred to B-ZTT7WJAHJWZYXC5T).
+- Owner, spawn-fetch sheet (hello-patience = one-setting): the join's existing patience covers a silent connection, no new setting; D-KYR4DJWGXA6T6D4N accepted.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

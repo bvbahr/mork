@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -44,6 +43,7 @@ Held for the owner's five calls on drive-calls/2026-12-10-first-person (dert she
 - scripts/first-person.sh (in bundle-run and CI's Scenarios) draws the windowed client in software from the own eyes with --eyes PATH while the session holds: ahead (no body), down at -0.2 turns (both feet), walking at -0.22 forward (a stepping leg and the belly), digging and placing (the striking arm, shot 150-250 ms after a scripted build); shots http://10.11.1.15:8765/_/s/2iwyjgc4wu
 - mise run test at c65cab9e: 638 of 641 passed; mork-content::dolls' two cases lacked first_person in their dolls fixture (fixed, 2/2 pass), and mork-server::world a_join_among_seven_idle_players_misses_no_tick aborted under the host's load (the view distance did not open in time) and passes alone (6.9 s)
 - Merged to main as e23a2c42 after CI 48501788595 (linux and windows green, non-drawn steps 94 of 105 s) and the full suite on 21ad2711 (655 passed). Review (fallback reviewer, pi timing out): no Must; five findings fixed in 4a2ef92c and 47c99316.
+- Owner, first-person sheet: strike-up = cap-aim (cap the strike's upward aim in content), feet-pitch = fine, mob-kind-own = hide-own (a kind with no hides list hides its whole own body; 'otherwise the camera is inside a model'), refused-swing = cut-swing ('what a player sees is also what the others see'), eyes-option = keep. The three code changes go to task/first-person-calls.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

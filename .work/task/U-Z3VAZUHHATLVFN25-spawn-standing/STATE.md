@@ -10,7 +10,6 @@ success_criteria:
   - spawn_height_m is gone from content and code; seats still spawn in spaced columns (D-2A5WZM4ZFZPHHUAU)
   - 'a join waits for the spawn column''s chunks only as long as they take to load, with no added tick work: the join and tick-budget tests hold, and the time a join waits is reported'
   - the scripted walkers' and builders' shots still show their players standing where the server put them; CI green on the branch
-awaiting: owner
 ---
 
 # task/spawn-standing
@@ -58,6 +57,7 @@ Held for the owner: merged 743e76eb; the calls spawn-no-wait, spawn-highest and 
 - review fixes at 5e7f3e4a: the full suite under load ~15-33 failed only a_join_among_seven_idle_players_misses_no_tick (the view distance did not open within STEP_LIMIT), which passed alone twice; at 2d0be81c the six other wall-clock world tests that failed under load ~33 passed alone; scenarios 35/35; allocation's steady_ticks 5/5 with the stepping wait; pitch and walkers in software exit 0, players standing where placed; a pillar from the ground to the world's top beside the spawn found in 0.26 ms (release)
 - Main merged again (314a4c6b): content rebuilt; the full suite twice under load 15-22 on 8 cores: Rust 660/662 then 658/662, the failures all world wall-clock tests (eight walking players' budget, a join among seven idle, eight opening view distances, roof darkens), each passing alone (one needed a second lone run); the steps after the Rust tests (doc tests, client/unit/ui linux, ui analyze, window smoke/ui/play, client/unit/ui asan) run one by one, all pass; walkers.sh and pitch.sh in software exit 0, players standing (shots3/).
 - Merged to main as 743e76eb after CI 48506088381 on 92fd49d1 (linux and windows green, the allocation test included; non-drawn steps 89 of 105 s) and the coder's suite on the merged tree (all but world timing tests under load, each passing alone; every client step passing).
+- Owner, spawn-fetch sheet: spawn-no-wait = place-at-once ('as long as we don't place them inside a block'), spawn-highest = keep-highest (revisit when spawning in a real world), pillar-fallback = next-column, to task/spawn-next-column.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -72,7 +72,7 @@ Held for the owner: merged 743e76eb; the calls spawn-no-wait, spawn-highest and 
 - [x] learning (L-7CINCS33TQ3KCZU7): a player's grounded flag is no sign the sim steps it: a new player is grounded from its first word and stalls until its chunks are held, so a test that needs held ground waits for an input applied (applied_seq) or for residency_settled, not for grounded
 - [x] perf (B-UGYA4PUMRKLWXL5L): the spawn search was measured on deb15 (release, base worldgen, 20000 columns under load ~28): 290 voxel reads at p50, 491 at p99, 1591 at most per join (3x3 columns), 52 us at p50, so at most ~0.3 ms a join and ~2.3 ms for the 8 joins a tick can admit against the 8 ms p99 budget; a tower roof 9 us; a column with all 128 chunks edited 0.2 ms. Not done: column_top re-derives the surface and the plot per voxel through block_at (the voxel path's definition), which a per-column path could cut by about two thirds; left, as joins are rare and bounded by pending_joins. No measured run on the reference machine.
 - [x] learning (L-K4KMHLRHVYSYNFWS): the test world is nowhere flat for a walk (no 7 by 16 voxel patch within 64 of the origin) and floats small rocks, one over the origin: a scenario whose walk means a shape of ground makes it (support::level), rather than relying on where its player spawns
-- [ ] decision (owner, on the sheet): a spawn whose covered columns have no room for the box anywhere over the seed's ground (a pillar to the world's top beside it) stands the player on the world's floor, stuck in rock; recommended instead: the next column along x with room, which moves the spawn column off D-2A5WZM4ZFZPHHUAU's function of the seat
+- [x] decision (owner: next-column; to task/spawn-next-column, which amends D-2A5WZM4ZFZPHHUAU): a spawn whose covered columns have no room for the box anywhere over the seed's ground (a pillar to the world's top beside it) stands the player on the world's floor, stuck in rock; recommended instead: the next column along x with room, which moves the spawn column off D-2A5WZM4ZFZPHHUAU's function of the seat
 
 ## Log
 - 2026-12-10 initialized
