@@ -8,7 +8,7 @@
 # verdict, the harness's: tools/harness/src/verdict.rs). The shot is bundle-run.sh's run of that
 # name: when it measures, as budget.sh's budget_run_measures says, it waits for a quiet host first
 # and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait and
-# budget_run_verdict; D-RU5OXNOXJ2EKDEIZ), while a software shot, which measures nothing, is not
+# budget_run_verdict; D-V5L3RY3OGNJDL3DT), while a software shot, which measures nothing, is not
 # judged. Without a path it opens a window on the current display, in which the player plays until
 # they quit.
 set -euo pipefail

@@ -13,4 +13,4 @@ refs:
 A laptop's power is a stamp part like the governor: platform_profile and the mains supply move CPU timings, so a profile or supply that changes during a run makes it unknown. The supply is read from `Mains` entries only: a machine charged over USB-C names its supply `USB` and reads "no mains described", as a desktop does.
 
 ## Why it matters
-Measuring on a laptop (the reference machine, D-I3IQ65MTM54VNXKW) needs both recorded; `power` needs the USB type too before such a laptop is measured.
+Measuring on a laptop (as britkab2 was; rob1, the reference machine now, D-RU5OXNOXJ2EKDEIZ, is one too; the gate records them but does not judge them, D-V5L3RY3OGNJDL3DT) needs both recorded; `power` needs the USB type too before such a laptop is measured.

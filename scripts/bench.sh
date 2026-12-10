@@ -3,7 +3,7 @@
 # `bench.sh [ticks]`. It reports, under the run's stamp; the budgets that would judge the numbers are
 # not set yet. When it measures, as budget.sh's budget_run_measures says by its name, it waits for a
 # quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait
-# and budget_run_verdict; D-RU5OXNOXJ2EKDEIZ).
+# and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
