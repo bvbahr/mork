@@ -82,6 +82,7 @@ PLAN step 3, growth gated and visible. Two calls for the lead and owner from ste
 
 - Step 2, 2026-12-10, on deb15 (not judged, no lock): `mise run check` passes (wall check 0 s of check's 18 s); `mise run test` passes, the suite 82 s of 120, rust tests 20 s, 719 passed and 5 skipped, slowest the view distance walked at 14.1 s and the join among seven at 12.6 s. Suite time unchanged against the baseline above (97 s, rust tests 38 s, under more load).
   - The wall check's own test (scripts/wall-check-test.sh, a test.sh step) fails a planted `assert!(t.elapsed() < Duration::from_secs(5))` in a tests file, a planted `stats.lateness.percentile(0.5) < PERIOD` in a src test module (and not the same read before `#[cfg(test)]`), a test module in a file not named tests, and a stale allowlist entry; it passes marked reads, listed windows and support. `Wall`'s comparisons with itself and with a Duration, and taking its Duration out, are `compile_fail` doctests (test-support/src/wall.rs), run by the doc tests step.
+  - CI run 48594168558 at e18cad38: linux and windows green; suite 114 of 120 s, nextest 55.7 s, 719 passed (baseline 48545518480: 119 s, nextest 57.5 s).
   - .config/wall-windows.txt lists 4a's, 4b's, 4c's and 5's windows by step, link.rs:62 and :82 among them, and `players_limit`'s under a heading of its own.
 
 ## Harvest
