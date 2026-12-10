@@ -6,7 +6,7 @@ priority: '2'
 # B-34HS2RYG4D2XUCKU perf: re-judge the budgets set on rob1's numbers on the reference machine
 
 ## Why
-D-CBCY4M2MH23FPM7A's budgets were set on rob1's numbers; D-I3IQ65MTM54VNXKW moved the reference machine off rob1, so each is re-judged there.
+D-CBCY4M2MH23FPM7A's budgets were set on rob1's numbers. The reference machine moved off rob1 and back (D-RU5OXNOXJ2EKDEIZ), so the move itself no longer calls for re-judging; what remains are the measurement gaps below, judged on rob1's Radeon (D-347OUHNPPROSGV2I; the 2026-12-09 drawn run below drew on another machine's UHD 620 and limits' first trials on rob1's HD 530, so neither is a judgement against a budget). Rescoped by overarching review 24.
 
 ## Notes
 - Headless, judgeable now: server tick 8 ms p99, resident 2 GiB, join 5 s, bandwidth 256 / 64 kbit/s with 8 Mbit bursts, view distance 128 / 48 m. Recheck D-6SOY4R5SXJMLFWWL's desk cap on the reference machine under the server tick CPU clock.
