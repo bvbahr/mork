@@ -45,11 +45,11 @@ Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet dri
   each snapshot, every one of both watchers deriving the build's kind and the edit's tick; 5 runs of 5 passed).
 - Shots: `scripts/action.sh` (content/sets/action.jsonnet; headless players build by `--break-every/--place-every`,
   which the headless client now plays) drawn in software on the build host: two builders mid-strike beside one
-  standing by, in `$MORK_BUILD/3ce911607d96/run/action-viewpoints/{quarter,quarter-later,profile,profile-later}.png`;
-  the scenario is in CI's Scenarios step, whose `shots-linux` artifact will carry them.
+  standing by. The scenario runs in CI's Scenarios step; run 48484090323's shots (at f2bcc672, fetched with
+  scripts/ci-shots.sh) are on the dert shelf, drive-calls/2026-12-10-action/ci-action: http://10.11.1.15:8765/_/s/7bopjafcwb
 - 8-player bandwidth, measured on the reference machine at 9e9f145b (`mise run deploy U-7QX7E6VCSGZ6VZAZ world
   --ignored --exact dig::eight_players_building_in_view`, exit 0, others 0.7 % of the CPU, governor powersave;
-  logs `$MORK_BUILD/3ce911607d96/deploy/U-7QX7E6VCSGZ6VZAZ-9e9f145b18/world`): eight players 2 m apart, all in one
+  logs copied to the dert shelf, drive-calls/2026-12-10-action/bandwidth-9e9f145b: http://10.11.1.15:8765/_/s/ka7taipf34): eight players 2 m apart, all in one
   another's interest, at 30 Hz: standing 137 kbit/s to the busiest; building, a build each every 4 ticks (562 sent,
   278 breaks and 281 placings applied in 10 s), 174 kbit/s; tick busy p99 416..419 us thread CPU; 0 missed ticks.
   Both within the steady (256) and burst (8000 kbit/s) limits. That run had a 2 B last build (a u8 age); the review
@@ -69,7 +69,7 @@ Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet dri
   the interior fails it, checked by mutation); the table's action:
   `core/tests/actor_table.rs` `a_dolls_build_plays_on_from_where_it_was_set_and_ends_with_its_clip`; the client's
   derivation: `capi/src/remotes/tests.rs`.
-- Merged to main f828c217: CI 48484090323 green on f2bcc672 (both jobs); the full suite on the merged tree 636 of 637, the one a_join_among_seven_idle_players_misses_no_tick passing alone 3 of 3 (B-NCJNIN7BS6XSXR2M). Decisions D-N6QU5CUSP5XM562R and D-I6VP3EWLJR2UUE7C recorded on main.
+- Merged to main f828c217: CI 48484090323 green on f2bcc672 (both jobs); the full suite on the merged tree 636 of 637, the one a_join_among_seven_idle_players_misses_no_tick passing alone 3 of 3 (B-LCRKFUSRH743OFQ5). Decisions D-N6QU5CUSP5XM562R and D-I6VP3EWLJR2UUE7C recorded on main.
 
 ## Harvest
 - [x] decision (D-N6QU5CUSP5XM562R): a consequence of D-X64KZJS6PXJEYSZI: an actor's last build travels as state, its kind and its age in

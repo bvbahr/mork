@@ -26,3 +26,4 @@ State is robust and bounded. Events give clients the causes (who broke the door)
 - Actors travel as snapshot deltas against the client's last acknowledged baseline, with a priority-driven rate per entity. Intents carry sequence numbers that the server acknowledges or refuses, so a refused prediction always rolls back.
 - The sim runs at 30 Hz as the starting point.
 - Skylight column heights are the one derived value networked, as versioned state of their own (D-IS7LJOMNXTXGBNBB, under D-DN5S2O3ILYK6OQWP): a client cannot rebuild them from the chunks it holds.
+- An actor's last build, which others see as a strike, travels as state with its age, not as an event (D-N6QU5CUSP5XM562R).
