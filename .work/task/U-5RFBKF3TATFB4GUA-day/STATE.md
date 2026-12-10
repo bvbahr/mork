@@ -30,8 +30,8 @@ static allocation (phases a fixed array of 16, the Day placed in the content blo
 D-DN5S2O3ILYK6OQWP holds: tested in mesh.rs, the pictured light is never darker than the simmed one.
 
 ## Next
-The lead: review and merge task/day; the owner judges how night looks (the shots below) and the terrain
-GPU's rise toward its 7 ms share (perf, below).
+The lead: review and merge task/day; the owner judges how night looks (the shots below) and terrain's
+residual at p99 (perf, below). CI on 0fb89a88 is run 48460580067.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,18 +55,51 @@ GPU's rise toward its 7 ms share (perf, below).
   actors drawn at the night's light; the cave viewpoint looks down a ravine open to the sky, lit as the
   sky lets it, darker to its unlit floor. The other drawn scenarios (doll-close, doll-grounded, crowd,
   pitch) pass with the base content now starting at dusk.
+- pi's review ("fix first") answered:
+  - Unlit stays black through fog (7fda0c2a): SKY_GLSL's `fade` keeps level 0 black instead of mixing it
+    toward the sky. Shown by the enclosed sets (`day-enclosed`, `night-enclosed`: view.json's fog from 4 m,
+    one viewpoint down an unlit tunnel of the test terrain whose walls reach about 15.75 m, past the fog's
+    start), run in CI's Scenarios as `scripts/sky.sh day-enclosed|night-enclosed`. CI run 48455942005
+    (7fda0c2a), linux and windows green; both shots pure black: day-enclosed
+    http://rob1.lan:8765/_/s/ztvvtka5on, night-enclosed http://rob1.lan:8765/_/s/ybxdep7bmv, every shot
+    http://rob1.lan:8765/_/s/uhx3aqhcmh. Control, local software render
+    http://rob1.lan:8765/_/s/ow247nv7xu: the fixed shader black, the old fog tinting the far walls sky-blue.
+  - Hour validation refuses slightly negative hours (7fda0c2a): `-0.00000001` refused, `-0.0` is 0.
+  - Terrain's GPU cost: frame-invariant colour work moved out of the fragment stage (block colours
+    linearised once in `light_of`, the curve's log2 once in `light_curve`, 7fda0c2a); the curve evaluated
+    once where one light decides (097ba907); the light kept one brightness, the sky light's hue (sRGB, as
+    given) laid on the encoded colour, which a power allows (0fb89a88). The nonlinear brightness stays per
+    fragment. 0fb89a88's night shots against CI's earlier ones, local software render: horizon and cave
+    equal within one level; near and far differ in about 200 of 921600 pixels (up to 46 levels), not
+    located; the hue's move is exact algebra (pow(x·h^2.2) = pow(x)·h), so the lead may want them looked at.
+  - Start-up: not the sky. Launch to first frame swings on main itself (322, 1443, 1649 ms) as on the
+    branch (288 to 1944 ms); launch-to-init is 166–200 ms on either side; the swing is after init.
 - Perf, the standing frame run (`mise run deploy U-5RFBKF3TATFB4GUA frame`) on the reference machine,
-  rob1 while britkab2 is under maintenance (D-XOGMLIGS5HT6DYH4), powersave, both valid (other processes
-  1.2 % and 1.4 % of the CPU during the runs, at most 7 %); before main's e7382431, after task/day's
-  30f30166. p99 against rob1's budgets (D-CBCY4M2MH23FPM7A), before → after:
-  - GPU per frame 8.8–9.0 → 9.3–9.5 ms (14 ms); terrain 6.1–6.2 → 6.9–7.0 ms (its 7 ms share; p50
-    4.9 → 5.5, mean 4.8 → 5.1); actors 0.59–0.60 → 0.54 ms (4 ms); upload 2.5 → 2.2 ms.
-  - Main-thread CPU per frame 3.9 → 4.0 ms (8 ms); pump 1.3 → 1.4 ms, draw 0.37 → 0.40 ms (3 ms a system).
-  - Terrain's rise, about 0.7 ms at p95 and p99, is the sky's per-fragment work (`brightness` of the sky
-    light through the curve and the light colour's gamma) and puts terrain at its 7 ms share; accepted by
-    no one here: the budget is the owner's.
-  - Launch to first frame 322 → 1944 ms (3 s), connect to playable 3.2 → 4.4 s (5 s): the after run
-    waited 10 s for a quiet host first, with 5.5 % of the CPU used by others then; neither touches the sky.
+  rob1 while britkab2 is under maintenance (D-XOGMLIGS5HT6DYH4), powersave, run one after another. Every
+  run listed was valid (other processes 1.2–4.2 % of the CPU, at most 7 %); one more, Y1, was void (13.4 %)
+  and not repeated beyond Y2. Logs in the deploy's folder on rob1 under U-5RFBKF3TATFB4GUA-<commit>.
+  p99 unless said, against rob1's budgets (D-CBCY4M2MH23FPM7A):
+
+  | run | commit | first frame | playable | GPU | terrain p99 (p50) | actors | main-thread CPU |
+  |---|---|---|---|---|---|---|---|
+  | B1 | main e7382431 | 322 ms | 3.2 s | 8.8–9.0 | 6.1–6.2 (4.9) | 0.59 | 3.9 |
+  | B2 | main e7382431 | 1443 ms | 6.5 s | 9.0 | 6.3–6.4 (4.7) | 0.54 | 3.4 |
+  | B3 | main e7382431 | 1649 ms | 3.2 s | 9.1–9.2 | 6.5–6.6 (5.0) | 0.57 | 3.8 |
+  | A0 | 30f30166, before the review | 1944 ms | 4.4 s | 9.3–9.5 | 6.9–7.0 (5.5) | 0.54 | 4.0 |
+  | A1 | 7fda0c2a | 288 ms | 3.2 s | 9.2–9.3 | 6.8 (5.4) | 0.55 | 3.6 |
+  | X1 | 7fda0c2a, white light only (experiment) | 229 ms | 3.1 s | 8.8–9.0 | 6.3–6.4 (4.9) | 0.55 | 3.7 |
+  | Y2 | 097ba907 | 278 ms | 3.1 s | 9.6–9.7 | 6.9 (5.4) | 0.55 | 3.8 |
+  | Z1 | 0fb89a88 | 270 ms | 3.2 s | 9.1–9.2 | 6.5 (5.1) | 0.59 | 3.6 |
+  | Z2 | 0fb89a88 | 1128 ms | 4.2 s | 9.9 | 6.9 (4.95; p95 6.2) | 0.59 | 4.1 |
+
+  - Budgets: GPU 14 ms, terrain's share 7, actors 4, main-thread CPU 8, first frame 3 s, playable 5 s.
+    Every run is inside them except B2's playable (6.5 s, on main).
+  - Terrain, residual: X1 (the sky's hue dropped) is main's cost, so 7fda0c2a's 0.5 ms was the vector
+    light carried through the stage. 0fb89a88 sits at main's p50 (4.95–5.1 against 4.7–5.0) and
+    p95 (6.2–6.4 against 6.3 in B3); at p99, 6.5–6.9 against main's 6.1–6.6, a residual of at most about
+    0.3 ms and inside the run-to-run spread. For the owner, accepted by no one here.
+  - Start-up spread, launch to first frame: main 322–1649 ms, the branch 229–1944 ms over six runs;
+    launch-to-init 118–200 ms throughout. Not the sky.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -80,13 +113,16 @@ GPU's rise toward its 7 ms share (perf, below).
   Ticks alone; design-level, for the lead to record or reject
 - [ ] backlog: base content now starts at 19:00 (dusk, sky level about 10.6): every existing CI shot is at dusk
 - [ ] learning: a scenario's actors frames need no world: the server sends one per tick to a seated player
-- [ ] backlog: terrain's GPU p99 at 6.9–7.0 ms of its 7 ms share after the sky (from 6.1–6.2 ms): the sky's
-  per-fragment work is the candidate to move per vertex or per frame before night's lights add theirs
-- perf: frame run on rob1 before → after, p99: GPU 9.0 → 9.5 ms, terrain 6.2 → 7.0 ms (share 7), main-thread
-  CPU 3.9 → 4.0 ms
+- [ ] learning: a vector carried through terrain's fragment stage cost about 0.5 ms at p99 on rob1 where a
+  scalar did not; a hue laid on the encoded colour (a power scales a product factor by factor) draws the same
+- [ ] backlog: terrain's p99 sits at 6.5–6.9 ms of its 7 ms share on rob1, main itself 6.1–6.6 over three
+  runs: night's lights (task 2 on) start with almost no headroom
+- perf: frame runs on rob1, three on main and two on 0fb89a88, p99: GPU 8.8–9.2 → 9.1–9.9 ms, terrain
+  6.1–6.6 → 6.5–6.9 ms (share 7; p50 4.7–5.0 → 4.95–5.1), main-thread CPU 3.4–3.9 → 3.6–4.1 ms
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 day built: core day, time.json, Welcome's game time, capi clock and sky, client sky uniforms, scenarios
 - 2026-12-10 CI green (48446926801); day and night shots in CI (48450095747); perf measured on rob1, before and after
+- 2026-12-10 pi's review answered: unlit black through fog, enclosed shots (48455942005), hours, terrain's cost cut to main's spread, start-up found to be noise on main too
