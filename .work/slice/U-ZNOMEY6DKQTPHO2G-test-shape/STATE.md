@@ -66,3 +66,4 @@ Round 1 (decision): plan and design on branch slice/test-shape, then a fresh rev
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 main's CI at db722032 failed once on allocation.rs's a_join_with_a_fetch_leaves_no_net_heap_on_the_client (3 MB left, passed on the same code before): a heap count read at a moment, after a 100 ms settle, may race a free; B-NX7QXJ3SLDLTOPVP; told to the designer for the inventory
