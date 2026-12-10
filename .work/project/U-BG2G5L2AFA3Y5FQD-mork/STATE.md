@@ -295,3 +295,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/model-identity merged (456de6fb) and closed; merge 1 of 3 since the review at a43f9a41
 - 2026-12-10 drive: main green at be75a489 (CI 48519950779, non-drawn steps 96 of 105 s): review 28's fixes and model-identity's hand-resolved merge
 - 2026-12-10 drive: task/ci-margin merged (2168117e) and closed; merge 2 of 3 since the review at a43f9a41
+- 2026-12-10 drive: glow-shade's crowd perf over budget (7 carriers: terrain p99 22.3 ms of 7); coder resumed on the light loop's cut per PLAN §3
