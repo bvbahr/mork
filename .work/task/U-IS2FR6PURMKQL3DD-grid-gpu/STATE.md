@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - seven carriers in view sit inside the GPU (14 ms p99) and terrain (7 ms p99) budgets on the reference machine, judged by walkers runs interleaved against main (L-OKVYIDJNZLCOUX5O) on valid measured deploys
   - one carrier costs no more than on main, inside run-to-run spread
@@ -39,7 +38,7 @@ task/glow-shade merged overlapping carried lights on the CPU, which halved seven
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held: no measurement can run from the build host. `mise run deploy U-IS2FR6PURMKQL3DD walkers` stops before building with `scripts/deploy.sh: line 58: MORK_DEPLOY_LOCK: MORK_DEPLOY_LOCK names the file every measured run on the target holds exclusively`: the host's config sets `MORK_DEPLOY_HOST` (reachable over ssh) but not `MORK_DEPLOY_LOCK`, which only the host's owner sets. Once it is set: walkers interleaved, main then branch, for each candidate below, cheapest to judge first:
+Measure: walkers interleaved, main then branch, for each candidate below, cheapest to judge first (the owner set the build host's `MORK_DEPLOY_LOCK`, 2026-12-10):
 1. Overdraw: terrain's runs drawn near to far, so early depth rejects hidden fragments before the carried loop runs; the picture is the same.
 2. A light's test by its lit box (`CarriedLights.reach`, already kept) rather than its distance from the grid's centre, which a merged grid's spread makes pass nearly everywhere.
 3. The coarse copy past a distance (one read instead of four): a visual trade, so shots to the owner if only it meets the budgets.
@@ -60,3 +59,4 @@ Held: no measurement can run from the build host. `mise run deploy U-IS2FR6PURMK
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the first deploy (walkers, main) stopped on the host's unset `MORK_DEPLOY_LOCK`; held for the lead
+- 2026-12-10 owner set MORK_DEPLOY_LOCK on the build host; released
