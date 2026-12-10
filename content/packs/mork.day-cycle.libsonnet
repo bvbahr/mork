@@ -3,11 +3,12 @@
 // every value goes linearly. The night is lit by the moon's level and its hue, and wherever the
 // moon's light reaches at all, under an overhang or deep in a cave's mouth, by at least the sky's
 // floor: moonlight is not unlit, so only a place no sky light reaches is pitch black without a light
-// (the owner's night-tune answer). By day no sky light that reaches a place is below the floor, so it
-// changes nothing.
+// (the owner's night-tune answer). The night's floor is half the open moon's level, the owner's pick
+// of the night-floor shots: sheltered places read as moonlit, still well below open ground. By day no
+// sky light that reaches a place is below level 1, so the day's floor of 1 changes nothing.
 // Light colours are of full value, their brightest channel 255, so the hue changes and the level
 // stays the sky_level's.
-local night = { sky_level: 4, sky_floor: 1, sky_colour: [10, 13, 18], light_colour: [190, 213, 255] };
+local night = { sky_level: 4, sky_floor: 2, sky_colour: [10, 13, 18], light_colour: [190, 213, 255] };
 local day = { sky_level: 15, sky_floor: 1, sky_colour: [150, 185, 225], light_colour: [255, 255, 255] };
 
 {

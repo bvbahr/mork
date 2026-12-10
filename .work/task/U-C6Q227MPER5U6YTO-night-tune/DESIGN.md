@@ -130,9 +130,12 @@ The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on 
   overhang or a cave's mouth, is dim, not black, so a later night-vision device has shapes and shadows to show
   there; a place no sky light reaches, a sealed cave, stays pitch black without a light. This revises the night
   slice's `unlit-black` ("black, day and night, always") for places sky light reaches, and D-DN5S2O3ILYK6OQWP's
-  "night is black without light" (decision drafted in STATE's Harvest).
-- `dim-end`: **perception-threshold** (decision drafted in STATE's Harvest).
+  "night is black without light" (D-XYRAJCMSOPZD7246).
+- `dim-end`: **perception-threshold** (D-IKUFEJPLYD5D3JUI).
 - `blend-cost`: **measure-prototype**: the nine-read shader measured first; the corner grid only if it misses.
+- On the night-floor sheet: `floor` **floor-2**; `blend` **ship-blend**, the shader blend as built although seven
+  carriers put terrain's p99 at its 7 ms budget (D-POPK6KKQKG2YHS3Z; the corner grid is a backlog line in STATE's
+  Harvest, for when a judged scene has many carriers).
 
 ## What is built: D, the floor as the sky's
 
@@ -143,8 +146,8 @@ The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on 
 - **The blend** (A): `client/src/terrain.c`'s `carried_light`, fine faces only, nine reads a light.
 - **The floor**: each phase of the day in shared content (`time.json`) gains `sky_floor`, `0..=sky_level`, the
   least level sky light is at wherever any reaches; it goes around the day linearly with the level
-  (`core/src/world/day.rs`). The base day's is 1, day and night: by day no sky light that reaches a place is below
-  it, so it changes only the night; a moonless night or a mod sets its own.
+  (`core/src/world/day.rs`). The base day's night floor is 2, the owner's pick; by day it is 1, which no sky light
+  that reaches a place falls below, so it changes nothing there; a moonless night or a mod sets its own.
   - The sim takes it too (`core/src/world/light.rs#perceived`, `SkyLevels`): a voxel any sky light reaches is
     perceived at the floor at least, one reached by none is not. One model for the picture and perception
     (D-DN5S2O3ILYK6OQWP's why), so the moonlit overhang is perceived at the floor, as the picture draws it;
@@ -153,11 +156,11 @@ The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on 
     ramping in below sky light 1, so a face blending toward a corner no sky light reaches fades to black instead
     of stepping at the floor. A face's level is never below the sim's: every corner is at least the voxel in
     front, so where that voxel has sky light the blend is at least 1 and the floor is whole.
-  - Its value is the owner's to pick: at the 2.2 curve level 1 draws at 0.07 encoded, so a floor
+  - Its value was the owner's to pick: at the 2.2 curve level 1 draws at 0.07 encoded, so a floor
     of 1 shows sheltered-but-reached places barely, and darker than main's old curve floor (0.24) drew them. The
-    sheet `drive-calls/2026-12-10-night-floor` sets floors of 1, 2 and 3 beside main under an overhang and at a
+    sheet `drive-calls/2026-12-10-night-floor` set floors of 1, 2 and 3 beside main under an overhang and at a
     cave's mouth (tooling in `looks/floor-shots.diff`), recommending 2: shapes show under the rock at half the
-    brightness of open moonlight, so shelter still reads as shadow.
+    brightness of open moonlight, so shelter still reads as shadow. The owner chose 2.
   - Not the prototype's D, which floored every place, sealed caves and the inside of the rock's faces included.
 - **What holds it** (`core/src/world/mesh.rs`, `light.rs`, `day.rs`, `content/time`): every face no darker than
   the sim under skies with and without a floor; the copies of `sky_lit`, the curve and the blend checked against
