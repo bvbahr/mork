@@ -73,7 +73,7 @@ Changes:
   wielded slot beside it; a new or replaced character's row is the spawn kit, its first wielded slot; a character
   taken up again keeps both. `server/src/block.rs` counts the table.
 - `server/src/actors.rs`: `Actor::wielded`, set as the character's actor enters the world.
-- `core/src/protocol.rs`: `ActorWire::wielded` (`ACTOR_BYTES` 33, `MAX_ACTORS` 34); the golden pin re-pinned.
+- `core/src/protocol.rs`: `ActorWire::wielded` (`ACTOR_BYTES` 36, `MAX_ACTORS` 31, after slice/avatar's last build); the golden pin re-pinned.
 - `capi`: each actor row carries `wielded`; `MorkPlayer` says the item in its hand.
 Holds: kits are plain data in the server's block; no allocation in steady ticks. Terrain keeps its 7 ms GPU share on rob1 (D-CBCY4M2MH23FPM7A, confirmed): after task 1 it sits at 6.59 to 6.66 ms
   p99, so the lights' cost to terrain is measured before merge, interleaved with main as task 1's was.

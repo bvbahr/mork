@@ -77,6 +77,7 @@ Measured and merged with main (d96ff35f). Next: the lead's CI run on linux and w
   its 20 s step limit ("the view distance did not open", 23 s) both times, and passing alone (10.8 s); the steps after the
   Rust tests, run by hand in the suite's order (doc tests, client/unit/ui linux, ui analyze, the window steps, asan): pass.
 - Review (fallback reviewer, pi timing out on this host): no Must or Should; five nits. Fixed: pack comments no longer copy values, Context's stale line, the LightShape line filed as backlog for night task 6. Accepted: kit_slots or level past a byte are refused by the JSON parser naming value and position but not key (still refused, not defaulted). For the lead on main: the night DESIGN's actor-byte lines.
+- Merged to main as a2437ca4. Full suite on the merged tree: 650 of 651 rust tests; the one failure a_join_among_seven_idle_players_misses_no_tick at load 12 (B-LCRKFUSRH743OFQ5), passed alone.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -85,16 +86,16 @@ Measured and merged with main (d96ff35f). Next: the lead's CI run on linux and w
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a character's kit is a plain-data row in the server's block, `characters × (kit_slots + 1)` bytes, written
+- [x] decision (D-P4LVRTC4GUFM4IHU): a character's kit is a plain-data row in the server's block, `characters × (kit_slots + 1)` bytes, written
   whole from the spawn kit when a character is made or replaced, kept when taken up again (text: the lead's scratchpad,
   U-IYXAFHTWF2HGBZOM/decision-kit-table.md)
   perf: base set's server block +1,280 B (34,481,620 → 34,482,900); no allocation in steady ticks (allocation.rs)
-- [ ] learning: the actor record is at the datagram's limit: 36 B, MAX_ACTORS 31 = the assert's floor; another actor
+- [x] learning (L-LV4XWVD3MPHJB3NI): the actor record is at the datagram's limit: 36 B, MAX_ACTORS 31 = the assert's floor; another actor
   byte needs a decision, not a re-pin; slice/night DESIGN's 32 → 33 B / 35 → 34 predates task/action's bytes
   (text: U-IYXAFHTWF2HGBZOM/learning-actor-bytes-at-limit.md)
   perf: actor 35 → 36 B, full actors datagram 1,146 → 1,142 B, send rate 771 → 769 kbit/s (spread); terrain GPU p99
   mean Δ −0.29 ms, highest 5.44 of 7 ms
-- [ ] backlog (night task 6: add `Cone` and its range bound): `LightShape` holds only `point`: DESIGN's cone waits for night task 6, so content cannot hold a light the
+- [x] backlog (B-7HLZBAHHXMOUANL6, night task 6: add `Cone` and its range bound): `LightShape` holds only `point`: DESIGN's cone waits for night task 6, so content cannot hold a light the
   engine would ignore; task 6 adds the variant and its range bound
   perf: none (content only)
 
