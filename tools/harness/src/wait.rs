@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::os::fd::RawFd;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::{Done, Exit, lock, machine, number, stamp, verdict};
@@ -26,12 +27,19 @@ pub trait Host {
     fn governor(&mut self) -> String;
     /// Other processes' share of its CPU over the sample, in percent, unrounded.
     fn share_over(&mut self, sample: Duration) -> Result<f64, Exit>;
+    /// The time on its monotonic clock, from an origin of its own.
+    fn clock(&mut self) -> Duration;
 }
 
 /// The machine the harness runs on.
 pub struct Machine;
 
 impl Host for Machine {
+    fn clock(&mut self) -> Duration {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed()
+    }
+
     fn governor(&mut self) -> String {
         machine::governor(&machine::sys_root())
     }
@@ -89,13 +97,13 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
         }
     }
     let seconds = number(sample.as_secs_f64());
-    let began = Instant::now();
-    let waited = || began.elapsed().as_secs();
+    let began = host.clock();
+    let waited = |host: &mut dyn Host| host.clock().saturating_sub(began).as_secs();
     let mut last_said: Option<u64> = None;
     loop {
         // What the run has waited is read before each sample, and again once it holds the lock, so
         // that a host quiet at once says it waited 0 s.
-        let mut waited_now = waited();
+        let mut waited_now = waited(host);
         let share = host.share_over(sample)?;
         if verdict::quiet(share, limit) {
             let Some((file, fd)) = lock else {
@@ -104,9 +112,9 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
                 );
                 return verdict::share_said(out, share, limit, &when);
             };
-            let left = i64::try_from(longest).unwrap_or(i64::MAX) - i64::try_from(waited()).unwrap_or(i64::MAX);
+            let left = i64::try_from(longest).unwrap_or(i64::MAX) - i64::try_from(waited(host)).unwrap_or(i64::MAX);
             lock::take(what, left, file, fd, out)?;
-            waited_now = waited();
+            waited_now = waited(host);
             let share = host.share_over(sample)?;
             let file = file.display();
             if verdict::quiet(share, limit) {
@@ -137,11 +145,11 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
             }
             Some(_) => {}
         }
-        if waited() >= longest {
+        let waited_now = waited(host);
+        if waited_now >= longest {
             let why = format!(
-                "other processes used more than {} % of the machine's CPU when it last looked, after it waited {} s to start",
+                "other processes used more than {} % of the machine's CPU when it last looked, after it waited {waited_now} s to start",
                 number(limit),
-                waited()
             );
             return Err(verdict::void(out, what, &why));
         }
@@ -171,12 +179,13 @@ mod tests {
     use std::os::fd::AsRawFd;
 
     /// A made-up machine: its governor, and the shares its samples read, in turn, the last one for
-    /// ever after, each sample taking as long as `takes`; whether a lock was free at each sample is
-    /// noted.
+    /// ever after, each sample moving its clock on by `takes`; whether a lock was free at each sample
+    /// is noted.
     struct Made {
         governor: String,
         shares: Vec<f64>,
         takes: Duration,
+        clock: Duration,
         lock: Option<std::path::PathBuf>,
         samples: Vec<&'static str>,
     }
@@ -186,8 +195,12 @@ mod tests {
             self.governor.clone()
         }
 
+        fn clock(&mut self) -> Duration {
+            self.clock
+        }
+
         fn share_over(&mut self, _: Duration) -> Result<f64, Exit> {
-            std::thread::sleep(self.takes);
+            self.clock += self.takes;
             if let Some(lock) = &self.lock {
                 let probe = fs::File::options().append(true).open(lock).unwrap();
                 self.samples.push(if probe.try_lock().is_ok() { "free" } else { "held" });
@@ -201,6 +214,7 @@ mod tests {
             governor: format!("governor {governor}"),
             shares: shares.to_vec(),
             takes: Duration::ZERO,
+            clock: Duration::ZERO,
             lock: None,
             samples: Vec::new(),
         }

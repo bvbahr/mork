@@ -16,11 +16,6 @@ server/tests/world.rs: stats.missed_ticks
 # 4c: races. The inbox's 150 ms, terrain's ordering sleep, the harness's real clock and its orphan.
 server/tests/world.rs: std::thread::sleep(Duration::from_millis(150));
 server/tests/scenarios/terrain.rs: std::thread::sleep(2 * WANT_LATENCY);
-tools/harness/src/wait.rs: std::thread::sleep(self.takes);
-tools/harness/tests/supervise.rs: let started = Instant::now();
-tools/harness/tests/supervise.rs: while !left.is_file() && started.elapsed() < Duration::from_secs(5) {
-tools/harness/tests/supervise.rs: std::thread::sleep(Duration::from_millis(10));
-tools/harness/tests/supervise.rs: std::thread::sleep(Duration::from_millis(100));
 
 # 5: the tests `world::crowd` and `world::viewer` replace. The walk's span, steady rate and overruns,
 # the viewer's burst peak, the joins' JOIN_LIMIT, the dig's building span, busiest rate and missed
