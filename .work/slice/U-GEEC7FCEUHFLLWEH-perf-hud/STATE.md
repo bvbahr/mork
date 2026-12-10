@@ -55,9 +55,9 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Task 4's criterion 3, the frame run's interleaved rounds on the reference machine with the text shown and hidden
-(`mise run deploy <unit> frame 600 figures-shown`, then `figures-hidden`, in ABBA order, eight rounds), now that
-the owner has the reference machine's display on screen; then PLAN.md's task 5, the harness reads a profile.
+Criterion 3's rounds are taken (Evidence): `frame`, `gpu` and `ui` hold within the spread, and `draw` moves by
+some 45 us at p99 with the figures shown, beyond it; whether that small cost meets the criterion is the lead's call.
+Then PLAN.md's task 5, the harness reads a profile.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -112,6 +112,15 @@ the owner has the reference machine's display on screen; then PLAN.md's task 5, 
 - Task 4, the levels on screen (software render, one held view on the short view distance, a scripted visit per
   level): the shots on the sheet `drive-calls/2026-12-10-debug-text` on the shelf; the time line shows with the
   compact lines and with the table, and the visit's log gives way to the table.
+- Criterion 3, the frame run on the reference machine (rob1, build e8d3a4e593, eight rounds ABBA, 2026-12-10
+  21:43 to 21:55 UTC, each valid: other processes at most 1.5 % of the CPU during a run), p99's lower bound and the
+  mean, figures shown (rounds 1, 4, 5, 8) against hidden (2, 3, 6, 7):
+  - `frame` p99 3392 to 3680 us against 3200 to 4352, mean 1598 to 1698 against 1593 to 1657: within the spread.
+  - `gpu` p99 6528 to 7296 us against 6528 to 7424: within the spread.
+  - `ui` p99 59 to 78 us against 64 to 71: within the spread.
+  - `draw` p99 432 to 480 us against 400 to 424, mean 174 to 188 against 165 to 175: beyond the spread, by some
+    45 us at p99 and 13 us in the mean, the figures' two lines drawn through Dear ImGui each frame, as DESIGN.md's
+    Cost has it. The last round's shot shows the compact lines over the run.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -124,6 +133,8 @@ the owner has the reference machine's display on screen; then PLAN.md's task 5, 
 - [ ] decision: a play profile names its build, content and machine but is no stamp and is never judged against a budget
 - [ ] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice
 - [ ] perf: (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
+- [ ] perf: criterion 3 on rob1, eight rounds ABBA at e8d3a4e593: the figures shown cost `draw` some 13 us mean and
+  45 us p99 (432 to 480 against 400 to 424), beyond the rounds' spread; `frame`, `gpu` and `ui` within it
 - [ ] perf: task 1, a data point on the build host, software render, one run each: the frame run's `frame` mean 42350
   us (p99 58368..58879) and `draw` mean 41469 us beside main a98ece9c's 47402 us (p99 70656..71679) and 46367 us;
   the process block 669568 bytes on main, 1274368 with 3600 rows kept
@@ -233,3 +244,4 @@ the owner has the reference machine's display on screen; then PLAN.md's task 5, 
 - 2026-12-10 owner, debug-text sheet: levels four steps, the table beside the state lines and the compact figures
   alone (four-table-beside-state); the log gives way to the table (log-gives-way); the reference machine's display
   is on screen
+- 2026-12-10 criterion 3's eight rounds on rob1: `draw` beyond the spread by some 45 us at p99, the rest within it
