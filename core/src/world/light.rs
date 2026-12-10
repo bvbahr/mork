@@ -14,7 +14,10 @@
 //! so a carried light and a lamp of one level light a room alike.
 
 use super::block::{AIR, MorkBlockId, MorkBlockTable};
-use super::coords::{AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VoxelPos, column_index, local_index, local_xyz};
+use super::coords::{
+    AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index, local_xyz,
+};
+use crate::content::MAX_BODY_METRES;
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
 pub const MAX_LIGHT: u8 = 15;
@@ -388,9 +391,16 @@ pub const fn pooled_corner(corner: VoxelPos, edge: usize) -> [i32; 3] {
     [corner.x.div_euclid(edge), corner.y.div_euclid(edge), corner.z.div_euclid(edge)]
 }
 
-/// The most voxels an actor's body spans on an axis: the largest body content may give, four
-/// metres (`content::habitus`), across the voxels it meets wherever it starts.
-pub const MAX_BODY_VOXELS: usize = 9;
+/// The most voxels an actor's body spans on an axis: the largest body content may give
+/// (`content::MAX_BODY_METRES`), a whole number of voxels long, meets one voxel more wherever it
+/// starts.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)] // a few voxels, whole
+pub const MAX_BODY_VOXELS: usize = (MAX_BODY_METRES * VOXELS_PER_METRE as f32) as usize + 1;
+#[allow(clippy::cast_precision_loss, clippy::float_cmp)] // small whole numbers, exact in an f32
+const _: () = assert!(
+    (MAX_BODY_VOXELS - 1) as f32 == MAX_BODY_METRES * VOXELS_PER_METRE as f32,
+    "the largest body is a whole number of voxels long"
+);
 /// The side of the box an actor is lit in: its body and every voxel within `CARRIED_REACH` of it,
 /// which holds every source a voxel of the body is lit from, and the grid around its eye, as the
 /// eye is in the body.
@@ -966,6 +976,10 @@ mod tests {
             lit.carried(body.high, 8, &mut grid);
         }
         assert_eq!(thread_allocations() - before, 0, "a light job allocated");
+        // The control: one allocation here is counted as one.
+        let before = thread_allocations();
+        std::hint::black_box(Box::new(0u64));
+        assert_eq!(thread_allocations() - before, 1, "the counting allocator counts this thread's allocations");
     }
 
     #[test]

@@ -26,3 +26,9 @@ pub mod stack;
 pub mod thread_cpu;
 pub mod workers;
 pub mod world;
+
+// The lib tests count what their stretches of code allocate on their own thread, which other tests
+// running meanwhile do not touch (the allocation tests of `replica` and `world::light`).
+#[cfg(test)]
+#[global_allocator]
+static COUNTING: mork_test_support::CountingAllocator = mork_test_support::CountingAllocator;

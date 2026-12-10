@@ -1,8 +1,8 @@
 //! The core's workers (D-AHGQ7ATNXARUGNTS): a fixed set of threads started at init, fed through one
 //! mutex-and-condvar queue by the API thread. Each does the task it takes in the session record
 //! the task names, building a chunk, finding a chunk column's tops, lighting and meshing a
-//! chunk, or lighting the box around an actor, and reports it through a completion queue the pump drains: a worker never publishes
-//! anything to the client itself.
+//! chunk, or lighting the box around an actor, and reports it through a completion queue the pump
+//! drains: a worker never publishes anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly where measured (see
 //! the decision), and it cannot lose a wake-up. The queue lives in the process block and each

@@ -1829,14 +1829,9 @@ mod tests {
     use crate::world::block::AIR;
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
-    use crate::world::light::carried_corner;
-    use mork_test_support::{CountingAllocator, thread_allocations};
-
-    // Counts what the allocation tests' stretches of code allocate on their own thread, which other
-    // tests running meanwhile do not touch.
-    #[global_allocator]
-    static COUNTING: CountingAllocator = CountingAllocator;
+    use crate::world::light::{MAX_LIGHT, carried_corner};
     use crate::world::sky::encode_heights;
+    use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
 
     const SPEC: MorkSessionSpec =
@@ -2878,6 +2873,112 @@ mod tests {
         advance_until(&mut replica, "the session given back", |replica| replica.pool.is_quiet());
         assert!(replica.finish_end());
 
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// How many slots have a job under way.
+    fn jobs_out(replica: &Replica) -> usize {
+        replica.tables.lights.iter().filter(|slot| slot.job.is_some()).count()
+    }
+
+    #[test]
+    fn an_actor_new_to_a_full_frame_takes_the_slot_of_the_one_gone_and_moves_no_other() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let far = VoxelPos::new(100, 20, -100);
+        let full = crowd(10, LIGHT_SLOTS, far);
+        frame(&mut replica, &full);
+        advance_until(&mut replica, "every slot lit", |replica| {
+            published(replica).len() == LIGHT_SLOTS as usize && jobs_out(replica) == 0
+        });
+        let before = published(&replica);
+        let (changes, _) = replica.light_changes();
+
+        // The same frame but for the last, gone, and one new at its front.
+        let newcomer = carrier(99, 1, VoxelPos::new(far.x, far.y + 3, far.z), 8);
+        let mut next = vec![newcomer];
+        next.extend_from_slice(&full[..full.len() - 1]);
+        frame(&mut replica, &next);
+        let last = full[full.len() - 1].id;
+        let after = published(&replica);
+        assert_eq!(
+            after,
+            before.iter().copied().filter(|&(id, _, _)| id != last).collect::<Vec<_>>(),
+            "none other moved"
+        );
+        assert_eq!(replica.light_changes().0, changes + 1, "the one gone withdrawn, and no other");
+        replica.advance();
+        assert_eq!(jobs_out(&replica), 1, "one job, for the new actor");
+        advance_until(&mut replica, "the new actor lit", |replica| {
+            published(replica).iter().any(|&(id, _, _)| id == 99)
+        });
+        assert_eq!(published(&replica).len(), LIGHT_SLOTS as usize);
+
+        // A level past the brightest is no actor to light: a worker would refuse its light.
+        replica.light_frame(1);
+        replica.light_actor(carrier(98, 1, far, MAX_LIGHT + 1));
+        assert!(replica.actor_light(98).is_none(), "level {} is not lit", MAX_LIGHT + 1);
+        assert_eq!(published(&replica), [], "the frame that told of it alone withdrew every other");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_job_done_for_an_actor_that_left_and_came_back_is_not_published() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let walker = carrier(5, 1, VoxelPos::new(100, 20, -100), 8);
+        frame(&mut replica, &[walker]);
+        replica.advance();
+        assert_eq!(jobs_out(&replica), 1);
+        // Done by the worker, its completion not yet taken.
+        let started = std::time::Instant::now();
+        while !pool.is_quiet() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "the job was not done");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Gone and back, into the same slot, before the completion is taken.
+        frame(&mut replica, &[]);
+        let back = LitActor { eye: VoxelPos::new(walker.eye.x, walker.eye.y - 1, walker.eye.z), ..walker };
+        frame(&mut replica, &[back]);
+        let orphaned = replica.stats().jobs_orphaned;
+        replica.advance();
+        assert_eq!(replica.stats().jobs_orphaned, orphaned + 1, "the job was for its stay before");
+        advance_until(&mut replica, "lit for its stay now", |replica| !published(replica).is_empty());
+        let view = replica.light_slots().next().expect("published");
+        assert_eq!(view.carried.corner, carried_corner(back.eye), "lit where it is now");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// What a light job costs a worker, on its thread's CPU (the `lighting` histogram), over a
+    /// carrier stepping to and fro on the ground at the origin: with its light, then with none,
+    /// which lights the box for the actor light alone. A local figure: the reference machine's is
+    /// glow-draw's perf line. `cargo test --release -p mork-core --lib -- --ignored light_job_cost`.
+    #[test]
+    #[ignore = "a measurement, run by name"]
+    fn light_job_cost() {
+        const STEPS: usize = 400;
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        for level in [8, 0] {
+            pool.clear_timings();
+            for step in 0..STEPS {
+                let walker = carrier(3, 1, VoxelPos::new(feet.x + [0, 1, 2, 1][step % 4], feet.y, feet.z), level);
+                frame(&mut replica, &[walker]);
+                let changes = replica.light_changes().0;
+                advance_until(&mut replica, "the step lit", |replica| {
+                    replica.tables.lights[0].job.is_none() && !replica.tables.lights[0].due
+                });
+                assert!(level == 0 || replica.light_changes().0 > changes, "published");
+            }
+            println!("light job, level {level}, {STEPS} steps [thread cpu]: {}", pool.lighting());
+        }
         pool.stop();
         worker.join().expect("the worker ends");
     }

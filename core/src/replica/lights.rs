@@ -62,9 +62,12 @@ pub(super) struct LightSlot {
     /// The frame being read has named the actor.
     named: bool,
     /// What is published is not what the actor and its box are now.
-    due: bool,
-    /// The actor, by id and incarnation, the job under way is for.
-    pub(super) job: Option<(u16, u8)>,
+    pub(super) due: bool,
+    /// The slot's tenancy the job under way is for: a job for an actor withdrawn is an orphan
+    /// even when the same actor is back in the slot.
+    pub(super) job: Option<u32>,
+    /// Counts the actors the slot has held: bumped each time one is withdrawn.
+    tenancy: u32,
     /// The light its body stands in, once a job found it.
     actor_light: Option<ActorLight>,
     carried: Option<Carried>,
@@ -77,6 +80,9 @@ pub(super) struct LightSlot {
 pub(super) struct Lights {
     /// Actors of the frame being read that are yet to come.
     expecting: u8,
+    /// Actors of the frame being read that found no slot free when told of: they take the slots of
+    /// those the frame did not name when it ends, so that no actor named later loses its slot.
+    waiting: [Option<LitActor>; LIGHT_SLOTS as usize],
     /// How many times a carried light was published or withdrawn, and how many of those the client
     /// has taken.
     changes: u64,
@@ -106,6 +112,8 @@ impl Replica {
     /// A frame of `count` actors begins; they follow one by one (`light_actor`).
     pub fn light_frame(&mut self, count: u8) {
         self.lights.expecting = count;
+        // A frame cut short by a lost datagram never ended: who waited in it is told of again.
+        self.lights.waiting = [None; LIGHT_SLOTS as usize];
         for slot in self.tables.lights.iter_mut() {
             slot.named = false;
         }
@@ -120,8 +128,10 @@ impl Replica {
             return;
         }
         self.lights.expecting -= 1;
-        let body_fits = actor.body.fits() && actor.body.holds(actor.eye);
-        if body_fits {
+        // What the client tells is checked as the server's records are: a body too big for a box,
+        // an eye outside it or a level past the brightest is no actor to light.
+        let lit = actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT;
+        if lit {
             self.tell_light(actor);
         }
         if self.lights.expecting == 0 {
@@ -140,14 +150,15 @@ impl Replica {
                 at
             }
             None => {
-                // A free slot, or else one of an actor this frame has not named, which its end
-                // withdraws: a frame tells of no more actors than there are slots.
-                let free = slots.iter().position(|slot| slot.actor.is_none());
-                let Some(at) = free.or_else(|| slots.iter().position(|slot| !slot.named)) else { return };
-                if free.is_none() {
-                    self.withdraw_light(at);
-                }
-                at
+                // A free slot, or else a wait for the frame's end, which frees the slots of those
+                // it did not name: a frame tells of no more actors than there are slots.
+                let Some(free) = slots.iter().position(|slot| slot.actor.is_none()) else {
+                    let waiting = &mut self.lights.waiting;
+                    let place = waiting.iter_mut().find(|place| place.is_none());
+                    *place.expect("a frame tells of no more actors than there are slots") = Some(actor);
+                    return;
+                };
+                free
             }
         };
         let slot = &mut self.tables.lights[at];
@@ -163,12 +174,18 @@ impl Replica {
         }
     }
 
-    /// An actor the frame did not name has left the player's interest or the world.
+    /// An actor the frame did not name has left the player's interest or the world; those that
+    /// waited take the slots it frees.
     fn end_light_frame(&mut self) {
         for at in 0..self.tables.lights.len() {
             let slot = &self.tables.lights[at];
             if slot.actor.is_some() && !slot.named {
                 self.withdraw_light(at);
+            }
+        }
+        for place in 0..self.lights.waiting.len() {
+            if let Some(actor) = self.lights.waiting[place].take() {
+                self.tell_light(actor);
             }
         }
     }
@@ -180,7 +197,8 @@ impl Replica {
         if slot.job.is_some() {
             self.api.cancel(Task::Light(u32::try_from(at).expect("light slots are few")));
         }
-        *slot = LightSlot { job: slot.job, changed_at: slot.changed_at, ..LightSlot::default() };
+        let tenancy = slot.tenancy.wrapping_add(1);
+        *slot = LightSlot { job: slot.job, tenancy, changed_at: slot.changed_at, ..LightSlot::default() };
         if had {
             self.light_changed(at);
         }
@@ -244,7 +262,7 @@ impl Replica {
                 self.tables.columns[column as usize].pins += 1;
             }
             let slot = &mut self.tables.lights[at];
-            (slot.job, slot.due) = (Some((actor.id, actor.incarnation)), false);
+            (slot.job, slot.due) = (Some(slot.tenancy), false);
         }
     }
 
@@ -295,9 +313,10 @@ impl Replica {
         }
         let at = light as usize;
         let slot = &mut self.tables.lights[at];
-        let Some((id, incarnation)) = slot.job.take() else { unreachable!("a light job delivered was under way") };
-        let Some(actor) = slot.actor.filter(|actor| actor.is(id, incarnation)) else {
-            // The actor left, or the slot is another's now.
+        let Some(tenancy) = slot.job.take() else { unreachable!("a light job delivered was under way") };
+        let Some(actor) = slot.actor.filter(|_| slot.tenancy == tenancy) else {
+            // The actor left, or the slot is another's now, or the same actor's again, which a job
+            // begun before it left was not for.
             self.stats.jobs_orphaned += 1;
             return;
         };
