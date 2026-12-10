@@ -131,12 +131,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 began=$(date +%s)
-# The bundle is made of what was just built, and names the code that the build recorded. Both build,
-# so both hold this host's measurement lock shared, on a descriptor of this shell's that is closed
-# once the bundle is made.
+# The bundle is made of what was just built, and names the code that the build recorded: the identity
+# sampled once the build ended is the one bundle.sh holds the build to (build_lock, env.sh). Both
+# build, so both hold this host's measurement lock shared, on a descriptor of this shell's that is
+# closed once the bundle is made.
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_lock_shared deploy "$MORK_MEASURE_LOCK"
 "$here/scripts/build.sh" linux --bundle
-bundle=$("$here/scripts/bundle.sh")
+built=$(bundle_identity)
+bundle=$("$here/scripts/bundle.sh" "$built")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 echo "bundle: $(du -sh "$bundle" | cut -f1)"
 version=$(harness stamp part "$bundle/provenance" name)

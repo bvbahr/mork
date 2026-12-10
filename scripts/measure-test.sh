@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proves the scripts' side of the measurement law, whose rules the harness's own tests prove
-# (tools/harness): that a bundle refuses a checkout that moved since its build; that a frame run is
+# (tools/harness): that a bundle refuses a build other than its caller's, and a checkout that moved
+# since its build; that a frame run is
 # judged void before anything fails it (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
@@ -75,22 +76,33 @@ lock=$work/measure.lock
 export MORK_QUIET_SAMPLE=0.05
 
 # bundle.sh refuses before it takes anything, here on a build whose identity files name code the
-# checkout is not. Its output folder is the test's own, so no build's files are read; cargo, which
-# builds the harness bundle.sh calls, keeps to the checkout's own folder, which it reads from
+# checkout is not, `moved`. Given that build's identity, as a caller that sampled it once its build
+# ended gives it, the build is the caller's, and the checkout that moved since is what is refused;
+# given the checkout's, which a build of the code as it is now would have recorded, it is a build of
+# other code than the caller's, one that ran between the caller's build and its bundle, and refused as
+# that. Its output folder is the test's own, so no build's files are read; cargo, which builds the
+# harness bundle.sh calls, keeps to the checkout's own folder, which it reads from
 # CARGO_BUILD_TARGET_DIR as well, where env.sh reads CARGO_TARGET_DIR alone.
 harness stamp identity > "$work/identity"
 mkdir -p "$work/bundle-out/linux" "$work/bundle-out/cargo/release"
 { without "$work/identity" '^name '; echo "name moved"; } > "$work/bundle-out/linux/identity"
 cp "$work/bundle-out/linux/identity" "$work/bundle-out/linux/world-test.identity"
 cp "$work/bundle-out/linux/identity" "$work/bundle-out/cargo/release/identity"
-if env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" CARGO_BUILD_TARGET_DIR="$cargo_dir" "$here/scripts/bundle.sh" \
-    > "$work/out" 2>&1 \
-    || ! grep -q 'no longer moved, the code the build recorded' "$work/out" \
-    || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
-    echo "measure-test: a bundle of a checkout that moved since its build was made, or refused for another reason:" >&2
-    cat "$work/out" >&2
-    failed=1
-fi
+# bundled <what> <the identity the caller gives> <the refusal wanted>
+bundled() {
+    if env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" CARGO_BUILD_TARGET_DIR="$cargo_dir" \
+        "$here/scripts/bundle.sh" "$(cat "$2")" > "$work/out" 2>&1 \
+        || ! grep -q -- "$3" "$work/out" \
+        || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
+        echo "measure-test: a bundle of $1 was made, or refused for another reason:" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+}
+bundled "the caller's build, in a checkout that moved since" "$work/bundle-out/linux/identity" \
+    'no longer moved, the code the build recorded'
+bundled "a build that ran after the caller's" "$work/identity" \
+    "^bundle: the build is moved, not $(harness stamp part "$work/identity" name), the build this bundle is of"
 
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
@@ -507,9 +519,11 @@ logs_held fail "a measurement's logs with no stamp" bench - "" ""
 
 # Deploy fails when the logs do not come back whole, even when the run passed, and keeps what
 # arrived; a whole fetch passes, and a run that failed keeps its own status. deploy.sh runs from a
-# stand-in checkout whose build does nothing and whose bundle is a stand-in's: this checkout's run
-# scripts, whose client-test leaves logs in run/ and a shot after them, as a real run's are fetched.
-# Its target is a stand-in ssh that runs the command lines here, in a folder of the test's as the
+# stand-in checkout whose build only records its identity, in the test's own folder and never in a
+# CARGO_TARGET_DIR of the caller's, and whose bundle is a stand-in's: this checkout's run scripts,
+# whose client-test leaves logs in run/ and a shot after them, as a real run's are fetched. That
+# bundle refuses any identity but the one the build recorded, so every deploy here shows deploy
+# giving bundle.sh the identity its build recorded. Its target is a stand-in ssh that runs the command lines here, in a folder of the test's as the
 # target's home, and that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream
 # short with ssh's success, so only the extraction here sees it; lost brings it whole and fails as a
 # dropped connection does. Both harnesses are this checkout's, built in its own cargo tree: bundle-run.sh
@@ -536,9 +550,13 @@ echo "name deploy-test" > "$template/provenance"
         'echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \
         'head -c 65536 /dev/urandom > "$MORK_OUT/shots/visit.png"' 'exit "${TEST_DEPLOY_STATUS:-0}"' \
         > "$template/scripts/client-test.sh"
-    printf '%s\n' '#!/usr/bin/env bash' ': nothing to build' > "$checkout/scripts/build.sh"
-    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' \
-        "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' > "$checkout/scripts/bundle.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/env.sh"' \
+        'for made in "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"; do' \
+        '    mkdir -p "$(dirname "$made")" && echo "name deploy-test" > "$made"' 'done' > "$checkout/scripts/build.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
+        '[ "$1" = "name deploy-test" ] || { echo "bundle: given <$1>, not the identity the build recorded" >&2; exit 1; }' \
+        'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' \
+        > "$checkout/scripts/bundle.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'stdin=keep' \
         'while [ "${1#-}" != "$1" ]; do case $1 in -o) shift 2 ;; -n) stdin=none; shift ;; *) shift ;; esac; done' \
         'command=$2' "cd '$deploying/target' && export HOME='$deploying/target'" \
@@ -556,7 +574,7 @@ deployed_with() {
     want=$1 what=$2 fetch=$3 ran=$4
     shift 4
     status=0
-    env -u MORK_TRIAL_PLAYERS PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" \
+    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" \
         MORK_MEASURE_LOCK='' \
         MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
         MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \

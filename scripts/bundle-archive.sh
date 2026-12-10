@@ -26,7 +26,9 @@ trap 'exit 143' TERM
 
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_lock_shared bundle "$MORK_MEASURE_LOCK"
 "$here/scripts/build.sh" linux --bundle
-bundle=$("$here/scripts/bundle.sh")
+# The bundle is of this build, as its identity once it ended names it (build_lock, env.sh).
+built=$(bundle_identity)
+bundle=$("$here/scripts/bundle.sh" "$built")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 name=mork-bundle-$(harness stamp part "$bundle/provenance" name)
 archive=$out/$name.tar.gz
