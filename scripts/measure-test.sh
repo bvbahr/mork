@@ -21,9 +21,15 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 # frames.sh sources budget.sh, and gives the lines a frame run reports.
 . "$(dirname "$0")/frames.sh"
-work=$run_dir/measure-test
-rm -rf "$work"
-mkdir -p "$work"
+# Each run works in a folder of its own under the run folder, removed however the run ends: two suites
+# of one checkout at once would otherwise clear and fill each other's. Everything the glue writes goes
+# under it (its stand-ins' MORK_OUT, MORK_RUN_DIR, locks and deploy target among it); what else it
+# touches is cargo's tree, which cargo locks itself.
+mkdir -p "$run_dir"
+work=$(mktemp -d "$run_dir/measure-test.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The harness's status for a void run.
 void=3
@@ -503,7 +509,8 @@ logs_held fail "a measurement's logs with no stamp" bench - "" ""
 # Its target is a stand-in ssh that runs the command lines here, in a folder of the test's as the
 # target's home, and that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream
 # short with ssh's success, so only the extraction here sees it; lost brings it whole and fails as a
-# dropped connection does. Both harnesses are this checkout's.
+# dropped connection does. Both harnesses are this checkout's, built in its own cargo tree: bundle-run.sh
+# unsets CARGO_TARGET_DIR, which would build a second harness in the checkout's target/, outside the build.
 deploying=$work/deploy
 checkout=$deploying/checkout
 template=$deploying/bundle
@@ -516,7 +523,8 @@ cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh
 echo "name deploy-test" > "$template/provenance"
 # shellcheck disable=SC2016 # the stand-ins expand their own arguments
 {
-    printf '%s\n' '#!/usr/bin/env bash' "exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+    printf '%s\n' '#!/usr/bin/env bash' \
+        "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
         > "$deploying/out/linux/mork-harness"
     cp "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'mkdir -p "$MORK_OUT/run" "$MORK_OUT/shots"' \
