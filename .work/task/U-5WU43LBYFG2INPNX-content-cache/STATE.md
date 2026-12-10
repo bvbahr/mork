@@ -29,7 +29,7 @@ core's, written into a lent buffer (D-GFA2WEPZTFD5MWA7). Built in five parts, ea
 
 
 ## Next
-CI on the verify's two fixes (the folder scan streamed and held to the notes' bound), then finalize. The lead updates D-VJ4AJBXXRDPTBKNA's ref on main:
+Finalize: the verify's two fixes are green on CI, run 48461036994. The lead updates D-VJ4AJBXXRDPTBKNA's ref on main:
 the allocation test is renamed `a_content_seed_footprint_fill_and_release_each_leave_no_net_heap` (it measures the
 seed too); until then `dev-proc check` on this branch fails on that ref alone. Handoff to task 5 (the join's content stage), for the scripted client
 (`server/tests/support/mod.rs`): each `ScriptedClient` holds its own cache in a `Scratch`, so no two tests share
@@ -145,3 +145,4 @@ the scripted client the content stage; a test that wants a server's entry places
   Next: the review's verify.
 - 2026-12-10 the verify's fixes: the owners' folders streamed, not collected, and no folder read once the notes are
   full (regression test with 11 unreadable folders). Next: CI, then finalize.
+- 2026-12-10 CI green on the verify's fixes (run 48461036994). Next: finalize.
