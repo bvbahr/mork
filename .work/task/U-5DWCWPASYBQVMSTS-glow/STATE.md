@@ -45,6 +45,9 @@ Step 3: the C API (item lights in the client's content, the light frame fed from
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: mesh_job::bench A/B on rob1, main against the generic Flood<N> the chunk neighbourhood now floods with, before the branch lands
+- [ ] backlog: a no-heap test across steady light pumps, a load and a release (criterion 4), with the C API's slot reads
+- [ ] process: the unit is too big for one coder pass; split at step 2: the core (flood, slots, jobs) here, the C API, the client's GPU mirror and shaders, shots and the rob1 perf line in a follow-up task
 
 ## Log
 - 2026-12-10 initialized
