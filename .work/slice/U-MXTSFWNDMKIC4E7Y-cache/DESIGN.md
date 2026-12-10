@@ -326,8 +326,13 @@ rename, by one scan of `<cache>/content/`:
 
 - **What counts.** Entries, of any owner or protocol, count toward the bound. Partial files do not: one younger than
   an hour belongs to a write under way (a write takes milliseconds) and is left; an older one is a crash's leftover
-  and is removed. A writer holds at most one partial file at a time and removes its own on failure, so the young
-  ones are at most the placings under way, each bounded by `MAX_SHARED_CONTENT_BYTES`.
+  and is removed. A writer holds at most one partial file at a time and removes its own on failure, so while no
+  process has crashed the young ones are at most the placings under way, each bounded by `MAX_SHARED_CONTENT_BYTES`.
+  A process that dies mid-write leaves its partial behind, young for up to an hour; that is the one exception to the
+  bound: up to one partial of at most `MAX_SHARED_CONTENT_BYTES` per crash in the last hour, each removed by the
+  first scan after it turns an hour old. Enforcing a tighter bound would need a lock or a liveness check of the
+  writing process, which a crash-only leftover does not warrant. Shown by a test that leaves partials of killed
+  writers, young and old, and checks that a placing keeps the young, removes the old and still bounds the entries.
 - **Strict alone, eventual together.** A placing with no other at work leaves at most `content_cache_entries`
   entries. Placings that overlap each prune what their scan saw, so together they may leave up to one entry over
   the bound for each other placing under way; the next placing alone brings the count back. No lock is taken for
