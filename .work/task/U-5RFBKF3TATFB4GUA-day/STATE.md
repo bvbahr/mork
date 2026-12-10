@@ -1,10 +1,9 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
   - claude
-awaiting: owner
 created: 2026-12-10
 success_criteria:
   - 'night''s PLAN.md task 1 (day) done as written: its Changes, Holds and Shown by, each with evidence'
@@ -143,6 +142,7 @@ looks (the shots below).
   - Beside it, per frame p99, GPU: main 8.7–9.6 ms, branch 9.0–9.7 ms (bins' lower edges). Launch to first frame swung as
     before: main 277–2822 ms, branch 294–4175 ms. Logs: the scratchpad's U-5RFBKF3TATFB4GUA-ab-*.txt
     and the deploy folders on rob1.
+- Owner's terrain rule (drive-calls/2026-12-10-terrain-residual, measure first) met and applied by the lead: gate lifted. pi verified the merge with main 2c5eaf71 and 78113fd8 (verdict merge; one nit, the cache test's stale 'five files'). Merged to main at bad293bb. Harvest: D-IBRULKICUTKAUGUH, L-T3JN3IRE76XQBCEZ, L-Q3SNOLQFDSZW5XB5, B-WFJSH6YEFUK3QFE3; terrain's headroom into night PLAN task 2's Holds.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -151,14 +151,14 @@ looks (the shots below).
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a test-only `Tick` drop (core `Shared::ignore_ticks` under `test-peers`, capi
+- [x] decision: a test-only `Tick` drop (core `Shared::ignore_ticks` under `test-peers`, capi
   `CoreApi::ignore_ticks` under `test-inputs`, which now enables `mork-core/test-peers`): how a scenario loses
   Ticks alone; design-level, for the lead to record or reject
-- [ ] backlog: base content now starts at 19:00 (dusk, sky level about 10.6): every existing CI shot is at dusk
-- [ ] learning: a scenario's actors frames need no world: the server sends one per tick to a seated player
-- [ ] learning: a vector carried through terrain's fragment stage cost about 0.5 ms at p99 on rob1 where a
+- [x] backlog: base content now starts at 19:00 (dusk, sky level about 10.6): every existing CI shot is at dusk
+- [x] learning: a scenario's actors frames need no world: the server sends one per tick to a seated player
+- [x] learning: a vector carried through terrain's fragment stage cost about 0.5 ms at p99 on rob1 where a
   scalar did not; a hue laid on the encoded colour (a power scales a product factor by factor) draws the same
-- [ ] backlog: terrain's p99 sits at 6.5–6.9 ms of its 7 ms share on rob1, main itself 6.1–6.6 over three
+- [x] backlog: terrain's p99 sits at 6.5–6.9 ms of its 7 ms share on rob1, main itself 6.1–6.6 over three
   runs: night's lights (task 2 on) start with almost no headroom
 - perf: frame runs on rob1, three on main and two on 0fb89a88, p99: GPU 8.8–9.2 → 9.1–9.9 ms, terrain
   6.1–6.6 → 6.5–6.9 ms (share 7; p50 4.7–5.0 → 4.95–5.1), main-thread CPU 3.4–3.9 → 3.6–4.1 ms
@@ -172,3 +172,4 @@ looks (the shots below).
 - 2026-12-10 CI green on 0fb89a88 (48460580067), its shots as before
 - 2026-12-10 pi's verify: start-up's cause left unexplained; a launch-to-init-end mark added, CI green on 3c498b94 (48464253543)
 - 2026-12-10 main 2c5eaf71 merged (CI 48467952696 green); ten interleaved frame runs against it: terrain's residual accepted by the owner's pre-set rule
+- 2026-12-10 phase execute → finalize

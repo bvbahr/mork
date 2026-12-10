@@ -135,7 +135,7 @@ fn an_entry_is_placed_and_loaded_by_its_identity() {
 }
 
 /// What a server can put in the cache is `SharedContent`'s files and no other: a payload is read
-/// only by the one load, which parses its five files and refuses a byte past them.
+/// only by the one load, which parses the shared files and refuses a byte past them.
 #[test]
 fn an_entry_holds_only_the_shared_files() {
     let scratch = Scratch::new("content-cache");
