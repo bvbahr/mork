@@ -1442,7 +1442,9 @@ pub unsafe extern "C" fn mork_core_frame_begin(core: *mut MorkCore, start_ns: u6
 
 /// Keeps `bytes`, the process's resident bytes as the client just read them, in the row of the frame
 /// under way and of the frames after it, until the next reading. Reading them is a system call, so a
-/// client reads them now and then, not every frame; rows before the first reading hold none.
+/// client reads them now and then, not every frame; rows before the first reading after the rows were
+/// made or cleared hold none. A reading before the first `mork_core_frame_begin` has no row to be
+/// kept in and is dropped: a client reads them after a frame's begin.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

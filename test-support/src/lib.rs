@@ -5,11 +5,11 @@
 //! play must not grow the heap, and the API thread must not touch it at all. A binary installs it
 //! with `#[global_allocator] static COUNTING: CountingAllocator = CountingAllocator;`. It counts the
 //! process's totals through `mork_heap`, the shipped client's counter, and its threads and groups
-//! on top. The counts are the process's, shared by every thread in it, so each test needs the process to itself: the
-//! suite's runner gives every test one (`.config/nextest.toml`), and a run of such a binary by
-//! itself needs `--test-threads 1`. A test that
-//! judges the server's kinds of thread apart names their prefixes with `name_groups` and reads
-//! each group's counts; the threads are told apart by name because the code under test starts them.
+//! on top. The counts are the process's, shared by every thread in it, so each test needs the
+//! process to itself: the suite's runner gives every test one (`.config/nextest.toml`), and a run
+//! of such a binary by itself needs `--test-threads 1`. A test that judges the server's kinds of
+//! thread apart names their prefixes with `name_groups` and reads each group's counts; the threads
+//! are told apart by name because the code under test starts them.
 //!
 //! `Scratch` is a folder a test writes into and that is removed after it.
 //!

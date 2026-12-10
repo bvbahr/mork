@@ -96,7 +96,8 @@ in the core, test-support would reach it through a dev-dependency cycle (the cor
 allocator), which links two copies of the core and so two sets of totals.
 
 Live bytes are the process's at the frame's end, not a difference, and the resident bytes stay in the rows from one
-reading to the next, a row before the first holding none. The process's totals are never cleared: clearing the
+reading to the next, a row before the first holding none, as do the rows after the timings are cleared until the
+next reading. The process's totals are never cleared: clearing the
 timings takes them again, so the first row after counts from there.
 
 Attribution by owner of the code and peak bytes stay B-HFQL4VYHNZAJF3MU's; this slice gives the shipped client its
@@ -128,10 +129,11 @@ until task 4 the tracer's F9 is fixed in `window_main.c`.
   call. This is always on because the capture is retrospective: a stutter the owner just felt must already be in the
   ring when they press the key, whatever the text showed.
 - **The allocator:** a few relaxed atomic adds per Rust allocation, some 20 ns an allocation and its free on the
-  build host (`heap::bench`). The API thread makes few in steady play, so the cost falls mostly on the net runtime's
-  threads.
-- **The resident bytes** are read at the text's cadence, not per frame: it is a system call. Until task 4 gives the
-  text its cadence, the client reads them once a recent window.
+  build host, uncontended (`heap::bench`, one thread). The API thread makes few in steady play, so the cost falls
+  mostly on the net runtime's threads.
+- **The resident bytes** are read at the text's cadence, not per frame: it is a system call. On Linux the read is a
+  descriptor into a stack buffer, so it allocates nothing on the C side. Until task 4 gives the text its cadence,
+  the client reads them once a recent window.
 - **Shown:** the window summed up and the lines formatted at the cadence; the lines drawn each frame through Dear
   ImGui with the rest of the text. That lands in the `draw` timing and in the GPU's UI share, where criterion 3
   measures it.
@@ -157,12 +159,13 @@ can open says what a stutter was before any tool is run.
 - **What made it**, a part and its value per line, as a stamp's parts are: the build (the core's `BUILD_ID`, which is
   the commit and the tree's changes), both content identities, the host, its CPU and thread count, the GPU that drew
   and the frames its figures trail by, when it was taken and by what (the key, or quitting). These name the commit,
-  the content and the machine. It is not a stamp: it says nothing of the machine's load, governor or power, which a play session cannot answer for, and the
-  reader says so.
+  the content and the machine. It is not a stamp: it says nothing of the machine's load, governor or power, which a
+  play session cannot answer for, and the reader says so.
 - **The summaries**, the `timing` lines the client prints on quit, for the run so far, from the same histograms.
 - **The rows**, a line naming the columns and then a line per frame, oldest first, each saying whether a profile was
   written in it. The columns are every timing, named by the core's timing names, so a timing added later is a
-  column, not a new format, and a reader refuses a column it does not know as it refuses a misspelt timing today (`tools/harness/src/trial/logs.rs#TIMINGS`).
+  column, not a new format, and a reader refuses a column it does not know as it refuses a misspelt timing today
+  (`tools/harness/src/trial/logs.rs#TIMINGS`).
 
 It goes to `profiles/` in the player folder, named by when it was taken; the folder keeps the newest few and the core
 removes the oldest as it writes, a bound like every other. The client says the path it wrote in its log and, for a
@@ -183,9 +186,9 @@ must agree, and the suite's play run says so: it has the real client write a pro
 
 ## What stays out
 - **A span timeline** (Tracy, or begin and end events per scope): the owner chose the rows only. The rows answer
-  "which frames, which system, how much"; a timeline answers "in what order, nested how", which no stutter has yet needed. Tracy's client
-  is C++ and its own allocation and threads inside the measured process, against the lean client
-  (D-3HPAQES75JLJC2T7).
+  "which frames, which system, how much"; a timeline answers "in what order, nested how", which no stutter has yet
+  needed. Tracy's client is C++ and its own allocation and threads inside the measured process, against the lean
+  client (D-3HPAQES75JLJC2T7).
 - **Budgets and verdicts on the owner's machine**, as above.
 - **Allocation by owner, peaks, and the C side's malloc** (B-HFQL4VYHNZAJF3MU).
 - **The server's figures.** A profile is the client's; the server prints its counters when it stops. A single-player

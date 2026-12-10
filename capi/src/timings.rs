@@ -36,9 +36,10 @@ const WHOLE: &str = "whole";
 const UNDER_WAY: &str = "under-way";
 /// The column that says whether a profile was written in the frame.
 const CAPTURE: &str = "capture";
-/// The heap's columns, after the timings', in the order a row writes them: the frame's
-/// allocations, frees and bytes asked for, the bytes live at its end, and the resident bytes last
-/// read (`FrameRow`).
+/// The heap's columns, after the timings', in the order a row writes them: the Rust heap's
+/// allocations, frees and bytes asked for over the frame, a reallocation counted as a free and an
+/// allocation of its whole new size, the Rust heap's bytes live at its end, and the process's
+/// resident bytes last read, which hold the C side's memory too (`FrameRow`).
 const HEAP_COLUMNS: [&str; 5] = ["allocations", "frees", "bytes", "live-bytes", "resident-bytes"];
 
 /// What a timing measures. The core measures some itself and the client records the rest, as
@@ -216,13 +217,15 @@ pub struct FrameRow {
     /// and how many durations made them.
     micros: [AtomicU32; MORK_TIMINGS],
     counts: [AtomicU32; MORK_TIMINGS],
-    /// The process's heap over the frame (`mork_heap`): the allocations, frees and bytes asked for
-    /// between its boundary and the next, and the bytes live at the next.
+    /// The Rust heap over the frame (`mork_heap`): the allocations, frees and bytes asked for
+    /// between its boundary and the next, and the bytes live at the next. The C side's allocations,
+    /// sokol's, the graphics driver's, the UI's and Luau's, are not among them.
     allocations: AtomicU32,
     frees: AtomicU32,
     bytes: AtomicU64,
     live_bytes: AtomicI64,
-    /// The process's resident bytes as the client last read them, in this frame or one before it.
+    /// The process's resident bytes as the client last read them, in this frame or one before it:
+    /// 0 until its first reading after the ring was made or cleared.
     resident_bytes: AtomicU64,
 }
 
@@ -238,7 +241,7 @@ impl FrameRow {
         self.capture.store(false, Relaxed);
     }
 
-    /// Ends the frame's heap with what the process's heap counted over it.
+    /// Ends the frame's heap with what the Rust heap counted over it.
     fn end_heap(&self, over: HeapCounts) {
         self.allocations.store(u32::try_from(over.allocations).unwrap_or(u32::MAX), Relaxed);
         self.frees.store(u32::try_from(over.frees).unwrap_or(u32::MAX), Relaxed);
@@ -246,7 +249,7 @@ impl FrameRow {
         self.live_bytes.store(over.live_bytes, Relaxed);
     }
 
-    /// What the process's heap counted over the frame, and the bytes live at its end.
+    /// What the Rust heap counted over the frame, and the bytes live at its end.
     fn heap(&self) -> HeapCounts {
         HeapCounts {
             allocations: u64::from(self.allocations.load(Relaxed)),
@@ -345,7 +348,8 @@ impl FrameRing {
         }
     }
 
-    /// Keeps the process's resident bytes, just read, in the frame under way and the frames after it.
+    /// Keeps the process's resident bytes, just read, in the frame under way and the frames after it;
+    /// before the first frame begins there is no row to keep them in, and the reading is dropped.
     fn note_resident(&self, bytes: u64) {
         if let Some(row) = self.under_way() {
             row.resident_bytes.store(bytes, Relaxed);
@@ -450,7 +454,7 @@ impl Taken {
     }
 }
 
-/// The process's heap counts as the last boundary read them.
+/// The Rust heap's counts as the last boundary read them.
 #[derive(Default)]
 struct HeapTaken {
     allocations: AtomicU64,
@@ -461,12 +465,17 @@ struct HeapTaken {
 impl HeapTaken {
     /// Keeps `now` and returns what was kept before, the live bytes aside, which are not differenced.
     fn swap(&self, now: HeapCounts) -> HeapCounts {
-        HeapCounts {
-            allocations: self.allocations.swap(now.allocations, Relaxed),
-            frees: self.frees.swap(now.frees, Relaxed),
-            bytes: self.bytes.swap(now.bytes, Relaxed),
+        // Only the API thread takes them, so a load and a store are the whole swap.
+        let earlier = HeapCounts {
+            allocations: self.allocations.load(Relaxed),
+            frees: self.frees.load(Relaxed),
+            bytes: self.bytes.load(Relaxed),
             live_bytes: 0,
-        }
+        };
+        self.allocations.store(now.allocations, Relaxed);
+        self.frees.store(now.frees, Relaxed);
+        self.bytes.store(now.bytes, Relaxed);
+        earlier
     }
 }
 
@@ -512,7 +521,7 @@ impl Timings {
     }
 
     /// Ends the frame under way with what the timings counted between frames since its boundary
-    /// (`BETWEEN_FRAMES`) and what the process's heap counted, and begins the row of a frame that
+    /// (`BETWEEN_FRAMES`) and what the Rust heap counted, and begins the row of a frame that
     /// began at `start_ns`: what is counted from here on is the new frame's.
     pub fn begin_frame(&self, start_ns: u64, pool: &Pool) {
         for (timing, taken) in BETWEEN_FRAMES.into_iter().zip(&self.taken) {
@@ -526,7 +535,7 @@ impl Timings {
     }
 
     /// Keeps the process's resident bytes, as the client just read them, in the frame under way and
-    /// the frames after it until the next reading.
+    /// the frames after it until the next reading; a reading before the first frame is dropped.
     pub fn note_resident(&self, bytes: u64) {
         self.frames.note_resident(bytes);
     }
@@ -910,8 +919,18 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_is_taken_once_its_count_is_and_its_micros_wait_for_it() {
+        let taken = Taken::default();
+        let ahead = Totals { micros: 7, count: 0 };
+        assert_eq!(taken.take(ahead), None, "micros read before their count are not taken");
+        assert_eq!((taken.micros.load(Relaxed), taken.count.load(Relaxed)), (0, 0), "nor kept as taken");
+        assert_eq!(taken.take(Totals { micros: 7, count: 1 }), Some(Totals { micros: 7, count: 1 }));
+        assert_eq!(taken.take(Totals { micros: 7, count: 1 }), None, "nothing grew since");
+    }
+
+    #[test]
     fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
-        // DESIGN.md's Memory states the rows' bytes from this.
+        // The process block's rows are this size each (`state::footprint`).
         assert_eq!(size_of::<FrameRow>(), 208);
         assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
         assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));

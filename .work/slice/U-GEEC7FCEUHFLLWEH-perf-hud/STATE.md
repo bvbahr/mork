@@ -85,10 +85,11 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   finished after the last boundary: a quit's row under way holds none of those, which its summaries do; its row
   under way alone is marked the capture's.
 - Task 2's review fixed: a worker's job recorded across a boundary enters the rows whole
-  (`the_rows_count_every_job_a_worker_finishes_while_the_frames_begin`, two threads, 20000 boundaries; the old boundary failed it in one run of three, the
-  fixed one in none of eight); every timing
-  reaches the rows one way (`every_timing_reaches_the_rows_one_way`); the capture's frame and its time are out of the
-  recent window's frames and span.
+  (`the_rows_count_every_job_a_worker_finishes_while_the_frames_begin`, two threads, 20000 boundaries; the old
+  boundary failed it in one run of three, the fixed one in none of eight; and on every run
+  `a_duration_is_taken_once_its_count_is_and_its_micros_wait_for_it`); every timing reaches the rows one way
+  (`every_timing_reaches_the_rows_one_way`); the capture's frame and its time are out of the recent window's frames
+  and span.
 - Task 3, the heap: `heap/src/lib.rs`'s test (an allocation and its free counted in the process);
   `capi/src/timings.rs`'s tests (an allocation shows in its frame's row and its free in the frame it is freed in; the
   resident bytes stay in the rows until the next reading); `capi/tests/c_api.rs`'s profile has the five heap columns
@@ -97,6 +98,8 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   rows of 260, 167 and 237 allocations (3107181 and 3080612 bytes) and live bytes rising from 8.93 MB to 11.99 MB; in
   steady play 0 to 4 allocations a frame, under 420 bytes, live bytes settled at 8.95 MB; resident bytes 137 MB, then
   170 MB from the second reading. The process block is 1418688 bytes with 3600 rows kept.
+- Task 3, the shipped library counts: the suite's play run (`scripts/window-play.sh`) fails unless the quit's profile
+  has a whole row that counted an allocation, so a build without `heap-counts` fails it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -114,8 +117,9 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   the process block 669568 bytes on main, 1274368 with 3600 rows kept
 - [ ] perf: the frames line walks the recent window once a frame for its three timings (`mork_core_recent_frames`
   takes an array), reading of each row in the window its start, the capture's mark beside it, and the three timings'
-  cells, some three cache lines of its 208 bytes, the heap's counts last and not read: at 60 fps and the base set's 1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the
-  bounds (65536 rows) some 12 MB, all of it in `draw`; until task 4 it is read every frame
+  cells, some three cache lines of its 208 bytes, the heap's counts last and not read: at 60 fps and the base set's
+  1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the bounds (65536 rows) some 12 MB, all of it in
+  `draw`; until task 4 it is read every frame
 - [ ] perf: task 2, the frame's boundary (`frame_boundary::bench`, release, build host, one run): 61 ns p50, 77 ns
   p99 a boundary on the thread's CPU, six histograms' totals read and differenced and a row begun; the row grows to
   176 bytes with the capture's mark, the process block to 1303424 bytes with 3600 rows kept
@@ -133,8 +137,11 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
 - [ ] backlog: a row's cell holds some 71 minutes (u32 microseconds) where the histogram keeps 2^40 us, so a frame
   across a suspend reads less in its row than in the summary; widening the cells costs 80 bytes a row, half again,
   for a frame no stutter is, so the rows stay u32 until a reader needs it (review task 1, N3)
-- [ ] perf: task 3, the counting allocator (`heap::bench`, release, build host, one run): an allocation of 64 bytes
-  and its free 24 ns p50 counted against 5 ns the system's alone; the row grows to 208 bytes, the process block to
+- [ ] perf: task 3, the counting allocator (`heap::bench`, release, build host, one run, one thread so uncontended):
+  an allocation of 64 bytes and its free 24 ns p50 counted against 5 ns the system's alone; the frame's boundary
+  with the heap's counts taken (`frame_boundary::bench`, re-taken) 61 ns p50, 79 ns p99; the resident bytes' read
+  on Linux, a descriptor into a stack buffer, some 2.0 us p50 on the thread's CPU (2.4 us p99) against 2.4 us
+  through stdio, once a window in the `frame` timing; the row grows to 208 bytes, the process block to
   1418688 bytes with 3600 rows kept; the frame run (software render, one run each, the same build with and without
   `heap-counts`): `pump` mean 275 us against 285, `mesh-job` mean 340 us against 345, `frame` mean 53405 us against
   54342, within run-to-run spread
@@ -180,3 +187,8 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   profile is a plain write, so no sync stalls the frame, no draft is left behind and none is replaced; `Draft`
   stays in trust.rs, its only user; an F9 in a scripted run's last frame stays unwritten, as a scripted run writes
   no profile
+- 2026-12-10 task 3's review fixed (findings in the lead's scratchpad, review-ph3): V1 a test of the boundary's take
+  on every run; T1 the suite's play run fails unless the shipped library counted an allocation; T2 the resident
+  bytes read with a descriptor into the stack, its cost in the perf line; the nits in docs and code, a resident
+  reading before the first frame dropped as documented, `window_ms` bounded from 1 already; V2 the lead accepts at
+  the merge

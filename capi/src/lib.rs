@@ -15,8 +15,9 @@ pub mod timings;
 
 pub use ffi::*;
 
-// The C client's heap, counted into the frames' rows (`timings`): the C client has no allocator of
-// its own to install, so the library it links installs it.
+// The Rust heap of the client's process, counted into the frames' rows (`timings`): the C client has
+// no Rust allocator of its own to install, so the library it links installs it. The C side's own
+// allocations go to the C library's allocator and are not counted.
 #[cfg(all(feature = "heap-counts", not(test)))]
 #[global_allocator]
 static HEAP: mork_heap::CountingAllocator = mork_heap::CountingAllocator;

@@ -1,7 +1,8 @@
-//! The process's heap, counted: every allocation and free the global allocator hands the system,
-//! as process totals. One mechanism for every reader: the shipped client's library installs
-//! `CountingAllocator` (its `heap-counts` feature), and the tests' allocator
-//! (`mork_test_support::CountingAllocator`) counts through `count_allocation` and `count_free`,
+//! The Rust heap, counted: every allocation and free Rust's global allocator hands the system, as
+//! process totals; what C code allocates through its own library is not among them. One mechanism
+//! for every reader: the shipped client's library installs `CountingAllocator` (its `heap-counts`
+//! feature), and the tests' allocator (`mork_test_support::CountingAllocator`) counts through
+//! `count_allocation` and `count_free`,
 //! keeping its threads' and groups' counts on top, so the client's rows and the allocation tests read
 //! one count. A crate of its own, depending on nothing, so the client's library and test-support both
 //! reach it, and test-support stays out of every binary.
@@ -42,7 +43,7 @@ pub fn count_free(bytes: usize) {
     LIVE_BYTES.fetch_sub(signed(bytes), Relaxed);
 }
 
-/// What the process's heap had counted when it was read: each a load of its own, so a count another
+/// What the Rust heap had counted when it was read: each a load of its own, so a count another
 /// thread is making may be in one and not yet in another.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HeapCounts {
