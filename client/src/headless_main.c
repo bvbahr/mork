@@ -51,15 +51,21 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
-    /* A player given builds stands where the server put it and makes them, looking down at the
-       ground ahead; one given a pitch stands and holds that pitch, which a builder aims along. */
-    Walk walk = {};
+    /* A player given a walk holds its pitch from the start, and its keys from once it first stands
+       where the server put it, so that it walks from where it landed, not on its way down. A player
+       given builds makes them from where it stands, looking down at the ground ahead unless given a
+       pitch, which a builder aims along. */
+    Walk walk;
+    walk_init(&walk, settings.turn_rate);
     Dig dig = {};
     dig_script(&dig, &walk, options.break_every, options.place_every);
     bool builds = options.break_every != 0 || options.place_every != 0;
-    if (options.pitch_given) {
+    if (options.pitch_given || !builds) {
         walk_pitch(&walk, options.pitch_turns);
     }
+    walk_pace(&walk, options.pace);
+    bool keys_held = false;
+    uint64_t stepped_ns = now_ns();
     bool pumped = true;
     bool walked = true;
     while (!visit_done(&visit)) {
@@ -72,8 +78,17 @@ int main(int argc, char **argv)
         CpuScope scope = cpu_scope_begin();
         visit_step(&visit);
         cpu_scope_end(host.core, MorkTiming_Visit, scope);
-        if ((options.pitch_given || builds) && visit.stage == VISIT_LISTEN) {
+        uint64_t now = now_ns();
+        float dt = (float)(now - stepped_ns) / 1e9f;
+        stepped_ns = now;
+        if ((options.walks || builds) && visit.stage == VISIT_LISTEN) {
             const MorkView *view = mork_core_view(host.core);
+            if (!keys_held && view->player.tick > 0 && view->player.grounded != 0) {
+                for (int key = 0; key < WALK_KEYS; key++) {
+                    walk_key(&walk, (WalkKey)key, (options.held_keys & (1u << key)) != 0);
+                }
+                keys_held = true;
+            }
             if (view->player.tick == 0) {
                 dig_rest(&dig);
             } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {
@@ -81,7 +96,7 @@ int main(int argc, char **argv)
                 walked = false;
                 break;
             }
-            if (!walk_step(&walk, host.core, view, 0.0f)) {
+            if (!walk_step(&walk, host.core, view, dt)) {
                 walked = false;
                 break;
             }

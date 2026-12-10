@@ -16,9 +16,9 @@ set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch action sky-day sky-night sky-day-enclosed sky-night-enclosed dig ui-screen shot client-test world trial-actors trial-view trial-players"
-# doll-close, doll-grounded, pitch and action are evidence of the doll (its assembly, gait, pitch and strike; its size
-# against the world), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
+runs="bench frame frame-unsynced crowd doll-grounded pitch walkers action sky-day sky-night sky-day-enclosed sky-night-enclosed dig ui-screen shot client-test world trial-actors trial-view trial-players"
+# doll-grounded, pitch, walkers and action are evidence of the doll (its size against the world, its pitch, its gait
+# as others see it, its strike), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
 # sky-night-enclosed of an unlit tunnel then, not measurements.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world trial-actors trial-view trial-players"
 # The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
@@ -62,9 +62,9 @@ case "$run" in
     frame) script=frame.sh ;;
     frame-unsynced) script=frame-unsynced.sh ;;
     crowd) script=crowd.sh ;;
-    doll-close) no_arguments "$@"; script=doll-close.sh ;;
     doll-grounded) no_arguments "$@"; script=doll-grounded.sh ;;
     pitch) no_arguments "$@"; script=pitch.sh ;;
+    walkers) no_arguments "$@"; script=walkers.sh ;;
     action) no_arguments "$@"; script=action.sh ;;
     sky-day | sky-night | sky-day-enclosed | sky-night-enclosed) no_arguments "$@"; script=sky.sh; set -- "${run#sky-}" ;;
     dig) script=dig.sh ;;

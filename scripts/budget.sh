@@ -85,14 +85,21 @@ budget_wait_quiet() {
 # below): it is one of the measurements bundle-run.sh names and, when it draws (bundle-run.sh's
 # drawn), is not drawn in software, as MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY asks (env.sh's
 # display_needed), which measures nothing of the GPU. A run that does not measure, evidence such as
-# doll-close among them, is neither waited for nor judged: its failure is its own, and it is never
+# doll-grounded among them, is neither waited for nor judged: its failure is its own, and it is never
 # void. A name that is not one of bundle-run.sh's runs ends the caller (exit 2).
 budget_run_measures() {
-    "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
+    budget_run_listed --list "$1" \
         || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
-    "$here/scripts/bundle-run.sh" --measurements | grep -qxF -- "$1" || return 1
+    budget_run_listed --measurements "$1" || return 1
     [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" = 1 ] || return 0
-    ! "$here/scripts/bundle-run.sh" --drawn | grep -qxF -- "$1"
+    ! budget_run_listed --drawn "$1"
+}
+
+# budget_run_listed <bundle-run.sh's list option> <run>: whether bundle-run.sh's list of that option
+# names the run. grep reads the whole list, not -q: one that stops at its match closes the pipe while
+# bundle-run.sh may still be printing, which pipefail would take for the list's failure.
+budget_run_listed() {
+    "${here:?budget_run_listed needs env.sh}/scripts/bundle-run.sh" "$1" | grep -xF -- "$2" > /dev/null
 }
 
 # The gate, the one way a run of bundle-run.sh's waits and is judged (D-I3IQ65MTM54VNXKW), which the
@@ -103,7 +110,7 @@ budget_run_measures() {
 # hands the answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait,
 # its lock and its verdict together; and bundle-run.sh writes the same answer into the run's logs
 # (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no
-# stamp, pitch.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their
+# stamp, pitch.sh, walkers.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their
 # answer told, the lock taken without the wait. Each stamped script ends its server (env.sh's
 # server_end) and its stamp whatever its client did, and is judged before its client's or its
 # server's failure fails it, so that a measurement that did not hold reads as void.
