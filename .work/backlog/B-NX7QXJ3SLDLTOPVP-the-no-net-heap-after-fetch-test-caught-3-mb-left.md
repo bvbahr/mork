@@ -10,3 +10,4 @@ server/tests/allocation.rs#a_join_with_a_fetch_leaves_no_net_heap_on_the_client 
 ## Notes
 - The test settles the group for 100 ms (SETTLED_FOR) before each join and reads the heap the moment the content stage is reached.
 - First step: find what is 3 MB on the client's net runtime during a fetched join (the parsed content? a decompression buffer?) and whether its free is on another thread.
+- Cause found by test-shape's design review 2: each join opens a new quinn endpoint (core/src/net/client.rs:248) whose receive buffer is one block of 1,472 x 64 x 32 = 3,014,656 bytes when the kernel accepts UDP_GRO, about 47 KB when it does not; +3,060,066 is one such buffer plus about 45 KB. The bound compares a host-dependent transport buffer, so it is slice/test-shape's to replace (design pass 3), not a leak.
