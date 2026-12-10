@@ -16,12 +16,13 @@ typedef struct SkyUniforms {
        level, from the sky's level unrounded, so the picture is never darker than the sim
        (D-DN5S2O3ILYK6OQWP). */
     float sky[4];
-    /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows. */
+    /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows;
+       and the sky's floor, the least level sky light is drawn at wherever any reaches, unrounded. */
     float sky_light[4];
 } SkyUniforms;
 
-/* The light curve as `brightness` below takes it: the log2 of its falloff, its floor, a pass's own
-   value and the brightest level. */
+/* The light curve as `brightness` below takes it: its exponent, a slot unused, a pass's own value and
+   the brightest level. */
 typedef struct LightCurve {
     float curve[4];
 } LightCurve;
@@ -29,16 +30,23 @@ typedef struct LightCurve {
 #define SKY_TEXT(x) #x
 #define SKY_VALUE(x) SKY_TEXT(x)
 
-/* The block's uniforms; how bright a light level is drawn under the light curve `curve` (LightCurve):
-   a level `falloff` times as bright as the one above it, none lit darker than `floor`, and level 0, no
-   light at all, black, day or night; and how fog fades what a light level of `level` drew: lit, to the
-   sky, unlit, to black, so that no light is ever drawn as anything but black. */
+/* The block's uniforms; the level sky light of `sky_light_level` is drawn at: scaled by the sky's
+   level, and no lower than its floor where any reaches, the floor ramping in below level 1 so that a
+   blend toward a place no sky light reaches fades to black rather than stepping; how bright a light
+   level is drawn under the light curve `curve` (LightCurve):
+   its share of the brightest level raised to the curve's exponent, so the dimmest lit level fades to
+   level 0, no light at all, black, day or night, by a step no larger than the others; and how fog
+   fades what a light level of `level` drew: lit, to the sky, unlit, to black, so that no light is
+   ever drawn as anything but black. */
 #define SKY_GLSL                                                                                                       \
     "const float GAMMA = " SKY_VALUE(SKY_GAMMA) ";\n"                                                                  \
     "uniform vec4 sky;\n"                                                                                              \
     "uniform vec4 sky_light;\n"                                                                                        \
+    "float sky_lit(float sky_light_level) {\n"                                                                         \
+    "  return max(sky_light_level * sky.w, min(sky_light_level, 1.0) * sky_light.w);\n"                               \
+    "}\n"                                                                                                              \
     "float brightness(vec4 curve, float level) {\n"                                                                    \
-    "  return level > 0.0 ? max(exp2((curve.w - level) * curve.x), curve.y) : 0.0;\n"                                 \
+    "  return level > 0.0 ? pow(min(level / curve.w, 1.0), curve.x) : 0.0;\n"                                         \
     "}\n"                                                                                                              \
     "vec3 fade(vec3 drawn, float level, float fogged) {\n"                                                             \
     "  return level > 0.0 ? mix(drawn, sky.rgb, fogged) : vec3(0.0);\n"                                               \

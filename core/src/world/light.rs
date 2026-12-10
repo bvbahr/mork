@@ -38,18 +38,29 @@ pub const fn block(light: Light) -> u8 {
 pub type ColumnTops = [i32; AREA];
 pub const NO_TOP: i32 = MIN_Y - 1;
 
-/// How lit voxel light `light` is under a sky at `sky_level`: the brighter channel, sky scaled by
-/// the sky's own level and rounded down, so that a picture drawing the same scale unrounded is
-/// never darker than this.
-pub fn perceived(light: Light, sky_level: u8) -> u8 {
-    let scaled = u16::from(sky(light)) * u16::from(sky_level) / u16::from(MAX_LIGHT);
-    u8::try_from(scaled).expect("at most MAX_LIGHT").max(block(light))
+/// The sky as the sim perceives light by at a time of day (`day::Sky::sim_levels`): open sky's
+/// `level`, and the `floor` no voxel sky light reaches is perceived below, at most `level`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkyLevels {
+    pub level: u8,
+    pub floor: u8,
+}
+
+/// How lit voxel light `light` is under `sky`: the brighter channel, sky scaled by the sky's own
+/// level and rounded down, and no lower than the sky's floor wherever any sky light reaches, so
+/// that only a voxel no sky light reaches is unlit by the sky; a picture drawing the same unrounded
+/// is never darker than this.
+pub fn perceived(light: Light, sky_light: SkyLevels) -> u8 {
+    let scaled = u16::from(sky(light)) * u16::from(sky_light.level) / u16::from(MAX_LIGHT);
+    let scaled = u8::try_from(scaled).expect("at most MAX_LIGHT");
+    let skylit = if sky(light) > 0 { scaled.max(sky_light.floor) } else { 0 };
+    skylit.max(block(light))
 }
 
 /// How lit a voxel is with the carried lights that reach it, `carried` the brightest of their
 /// levels there: the brightest of the sky, the blocks and those, each source at its brightest.
-pub fn perceived_with(light: Light, sky_level: u8, carried: u8) -> u8 {
-    perceived(light, sky_level).max(carried)
+pub fn perceived_with(light: Light, sky_light: SkyLevels, carried: u8) -> u8 {
+    perceived(light, sky_light).max(carried)
 }
 
 /// The voxels lit around a chunk: the chunk and its 26 neighbours. A voxel's light depends on
@@ -706,12 +717,25 @@ mod tests {
 
     #[test]
     fn perception_rounds_the_sky_down_and_takes_the_brighter_channel() {
-        assert_eq!(perceived(15 << 4, 15), 15);
-        assert_eq!(perceived(15 << 4 | 3, 4), 4);
-        assert_eq!(perceived(7 << 4 | 3, 4), 3, "7 * 4 / 15 rounds down to 1");
-        assert_eq!(perceived(0, 15), 0);
-        assert_eq!(perceived_with(7 << 4 | 3, 4, 6), 6, "a carried light brighter than both");
-        assert_eq!(perceived_with(15 << 4, 15, 6), 15, "and one darker than the sky adds nothing");
+        let (day, moon) = (SkyLevels { level: 15, floor: 0 }, SkyLevels { level: 4, floor: 0 });
+        assert_eq!(perceived(15 << 4, day), 15);
+        assert_eq!(perceived(15 << 4 | 3, moon), 4);
+        assert_eq!(perceived(7 << 4 | 3, moon), 3, "7 * 4 / 15 rounds down to 1");
+        assert_eq!(perceived(0, day), 0);
+        assert_eq!(perceived_with(7 << 4 | 3, moon, 6), 6, "a carried light brighter than both");
+        assert_eq!(perceived_with(15 << 4, day, 6), 15, "and one darker than the sky adds nothing");
+    }
+
+    /// The owner's night-tune answer: moonlight is not unlit, so a place the sky's light reaches by
+    /// any path is lit at the sky's floor at least; only one no sky light reaches is black.
+    #[test]
+    fn sky_light_that_reaches_a_voxel_at_all_lights_it_at_the_sky_s_floor() {
+        let moonlit = SkyLevels { level: 4, floor: 1 };
+        assert_eq!(perceived(15 << 4, moonlit), 4, "open sky, above the floor");
+        assert_eq!(perceived(3 << 4, moonlit), 1, "3 * 4 / 15 rounds down to 0, lifted to the floor");
+        assert_eq!(perceived(1 << 4, moonlit), 1, "the last voxel sky light reaches");
+        assert_eq!(perceived(0, moonlit), 0, "a sealed cave stays black");
+        assert_eq!(perceived(2, moonlit), 2, "block light brighter than the floor");
     }
 
     #[test]

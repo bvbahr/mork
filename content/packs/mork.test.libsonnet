@@ -63,8 +63,8 @@ local habitus = {
     day: {
       start_hour: 12,
       phases: contentPack.keyed(ids.test, {
-        day: { at_hour: 12, sky_level: 15, sky_colour: [150, 185, 225], light_colour: [255, 255, 255] },
-        night: { at_hour: 0, sky_level: 2, sky_colour: [0, 0, 0], light_colour: [200, 220, 255] },
+        day: { at_hour: 12, sky_level: 15, sky_floor: 0, sky_colour: [150, 185, 225], light_colour: [255, 255, 255] },
+        night: { at_hour: 0, sky_level: 2, sky_floor: 0, sky_colour: [0, 0, 0], light_colour: [200, 220, 255] },
       }),
     },
   },

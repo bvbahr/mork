@@ -118,33 +118,49 @@ camera until the carrier stands still.
   differs from C; a floor that shows would take two or three levels. It is shown only so the owner sees what a floor
   buys. Cost: none.
 
-## What building C touches
+## The owner's answers (2026-12-10)
 
-- The curve: `view.json`'s `light` takes the curve's exponent in place of `falloff` and `floor`, bounded at load
-  (`core/src/content/view.rs`), carried to the client (`capi/src/settings.rs`, `client/src/sky.c#light_curve`), drawn
-  by `client/src/sky.h`'s `brightness`. The prototype fixes the exponent at the display's gamma, which makes each
-  level one equal step on screen, but as a value someone may want different it belongs in content. That content
-  is local, each client's own, until B-JY4HKYVLDYMUESVT says otherwise.
-- The threshold: under the perception-threshold answer, a decision record now that amends D-DN5S2O3ILYK6OQWP, the
-  rule's purpose met at the dim end by a level in shared content that slice 12's perception reads.
-- The blend: `client/src/terrain.c`'s `carried_light`, fine faces only (coarse faces keep their pooled cells).
-- The proof: `core/src/world/mesh.rs`'s `carried_picture` copies the shader line by line and holds the face to the
-  grid in front of it at points across each square and on its edges. The copies change with the shader, and that test
-  then holds the corner blend. Its `brightness` copy and the gathered-hue test change with the curve. The GPU
-  never-darker check (B-3KNEWSGNVUHM32VD) is to judge against the same curve when it returns.
+The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on the mork shelf, checked through pi:
+
+- `look`: **D**. "C looks good, but moonlight is not unlit, so D makes most sense. I mean, think when we add NVGs ->
+  then we'll have shadows in the middle of the night. Pitch black is only when there are no ambient light nor light
+  sources." Read as: the floor is the sky's light, not a floor everywhere. A place sky light reaches by any path, an
+  overhang or a cave's mouth, is dim, not black, so a later night-vision device has shapes and shadows to show
+  there; a place no sky light reaches, a sealed cave, stays pitch black without a light. This revises the night
+  slice's `unlit-black` ("black, day and night, always") for places sky light reaches, and D-DN5S2O3ILYK6OQWP's
+  "night is black without light" (decision drafted in STATE's Harvest).
+- `dim-end`: **perception-threshold** (decision drafted in STATE's Harvest).
+- `blend-cost`: **measure-prototype**: the nine-read shader measured first; the corner grid only if it misses.
+
+## What is built: D, the floor as the sky's
+
+- **The curve** (B): `view.json`'s `light.exponent` replaces `falloff` and `floor` (`core/src/content/view.rs`,
+  `capi/src/settings.rs`, `client/src/sky.c#light_curve`); `client/src/sky.h`'s `brightness` draws a level at its
+  share of the brightest raised to it. Shipped at 2.2, the display's gamma. The file stays local, each client's own,
+  until B-JY4HKYVLDYMUESVT says otherwise.
+- **The blend** (A): `client/src/terrain.c`'s `carried_light`, fine faces only, nine reads a light.
+- **The floor**: each phase of the day in shared content (`time.json`) gains `sky_floor`, `0..=sky_level`, the
+  least level sky light is at wherever any reaches; it goes around the day linearly with the level
+  (`core/src/world/day.rs`). The base day's is 1, day and night: by day no sky light that reaches a place is below
+  it, so it changes only the night; a moonless night or a mod sets its own.
+  - The sim takes it too (`core/src/world/light.rs#perceived`, `SkyLevels`): a voxel any sky light reaches is
+    perceived at the floor at least, one reached by none is not. One model for the picture and perception
+    (D-DN5S2O3ILYK6OQWP's why), so slice 12 counts the moonlit overhang as lit, as the picture shows it.
+  - The picture draws it unrounded (`MorkSky::floor_thousandths`, `SKY_GLSL`'s `sky_lit` for terrain and actors),
+    ramping in below sky light 1, so a face blending toward a corner no sky light reaches fades to black instead
+    of stepping at the floor. A face's level is never below the sim's: every corner is at least the voxel in
+    front, so where that voxel has sky light the blend is at least 1 and the floor is whole.
+  - Not the prototype's D, which floored every place, sealed caves and the inside of the rock's faces included.
+- **What holds it** (`core/src/world/mesh.rs`, `light.rs`, `day.rs`, `content/time`): every face no darker than
+  the sim under skies with and without a floor; the copies of `sky_lit`, the curve and the blend checked against
+  the shaders' text; a face of every voxel continuous where its squares meet and fading to nothing across the voxel
+  past a lit one; perception's floor where sky light reaches and black where none does; the floor's mix through
+  the day and its bounds in content.
 
 ## Measuring
 
 The software renderer's terrain timings in the shot runs swing too far with the host's load to compare looks; they
-judge nothing. The cost is the reference machine's to measure, once the owner has picked a look (sheet question
-`blend-cost`).
-
-## Owner's call
-
-The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on the mork shelf holds the shots and
-three questions, checked through pi. `look`: which look we build (C recommended). `dim-end`: how the picture stays
-honest once level 1 draws near black (recommended: perception counts a voxel as seen from a threshold level in
-shared content, chosen against the shipped curve, slice 12; or the exponent at 1.5, or a visible floor).
-`blend-cost`: how the corner blend's cost is settled (recommended: measure the prototype on the reference machine,
-terrain against 7 ms and GPU against 14 ms; ship the shader blend if it fits, else the corner grid, with a shot of
-its spill first).
+judge nothing. The blend's cost is the reference machine's: `mise run deploy U-C6Q227MPER5U6YTO frame` (one
+carrier, the standing scenario) and `walkers` (seven carriers), each from a clean clone under /scratch, the branch
+and its main interleaved (L-OKVYIDJNZLCOUX5O), terrain p99 against 7 ms and GPU p99 against 14 ms. The curve and the
+floor cost nothing measurable: a power for an exponential and one `max` a fragment.

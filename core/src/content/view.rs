@@ -65,15 +65,16 @@ pub struct FogContent {
     pub end_m: f32,
 }
 
-/// What light looks like on a face: a level `falloff` times as bright as the one above it, and
-/// nothing darker than `floor`, of full brightness; a corner shut in by blocks `occluded` times as
-/// bright as an open one; and each face, in `-x, +x, -y, +y, -z, +z` order, scaled by its share
-/// of `faces`, so that the sides of a block tell apart under the same light.
+/// What light looks like on a face: a level drawn at its share of the brightest level raised to
+/// `exponent`, of full brightness, so that the dimmest lit level fades to black with no step larger
+/// than the others (at the display's gamma each level is one equal step on screen); a corner shut
+/// in by blocks `occluded` times as bright as an open one; and each face, in `-x, +x, -y, +y, -z,
+/// +z` order, scaled by its share of `faces`, so that the sides of a block tell apart under the
+/// same light.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LightCurveContent {
-    pub falloff: f32,
-    pub floor: f32,
+    pub exponent: f32,
     pub occluded: f32,
     pub faces: [f32; 6],
 }
@@ -179,11 +180,8 @@ impl Content for ViewContent {
             return Err(format!("actor_light.sun_from {:?} is not a direction", self.actor_light.sun_from));
         }
         let light = self.light;
-        if !(light.falloff > 0.0 && light.falloff <= 1.0 && (0.0..1.0).contains(&light.floor)) {
-            return Err(format!(
-                "light.falloff {} or light.floor {} is outside (0, 1] or [0, 1)",
-                light.falloff, light.floor
-            ));
+        if !(light.exponent > 0.0 && light.exponent.is_finite()) {
+            return Err(format!("light.exponent {} is not a positive number", light.exponent));
         }
         let share = |scale: f32| scale > 0.0 && scale <= 1.0;
         if !share(light.occluded) || !light.faces.into_iter().all(share) {
@@ -350,6 +348,10 @@ mod tests {
             ..base.clone()
         };
         assert!(sky_above(2.0).validate().is_err_and(|why| why.starts_with("actor_light.sky_above 2 ")));
+        let exponent = |exponent| ViewContent { light: LightCurveContent { exponent, ..base.light }, ..base.clone() };
+        assert!(exponent(1.5).validate().is_ok());
+        assert_eq!(exponent(0.0).validate(), Err("light.exponent 0 is not a positive number".to_owned()));
+        assert!(exponent(f32::NAN).validate().is_err() && exponent(f32::INFINITY).validate().is_err());
         assert!(validate_viewpoint_name("high-street-2").is_ok());
         let named = |name: &str| {
             let mut viewpoints = base.camera.viewpoints.clone();

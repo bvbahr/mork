@@ -14,13 +14,14 @@ SkyUniforms sky_uniforms(const MorkSky *sky, uint32_t max_light)
 {
     const float *colour = sky->sky_colour, *light = sky->light_colour;
     float share = (float)sky->level_thousandths / (LEVEL_THOUSANDTHS * (float)max_light);
+    float floor = (float)sky->floor_thousandths / LEVEL_THOUSANDTHS;
     return (SkyUniforms){
         .sky = { colour[0], colour[1], colour[2], share },
-        .sky_light = { light[0], light[1], light[2], 0.0f },
+        .sky_light = { light[0], light[1], light[2], floor },
     };
 }
 
 LightCurve light_curve(const MorkViewSettings *view, float own)
 {
-    return (LightCurve){ { log2f(view->light_falloff), view->light_floor, own, (float)view->max_light } };
+    return (LightCurve){ { view->light_exponent, 0.0f, own, (float)view->max_light } };
 }

@@ -24,14 +24,17 @@ return (B-3KNEWSGNVUHM32VD), coarse faces' pooled lighting.
 
 ## Context & constraints
 The cause and the options are in DESIGN.md, with prototype patches in `looks/`. These must stay true: the picture is
-never darker than the sim (D-DN5S2O3ILYK6OQWP); unlit places are black (the owner's unlit-black, always); carried
-lights merge on the CPU (D-DM4OXZNMGQ7R2LQA); the world draws nearest first (D-U7L7SO3U36QOEKYE). Budgets on the
-reference machine: GPU 14 ms, terrain 7 ms; seven carriers in view already sit at both.
+never darker than the sim (D-DN5S2O3ILYK6OQWP); a place no sky light and no source reaches is black (the owner's
+night-tune answer, revising unlit-black); carried lights merge on the CPU (D-DM4OXZNMGQ7R2LQA); the world draws
+nearest first (D-U7L7SO3U36QOEKYE). Budgets on the reference machine: GPU 14 ms, terrain 7 ms; seven carriers in
+view already sit near both.
 
 ## Next
-Held for the owner's sheet, which the lead hands out once pi has checked its recommendations. The sheet is on the
-mork shelf at drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json, and its shots are beside it. When it
-is answered, build the chosen look with its tests and measure it on the reference machine as DESIGN.md's C says.
+The owner answered (DESIGN.md, "The owner's answers"): D with the floor as the sky's, perception-threshold,
+measure-prototype. Built: the curve, the blend and the sky's floor with the tests that hold them. Next: main merged
+in, the blend measured on the reference machine (frame and walkers, interleaved with main); if it fits, shots of the
+result from the six places, CI, and the decisions below recorded by the lead; if not, the corner grid, with a shot of
+its slab-edge spill for the owner before it merges.
 
 ## Evidence
 - Cause (DESIGN.md, "Why it reads janky"): across the glowstick's pool, today's curve steps about 0.035 of full
@@ -46,13 +49,18 @@ is answered, build the chosen look with its tests and measure it on the referenc
   threshold in shared content, the rule's wording, the 1.5 option; measure the prototype first, absolute memory, the
   GPU budget, the slab-edge spill confirmed at up to one voxel from the corner semantics). The revised sheet passes
   `dert check` (sound). Recommended: C (even curve + smooth blend), perception-threshold, measure-prototype.
+- The owner answered: look D (the floor as moonlight, a sealed cave black), dim-end perception-threshold, blend-cost
+  measure-prototype.
+- Built and tested: Rust tests under nextest, `mise run check` and the suite (`mise run test`, 73 s of 120) pass; the
+  glow run (software) draws the new look.
 
 ## Harvest
 - [ ] learning: the picture's light curve made a carried light's edge its largest step: today's curve gives the glowstick's last lit voxel 0.24 of full brightness, then black, about seven times the average step inward (0.035); when picking a curve, judge its step at level 0, not only its falloff (refs client/src/sky.h, content/local/view.libsonnet)
 - [ ] learning: glow-cave's viewpoints are shot while its carrier is still walking, and how far it has walked depends on the host's load, so its shots cannot be compared from one run to the next; a held first viewpoint (looks/shots.diff, night-tune-cave) shoots it standing still (refs content/sets/glow-cave.jsonnet, scripts/glow.sh)
 - [ ] learning: the never-darker rule is tested on light levels, so it passes under any curve; a curve that draws low levels near black meets its letter and not its purpose, and the curve, in each client's local view.json, is not something the server can judge by (refs core/src/content/view.rs, core/src/world/mesh.rs)
-- [ ] decision: the look the owner picks on the night-tune sheet, and why (after the sheet)
-- [ ] decision: on dim-end's perception-threshold, a record amending D-DN5S2O3ILYK6OQWP: perception counts a voxel as seen from a threshold light level in shared content, chosen against the shipped curve (slice 12); the exponent stays local, its home B-JY4HKYVLDYMUESVT's (after the sheet)
+- [ ] decision (amends D-DN5S2O3ILYK6OQWP; revises the night slice's unlit-black call): "Pitch black only where neither sky light nor a light source reaches". Context: the owner's night-tune answer (look D, 2026-12-10): "moonlight is not unlit … pitch black is only when there are no ambient light nor light sources", with night-vision devices in view, which need dim shapes and shadows to show at night. Decision: each phase of the day in shared content (time.json) has a sky_floor, 0..=sky_level, interpolated through the day like the level; sky light that reaches a voxel at all is perceived (light::perceived) and drawn at no less than it, and a voxel no sky light reaches gets nothing from the sky. The base day's floor is level 1. Why: an overhang or a cave's mouth by night is moonlit, dimly; a sealed cave is not, so darkness keeps its meaning where it matters; the sim takes the floor as the picture does, one model, so perception counts the moonlit overhang as lit. Consequences: D-DN5S2O3ILYK6OQWP's "night is black without light" reads "black where no sky light and no light source reaches"; a sealed cave stays black by day and night; the floor is content, so a moonless night or another game sets its own (refs core/src/world/light.rs#perceived, core/src/content/time.rs#PhaseContent, client/src/sky.h#SKY_GLSL)
+- [ ] decision (amends D-DN5S2O3ILYK6OQWP): "Perception counts a voxel as seen from a threshold light level in shared content". Context: the picture's curve now draws a level at its share of the brightest raised to an exponent (2.2 shipped), so level 1 draws at 0.07 of full brightness encoded, near black; the never-darker rule is tested on levels and passes under any curve, so its purpose (never look hidden while the game counts you lit) is not met at levels 1 and 2. The curve is in each client's local view.json and the server never has it (owner, night-tune dim-end, 2026-12-10). Decision: slice 12's perception counts a voxel as seen from a threshold light level in shared content, chosen against the shipped curve; until then nothing depends on it. The curve's exponent stays local; whether a player may change it is B-JY4HKYVLDYMUESVT's call. Why: only a level in shared content is something the server and every client agree on; choosing it against the shipped curve keeps "seen" where a player can see. Consequences: slice 12 adds the threshold to shared content, with tests that a level below it is not seen; the picture's never-darker test is unchanged (refs core/src/world/light.rs#perceived, client/src/sky.h#SKY_GLSL)
+- [ ] decision: "Night's look: an even light curve, and carried light blended across voxel corners". Context: by night beside a glowstick the old curve (falloff 0.8, floor 0.04) stepped 0.035 a voxel across the pool and then 0.24 to black, and carried light was flat over half of each voxel's square (task/night-tune DESIGN); the owner picked look D on the night-tune sheet (2026-12-10). Decision: view.json's light.exponent replaces falloff and floor, a level drawn at (level / 15)^exponent, shipped at 2.2; a face of every voxel takes each corner of its square from the brightest of the four grid voxels in front around it and blends the corners, nine reads a light; coarse faces keep their pooled cells. Why: equal steps on screen down to black leave no cliff at a pool's edge; the corner blend is the mesh's own rule for sky and block light, so carried light is as smooth, and never below the voxel in front. Consequences: the pool draws up to half a level brighter than the sim and fades across one voxel the sim calls unlit; dim levels draw darker than before (the moon under open sky 0.27 for 0.33 encoded), mid levels a little brighter; the blend's GPU cost is measured on the reference machine (perf line below) (refs client/src/sky.h#SKY_GLSL, client/src/terrain.c#TERRAIN_FS, core/src/content/view.rs#LightCurveContent)
 - [ ] perf: the curve change costs nothing measurable by design. The corner blend reads 9 grid voxels per light, against 4 today, estimated at +0.5 to 1.5 ms of terrain p99 per grid that covers the view; seven carriers draw as two grids, so +1 to 3 ms, probably over. To measure the prototype on the reference machine: glow's frame run and the seven-carrier run, ten interleaved runs against main, terrain against 7 ms and GPU against 14 ms. The fallback is the corner grid: 28,276 to 30,887 bytes a carried light, +244 KB of session block and +162 KB on the GPU (DESIGN.md, A)
 
 ## Log
@@ -60,3 +68,4 @@ is answered, build the chosen look with its tests and measure it on the referenc
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 cause found and four looks prototyped and shot; sheet written for the lead's pi check (not handed out)
 - 2026-12-10 sheet revised after pi's check: dim-end's threshold in shared content and a 1.5 exponent shot; blend-cost measures the prototype first
+- 2026-12-10 owner answered the sheet (via the lead): look D with the floor as the sky's, perception-threshold, measure-prototype; built the curve, the blend and the sky's floor

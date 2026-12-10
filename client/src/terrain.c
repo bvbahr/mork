@@ -106,7 +106,8 @@ static const char *const TERRAIN_VS =
 
 /* The light level is interpolated, unrounded, between corners each at least as bright as the voxel
    in front of them, so the level a face is shaded from is never below the sim's
-   (D-DN5S2O3ILYK6OQWP). Sky light is drawn at its level scaled by the sky's, in the sky light's hue,
+   (D-DN5S2O3ILYK6OQWP). Sky light is drawn at its level scaled by the sky's and no lower than the
+   sky's floor where any reaches (SKY_GLSL's `sky_lit`), in the sky light's hue,
    block light at its own in white, and the picture takes the brighter channel by channel: under
    white sky light that is the brighter level's, and a light colour of full value never darkens the
    level. The light stays one brightness, of the brighter level, and its hue is laid on the encoded
@@ -121,13 +122,16 @@ static const char *const TERRAIN_VS =
    terms, converted once (`light_of`); the target is sRGB.
 
    Each carried light whose grid meets the view is a source of its own, at its level and in its
-   colour (slice/night DESIGN part 3, "The picture"). A face of every voxel takes the brighter of
-   the grid's voxel in front of it and the blend of the four in front of it around the point, so it
-   is smooth and never below the sim in front of it; a coarse face takes the brighter of the cells
-   pooled at its step that it and the voxels in front of it lie in, which hold every voxel its mesh
-   lit it from. A point on the edge between two squares of a face, as where a floor meets a wall,
-   takes the voxels in front of both, so rounding never lights it from the wrong one alone; on a
-   face of every voxel those are among the blend's four, so a light costs four reads of its grid.
+   colour (slice/night DESIGN part 3, "The picture"). A face of every voxel lights each corner of
+   its square from the brightest of the grid's four voxels in front around that corner, as the mesh
+   lights its corners, and blends the four corners across the square (task/night-tune DESIGN): every
+   corner holds the voxel in front, so the face is never below the sim there, and the light is
+   continuous from square to square, fading out across the voxel past the last one lit. That costs
+   nine reads of a light's grid. A coarse face takes the brighter of the cells pooled at its step
+   that it and the voxels in front of it lie in, which hold every voxel its mesh lit it from. A
+   point on the edge between two squares of a face, as where a floor meets a wall, takes the voxels
+   in front of both: on a face of every voxel through the corners the squares share, on a coarse one
+   by reading both, so rounding never lights it from the wrong one alone.
    A light is passed over without a read where the face lies farther from its grid's centre voxel,
    counted along the axes, than its farthest lit voxel does by more than the reads reach. The rules
    are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line and
@@ -171,17 +175,14 @@ static const char *const TERRAIN_FS =
     "  ivec3 beyond = ivec3(floor(p + out_of + nudge));\n"
     "  int coarse = int(v_block >> 16);\n"
     "  int edge = 1 << coarse;\n"
-    /* The blend's four voxels in front of the face, by their centres around the point; the voxels in
-       front on either side of the point are among them, at `near` and `far`, 0 or 1 along u and v. */
-    "  vec3 q = p + out_of - 0.5;\n"
-    "  ivec3 around = ivec3(floor(q));\n"
-    "  around[axis] = front[axis];\n"
-    "  float fu = q[ua] - float(around[ua]), fv = q[va] - float(around[va]);\n"
+    /* The voxel in front of the face's square the point is in, and how far across the square it is:
+       a square of every voxel blends its four corners from the nine voxels in front around it. */
+    "  vec3 r = p + out_of;\n"
+    "  ivec3 square = ivec3(floor(r));\n"
+    "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
     "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
     "  du[ua] = 1;\n"
     "  dv[va] = 1;\n"
-    "  ivec2 near = ivec2(front[ua] - around[ua], front[va] - around[va]);\n"
-    "  ivec2 far = ivec2(beyond[ua] - around[ua], beyond[va] - around[va]);\n"
     /* The voxels a face reads lie within three cell edges of the voxel in front along the axes
        together, and the middle of that voxel within two voxels of the point. */
     "  float margin = float(3 * edge) + 2.5;\n"
@@ -200,10 +201,14 @@ static const char *const TERRAIN_FS =
     "    ivec3 corner = carried_at[i].xyz;\n"
     "    float level;\n"
     "    if (coarse == 0) {\n"
-    "      ivec3 b = around - corner;\n"
-    "      vec4 c = vec4(carried_cell(i, 0, b), carried_cell(i, 0, b + du), carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv));\n"
-    "      level = max(max(c[near.x + 2 * near.y], c[far.x + 2 * near.y]), max(c[near.x + 2 * far.y], c[far.x + 2 * far.y]));\n"
-    "      level = max(level, mix(mix(c.x, c.y, fu), mix(c.z, c.w, fu), fv));\n"
+    "      ivec3 b = square - corner - du - dv;\n"
+    "      float m[9];\n"
+    "      for (int k = 0; k < 9; k++) {\n"
+    "        m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);\n"
+    "      }\n"
+    "      float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));\n"
+    "      float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));\n"
+    "      level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);\n"
     "    } else {\n"
     /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
     "      ivec3 first = corner >> coarse;\n"
@@ -227,7 +232,7 @@ static const char *const TERRAIN_FS =
     "  return brightest;\n"
     "}\n"
     "void main() {\n"
-    "  float sky_level = v_light.x * sky.w;\n"
+    "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
     "  float most = 0.0;\n"
     "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
