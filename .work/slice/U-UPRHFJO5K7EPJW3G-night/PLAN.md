@@ -22,7 +22,7 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 - [x] 1. day (tracer); merges once day-length and unlit-black are answered
 - [x] 2. kit (tracer); merged a2437ca4 (CI 48488545529), closed ab7c37a9
 - [ ] 3. glow (tracer): the core half merged 716e4523 (task/glow U-5DWCWPASYBQVMSTS); the draw half is task/glow-draw
-  U-RPLKHXZCGF4SVGVI; then the demo, the client manual, the note and the direction review
+  U-RPLKHXZCGF4SVGVI (the C API) and task/glow-shade U-YDHYHDBS33R24GMJ (the drawing); then the demo, the client manual, the note and the direction review
 - [ ] 4. hand
 - [ ] 5. check
 - [ ] 6. beam (once cone-shadows is answered)
