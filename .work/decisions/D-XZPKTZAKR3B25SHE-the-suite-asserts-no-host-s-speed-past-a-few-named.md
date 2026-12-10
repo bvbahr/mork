@@ -7,7 +7,8 @@ read_if:
   - you judge a performance figure or a regression
   - you add a phase to a shared scenario, or a server test
 refs:
-  - server/tests/support/mod.rs#STEP_LIMIT
+  - test-support/src/wall.rs#HANG_GUARD
+  - test-support/src/wall.rs#Wall
   - scripts/check.sh
   - tools/harness/trials.json
   - .config/nextest.toml

@@ -125,6 +125,7 @@ if [ "${MORK_CI:-0}" != 1 ]; then
 fi
 step "measurement glue" scripts/measure-test.sh
 step "prune builds" scripts/prune-builds-test.sh
+step "wall check" scripts/wall-check-test.sh
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 harness stamp begin "$run_dir/rust-tests.stamp" test $$
 step "rust tests" cargo nextest run --workspace --cargo-quiet

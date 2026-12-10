@@ -6,11 +6,11 @@ owner:
   - claude
 created: 2026-12-10
 success_criteria:
-  - 'A structural decision, planned, designed and reviewed before any code changes, and accepted by the owner, says: what the correctness suite may assert (no wall-clock bound), where and how performance is judged (shared scenarios measured on the reference machine, recorded per D-RD4M4XKIL3AKTVZI and compared run to run), and the rule for adding a test (extend a shared scenario first; a new one names why it could not)'
-  - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its process guards'
+  - 'A structural decision, planned, designed and reviewed before any code changes, and accepted by the owner, says: what the correctness suite may assert (no wall-clock bound but hang guards and lower bounds on timers the code owns), where and how performance is judged (shared scenarios measured on the reference machine, recorded per D-RD4M4XKIL3AKTVZI and compared run to run), and the rule for adding a test (extend a shared scenario first; a new one names why it could not)'
+  - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its hang guards and its lower bounds on timers the code owns'
   - A measured scenario run exists (one command), runs the shared scenarios on the reference machine under the measurement lock, judges them against their budgets, records machine, load and code, and compares with the previous run; one run of it on the reference machine is in Evidence
   - The suite's output names its slowest tests and how its time changed against main, so growth shows at each merge; AGENTS.md states the rule for adding tests and the overarching review checks it
-  - Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun, and the suite's time is within its 120 s
+  - Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the final suite's 120 s is judged by task/suite-stamp's first measured run of main after this slice's merges.
 ---
 
 # slice/test-shape
@@ -19,11 +19,29 @@ success_criteria:
 Keep the test suite from running away and the game performant, without either job distorting the other: the correctness suite asserts only what comes out the same on any host, performance is judged where it can be measured, and features extend the system's shared scenarios instead of each adding its own (owner, 2026-12-10, chat; top priority).
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- Every wall-clock or host-timed assertion in the suite and its fate (DESIGN.md, Inventory).
+- The rule for wall time and events in test code, and its check.
+- The canonical `world` scenario in check and measure modes.
+- The `scenarios` measured run, with its budgets file, record and comparison.
+- Per-test growth shown at merge.
+- CI's time verdicts.
+- AGENTS.md's rule for adding a test, and the overarching review's check of it.
+
+Out:
+- The suite's 120 s judgement on the build host (task/suite-stamp, kept as it is).
+- The trials' walks (slice/limits).
+- New budgets: these stay the owner's, in D-CBCY4M2MH23FPM7A.
+- A stepped sim clock for tests (DESIGN.md, Alternatives).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+What is already true, and must stay true:
+- Budgets are D-CBCY4M2MH23FPM7A's, judged on the reference machine (D-RU5OXNOXJ2EKDEIZ), which builds nothing.
+- Measured runs go through budget.sh's gate and are void under load (D-V5L3RY3OGNJDL3DT).
+- Every test runs in its own process (D-LBWFFPODJ6TRMWGB).
+- The whole suite gets 120 s on the build host (D-4DCUEZRCVRYPM5K4).
+
+Resources: deploy, bundle-run, the harness's stamp, verdict and trial code, which this slice reuses rather than replaces.
 
 ### Origin
 Promoted from backlog: B-LCRKFUSRH743OFQ5 World tests' wall-time bounds hold only on an unloaded host and the optimised profile
@@ -50,11 +68,24 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Round 1 (decision): plan and design on branch slice/test-shape, then a fresh review, then the owner's acceptance of the decision; no code until then. Round 2: implement per the design, then a fresh review.
+PLAN step 3, growth gated and visible. The owner's two calls from step 2 (the count and report markers; who moves players_limit's window) are on drive-calls/2026-12-10-test-shape-markers (dert shelf); they do not block step 3. Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Baseline, 2026-12-10: one whole suite on deb15 at 249fc8fe (load 0.75 at start, 2 to 4.6 during; not judged, since it ran under schedutil without the lock).
+  - Suite: 97 s of 120; rust tests 38 s; 707 passed, 5 skipped.
+  - world.rs: 25 tests, 138.9 of 267.1 test-seconds.
+  - Slowest: `a_join_among_seven_idle_players_misses_no_tick` 21.9 s, then the view distance walked, 18.6 s.
+  - Log: /tmp/claude-1002/s/904752232464/scratchpad/test-shape-suite.log (scratch).
+- CI baselines: run 48545518480 (suite 119 of 120 s, undrawn 78 of 105, nextest 57.5 s); 48542600823 (122 s); 48535547901 (121 s); 48538913471 (SIGABRT at world.rs:968, `STEP_LIMIT`); 48548226154 (the no-net-heap-after-fetch failure).
 - Stopgap merged aa3f2b2a: STEP_LIMIT 60 s (a hang guard). CI 48551232365 green, 91 of 105 s (the join among seven ran past 20 s and finished instead of aborting). Main's runs at db722032 had failed on it and once on the fetch heap test (B-NX7QXJ3SLDLTOPVP).
+
+- Step 2, 2026-12-10, on deb15 (not judged, no lock): `mise run check` passes (wall check 0 s of check's 18 s); `mise run test` passes, the suite 82 s of 120, rust tests 20 s, 719 passed and 5 skipped, slowest the view distance walked at 14.1 s and the join among seven at 12.6 s. Suite time unchanged against the baseline above (97 s, rust tests 38 s, under more load).
+  - The wall check's own test (scripts/wall-check-test.sh, a test.sh step) fails a planted `assert!(t.elapsed() < Duration::from_secs(5))` in a tests file, a planted `stats.lateness.percentile(0.5) < PERIOD` in a src test module (and not the same read before `#[cfg(test)]`), a test module in a file not named tests, and a stale allowlist entry; it passes marked reads, listed windows and support. `Wall`'s comparisons with itself and with a Duration, and taking its Duration out, are `compile_fail` doctests (test-support/src/wall.rs), run by the doc tests step.
+  - CI run 48594168558 at e18cad38: linux and windows green; suite 114 of 120 s, nextest 55.7 s, 719 passed (baseline 48545518480: 119 s, nextest 57.5 s).
+  - After review (the coordinator's eight holes): the check reads code through an awk reader (in wall-check.sh, as scripts/ holds only shell), so a line that only looks like a comment, a comment closed before code, `recv_timeout`/`wait_timeout`/`park_timeout`, `duration_since`, `clock::now_ns`, `load_overruns`/`missed_ticks`, support, `#[cfg(test)] mod x;` on one line, a `pub(crate)` or `#[path]` test module, a second identical window, a marker line with more on it and a Rust `report` are all caught; wall-check-test.sh plants each, and every new case fails against the check as it was at e18cad38. 77 windows listed, one per reading line. Local: check 17 s, suite 69 s of 120 (719 passed), the check and its test clean under mawk and busybox awk. CI 48601458780 at 494fc7d7: linux and windows green, wall check 2 s, suite 128 s against the 120 s it reports (nextest 59.1 s, against 55.7 s at e18cad38), with no change in this round a test's run depends on.
+  - .config/wall-windows.txt lists 4a's, 4b's, 4c's and 5's windows by step, link.rs:62 and :82 among them, and `players_limit`'s under a heading of its own.
+- Step 2 merged to main after review (fable) and its fixes: CI 48601458780 green at 494fc7d7; check and suite green on the merge with main, where task/hand's hang guard in server/tests/night.rs took HANG_GUARD and its marker.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -63,10 +94,37 @@ Round 1 (decision): plan and design on branch slice/test-shape, then a fresh rev
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] decision: once the owner accepts it, the lead records DESIGN.md's draft decision on main, as structural ("The suite asserts no host's speed, past a few named margins; …"). D-XZPKTZAKR3B25SHE, f0651579; so are the amendments and the slice/limits line below.
+- [x] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: growth shows at every merge, with the ledger; the 105 s hold stays as the aggregate non-drawn suite-time gate, or goes, per owner question 2; crowd's and viewer's pinned targets gate those two tests.
+- [x] decision: record the draft decision at step 1 with only the refs that resolve on main today (DESIGN.md, Draft decision); each step adds its own refs.
+- [x] decision: amend D-CBCY4M2MH23FPM7A. In its Decision, "the standing frame scenario and the bench" becomes "… and the world scenario", and "A counting-allocator test holds steady play to no heap growth" becomes the sim and generation threads held to no allocation, with the network runtime's live bytes a `world` figure. In its Consequences, `load_overruns` and `missed_ticks` are `world` figures, not suite assertions.
+- [x] decision: amend D-NQZOY45L24TQMRQ7's Decision: sim and generation held to no allocation, seat reuse to none, the fetch stage's free asserted on its own thread, and the network runtime's live bytes a `world` figure, because no event orders quinn's frees.
+- [x] decision: amend D-RST3TMLDWCF77PJZ's Why and Consequences: the tests no longer measure the game's timing; the release-only bounds are held in the measured `world` scenario.
+- [x] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed, and confirmed by a second valid run against the same references, is a performance backlog item the lead files, naming the commit or range; a unit's claim uses the smallest existing measured run that answers it.
+- [x] decision: on the owner's answers to questions 5 and 7, reword criteria 1, 2 and 5 as DESIGN.md proposes (done on the branch, 2026-12-10, at the lead's word).
+- [ ] learning: a hang guard set at about 2× normal acts as a wall bound. `STEP_LIMIT` (20 s) against a 10 to 11 s CI test aborted CI run 48538913471. Set guards from the slowest run seen, several times over.
+- [ ] learning: a count is host-independent only when it is read after an event the code emits after the free, on the thread that frees or ordered after it. A shared group's byte total is not, because the counting allocator charges a free to the freeing thread and quinn frees connection state in its driver after a drain timer, with no hook. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed. Nor can a size threshold pick out a payload: each join opens a quinn endpoint whose receive buffer is one block of 1,472 × 64 GRO segments × 32 = 3,014,656 bytes when the kernel accepts `UDP_GRO`, 47,104 without, against a test payload of about 24 KB. That block, still live when the fetched join was read, is the cause of CI run 48548226154 (fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]). Assert a free where the code orders it: a section with no `.await` runs on one thread, so that thread's own live bytes hold it.
+- [ ] learning: the build host's awk is mawk and CI's is gawk, which takes a `-v` value's backslashes for escapes: a regex passed that way broke only on CI (run 48600371115), and silently, as `< <(…)` drops the command's status. Pass a pattern through `ENVIRON`, and read a tool's output through `$(…)`, which `inherit_errexit` fails on.
+- [ ] backlog: the lead's item on the no-net-heap-after-fetch failure (coordinator, 2026-12-10) is answered by DESIGN.md's allocation.rs:480 row and closes with PLAN step 4b.
+- [ ] backlog: B-C3LCB4HC637CIQQK (the scenario lines of passing tests) is absorbed by the measured run's `figure` lines and report. Close it at step 6.
+- [ ] backlog: B-5MJ655G37MPYXPNP's figure moves to `world`'s desk phase. Note that in the item at step 6.
+- [ ] backlog: overarching review 5's rename request for the two joins tests is settled by step 5, which merges them into `world::crowd`'s join phase.
+- [ ] backlog: the drawn evidence visits in CI's Scenarios step (doll-grounded, sky × 4, crowd, pitch, walkers, action, first-person) are one visit per feature, the drawn side of the accretion. Fold them into `frame`'s visit as steps with shots (DESIGN.md, Inventory, Elsewhere).
+- [ ] backlog: a stepped sim clock for tests, if a count proxy flakes (DESIGN.md, Alternatives).
+- [x] process: add a line to slice/limits' STATE: `scenarios` reads trials.json's `budgets`, and the server's figures are added there (DESIGN.md, slice/limits).
+- [ ] backlog: bench.sh is retired once `world`'s measured run is in Evidence (step 6). Check the backlog items that cite bench.
+- [ ] perf: design round only, so nothing is measured yet. The design moves every wall-time budget check into the `world` and `frame` measured runs on the reference machine, run once a day on main's head and on demand. Until step 6 the release limits stay asserted in the tests `world.sh` runs, crowd and viewer included.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 main's CI at db722032 failed once on allocation.rs's a_join_with_a_fetch_leaves_no_net_heap_on_the_client (3 MB left, passed on the same code before): a heap count read at a moment, after a 100 ms settle, may race a free; B-NX7QXJ3SLDLTOPVP; told to the designer for the inventory
+- 2026-12-10 round 1: DESIGN.md and PLAN.md written; the inventory covers settle windows and moment reads after the coordinator's report of CI run 48548226154
+- 2026-12-10 design review 1 (review-design-1.md): 4 Must, 14 Should, 7 Nit; design pass 2 answers each
+- 2026-12-10 design review 2 (review-design-2.md): 1 Must, 11 Should, 7 Nit; design pass 3 answers each: the size-keyed count is replaced by a thread test of the fetch stage's free, phases are timed and gated, the ledger is compiled in and grandfathered, MAD is cut
 - 2026-12-10 stopgap ahead of PLAN step 2 (main red on the join among seven twice): STEP_LIMIT 20 s -> 60 s, a hang guard only; step 2 still renames it and the other guards
 - 2026-12-10 design: pass 1 (5bb914d8), review 1 (4 Must, 14 Should, 7 Nit), pass 2 (4ddc2eea), review 2 (1 Must, 11 Should, 7 Nit), pass 3 (04bb6662) answering all; the lead checked pass 3's Must (no .await between the fetch's parse and its free, core/src/net/client.rs:326-347); the decision and seven calls to the owner on drive-calls/2026-12-10-test-shape
+- 2026-12-10 design pass 4: an independent check of the owner sheet's recommendations (1 agree, 6 with changes, 1 disagree), each point verified against the code: rate ceilings leave the suite for a pacer lower bound (pacer.rs charges after sending, so no whole-phase invariant), crowd and viewer targets pinned, breaches recorded failed at once with frozen references, the cadence's skip rule by exclusion and its costs stated, the CPU limits labelled as provisional coarse guards, the "any host" exceptions named; the sheet rewritten to match
+- 2026-12-10 design pass 4b: a second check of the sheet (4 agree, 4 with changes): the pacer check named a timing smoke check with matched events and a derived bound, coverage cursors per scenario that void, branch and bisect runs never move, the skip's exclusions narrowed to records and docs, a miss on deb15's first counted run left to the owner's review; the sheet rewritten to match
+- 2026-12-10 owner's answers (drive-calls/2026-12-10-test-shape, all as recommended): decision accept ("this works as long as we're pre-pre-alpha"); results-store shelf ("tracked": the dert shelf's git repo, synced to its origin); ci-105 keep; regression flag-rerun ("but we must also have a mechanism to evaluate if we actually need to move the limits"); cpu-limits max-3x; criterion-5 reword; cadence daily; rate-ceilings pacer-check. Criteria 1, 2 and 5 reworded to match; hold released; the lead records the decision and its amendments on main
+- 2026-12-10 PLAN step 2 done: the guards at `HANG_GUARD` with progress in 13 waits, `Wall` on every measuring helper (walk.rs:172's assertion gone), the test servers' join and idle patience at 30 s, the wall check in check.sh with its allowlist; the decision's refs move to test-support/src/wall.rs (`#HANG_GUARD`, `#Wall`), for the lead to apply on main

@@ -46,7 +46,10 @@ constexpr uint64_t CASE_CAP_MS = 10000;
 constexpr uint64_t CASE_LISTS = 20;
 /* The main thread's frame while a case runs. */
 constexpr unsigned FRAME_MS = 2;
-constexpr uint32_t STOP_WAIT_MS = 1000;
+/* How long a stop may wait for the script's thread to end: a hang guard, as CASE_CAP_MS is, so a
+   thread starved on a loaded host is not taken for one that will not end; the time a stop took is
+   printed. */
+constexpr uint32_t STOP_WAIT_MS = 10000;
 constexpr size_t LINE_BYTES = 512;
 constexpr size_t SOURCE_BYTES = 64 * 1024;
 constexpr float SCREEN_WIDTH = 1280.0f;
@@ -1028,7 +1031,7 @@ static void run_case(const char *path)
     if (!read_case(path, &c)) {
         return;
     }
-    uint64_t start = now_ms();
+    uint64_t start = now_ms(); /* wall: guard */
     size_t bytes = 0;
     char *bytecode = ui_host_compile(c.source, strlen(c.source), &bytes);
     UiHostConfig config = case_config(path, bytecode, bytes);
@@ -1045,6 +1048,7 @@ static void run_case(const char *path)
     uint64_t lists = 0;
     uint64_t last_seq = 0;
     UiHostView view = {};
+    /* wall: guard */
     for (uint64_t revision = 1; !done && now_ms() - start < CASE_CAP_MS; revision++) {
         UiViewModel model = stage_view(revision % 2 ? UI_STAGE_CONNECTING : UI_STAGE_FAILED, MorkDecline_None, revision);
         ui_host_post(host, &model);
@@ -1063,20 +1067,22 @@ static void run_case(const char *path)
             check(drew_as_wanted(&c, &view), "the case %s drew %llu lists, not as it expects (error: %s)", path,
                   (unsigned long long)lists, view.error);
         }
-        sleep_ms(FRAME_MS);
+        sleep_ms(FRAME_MS); /* wall: pace */
     }
     /* The view lies in the block, which is freed with the host. */
     char said[LINE_BYTES];
     snprintf(said, sizeof said, "%s", view.error[0] != '\0' ? view.error : "no error");
     check(done, "the case %s did not do what it expects in %llu ms; it said: %s", path,
           (unsigned long long)CASE_CAP_MS, said);
+    uint64_t stopping = now_ms(); /* wall: report */
     bool ended = ui_host_stop(host, STOP_WAIT_MS);
+    uint64_t stopped = now_ms(); /* wall: report */
     if (ended) {
         block_free(block);
     }
     check(ended || c.want == WANT_ABANDONED, "the case %s's thread ended", path);
-    printf("case %s: %s in %llu ms: %s\n", path, done ? "ok" : "FAILED", (unsigned long long)(now_ms() - start),
-           said);
+    printf("case %s: %s in %llu ms, stopped in %llu ms: %s\n", path, done ? "ok" : "FAILED",
+           (unsigned long long)(stopped - start), (unsigned long long)(stopped - stopping), said);
 }
 
 /* --- allocation after start ------------------------------------------------------------------ */
@@ -1128,14 +1134,17 @@ static void test_no_allocation_after_start(void)
         ui_host_post(host, &model);
         UiHostView view = ui_host_view(host);
         imgui_frame(&view);
-        sleep_ms(FRAME_MS);
+        sleep_ms(FRAME_MS); /* wall: pace */
     }
     atomic_store(&counting, false);
     uint64_t counted = atomic_load(&allocations);
     check(counted == 0, "%llu allocations outside the UI's block after start", (unsigned long long)counted);
+    uint64_t stopping = now_ms(); /* wall: report */
     check(ui_host_stop(host, STOP_WAIT_MS), "the base mod's thread ends");
+    uint64_t stopped = now_ms(); /* wall: report */
     block_free(block);
-    printf("allocations after start: %llu over %d frames\n", (unsigned long long)counted, COUNTED_FRAMES);
+    printf("allocations after start: %llu over %d frames; stopped in %llu ms\n", (unsigned long long)counted,
+           COUNTED_FRAMES, (unsigned long long)(stopped - stopping));
 #else
     printf("allocations after start: counted only under ASan\n");
 #endif
@@ -1201,7 +1210,7 @@ int main(int argc, char **argv)
                 argv[0]);
         return 2;
     }
-    uint64_t start = now_ms();
+    uint64_t start = now_ms(); /* wall: report */
     test_pool();
     test_triple_buffer();
     if (!load_base(argv[1])) {
@@ -1226,6 +1235,7 @@ int main(int argc, char **argv)
     test_no_allocation_after_start();
     test_draw_heap_floor();
     char more[LINE_BYTES];
+    /* wall: report */
     snprintf(more, sizeof more, ", %d cases, %llu ms", argc - FIRST_CASE, (unsigned long long)(now_ms() - start));
     return check_summary("ui-test", more);
 }

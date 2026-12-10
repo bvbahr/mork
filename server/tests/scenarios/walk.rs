@@ -3,8 +3,6 @@
 //! to measure; these hold that a join, a stamped input, the server's world and another client's view
 //! of it add up to a player that walks.
 
-use std::time::Duration;
-
 use crate::support::{self, ScriptedClient, start_server, start_server_with, wait_for};
 use mork_capi::state::MorkPlayer;
 use mork_core::actors::position::MorkPosition;
@@ -159,7 +157,7 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
 
     let heard = client.view().last_server_tick;
     let late = client.send_input(1, FORWARD);
-    let acknowledged = client.pump_until("the late input to be applied", |view| view.player.applied_seq == late);
+    client.pump_until("the late input to be applied", |view| view.player.applied_seq == late);
     let player = client.player();
     // The first boundary the sim reached after the input came: the client cannot know which tick
     // that was, but it is after the last it had heard and no later than the one that told of it.
@@ -169,7 +167,6 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
         "an input stamped for tick 1 was applied at {}, after tick {heard} was heard and told at {told_at}",
         player.applied_tick
     );
-    assert!(acknowledged < Duration::from_secs(5));
     assert!(server.stats().inputs_late >= 1, "the server did not count the late input");
 
     let heard = client.view().last_server_tick;

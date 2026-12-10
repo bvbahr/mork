@@ -14,6 +14,7 @@ use mork_core::net::MorkFailure;
 use mork_core::net::test_peers::{connect_silently, hello_taking_nothing, want_content, want_content_unread};
 use mork_core::net::trust::Credential;
 use mork_core::protocol::{CloseCode, Decline, Message, PROTOCOL_DIGEST};
+use mork_test_support::wall::HANG_GUARD;
 use mork_test_support::{Scratch, assets};
 
 use crate::support::{
@@ -363,10 +364,6 @@ fn peer_runtime() -> tokio::runtime::Runtime {
 /// the payload waits on the client's window, under the content's patience.
 const STALLED_WINDOW: u32 = 1024;
 
-/// How long the server may take to close a stalled peer's connection: past both patiences, the
-/// content's of a second here and the decline's of two, with room for a loaded host.
-const LET_GO_WITHIN: Duration = Duration::from_secs(10);
-
 /// Every way a connection can stall its join holds its place among the joins in flight only for a
 /// patience: one that never says hello, one that says hello and takes no bytes, so that neither
 /// the announcement nor a decline can be sent it, one that asks for the content and never reads
@@ -385,7 +382,7 @@ fn a_connection_that_stalls_its_join_anywhere_is_let_go_after_a_patience_and_its
     let address = server.local_addr();
     let runtime = peer_runtime();
     let [silent, unannounced, undeclined, unread, lingering] = std::array::from_fn(|_| Credential::generate());
-    let started = Instant::now();
+    let started = Instant::now(); // wall: guard
     let silent = runtime.block_on(connect_silently(address, &silent)).expect("connected");
     let stalled = runtime.block_on(async {
         [
@@ -397,12 +394,14 @@ fn a_connection_that_stalls_its_join_anywhere_is_let_go_after_a_patience_and_its
     });
     assert_eq!(stalled[3].0.payloads, vec![server.served.payload().len()]);
 
-    let silent_closed = runtime.block_on(async { tokio::time::timeout(LET_GO_WITHIN, silent.closed()).await });
+    let silent_closed = runtime.block_on(async { tokio::time::timeout(HANG_GUARD, silent.closed()).await }); // wall: guard
     assert!(silent_closed.is_ok(), "the silent connection was let go");
     for (peer, player) in &stalled {
-        let closed = runtime.block_on(async { tokio::time::timeout(LET_GO_WITHIN, peer.closed()).await });
+        let closed = runtime.block_on(async { tokio::time::timeout(HANG_GUARD, peer.closed()).await }); // wall: guard
         assert!(closed.is_ok(), "{} was let go", player.fingerprint());
     }
+    // A lower bound on the server's own timer, which never fires early.
+    // wall: guard
     assert!(started.elapsed() >= Duration::from_millis(patience.into()), "each was let go only after a patience");
     server_log_line(&["a connection let go", "no control stream", "content_patience_ms"]);
     let given_up = |player: &Credential, why: &str| {

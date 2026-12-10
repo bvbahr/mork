@@ -3,7 +3,8 @@
 //! its parts and its motions.
 
 use std::path::Path;
-use std::time::Instant;
+
+use mork_test_support::wall::Stopwatch;
 
 use mork_core::actors::manifest::{Drawn, KindFiles, Manifest};
 use mork_core::actors::stamp::STAMP_FILE;
@@ -11,9 +12,9 @@ use mork_core::content::{KindModel, SharedContent};
 
 fn manifest() -> Manifest {
     let assets = mork_test_support::assets::unpacked(STAMP_FILE);
-    let started = Instant::now();
+    let started = Stopwatch::start();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
-    println!("the manifest parsed in {:?}", started.elapsed());
+    println!("the manifest parsed in {}", started.wall());
     manifest
 }
 
