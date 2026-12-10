@@ -1,8 +1,8 @@
 # Plan
 
-Each step is a task, done in order on this branch; DESIGN.md says why. Tasks 1 to 3 need none of the sheet's answers;
-task 4 takes the layout, levels and the keys' defaults, task 5 the road back. What churn counts is settled
-(DESIGN.md, Allocation churn).
+Each step is a task, done in order on this branch; DESIGN.md says why. The owner answered the sheet on 2026-12-10:
+task 4 applies the layout, levels and keys, task 5 the road back. What churn counts is settled (DESIGN.md, Allocation
+churn).
 
 ## Steps
 
@@ -44,11 +44,13 @@ task 4 takes the layout, levels and the keys' defaults, task 5 the road back. Wh
     as a data point.
 
 - [ ] **4. The figures' layout, levels and keys, as the owner picked them.**
-  - Changes: the recent window's lines in `draw_text` through `client/src/screen_text.h`, formatted at the cadence
-    and drawn each frame; the level key and the capture key as content beside `controls.kit_slot_keys`, F9 leaving
-    `window_main.c`, with names for the function keys in `core/src/content/keys.rs`; the window's cadence and the
-    start level as content, with content sets for the text hidden and shown; the path of a written profile shown in
-    the text for a while; the client manual's keys.
+  - Changes: the recent window's compact lines for play and its table for a closer look in `draw_text` through
+    `client/src/screen_text.h`, formatted at the cadence and drawn each frame; the levels (state lines and figures,
+    figures alone, nothing), a play run starting at the first and a scripted run keeping today's text; the level key
+    (F3) and the capture key (F9) as content beside `controls.kit_slot_keys`, F9 leaving `window_main.c`, with names
+    for the function keys in `core/src/content/keys.rs`; the window's cadence and the start level as content, with
+    content sets for the text hidden and shown; the path of a written profile shown in the text for a while; the
+    client manual's keys.
   - Shown by: shots of each level over a held view, on a dert sheet for the owner's approval (criterion 4); a unit
     test of the lines' text from a made-up window (`client/src/display_line_test.c`'s kind); scripted runs' existing
     shots unmoved at their content's level.
@@ -59,7 +61,8 @@ task 4 takes the layout, levels and the keys' defaults, task 5 the road back. Wh
   - Changes: a `profile` command in `tools/harness` that reads the file's parts, summaries and rows, shifts the GPU
     columns by the trail, and prints what made it, that it is a play profile and no measurement, and the frames that
     stood out with their systems and heap counts; `scripts/window-play.sh` has its play run's quit profile read by
-    it; the client manual says how a profile is sent back, by the road the owner chose.
+    it; the client manual says how a profile is sent back: dert's Drop page with a note, and the profiles folder's
+    path to paste.
   - Shown by: the harness's tests over a made-up profile (a broken line fails the read; an unknown column is
     refused; the frames that stand out are found); the suite's play step, which fails when the client's file and the
     harness's reader disagree; a profile from the owner's play, read by the lead.
@@ -77,6 +80,6 @@ moving the counter out of test-support grows past its rows here.
   summary's totals is the proof that the text, the file and the report read one source.
 - Criterion 2 (a key and quitting write a profile the harness reads): tasks 1 and 5; the suite's play step.
 - Criterion 3 (the frame run does not move): task 4's interleaved rounds on the reference machine.
-- Criterion 4 (the owner approves the layout): task 4's shots on a sheet, after the layout question of
-  `drive-calls/2026-12-10-perf-hud` is answered.
+- Criterion 4 (the owner approves the layout): task 4's shots on a sheet, of the layout the owner chose on
+  `drive-calls/2026-12-10-perf-hud`.
 - Criterion 5 (check, suite, CI): task 6.

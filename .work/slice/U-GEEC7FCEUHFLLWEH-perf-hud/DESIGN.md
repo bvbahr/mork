@@ -101,12 +101,14 @@ script sees only what the player's client shows a mod, which a profiler is not y
 is on the C API, so putting the figures in the UI's view model later is a field, not a second instrument.
 
 ### The toggle
-One key steps the debug text through its levels (what the owner picks on the sheet: hidden, a compact line, the full
-text), and another writes a profile. The level a run starts at is content, so a scripted run's shots keep the text
-they are compared by, and the A/B run of criterion 3 is two content sets on one build. Both keys are content values
-beside the kit slot keys (`controls.kit_slot_keys` in `content/local/client.libsonnet`, named through
-`core/src/content/keys.rs`), as the content holds the values; keys.rs gains names for the function keys. Until the
-owner picks the defaults the tracer writes a profile on F9, fixed in `window_main.c`.
+The figures come in two shapes, as the owner chose: compact lines for play, and a table for a closer look. One key
+steps the debug text through its levels: the state lines with the figures, then the figures alone, then nothing, and
+round again; a play run starts with the state lines and the figures. Another key writes a profile. The level a run
+starts at is content, so a scripted run keeps today's text and the shots compared by it, and the A/B run of criterion 3
+is two content sets on one build. Both keys are content values beside the kit slot keys (`controls.kit_slot_keys` in
+`content/local/client.libsonnet`, named through `core/src/content/keys.rs`), as the content holds the values; keys.rs
+gains names for the function keys. The base content's defaults are F3 to step the text and F9 to write a profile;
+until task 4 the tracer's F9 is fixed in `window_main.c`.
 
 ### Cost
 - **Always, shown or not:** a row is filled as its timings are recorded (an add beside each histogram's), and stepped
@@ -153,8 +155,9 @@ few seconds, in the debug text, so the owner knows what to send.
 A profile is written when the capture key is pressed, and when a run for play quits. A scripted run writes one only
 when its command line asks, which is how the suite makes one to read.
 
-**Sending it back** is the owner's move (the sheet asks which): dert's Drop page takes the file and a note from the
-browser, and the lead finds it with `dert drops --latest`; files.lan is the other road.
+**Sending it back** is through dert's Drop page, as the owner chose: it takes the file and a note from the browser,
+and the lead finds it with `dert drops --latest`. The client manual gives the profiles folder's path to paste, as
+the player folder is hidden.
 
 **Reading it** is a harness command over the file: it prints what made it, says it is a play profile and no
 measurement, and then the frames that stood out, each with its systems, GPU spans and heap counts beside the window's
@@ -163,7 +166,7 @@ harness links nothing of the workspace (`tools/harness/Cargo.toml`), so the writ
 must agree, and the suite's play run says so: it has the real client write a profile and the harness read it.
 
 ## What stays out
-- **A span timeline** (Tracy, or begin and end events per scope): the sheet asks. The rows answer "which frames, which
+- **A span timeline** (Tracy, or begin and end events per scope): the owner chose the rows only. The rows answer "which frames, which
   system, how much"; a timeline answers "in what order, nested how", which no stutter has yet needed. Tracy's client
   is C++ and its own allocation and threads inside the measured process, against the lean client
   (D-3HPAQES75JLJC2T7).
@@ -194,9 +197,8 @@ must agree, and the suite's play run says so: it has the real client write a pro
   outside the captured window.
 
 ## Risks & open questions
-- The owner's calls are on the sheet `drive-calls/2026-12-10-perf-hud` on the shelf: layout, the levels and where a
-  run starts, the keys' defaults, the timeline, and how a profile comes back. What churn counts is the lead's, settled
-  as Allocation churn above. The plan's first task does not wait for them; the layout task does.
+- The owner answered the sheet `drive-calls/2026-12-10-perf-hud` on 2026-12-10 (the layout, the levels, the keys, the
+  timeline, the road back, as above); what churn counts is the lead's, settled as Allocation churn above.
 - A global allocator in the client's library conflicts with a test binary that links it and installs its own. The
   feature is the guard; the first task proves the workspace's tests and the client both link.
 - The worker totals are read while workers record, so a job's count and its sum can fall in neighbouring rows

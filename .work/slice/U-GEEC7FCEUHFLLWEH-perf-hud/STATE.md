@@ -55,8 +55,8 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's task 2, every timing in a row. Task 4 (layout, levels, keys) waits for the owner's answers on
-`drive-calls/2026-12-10-perf-hud`; until then the profile key is F9 and the line is recomputed every frame.
+PLAN.md's task 2, every timing in a row. Until task 4 applies the owner's answers the profile key is F9, fixed in
+C, and the line is recomputed every frame.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -89,6 +89,8 @@ PLAN.md's task 2, every timing in a row. Task 4 (layout, levels, keys) waits for
   profiles a player's folder keeps, so no figure of the ring or the folder is a literal
 - [ ] backlog: the timing line's format is written twice, by `client/src/report.c` and by `MorkSummary`'s Display
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
+- [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
+  profile cannot explain a stutter
 
 ## Log
 - 2026-12-10 initialized
@@ -98,3 +100,7 @@ PLAN.md's task 2, every timing in a row. Task 4 (layout, levels, keys) waits for
 - 2026-12-10 task 1 done: a play run's profile, the shot, the frame run beside main's
 - 2026-12-10 the lead settled the keys (content beside the kit slot keys) and churn (DESIGN.md); the design's memory
   claim is of the rows, the block passing a mebibyte
+- 2026-12-10 owner, perf-hud sheet: layout both (compact lines for play, the table for a closer look); levels step
+  state lines and figures, figures alone, nothing, a play run starting with state lines and figures, scripted runs
+  keeping today's text; keys F3 steps the text and F9 writes a profile, both content beside kit_slot_keys; timeline
+  rows only, a deeper capture to the backlog; send-back through dert's Drop page with a note
