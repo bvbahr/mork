@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -64,3 +64,4 @@ Review, then CI (linux and windows) on the branch tip; then the lead merges and 
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 prune-builds judges a keyless folder by the checkout its build names; test covers dead, live and unknown keyless folders
+- 2026-12-10 phase execute → finalize
