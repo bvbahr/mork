@@ -287,6 +287,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: overarching review 27 at 63babaeb (range 9a204938..63babaeb; trial-rungs, kit and first-person were merges 1, 2 and 3 of 3 since the review at 9a204938): ten findings, nine direct fixes on review-27-fixes, one owner call (trials sheet); merge 0 of 3 since the review at this commit
 - 2026-12-10 drive: task/glow merged (716e4523) and closed; merge 1 of 3 since the review at e42e3894
 - 2026-12-10 drive: task/spawn-standing merged (743e76eb), held for the owner's spawn calls; merge 2 of 3 since the review at e42e3894
-- 2026-12-10 drive: review 27's fixes merged (0233b8fe; records and four comments, no behaviour); task/glow-shade opened from task/glow-draw's split (review fixes are not counted as merges)
+- 2026-12-10 drive: review 27's fixes merged (0233b8fe; records and four comments, no behaviour; review fixes are not counted as merges); task/glow-shade opened from task/glow-draw's split
 - 2026-12-10 drive: task/content-fetch merged (98427bad), held for hello-patience; merge 3 of 3 since the review at e42e3894: an overarching review is due
 - 2026-12-10 drive: overarching review 28 at a43f9a41 (range e42e3894..a43f9a41): eleven findings, nine direct fixes on review-28-fixes, glow-draw narrowed, the judged suite run deferred to an unloaded host; merge 0 of 3 since the review at this commit
+- 2026-12-10 drive: review 28's fixes merged (b5115771; records and docs, and the spawn's covered columns derived with a test; not counted as a merge)
