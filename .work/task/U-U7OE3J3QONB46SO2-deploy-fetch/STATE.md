@@ -41,10 +41,11 @@ CI on the branch: the push to the gh remote was refused here (ssh publickey deni
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- deploy keeps the fetch's status and requires the provenance (commit 11f2cac9, scripts/deploy.sh): `remote … | tar -xzf - -C "$logs" || fetched=$?` under pipefail; a nonzero fetch, or no run/ or provenance, says "the logs did not come back whole … what came is in <logs>" and fails a run that passed; the header says so.
+- deploy keeps the fetch's status and requires the provenance (commit aa1900d3, scripts/deploy.sh): `remote … | tar -xzf - -C "$logs" || fetched=$?` under pipefail; a nonzero fetch, or no run/ or provenance, says "the logs did not come back whole … what came is in <logs>" and fails a run that passed; the header says so.
 - the test (scripts/measure-test.sh, `deployed_with`): deploy.sh from a stand-in checkout against a stand-in ssh target; whole fetch exit 0 with status, console.log, run/, shots/ and provenance; cut (stream ended short, ssh 0) exit 1 keeping run/; lost (whole stream, ssh 255) exit 1 keeping run/ and provenance; a run of status 5, cut or whole, exits 5; the target's folder gone each time. Against main's deploy.sh the same test fails: cut and lost exit 0, not 1.
 - `mise exec -- scripts/measure-test.sh`: exit 0, three runs in a row; `mise run test` (unmeasured): exit 0, "measurement glue: 6 s", "the suite took 109 s of its 120 s budget", time not judged.
 - CI: not run yet (Next).
+- CI green on the branch at 37eb994f: run 48470122288 (https://github.com/bvbahr/mork/actions/runs/48470122288). pi's review (gpt-6-astra medium): no blocking findings; its one nit, a stale commit hash in this Evidence, is fixed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
