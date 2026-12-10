@@ -10,8 +10,10 @@
 //!   quads are its), a link each to the next page of the same mesh, the free page stack, and the
 //!   pages' quads, `PAGE_QUADS` each. The client mirrors headers and quads on the GPU one to one,
 //!   so a page is drawn from where it is;
-//! - one `LightHeader` per light slot, `LIGHT_SLOTS` of them, then two carried lights' bytes per
-//!   slot (`world::light::CARRIED_LIGHT_BYTES`): the one published and the one its next job writes;
+//! - one `LightHeader` per light slot, `LIGHT_SLOTS` of them, then three carried lights' bytes per
+//!   slot (`world::light::CARRIED_LIGHT_BYTES`): the one published and the one its next job writes,
+//!   and the one the API thread merges the lights of others into when the slot draws them too
+//!   (`MERGED_BUFFER`, `replica::lights`);
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
@@ -89,6 +91,11 @@ pub const NO_SLOT: u32 = u32::MAX;
 pub const LIGHT_SLOTS: u32 = MAX_ACTORS as u32;
 /// The bytes of one of a light slot's buffers: a carried light's, at the block's alignment.
 pub const LIGHT_BUFFER_BYTES: usize = CARRIED_LIGHT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
+/// A light slot's buffers: the two its jobs write in turn, and the merged one.
+pub const LIGHT_BUFFERS: u32 = 3;
+/// The buffer the API thread merges a slot's light and the lights it draws with it into; no job
+/// writes it.
+pub const MERGED_BUFFER: u32 = 2;
 /// The tops of a column no chunk the client wants is lit from, which a light job reads as open sky:
 /// the brightest it can be, so a light near the held volume's edge is never darker for want of it.
 pub static OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
@@ -505,7 +512,7 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         free_pages_offset: region(pages * size_of::<u32>()),
         pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>()),
         lights_offset: region(LIGHT_SLOTS as usize * size_of::<LightHeader>()),
-        light_buffers_offset: region(LIGHT_SLOTS as usize * 2 * LIGHT_BUFFER_BYTES),
+        light_buffers_offset: region(LIGHT_SLOTS as usize * LIGHT_BUFFERS as usize * LIGHT_BUFFER_BYTES),
         tables_offset: region(tables_bytes),
         tables_bytes,
         total: at,
@@ -640,9 +647,12 @@ impl Session {
 
     /// Buffer `buffer` of light slot `light`, `CARRIED_LIGHT_BYTES` long.
     fn light_buffer_ptr(&self, light: u32, buffer: u32) -> *mut u8 {
-        assert!(light < LIGHT_SLOTS && buffer < 2, "light slot {light}'s buffer {buffer} is outside the session");
-        let at = (light as usize * 2 + buffer as usize) * LIGHT_BUFFER_BYTES;
-        // SAFETY: init reserved two buffers per light slot inside the block.
+        assert!(
+            light < LIGHT_SLOTS && buffer < LIGHT_BUFFERS,
+            "light slot {light}'s buffer {buffer} is outside the session"
+        );
+        let at = (light as usize * LIGHT_BUFFERS as usize + buffer as usize) * LIGHT_BUFFER_BYTES;
+        // SAFETY: init reserved `LIGHT_BUFFERS` buffers per light slot inside the block.
         unsafe { self.base.add(self.layout.light_buffers_offset + at) }
     }
 
@@ -947,6 +957,13 @@ impl ApiSide {
         self.light_buffer_ptr(light, buffer).cast_const()
     }
 
+    /// Light slot `light`'s merged buffer, which only the API thread touches: no job writes it.
+    pub fn merged_buffer(&mut self, light: u32) -> &mut [u8] {
+        // SAFETY: the buffer is `CARRIED_LIGHT_BYTES` long inside the block, and no worker writes
+        // `MERGED_BUFFER`; the client reads it only between pumps, and `&mut self` holds the API side.
+        unsafe { std::slice::from_raw_parts_mut(self.light_buffer_ptr(light, MERGED_BUFFER), CARRIED_LIGHT_BYTES) }
+    }
+
     /// The mesh a delivered Ready mesh slot holds.
     pub fn mesh(&self, mesh: u32) -> MeshOutput {
         let header = self.mesh_header(mesh);
@@ -1159,8 +1176,8 @@ mod tests {
         let lights = lights.expect("accepted");
         assert_eq!(
             (lights.light_buffers_offset - lights.lights_offset, lights.tables_offset - lights.light_buffers_offset),
-            (LIGHT_SLOTS as usize * 7 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 2 * LIGHT_BUFFER_BYTES),
-            "the block holds every light slot, its header and its two buffers"
+            (LIGHT_SLOTS as usize * 7 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 3 * LIGHT_BUFFER_BYTES),
+            "the block holds every light slot, its header and its three buffers"
         );
         for refused in [
             MorkSessionSpec { resident_chunks: 0, spare_slots: 0, ..SPEC },

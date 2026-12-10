@@ -10,6 +10,12 @@
 //! half written, nor one of an actor the slot no longer holds. A slot whose actor leaves the
 //! frame, is replaced or puts its light away withdraws it at once; a job under way for it is an
 //! orphan, whose completion only gives back what it pinned.
+//!
+//! What the client draws is the lights merged (DESIGN part 3, "Merging"): carried lights of one
+//! colour that fit one grid are drawn as one, the brightest of their grids voxel by voxel in the
+//! grid of the one that holds the most of them, so that the GPU shades fewer. Each pump that
+//! published or withdrew a light merges them again on this thread, into the lead's merged buffer
+//! (`session::MERGED_BUFFER`); the slots it draws for are not drawn themselves.
 
 // A box's sides and chunk counts are a few dozen: every cast between them and voxel coordinates
 // is exact.
@@ -18,10 +24,11 @@
 use crate::actors::position::MorkPosition;
 use crate::clock;
 use crate::content::{LightContent, MorkHabitus};
+use crate::session::MERGED_BUFFER;
 use crate::session::{LIGHT_SLOTS, LightJob, NO_SLOT, SlotState, Task};
 use crate::world::light::{
-    ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, MAX_LIGHT,
-    box_chunk_offset, carried_corner,
+    ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, CARRIED_GRID_SIDE,
+    CARRIED_GRID_VOXELS, CARRIED_REACH, MAX_LIGHT, box_chunk_offset, carried_corner, grid_index, pool,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -103,6 +110,11 @@ pub(super) struct LightSlot {
     carried: Option<Carried>,
     /// The change of the slots this slot's carried light last changed at.
     changed_at: u64,
+    /// The slot whose merged light draws this one's, which is then not drawn itself.
+    drawn_by: Option<u8>,
+    /// The slots whose lights this one's merged buffer holds besides its own, a bit each; none
+    /// while it draws its own light alone.
+    merges: u64,
 }
 
 /// The light slots' share of the replica, beside its tables.
@@ -117,6 +129,8 @@ pub(super) struct Lights {
     /// has taken.
     changes: u64,
     taken: u64,
+    /// The change the lights were last merged at.
+    merged_through: u64,
 }
 
 /// A published carried light, for the client to mirror.
@@ -128,6 +142,47 @@ pub struct LightSlotView {
     pub carried: Carried,
     /// Its bytes: the grid and its pooled copies, `CARRIED_LIGHT_BYTES` long, valid until the next pump.
     pub bytes: *const u8,
+    /// The slots whose lights it draws too, merged into its bytes, a bit each; none for one drawn alone.
+    pub merges: u64,
+}
+
+/// Whether carried light `other` fits the grid of `lead`, so that the two may be drawn as one: of
+/// one colour, and every voxel `other` lights, which are those within its level less one of its
+/// eye, inside `lead`'s grid. A grid's eye is its centre, so its corner says where the eye is.
+fn fits(lead: &Carried, other: &Carried) -> bool {
+    let reach = CARRIED_REACH as i32;
+    let lit = i32::from(other.level) - 1;
+    lead.colour == other.colour
+        && [other.corner.x - lead.corner.x, other.corner.y - lead.corner.y, other.corner.z - lead.corner.z]
+            .iter()
+            .all(|offset| offset.abs() + lit <= reach)
+}
+
+/// Into `merged`, the brightest of `lead`'s grid, whose lowest corner is `corner`, and `other`'s,
+/// whose lowest corner is `at`, voxel by voxel: `other`'s voxels outside the lead's grid are
+/// skipped, which `fits` says are dark. The pooled copies are left to be pooled again after.
+pub(crate) fn merge_grid(merged: &mut [u8], corner: VoxelPos, other: &[u8], at: VoxelPos) {
+    let side = CARRIED_GRID_SIDE as i32;
+    // On each axis, the voxels of `other`'s grid inside the lead's, and how far along the lead's they are.
+    let span = |offset: i32| {
+        let from = (-offset).clamp(0, side);
+        let to = (side - offset).clamp(0, side);
+        (from.unsigned_abs() as usize, to.max(from).unsigned_abs() as usize, offset)
+    };
+    let [(x0, x1, dx), (y0, y1, dy), (z0, z1, dz)] =
+        [span(at.x - corner.x), span(at.y - corner.y), span(at.z - corner.z)];
+    let shifted = |from: usize, by: i32| from.checked_add_signed(by as isize).expect("inside the lead's grid");
+    for y in y0..y1 {
+        for z in z0..z1 {
+            // A row along x at once, which the compiler makes wide.
+            let into = grid_index(shifted(x0, dx), shifted(y, dy), shifted(z, dz));
+            let from = grid_index(x0, y, z);
+            let row = &other[from..from + (x1 - x0)];
+            for (voxel, &level) in merged[into..into + (x1 - x0)].iter_mut().zip(row) {
+                *voxel = (*voxel).max(level);
+            }
+        }
+    }
 }
 
 /// The chunks an actor's box meets, from its first, on each axis.
@@ -230,7 +285,10 @@ impl Replica {
             self.api.cancel(Task::Light(u32::try_from(at).expect("light slots are few")));
         }
         let tenancy = slot.tenancy.wrapping_add(1);
-        *slot = LightSlot { job: slot.job, tenancy, changed_at: slot.changed_at, ..LightSlot::default() };
+        // What it merged is merged again when the change of its withdrawal is.
+        let (drawn_by, merges) = (slot.drawn_by, slot.merges);
+        *slot =
+            LightSlot { job: slot.job, tenancy, changed_at: slot.changed_at, drawn_by, merges, ..LightSlot::default() };
         if had {
             self.light_changed(at);
         }
@@ -296,6 +354,85 @@ impl Replica {
             let slot = &mut self.tables.lights[at];
             (slot.job, slot.due, slot.job_colour) = (Some(slot.tenancy), false, actor.colour);
         }
+    }
+
+    /// Merges the carried lights again when one was published or withdrawn since they were last
+    /// merged: lights of one colour that fit one grid (`fits`) are drawn as one, in the grid of the
+    /// light that holds the most of the others not yet merged (the first slot of those that hold as
+    /// many), until none holds another; a dark light, which lights nothing, is left alone. A slot
+    /// whose merging changed, or one of whose lights did, is changed for the client.
+    pub(super) fn merge_lights(&mut self) {
+        if self.lights.changes == self.lights.merged_through {
+            return;
+        }
+        let since = self.lights.merged_through;
+        let slots = &self.tables.lights;
+        let carried: [Option<Carried>; LIGHT_SLOTS as usize] =
+            std::array::from_fn(|at| slots[at].actor.and(slots[at].carried).filter(|light| light.level > 0));
+        let mut left: u64 = carried.iter().enumerate().fold(0, |mask, (at, c)| mask | u64::from(c.is_some()) << at);
+        let mut merges = [0u64; LIGHT_SLOTS as usize];
+        let mut drawn_by = [None::<u8>; LIGHT_SLOTS as usize];
+        loop {
+            let held = |lead: usize| {
+                let Some(lead_light) = carried[lead].filter(|_| left & 1 << lead != 0) else { return 0 };
+                (0..carried.len()).fold(0u64, |mask, other| match carried[other] {
+                    Some(light) if other != lead && left & 1 << other != 0 && fits(&lead_light, &light) => {
+                        mask | 1 << other
+                    }
+                    _ => mask,
+                })
+            };
+            let best = (0..carried.len())
+                .map(|lead| (held(lead), lead))
+                .max_by(|(a, at_a), (b, at_b)| a.count_ones().cmp(&b.count_ones()).then(at_b.cmp(at_a)));
+            let Some((held, lead)) = best.filter(|(held, _)| *held != 0) else { break };
+            merges[lead] = held;
+            left &= !(held | 1 << lead);
+            for other in (0..carried.len()).filter(|&other| held & 1 << other != 0) {
+                drawn_by[other] = Some(lead as u8);
+            }
+        }
+        // The lights published or withdrawn since, before this marks any changed.
+        let moved =
+            (0..carried.len()).fold(0u64, |mask, at| mask | u64::from(self.tables.lights[at].changed_at > since) << at);
+        for at in 0..carried.len() {
+            let slot = self.tables.lights[at];
+            let mut changed = slot.drawn_by != drawn_by[at] || slot.merges != merges[at];
+            if merges[at] != 0 && (changed || (merges[at] | 1 << at) & moved != 0) {
+                self.merge_into(at, merges[at]);
+                changed = true;
+            }
+            let slot = &mut self.tables.lights[at];
+            (slot.drawn_by, slot.merges) = (drawn_by[at], merges[at]);
+            if changed {
+                self.light_changed(at);
+            }
+        }
+        self.lights.merged_through = self.lights.changes;
+    }
+
+    /// Writes slot `lead`'s merged buffer: the brightest of its published grid and those of the
+    /// slots of `merges`, and the pooled copies of that.
+    #[allow(unsafe_code)] // the published grids, read as the client reads them
+    fn merge_into(&mut self, lead: usize, merges: u64) {
+        let light = |at: usize| {
+            let carried = self.tables.lights[at].carried.expect("a merged slot holds a light");
+            (carried, self.api.light_buffer(at as u32, carried.buffer))
+        };
+        let (lead_light, lead_bytes) = light(lead);
+        let sources: [Option<(Carried, *const u8)>; LIGHT_SLOTS as usize] =
+            std::array::from_fn(|at| (merges & 1 << at != 0).then(|| light(at)));
+        let into = self.api.merged_buffer(lead as u32);
+        // SAFETY: a published light's bytes are a whole carried light's, untouched by any worker
+        // while it is published, and none of them is the merged buffer.
+        let own = unsafe { std::slice::from_raw_parts(lead_bytes, CARRIED_GRID_VOXELS) };
+        into[..CARRIED_GRID_VOXELS].copy_from_slice(own);
+        for (other, bytes) in sources.into_iter().flatten() {
+            // SAFETY: as above.
+            let other_bytes = unsafe { std::slice::from_raw_parts(bytes, CARRIED_GRID_VOXELS) };
+            merge_grid(into, lead_light.corner, other_bytes, other.corner);
+        }
+        pool(lead_light.corner, into);
     }
 
     /// The job that lights `actor`'s box as held, into the buffer not published; `None` while a
@@ -376,7 +513,7 @@ impl Replica {
         self.tables.lights.iter().find(|slot| slot.actor.is_some_and(|actor| actor.is(id, incarnation)))?.actor_light
     }
 
-    /// The carried lights published, slot by slot.
+    /// The carried lights published, slot by slot, each its own, whether or not it is drawn merged.
     pub fn light_slots(&self) -> impl Iterator<Item = LightSlotView> + '_ {
         self.tables.lights.iter().enumerate().filter_map(|(at, slot)| {
             let (actor, carried) = (slot.actor?, slot.carried?);
@@ -387,6 +524,35 @@ impl Replica {
                 incarnation: actor.incarnation,
                 carried,
                 bytes: self.api.light_buffer(light, carried.buffer),
+                merges: 0,
+            })
+        })
+    }
+
+    /// The carried lights as the client draws them, slot by slot: a light merged into another's is
+    /// left out, and one that draws others too is its merged buffer, at the brightest level of
+    /// those it holds. Its changes are `light_changes`.
+    pub fn drawn_lights(&self) -> impl Iterator<Item = LightSlotView> + '_ {
+        self.tables.lights.iter().enumerate().filter_map(|(at, slot)| {
+            let (actor, mut carried) = (slot.actor?, slot.carried?);
+            if slot.drawn_by.is_some() {
+                return None;
+            }
+            if slot.merges != 0 {
+                let most = (0..self.tables.lights.len())
+                    .filter(|&other| slot.merges & 1 << other != 0)
+                    .filter_map(|other| self.tables.lights[other].carried)
+                    .fold(carried.level, |most, other| most.max(other.level));
+                carried = Carried { buffer: MERGED_BUFFER, level: most, ..carried };
+            }
+            let light = u32::try_from(at).expect("light slots are few");
+            Some(LightSlotView {
+                slot: light,
+                id: actor.id,
+                incarnation: actor.incarnation,
+                carried,
+                bytes: self.api.light_buffer(light, carried.buffer),
+                merges: slot.merges,
             })
         })
     }

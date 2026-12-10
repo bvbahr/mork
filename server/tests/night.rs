@@ -217,6 +217,7 @@ fn every_client_sees_the_glowstick_wielded() {
         }
         assert!(ids.contains(&slot.actor), "slot {at} is a player's: {}", slot.actor);
         assert_eq!(slot.level, u32::from(light.level));
+        assert_eq!(slot.merges, 0, "a seat's spacing apart, each light drawn alone");
         assert_eq!(slot.colour, light.colour.map(|channel| f32::from(channel) / 255.0));
         let bytes = support::carried_bytes(slot);
         let at_source = reach + MORK_CARRIED_GRID_SIDE as usize * (reach + MORK_CARRIED_GRID_SIDE as usize * reach);
