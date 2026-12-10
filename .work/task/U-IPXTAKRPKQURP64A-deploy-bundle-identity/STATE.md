@@ -35,9 +35,7 @@ deploy.sh builds, then bundles, in two calls that each take build_lock; bundle.s
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Suite and CI on the branch, then hand back for review and merge.
+Resumed on branch task/deploy-bundle-identity after main's merge: the suite and CI, then hand back for review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
