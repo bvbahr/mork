@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - Options for a smoother night look with a carried light are shown to the owner as shots on a dert sheet (recommendations checked through pi)
   - The owner's chosen look is built, held by the night tests, and inside the GPU and terrain budgets on the reference machine
@@ -26,7 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Waiting on the owner's answers on /opt/coding/share/mork/drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json (look, dim-end, blend-cost); branch task/night-tune 41914627
+Build the owner's choice: look D (C plus a moonlit floor: pitch black only without ambient light or a source), perception threshold decision now, measure the prototype on the reference machine first
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,3 +41,4 @@ Waiting on the owner's answers on /opt/coding/share/mork/drive-calls/2026-12-10-
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 owner (sheet drive-calls/2026-12-10-night-tune, dert shelf): look D, 'moonlight is not unlit … pitch black is only when there are no ambient light nor light sources' (NVGs later show shadows at night); dim-end perception-threshold; blend-cost measure-prototype
