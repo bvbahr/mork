@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - the client eases its eye and each doll's root over a step-up of up to one voxel, client-side only; the sim's and the wire's positions are unchanged, and a fall or teleport is not eased
   - an existing client or replica test is extended (no new server test, no wall-clock assertion) to show the eased height rises monotonically to the stepped height within the easing time in simulated frames, and that a teleport is not eased
@@ -44,10 +45,7 @@ A grounded actor steps up a voxel in one tick (D-4DJW22T654YXHX4K), so the eye a
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Hand to the lead for review and CI (the suite's two load-bound tick-budget failures to confirm there); the owner
-judges the feel and the time (200 ms) in play.
+Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms), on drive-calls/2026-12-10-step-ease once the review model has checked its recommendation. Merged 4321fceb, CI 48568762956 green. On the answer: set step_ms if changed, harvest (decision, two backlog items, learning) and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -67,6 +65,7 @@ judges the feel and the time (200 ms) in play.
   budgets under the load (`eight_walking_players_hold_the_tick_budget_and_the_steady_rate`: the sim waited for loads;
   `a_join_among_seven_idle_players_misses_no_tick`: skipped ticks), which this client-only change does not touch.
   Log: `evidence/suite.log` at the link above.
+- Merged 4321fceb; CI 48568762956 green on both jobs at fc97b570 (drawn steps 77 s of 105). Clips: http://10.11.1.15:8765/_/s/2dovfl4qc5
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
