@@ -182,6 +182,15 @@ server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
 # --bundle), with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
+# libtest_lines: the output of a Rust test binary run one test at a time and uncaptured
+# (`--test-threads 1 --nocapture`, as world.sh runs the scenarios), filtered so that every line its
+# tests print starts a line of its own, where the lines' readers look for it (the trial driver's
+# tools/harness/src/trial/logs.rs, and anyone's grep). libtest announces a test as `test <name> ... `
+# and ends that line only with the test's result, so the test's first printed line would follow the
+# announcement on it: whatever follows the announcement goes to the next line, the result of a test
+# that prints nothing too, so that a result always stands alone. Line by line as it comes.
+libtest_lines() { sed -u 's/^\(test [^ ]* \.\.\.\) \(.\)/\1\n\2/'; }
+
 # stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so; the
 # one owner of the script's EXIT trap among the helpers here.
 stopped_on_exit=""
