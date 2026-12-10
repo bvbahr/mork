@@ -20,12 +20,13 @@ use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::{Credential, Fingerprint, Judgement, Offer, Pins, Verdict};
-use super::{Failure, MorkFailure, close, read_frame, socket, write_message};
+use super::{Failure, MorkFailure, close, read_frame, read_frame_if, socket, write_message};
 use crate::announcement::MorkAnnouncement;
+use crate::content::{CacheNotes, ContentCache, ContentOrigin, SharedContent};
 use crate::identity::MorkContentIdentity;
 use crate::protocol::{
-    CloseCode, Message, PROTOCOL_DIGEST, Tag, actors_in, chunk_answer_in, column_answer_in, column_digests_in,
-    digests_in,
+    CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Tag, actors_in, chunk_answer_in, column_answer_in,
+    column_digests_in, digests_in, shared_content_in,
 };
 use crate::shared::{Command, Event, Shared};
 
@@ -45,6 +46,8 @@ pub struct Link {
     pub player: Arc<Credential>,
     /// The servers the player trusts.
     pub pins: Arc<Pins>,
+    /// The content cache, which the join's content stage reads and places servers' content in.
+    pub cache: ContentCache,
 }
 
 /// Serves commands until the runtime is dropped. The pins are read and written here, between
@@ -52,9 +55,7 @@ pub struct Link {
 pub async fn drive(shared: &'static Shared, link: Link) {
     loop {
         let outcome = match shared.next_command().await {
-            // Read once, here: the held content may be released once the view shows the command
-            // taken, so the session holds its own copy, not the borrow.
-            Command::Connect { address, local } => session(shared, &link, address, *local).await,
+            Command::Connect { address } => session(shared, &link, address).await,
             Command::Forget(address) => forget(shared, &link, address).await,
             _ => continue,
         };
@@ -82,6 +83,7 @@ pub async fn hello_with_digest(address: SocketAddr, protocol_digest: u64) -> Res
             conditions: None,
             player: Arc::new(Credential::generate()),
             pins: Arc::new(Pins::at(std::path::PathBuf::new())),
+            cache: ContentCache::new(std::path::Path::new(""), 1),
         },
         address,
     )?;
@@ -143,9 +145,18 @@ struct Joined {
     scratch: Vec<u8>,
 }
 
+/// A join past its content stage: the content the server announced is in the cache, and the
+/// client is to hold it before it asks for a seat.
+struct Staged {
+    connection: quinn::Connection,
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    scratch: Vec<u8>,
+}
+
 /// How far a join got.
 enum Joining {
-    Welcomed(Joined),
+    Staged(Staged),
     /// The join is over, and the event that says why is out: either side declined, or the server's
     /// key is not the one pinned to its address.
     Over,
@@ -154,27 +165,21 @@ enum Joining {
     Unknown(Fingerprint),
 }
 
-/// A session with the server at `address`, from the join on, the server's announcement held
-/// against `local`.
-async fn session(
-    shared: &'static Shared,
-    link: &Link,
-    address: SocketAddr,
-    local: MorkContentIdentity,
-) -> Result<(), Failure> {
-    let joined = loop {
+/// A session with the server at `address`, from the join on.
+async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
+    let staged = loop {
         // A server may never answer a join; the client may give it up meanwhile, which drops the
         // join and its connection. No command but that one is taken while joining.
         let joining = select! {
             biased;
-            joining = join(shared, link, address, local) => joining?,
+            joining = join(shared, link, address) => joining?,
             () = disconnect_asked(shared) => {
                 shared.emit(Event::Closed).await;
                 return Ok(());
             }
         };
         match joining {
-            Joining::Welcomed(joined) => break joined,
+            Joining::Staged(staged) => break staged,
             Joining::Over => return Ok(()),
             // The player may take as long as they like to answer, so no connection is held
             // meanwhile: a key trusted is pinned, and the join begins again, where the server
@@ -196,7 +201,22 @@ async fn session(
             }
         }
     };
-    let Joined { connection, mut send, recv, mut inputs, mut scratch } = joined;
+    // The client's answer is the command taken here, a disconnect among them, so no other task
+    // takes commands meanwhile.
+    let Some(staged) = content_held(shared, staged).await? else {
+        return Ok(());
+    };
+    let welcomed = select! {
+        biased;
+        welcomed = welcome(shared, staged) => welcomed?,
+        () = disconnect_asked(shared) => {
+            shared.emit(Event::Closed).await;
+            return Ok(());
+        }
+    };
+    let Some(Joined { connection, mut send, recv, mut inputs, mut scratch }) = welcomed else {
+        return Ok(());
+    };
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
     answers.end(shared);
@@ -219,13 +239,12 @@ async fn trust_answered(shared: &Shared) -> Option<bool> {
 }
 
 /// Connects, judges the key the server proved it holds against the player's pins, and only then
-/// says hello and joins.
-async fn join(
-    shared: &'static Shared,
-    link: &Link,
-    address: SocketAddr,
-    local: MorkContentIdentity,
-) -> Result<Joining, Failure> {
+/// says hello, judges what the server announced and runs the content stage.
+async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<Joining, Failure> {
+    // What a previous join announced, failed at or was declined for is not this one's.
+    shared.announce(MorkAnnouncement::default());
+    shared.serve_with(None);
+    shared.tell_detail(MorkDeclineDetail::NONE);
     let endpoint = open_endpoint(link, address)?;
     let connection = endpoint
         .connect(address, SERVER_NAME)
@@ -249,19 +268,18 @@ async fn join(
     }
     let (mut send, mut recv) = connection.open_bi().await?;
     let mut scratch = Vec::new();
-    // What a previous join announced is not what this server is.
-    shared.announce(MorkAnnouncement::default());
     write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut scratch).await?;
 
     read_frame(&mut recv, &mut scratch).await?;
-    match Message::decode(&scratch) {
+    let announced = match Message::decode(&scratch) {
         Some(Message::Announce { announcement }) => {
             shared.announce(announcement);
-            if let Some((reason, detail)) = MorkAnnouncement::of_this_core(local).disagreement(&announcement) {
+            if let Some((reason, detail)) = MorkAnnouncement::of_this_core().disagreement(&announcement) {
                 leave(&connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
                 shared.decline(reason, detail).await;
                 return Ok(Joining::Over);
             }
+            announcement.content
         }
         Some(Message::Declined { reason, detail }) => {
             close(&connection, CloseCode::Done);
@@ -269,8 +287,104 @@ async fn join(
             return Ok(Joining::Over);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
+    };
+    if let Some((reason, detail)) =
+        fetch(shared, &link.cache, &mut send, &mut recv, &mut scratch, announced, offered).await?
+    {
+        leave(&connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
+        shared.decline(reason, detail).await;
+        return Ok(Joining::Over);
     }
-    write_message(&mut send, &Message::Join, &mut scratch).await?;
+    shared.serve_with(Some(offered));
+    Ok(Joining::Staged(Staged { connection, send, recv, scratch }))
+}
+
+/// The join's content stage on the wire (slice/cache DESIGN part 4, "The fetch and the content
+/// stage"): the cache's entry of the `announced` content, of this server or the install, verified
+/// through the one load; else the server's own, asked for once, read into the join's scratch,
+/// verified through the one load and placed under the server's key. A payload that does not load
+/// in this build, or loads as other content than announced, is a reason to decline the join, and
+/// nothing is placed; a placing that fails is the cache's own failure, not the server's, and its
+/// detail names the file and the system's error. The payload and what it loaded as are freed
+/// before this returns.
+async fn fetch(
+    shared: &Shared,
+    cache: &ContentCache,
+    send: &mut quinn::SendStream,
+    recv: &mut quinn::RecvStream,
+    scratch: &mut Vec<u8>,
+    announced: MorkContentIdentity,
+    server: Fingerprint,
+) -> Result<Option<(Decline, MorkDeclineDetail)>, Failure> {
+    // What the cache could not tidy here goes untold: the net thread has no log of its own.
+    let mut notes = CacheNotes::default();
+    if cache.load(announced, Some(server), &mut notes).is_ok() {
+        return Ok(None);
+    }
+    write_message(send, &Message::ContentWant, scratch).await?;
+    read_frame_if(recv, scratch, |tag| tag == Tag::SharedContent).await?;
+    let payload = shared_content_in(scratch).ok_or(Failure(MorkFailure::Protocol))?;
+    let refused = match SharedContent::from_payload(payload) {
+        Err(why) => Some((Decline::ContentUnusable, MorkDeclineDetail::of(format_args!("{why}")))),
+        Ok(loaded) => {
+            let identity = MorkContentIdentity::of(&loaded);
+            if identity == announced {
+                if let Err(error) = cache.place(ContentOrigin::Server(server), &loaded, &mut notes) {
+                    shared.tell_detail(MorkDeclineDetail::of(format_args!("{error}")));
+                    return Err(Failure(MorkFailure::Cache));
+                }
+                None
+            } else {
+                let detail = MorkDeclineDetail::of(format_args!(
+                    "the content: announced structural {:#018x} full {:#018x}, sent structural {:#018x} full {:#018x}",
+                    announced.structural, announced.full, identity.structural, identity.full
+                ));
+                Some((Decline::ContentMismatch, detail))
+            }
+        }
+    };
+    // Its room is the payload's, up to the bound: none of it is kept past the stage.
+    *scratch = Vec::new();
+    Ok(refused)
+}
+
+/// Tells the client the content is in the cache, and waits for its answer: a `Join` once it holds
+/// the content, which asks the server for a seat; a decline for its load, which the server is
+/// told; or a disconnect, which gives the join up. The server ending the connection meanwhile, out
+/// of patience, ends the join.
+async fn content_held(shared: &Shared, mut staged: Staged) -> Result<Option<Staged>, Failure> {
+    shared.emit(Event::AwaitingContent).await;
+    let Staged { connection, send, scratch, .. } = &mut staged;
+    loop {
+        select! {
+            biased;
+            command = shared.next_command() => match command {
+                Command::Join => {
+                    write_message(send, &Message::Join, scratch).await?;
+                    return Ok(Some(staged));
+                }
+                Command::DeclineJoin(reason) => {
+                    let detail = shared.decline_detail();
+                    leave(connection, send, &Message::Declined { reason, detail }, scratch).await;
+                    shared.decline(reason, detail).await;
+                    return Ok(None);
+                }
+                Command::Disconnect => {
+                    close(connection, CloseCode::Done);
+                    shared.emit(Event::Closed).await;
+                    return Ok(None);
+                }
+                _ => {}
+            },
+            _ = connection.closed() => return Err(Failure(MorkFailure::Transport)),
+        }
+    }
+}
+
+/// Reads the server's answer to a join: its welcome, after which the session goes on, or its
+/// decline where it would have welcomed.
+async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Failure> {
+    let Staged { connection, send, mut recv, mut scratch } = staged;
     read_frame(&mut recv, &mut scratch).await?;
     let connected = match Message::decode(&scratch) {
         Some(Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms }) => {
@@ -280,14 +394,14 @@ async fn join(
         Some(Message::Declined { reason, detail }) => {
             close(&connection, CloseCode::Done);
             shared.decline(reason, detail).await;
-            return Ok(Joining::Over);
+            return Ok(None);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
     };
     // Opened before the player can move, so that every input has it.
     let inputs = connection.open_uni().await?;
     shared.emit(connected).await;
-    Ok(Joining::Welcomed(Joined { connection, send, recv, inputs, scratch }))
+    Ok(Some(Joined { connection, send, recv, inputs, scratch }))
 }
 
 /// Turns the server's answers on the control stream into events until the connection ends.
@@ -434,7 +548,11 @@ async fn serve(
                 Command::Input { seq, tick, input, build } => {
                     write_message(inputs, &Message::Input { seq, tick, input, build }, scratch).await?;
                 }
-                Command::Connect { .. } | Command::Trust(_) | Command::Forget(_) => {}
+                Command::Connect { .. }
+                | Command::Trust(_)
+                | Command::Forget(_)
+                | Command::Join
+                | Command::DeclineJoin(_) => {}
             }
         }
     }

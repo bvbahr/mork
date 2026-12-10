@@ -428,6 +428,7 @@ dependencies = [
 name = "mork-capi"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "mork-core",
  "mork-test-support",
  "serde_json",

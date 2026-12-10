@@ -1471,6 +1471,7 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
             let (state, told, applied) = (view.state, view.player.tick > 0, view.player.applied_seq);
             match state {
                 MorkConnState::Trusting => player.trust(true),
+                MorkConnState::AwaitingContent => assert!(player.answer_content_stage().is_none(), "the content loads"),
                 MorkConnState::Connected => {
                     welcomed[n] = welcomed[n].or_else(|| Some(started.elapsed()));
                     match still[n] {
@@ -1495,7 +1496,7 @@ fn block_with(more_seats: u32, more_characters: u32) -> usize {
     content.capacity.players += more_seats;
     content.capacity.actors += more_seats;
     content.capacity.characters += more_characters;
-    mork_server::block_bytes(&content, &support::shared().items().spawn_kit())
+    mork_server::block_bytes(&content, &support::shared().items().spawn_kit(), support::shared().payload().len())
 }
 
 /// What a join costs the server's players: as strangers, who are asked about its key and

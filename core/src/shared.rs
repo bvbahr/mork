@@ -12,12 +12,11 @@ use tokio::sync::Notify;
 
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
-use crate::identity::MorkContentIdentity;
 pub use crate::inbox::INBOX_BUFFERS;
 use crate::inbox::{Inbox, Parcel};
 use crate::movement::MoveInput;
 use crate::net::MorkFailure;
-use crate::net::trust::{Offer, Verdict};
+use crate::net::trust::{Fingerprint, Offer, Verdict};
 use crate::protocol::{ActorWire, ActorsHeader, Decline, MorkDeclineDetail, Refusal};
 use crate::ring::Ring;
 use crate::world::sky::{ColumnEdit, ColumnState};
@@ -27,15 +26,20 @@ use crate::world::{ChunkPos, ColumnPos};
 /// API thread to runtime.
 #[derive(Clone, Copy)]
 pub enum Command {
-    /// Join the server at `address`, holding what it announces against `local`: the identity in the
-    /// content the client holds, which the runtime reads as it takes the command. The API thread
-    /// keeps that content until the view shows the command taken (`CoreApi::release_content`). The
-    /// versions it speaks are the core's own, not the caller's to say.
+    /// Join the server at `address`. The versions it speaks are the core's own, not the caller's to
+    /// say; the content is the server's, which the join's content stage fetches when the cache does
+    /// not hold it (`Event::AwaitingContent`).
     Connect {
         address: SocketAddr,
-        local: &'static MorkContentIdentity,
     },
     Disconnect,
+    /// The client's answer to `Event::AwaitingContent`: it holds the announced content, and asks
+    /// the server for a seat.
+    Join,
+    /// The client's answer to `Event::AwaitingContent`: its load of the announced content failed
+    /// for `reason`, which the server is told with what differed, as `Shared::decline_detail` holds
+    /// it when the command is sent.
+    DeclineJoin(Decline),
     /// The player's answer to `Event::Trust(Verdict::Asked)`: whether they trust the server's key.
     Trust(bool),
     /// Forget the key pinned to an address, between sessions: `Event::Forgotten` says it is done,
@@ -82,6 +86,10 @@ pub enum Event {
         count: u8,
     },
     Actor(ActorWire),
+    /// The content the server announced is in the content cache, fetched or verified there, under
+    /// the server's fingerprint (`Shared::server`) or `install`: the join waits for a
+    /// `Command::Join` or `Command::DeclineJoin` once the client holds it, or a disconnect.
+    AwaitingContent,
     /// The join is declined: by the server's `Declined`, or by the client's own judgement of what
     /// the server announced. What it announced is in `Shared::announced`, which is the default when
     /// the server declined at the hello, and what differed in `Shared::decline_detail`. The session
@@ -161,8 +169,12 @@ pub struct Shared {
     announcement: Mutex<MorkAnnouncement>,
     /// The keys of the last trust verdict, for the event that follows it, as the announcement is.
     offer: Mutex<Offer>,
-    /// What differed when the join was last declined, for the event that follows it, as the
-    /// announcement is.
+    /// The key of the server the join's content stage is with, for the event that follows it, as
+    /// the announcement is: the one server whose cache entries the client may load for this join.
+    server: Mutex<Option<Fingerprint>>,
+    /// What differed when the join was last declined, or what failed when it last failed for the
+    /// cache, for the event that follows it, as the announcement is; and what the API thread says
+    /// differed for a `Command::DeclineJoin`.
     decline_detail: Mutex<MorkDeclineDetail>,
     pub inbox: Inbox,
 }
@@ -185,6 +197,7 @@ impl Shared {
             ignore_ticks: std::sync::atomic::AtomicBool::new(false),
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
+            server: Mutex::new(None),
             decline_detail: Mutex::new(MorkDeclineDetail::NONE),
             inbox: Inbox::new(),
         }
@@ -210,14 +223,31 @@ impl Shared {
         *self.offer.lock().expect("no thread panics while holding the lock")
     }
 
+    /// Runtime: records the key of the server a join is with, or none before it proved one, before
+    /// the event that follows.
+    pub fn serve_with(&self, server: Option<Fingerprint>) {
+        *self.server.lock().expect("no thread panics while holding the lock") = server;
+    }
+
+    /// API thread: the key of the server of the last `AwaitingContent` event.
+    pub fn server(&self) -> Option<Fingerprint> {
+        *self.server.lock().expect("no thread panics while holding the lock")
+    }
+
     /// Runtime: records what differed, then says the join is declined for `reason`, by whichever
     /// side declined it.
     pub async fn decline(&self, reason: Decline, detail: MorkDeclineDetail) {
-        *self.decline_detail.lock().expect("no thread panics while holding the lock") = detail;
+        self.tell_detail(detail);
         self.emit(Event::Declined(reason)).await;
     }
 
-    /// API thread: what differed, as of the last `Declined` event.
+    /// Either side: records what differed or failed, before the event or command that tells of it.
+    pub fn tell_detail(&self, detail: MorkDeclineDetail) {
+        *self.decline_detail.lock().expect("no thread panics while holding the lock") = detail;
+    }
+
+    /// Either side: what differed or failed, as of the last `Declined` or `Failed` event, or the
+    /// last `Command::DeclineJoin`.
     pub fn decline_detail(&self) -> MorkDeclineDetail {
         *self.decline_detail.lock().expect("no thread panics while holding the lock")
     }

@@ -54,7 +54,12 @@ const LEAPS: i32 = 40;
 fn name_server_groups() {
     static NAMED: Once = Once::new();
     NAMED.call_once(|| {
-        name_groups(GroupNames { sim: threads::SIM, generation: threads::GENERATION, network: threads::NETWORK });
+        name_groups(GroupNames {
+            sim: threads::SIM,
+            generation: threads::GENERATION,
+            network: threads::NETWORK,
+            client_network: mork_capi::state::NET_THREADS,
+        });
     });
 }
 

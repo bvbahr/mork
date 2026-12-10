@@ -385,9 +385,11 @@ pub unsafe extern "C" fn mork_core_init(
     unsafe { deliver(out, started) }
 }
 
-/// Starts connecting to `address`, "ip:port". Progress shows in the view after pumps. The server's
-/// announcement is judged against the held content, so a connect while none is held is
-/// `MorkResult_BadState`.
+/// Starts connecting to `address`, "ip:port". Progress shows in the view after pumps. It needs no
+/// content held: once the server's announcement is judged, the join's content stage fetches the
+/// announced content into the cache when it holds none of it, and the view shows
+/// `MorkConnState_AwaitingContent` until the client holds it (`mork_core_join`). Only between joins,
+/// in the states `mork_core_forget_server` names; `MorkResult_BadState` otherwise.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `address` must be null or a
@@ -524,7 +526,7 @@ pub unsafe extern "C" fn mork_core_player_folder(out: *mut c_char, capacity: usi
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A
 /// join still `MorkConnState_Connecting` is given up, as a server may never answer it, and so is
-/// one `MorkConnState_Trusting`.
+/// one `MorkConnState_Trusting` or `MorkConnState_AwaitingContent`; the held content stays held.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -533,6 +535,45 @@ pub unsafe extern "C" fn mork_core_player_folder(out: *mut c_char, capacity: usi
 pub unsafe extern "C" fn mork_core_disconnect(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, CoreApi::disconnect) }
+}
+
+/// Answers a view in `MorkConnState_AwaitingContent` once the client holds the announced content:
+/// asks the server for a seat. The view shows `MorkConnState_Connecting` until the server welcomes
+/// the client, `MorkConnState_Connected`, or declines. `MorkResult_BadState` in any other state, and
+/// unless the held content is the announced identity loaded from the client's own content or from
+/// this server's (the view's `held_content_matches`): content of that identity another server sent
+/// is not this server's to vouch for. `MorkResult_QueueFull` when the runtime's queue is full, to
+/// pump and retry.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means no seat was asked for"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_join(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, CoreApi::join) }
+}
+
+/// Answers a view in `MorkConnState_AwaitingContent` whose content load failed: declines the join
+/// with `decline`, the `MorkDecline` code the failed `mork_core_content_footprint` or
+/// `mork_core_content_load` wrote, and tells the server what the core kept from that failure: the
+/// asset pack and its digests, or the content's file and the value refused, never a folder of the
+/// client's. The view shows `MorkConnState_Declined` once it is sent. `MorkDecline_None` gives the
+/// join up without a decline, as `mork_core_disconnect` does. `MorkResult_BadArgument` for a code
+/// no decline has; `MorkResult_BadState` in any other state; `MorkResult_QueueFull` as for
+/// `mork_core_join`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the join was not declined"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_decline_join(core: *mut MorkCore, decline: u32) -> MorkResult {
+    let reason = match MorkDecline::of_code(decline) {
+        Ok(reason) => reason,
+        Err(error) => return error,
+    };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.decline_join(reason)) }
 }
 
 /// Merges what the runtime has produced. Bounded synchronous work.
@@ -691,12 +732,13 @@ pub unsafe extern "C" fn mork_core_content_seed(
     }
 }
 
-/// What the content block must be like for the content `identity`, read from the content cache,
-/// with the client's own files from `content_dir`, its own folder, and the unpacked assets in
-/// `assets_dir`, stored in `out` on `MorkResult_Ok`; a null `assets_dir` measures the content
-/// without its actor kinds. An entry of `identity` missing from the cache, or no longer its key, is
-/// `MorkResult_BadContent` and `MorkDecline_None`; content whose block is past the client's
-/// `content_block_budget_kib` is `MorkResult_BadContent`. `why` is written as
+/// What the content block must be like for the content `identity`, read from the content cache: the
+/// client's own entry of it, else the one of the server the last join's content stage reached, and
+/// no other server's; with the client's own files from `content_dir`, its own folder, and the
+/// unpacked assets in `assets_dir`, stored in `out` on `MorkResult_Ok`; a null `assets_dir`
+/// measures the content without its actor kinds. An entry of `identity` missing from the cache, or
+/// no longer its key, is `MorkResult_BadContent` and `MorkDecline_None`; content whose block is past
+/// the client's `content_block_budget_kib` is `MorkResult_BadContent`. `why` is written as
 /// `mork_core_content_seed` writes it, and `decline`, when not null, on every return: whether the
 /// failure is a reason to decline the join at hand, `MorkDecline_None` when it is not.
 ///
@@ -814,14 +856,9 @@ pub unsafe extern "C" fn mork_core_content(core: *const MorkCore) -> *const Mork
 /// Gives the content block back to the client. The block's lifetime rule: the core reads it until
 /// this call succeeds or `mork_core_shutdown` returns, and refuses it, `MorkResult_BadState`, while
 /// anything may still read the block:
-/// - a session open or ending, whose world reads the palette and worldgen from it;
-/// - the view showing `Connecting` or `Closing`: a connect the net task may not have taken yet,
-///   which reads the content's identity as it takes it. A disconnect right after a connect shows
-///   `Closing` before the connect is taken, and a trust answer shows `Connecting` again, so both
-///   states are refused, though in the second the identity was copied long since.
-///
-/// Any other state, `Trusting` and `Connected` without a session among them, comes after the net
-/// task took its copy, so the block may go back then.
+/// a session open or ending (the view's `session` not `Absent`), whose world reads the palette and
+/// worldgen from it. The net task reads nothing of the block, so in any connection state with no
+/// session, `Connecting`, `Closing` and `AwaitingContent` among them, the block may go back.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

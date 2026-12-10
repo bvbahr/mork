@@ -62,10 +62,9 @@ void visit_log_checks(void)
                    "the protocol digest: client 0x1d2c3b4a59687706, server 0x1d2c3b4a59687707");
     check_declined("worldgen_version", "this server makes its world another way",
                    "the worldgen version: client 3, server 4");
-    check_declined("structural_content", "this server's world is built of other things",
-                   "the content's structural identity: client 0x0000000000000001, server 0x0000000000000002");
-    check_declined("full_content", "this server's asset packs differ from yours",
-                   "the content's full digest: client 0x00000000000000aa, server 0x00000000000000ab");
+    check_declined("content_mismatch", "This server sent other game content than it announced.",
+                   "the content: announced structural 0x0000000000000001 full 0x00000000000000aa, sent "
+                   "structural 0x0000000000000001 full 0x00000000000000ab");
     check_declined("server_full", "the server is full", "every seat is taken: capacity.players is 8");
 
     char whole[MORK_DECLINE_DETAIL_BYTES] = {};

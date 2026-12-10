@@ -9,16 +9,17 @@ use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::collections::VecDeque;
 use std::ffi::CString;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use mork_capi::actors::ContentFailure;
 use mork_capi::state::{
-    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
-    MorkView,
+    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult,
+    MorkSessionState, MorkView,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -27,11 +28,14 @@ use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
-use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
+use mork_core::net::server::{Listener, Pending};
+use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
+use mork_core::protocol::Message;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
 use mork_core::world::block::{AIR, MorkBlockId};
@@ -60,7 +64,7 @@ fn crash_log_path() -> PathBuf {
 /// The content the scenarios run on: the set the test binary chose (`choose_content`), which wins over
 /// the run's `MORK_CONTENT`; else that folder, as `scripts/world.sh` has its budgets measured on the base
 /// set; else the checkout's test set (D-4YGMDV6C6WHJW46H).
-fn content_folder() -> PathBuf {
+pub fn content_folder() -> PathBuf {
     CONTENT
         .get_or_init(|| {
             std::env::var_os("MORK_CONTENT").map_or_else(|| mork_test_support::content::compiled("test"), PathBuf::from)
@@ -154,12 +158,17 @@ impl Player {
 
 pub struct ScriptedClient {
     player: Player,
-    /// The client's content cache, its own, so that no two tests' clients share one.
-    cache: Scratch,
+    /// The client's content cache, its own unless a scenario has two clients share one, so that no
+    /// two tests' clients share one.
+    cache: PathBuf,
+    _own_cache: Option<Scratch>,
     core: NonNull<MorkCore>,
     block: Lent,
     session_block: Option<Lent>,
     content_block: Option<Lent>,
+    /// The unpacked assets the client's content is loaded with, if any: a load for a join's
+    /// content stage is made with them too.
+    assets: Option<PathBuf>,
     last_input_tick: u64,
     /// The inputs sent that the server has not yet said it applied, with when each was sent.
     unapplied: VecDeque<(u32, Instant)>,
@@ -204,8 +213,21 @@ impl ScriptedClient {
         client
     }
 
+    /// A client of a new player whose cache is `other`'s, as two clients of one user's install
+    /// share it, holding the content as `start` does.
+    pub fn start_sharing_cache(other: &Self) -> Self {
+        let mut client = Self::start_on_cache(&Player::new(), None, Some(other.cache.clone()));
+        client.load_content(None);
+        client
+    }
+
     /// A client of `player` whose core holds no content yet: what `start_as` makes before its load.
     pub fn start_holding_nothing(player: &Player, link: Option<LinkConditions>) -> Self {
+        Self::start_on_cache(player, link, None)
+    }
+
+    /// `start_holding_nothing`, on the cache folder `shared` when given, else on one of its own.
+    fn start_on_cache(player: &Player, link: Option<LinkConditions>, shared: Option<PathBuf>) -> Self {
         // As the C client has it, a panic anywhere in the process leaves a report and aborts,
         // instead of unwinding into a test that would hang or pass. Under the suite each test has a
         // process of its own (.config/nextest.toml), so the abort ends only the test that panicked;
@@ -214,9 +236,10 @@ impl ScriptedClient {
         panic_hook::set_crash_log(crash_log_path());
         let client = ClientContent::load(&content_folder()).expect("the client content loads");
         let folder = player.folder();
-        let cache = Scratch::new("scenario-cache");
+        let own_cache = shared.is_none().then(|| Scratch::new("scenario-cache"));
+        let cache = shared.unwrap_or_else(|| own_cache.as_ref().expect("made above").path().to_path_buf());
         let cache_dir =
-            CString::new(cache.path().to_str().expect("a temporary folder's path is text")).expect("no NUL in a path");
+            CString::new(cache.to_str().expect("a temporary folder's path is text")).expect("no NUL in a path");
         let config = MorkConfig {
             api_digest: MORK_API_DIGEST,
             net_threads: 1,
@@ -241,10 +264,12 @@ impl ScriptedClient {
         Self {
             player: player.clone(),
             cache,
+            _own_cache: own_cache,
             core,
             block,
             session_block: None,
             content_block: None,
+            assets: None,
             last_input_tick: 0,
             unapplied: VecDeque::new(),
             applied_after: Vec::new(),
@@ -256,10 +281,17 @@ impl ScriptedClient {
     fn load_content(&mut self, assets: Option<&Path>) {
         let content = content_folder();
         let identity = self.core().seed_content(&content, &mut Untidy::default()).expect("the content is seeded");
-        let footprint = self
-            .core()
-            .content_footprint(identity, &content, assets, &mut Untidy::default())
-            .expect("the content is usable");
+        self.assets = assets.map(Path::to_path_buf);
+        self.load_identity(identity).expect("the content loads");
+    }
+
+    /// Loads the content `identity` from the cache into a new content block, with the client's own
+    /// files from the scenarios' content folder and its kinds from the client's assets, as the C
+    /// client does: measured first, then filled.
+    pub fn load_identity(&mut self, identity: MorkContentIdentity) -> Result<(), ContentFailure> {
+        let content = content_folder();
+        let assets = self.assets.clone();
+        let footprint = self.core().content_footprint(identity, &content, assets.as_deref(), &mut Untidy::default())?;
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it or is shut down.
@@ -269,12 +301,40 @@ impl ScriptedClient {
                 lent.layout.size(),
                 identity,
                 &content,
-                assets,
+                assets.as_deref(),
                 &mut Untidy::default(),
             )
         };
-        loaded.expect("the content loads");
+        loaded?;
         self.content_block = Some(lent);
+        Ok(())
+    }
+
+    /// Gives the content block back, which the core must take.
+    pub fn release_content(&mut self) {
+        assert_eq!(self.core().release_content(), MorkResult::Ok, "no session is open");
+        self.content_block = None;
+    }
+
+    /// Answers the join's content stage as the C client does: joins when the held content matches;
+    /// else releases it and loads the announced content, then joins, or declines with the load's
+    /// reason. The load's failure, if any.
+    pub fn answer_content_stage(&mut self) -> Option<ContentFailure> {
+        let view = self.view();
+        assert_eq!(view.state, MorkConnState::AwaitingContent);
+        let (matches, announced) = (view.held_content_matches, view.announcement.content);
+        if matches == 0 {
+            if self.content_block.is_some() {
+                self.release_content();
+            }
+            if let Err(failure) = self.load_identity(announced) {
+                let reason = MorkDecline::of_code(failure.decline as u32).expect("a decline's code");
+                assert_eq!(self.core().decline_join(reason), MorkResult::Ok);
+                return Some(failure);
+            }
+        }
+        assert_eq!(self.core().join(), MorkResult::Ok, "the held content is the announced");
+        None
     }
 
     /// The player this client plays as, for another client of the same player.
@@ -297,8 +357,23 @@ impl ScriptedClient {
     /// Loads the content again with the actor kinds from the unpacked assets of the build folder,
     /// so that the session can draw the other players; before any session is begun.
     pub fn load_actors(&mut self) {
-        assert_eq!(self.core().release_content(), MorkResult::Ok, "no session is open");
+        self.release_content();
         self.load_content(Some(&mork_test_support::assets::unpacked(STAMP_FILE)));
+    }
+
+    /// Has the client's later loads read the kinds from `assets`, or none.
+    pub fn use_assets(&mut self, assets: Option<&Path>) {
+        self.assets = assets.map(Path::to_path_buf);
+    }
+
+    /// The client's content cache.
+    pub fn cache_folder(&self) -> &Path {
+        &self.cache
+    }
+
+    /// The identity of the content the client holds, if it holds any.
+    pub fn held_content(&mut self) -> Option<MorkContentIdentity> {
+        self.core().content().map(|content| content.identity)
     }
 
     /// The bytes this thread's heap holds after each of the content calls, a seed, a footprint, a
@@ -634,7 +709,7 @@ impl ScriptedClient {
         self.core().ignore_ticks(ignore);
     }
 
-    fn core(&mut self) -> &mut CoreApi {
+    pub fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
         unsafe { CoreApi::of(self.core) }
     }
@@ -669,20 +744,62 @@ impl ScriptedClient {
         assert_eq!(self.core().trust(trusted), MorkResult::Ok);
     }
 
-    /// Joins the server at `address` as a player who trusts a server new to them, and waits for
-    /// the server's answer, a welcome or a decline; how long that took.
+    /// Joins the server at `address` as a player who trusts a server new to them, holds the
+    /// content it announces (`answer_content_stage`), and waits for the server's answer, a welcome
+    /// or a decline; how long that took.
     pub fn join(&mut self, address: SocketAddr) -> Duration {
         let started = Instant::now();
         self.connect(address);
-        let answered = |view: &MorkView| matches!(view.state, MorkConnState::Connected | MorkConnState::Declined);
-        self.pump_until("the server's key or its answer", |view| {
-            answered(view) || view.state == MorkConnState::Trusting
+        self.pump_until("the server's key, its content or its answer", |view| {
+            answered(view) || matches!(view.state, MorkConnState::Trusting | MorkConnState::AwaitingContent)
         });
         if self.view().state == MorkConnState::Trusting {
             self.trust(true);
+            self.pump_until("the server's content or its answer", |view| {
+                answered(view) || view.state == MorkConnState::AwaitingContent
+            });
+        }
+        if self.view().state == MorkConnState::AwaitingContent {
+            self.answer_content_stage();
         }
         self.pump_until("the answer to the join", answered);
         started.elapsed()
+    }
+
+    /// Goes on with a join under way, the player's trust answered: holds the content the server
+    /// announces once the join reaches its content stage, and waits for the server's answer.
+    pub fn finish_join(&mut self) {
+        self.pump_until("the server's content or its answer", |view| {
+            answered(view) || view.state == MorkConnState::AwaitingContent
+        });
+        if self.view().state == MorkConnState::AwaitingContent {
+            self.answer_content_stage();
+        }
+        self.pump_until("the answer to the join", answered);
+    }
+
+    /// Connects to `address` as a player who trusts a server new to them, and waits for the join's
+    /// content stage, or for the join to end before it.
+    pub fn reach_content_stage(&mut self, address: SocketAddr) {
+        self.connect(address);
+        let stage = |view: &MorkView| answered(view) || view.state == MorkConnState::AwaitingContent;
+        self.pump_until("the server's key or its content", |view| stage(view) || view.state == MorkConnState::Trusting);
+        if self.view().state == MorkConnState::Trusting {
+            self.trust(true);
+            self.pump_until("the server's content", stage);
+        }
+    }
+
+    /// Pumps until the view shows `state`, a failure among them, which `pump_until` takes for an error.
+    pub fn pump_to(&mut self, state: MorkConnState) -> &MorkView {
+        let started = Instant::now();
+        loop {
+            if self.view().state == state {
+                return self.view();
+            }
+            assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {state:?}: {:?}", self.view().state);
+            std::thread::sleep(PUMP_INTERVAL);
+        }
     }
 
     /// `join`, for a scenario that needs the server to welcome the player.
@@ -737,6 +854,11 @@ impl ScriptedClient {
             std::thread::sleep(PUMP_INTERVAL);
         }
     }
+}
+
+/// Whether the server has answered the join: welcomed or declined it.
+fn answered(view: &MorkView) -> bool {
+    matches!(view.state, MorkConnState::Connected | MorkConnState::Declined)
 }
 
 /// The notes of a scenario's cache, its client's own and tidied by it alone, which never has a file it
@@ -926,29 +1048,184 @@ pub fn start_server_with(
 ) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
     let content = change(ServerContent { tick_hz, ..content });
-    start_server_on(content, link, &content_announcement(), &Credential::generate(), ANY_PORT)
+    start_server_on(content, link, shared(), &content_announcement(), &Credential::generate(), ANY_PORT)
 }
 
 /// A server on the content that announces `announcement` instead of what it is, to be
-/// joined by clients it does not agree with.
+/// joined by clients it does not agree with; it sends its own content to a client that asks.
 pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(content, None, announcement, &Credential::generate(), ANY_PORT)
+    start_server_on(content, None, shared(), announcement, &Credential::generate(), ANY_PORT)
 }
 
 /// A server that proves it holds `key`, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
 pub fn start_server_keyed(tick_hz: u32, key: &Credential, listen: SocketAddr) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), key, listen)
+    start_server_on(ServerContent { tick_hz, ..content }, None, shared(), &content_announcement(), key, listen)
+}
+
+/// A server of a compiled content set other than the scenarios' own: what it sends, and the key it
+/// proves, which names its folder in a client's cache.
+pub struct SetServer {
+    pub server: Server,
+    pub served: &'static SharedContent,
+    pub key: Fingerprint,
+}
+
+impl SetServer {
+    pub fn local_addr(&self) -> SocketAddr {
+        self.server.local_addr()
+    }
+
+    /// What the server announces of its content.
+    pub fn identity(&self) -> MorkContentIdentity {
+        MorkContentIdentity::of(self.served)
+    }
+}
+
+/// A server of the compiled content set `set`, its `server.json` as `change` leaves it, which
+/// announces and sends the set's shared content.
+pub fn start_server_of(set: &str, change: impl FnOnce(ServerContent) -> ServerContent) -> SetServer {
+    start_server_in(&mork_test_support::content::compiled(set), change)
+}
+
+/// A server of the compiled content in `folder`, as `start_server_of` starts one of a set.
+pub fn start_server_in(folder: &Path, change: impl FnOnce(ServerContent) -> ServerContent) -> SetServer {
+    // Loaded for each server and kept as long as the process, as the server's own `main` keeps it.
+    let shared_files: &'static SharedContent =
+        Box::leak(Box::new(SharedContent::load(folder).expect("the set's shared content loads")));
+    let content = change(ServerContent::load(folder).expect("the set's server content loads"));
+    let credential = Credential::generate();
+    let announcement = MorkAnnouncement::of_this_build(shared_files);
+    let server = start_server_on(content, None, shared_files, &announcement, &credential, ANY_PORT);
+    SetServer { server, served: shared_files, key: credential.fingerprint() }
+}
+
+/// A server scripted to announce `announcement` and to answer each `ContentWant` with `payload`,
+/// whatever it holds, as no server of this build would; it never welcomes anyone. It takes one
+/// connection after another, and keeps what each client said after its hello but a `ContentWant`.
+pub struct ScriptedServer {
+    pub address: SocketAddr,
+    pub key: Fingerprint,
+    said: Arc<Mutex<Vec<Message>>>,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl ScriptedServer {
+    pub fn start(announcement: MorkAnnouncement, payload: Vec<u8>) -> Self {
+        Self::start_answering(announcement, payload, None)
+    }
+
+    /// The same, serving each connection at once, and answering no `ContentWant` until `together`
+    /// of them have come: so that as many clients ask, and are answered, at the same time.
+    pub fn start_answering_together(announcement: MorkAnnouncement, payload: Vec<u8>, together: usize) -> Self {
+        Self::start_answering(announcement, payload, Some(together))
+    }
+
+    fn start_answering(announcement: MorkAnnouncement, payload: Vec<u8>, together: Option<usize>) -> Self {
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
+        let credential = Credential::generate();
+        let listener = {
+            let _entered = runtime.enter();
+            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &credential, None, Duration::from_secs(10)).expect("a port")
+        };
+        let address = listener.local_addr();
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&said);
+        let payload = bytes::Bytes::from(payload);
+        let barrier = together.map(|count| Arc::new(tokio::sync::Barrier::new(count)));
+        runtime.spawn(async move {
+            // A client yet to trust the server leaves before its control stream, and comes back.
+            while let Some(pending) = listener.accept().await {
+                let serve = serve_scripted(pending, announcement, payload.clone(), Arc::clone(&kept), barrier.clone());
+                if barrier.is_some() {
+                    tokio::spawn(serve);
+                } else {
+                    serve.await;
+                }
+            }
+        });
+        Self { address, key: credential.fingerprint(), said, _runtime: runtime }
+    }
+
+    /// What the clients said after their hellos, `ContentWant` aside, so far.
+    pub fn said(&self) -> Vec<Message> {
+        self.said.lock().expect("no test panics while holding the lock").clone()
+    }
+}
+
+/// A scripted server's session: the announcement, the payload for a `ContentWant` once `barrier`
+/// lets it through, and every other message kept in `kept`.
+async fn serve_scripted(
+    pending: Pending,
+    announcement: MorkAnnouncement,
+    payload: bytes::Bytes,
+    kept: Arc<Mutex<Vec<Message>>>,
+    barrier: Option<Arc<tokio::sync::Barrier>>,
+) {
+    let Ok(mut session) = pending.establish().await else { return };
+    if session.receive_hello().await.is_err() || session.announce(&announcement).await.is_err() {
+        return;
+    }
+    while let Ok(message) = session.next_message().await {
+        if matches!(message, Message::ContentWant) {
+            if let Some(barrier) = &barrier {
+                barrier.wait().await;
+            }
+            if session.send_shared_content(payload.clone()).await.is_err() {
+                break;
+            }
+        } else {
+            kept.lock().expect("no test panics while holding the lock").push(message);
+        }
+    }
+}
+
+/// The test set's shared files as a payload, each after its length, with the text of the file
+/// `file` changed by `change`: a payload a server of this build would never send when the change
+/// breaks a rule.
+pub fn payload_changing(file: &str, change: impl FnOnce(&str) -> String) -> Vec<u8> {
+    let mut texts = payload_texts(shared().payload());
+    let at = texts.iter().position(|(name, _)| *name == file).expect("a shared file");
+    texts[at].1 = change(&texts[at].1);
+    texts
+        .iter()
+        .flat_map(|(_, text)| {
+            u32::try_from(text.len()).expect("a short text").to_le_bytes().into_iter().chain(text.bytes())
+        })
+        .collect()
+}
+
+/// The shared files of `payload`, in its order, each by its name: its text after its length.
+pub fn payload_texts(payload: &[u8]) -> Vec<(&'static str, String)> {
+    const NAMES: [&str; 7] =
+        ["blocks.json", "worldgen.json", "actors.json", "assets.json", "dolls.json", "time.json", "items.json"];
+    let mut rest = payload;
+    let texts = NAMES
+        .iter()
+        .map(|name| {
+            let (length, after) = rest.split_at(size_of::<u32>());
+            let length = u32::from_le_bytes(length.try_into().expect("four bytes")) as usize;
+            let (text, after) = after.split_at(length);
+            rest = after;
+            (*name, String::from_utf8(text.to_vec()).expect("a shared file is text"))
+        })
+        .collect();
+    assert!(rest.is_empty(), "the payload is its seven shared files and nothing else");
+    texts
 }
 
 /// A free local port, for a server whose clients need not find it at an address they know.
 pub const ANY_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
 
+/// A server of `content` that runs on, and sends, the shared content `served`, and announces
+/// `announcement`.
 fn start_server_on(
     content: ServerContent,
     link: Option<LinkConditions>,
+    served: &SharedContent,
     announcement: &MorkAnnouncement,
     key: &Credential,
     listen: SocketAddr,
@@ -957,18 +1234,18 @@ fn start_server_on(
     let options = ServerOptions {
         listen,
         content,
-        blocks: shared().table(),
-        worldgen: shared().worldgen(),
-        habitus_table: shared().actors().habitus_table(),
-        game_time_at_start_ms: u64::from(shared().time().day().start_ms()),
-        spawn_kit: shared().items().spawn_kit(),
+        blocks: served.table(),
+        worldgen: served.worldgen(),
+        habitus_table: served.actors().habitus_table(),
+        game_time_at_start_ms: u64::from(served.time().day().start_ms()),
+        spawn_kit: served.items().spawn_kit(),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    Server::start(options, key).expect("the server starts")
+    Server::start(options, served.payload(), key).expect("the server starts")
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by
@@ -977,6 +1254,11 @@ static SERVER_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn keep_server_log_line(line: fmt::Arguments<'_>) {
     SERVER_LOG.lock().expect("no test panics while holding the lock").push(line.to_string());
+}
+
+/// Every line the servers of the process have logged so far.
+pub fn server_log() -> Vec<String> {
+    SERVER_LOG.lock().expect("no test panics while holding the lock").clone()
 }
 
 /// Waits for a server to log the line that holds all of `words`, and gives it.

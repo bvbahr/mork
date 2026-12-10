@@ -42,6 +42,8 @@ pub enum Group {
     Sim,
     Generation,
     Network,
+    /// The client core's net runtime, in a process that runs a client beside a server.
+    ClientNetwork,
 }
 
 /// The name each group's threads start with.
@@ -50,11 +52,12 @@ pub struct GroupNames {
     pub sim: &'static str,
     pub generation: &'static str,
     pub network: &'static str,
+    pub client_network: &'static str,
 }
 
 /// The groups, and the one for every thread that is in none of them.
-const GROUPS: usize = 4;
-const OTHER: u8 = 3;
+const GROUPS: usize = 5;
+const OTHER: u8 = 4;
 /// What a thread's group is before it has been looked up.
 const UNKNOWN: u8 = u8::MAX;
 
@@ -102,6 +105,8 @@ fn group_of_this_thread() -> usize {
                     Group::Generation as u8
                 } else if name.starts_with(names.network) {
                     Group::Network as u8
+                } else if name.starts_with(names.client_network) {
+                    Group::ClientNetwork as u8
                 } else {
                     OTHER
                 };

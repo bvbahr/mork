@@ -103,27 +103,41 @@ impl MorkContent {
 
 /// Why content could not be measured or loaded: the result, whether it is a reason to decline the
 /// join at hand (DESIGN part 3's table; `MorkDecline::None` when it is not the content's doing),
-/// and the reason in words.
+/// the reason in words for the client's log, and what the server is told of it if the join is
+/// declined for it: the asset pack and its digests, or the content's file and the value refused,
+/// by their names in the content. The `why` may name the client's own folders; the detail never
+/// does, as each failure that is a reason to decline is built with one of its own, and a failure
+/// that is not has none (B-OJRN6UC4H47BCUOS).
 #[derive(Debug)]
 pub struct ContentFailure {
     pub result: MorkResult,
     pub decline: MorkDecline,
     pub why: String,
+    pub detail: String,
 }
 
 impl ContentFailure {
-    fn of(result: MorkResult, decline: MorkDecline, why: impl Into<String>) -> Self {
-        Self { result, decline, why: why.into() }
+    /// A failure that is no reason to decline a join: the server is told nothing of it.
+    pub(crate) fn of(result: MorkResult, why: impl Into<String>) -> Self {
+        Self { result, decline: MorkDecline::None, why: why.into(), detail: String::new() }
+    }
+
+    /// A reason to decline the join: `why` for the client's log, `detail`, which names no folder of
+    /// the client's, for the server.
+    fn declining(decline: MorkDecline, why: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { result: MorkResult::BadContent, decline, why: why.into(), detail: detail.into() }
     }
 
     /// Content the client's own folder holds wrongly, or files that are not as measured.
     fn broken(why: &impl ToString) -> Self {
-        Self::of(MorkResult::BadContent, MorkDecline::None, why.to_string())
+        Self::of(MorkResult::BadContent, why.to_string())
     }
 
-    /// Content this client cannot run.
+    /// Content this client cannot run, for a reason that names nothing of the client's: the log and
+    /// the server are told the same.
     fn unusable(why: impl Into<String>) -> Self {
-        Self::of(MorkResult::BadContent, MorkDecline::ContentUnusable, why)
+        let why = why.into();
+        Self::declining(MorkDecline::ContentUnusable, why.clone(), why)
     }
 }
 
@@ -133,7 +147,7 @@ impl From<LoadError> for ContentFailure {
     fn from(error: LoadError) -> Self {
         match error {
             LoadError::Broken(why) => Self::broken(&why),
-            LoadError::Unusable(why) => Self::unusable(why),
+            LoadError::Unusable { why, told } => Self::declining(MorkDecline::ContentUnusable, why, told),
         }
     }
 }
@@ -173,9 +187,9 @@ impl ContentFiles {
             source.cache.load(source.identity, source.server, notes).map_err(|why| ContentFailure::broken(&why))?;
         let content_dir = source.content_dir;
         let client = ClientContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
-        let references = client
-            .resolve(&shared)
-            .map_err(|why| ContentFailure::unusable(format!("{}: {why}", content_dir.display())))?;
+        let references = client.resolve(&shared).map_err(|why| {
+            ContentFailure::declining(MorkDecline::ContentUnusable, format!("{}: {why}", content_dir.display()), why)
+        })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
         Ok(Self { shared, origin, references, budget_bytes, kinds })
@@ -203,13 +217,22 @@ impl ContentFiles {
 
 /// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's
 /// manifest beside them, once the folder's stamp says it holds the asset packs and the manifest
-/// `shared` wants.
+/// `shared` wants. A folder short of them tells the server the asset pack and the digests, wanted
+/// and found, and not the folder.
 fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, ContentFailure> {
-    let missing = |why| ContentFailure::of(MorkResult::BadContent, MorkDecline::AssetPackMissing, why);
-    Stamp::load(assets_dir)
-        .map_err(missing)?
-        .validate_against_assets(shared.assets())
-        .map_err(|why| missing(format!("{}: {why}", assets_dir.display())))?;
+    let missing = |why, detail| ContentFailure::declining(MorkDecline::AssetPackMissing, why, detail);
+    let assets = shared.assets();
+    let stamp = Stamp::load(assets_dir).map_err(|why| {
+        let first = assets.asset_packs.iter().next();
+        let detail = first.map_or_else(
+            || format!("the manifest at {} is not unpacked", assets.manifest),
+            |(name, digest)| format!("asset pack {name} at {digest} is not unpacked"),
+        );
+        missing(why.clone(), detail)
+    })?;
+    stamp
+        .validate_against_assets(assets)
+        .map_err(|why| missing(format!("{}: {why}", assets_dir.display()), why.clone()))?;
     let manifest = Manifest::load(assets_dir).map_err(|why| ContentFailure::broken(&why))?;
     Ok(manifest.kind_files(assets_dir, shared)?)
 }
@@ -247,7 +270,6 @@ struct Held<'a> {
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
-    #[expect(dead_code, reason = "the join's content stage, slice/cache's task 5, reads it")]
     origin: ContentOrigin,
 }
 
@@ -289,14 +311,13 @@ impl Actors {
         notes: &mut CacheNotes,
     ) -> Result<(), ContentFailure> {
         if self.content.is_some() {
-            return Err(ContentFailure::of(MorkResult::BadState, MorkDecline::None, "content is already loaded"));
+            return Err(ContentFailure::of(MorkResult::BadState, "content is already loaded"));
         }
         let files = ContentFiles::read(source, assets_dir, notes)?;
         // SAFETY: from the caller; the block outlives what is placed in it, which is dropped before
         // it is given back.
-        let arena = unsafe { Arena::fill(block, len) }.ok_or_else(|| {
-            ContentFailure::of(MorkResult::BadBlock, MorkDecline::None, "the block is null or misaligned")
-        })?;
+        let arena = unsafe { Arena::fill(block, len) }
+            .ok_or_else(|| ContentFailure::of(MorkResult::BadBlock, "the block is null or misaligned"))?;
         let held = files.place(&arena)?;
         files.hold_to_budget(arena.used())?;
         self.content = Some(held);
@@ -312,6 +333,11 @@ impl Actors {
     /// The held content's record.
     pub fn content(&self) -> Option<&'static MorkContent> {
         self.content.as_ref().map(|held| held.content)
+    }
+
+    /// The held content's identity, and the cache entry it was loaded from.
+    pub fn held(&self) -> Option<(MorkContentIdentity, ContentOrigin)> {
+        self.content.as_ref().map(|held| (held.content.identity, held.origin))
     }
 
     /// The held content's day: its game time factor, start and phases.
@@ -333,12 +359,12 @@ impl Actors {
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
     ) -> Result<(usize, usize), MorkResult> {
-        let world =
-            session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         let content = self.content().ok_or(MorkResult::BadState)?;
         if content.identity != announcement.content {
             return Err(MorkResult::OtherContent);
         }
+        let world =
+            session::footprint(spec, &content.blocks).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         if spec.actors == 0 {
             return Ok((world, world));
         }

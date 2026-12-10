@@ -89,6 +89,103 @@ async fn join_and_leave_unread(
     })
 }
 
+/// A client past the server's announcement that neither joins nor declines: it asked for the
+/// content as often as it was told to, read what it was sent, and waits. Open until it is dropped
+/// or the server closes it.
+pub struct AtContentStage {
+    connection: Connection,
+    _streams: (SendStream, RecvStream),
+    endpoint: Endpoint,
+    /// The bytes of each payload the server sent.
+    pub payloads: Vec<usize>,
+}
+
+impl AtContentStage {
+    /// Leaves as a client does that gives the join up, closing the connection at once rather than
+    /// letting the server wait out its idle timeout.
+    pub async fn leave(self) {
+        super::close(&self.connection, CloseCode::Done);
+        self.endpoint.wait_idle().await;
+    }
+
+    /// Waits for the server to close the connection, and says how, if by a code of the protocol's.
+    pub async fn closed(&self) -> Option<CloseCode> {
+        match self.connection.closed().await {
+            ConnectionError::ApplicationClosed(closed) => CloseCode::from_code(closed.error_code.into_inner()),
+            _ => None,
+        }
+    }
+}
+
+/// A connection to a server that never opens its control stream, kept alive by its pings, so that
+/// only the server's own patience can end it. Open until it is dropped or the server closes it.
+pub struct Silent {
+    connection: Connection,
+    _endpoint: Endpoint,
+}
+
+impl Silent {
+    /// Waits for the server to close the connection.
+    pub async fn closed(&self) {
+        self.connection.closed().await;
+    }
+}
+
+/// Connects to the server at `address` as `player` and says nothing.
+pub async fn connect_silently(address: SocketAddr, player: &Credential) -> Result<Silent, Failure> {
+    let failed = |_| Failure(MorkFailure::Connect);
+    let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
+    let mut transport = TransportConfig::default();
+    transport.keep_alive_interval(Some(Duration::from_millis(500)));
+    let mut config = client_config(player);
+    config.transport_config(Arc::new(transport));
+    let connection =
+        endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
+    Ok(Silent { connection, _endpoint: endpoint })
+}
+
+/// Says hello to the server at `address` as `player`, reads its announcement, asks for its
+/// content on a control stream whose window takes `window` bytes, and reads nothing more: the
+/// server's send of a payload larger than the window waits on the client.
+pub async fn want_content_unread(
+    address: SocketAddr,
+    player: &Credential,
+    window: u32,
+) -> Result<AtContentStage, Failure> {
+    let mut transport = TransportConfig::default();
+    transport.stream_receive_window(VarInt::from_u32(window));
+    let (connection, mut send, mut recv, endpoint) = hello(address, player, transport).await?;
+    let mut bytes = Vec::new();
+    let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
+        return Err(Failure(MorkFailure::Protocol));
+    };
+    write_message(&mut send, &Message::ContentWant, &mut bytes).await?;
+    Ok(AtContentStage { connection, _streams: (send, recv), endpoint, payloads: Vec::new() })
+}
+
+/// Says hello to the server at `address` as `player`, reads its announcement, and asks for its
+/// content `wants` times, reading each answer, as a client of this core asks once: it then waits,
+/// joining nothing. Asking stops at the first answer that does not come.
+pub async fn want_content(address: SocketAddr, player: &Credential, wants: usize) -> Result<AtContentStage, Failure> {
+    let (connection, mut send, mut recv, endpoint) = hello(address, player, TransportConfig::default()).await?;
+    let mut bytes = Vec::new();
+    let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
+        return Err(Failure(MorkFailure::Protocol));
+    };
+    let mut payloads = Vec::new();
+    for _ in 0..wants {
+        if write_message(&mut send, &Message::ContentWant, &mut bytes).await.is_err() {
+            break;
+        }
+        match read_message(&mut recv, &mut bytes).await {
+            Ok(Message::SharedContent { payload }) => payloads.push(payload.len()),
+            Ok(_) => return Err(Failure(MorkFailure::Protocol)),
+            Err(_) => break,
+        }
+    }
+    Ok(AtContentStage { connection, _streams: (send, recv), endpoint, payloads })
+}
+
 /// Says hello to the server at `address` as `player` and declines what it announces for `reason`,
 /// telling it `detail`, as a client does that cannot play there; any reason, those this core's
 /// client does not send among them. Returns once the server has ended the session.
@@ -125,7 +222,17 @@ struct Welcomed {
 async fn hello(
     address: SocketAddr,
     player: &Credential,
+    transport: TransportConfig,
+) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
+    hello_speaking(address, player, transport, PROTOCOL_DIGEST).await
+}
+
+/// `hello`, saying it speaks the protocol of `protocol_digest`.
+async fn hello_speaking(
+    address: SocketAddr,
+    player: &Credential,
     mut transport: TransportConfig,
+    protocol_digest: u64,
 ) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
     let failed = |_| Failure(MorkFailure::Connect);
     let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
@@ -136,8 +243,22 @@ async fn hello(
     let connection =
         endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
     let (mut send, recv) = connection.open_bi().await?;
-    write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut Vec::new()).await?;
+    write_message(&mut send, &Message::Hello { protocol_digest }, &mut Vec::new()).await?;
     Ok((connection, send, recv, endpoint))
+}
+
+/// Says hello to the server at `address` as `player`, speaking the protocol of `protocol_digest`,
+/// on a control stream whose receive window is closed: the server can send it nothing, neither an
+/// announcement nor a decline, and only its own patience ends the connection.
+pub async fn hello_taking_nothing(
+    address: SocketAddr,
+    player: &Credential,
+    protocol_digest: u64,
+) -> Result<AtContentStage, Failure> {
+    let mut transport = TransportConfig::default();
+    transport.stream_receive_window(VarInt::from_u32(0));
+    let (connection, send, recv, endpoint) = hello_speaking(address, player, transport, protocol_digest).await?;
+    Ok(AtContentStage { connection, _streams: (send, recv), endpoint, payloads: Vec::new() })
 }
 
 /// Says hello and joins the server at `address` as `player`, on a connection with `transport`.
