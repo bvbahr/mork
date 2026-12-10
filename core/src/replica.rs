@@ -25,10 +25,15 @@
 //! beyond the view distance is therefore chunks kept behind, which a client that turns back finds
 //! still held.
 //!
+//! The light slots of the actors told of are lit from what the replica holds too (`lights`).
+//!
 //! Everything here runs on the API thread. The tables are laid in the session block when a
 //! session begins (D-VJ4AJBXXRDPTBKNA), which is loading, not play: playing allocates nothing.
 
 use std::time::Duration;
+
+mod lights;
+pub use lights::{Carried, LightSlotView, LitActor};
 
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
@@ -38,8 +43,8 @@ use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
 use crate::protocol::Refusal;
 use crate::session::{
-    ApiSide, ColumnJob, ColumnMode, Job, JobKind, MeshJob, MorkSessionSpec, NO_SLOT, PageHeader, SlotState, Task,
-    TopsChanged,
+    ApiSide, ColumnJob, ColumnMode, Job, JobKind, LIGHT_SLOTS, MeshJob, MorkSessionSpec, NO_SLOT, PageHeader,
+    SlotState, Task, TopsChanged,
 };
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
@@ -607,6 +612,7 @@ pub struct Tables<'a> {
     /// Entries whose mesh found no free pages, to be meshed again once pages are given back.
     out_of_pages: Worklist<'a>,
     pages: PageList<'a>,
+    lights: &'a mut [lights::LightSlot],
 }
 
 impl<'a> Tables<'a> {
@@ -636,6 +642,7 @@ impl<'a> Tables<'a> {
             retry_columns: Worklist::new(arena, columns)?,
             out_of_pages: Worklist::new(arena, chunks)?,
             pages: PageList::new(arena, spec.mesh_pages)?,
+            lights: arena.slice(LIGHT_SLOTS as usize, lights::LightSlot::default())?,
         })
     }
 
@@ -670,6 +677,7 @@ pub struct Replica {
     dying_columns: usize,
     /// The session is being given back: its jobs are cancelled and nothing new starts.
     ending: bool,
+    lights: lights::Lights,
     stats: MorkWorldStats,
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
     /// player aims at, which a build aimed before it shows is judged against the old world by.
@@ -712,6 +720,7 @@ impl Replica {
             pages_freed: false,
             dying_columns: 0,
             ending: false,
+            lights: lights::Lights::default(),
             stats: MorkWorldStats::default(),
             edits_shown,
         }
@@ -848,6 +857,7 @@ impl Replica {
         self.tables.free_entries.push(own);
         self.stats.chunks_wanted -= 1;
         self.stats.chunks_let_go += 1;
+        self.light_chunk_changed(pos);
         Ok(())
     }
 
@@ -1439,6 +1449,7 @@ impl Replica {
                 Task::Chunk(slot) => self.complete(slot),
                 Task::Mesh(mesh) => self.complete_mesh(mesh),
                 Task::Column(column) => self.complete_column(column),
+                Task::Light(light) => self.complete_light(light),
             }
         }
         self.try_again();
@@ -1446,6 +1457,7 @@ impl Replica {
         self.follow_view_distance();
         self.check_again();
         self.mesh_listed();
+        self.light_due();
     }
 
     /// Tries again the work that found no slot or no room in a queue. Work that finds none again
@@ -1508,6 +1520,7 @@ impl Replica {
 
     /// The chunk at `index` changed: it and each neighbour held next to it are due a new mesh.
     fn touch(&mut self, index: usize) {
+        self.light_chunk_changed(self.tables.entries[index].pos);
         for neighbour in self.tables.entries[index].neighbours {
             if neighbour != NO_ENTRY {
                 self.tables.entries[neighbour as usize].drawing.due = true;
@@ -1681,6 +1694,9 @@ impl Replica {
         // Looked up where they can be rather than looked for among all the entries, which is the
         // whole view distance: a join tops every column of it.
         let Column { pos, lit, .. } = self.tables.columns[column as usize];
+        if !changed.is_none() {
+            self.light_column_changed(pos, changed.lowest, changed.highest);
+        }
         for c in 0..NEIGHBOUR_COLUMNS {
             let [dx, dz] = neighbour_column_offset(c);
             for y in lit.0..=lit.1 {
@@ -1813,6 +1829,7 @@ mod tests {
     use crate::world::block::AIR;
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
+    use crate::world::light::carried_corner;
     use crate::world::sky::encode_heights;
     use std::alloc::{Layout, alloc_zeroed};
 
@@ -2618,6 +2635,185 @@ mod tests {
         let coarse = drawn_at(&mut replica, 2, 2);
         assert_ne!(coarse, coarsest, "the cell the block fills is drawn");
         assert_eq!(coarse, anew(&mut replica, 2, 2), "coarse");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The carrier the light tests tell of: a body one voxel across and `tall` high from `feet`,
+    /// its eye at its top, carrying a light of `level`.
+    fn carrier(id: u16, incarnation: u8, feet: VoxelPos, level: u8) -> LitActor {
+        use crate::world::light::Body;
+        let eye = VoxelPos::new(feet.x, feet.y + 3, feet.z);
+        LitActor { id, incarnation, body: Body { low: feet, high: eye }, eye, level }
+    }
+
+    /// Tells the replica of a frame of `actors`.
+    fn frame(replica: &mut Replica, actors: &[LitActor]) {
+        replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"));
+        for &actor in actors {
+            replica.light_actor(actor);
+        }
+    }
+
+    fn published(replica: &Replica) -> Vec<(u16, u8, Carried)> {
+        replica.light_slots().map(|view| (view.id, view.incarnation, view.carried)).collect()
+    }
+
+    /// The level a published carried light gives the voxel `at` of its grid.
+    #[allow(unsafe_code)]
+    fn grid_at(view: &LightSlotView, at: VoxelPos) -> u8 {
+        use crate::world::light::{CARRIED_GRID_SIDE, grid_index};
+        let corner = view.carried.corner;
+        let [x, y, z] = [at.x - corner.x, at.y - corner.y, at.z - corner.z]
+            .map(|c| usize::try_from(c).ok().filter(|&c| c < CARRIED_GRID_SIDE).expect("in the grid"));
+        // SAFETY: a published light's bytes are whole until the next pump.
+        unsafe { view.bytes.add(grid_index(x, y, z)).read() }
+    }
+
+    /// A voxel of the chunk at the origin with open air four voxels up from it, and beside it on +x
+    /// for two voxels: where a carrier stands and steps, and a wall goes beside its eye.
+    fn standing_place() -> VoxelPos {
+        let blocks = generated_at_origin();
+        let open = |x: usize, y: usize, z: usize| blocks[local_index(x, y, z)] == AIR;
+        (0..VOLUME)
+            .find(|&index| {
+                let (x, y, z) = local_xyz(index);
+                x + 2 < 16 && y + 4 <= 16 && (0..4).all(|up| (0..3).all(|dx| open(x + dx, y + up, z)))
+            })
+            .map(|index| ORIGIN.voxel(index))
+            .expect("the ground at the origin has open air above it somewhere")
+    }
+
+    #[test]
+    fn a_carried_light_is_published_whole_and_follows_its_carrier() {
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let walker = carrier(3, 1, feet, 8);
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the light published", |replica| !published(replica).is_empty());
+        let view = replica.light_slots().next().expect("published");
+        assert_eq!((view.id, view.carried.level, view.carried.corner), (3, 8, carried_corner(walker.eye)));
+        assert_eq!(grid_at(&view, walker.eye), 8, "full at the eye");
+        assert_eq!(grid_at(&view, VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z)), 7);
+        assert!(replica.actor_light(3).is_some(), "the actor light found with it");
+        assert_eq!(replica.light_changes(), (1, 1));
+        assert!(!replica.light_slots_taken(2), "a change not yet made cannot be taken");
+        assert!(replica.light_slots_taken(1));
+        assert_eq!(replica.light_changes(), (1, 0));
+
+        // Steps along +x: published anew, in the other buffer, around where it is now.
+        let first = view.carried;
+        let stepped = carrier(3, 1, VoxelPos::new(feet.x + 1, feet.y, feet.z), 8);
+        frame(&mut replica, &[stepped]);
+        assert_eq!(published(&replica), [(3, 1, first)], "what is published stays until the next is done");
+        advance_until(&mut replica, "the step published", |replica| {
+            published(replica).first().is_some_and(|(_, _, carried)| carried.corner == carried_corner(stepped.eye))
+        });
+        let view = replica.light_slots().next().expect("published");
+        assert_ne!(view.carried.buffer, first.buffer, "written beside the one published");
+        assert_eq!(grid_at(&view, stepped.eye), 8);
+        assert_eq!(replica.light_changes(), (2, 1));
+
+        // Put away: withdrawn at once, while the actor keeps its slot and the light it stands in.
+        frame(&mut replica, &[LitActor { level: 0, ..stepped }]);
+        assert_eq!(published(&replica), []);
+        assert_eq!(replica.light_changes(), (3, 1));
+        assert!(replica.actor_light(3).is_some());
+        advance_until(&mut replica, "nothing under way", |replica| {
+            replica.tables.lights.iter().all(|slot| slot.job.is_none())
+        });
+        assert_eq!(published(&replica), [], "a job done after it was put away brings it back no more");
+        assert!(replica.tables.pins.iter().all(|&pins| pins == 0), "the jobs read the chunk held and are done with it");
+        assert!(replica.tables.columns.iter().all(|column| column.pins == 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_block_placed_beside_a_carried_light_casts_its_shadow() {
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let walker = carrier(3, 1, feet, 8);
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the light published", |replica| !published(replica).is_empty());
+        let wall = VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z);
+        let beyond = VoxelPos::new(wall.x + 1, wall.y, wall.z);
+        let view = replica.light_slots().next().expect("published");
+        assert_eq!((grid_at(&view, wall), grid_at(&view, beyond)), (7, 6));
+
+        let mut blocks = generated_at_origin();
+        let stone = crate::content::tests_support::test_block("stone");
+        blocks[wall.index()] = stone;
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        let index = u16::try_from(wall.index()).expect("a chunk's voxel");
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, block: stone, hash }));
+        advance_until(&mut replica, "the shadow published", |replica| {
+            replica.light_slots().next().is_some_and(|view| grid_at(&view, wall) == 0)
+        });
+        let view = replica.light_slots().next().expect("published");
+        assert!(grid_at(&view, beyond) < 6, "lit around the wall, from farther");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_light_job_done_late_is_published_only_for_the_actor_it_was_for() {
+        clock::start();
+        // No chunk held and no worker yet: the jobs wait in the queue, lighting open air.
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        let (a, b) = (carrier(1, 1, far, 8), carrier(2, 1, VoxelPos::new(far.x + 40, far.y, far.z), 12));
+        frame(&mut replica, &[a, b]);
+        replica.advance();
+        assert!(replica.tables.lights[..2].iter().all(|slot| slot.job.is_some()), "both are being lit");
+        // A moves on and is replaced by another given its id, and B moves on, all before a job is done.
+        let moved_b = carrier(2, 1, VoxelPos::new(far.x + 41, far.y, far.z), 12);
+        let a2 = carrier(1, 2, VoxelPos::new(far.x, far.y + 2, far.z), 5);
+        frame(&mut replica, &[moved_b, a2]);
+        replica.advance();
+        assert_eq!(published(&replica), [], "nothing is published before its job is done");
+
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        advance_until(&mut replica, "the jobs done", |replica| {
+            let got = published(replica);
+            got.len() == 2
+                && got.iter().all(|&(id, _, carried)| {
+                    carried.corner == carried_corner(if id == 1 { a2.eye } else { moved_b.eye })
+                })
+        });
+        assert_eq!(replica.stats().jobs_orphaned, 1, "the job for the A replaced is dropped");
+        let levels: Vec<_> =
+            published(&replica).iter().map(|&(id, incarnation, carried)| (id, incarnation, carried.level)).collect();
+        assert_eq!(levels, [(1, 2, 5), (2, 1, 12)]);
+        assert_eq!(replica.actor_light(2).map(|lit| lit.sky), Some(15), "open air under open sky");
+
+        // B leaves the frame: withdrawn at once.
+        frame(&mut replica, &[a2]);
+        assert_eq!(published(&replica).len(), 1);
+        assert_eq!(replica.actor_light(2), None);
+
+        // Every actor a frame can tell of has a slot.
+        let crowd: Vec<_> = (0..LIGHT_SLOTS)
+            .map(|n| {
+                let n = i32::try_from(n).expect("few");
+                carrier(u16::try_from(n + 10).expect("few"), 1, VoxelPos::new(far.x + 3 * n, far.y, far.z), 8)
+            })
+            .collect();
+        frame(&mut replica, &crowd);
+        advance_until(&mut replica, "every slot lit", |replica| published(replica).len() == LIGHT_SLOTS as usize);
+        replica.light_actor(carrier(99, 1, far, 8));
+        assert!(replica.actor_light(99).is_none(), "an actor past the frame's count is not told of");
+
+        // The session ends with jobs under way: it is given back once they are done.
+        let moved: Vec<_> = crowd.iter().map(|&actor| LitActor { level: 9, ..actor }).collect();
+        frame(&mut replica, &moved);
+        replica.advance();
+        replica.begin_end();
+        advance_until(&mut replica, "the session given back", |replica| replica.pool.is_quiet());
+        assert!(replica.finish_end());
 
         pool.stop();
         worker.join().expect("the worker ends");
