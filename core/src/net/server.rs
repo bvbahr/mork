@@ -109,19 +109,9 @@ impl Traffic {
     /// Kilobits a second the connection has sent since its QUIC handshake; zero before it has an age.
     #[must_use]
     pub fn sent_kbit_per_s(&self) -> u64 {
-        Self::kbit_per_s(self.sent_bytes, self.age)
-    }
-
-    /// The same rate over the time between two readings of one connection.
-    #[must_use]
-    pub fn sent_kbit_per_s_since(&self, earlier: &Self) -> u64 {
-        Self::kbit_per_s(self.sent_bytes.saturating_sub(earlier.sent_bytes), self.age.saturating_sub(earlier.age))
-    }
-
-    fn kbit_per_s(bytes: u64, age: Duration) -> u64 {
         // Bits per millisecond are kilobits per second.
-        let millis = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
-        (bytes * 8).checked_div(millis).unwrap_or(0)
+        let millis = u64::try_from(self.age.as_millis()).unwrap_or(u64::MAX);
+        (self.sent_bytes * 8).checked_div(millis).unwrap_or(0)
     }
 }
 

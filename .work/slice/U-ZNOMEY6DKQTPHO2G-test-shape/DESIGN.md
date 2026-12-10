@@ -277,7 +277,7 @@ Two suite tests and the measured scenario use it:
 | | `world::crowd` (suite, debug) | `world::viewer` (suite, debug) | `scenario::world` (measured, release, ignored) |
 |---|---|---|---|
 | Players | 8 at 40 × 24 | 1 at 128 m × 48 m | the viewer plus 7 at 40 × 24 |
-| Phases | join (four strangers, four known, the last among seven idle); open (all eight at once); walk (300 ticks from chunk edges, diverging); gather then build (240 ticks); leave | join to playable; the six-chunk straight walk by `look_from` (world.rs:1395); edit drawn | join; open; walk; build; desk (a tick full of fresh-chunk edits at the cap); the viewer's walk and edit drawn |
+| Phases | join (eight strangers, then the eight again as known players); open (all eight at once); join among (the last left, and a fresh client joins among the seven idle); build (240 ticks, each player in its own chunk, so no gather); walk (300 ticks from the spawn spacing, diverging); leave | join to playable; the six-chunk straight walk by `look_from`; edit drawn | join; open; stand; build; walk; desk (a tick full of fresh-chunk edits at the cap); the viewer's join among the seven, walk and edit drawn |
 | Asserts | the **K** and **P** rows above | the same | nothing: it prints `figure` lines |
 | Runs | beside `world::viewer` under nextest; own override `terminate-after = 30` (300 s) | beside `world::crowd` | on the reference machine only |
 

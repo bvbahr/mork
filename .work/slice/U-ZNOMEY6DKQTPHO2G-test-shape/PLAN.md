@@ -52,15 +52,16 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 - [x] **4c. Races.** Terrain waits on the server having sent every answer the centre's want is owed (`chunks_served`), which is stronger than the conditioner's count DESIGN named and needs no link latency: the answers and the refusals share one ordered stream. The inbox test waits on the core's count of answers that waited for a buffer (`Shared::parks_waited`, test builds only).
   - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the server's served count; `leaving_while_answers_…` on the core's `parks_waited`; prune-builds-test.sh's FIFO.
   - Done when: they leave the allowlist.
-- [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**
+- [ ] **5. `support::world`, `world::crowd` and `world::viewer`.** The dig's clean and lossy tests stay: the crowd's build phase holds neither the clients' agreement on every chunk, nor a settle per round, nor a lossy link. The targets are held by `harness suite-targets` in test.sh on CI, beside the 105 s hold, as the summary step fails no job (`continue-on-error`, step 3); `suite-times` shows them. The inbox test went: its one leak a plant could reach, the reader's channel left unfreed, it did not see, and the core test above it does.
   - Work:
     - First, a prototype of the two tests run on CI. Their time target is set from that run, 1.5 × its time, pinned in a tracked file `suite-times` reads and written here; it moves only in a reviewed commit with its reason (C4). The median of main's last 5 runs is shown beside it, not gated.
     - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
     - `scenario::world` (ignored) printing every figure DESIGN lists.
     - `Traffic::sent_kbit_per_s_since` goes with the tests that compare its `u64`, so no rate over wall time is left to compare.
     - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest). The session's end waiting for its aborted reader is held by a core test of its own (`client.rs` `a_reader_aborted_while_it_runs_has_its_buffer_freed`), not by this one.
-    - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its pinned target.
-    - The `world` nextest override; the priority-10 override revisited.
+    - `suite-times` printing the phases and crowd's and viewer's targets, and `suite-targets` failing CI's run when either is over its pinned target (.config/test-targets.txt).
+    - The `world` nextest override; the priority-10 override revisited: it goes, crowd and viewer alone start first.
+    - The three allocation tests renamed for what they hold, the lead's word (STATE, Harvest).
     - The allowlist down to its "4a, then 6" section, which step 6 empties.
     - The `measure` marker in the wall check (the owner's answer on drive-calls/2026-12-10-test-shape-markers), with its plant in wall-check-test.sh: put on `players_limit`'s nine lines as comments with no change to the trial, which leave the allowlist's heading of their own, and on `scenario::world`'s readings.
     - The decision gains the ref `server/tests/support/world.rs`.
