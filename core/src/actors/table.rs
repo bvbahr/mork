@@ -35,6 +35,32 @@ pub struct MorkPlacement {
     pub yaw: f32,
 }
 
+/// Where the player looks out from in first person: the camera's eye, the heading it faces, in radians about +y
+/// from +z toward +x, and the radians above level it looks, at most a quarter turn either way.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkFirstPersonEye {
+    pub position: MorkPosition,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl MorkFirstPersonEye {
+    /// Whether every number is one a pose can take.
+    pub fn is_valid(&self) -> bool {
+        self.position.is_valid() && self.yaw.is_finite() && self.pitch.abs() <= FRAC_PI_2_F32
+    }
+}
+
+const FRAC_PI_2_F32: f32 = std::f32::consts::FRAC_PI_2;
+
+/// The actor a pump draws as seen from its own eyes, and the eye it is seen from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FirstPerson {
+    pub actor: MorkActorHandle,
+    pub eye: MorkFirstPersonEye,
+}
+
 /// The palette rows of one kind.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -191,13 +217,15 @@ impl Actor {
         ActorInput { common, figure }
     }
 
+    /// Advances the clocks by `dt` seconds, and the position by the velocity unless it is `placed` each pump by the
+    /// one who knows better, as the first person's own row is.
     #[allow(clippy::cast_possible_truncation)] // a step of one frame, in metres
-    fn advance(&mut self, kind: &Kind<'_>, dt: f64) {
+    fn advance(&mut self, kind: &Kind<'_>, dt: f64, placed: bool) {
         let travelled = self.motion.speed() * dt;
         let step = self.motion.velocity.map(|speed| (f64::from(speed) * dt) as f32);
         // A step the position cannot take, past the world's edge or longer than one move may be,
         // leaves the actor where it stands.
-        if let Some(moved) = self.position.moved(step) {
+        if let Some(moved) = self.position.moved(step).filter(|_| !placed) {
             self.position = moved;
         }
         self.idle_time += dt;
@@ -502,15 +530,35 @@ impl<'a> Table<'a> {
         Ok(actor.input(&rigs.kinds[actor.kind]))
     }
 
-    /// Advances every actor by `dt` seconds, composes it, and writes the view relative to `camera`.
+    /// Advances every actor by `dt` seconds, composes it, and writes the view relative to `camera`. The actor of
+    /// `first_person`, if it is a doll, is drawn as seen from its eye: it faces the eye's yaw and looks along its
+    /// pitch, stands where it was last placed, as the eye does over it, its row shifted level so that its posed eye
+    /// lies straight below or above the eye, and its hidden bones collapsed. Any other actor, and that one without
+    /// an eye, is drawn whole where it walks.
     #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
-    pub fn pump(&mut self, rigs: &Rigs<'_>, dt: f32, camera: MorkPosition) -> Result<(), ActorError> {
-        if !(dt.is_finite() && dt >= 0.0 && camera.is_valid()) {
+    pub fn pump(
+        &mut self,
+        rigs: &Rigs<'_>,
+        dt: f32,
+        camera: MorkPosition,
+        first_person: Option<FirstPerson>,
+    ) -> Result<(), ActorError> {
+        if !(dt.is_finite() && dt >= 0.0 && camera.is_valid()) || first_person.is_some_and(|it| !it.eye.is_valid()) {
             return Err(ActorError::BadArgument);
         }
         let dt = f64::from(dt);
-        for actor in self.slots.iter_mut().filter_map(|slot| slot.actor.as_mut()) {
-            actor.advance(&rigs.kinds[actor.kind], dt);
+        // The slot of the actor seen from its eye, and the eye.
+        let seen_from = first_person.and_then(|FirstPerson { actor, eye }| {
+            self.actor(actor).ok()?;
+            Some((actor.slot as usize, eye))
+        });
+        for (slot, entry) in self.slots.iter_mut().enumerate() {
+            let Some(actor) = entry.actor.as_mut() else { continue };
+            let eye = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
+            if let Some(eye) = eye {
+                (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
+            }
+            actor.advance(&rigs.kinds[actor.kind], dt, eye.is_some());
         }
         let mut row = 0;
         for (index, kind) in rigs.kinds.iter().enumerate() {
@@ -519,6 +567,18 @@ impl<'a> Table<'a> {
             for (slot, entry) in self.slots.iter().enumerate() {
                 let Some(actor) = entry.actor.as_ref().filter(|actor| actor.kind == index) else { continue };
                 kind.figure.compose(&actor.input(kind), &mut self.scratch, xforms);
+                let mut offset = camera.to(&actor.position);
+                let seen = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
+                if let (Some(eye), Figure::Doll(doll)) = (seen, &kind.figure) {
+                    let [x, _, z] = doll.posed_eye(xforms);
+                    doll.hide_for_first_person(xforms);
+                    let (sin, cos) = f64::from(actor.motion.heading).sin_cos();
+                    // The posed eye turned into the world as the renderer turns the row (`MorkPlacement::yaw`).
+                    let (eye_x, eye_z) = (cos * x + sin * z, cos * z - sin * x);
+                    let [to_x, _, to_z] = camera.to(&eye.position);
+                    offset[0] = to_x - eye_x as f32;
+                    offset[2] = to_z - eye_z as f32;
+                }
                 let palette = &mut self.palette[row * self.row_floats..][..xforms.len() * FLOATS_PER_BONE];
                 for (out, BoneXform { r, t }) in
                     palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter())
@@ -530,7 +590,7 @@ impl<'a> Table<'a> {
                         out[axis * 4 + 3] = t[axis] as f32;
                     }
                 }
-                self.placements[row] = MorkPlacement { offset: camera.to(&actor.position), yaw: actor.motion.heading };
+                self.placements[row] = MorkPlacement { offset, yaw: actor.motion.heading };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
                 row += 1;
             }

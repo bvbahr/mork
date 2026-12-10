@@ -64,7 +64,7 @@ int main(int argc, char **argv)
         walk_pitch(&walk, options.pitch_turns);
     }
     walk_pace(&walk, options.pace);
-    bool keys_held = false;
+    walk_script(&walk, options.held_keys);
     uint64_t stepped_ns = now_ns();
     bool pumped = true;
     bool walked = true;
@@ -83,12 +83,6 @@ int main(int argc, char **argv)
         stepped_ns = now;
         if ((options.walks || builds) && visit.stage == VISIT_LISTEN) {
             const MorkView *view = mork_core_view(host.core);
-            if (!keys_held && view->player.tick > 0 && view->player.grounded != 0) {
-                for (int key = 0; key < WALK_KEYS; key++) {
-                    walk_key(&walk, (WalkKey)key, (options.held_keys & (1u << key)) != 0);
-                }
-                keys_held = true;
-            }
             if (view->player.tick == 0) {
                 dig_rest(&dig);
             } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {

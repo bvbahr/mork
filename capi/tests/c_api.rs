@@ -33,7 +33,7 @@ use mork_capi::{
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::{STAMP_FILE, Stamp};
-use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
+use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkRemoteEasing, SharedContent};
 use mork_core::folders;
@@ -1661,15 +1661,26 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
         assert_eq!(mork_core_actor_start_flinch(core, first), MorkResult::Ok);
         assert_eq!(mork_core_actor_set_head_yaw(core, first, 0.4), MorkResult::Ok);
         assert_eq!(mork_core_actor_set_head_yaw(core, first, f32::NAN), MorkResult::BadArgument);
-        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, &raw const at), MorkResult::Ok);
-        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, null()), MorkResult::BadArgument);
+        // With no player of its own told of, an eye draws every actor whole; an eye that is not finite is an error.
+        let eye = MorkFirstPersonEye { position: at, yaw: 0.5, pitch: -0.3 };
+        assert_eq!(mork_core_actors_pump(core, 0.0, &raw const at, &raw const eye), MorkResult::Ok);
+        for bad in [
+            MorkFirstPersonEye { yaw: f32::NAN, ..eye },
+            MorkFirstPersonEye { pitch: f32::INFINITY, ..eye },
+            MorkFirstPersonEye { pitch: 1.6, ..eye },
+            MorkFirstPersonEye { position: MorkPosition { offset: [f32::NAN, 0.0, 0.0], ..at }, ..eye },
+        ] {
+            assert_eq!(mork_core_actors_pump(core, 0.0, &raw const at, &raw const bad), MorkResult::BadArgument);
+        }
+        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, &raw const at, null()), MorkResult::Ok);
+        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, null(), null()), MorkResult::BadArgument);
     }
     let mut view = std::mem::MaybeUninit::<MorkActorsView>::uninit();
     // SAFETY: the handle is live and `view` valid for a write.
     assert_eq!(unsafe { mork_core_actors_view(core, view.as_mut_ptr()) }, MorkResult::Ok);
     // SAFETY: written on Ok.
     let view = unsafe { view.assume_init() };
-    assert_eq!((view.rows, view.kind_count, view.pumps), (2, kinds, 1));
+    assert_eq!((view.rows, view.kind_count, view.pumps), (2, kinds, 2));
     let mut timed = MaybeUninit::<MorkSummary>::uninit();
     // SAFETY: the handle is live and `timed` valid for a write.
     let result = unsafe { mork_core_timing_summary(core, MorkTiming::ActorsPump as u32, timed.as_mut_ptr()) };
@@ -1684,7 +1695,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
         assert_eq!(mork_core_actor_despawn(core, first), MorkResult::Ok);
         assert_eq!(mork_core_actor_despawn(core, first), MorkResult::StaleHandle);
         assert_eq!(mork_core_session_end(core), MorkResult::Ok);
-        let after = mork_core_actors_pump(core, 0.0, &raw const at);
+        let after = mork_core_actors_pump(core, 0.0, &raw const at, null());
         assert_eq!(after, MorkResult::BadState, "the table went with the session");
     }
     pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);

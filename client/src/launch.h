@@ -60,9 +60,9 @@ typedef struct Options {
     uint64_t seed;
     /* The headless client crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
-    /* The headless client's player, driven as a player at the keys drives one, which it tells the
-       server every tick of the visit so that others see it: the scenarios play pitched and walking
-       players with it. `pitch_turns` is how far above level it looks, in turns (below when
+    /* The client's player, driven as a player at the keys drives one, which the headless client
+       tells the server every tick of the visit so that others see it: the scenarios play pitched and
+       walking players with it, the windowed client's seen from its eyes (`eyes`). `pitch_turns` is how far above level it looks, in turns (below when
        negative); `held_keys` the keys it holds, a bit for each WalkKey, from once it first stands on
        the ground; `pace` how far it pushes the movement keys, a share of the way (walk.h), 1 unless
        given. Any of them sets `walks`; without it, or builds, the client tells the server nothing.
@@ -77,6 +77,10 @@ typedef struct Options {
        the default beside the client, without which it plays with no actors (`assets_given`). */
     const char *assets_dir;
     bool assets_given;
+    /* The windowed client's scripted run (--shot or --ticks) sees from the player's eyes, as a run for
+       play does, its own body drawn below them, while it flies no viewpoint and its visit ends as any
+       scripted run's: the scenarios show the first-person view with it. */
+    bool eyes;
     /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
     uint32_t actors;
     bool actors_given;

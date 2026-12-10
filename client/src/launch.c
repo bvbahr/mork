@@ -212,6 +212,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!number_flag(argc, argv, &i, &options->seed)) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--eyes") == 0) {
+            options->eyes = true;
         } else if (strcmp(argv[i], "--crash-test") == 0) {
             options->crash_test = true;
         } else if (strcmp(argv[i], "--pitch") == 0) {
@@ -241,7 +243,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
-                        "[--pitch TURNS (headless)] [--hold KEY,... (headless)] [--pace SHARE (headless)] "
+                        "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--eyes (windowed)] "
                         "[--actors N] ADDRESS\n",
                 argv[0]);
         return false;
@@ -249,6 +251,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     if (options->viewpoint_shots_dir != nullptr && options_for_play(options)) {
         fprintf(stderr, "--viewpoint-shots needs --shot or --ticks: a run for play sees from the player's eyes and "
                         "flies no viewpoints\n");
+        return false;
+    }
+    if (options->eyes && (options_for_play(options) || options->viewpoint_shots_dir != nullptr)) {
+        fprintf(stderr, "--eyes needs --shot or --ticks and no --viewpoint-shots: it sees a scripted run from the "
+                        "player's eyes, as a run for play always does, and flies no viewpoints\n");
         return false;
     }
     if (options->player_dir == nullptr) {

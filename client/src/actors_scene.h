@@ -18,7 +18,7 @@ typedef struct ActorsScene {
     /* Whether the crowd was spawned. */
     bool started;
     Crowd crowd;
-    /* The actors the session's table holds at most: the crowd and the other players. */
+    /* The actors the session's table holds at most: the crowd and the players, this one among them. */
     uint32_t capacity;
     ActorsRenderer renderer;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
@@ -35,7 +35,7 @@ typedef struct ActorsScene {
    once the graphics context exists. */
 bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir);
 
-/* Makes room for a crowd of `count`, of `kind` (crowd.h), and `remotes` other players the server
+/* Makes room for a crowd of `count`, of `kind` (crowd.h), and `remotes` players the server
    tells of, lit and fogged as `view` says, which must outlive the scene. False, after saying why on
    stderr, when there is no memory for it. */
 bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
@@ -43,8 +43,11 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint3
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
-   and composed as seen from `eye`. False, after saying why on stderr, on any error. */
-bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye);
+   and composed as seen from `eye`, the player's own drawn as seen from its eyes when the camera is
+   in them, `first_person`, or whole when it is nullptr. False, after saying why on stderr, on any
+   error. */
+bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye,
+                         const MorkFirstPersonEye *first_person);
 
 /* With no actor call since the update, among the frame's uploads (gpu.h): this frame's composition,
    if there is one. */

@@ -9,6 +9,7 @@ use mork_core::actors::manifest::Manifest;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Figure;
 use mork_core::actors::stamp::STAMP_FILE;
+use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_core::movement::{MAX_PITCH, pitch_radians};
@@ -55,9 +56,19 @@ fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes:
 }
 
 fn advance(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f32) {
-    // Match Actors::pump, including its order.
-    remotes.advance(table, dt);
-    table.pump(rigs, dt, CAMERA).expect("pump");
+    // Match Actors::pump with no first-person eye, including its order.
+    remotes.advance(table, dt, false);
+    table.pump(rigs, dt, CAMERA, None).expect("pump");
+}
+
+/// The entry of the actor of `id`.
+fn entry(remotes: &Remotes, id: u16) -> &Remote {
+    remotes.entries.iter().find(|remote| remote.id == id).expect("an entry")
+}
+
+/// The row the table drew `handle` in.
+fn row_of(table: &Table<'_>, handle: MorkActorHandle) -> usize {
+    table.row_handles().iter().position(|row| *row == handle).expect("drawn")
 }
 
 #[test]
@@ -92,18 +103,19 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             let bytes = snapshot(tick, &[own, remote]);
             assert_eq!(receive(&mut left, rigs, a, &bytes), Some(own.state));
             assert_eq!(receive(&mut right, rigs, b, &bytes), Some(own.state));
-            let ah = left.entries[0].handle;
-            let bh = right.entries[0].handle;
+            let ah = entry(&left, 1).handle;
+            let bh = entry(&right, 1).handle;
             assert_ne!(ah, bh);
             for frame in 1..=3u8 {
                 advance(&mut left, rigs, a, 1.0 / 60.0);
                 advance(&mut right, rigs, b, 1.0 / 60.0);
-                assert_eq!(a.rows(), 1, "own actor is not drawn");
-                assert_eq!(b.rows(), 1);
+                assert_eq!(a.rows(), 2, "the own actor is drawn beside the other");
+                assert_eq!(b.rows(), 2);
                 assert_eq!(a.position_of(ah), b.position_of(bh), "position at tick {tick}");
-                assert_eq!(a.placements()[0].yaw, heading_radians(yaw));
-                assert_eq!(a.placements(), b.placements(), "placements at tick {tick}");
-                assert_eq!(a.palette_row(0), b.palette_row(0), "palettes at tick {tick}");
+                let (ar, br) = (row_of(a, ah), row_of(b, bh));
+                assert_eq!(a.placements()[ar].yaw, heading_radians(yaw));
+                assert_eq!(a.placements()[ar], b.placements()[br], "placements at tick {tick}");
+                assert_eq!(a.palette_row(ar), b.palette_row(br), "palettes at tick {tick}");
                 let ai = a.input_of(rigs, ah).expect("left input");
                 let bi = b.input_of(rigs, bh).expect("right input");
                 let speed = f64::from(velocity[0]).hypot(f64::from(velocity[2]));
@@ -127,7 +139,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 if let Some(Action { kind, seconds }) = doll.action {
                     struck.push((kind, (seconds * 60.0).round()));
                 }
-                assert_eq!(left.entries[0].told, right.entries[0].told);
+                assert_eq!(entry(&left, 1).told, entry(&right, 1).told);
             }
             state.position = state.position.moved(velocity.map(|v| v * 0.05)).expect("short step");
         }
@@ -221,5 +233,57 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
         assert!(remotes.entries.is_empty());
         assert_eq!(table.rows(), 0);
         assert!(table.position_of(new).is_err());
+    });
+}
+
+/// The player's own actor is a row like any other's; seen from its eyes it stands where the server last said, its
+/// strike starts at the click and the server's echo of it does not start it again, and its head is not drawn.
+#[test]
+#[allow(clippy::float_cmp)] // times stepped exactly, and a position placed as told
+fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_click() {
+    with_tables(|rigs, table, _, kind| {
+        let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 }), TICK_HZ);
+        let state = ActorState { position: CAMERA, velocity: [0.0, 0.0, 3.0], grounded: true, ..ActorState::default() };
+        let mut own = ActorWire { id: OWN, incarnation: 0, kind, state, last_build: None };
+        assert_eq!(receive(&mut remotes, rigs, table, &snapshot(1, &[own])), Some(own.state));
+        let handle = remotes.own().expect("the own actor has an entry");
+        advance(&mut remotes, rigs, table, 0.05);
+        assert_eq!(table.rows(), 1, "the own actor is drawn");
+        assert_ne!(table.position_of(handle), Ok(CAMERA), "seen from outside, it is carried as any player");
+
+        let Figure::Doll(doll) = &rigs.kinds[usize::from(kind)].figure else { panic!("a doll") };
+        let eye =
+            MorkFirstPersonEye { position: CAMERA.moved([0.0, 1.708, 0.0]).expect("a step"), yaw: 0.3, pitch: -0.4 };
+        let from_its_eyes = |remotes: &mut Remotes, table: &mut Table<'_>, dt: f32| {
+            remotes.advance(table, dt, true);
+            let first_person = remotes.own().map(|actor| FirstPerson { actor, eye });
+            table.pump(rigs, dt, CAMERA, first_person).expect("pump");
+        };
+        let playing = |table: &Table<'_>| match table.input_of(rigs, handle).expect("a live doll").figure {
+            FigureInput::Doll(doll) => doll.action,
+            FigureInput::Mob(_) => unreachable!("a doll"),
+        };
+        for _ in 0..3 {
+            from_its_eyes(&mut remotes, table, 0.05);
+            assert_eq!(table.position_of(handle), Ok(CAMERA), "where the server said, neither eased nor carried");
+        }
+        let row = table.palette_row(0);
+        let head = doll.eye.bone;
+        assert!(row[head * 12..][..12].iter().enumerate().all(|(at, value)| at % 4 == 3 || *value == 0.0));
+        assert_eq!(table.placements()[0].yaw, eye.yaw, "it faces the eye's way");
+
+        remotes.start_own_action(table, BuildKind::Break);
+        assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds: 0.0 }), "at the click");
+        from_its_eyes(&mut remotes, table, 0.0625);
+        // The server's echo, some ticks on, is what this client started: it plays on by frame time.
+        own.last_build = Some(LastBuild { kind: BuildKind::Break, age: 3 });
+        receive(&mut remotes, rigs, table, &snapshot(2, &[own]));
+        from_its_eyes(&mut remotes, table, 0.0625);
+        assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds: 0.125 }), "not started again");
+        // Nor does a strike told of the own actor that this client did not start, say on rejoining.
+        own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 0 });
+        receive(&mut remotes, rigs, table, &snapshot(3, &[own]));
+        from_its_eyes(&mut remotes, table, 0.05);
+        assert_eq!(playing(table).map(|action| action.kind), Some(BuildKind::Break));
     });
 }

@@ -411,11 +411,16 @@ impl ScriptedClient {
     /// of the actors: each call is a sixtieth of a second on, in which they ease toward the server's.
     pub fn others(&mut self) -> Vec<[f32; 3]> {
         let at = self.player().position;
-        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
-        let view = self.core().actors().expect("the core runs").view().expect("a session holds actors");
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let view = actors.view().expect("a session holds actors");
         // SAFETY: the view is valid until the next actors call, and this reads it at once.
-        let placements = unsafe { std::slice::from_raw_parts(view.placements, view.rows as usize) };
-        placements.iter().map(|placement| placement.offset).collect()
+        let (placements, handles) = unsafe {
+            let rows = view.rows as usize;
+            (std::slice::from_raw_parts(view.placements, rows), std::slice::from_raw_parts(view.handles, rows))
+        };
+        let own = actors.own();
+        placements.iter().zip(handles).filter(|(_, handle)| Some(**handle) != own).map(|(at, _)| at.offset).collect()
     }
 
     /// How each other player's figure is drawn after a frame of the actors, as `others` steps it: the lowest
@@ -424,25 +429,30 @@ impl ScriptedClient {
     /// placement. A yaw turns about the vertical, so it moves neither.
     pub fn others_heights(&mut self) -> Vec<[f32; 2]> {
         let at = self.player().position;
-        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
         let actors = &*self.core().actors().expect("the core runs");
         let view = actors.view().expect("a session holds actors");
         let (rows, row_floats) = (view.rows as usize, view.row_floats as usize);
+        let own = actors.own();
         // SAFETY: the view is valid until the next actors call, and this reads it at once; its kind ranges
         // and its rows' placements and palette rows are as long as it says.
-        let (kinds, placements, palette) = unsafe {
+        let (kinds, placements, palette, handles) = unsafe {
             (
                 std::slice::from_raw_parts(view.kinds, view.kind_count as usize),
                 std::slice::from_raw_parts(view.placements, rows),
                 std::slice::from_raw_parts(view.palette, rows * row_floats),
+                std::slice::from_raw_parts(view.handles, rows),
             )
         };
-        let mut heights = vec![[0.0; 2]; rows];
+        let mut heights = vec![None; rows];
         for (kind, range) in kinds.iter().enumerate() {
             let mesh = actors.mesh(u32::try_from(kind).expect("a kind number fits")).expect("a loaded kind");
             // SAFETY: the mesh is valid while the content is held, which it is until the session ends.
             let vertices = unsafe { std::slice::from_raw_parts(mesh.vertices, mesh.vertex_count as usize) };
             for row in range.first_row as usize..(range.first_row + range.rows) as usize {
+                if Some(handles[row]) == own {
+                    continue;
+                }
                 let bones = &palette[row * row_floats..(row + 1) * row_floats];
                 let lift = placements[row].offset[1];
                 let [low, high] = vertices.iter().fold([f32::MAX, f32::MIN], |[low, high], vertex| {
@@ -451,10 +461,10 @@ impl ScriptedClient {
                     let up = r1[0] * x + r1[1] * y + r1[2] * z + r1[3] + lift;
                     [low.min(up), high.max(up)]
                 });
-                heights[row] = [low, high];
+                heights[row] = Some([low, high]);
             }
         }
-        heights
+        heights.into_iter().flatten().collect()
     }
 
     /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.
@@ -466,10 +476,14 @@ impl ScriptedClient {
     /// may hear a newer one.
     pub fn others_inputs_told(&mut self) -> (Vec<ActorInput>, u64) {
         let MorkPlayer { position: at, tick, .. } = self.player();
-        assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
         let actors = self.core().actors().expect("the core runs");
-        let rows = actors.view().expect("a session holds actors").rows as usize;
-        ((0..rows).map(|row| actors.input_at(row).expect("a drawn row")).collect(), tick)
+        let view = actors.view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        let handles = unsafe { std::slice::from_raw_parts(view.handles, view.rows as usize) };
+        let own = actors.own();
+        let others = handles.iter().enumerate().filter(|(_, handle)| Some(**handle) != own);
+        (others.map(|(row, _)| actors.input_at(row).expect("a drawn row")).collect(), tick)
     }
 
     /// Ends the world session without waiting, and pumps until the core has given the block back.

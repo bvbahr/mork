@@ -19,19 +19,25 @@ success_criteria:
 Avatar step 6 (slice/avatar PLAN and DESIGN §4): the own player is drawn as the full doll in first person, with the camera at its posed eye, and its own action shows at the click.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the own actor as a table row (Remotes stops skipping it); `mork_core_actors_pump`'s nullable `MorkFirstPersonEye`;
+the horizontal anchor of the posed eye; the collapse of `dolls.json`'s `first_person.hides`, checked at load; the own
+strike started at the click (`State::send_input`) and its echo ignored; the near plane's corner held inside
+`FIRST_PERSON_CLEARANCE_METRES` at view content's load, and `near_m` 0.05; the sweep test; the windowed client's eye
+and its `--eyes` scripted run; the first-person shots.
+Out: the region mask (dressing); hiding in a shadow pass (slice 10); judging the look in play (task 7).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The eye-height check at load (`Doll::validate_eye_height`, 1 cm) is task 2's and holds. Strikes are content
+(D-I6VP3EWLJR2UUE7C) and their last build travels as state with its age (D-N6QU5CUSP5XM562R): the own row ignores the
+echo, so its strike runs from the click. The own row's feet are the server's; the camera stays the gameplay eye.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+the first-person shots (scripts/first-person.sh, windowed --eyes runs in software), then the full suite and CI on the branch
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- core/tests/first_person.rs sweeps pitch -90..90 by 5 degrees x idle, walk 1.5, run 4, 5 m/s, strafe, diagonal, backward, jump x no strike, break, place (52688 frames): nearest unhidden vertex 0.110 m (strafe, 20 degrees up, break frame 5) > FIRST_PERSON_CLEARANCE_METRES 0.1; the posed eye within 1e-4 m of the camera's vertical every frame; grounded idle soles within 3 cm of the ground at every pitch. Without a strike the nearest is 0.223 m (level). A strike aimed above 20 degrees up comes to 0.006 m (85 degrees): swept and reported, not held, an owner question
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -40,7 +46,14 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the near plane's corner stays inside the own body's first-person clearance (`FIRST_PERSON_CLEARANCE_METRES`, 0.1 m), checked at view content's load; base `near_m` 0.05 (text: scratchpad U-6JQWEWDZRKE324OF/decision-near-corner.md)
+- [ ] decision: the own actor's strike runs from the click (`State::send_input` hands the build to the core); the server's echo of the own last build is never played, so a denied build still swings
+- [ ] backlog: a mod doll's first-person clearance is proven only for the base doll, by test; a doll whose unhidden body comes nearer the eye than `FIRST_PERSON_CLEARANCE_METRES` loads unchallenged
+- [ ] backlog: hiding the own head belongs to the eye pass only, once slice 10's flashlight casts shadows from a light inside the head (DESIGN §4)
+- [ ] backlog: a strike aimed steeply up crosses the eye (0.006 m at 85 degrees); how it is seen from the eyes is the owner's call
+- [ ] perf: core/tests/first_person.rs runs 52688 pumps in about 15 s on deb15 (opt-level 2)
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 own row, nullable eye, anchor, collapse, own strike at the click, near-corner check at load and the sweep test
