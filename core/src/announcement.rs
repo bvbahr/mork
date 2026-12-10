@@ -5,7 +5,7 @@
 
 use crate::content::SharedContent;
 use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
-use crate::protocol::{Decline, PROTOCOL_DIGEST};
+use crate::protocol::{Decline, MorkDeclineDetail, PROTOCOL_DIGEST};
 use crate::world::VoxelWidth;
 use crate::world::worldgen::WORLDGEN_VERSION;
 
@@ -122,27 +122,40 @@ impl MorkAnnouncement {
             && self.asset_packs[count..].iter().flatten().all(|byte| *byte == 0)
     }
 
-    /// Why a client that holds `self` cannot play on a server that announces `theirs`; the first
-    /// that applies, in the order a peer can still be understood: what the wire means, what the
-    /// world is made of, what its values are. The build id is not compared (`identity::BUILD_ID`).
-    pub fn disagreement(&self, theirs: &Self) -> Option<Decline> {
-        self.protocol_disagreement(theirs.protocol_digest).or({
-            if self.worldgen_version != theirs.worldgen_version {
-                Some(Decline::WorldgenVersion)
-            } else if self.content.structural != theirs.content.structural {
-                Some(Decline::StructuralContent)
-            } else if self.content.full != theirs.content.full {
-                Some(Decline::FullContent)
+    /// Why a client that holds `self` cannot play on a server that announces `server`, with what
+    /// differed: the first that applies, in the order a peer can still be understood: what the
+    /// wire means, what the world is made of, what its values are. The build id is not compared
+    /// (`identity::BUILD_ID`).
+    pub fn disagreement(&self, server: &Self) -> Option<(Decline, MorkDeclineDetail)> {
+        let client = self;
+        Self::protocol_disagreement(client.protocol_digest, server.protocol_digest).or_else(|| {
+            let (theirs, ours) = (server.content, client.content);
+            if client.worldgen_version != server.worldgen_version {
+                let (client, server) = (client.worldgen_version, server.worldgen_version);
+                let detail = MorkDeclineDetail::of(format_args!("the worldgen version: client {client}, server {server}"));
+                Some((Decline::WorldgenVersion, detail))
+            } else if ours.structural != theirs.structural {
+                let detail = digests("the content's structural identity", ours.structural, theirs.structural);
+                Some((Decline::StructuralContent, detail))
+            } else if ours.full != theirs.full {
+                Some((Decline::FullContent, digests("the content's full digest", ours.full, theirs.full)))
             } else {
                 None
             }
         })
     }
 
-    /// The first check, alone: all a server knows of a client before it has answered its hello.
-    pub fn protocol_disagreement(&self, theirs: u64) -> Option<Decline> {
-        (self.protocol_digest != theirs).then_some(Decline::ProtocolDigest)
+    /// The first check, alone, of the protocol digests a client's hello and a server's
+    /// announcement carry: all a server knows of a client before it has answered its hello.
+    pub fn protocol_disagreement(client: u64, server: u64) -> Option<(Decline, MorkDeclineDetail)> {
+        (client != server).then(|| (Decline::ProtocolDigest, digests("the protocol digest", client, server)))
     }
+}
+
+/// The detail of a decline for two digests that differ, the client's and the server's, in the
+/// form both sides' logs give a digest in.
+fn digests(what: &str, client: u64, server: u64) -> MorkDeclineDetail {
+    MorkDeclineDetail::of(format_args!("{what}: client {client:#018x}, server {server:#018x}"))
 }
 
 #[cfg(test)]
@@ -168,7 +181,7 @@ mod tests {
         let skewed = |change: fn(&mut MorkAnnouncement)| {
             let mut theirs = ours;
             change(&mut theirs);
-            ours.disagreement(&theirs)
+            ours.disagreement(&theirs).map(|(reason, _)| reason)
         };
         assert_eq!(skewed(|theirs| theirs.build_id = [b'x'; MORK_BUILD_ID_BYTES]), None, "a build is not compared");
         assert_eq!(skewed(|theirs| theirs.protocol_digest ^= 1), Some(Decline::ProtocolDigest));
@@ -181,6 +194,37 @@ mod tests {
             theirs.content.structural += 1;
         };
         assert_eq!(skewed(everything), Some(Decline::ProtocolDigest));
+    }
+
+    /// Each disagreement says what differed with both values, the client's first, as both sides
+    /// log it (D-WKXBE4UQWRSC7MZS).
+    #[test]
+    fn each_disagreement_gives_the_client_s_value_and_the_server_s() {
+        let client = MorkAnnouncement {
+            protocol_digest: 0x0123_4567_89ab_cdef,
+            worldgen_version: 3,
+            content: MorkContentIdentity { structural: 1, full: 0xffff_ffff_ffff_ffff },
+            ..base()
+        };
+        let detail = |change: fn(&mut MorkAnnouncement)| {
+            let mut server = client;
+            change(&mut server);
+            let (_, detail) = client.disagreement(&server).expect("they disagree");
+            detail.text().to_owned()
+        };
+        assert_eq!(
+            detail(|server| server.protocol_digest = 0x10),
+            "the protocol digest: client 0x0123456789abcdef, server 0x0000000000000010"
+        );
+        assert_eq!(detail(|server| server.worldgen_version = 4), "the worldgen version: client 3, server 4");
+        assert_eq!(
+            detail(|server| server.content.structural = 2),
+            "the content's structural identity: client 0x0000000000000001, server 0x0000000000000002"
+        );
+        assert_eq!(
+            detail(|server| server.content.full = 0),
+            "the content's full digest: client 0xffffffffffffffff, server 0x0000000000000000"
+        );
     }
 
     #[test]

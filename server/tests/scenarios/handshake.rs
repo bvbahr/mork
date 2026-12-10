@@ -1,15 +1,20 @@
 //! Headless scenarios of the join: a client and a server that agree, and each way they may not. A
 //! decline reaches the client through its view as a code, never as a connect failure, and the
-//! client can join again afterwards.
+//! client can join again afterwards. Each decline's detail, what differed, reaches the client's
+//! view, from which the client logs it, and the server's log, whichever side declined
+//! (D-WKXBE4UQWRSC7MZS).
 
 use crate::support::{
-    ScriptedClient, content_announcement, start_server, start_server_announcing, start_server_with, wait_for,
+    ScriptedClient, content_announcement, server_log_line, start_server, start_server_announcing, start_server_with,
+    wait_for,
 };
 use mork_capi::state::{MorkConnState, MorkDecline};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::identity::BUILD_ID;
 use mork_core::net::client;
-use mork_core::protocol::{Decline, Message};
+use mork_core::net::test_peers::decline_announced;
+use mork_core::net::trust::Credential;
+use mork_core::protocol::{Decline, Message, MorkDeclineDetail};
 use mork_core::session::MorkSessionSpec;
 
 const TICK_HZ: u32 = 50;
@@ -18,6 +23,16 @@ const TICK_HZ: u32 = 50;
 fn join(client: &mut ScriptedClient, server: &mork_server::Server) -> MorkConnState {
     client.join(server.local_addr());
     client.view().state
+}
+
+/// The text a client's player key is logged by.
+fn key_of(client: &ScriptedClient) -> String {
+    client.player_folder().key().fingerprint().to_string()
+}
+
+/// A digest as both logs give it.
+fn hex(digest: u64) -> String {
+    format!("{digest:#018x}")
 }
 
 #[test]
@@ -31,39 +46,51 @@ fn a_client_that_agrees_is_welcomed_and_told_what_the_server_is() {
     assert_eq!(view.announcement, content_announcement());
     assert_eq!(view.announcement.build_id, BUILD_ID);
     assert_eq!(view.decline, MorkDecline::None);
+    assert_eq!(view.decline_detail, MorkDeclineDetail::NONE);
     // The session block is sized from the announcement the view holds.
     client.begin_world(&MorkSessionSpec { resident_chunks: 4, spare_slots: 1, actors: 0, columns: 9, mesh_pages: 64 });
     client.end_world();
 }
 
 /// Joins as the content, with `skew` applied to what the server announces, and returns the
-/// view's decline and what the view then holds of the announcement.
-fn declined_for_server_skew(skew: fn(&mut MorkAnnouncement)) -> (MorkDecline, MorkAnnouncement) {
+/// view's decline and what the view then holds of the announcement; and checks that the client's
+/// view and the server's log both give `detail`, the client having declined.
+fn declined_for_server_skew(skew: fn(&mut MorkAnnouncement), detail: &str) -> (MorkDecline, MorkAnnouncement) {
     let mut announced = content_announcement();
     skew(&mut announced);
     let server = start_server_announcing(&announced);
     let mut client = ScriptedClient::start(None);
+    let key = key_of(&client);
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
     let view = client.view();
+    assert_eq!(view.decline_detail.text(), detail);
+    let reason = Decline::all().into_iter().find(|reason| MorkDecline::from(*reason) == view.decline).expect("a reason");
+    server_log_line(&[&key, &format!("declined by the client for {}: {detail}", reason.name())]);
     (view.decline, view.announcement)
 }
 
 #[test]
 fn a_server_of_another_worldgen_version_is_declined_with_its_reason() {
-    let (decline, seen) = declined_for_server_skew(|server| server.worldgen_version += 1);
+    let ours = content_announcement().worldgen_version;
+    let detail = format!("the worldgen version: client {ours}, server {}", ours + 1);
+    let (decline, seen) = declined_for_server_skew(|server| server.worldgen_version += 1, &detail);
     assert_eq!(decline, MorkDecline::WorldgenVersion);
-    assert_eq!(seen.worldgen_version, content_announcement().worldgen_version + 1, "the view shows what was announced");
+    assert_eq!(seen.worldgen_version, ours + 1, "the view shows what was announced");
 }
 
 #[test]
 fn a_server_of_other_structural_content_is_declined_with_its_reason() {
-    let (decline, _) = declined_for_server_skew(|server| server.content.structural += 1);
+    let ours = content_announcement().content.structural;
+    let detail = format!("the content's structural identity: client {}, server {}", hex(ours), hex(ours + 1));
+    let (decline, _) = declined_for_server_skew(|server| server.content.structural += 1, &detail);
     assert_eq!(decline, MorkDecline::StructuralContent);
 }
 
 #[test]
 fn a_server_of_other_values_is_declined_with_its_reason() {
-    let (decline, _) = declined_for_server_skew(|server| server.content.full += 1);
+    let ours = content_announcement().content.full;
+    let detail = format!("the content's full digest: client {}, server {}", hex(ours), hex(ours + 1));
+    let (decline, _) = declined_for_server_skew(|server| server.content.full += 1, &detail);
     assert_eq!(decline, MorkDecline::FullContent);
 }
 
@@ -82,15 +109,18 @@ fn a_server_of_another_build_is_joined_all_the_same() {
 #[test]
 fn a_client_of_another_protocol_is_declined_by_the_server_at_its_hello() {
     let server = start_server(TICK_HZ, None);
-    let other = content_announcement().protocol_digest ^ 1;
+    let ours = content_announcement().protocol_digest;
+    let other = ours ^ 1;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
 
     let answer = runtime.block_on(client::hello_with_digest(server.local_addr(), other));
 
-    assert!(
-        matches!(answer, Ok(Message::Declined { reason: Decline::ProtocolDigest })),
-        "a reason, not an announcement: {answer:?}"
-    );
+    let detail = format!("the protocol digest: client {}, server {}", hex(other), hex(ours));
+    let Ok(Message::Declined { reason: Decline::ProtocolDigest, detail: told }) = answer else {
+        panic!("a reason, not an announcement: {answer:?}");
+    };
+    assert_eq!(told.text(), detail, "the client is told what differed");
+    server_log_line(&[&format!("declined by the server for protocol_digest: {detail}")]);
     let stats = wait_for("the server to count the decline", || server.stats(), |stats| stats.declined() == 1);
     assert_eq!(stats.declined_for(Decline::ProtocolDigest), 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_clean, stats.sessions_ended_lost), (1, 0, 0));
@@ -105,6 +135,10 @@ fn a_server_of_another_protocol_declines_a_client_that_speaks_ours() {
 
     assert_eq!(join(&mut client, &server), MorkConnState::Declined);
     assert_eq!(client.view().decline, MorkDecline::ProtocolDigest);
+    let ours = content_announcement().protocol_digest;
+    let detail = format!("the protocol digest: client {}, server {}", hex(ours), hex(announced.protocol_digest));
+    assert_eq!(client.view().decline_detail.text(), detail);
+    server_log_line(&[&key_of(&client), &format!("declined by the server for protocol_digest: {detail}")]);
 }
 
 #[test]
@@ -118,6 +152,9 @@ fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
     assert_eq!(join(&mut first, &server), MorkConnState::Connected);
     assert_eq!(join(&mut second, &server), MorkConnState::Declined);
     assert_eq!(second.view().decline, MorkDecline::ServerFull);
+    let detail = "every seat is taken: capacity.players is 1";
+    assert_eq!(second.view().decline_detail.text(), detail);
+    server_log_line(&[&key_of(&second), &format!("declined by the server for server_full: {detail}")]);
     let stats = wait_for("the server to count the decline", || server.stats(), |stats| stats.declined() == 1);
     assert_eq!(stats.declined_for(Decline::ServerFull), 1);
     assert_eq!(stats.connections.len(), 1, "the declined client took no seat");
@@ -127,6 +164,28 @@ fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
     assert_eq!(join(&mut second, &server), MorkConnState::Connected);
     assert_eq!(second.view().decline, MorkDecline::None);
+    assert_eq!(second.view().decline_detail, MorkDeclineDetail::NONE, "a join starts afresh");
+}
+
+/// The reasons a client declines for once it has the server's content in hand: the server logs
+/// the detail the client sends as it logs any other (the content calls' `why` is the client's).
+#[test]
+fn a_client_that_declines_for_the_server_s_content_has_its_detail_logged_by_the_server() {
+    let server = start_server(TICK_HZ, None);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    for (reason, said) in [
+        (Decline::AssetPackMissing, "the asset folder lacks skelly.body"),
+        (Decline::ContentUnusable, "the content takes 9 bytes, past the client's content_block_budget_kib of 8"),
+    ] {
+        let player = Credential::generate();
+        let detail = MorkDeclineDetail::of(format_args!("{said}"));
+        runtime.block_on(decline_announced(server.local_addr(), &player, reason, detail)).expect("declined");
+        let by = format!("declined by the client for {}: {said}", reason.name());
+        server_log_line(&[&player.fingerprint().to_string(), &by]);
+    }
+    let stats = wait_for("the server to count the declines", || server.stats(), |stats| stats.declined() == 2);
+    assert_eq!(stats.declined_for(Decline::AssetPackMissing), 1);
+    assert_eq!(stats.declined_for(Decline::ContentUnusable), 1);
 }
 
 #[test]

@@ -124,7 +124,8 @@ static void log_server(Visit *visit, const MorkAnnouncement *announcement)
     visit_log(visit, "server: build %s, asset packs %s", (const char *)announcement->build_id, asset_packs);
 }
 
-/* Fails the visit with the reason the player is shown: text from content, by the view's code. */
+/* Fails the visit with the reason the player is shown, text from content by the view's code, and
+   logs what differed, which the player is not shown but can find (D-WKXBE4UQWRSC7MZS). */
 static void declined(Visit *visit, const MorkView *view)
 {
     /* A server that declined at the hello announced nothing; any announcement names its build. */
@@ -133,6 +134,7 @@ static void declined(Visit *visit, const MorkView *view)
     }
     visit->decline = view->decline;
     visit_log(visit, "declined: %s", visit->decline_texts[view->decline].chars);
+    visit_log(visit, "decline detail: %s", (const char *)view->decline_detail.text);
     fail(visit, "the server declined the join");
 }
 

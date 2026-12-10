@@ -158,6 +158,13 @@ grep -q '^declined by reason: .* structural 0 content 1 ' "$server_log" \
     || { echo "FAIL: the server did not count the content decline:" >&2; cat "$server_log" >&2; exit 1; }
 grep -q '^server: build .*, asset packs .*skelly.skewed' "$run_dir/client-declined.log" \
     || { echo "FAIL: the client did not say which server declined it:" >&2; exit 1; }
+# Both logs say what differed, in the same words: the two full digests (D-WKXBE4UQWRSC7MZS).
+detail=$(tr -d '\r' < "$run_dir/client-declined.log" | sed -n 's/^decline detail: //p')
+digests="^the content's full digest: client 0x[0-9a-f]{16}, server 0x[0-9a-f]{16}\$"
+[[ $detail =~ $digests ]] \
+    || { echo "FAIL: the client did not log the two full digests:" >&2; cat "$run_dir/client-declined.log" >&2; exit 1; }
+grep -qF "declined by the client for full_content: $detail" "$server_log" \
+    || { echo "FAIL: the server did not log what the client found to differ:" >&2; cat "$server_log" >&2; exit 1; }
 echo "ok: declined join"
 
 # Another server on the address of one the player trusted, with a key of its own: the client must

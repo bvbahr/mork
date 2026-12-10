@@ -11,8 +11,11 @@
    those around where it looks from, which is the content's centre until it is told otherwise. */
 
 constexpr int VISIT_LOG_LINES = 16;
-/* Wide enough for a decline's text, which is what a player most needs to read whole. */
+/* Wide enough for a decline's text, which is what a player most needs to read whole, and for its
+   detail after the words that name it. */
 constexpr int VISIT_LOG_WIDTH = 280;
+static_assert((size_t)VISIT_LOG_WIDTH >= sizeof "decline detail: " - 1 + MORK_DECLINE_DETAIL_BYTES,
+              "a decline's detail fits a log line after the words that name it");
 /* Room for a path in the player's folder, wherever --player puts it. */
 constexpr int VISIT_PATH_BYTES = 1024;
 

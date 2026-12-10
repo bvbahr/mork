@@ -23,7 +23,7 @@ use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
-use mork_core::protocol::Decline;
+use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{ChunkView, MorkViewDistance, MorkWorldStats, Replica, TooWide, WantError};
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
@@ -501,6 +501,9 @@ pub struct MorkView {
     /// Why the join was declined (the client indexes the content's texts by it); `None` unless the
     /// state is `Declined`.
     pub decline: MorkDecline,
+    /// What differed, as the side that declined the join saw it, for the client's log; empty
+    /// unless the state is `Declined`.
+    pub decline_detail: MorkDeclineDetail,
     /// The server's key the player is asked about, or that ended the join; `None` until a join
     /// meets a key to judge, and kept until the next join or forget starts (B-FVALZ2VEDEBN2Q7K).
     pub trust: MorkTrust,
@@ -1159,6 +1162,7 @@ impl CoreApi {
             Event::Declined(reason) => {
                 self.view.announcement = self.shared.announced();
                 self.view.decline = reason.into();
+                self.view.decline_detail = self.shared.decline_detail();
                 self.view.state = MorkConnState::Declined;
             }
             // A question the client gave the join up at is not shown: the runtime takes the
@@ -1219,6 +1223,7 @@ impl MorkView {
             player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
             decline: MorkDecline::None,
+            decline_detail: MorkDeclineDetail::NONE,
             trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),

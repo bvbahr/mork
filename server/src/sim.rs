@@ -31,7 +31,7 @@ use crate::actors::{Actor, ActorTable, Interest, spawn_state};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{Reply, Request};
-use crate::gate::Gate;
+use crate::gate::{Full, Gate};
 use crate::generation::Job;
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::pilot::{Pilot, Received};
@@ -533,14 +533,14 @@ impl Sim {
             return gate.put_back();
         }
         let Some(seat) = self.clients.iter().position(|client| client.seat == Seat::Vacant) else {
-            return gate.decline();
+            return gate.decline(Full::Seats);
         };
         let state = match character {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
         let Some(actor) = self.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }) else {
-            return gate.decline();
+            return gate.decline(Full::Actors);
         };
         let character = match character {
             Some(id) => id,
@@ -552,7 +552,7 @@ impl Sim {
                 }
                 None => {
                     self.actors.despawn(actor);
-                    return gate.decline();
+                    return gate.decline(Full::Characters);
                 }
             },
         };

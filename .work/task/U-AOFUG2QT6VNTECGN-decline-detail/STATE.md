@@ -14,14 +14,30 @@ success_criteria:
 # task/decline-detail
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A declined join tells the operator and the player, each in their own log, what differed, so either can find the
+cause; the player's screen keeps the plain words for the reason (D-WKXBE4UQWRSC7MZS).
 
 ## Scope
-In: TODO
-Out: TODO
+In: one detail for every reason, made by the side that declines, carried in `Declined`, logged by both sides; the
+server's log; the client's view and log line; the server-full causes; tests per reason; `client-test.sh` across
+both real logs.
+Out: task 5's own changes (`ContentMismatch`, the content stage, `mork_core_decline_join`); asset pack names in the
+full-content detail (task 5 retires that reason and the announcement's asset packs).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The detail is `protocol::MorkDeclineDetail`: a fixed field of printable ASCII, NUL-padded, made by
+  `MorkDeclineDetail::of(format_args!(..))` without allocating; the decoder refuses any other bytes, as a peer's
+  text goes into a log. `Declined { reason, detail }` changes the layout the ALPN names, so the ALPN moved to
+  `mork/handshake3` with its pin, and the wire's golden pin moved (D-4AKEMTYWHOHIXSMO, D-4Y4EBIKXBMFBDA77).
+- One mechanism: whoever declines makes the detail (`MorkAnnouncement::disagreement` and `::protocol_disagreement`
+  for skew, both values named "client" and "server"; `server/src/session.rs#join` for a full server), logs it and
+  sends it; the other side logs what it received. Task 5's `ContentMismatch` and its sent `AssetPackMissing` and
+  `ContentUnusable` take the same path: a reason and a detail in `Declined`.
+- The server's log is `ServerOptions::log`, a `fn(fmt::Arguments)`: the binary prints, the scenarios keep the lines.
+  The client's core keeps the detail beside the announcement (`Shared::decline`) and shows it in
+  `MorkView::decline_detail`; the C client logs it as `decline detail: ...` (`client/src/visit.c#declined`).
+- A full server says which place it lacked: seats, the actor table or the characters (`gate::Full`), or that no
+  seat came within `join_patience_ms`.
 
 ### Origin
 Promoted from backlog: B-UOVBSSBHBHYQDJST A declined join logs its detail on both sides
@@ -34,10 +50,28 @@ Each decline reason (protocol digest, worldgen version, structural and full cont
 
 
 ## Next
-Coder on task/decline-detail.
+CI on the branch; then review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+Per reason, the test that reads the detail from the client's side (its view, which the C client logs) and from
+the server's log (`server/tests/scenarios/handshake.rs` unless named):
+- protocol_digest, both ways: `a_client_of_another_protocol_is_declined_by_the_server_at_its_hello` (the
+  `Declined` a client of another protocol receives, and the server's line),
+  `a_server_of_another_protocol_declines_a_client_that_speaks_ours`;
+- worldgen_version, structural_content, full_content: `a_server_of_another_worldgen_version_...`,
+  `a_server_of_other_structural_content_...`, `a_server_of_other_values_...` through `declined_for_server_skew`;
+  full_content also across both real binaries' logs, `scripts/client-test.sh`'s declined join;
+- server_full: `a_full_server_declines_a_join_...` (seats), `keys.rs#a_full_table_gives_a_new_player_...`
+  (characters);
+- asset_pack_missing, content_unusable: no join is declined for them on main (the C client loads its own content
+  before it connects); the server's side is `a_client_that_declines_for_the_server_s_content_has_its_detail_logged_by_the_server`,
+  and the client's is the content calls' `why`, which the C client logs (`capi/tests/c_api.rs`, unchanged).
+- The detail's bounds: `protocol.rs#a_decline_whose_detail_is_not_one_line_of_text_is_refused`,
+  `#a_detail_is_made_of_any_formatting_within_its_field`; the words: `announcement.rs#each_disagreement_gives_the_client_s_value_and_the_server_s`;
+  the log's name for a reason is its `declines.json` field: `declines.rs#a_decline_text_is_named_by_its_field`.
+- Local, targeted: `cargo test -p mork-core -p mork-server --lib` (265 and 61 passed), `--test scenarios --
+  handshake a_full_table_gives` (11 passed).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -46,7 +80,26 @@ Coder on task/decline-detail.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: D-WKXBE4UQWRSC7MZS gains refs to `core/src/protocol.rs#MorkDeclineDetail`,
+  `server/src/session.rs#log_decline` and `client/src/visit.c#declined`; its consequence "Existing reasons gain
+  their detail" is done for the declines.
+- [ ] decision: D-HH3NYQT5LVTDT3SP, D-4AKEMTYWHOHIXSMO and D-4Y4EBIKXBMFBDA77 name the ALPN `mork/handshake2`;
+  it is `mork/handshake3` now, as `Declined` carries the detail. D-HH3NYQT5LVTDT3SP's "the client then joins or
+  declines with a code" becomes "with a code and its detail".
+- [ ] backlog: task 5 (content-fetch) sends `AssetPackMissing` and `ContentUnusable` through
+  `mork_core_decline_join`, which then needs a detail of the failure: the content calls' `why` holds the client's
+  own paths (`capi/src/actors.rs#kind_files`), which the server's log should not get, so the detail it sends is
+  made apart from the `why`; and `ContentMismatch` gives the announced and the sent identities as
+  `announcement.rs#digests` does.
+- [ ] backlog: the server's other lines for an operator (its start-up lines and its counters, `server/src/main.rs`)
+  are printed by the binary, while the library logs through `ServerOptions::log`; a later failure path an
+  operator meets logs through the same function.
+- perf: no performance surface on a hot path: a detail is made only when a join is declined, into a fixed
+  192-byte field without allocating; `Declined` grows by 192 bytes, once per declined join; the client's view
+  grows by 192 bytes; the server's log line is a `println!` on the network runtime, once per declined join. No
+  gap.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 the detail on the wire and in both logs, every reason; ALPN to mork/handshake3
