@@ -38,7 +38,7 @@ fn join(server: &Server) -> ScriptedClient {
     client.enter(server.local_addr());
     client.load_actors();
     client.begin_world(&SPEC);
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+    client.stepping();
     client
 }
 

@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -26,10 +26,11 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Waits for task/glow (the core half) to merge; start from main then. The owner's calls on own-light-lag and slotless-default are on drive-calls/2026-12-10-glow (dert shelf).
+Start from main (task/glow merged as 716e4523). The owner's four calls on drive-calls/2026-12-10-glow (box-size, slot-memory, own-light-lag, slotless-default) apply here when answered; build on the first options meanwhile.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- From task/glow (merged 716e4523): a light job costs about 0.8 ms of worker CPU with a carried light and 0.5 ms without (deb15 under load, release; the light_job_cost test), and a slot is relit whenever its carrier crosses a voxel; this unit's perf line measures it on rob1 with carriers walking as the held volume streams, against the workers' share of the frame.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,3 +42,4 @@ Waits for task/glow (the core half) to merge; start from main then. The owner's 
 
 ## Log
 - 2026-12-10 initialized
+- 2026-12-10 phase initialize → execute

@@ -10,7 +10,7 @@
 //! holds the same column.
 
 use super::block::{MorkBlockId, MorkBlockTable};
-use super::coords::{AREA, ChunkPos, ColumnPos, MAX_Y, MIN_Y, SHIFT, VoxelPos};
+use super::coords::{AREA, ColumnPos, MAX_Y, VoxelPos};
 use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
 use super::store::{ChunkState, ChunkStore};
@@ -42,32 +42,6 @@ pub struct ColumnEdit {
     pub index: u8,
     pub top: i32,
     pub hash: u64,
-}
-
-/// The topmost opaque voxel of a voxel column below `from`, where the terrain seed's own is
-/// `seed_top`, `edited` says which chunks (by height) differ from the seed's and `opaque` reads a
-/// voxel. What no edit touched holds nothing opaque above `seed_top` and holds `seed_top` itself,
-/// so a chunk the edits left alone is skipped, or answered, without a voxel read: a roof's removal
-/// costs the voxels of the chunks edited under it, not its height above the ground.
-fn topmost_below(from: i32, seed_top: i32, edited: impl Fn(i32) -> bool, mut opaque: impl FnMut(i32) -> bool) -> i32 {
-    let mut y = from - 1;
-    while y >= MIN_Y {
-        let bottom = (y >> SHIFT) << SHIFT;
-        if !edited(y >> SHIFT) {
-            if seed_top < bottom {
-                y = bottom - 1;
-                continue;
-            }
-            if seed_top <= y {
-                return seed_top;
-            }
-        }
-        if let Some(found) = (bottom..=y).rev().find(|&voxel| opaque(voxel)) {
-            return found;
-        }
-        y = bottom - 1;
-    }
-    NO_TOP
 }
 
 /// The hash of a column's heights, which every digest of it is compared by.
@@ -190,12 +164,12 @@ impl SkyStore {
         let slot = self.index.get(column.key()).map(|slot| slot as usize);
         let current = match slot.map(|slot| self.records[slot].heights[index]) {
             Some(top) if top != SEEDED => top,
-            _ => column_top(&self.worldgen, self.terrain_seed, at.x, at.z, &self.table),
+            _ => column_top(&self.worldgen, self.terrain_seed, at.x, at.z, |block| self.table.opaque(block)),
         };
         let top = if opaque {
             current.max(at.y)
         } else if at.y == current {
-            self.top_below(world, at)
+            world.topmost_below(at, |block| self.table.opaque(block))
         } else {
             current
         };
@@ -209,17 +183,6 @@ impl SkyStore {
         record.hash = heights_hash(&record.heights);
         let index = u8::try_from(index).expect("a column has at most 256 voxel columns");
         Some(ColumnEdit { column, version: record.version, index, top, hash: record.hash })
-    }
-
-    /// The topmost opaque voxel of the voxel column below `at`, as the world has it.
-    fn top_below(&self, world: &ChunkStore, at: VoxelPos) -> i32 {
-        let (column, x, z) = (at.chunk().column(), at.x, at.z);
-        topmost_below(
-            at.y,
-            column_top(&self.worldgen, self.terrain_seed, x, z, &self.table),
-            |chunk_y| world.edited_state(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
-            |y| self.table.opaque(world.block(VoxelPos::new(x, y, z))),
-        )
     }
 
     /// A record for a column that has none.
@@ -240,6 +203,7 @@ mod tests {
     use super::*;
     use crate::content::tests_support::{test_block, test_shared};
     use crate::world::block::AIR;
+    use crate::world::coords::MIN_Y;
     use crate::world::worldgen::{Generator, surface_height};
 
     const SEED: u64 = 9;
@@ -322,7 +286,8 @@ mod tests {
         fn top(&self, x: i32, z: i32) -> i32 {
             let at = VoxelPos::new(x, 0, z);
             let held = self.sky.heights(at.chunk().column()).map(|heights| heights[at.column_index()]);
-            held.filter(|top| *top != SEEDED).unwrap_or_else(|| column_top(&worldgen(), SEED, x, z, &self.table))
+            held.filter(|top| *top != SEEDED)
+                .unwrap_or_else(|| column_top(&worldgen(), SEED, x, z, |block| self.table.opaque(block)))
         }
     }
 
@@ -330,7 +295,7 @@ mod tests {
     fn a_roof_raises_a_height_and_taking_it_away_gives_the_ground_back() {
         let mut rig = Rig::new();
         let (x, z) = (5, 6);
-        let ground = column_top(&worldgen(), SEED, x, z, &rig.table);
+        let ground = column_top(&worldgen(), SEED, x, z, |block| rig.table.opaque(block));
         let column = VoxelPos::new(x, 0, z).chunk().column();
         assert_eq!(rig.sky.state(column), UNTOUCHED);
 
@@ -352,39 +317,11 @@ mod tests {
         assert_eq!(rig.top(x, z), scanned(&rig.world, &rig.table, x, z));
     }
 
-    /// The voxel reads `topmost_below` takes for a roof at `roof`, over ground at `ground` with the
-    /// roof's own chunk the only one edited, and what it found.
-    fn reads_for_a_roof(roof: i32, ground: i32) -> (usize, i32) {
-        let mut reads = 0;
-        let found = topmost_below(
-            roof,
-            ground,
-            |chunk_y| chunk_y == roof >> SHIFT,
-            |_| {
-                reads += 1;
-                false
-            },
-        );
-        (reads, found)
-    }
-
-    #[test]
-    fn removing_a_roof_costs_what_is_edited_under_it_not_its_height() {
-        let ground = 30;
-        let roof = ground + 40;
-        let (low, found) = reads_for_a_roof(roof, ground);
-        assert_eq!(found, ground, "the ground is the next opaque voxel down");
-        // The same place in a chunk, a thousand voxels higher.
-        let (high, _) = reads_for_a_roof(roof + 1024, ground);
-        assert_eq!(high, low, "a roof far above reads as many voxels as one near");
-        assert!(high <= 1 << SHIFT, "only the roof's own chunk is read");
-    }
-
     #[test]
     fn a_roof_over_a_hollow_finds_the_next_floor_down() {
         let mut rig = Rig::new();
         let (x, z) = (5, 6);
-        let ground = column_top(&worldgen(), SEED, x, z, &rig.table);
+        let ground = column_top(&worldgen(), SEED, x, z, |block| rig.table.opaque(block));
         let (floor, roof) = (ground + 300, ground + 900);
         rig.set(VoxelPos::new(x, floor, z), test_block("stone"));
         rig.set(VoxelPos::new(x, roof, z), test_block("stone"));

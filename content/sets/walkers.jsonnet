@@ -1,13 +1,13 @@
 // Gait evidence (scripts/walkers.sh): six scripted players, each holding the keys of one way of moving from
-// once it lands (client/src/launch.h, --hold and --pace), stand, step sideways, walk, back away, jump and run,
+// once it stands (client/src/launch.h, --hold and --pace), stand, step sideways, walk, back away, jump and run,
 // and a seventh client shoots their dolls. A player that goes somewhere also holds a turn key, at this set's
 // turn rate, so that it goes round on a circle and stays in its viewpoint: at a walk's pace, 0.3 of the way,
 // 1.5 m/s, its circle's radius is 0.68 m; at a run's, 5 m/s, 2.27 m.
 //
 // The stage is a building's flat roof of the base set's terrain seed, voxels x 36 to 67 and z -204 to -177,
 // whose top face is at -6.0 m (roof): the open ground nowhere has a level patch a run's circle fits on, and a doll
-// stepping down a slope is off the ground as often as on it. The players spawn high enough over the ground
-// under the building to land on its roof, at voxel z -190 and x 36, 40, 44, 48, 52 and 56, in the order they
+// stepping down a slope is off the ground as often as on it. The players spawn standing on the roof, the
+// highest solid voxel of their columns, at voxel z -190 and x 36, 40, 44, 48, 52 and 56, in the order they
 // join, the watching client's own player last, at 60. In metres the seats are at z -94.75 and x 18.25, 20.25,
 // 22.25, 24.25, 26.25 and 28.25. One going forward, or backward turning the other way, goes round a centre
 // +x of its seat; one stepping sideways round a centre +z of it, its circle reaching either side; the run's
@@ -33,7 +33,7 @@ local at(name, x, dz, off) = {
 
 overlay.change(base, {
   'server.json': {
-    players: { spawn_x: 36, spawn_z: -190, spawn_spacing_voxels: 4, spawn_height_m: 20 },
+    players: { spawn_x: 36, spawn_z: -190, spawn_spacing_voxels: 4 },
   },
   'client.json': {
     window: { width: 1920, height: 1080 },

@@ -44,18 +44,17 @@ fn shown(text: &[c_char]) -> String {
     text.iter().take_while(|char| **char != 0).map(|char| char::from(char.to_ne_bytes()[0])).collect()
 }
 
-fn landed(client: &mut ScriptedClient) -> MorkPlayer {
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
-    client.player()
+fn standing(client: &mut ScriptedClient) -> MorkPlayer {
+    client.stepping()
 }
 
-/// Walks the player away from where it landed and stops; where it then stands.
+/// Walks the player away from where it stood and stops; where it then stands.
 fn walk_away(client: &mut ScriptedClient) -> MorkPlayer {
-    let landed = landed(client);
+    let stood = standing(client);
     hold(client, FORWARD, 30);
     hold(client, STILL, 10);
     let stands = client.player();
-    assert!(distance(&landed.position, &stands.position) > 2.0, "the player did not walk away");
+    assert!(distance(&stood.position, &stands.position) > 2.0, "the player did not walk away");
     stands
 }
 
@@ -87,7 +86,7 @@ fn a_player_who_comes_back_stands_where_they_left_and_a_new_player_at_the_spawn(
 
     let mut back = ScriptedClient::start_as(&player, None);
     back.enter(server.local_addr());
-    let returned = landed(&mut back);
+    let returned = standing(&mut back);
     assert!(
         distance(&returned.position, &left.position) < 1e-3,
         "the player came back at {:?}, not where they left at {:?}",
@@ -97,7 +96,7 @@ fn a_player_who_comes_back_stands_where_they_left_and_a_new_player_at_the_spawn(
 
     let mut stranger = ScriptedClient::start(None);
     stranger.enter(server.local_addr());
-    let new = landed(&mut stranger);
+    let new = standing(&mut stranger);
     assert!(distance(&new.position, &left.position) > 1.0, "a new player took the other's place");
     server.stop();
 }
@@ -112,7 +111,7 @@ fn a_player_who_joins_from_a_second_client_takes_their_character_over() {
     let mut second = ScriptedClient::start_as(&first.player_folder(), None);
     second.enter(server.local_addr());
     first.pump_until("the first session to be told it was replaced", |view| view.state == MorkConnState::Replaced);
-    let taken = landed(&mut second);
+    let taken = standing(&mut second);
     assert!(distance(&taken.position, &left.position) < 1e-3, "the character was not taken over where it stood");
 
     let stats = wait_for("the first session to be counted", || server.stats(), |stats| stats.sessions_replaced == 1);
@@ -167,7 +166,7 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     let mut staying = ScriptedClient::start(None);
     staying.enter(address);
     assert_eq!(server.stats().characters_replaced, 1, "the character of the one who came and went was not replaced");
-    landed(&mut staying);
+    standing(&mut staying);
     hold(&mut staying, STILL, u64::from(KEEP_AFTER_S * TICK_HZ) * 3 / 2);
     leave(&mut staying);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);

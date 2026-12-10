@@ -1,5 +1,5 @@
 // The doll's size against the world, grounded by play (scripts/doll-grounded.sh): a second player, the first
-// to join, falls from its seat's spawn and stands where the server's movement lands it; the windowed client
+// to join, stands where the server spawns it, on the highest solid voxel its box covers; the windowed client
 // draws it as any other player and looks at it from the player's eye height a few metres off. The spawn is a
 // level pad of the shipped world's terrain seed, voxel column (-29, -48), whose top face is at -34.5 m, with
 // terraces one and two voxels higher from four and seven voxels along -x. Viewpoints are in world metres: the

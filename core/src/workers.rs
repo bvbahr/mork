@@ -1,8 +1,8 @@
 //! The core's workers (D-AHGQ7ATNXARUGNTS): a fixed set of threads started at init, fed through one
 //! mutex-and-condvar queue by the API thread. Each does the task it takes in the session record
-//! the task names, building a chunk, finding a chunk column's tops, or lighting and meshing a
-//! chunk, and reports it through a completion queue the pump drains: a worker never publishes
-//! anything to the client itself.
+//! the task names, building a chunk, finding a chunk column's tops, lighting and meshing a
+//! chunk, or lighting the box around an actor, and reports it through a completion queue the pump
+//! drains: a worker never publishes anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly where measured (see
 //! the decision), and it cannot lose a wake-up. The queue lives in the process block and each
@@ -22,11 +22,13 @@ use std::time::Duration;
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram, MorkSummary};
-use crate::session::{ColumnMode, JobKind, NO_SLOT, Outcome, PAGE_QUADS, Session, Task, TopsChanged, WorkerSide};
+use crate::session::{
+    ColumnMode, JobKind, NO_SLOT, OPEN_TOPS, Outcome, PAGE_QUADS, Session, Task, TopsChanged, WorkerSide,
+};
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec::{self, chunk_hash};
 use crate::world::coords::VOLUME;
-use crate::world::light::{ColumnTops, LightVolume};
+use crate::world::light::{ActorBox, ColumnTops, LightVolume};
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
 use crate::world::sky::{Heights, SEEDED};
 use crate::world::worldgen::Generator;
@@ -61,6 +63,8 @@ pub struct MorkWorkerStats {
     pub out_of_pages: u64,
     /// Chunk columns whose tops were found.
     pub columns: u64,
+    /// Boxes around actors lit, for the light they stand in and the one they carry.
+    pub lit: u64,
     /// Tasks refused because `MAX_QUEUED_TASKS` were out, each listed and tried again: the queues'
     /// pressure, which a measured window's start does not clear, so a join's refusals still show.
     pub refused: u64,
@@ -79,6 +83,7 @@ struct Counters {
     meshed: AtomicU64,
     out_of_pages: AtomicU64,
     columns: AtomicU64,
+    lit: AtomicU64,
 }
 
 pub struct Pool {
@@ -107,6 +112,8 @@ pub struct Pool {
     /// The worker thread's CPU on each column job: what finding a column's tops costs, as an edit's
     /// relight begins.
     topping: Histogram,
+    /// The worker thread's CPU on each light job: what lighting the box around an actor costs.
+    lighting: Histogram,
 }
 
 impl Default for Pool {
@@ -132,6 +139,7 @@ impl Pool {
             latency: Histogram::default(),
             meshing: Histogram::default(),
             topping: Histogram::default(),
+            lighting: Histogram::default(),
         }
     }
 
@@ -196,6 +204,7 @@ impl Pool {
             meshed: counters.meshed.load(Relaxed),
             out_of_pages: counters.out_of_pages.load(Relaxed),
             columns: counters.columns.load(Relaxed),
+            lit: counters.lit.load(Relaxed),
             refused: self.refused.load(Relaxed),
             most_out: self.most_out.load(Relaxed) as u64,
         }
@@ -222,10 +231,15 @@ impl Pool {
         self.topping.summary()
     }
 
+    /// The worker threads' CPU on each light job, summed up in place.
+    pub fn lighting(&self) -> MorkSummary {
+        self.lighting.summary()
+    }
+
     /// Forgets how long jobs have run so far, so that a measured window counts its own
     /// (`Histogram::clear`).
     pub fn clear_timings(&self) {
-        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping] {
+        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting] {
             histogram.clear();
         }
     }
@@ -249,6 +263,7 @@ struct Scratch {
     generator: Generator,
     blocks: Box<Blocks>,
     volume: LightVolume,
+    actor_box: ActorBox,
     mesher: Mesher,
     quads: Vec<Quad>,
     pages: Vec<u32>,
@@ -260,6 +275,7 @@ enum Work {
     Chunk(JobKind),
     Mesh,
     Column,
+    Light,
 }
 
 /// A worker thread's whole life.
@@ -268,6 +284,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         generator: Generator::new(),
         blocks: air(),
         volume: LightVolume::new(),
+        actor_box: ActorBox::new(),
         mesher: Mesher::new(),
         quads: Vec::with_capacity(MAX_QUADS),
         pages: Vec::with_capacity(MAX_QUADS.div_ceil(PAGE_QUADS)),
@@ -290,6 +307,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
                 }
                 Task::Mesh(mesh) => (Some(Work::Mesh), mesh_chunk(&side, session, mesh, &mut scratch)),
                 Task::Column(column) => (Some(Work::Column), find_tops(&side, session, column, &mut scratch)),
+                Task::Light(light) => (Some(Work::Light), light_actor(&side, session, light, &mut scratch)),
             }
         };
         // The job's own work on this thread's CPU; a job whose CPU the system will not tell is left
@@ -301,6 +319,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
             match work {
                 Some(Work::Mesh) => pool.meshing.record(took),
                 Some(Work::Column) => pool.topping.record(took),
+                Some(Work::Light) => pool.lighting.record(took),
                 Some(Work::Chunk(_)) | None => {}
             }
         }
@@ -375,6 +394,27 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
     if side.store_mesh(mesh, job.pos, &scratch.quads, &mut scratch.pages) { Outcome::Built } else { Outcome::Failed }
 }
 
+fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut Scratch) -> Outcome {
+    let job = session.light_job(light);
+    let (table, width) = (session.table(), session.width());
+    // SAFETY: the API thread keeps the job's column records and chunk slots as they are until its
+    // completion.
+    let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { unsafe { side.tops(column) } });
+    scratch.actor_box.begin(job.body, tops);
+    for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+        // SAFETY: as above.
+        let bytes = unsafe { side.payload(source) };
+        scratch.actor_box.lay(n, |index| width.block(bytes, index), table);
+    }
+    side.set_actor_light(light, scratch.actor_box.actor_light(table, job.body));
+    if job.level > 0 {
+        // SAFETY: the slot is Writing and this worker's alone, and the API thread reads this buffer
+        // only once the job is delivered.
+        scratch.actor_box.carried(job.eye, job.level, unsafe { side.light_buffer_mut(light, job.buffer) });
+    }
+    Outcome::Built
+}
+
 fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Scratch) -> Outcome {
     let job = session.column_job(column);
     // SAFETY: the record is Writing and this worker's alone, and its job's heights were written
@@ -414,6 +454,7 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Edit))) => &counters.edited,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Mesh)) => &counters.meshed,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Column)) => &counters.columns,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light)) => &counters.lit,
         (Outcome::Mismatch { .. }, _) => &counters.mismatched,
         (Outcome::Failed, Some(Work::Mesh)) => &counters.out_of_pages,
         (Outcome::Failed, _) => &counters.failed,
