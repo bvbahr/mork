@@ -9,25 +9,30 @@
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
 
-/* Content's sun and sky, and its fog, which fades to the sky as the terrain's does. Vertex colours
-   are linear; the target is not. */
+/* Content's sun, the frame's sky and its fog, which fades to the sky as the terrain's does. An actor
+   is drawn at the sky's level through the terrain's light curve, in the sky light's hue, as under
+   open sky, the sun's and the sky's shares shading it: outdoors the sim's light, and in a cave
+   brighter than the sim, never darker, until actors are lit where they stand. Vertex colours are
+   linear; the target is not. */
 #define LIGHTING                                                                                                       \
-    "const float GAMMA = 2.2;\n"                                                                                       \
-    "uniform vec4 sky;\n"                                                                                              \
-    "uniform vec4 sun;\n"                                                                                              \
+    "const float GAMMA = 2.2;\n" SKY_GLSL "uniform vec4 sun;\n"                                                        \
     "uniform vec4 fog;\n"                                                                                              \
     /* The sun's share of a face square to it, and the sky's of a face looking down and up. */                        \
     "uniform vec4 shares;\n"                                                                                           \
+    /* The terrain's light curve: falloff, floor, unused, the brightest level. */                                     \
+    "uniform vec4 curve;\n"                                                                                            \
     "vec3 lit(vec3 albedo, vec3 n, float distance) {\n"                                                                \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
-    "  vec3 c = albedo * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"                                       \
+    "  vec3 light = brightness(curve, sky.w * curve.w) * pow(sky_light.rgb, vec3(GAMMA));\n"                           \
+    "  vec3 c = albedo * light * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"                               \
     "  float fogged = clamp((distance - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                        \
     "  return mix(pow(c, vec3(1.0 / GAMMA)), sky.rgb, fogged);\n"                                                      \
     "}\n"
 
-/* The fragment stage's uniform block, LIGHTING's. */
+/* The fragment stage's uniform blocks: LIGHTING's from content, and the frame's sky. */
 constexpr int LIGHTING_BLOCK = 1;
+constexpr int SKY_BLOCK = 2;
 
 static const char *const ACTOR_VS = "#version 410\n"
                                     "uniform mat4 view_proj;\n"
@@ -97,10 +102,18 @@ static sg_pipeline make_actor_pipeline(void)
             .stage = SG_SHADERSTAGE_FRAGMENT,
             .size = sizeof(ActorLighting),
             .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "shares" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
+            },
+        },
+        .uniform_blocks[SKY_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(SkyUniforms),
+            .glsl_uniforms = {
                 [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
-                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
-                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "shares" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
             },
         },
         .views[0].texture = {
@@ -148,12 +161,12 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
                         const MorkViewSettings *view)
 {
     memset(renderer, 0, sizeof *renderer);
-    const float *sky = view->sky_colour, *sun = view->sun_direction;
+    const float *sun = view->sun_direction;
     renderer->lighting = (ActorLighting){
-        .sky = { sky[0], sky[1], sky[2], 1.0f },
         .sun = { sun[0], sun[1], sun[2], 0.0f },
         .fog = { view->fog_start_m, view->fog_end_m },
         .shares = { view->actor_sun_share, view->actor_sky_below_share, view->actor_sky_above_share },
+        .curve = { view->light_falloff, view->light_floor, 0.0f, (float)view->max_light },
     };
     uint32_t kinds = 0;
     if (mork_core_actor_kinds(core, &kinds) != MorkResult_Ok || kinds > MORK_MAX_ACTOR_KINDS) {
@@ -231,12 +244,13 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
     });
 }
 
-void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect)
+void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky)
 {
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
     sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
+    sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {

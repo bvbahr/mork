@@ -103,16 +103,18 @@ static const char *const TERRAIN_VS =
 
 /* The light level is interpolated, unrounded, between corners each at least as bright as the voxel
    in front of them, so the level a face is shaded from is never below the sim's
-   (D-DN5S2O3ILYK6OQWP). Occlusion and the face's share then scale its brightness by content's
-   factors, which shade the face without changing the level. Colours are sRGB; light scales them
-   in linear terms. */
+   (D-DN5S2O3ILYK6OQWP). Sky light is drawn at its level scaled by the sky's, in the sky light's hue,
+   block light at its own in white, and the picture takes the brighter channel by channel: under
+   white sky light that is the brighter level's, and a light colour of full value never darkens the
+   level. Occlusion and the face's share then scale the brightness by content's factors, which shade
+   the face without changing the level. Colours are sRGB; light scales them in linear terms. */
 static const char *const TERRAIN_FS =
     "#version 430\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
     /* An open corner's occlusion: the most its two bits hold. */
     "const float OPEN = 3.0;\n"
     "const float GAMMA = 2.2;\n"
-    "uniform vec4 sky;\n"
+    SKY_GLSL
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
     "uniform vec4 faces[2];\n"
@@ -123,12 +125,12 @@ static const char *const TERRAIN_FS =
     "flat in uint v_face;\n"
     "out vec4 frag;\n"
     "void main() {\n"
-    "  float level = max(v_light.x * sky.w, v_light.y);\n"
-    "  float brightness = max(pow(curve.x, curve.w - level), curve.y);\n"
+    "  vec3 sky_lit = brightness(curve, v_light.x * sky.w) * pow(sky_light.rgb, vec3(GAMMA));\n"
+    "  vec3 light = max(sky_lit, vec3(brightness(curve, v_light.y)));\n"
     "  float open = mix(curve.z, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = pow(colours[min(v_block, KINDS - 1u)].rgb, vec3(GAMMA));\n"
-    "  vec3 lit = pow(albedo * (brightness * open * face), vec3(1.0 / GAMMA));\n"
+    "  vec3 lit = pow(albedo * light * (open * face), vec3(1.0 / GAMMA));\n"
     "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
     "  frag = vec4(mix(lit, sky.rgb, fogged), 1.0);\n"
     "}\n";
@@ -158,11 +160,18 @@ static sg_pipeline make_pipeline(void)
             .stage = SG_SHADERSTAGE_FRAGMENT,
             .size = sizeof(TerrainLight),
             .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
+            },
+        },
+        .uniform_blocks[2] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(SkyUniforms),
+            .glsl_uniforms = {
                 [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
-                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
-                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
-                [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
             },
         },
         .views = {
@@ -206,11 +215,9 @@ static sg_buffer make_staging(size_t bytes, const char *label)
 
 static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *content)
 {
-    float max_light = (float)view->max_light;
     TerrainLight light = {
-        .sky = { view->sky_colour[0], view->sky_colour[1], view->sky_colour[2], (float)view->sky_level / max_light },
         .fog = { view->fog_start_m, view->fog_end_m },
-        .curve = { view->light_falloff, view->light_floor, view->light_occluded, max_light },
+        .curve = { view->light_falloff, view->light_floor, view->light_occluded, (float)view->max_light },
     };
     memcpy(light.faces, view->light_faces, sizeof view->light_faces);
     memcpy(light.colours, content->block_colours, sizeof content->block_colours);
@@ -423,7 +430,7 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
     return camera_same(&renderer->culled_for, camera) && renderer->culled_aspect == aspect;
 }
 
-void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect)
+void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky)
 {
     if (renderer->drawn_count == 0) {
         return;
@@ -439,5 +446,6 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));
+    sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
     sg_draw(0, QUAD_VERTICES, (int)(renderer->drawn_count * MORK_RUN_QUADS));
 }

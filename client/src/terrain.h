@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "sky.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
@@ -18,11 +19,9 @@
    origin; a page's slots past its quad count draw nothing. GL only for now: the shaders are GLSL
    4.3, which storage buffers need. */
 
-/* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms, laid out
-   as it takes them. */
+/* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms but the
+   sky's (`SkyUniforms`), laid out as it takes them. */
 typedef struct TerrainLight {
-    /* The sky's colour, and sky light's share of full brightness. */
-    float sky[4];
     /* Where the fog starts and where it hides everything, in metres. */
     float fog[4];
     /* The light curve's falloff and floor, an occluded corner's share, and the brightest level. */
@@ -83,7 +82,7 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
    it is tall, which a shot checks: terrain culled for another camera goes missing from the picture. */
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect);
 
-/* Inside the world's pass: the pages last culled. */
-void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect);
+/* Inside the world's pass: the pages last culled, under the frame's sky. */
+void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky);
 
 #endif

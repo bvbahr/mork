@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "sky.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
@@ -12,10 +13,9 @@
    one row per actor and three texels per bone, placed relative to the camera. GL only for now: the
    shaders are GLSL. */
 
-/* How the actors are lit and fogged, from content: the fragment stage's uniforms, laid out as it
-   takes them. */
+/* How the actors are lit and fogged, from content: the fragment stage's uniforms but the sky's
+   (`SkyUniforms`), laid out as it takes them. */
 typedef struct ActorLighting {
-    float sky[4];
     /* A unit vector toward the sun. */
     float sun[4];
     /* Where the fog starts and where it hides everything, in metres. */
@@ -23,6 +23,8 @@ typedef struct ActorLighting {
     /* A face's share of full brightness from the sun square to it, and from the sky looking down
        and up. */
     float shares[4];
+    /* The terrain's light curve: its falloff and floor, unused, and the brightest level. */
+    float curve[4];
 } ActorLighting;
 
 typedef struct ActorsRenderer {
@@ -56,8 +58,8 @@ void actors_render_shutdown(ActorsRenderer *renderer);
    stay drawn until the next upload, so the view may be gone by the draw. */
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
-/* Inside the world's pass. */
-void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect);
+/* Inside the world's pass, under the frame's sky. */
+void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky);
 
 /* The load last uploaded: the actors drawn, the triangles their meshes hold, and the bones posed. */
 typedef struct ActorsLoad {
