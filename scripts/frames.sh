@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-grounded.sh, ui-screen.sh),
-# sourced after env.sh: one visit in the windowed client against a local server, judged under
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-grounded.sh, sky.sh,
+# ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
 # D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh and walkers.sh, which judge no frames,
 # seat the players they watch with frames_seat and shoot their visit with the same frames_shoot, and
 # measure-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
@@ -65,8 +65,10 @@ frames_unsynced_interval_tenths=9
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
 # instrument that went quiet. The timings among them are taken on every frame.
 frames_reported='mark launch-to-init:
+mark content-seed:
 mark content-footprint:
 mark content-load:
+mark launch-to-init-end:
 mark launch-to-first-frame:
 mark connect-to-first-chunk:
 mark connect-to-near-meshed:

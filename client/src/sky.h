@@ -1,0 +1,56 @@
+#ifndef MORK_CLIENT_SKY_H
+#define MORK_CLIENT_SKY_H
+
+#include <stdint.h>
+
+#include "mork_core.h"
+
+/* The display's gamma: colours are given in sRGB and lit in linear terms, which a colour raised to it
+   gives. */
+#define SKY_GAMMA 2.2f
+
+/* The sky of a frame (`MorkView::sky`) as the world's shaders take it: one uniform block, set each
+   frame, beside each pass's own, so the time of day moves the picture with no other upload. */
+typedef struct SkyUniforms {
+    /* The sky's colour, sRGB, which fog fades lit places to; and sky light's share of the brightest
+       level, from the sky's level unrounded, so the picture is never darker than the sim
+       (D-DN5S2O3ILYK6OQWP). */
+    float sky[4];
+    /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows. */
+    float sky_light[4];
+} SkyUniforms;
+
+/* The light curve as `brightness` below takes it: the log2 of its falloff, its floor, a pass's own
+   value and the brightest level. */
+typedef struct LightCurve {
+    float curve[4];
+} LightCurve;
+
+#define SKY_TEXT(x) #x
+#define SKY_VALUE(x) SKY_TEXT(x)
+
+/* The block's uniforms; how bright a light level is drawn under the light curve `curve` (LightCurve):
+   a level `falloff` times as bright as the one above it, none lit darker than `floor`, and level 0, no
+   light at all, black, day or night; and how fog fades what a light level of `level` drew: lit, to the
+   sky, unlit, to black, so that no light is ever drawn as anything but black. */
+#define SKY_GLSL                                                                                                       \
+    "const float GAMMA = " SKY_VALUE(SKY_GAMMA) ";\n"                                                                  \
+    "uniform vec4 sky;\n"                                                                                              \
+    "uniform vec4 sky_light;\n"                                                                                        \
+    "float brightness(vec4 curve, float level) {\n"                                                                    \
+    "  return level > 0.0 ? max(exp2((curve.w - level) * curve.x), curve.y) : 0.0;\n"                                 \
+    "}\n"                                                                                                              \
+    "vec3 fade(vec3 drawn, float level, float fogged) {\n"                                                             \
+    "  return level > 0.0 ? mix(drawn, sky.rgb, fogged) : vec3(0.0);\n"                                               \
+    "}\n"
+
+/* The uniforms of `sky` under light levels of at most `max_light`. */
+SkyUniforms sky_uniforms(const MorkSky *sky, uint32_t max_light);
+
+/* The light curve of `view`, with `own` in the slot a pass keeps for itself. */
+LightCurve light_curve(const MorkViewSettings *view, float own);
+
+/* `colour`, sRGB, in linear terms. */
+float linear(float colour);
+
+#endif

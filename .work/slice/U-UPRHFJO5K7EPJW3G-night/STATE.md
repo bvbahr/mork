@@ -11,7 +11,7 @@ success_criteria:
   - 'the spawn kit, from content, holds a glowstick: the first wielded item and the first carried light, its light from content, seen by every client'
   - the shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other carried light
   - night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time, the kit and the carried light; the frame budget is measured on the reference machine for the night scene
-  - 'the tracer first (CLAUDE.local.md''s Drive): a narrow end-to-end increment of full quality merges and goes to the owner''s play before the slice deepens'
+  - 'the tracer first (AGENTS.md''s Drive): a narrow end-to-end increment of full quality merges and goes to the owner''s play before the slice deepens'
 ---
 
 # slice/night
@@ -37,6 +37,7 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Task 1 (day, U-5RFBKF3TATFB4GUA) merged at bad293bb: pi review, three verifies; the owner's terrain rule met over ten interleaved runs (mean -0.03 ms p99, highest 6.66 of 7). Harvest D-IBRULKICUTKAUGUH, L-T3JN3IRE76XQBCEZ, L-Q3SNOLQFDSZW5XB5, B-WFJSH6YEFUK3QFE3.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

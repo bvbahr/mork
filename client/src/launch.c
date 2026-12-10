@@ -149,6 +149,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->player_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--cache") == 0) {
+            if ((options->cache_dir = flag_value(argc, argv, &i)) == nullptr) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--assets") == 0) {
             if ((options->assets_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
@@ -233,7 +237,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         }
     }
     if (options->address == nullptr) {
-        fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
+        fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS (headless)] [--hold KEY,... (headless)] [--pace SHARE (headless)] "
@@ -258,6 +262,19 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             return false;
         }
         options->player_dir = options->default_player_dir;
+    }
+    if (options->cache_dir == nullptr) {
+        MorkResult found = mork_core_cache_folder(options->default_cache_dir, sizeof options->default_cache_dir);
+        if (found == MorkResult_NoCacheFolder) {
+            fprintf(stderr, "the system names no folder for the game's cache: give one with --cache\n");
+            return false;
+        }
+        if (found != MorkResult_Ok) {
+            fprintf(stderr, "the system's folder for the game's cache does not fit %zu bytes: give one with --cache\n",
+                    sizeof options->default_cache_dir);
+            return false;
+        }
+        options->cache_dir = options->default_cache_dir;
     }
     return true;
 }
@@ -303,8 +320,10 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .link_seed = options->seed,
         .crash_log_path = options->crash_log,
         .player_dir = options->player_dir,
+        .cache_dir = options->cache_dir,
         .remote_easing = settings->remote_easing,
         .pump = settings->pump,
+        .content_cache_entries = settings->content_cache_entries,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);
@@ -337,31 +356,58 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     return true;
 }
 
-bool host_load_content(Host *host, const Options *options, const char *assets_dir)
+/* Logs what the core's content cache could not tidy, which a call that succeeded leaves in `why`. */
+static void log_untidy(const char *why)
 {
-    char why[REASON_CAPACITY] = "";
+    if (why[0] != '\0') {
+        fprintf(stderr, "the content cache could not tidy:\n%s\n", why);
+    }
+}
+
+bool host_load_content(Host *host, const Options *options, const char *assets_dir, HostFailure *failure)
+{
+    *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
+    /* The reason of a failure and what the cache could not tidy, which the core writes whole. */
+    char why[MORK_CACHE_WHY_BYTES] = "";
+    MorkContentIdentity identity = {};
+    uint64_t seeding_ns = now_ns();
+    MorkResult seeded = mork_core_content_seed(host->core, options->content_dir, &identity, why, sizeof why);
+    if (seeded == MorkResult_CacheUnusable) {
+        fprintf(stderr, "the content cache in %s cannot be written: %s\n", options->cache_dir, why);
+        failure->kind = MorkStartFailure_CacheUnusable;
+        return false;
+    }
+    if (seeded != MorkResult_Ok) {
+        fprintf(stderr, "the content is unusable: %s\n", why);
+        return false;
+    }
+    report_mark("content-seed", seeding_ns);
+    log_untidy(why);
     MorkFootprint footprint = {};
     uint64_t sizing_ns = now_ns();
     /* Its own content is no join's, so whether a failure would decline one is not read. */
-    if (mork_core_content_footprint(options->content_dir, assets_dir, &footprint, nullptr, why, sizeof why)
+    if (mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, &footprint, nullptr, why,
+                                    sizeof why)
         != MorkResult_Ok) {
         fprintf(stderr, "the content is unusable: %s\n", why);
         return false;
     }
     report_mark("content-footprint", sizing_ns);
+    log_untidy(why);
     host->content_block = block_alloc(footprint.bytes, footprint.alignment);
     if (host->content_block == nullptr) {
         fprintf(stderr, "no memory for the content block\n");
         return false;
     }
     uint64_t loading_ns = now_ns();
-    if (mork_core_content_load(host->core, host->content_block, footprint.bytes, options->content_dir, assets_dir,
-                               nullptr, why, sizeof why)
+    if (mork_core_content_load(host->core, host->content_block, footprint.bytes, identity, options->content_dir,
+                               assets_dir, nullptr, why, sizeof why)
         != MorkResult_Ok) {
         fprintf(stderr, "the content did not load: %s\n", why);
         return false;
     }
     report_mark("content-load", loading_ns);
+    log_untidy(why);
     host->content_bytes = footprint.bytes;
     host->content = mork_core_content(host->core);
     report_block_frozen("content", host->content_bytes);

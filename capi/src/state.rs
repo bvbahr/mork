@@ -17,7 +17,11 @@ use std::time::{Duration, Instant};
 use mork_core::actors::position::MorkPosition;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
-use mork_core::content::{MAX_THREADS, MAX_WORKER_THREADS, MorkPumpLimits, MorkRemoteEasing, within};
+use mork_core::content::{
+    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WORKER_THREADS,
+    MIN_CONTENT_CACHE_ENTRIES, MorkPumpLimits, MorkRemoteEasing, SharedContent, between, within,
+};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
@@ -38,8 +42,9 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::actors::{self, Actors, ContentFailure, MorkContent};
+use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::remotes::Easing;
+use crate::sky::{Clock, MorkSky};
 use crate::timings::{MorkTiming, Timings};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
@@ -94,11 +99,16 @@ pub struct MorkConfig {
     /// The player's folder: their key, made there by init when there is none, and the servers
     /// they trust. Read once, by init; the key itself never crosses the API.
     pub player_dir: *const c_char,
+    /// The user's cache folder, where the content cache keeps the content the client runs
+    /// (`content::cache`), made when content is first placed there. Read once, by init.
+    pub cache_dir: *const c_char,
     /// How quickly the other players' actors close on where the server has them, and how long a
     /// silent one is carried on at its last velocity; from `MorkSettings::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
     /// How much of each kind of work a pump does; from `MorkSettings::pump`.
     pub pump: MorkPumpLimits,
+    /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
+    pub content_cache_entries: u32,
 }
 
 const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
@@ -110,7 +120,13 @@ impl MorkConfig {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
-        self.pump.validate().map_err(|why| format!("pump.{why}"))
+        self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        between(
+            "content_cache_entries",
+            self.content_cache_entries,
+            MIN_CONTENT_CACHE_ENTRIES,
+            MAX_CONTENT_CACHE_ENTRIES,
+        )
     }
 }
 
@@ -208,6 +224,10 @@ pub enum MorkResult {
     /// The system names no folder for the player's files: the environment value the core finds it by
     /// is unset, empty or relative, or names a folder that is not text.
     NoPlayerFolder = 15,
+    /// The content cache cannot be written in its folder: no room, no permission.
+    CacheUnusable = 16,
+    /// The system names no folder for the user's cache, as `NoPlayerFolder` says of the player's.
+    NoCacheFolder = 17,
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
@@ -488,6 +508,12 @@ pub struct MorkView {
     /// Tick datagrams received this session, and the highest tick number among them.
     pub ticks_received: u64,
     pub last_server_tick: u64,
+    /// The client's now: the newest server tick heard, of the welcome, a `Tick` or an actors frame
+    /// (`sky::Clock`); what inputs are stamped after and the sky is of. 0 before a welcome.
+    pub clock_tick: u64,
+    /// The sky of `clock_tick`, exactly; before a welcome, the one a new world of the held content
+    /// starts under, and all zero while none is held.
+    pub sky: MorkSky,
     /// The terrain seed from the server's welcome; 0 before.
     pub terrain_seed: u64,
     /// The actor the player is among those the server tells of, and how many ticks past the
@@ -548,10 +574,16 @@ pub struct CoreApi {
     /// The tick of the actors frame being heard, which the player's state is as of once the
     /// frame's own actor has come too.
     frame_tick: u64,
+    /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
+    /// tick 0, from its welcome: with the content's day, the sky.
+    clock: Clock,
+    game_time_at_start_ms: u64,
     timings: &'static Timings,
     pump: MorkPumpLimits,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
     pins: Option<Arc<Pins>>,
+    /// The content cache, every content load's source, until shutdown releases it as it does the pins.
+    cache: Option<ContentCache>,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -582,18 +614,26 @@ pub unsafe fn crash_log(config: &MorkConfig) -> Option<PathBuf> {
     text.to_str().ok().map(PathBuf::from)
 }
 
+/// The folder a config's string names; `None` for null or a string that is not UTF-8.
+///
+/// # Safety
+/// `text` must be null or a NUL-terminated string.
+unsafe fn folder_arg(text: *const c_char) -> Option<PathBuf> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    unsafe { CStr::from_ptr(text) }.to_str().ok().map(PathBuf::from)
+}
+
 /// The player's key and pins, from the folder the config names. A key that cannot be used is
 /// an error with the reason, which names the file and says what the player can do about it.
 ///
 /// # Safety
 /// `config.player_dir` must be null or a NUL-terminated string.
 unsafe fn player_key(config: &MorkConfig) -> Result<(Credential, Pins), CallError> {
-    if config.player_dir.is_null() {
-        return Err(MorkResult::BadArgument.into());
-    }
-    // SAFETY: non-null, and the caller promises a NUL-terminated string.
-    let text = unsafe { CStr::from_ptr(config.player_dir) };
-    let folder = PathBuf::from(text.to_str().map_err(|_| MorkResult::BadArgument)?);
+    // SAFETY: from the caller.
+    let folder = unsafe { folder_arg(config.player_dir) }.ok_or(MorkResult::BadArgument)?;
     let player = Credential::load_or_create(&folder.join(PLAYER_KEY))
         .map_err(|error| CallError { result: MorkResult::NoPlayerKey, why: error.to_string() })?;
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
@@ -604,7 +644,8 @@ unsafe fn player_key(config: &MorkConfig) -> Result<(Credential, Pins), CallErro
 ///
 /// # Safety
 /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
-/// returned core is shut down; `config.player_dir` must be null or a NUL-terminated string.
+/// returned core is shut down; `config.player_dir` and `config.cache_dir` must be null or
+/// NUL-terminated strings.
 pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<NonNull<MorkCore>, CallError> {
     let needed = footprint(config)?.bytes;
     let conditions = conditions(config).ok_or(MorkResult::BadArgument)?;
@@ -615,6 +656,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     // SAFETY: the caller guarantees the config's string.
     let (player, pins) = unsafe { player_key(config) }?;
     let pins = Arc::new(pins);
+    // SAFETY: the caller guarantees the config's string.
+    let cache_dir = unsafe { folder_arg(config.cache_dir) }.ok_or(MorkResult::BadArgument)?;
+    let cache = ContentCache::new(&cache_dir, config.content_cache_entries);
     let runtime = Builder::new_multi_thread()
         .worker_threads(config.net_threads as usize)
         .thread_name("mork-net")
@@ -651,9 +695,12 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             frame_tick: 0,
+            clock: Clock::default(),
+            game_time_at_start_ms: 0,
             timings,
             pump: config.pump,
             pins: Some(pins.clone()),
+            cache: Some(cache),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
@@ -731,6 +778,7 @@ impl CoreApi {
         drop(self.runtime.take());
         self.link = None;
         self.pins = None;
+        self.cache = None;
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as
@@ -745,10 +793,51 @@ impl CoreApi {
         Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
 
-    /// What the content block must be like for the content in `content_dir` and the unpacked
-    /// assets in `assets_dir`, if given, as they are now.
-    pub fn content_footprint(content_dir: &Path, assets_dir: Option<&Path>) -> Result<MorkFootprint, ContentFailure> {
-        Ok(MorkFootprint { bytes: actors::content_footprint(content_dir, assets_dir)?, alignment: BLOCK_ALIGNMENT })
+    /// Loads the shared content of `content_dir`, the client's own folder, through the one load and
+    /// places it in the content cache as an `install` entry, replacing one of its identity: the
+    /// content every load then reads by that identity. What the cache could not tidy is in `notes`.
+    pub fn seed_content(&self, content_dir: &Path, notes: &mut CacheNotes) -> Result<MorkContentIdentity, CallError> {
+        let cache = self.cache.as_ref().ok_or(MorkResult::BadState)?;
+        let shared = SharedContent::load(content_dir)
+            .map_err(|why| CallError { result: MorkResult::BadContent, why: why.to_string() })?;
+        cache.place(ContentOrigin::Install, &shared, notes).map_err(|error| CallError {
+            result: match error {
+                CacheError::Unwritable(_) => MorkResult::CacheUnusable,
+                CacheError::Missing(_) => MorkResult::BadContent,
+            },
+            why: error.to_string(),
+        })
+    }
+
+    /// Where a load of the content `identity` reads from: the content cache, until shutdown, and
+    /// `content_dir` for the client's own files. The one server whose entries it may read besides
+    /// the client's own is none until a join's content stage names the server it is to
+    /// (slice/cache's task 5), so only `install` entries are read now.
+    fn content_source<'a>(
+        cache: Option<&'a ContentCache>,
+        identity: MorkContentIdentity,
+        content_dir: &'a Path,
+    ) -> Result<ContentSource<'a>, ContentFailure> {
+        let cache = cache.ok_or_else(|| ContentFailure {
+            result: MorkResult::BadState,
+            decline: MorkDecline::None,
+            why: "the core is shut down".into(),
+        })?;
+        Ok(ContentSource { cache, identity, server: None, content_dir })
+    }
+
+    /// What the content block must be like for the content `identity` in the content cache, with
+    /// the client's own files in `content_dir`, and the unpacked assets in `assets_dir`, if given,
+    /// as they are now.
+    pub fn content_footprint(
+        &self,
+        identity: MorkContentIdentity,
+        content_dir: &Path,
+        assets_dir: Option<&Path>,
+        notes: &mut CacheNotes,
+    ) -> Result<MorkFootprint, ContentFailure> {
+        let source = Self::content_source(self.cache.as_ref(), identity, content_dir)?;
+        Ok(MorkFootprint { bytes: actors::content_footprint(&source, assets_dir, notes)?, alignment: BLOCK_ALIGNMENT })
     }
 
     /// Loads the content into `block`, with its kinds when `assets_dir` is given; the failure says
@@ -761,15 +850,14 @@ impl CoreApi {
         &mut self,
         block: *mut u8,
         len: usize,
+        identity: MorkContentIdentity,
         content_dir: &Path,
         assets_dir: Option<&Path>,
+        notes: &mut CacheNotes,
     ) -> Result<(), ContentFailure> {
-        if self.runtime.is_none() {
-            let why = "the core is shut down".into();
-            return Err(ContentFailure { result: MorkResult::BadState, decline: MorkDecline::None, why });
-        }
+        let source = Self::content_source(self.cache.as_ref(), identity, content_dir)?;
         // SAFETY: from the caller.
-        unsafe { self.actors.load_content(block, len, content_dir, assets_dir) }
+        unsafe { self.actors.load_content(block, len, &source, assets_dir, notes) }
     }
 
     /// Gives the content block back, by the lifetime rule `mork_core_content_release` states: an
@@ -981,6 +1069,13 @@ impl CoreApi {
         }
     }
 
+    /// Drops every `Tick` datagram from now on, or no more of them, as if each were lost: how a
+    /// scripted client loses them alone, which the C API does not offer.
+    #[cfg(feature = "test-inputs")]
+    pub fn ignore_ticks(&self, ignore: bool) {
+        self.shared.ignore_ticks(ignore);
+    }
+
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
@@ -1032,7 +1127,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::Connect { address, local: &content.identity }) {
             return MorkResult::QueueFull;
         }
-        self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };
+        self.start_view(MorkConnState::Connecting);
         MorkResult::Ok
     }
 
@@ -1086,7 +1181,7 @@ impl CoreApi {
             return MorkResult::QueueFull;
         }
         // The session before is over: its server, decline and key are no longer the view's.
-        self.view = MorkView { state: MorkConnState::Forgetting, ..MorkView::idle(self.view.pumps) };
+        self.start_view(MorkConnState::Forgetting);
         MorkResult::Ok
     }
 
@@ -1137,15 +1232,36 @@ impl CoreApi {
         }
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
+        self.clock.hear(self.view.last_server_tick);
+        self.view.clock_tick = self.clock.tick();
+        self.view.sky = self.sky();
         if let Some(link) = &self.link {
             self.view.link = link.snapshot();
         }
     }
 
+    /// The sky of the clock's tick, once a server has welcomed the client; the start of the held
+    /// content's day before; nothing while no content is held.
+    fn sky(&self) -> MorkSky {
+        match (self.actors.day(), self.view.server_tick_hz) {
+            (None, _) => MorkSky::default(),
+            (Some(day), 0) => MorkSky::at_start(day),
+            (Some(day), tick_hz) => MorkSky::at(day, self.game_time_at_start_ms, tick_hz, self.view.clock_tick),
+        }
+    }
+
+    /// Shows `state` with nothing of the session before: its server, decline, key and clock.
+    fn start_view(&mut self, state: MorkConnState) {
+        self.view = MorkView { state, ..MorkView::idle(self.view.pumps) };
+        self.clock = Clock::default();
+    }
+
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks } => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms } => {
                 self.view.server_tick_hz = tick_hz;
+                self.clock = Clock::welcomed(tick);
+                self.game_time_at_start_ms = game_time_at_start_ms;
                 self.view.join_tick = tick;
                 self.view.terrain_seed = terrain_seed;
                 self.view.player_actor = u32::from(actor);
@@ -1175,6 +1291,7 @@ impl CoreApi {
             }
             Event::ActorsFrame { header, count } => {
                 self.frame_tick = header.tick;
+                self.clock.hear(header.tick);
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
@@ -1217,6 +1334,8 @@ impl MorkView {
             join_tick: 0,
             ticks_received: 0,
             last_server_tick: 0,
+            clock_tick: 0,
+            sky: MorkSky::default(),
             terrain_seed: 0,
             player_actor: 0,
             input_lead_ticks: 0,

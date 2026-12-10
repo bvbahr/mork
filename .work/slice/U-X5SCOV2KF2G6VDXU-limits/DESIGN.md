@@ -129,9 +129,9 @@ entry in `limit.limits`:
 
 A percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
 flattered (B-QOFKQFYNQF2MXYAF). No new budget is set here. On the reference machine the GPU and memory figures
-are judged against D-CBCY's numbers as written, labelled as such (`deferred_by` in trials.json, carried into the report), pending the owner's deferred call
-(D-I3IQ65MTM54VNXKW): a limit is "where these numbers break on this machine", which stays true whichever GPU the
-budgets end up for.
+are judged against D-CBCY's numbers, which the owner confirmed on rob1's Radeon (2026-12-10): a limit is "where
+these numbers break on this machine". trials.json's `deferred_by` labels, from when the call was open, go
+(B-QBEDHTUZT6FDNUK2).
 
 ### One home per number
 
@@ -355,8 +355,8 @@ So the slice is two units in sequence, with harness-language's step 1 between th
    and the owner's machine, and `compare`.
 
 Other open work:
-- The trials use deploy's locks and power stamp. Interpretation of GPU and memory budgets awaits the owner's
-  deferred call (D-I3IQ65MTM54VNXKW).
+- The trials use deploy's locks and power stamp. The GPU and memory budgets are confirmed on rob1's Radeon
+  (owner, 2026-12-10, D-CBCY4M2MH23FPM7A).
 - **task/suite-lead-time** O1 builds world-test only for the bundle, which is where `players_limit` runs.
 - **B-ZMJ5UBTQ43G7MLIE**: a software check of each trial in CI is out of scope (Harvest).
 - Met or advanced here: B-RETNLXFQNLMZ63M3 (the crowd framed and of one kind), B-H4A3HQP4RZLBSDJG (its
@@ -394,8 +394,8 @@ Other open work:
   reference machine's 7.6 GB may meet as `capped-memory`.
 - **The reference machine's 7.6 GB.** The view trial's top rungs and 64 in-process players may meet the memory
   cap before a budget; that is `capped-memory`, reported as such, not as a limit.
-- **`breaks-at-floor` on the UHD 620** is likely for the GPU budget, which would leave the actors and view
-  trials naming no GPU limit there until the owner's deferred call (D-I3IQ65MTM54VNXKW); their CPU and memory figures still stand.
+- **`breaks-at-floor` on the UHD 620** is likely for the GPU budget, which left the actors and view
+  trials naming no GPU limit there while britkab2 was the reference; their CPU and memory figures still stand.
   The view trial did not meet it there (GPU p99 3.6 ms of 14 at 192 m, its limit the join's); the actors trial
   has not run there yet.
 - **Thermal.** Trial runs last minutes, past the turbo window of a 15 W CPU (the reference-machine unit saw runs

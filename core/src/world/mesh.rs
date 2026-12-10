@@ -414,7 +414,10 @@ mod tests {
     use crate::world::ChunkPos;
     use crate::world::chunk::air;
     use crate::world::coords::{AREA, SHIFT, local_xyz};
-    use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, block, neighbour, neighbour_offset, sky};
+    use crate::world::day::LEVEL_THOUSANDTHS;
+    use crate::world::light::{
+        MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, block, neighbour, neighbour_offset, perceived, sky,
+    };
     use crate::world::worldgen::Generator;
 
     /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
@@ -478,6 +481,24 @@ mod tests {
         ]
     }
 
+    /// The skies a face is judged under, in thousandths of a level: the day's, a night's moon, and
+    /// levels between whole ones, as dusk and dawn pass them.
+    const SKIES: [u32; 5] = [15_000, 4_000, 4_999, 10_600, 0];
+
+    /// How lit a corner of light `light` is drawn under a sky of `thousandths`, as the terrain's
+    /// fragment stage draws it (client/src/terrain.c): the brighter of its sky light scaled by the
+    /// sky's level, unrounded, and its block light; in thousandths of a level times `MAX_LIGHT`.
+    fn pictured(light: u8, thousandths: u32) -> u32 {
+        let full = u32::from(MAX_LIGHT);
+        (u32::from(sky(light)) * thousandths).max(u32::from(block(light)) * LEVEL_THOUSANDTHS * full)
+    }
+
+    /// How lit the sim perceives light `light` under the same sky (`perceived`), in the same unit.
+    fn simmed(light: u8, thousandths: u32) -> u32 {
+        let level = u8::try_from(thousandths / LEVEL_THOUSANDTHS).expect("a sky level");
+        u32::from(perceived(light, level)) * LEVEL_THOUSANDTHS * u32::from(MAX_LIGHT)
+    }
+
     #[test]
     fn every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it() {
         for (seed, centre) in scenes() {
@@ -494,6 +515,12 @@ mod tests {
                             sky(corner.light) >= sky(sim) && block(corner.light) >= block(sim),
                             "{centre:?} {quad:?}"
                         );
+                        for thousandths in SKIES {
+                            assert!(
+                                pictured(corner.light, thousandths) >= simmed(sim, thousandths),
+                                "{centre:?} {quad:?} under a sky of {thousandths} thousandths"
+                            );
+                        }
                     }
                     let (x, y, z) = (
                         block_voxel % SIDE - CENTRE,

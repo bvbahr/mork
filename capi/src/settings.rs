@@ -29,7 +29,7 @@ pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 pub const MORK_DECLINE_TEXTS: usize = 8;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
-pub const MORK_START_FAILURE_TEXTS: usize = 5;
+pub const MORK_START_FAILURE_TEXTS: usize = 6;
 pub const MORK_BLOCK_KINDS: usize = 64;
 pub const MORK_MAX_WALLS: usize = 4;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
@@ -37,6 +37,9 @@ pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
+/// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
+/// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
+pub const MORK_CACHE_WHY_BYTES: usize = 16384;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
 /// The least memory the UI may be drawn in: ui-test draws in exactly this at `MORK_UI_MAX_TEXT_PX`.
@@ -49,6 +52,8 @@ const _: () = {
     assert!(MORK_UI_MIN_DRAW_HEAP_KIB == mork_core::content::MIN_UI_DRAW_HEAP_KIB);
     assert!(MORK_UI_MAX_TEXT_PX == mork_core::content::MAX_UI_TEXT_PX);
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
+    // A reason keeps a room of its own beside the notes, which are written whole.
+    assert!(MORK_CACHE_WHY_BYTES >= mork_core::content::MAX_CACHE_NOTES_TEXT_BYTES + 2 * MORK_TEXT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
@@ -74,6 +79,7 @@ pub enum MorkStartFailure {
     NoMemory = 2,
     ConfigError = 3,
     CoreNotStarted = 4,
+    CacheUnusable = 5,
 }
 
 impl MorkStartFailure {
@@ -84,6 +90,7 @@ impl MorkStartFailure {
             StartFailure::NoMemory => Self::NoMemory,
             StartFailure::ConfigError => Self::ConfigError,
             StartFailure::CoreNotStarted => Self::CoreNotStarted,
+            StartFailure::CacheUnusable => Self::CacheUnusable,
         }
     }
 }
@@ -157,6 +164,8 @@ pub struct MorkSettings {
     pub view: MorkViewSettings,
     /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
     pub pump: MorkPumpLimits,
+    /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
+    pub content_cache_entries: u32,
 }
 
 /// A viewpoint the scripted camera holds.
@@ -190,10 +199,8 @@ pub struct MorkViewSettings {
     pub letterbox_colour: [f32; 3],
     pub fov_y_radians: f32,
     pub near_m: f32,
-    /// The sky's colour, which the fog fades to, and its brightness, of `max_light`.
-    pub sky_colour: [f32; 3],
-    pub sky_level: u32,
-    /// A unit vector toward the sun, which lights the actors.
+    /// A unit vector toward the sun, which lights the actors. The sky, its level and colours, is the
+    /// time of day's (`MorkView::sky`).
     pub sun_direction: [f32; 3],
     pub max_light: u32,
     pub fog_start_m: f32,
@@ -251,9 +258,7 @@ impl MorkViewSettings {
             letterbox_colour: srgb(content.letterbox),
             fov_y_radians: content.fov_y_degrees.to_radians(),
             near_m: content.camera.near_m,
-            sky_colour: srgb(content.sky.colour),
-            sky_level: u32::from(content.sky.level),
-            sun_direction: content.sky.sun_direction().expect("the content check gave the sun a direction"),
+            sun_direction: content.actor_light.sun_direction().expect("the content check gave the sun a direction"),
             max_light: u32::from(MAX_LIGHT),
             fog_start_m: content.fog.start_m,
             fog_end_m: content.fog.end_m,
@@ -312,6 +317,7 @@ impl MorkSettings {
             start_failure_texts,
             view: MorkViewSettings::from_content(view),
             pump: content.pump,
+            content_cache_entries: content.content_cache_entries,
         }
     }
 }

@@ -14,6 +14,8 @@
 # - The player's known servers file, damaged: the screen must name it and offer retry and quit.
 # - The player's key, readable by others: the game must not start, must say why and offer to quit,
 #   and must end with status 1 once the player quits.
+# - A cache folder that cannot be written, a file where it should be: the same, its log naming the
+#   folder and the system's error, its screen shot into window-ui-shots/cache-unusable.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -167,3 +169,16 @@ grep -qF "the player's key cannot be used: the key file $trusting_player/player.
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 [ -s "$shots/not-started.png" ] || fail "no shot of the not-started screen"
 echo "ok: window UI did not start on a key others may read, said why and quit with status 1"
+
+# A cache folder that is a file: the core starts, its seed cannot place the content, and the game
+# does not start, as for the key; the later --cache and --ui-shots are the ones the client takes.
+cache_file=$run_dir/window-ui-cache-file
+printf 'not a folder\n' > "$cache_file"
+mkdir -p "$shots/cache-unusable"
+client_ending 1 cache-unusable --ui-clicks quit --cache "$cache_file" --ui-shots "$shots/cache-unusable"
+said=$(grep -E "^the content cache in $cache_file cannot be written: $cache_file/content/.*\(os error [0-9]+\)" "$log") \
+    || fail "the client did not name the cache folder and the system's error"
+echo "said: $said"
+grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
+[ -s "$shots/cache-unusable/not-started.png" ] || fail "no shot of the not-started screen"
+echo "ok: window UI did not start on a cache folder that cannot be written, said where and why and quit with status 1"

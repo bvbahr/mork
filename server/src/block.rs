@@ -162,6 +162,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
         blocks: shared.table(),
         worldgen: *test_worldgen(),
         habitus_table: shared.actors().habitus_table(),
+        game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,

@@ -9,6 +9,7 @@
    core the block it lives in. */
 
 constexpr size_t PLAYER_FOLDER_BYTES = 1024;
+constexpr size_t CACHE_FOLDER_BYTES = 1024;
 /* A reason that names no path. */
 constexpr size_t REASON_CAPACITY = 256;
 
@@ -21,6 +22,10 @@ typedef struct Options {
        player on one machine needs. */
     const char *player_dir;
     char default_player_dir[PLAYER_FOLDER_BYTES];
+    /* The user's cache folder, where the content cache keeps the content the client plays: the
+       user's own unless --cache names another. */
+    const char *cache_dir;
+    char default_cache_dir[CACHE_FOLDER_BYTES];
     /* Where fatal signals and core panics leave their report; nullptr for nowhere. */
     const char *crash_log;
     /* Written by the windowed client once the visit is done; nullptr for none. */
@@ -108,18 +113,21 @@ typedef struct HostFailure {
     MorkStartFailure kind;
     /* What the core answered, where that code is all the player can pass on of why
        (MorkStartFailure_ConfigError, MorkStartFailure_CoreNotStarted); MorkResult_Ok otherwise.
-       The player's folder, for MorkStartFailure_KeyUnusable, is the options' player_dir. */
+       The player's folder, for MorkStartFailure_KeyUnusable, is the options' player_dir; the
+       cache folder, for MorkStartFailure_CacheUnusable, is on stderr with the system's error. */
     MorkResult result;
 } HostFailure;
 
 /* Starts the core. False, after saying why on stderr, in the core's words when it gave any, and
    which failure it was in `failure`, when it did not start. */
 bool host_open(Host *host, const Options *options, const MorkSettings *settings, HostFailure *failure);
-/* Loads the client's content from its --content folder into a content block of its own, with the
-   actor kinds from the unpacked assets in `assets_dir`, or none when it is nullptr, before the core
-   connects: the core judges a server, and holds a session's world, by it. False, after saying why
-   on stderr, when the content or the core gives an error. */
-bool host_load_content(Host *host, const Options *options, const char *assets_dir);
+/* Seeds the content cache with the client's content from its --content folder, and loads it from
+   there, by its identity, into a content block of its own, with the actor kinds from the unpacked
+   assets in `assets_dir`, or none when it is nullptr, before the core connects: the core judges a
+   server, and holds a session's world, by it. False, after saying why on stderr, when the content
+   or the core gives an error; `failure` says MorkStartFailure_CacheUnusable when the cache cannot
+   be written, which the player is shown, and MorkStartFailure_None for any other. */
+bool host_load_content(Host *host, const Options *options, const char *assets_dir, HostFailure *failure);
 /* Stops the core and frees its blocks. Safe on a host that did not open. False when the core did
    not stop: it may still run on every block it was given, so none of them may be freed. */
 bool host_close(Host *host);

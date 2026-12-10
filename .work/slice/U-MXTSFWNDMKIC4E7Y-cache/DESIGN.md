@@ -333,8 +333,8 @@ rename, by one scan of `<cache>/content/`:
   first scan after it turns an hour old. Enforcing a tighter bound would need a lock or a liveness check of the
   writing process, which a crash-only leftover does not warrant. Shown by a test that leaves partials of killed
   writers, young and old, and checks that a placing keeps the young, removes the old and still bounds the entries.
-- **Strict alone, eventual together.** A placing with no other at work leaves at most `content_cache_entries`
-  entries. Placings that overlap each prune what their scan saw, so together they may leave up to one entry over
+- **Strict alone, eventual together.** A placing with no other at work, that reads every folder and removes what
+  it means to, leaves at most `content_cache_entries` entries. Placings that overlap each prune what their scan saw, so together they may leave up to one entry over
   the bound for each other placing under way; the next placing alone brings the count back. No lock is taken for
   this: the excess is bounded by the placings under way and lasts until the next one.
 - **Bounded bookkeeping.** The scan keeps the newest `content_cache_entries` entries it has met in a fixed heap
@@ -345,8 +345,11 @@ rename, by one scan of `<cache>/content/`:
   behind.
 - **A removal that fails** (a file another program holds open on Windows, a folder made read-only) leaves that file,
   writes the path and the system's error to the client's log, and does not fail the placing: the entry just placed
-  is whole and verified, and the next placing tries again. The cache can then stay over its bound only by files the
-  system will not let the client remove.
+  is whole and verified, and the next placing tries again. A folder or file the scan cannot read is noted the same
+  way and passed over. The notes are bounded: once they are full, the scan stops where it is, the placing says the
+  tidy was cut short, and the folders not yet read keep what they hold (`core/src/content/cache.rs#prune`). The
+  cache can then stay over its bound by files the system will not let the client remove or read, and by what a scan
+  cut short did not reach; the next placing tries again.
 
 An entry another process holds may be removed: a loaded block reads no file, so that costs a later fetch, not a
 fault.
@@ -399,7 +402,11 @@ digest and the worldgen version as today. Content is then not judged equal or no
    `mork_core_join(core)`, which sends Join and is `BadState` unless the held content matches by identity and
    origin. A load
    that fails hands its out `MorkDecline` (part 3) to `mork_core_decline_join(core, decline)`, which sends
-   `Declined` with it, or ends the connection without one for `MorkDecline_None`. A wanted asset pack that the
+   `Declined` with it and the detail the core kept from that load, or ends the connection without one for
+   `MorkDecline_None`. The detail sent is made in the core from what the load refused, apart from its `why`: the
+   `why` names the client's own folders and files and goes to the client's log only, while the detail names the
+   pack and its digests, or the content file and the value refused, by their names in the content, never a path
+   of the client's (B-OJRN6UC4H47BCUOS). A wanted asset pack that the
    given asset folder lacks, or holds at another digest, is such a failure: the load sets `AssetPackMissing`
    (part 2's rule, as task 3 built it), and the join is declined with it; nothing is fetched.
 4. Only then does the server ask the sim for a seat, so a client fetching content holds no seat, as a client that
@@ -415,7 +422,9 @@ then `Closed`); the held content stays held, and a later connect starts the cont
 **What each new failure tells the player and the log** (D-WKXBE4UQWRSC7MZS). The screen gets the plain text, the
 log the detail. Declines carry their detail through task/decline-detail's one mechanism (U-AOFUG2QT6VNTECGN, which
 makes every decline log on both sides what differed); task 5 builds on it and adds no logging path of its own, and
-the cache failures below use the same mechanism on the client's side.
+the cache failures below use the same mechanism on the client's side. The C client never composes a decline's
+detail: it passes the load's `MorkDecline`, and the core sends the detail it kept. Tests read each decline's detail
+in the server's log and the client's, and check that the server's log holds none of the client's paths.
 
 | Failure | On screen | In the log |
 |---|---|---|

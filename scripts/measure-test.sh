@@ -11,9 +11,10 @@
 # the wait (budget_lock_exclusive); that the gate hands the harness
 # bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
 # the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer the run
-# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not; and that a trial is the
-# measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR), and that a trial
-# run from a bundle leaves its results archive however it ended, keys left out (trial.sh).
+# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they
+# do not come back whole, keeping what arrived (deploy.sh, run against a stand-in target); and that a
+# trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR), and
+# that a trial run from a bundle leaves its results archive however it ended, keys left out (trial.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -457,5 +458,72 @@ logs_held fail "a shot's logs on a display whose stamp was refused" shot "$work/
 logs_held hold "a software shot's logs whose stamp was refused" shot "$work/unknown-power.stamp" "" 1
 logs_held hold "the logs of a run that measures nothing, with no stamp" client-test - "" ""
 logs_held fail "a measurement's logs with no stamp" bench - "" ""
+
+# Deploy fails when the logs do not come back whole, even when the run passed, and keeps what
+# arrived; a whole fetch passes, and a run that failed keeps its own status. deploy.sh runs from a
+# stand-in checkout whose build does nothing and whose bundle is a stand-in's: this checkout's run
+# scripts, whose client-test leaves logs in run/ and a shot after them, as a real run's are fetched.
+# Its target is a stand-in ssh that runs the command lines here, in a folder of the test's as the
+# target's home, and that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream
+# short with ssh's success, so only the extraction here sees it; lost brings it whole and fails as a
+# dropped connection does. Both harnesses are this checkout's.
+deploying=$work/deploy
+checkout=$deploying/checkout
+template=$deploying/bundle
+mkdir -p "$checkout/scripts" "$template/scripts" "$template/out/linux" "$deploying/out/linux" "$deploying/target" \
+    "$deploying/bin"
+cp "$here/scripts/deploy.sh" "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" \
+    "$checkout/scripts/"
+cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$template/scripts/"
+: > "$template/measure.env"
+echo "name deploy-test" > "$template/provenance"
+# shellcheck disable=SC2016 # the stand-ins expand their own arguments
+{
+    printf '%s\n' '#!/usr/bin/env bash' "exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+        > "$deploying/out/linux/mork-harness"
+    cp "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'mkdir -p "$MORK_OUT/run" "$MORK_OUT/shots"' \
+        'echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \
+        'head -c 65536 /dev/urandom > "$MORK_OUT/shots/visit.png"' 'exit "${TEST_DEPLOY_STATUS:-0}"' \
+        > "$template/scripts/client-test.sh"
+    printf '%s\n' '#!/usr/bin/env bash' ': nothing to build' > "$checkout/scripts/build.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' \
+        "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' > "$checkout/scripts/bundle.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'stdin=keep' \
+        'while [ "${1#-}" != "$1" ]; do case $1 in -o) shift 2 ;; -n) stdin=none; shift ;; *) shift ;; esac; done' \
+        'command=$2' "cd '$deploying/target' && export HOME='$deploying/target'" \
+        '[ "$stdin" = keep ] || exec < /dev/null' \
+        'case "${TEST_DEPLOY_FETCH:-}:$command" in' \
+        '    cut:*"tar --exclude"*) sh -c "$command" | head -c 4096; exit 0 ;;' \
+        '    lost:*"tar --exclude"*) sh -c "$command"; exit 255 ;;' \
+        'esac' 'exec sh -c "$command"' > "$deploying/bin/ssh"
+}
+chmod +x "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness" "$template/scripts/client-test.sh" \
+    "$checkout/scripts/build.sh" "$checkout/scripts/bundle.sh" "$deploying/bin/ssh"
+deployed=$deploying/out/deploy/deploy-test-deploy-test/client-test
+# deployed_with <exit wanted> <what> <fetch: whole|cut|lost> <the run's status> <file the logs hold>...
+deployed_with() {
+    want=$1 what=$2 fetch=$3 ran=$4
+    shift 4
+    status=0
+    env -u MORK_TRIAL_PLAYERS PATH="$deploying/bin:$PATH" MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
+        MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
+        MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \
+        "$checkout/scripts/deploy.sh" deploy-test client-test > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] || { echo "measure-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    for kept in "$@"; do
+        [ -e "$deployed/$kept" ] || { echo "measure-test: $what did not keep $kept:" >&2; cat "$work/out" >&2; failed=1; }
+    done
+    [ "$fetch" = whole ] || grep -q "^deploy: the logs did not come back whole from target" "$work/out" \
+        || { echo "measure-test: $what did not say the logs came back short:" >&2; cat "$work/out" >&2; failed=1; }
+    [ ! -e "$deploying/target/runs" ] \
+        || { echo "measure-test: $what left its folder on the target" >&2; failed=1; }
+}
+deployed_with 0 "a deploy whose logs came back whole" whole 0 status console.log run/client-test.log shots/visit.png \
+    provenance
+deployed_with 1 "a deploy of a run that passed whose fetch was cut short" cut 0 run/client-test.log
+deployed_with 1 "a deploy of a run that passed whose connection dropped in the fetch" lost 0 run/client-test.log provenance
+deployed_with 5 "a deploy of a run that failed whose fetch was cut short" cut 5 run/client-test.log
+deployed_with 5 "a deploy of a run that failed whose logs came back whole" whole 5 run/client-test.log provenance
 
 exit "$failed"

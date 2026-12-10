@@ -5,8 +5,10 @@ them (`PILLARS.md` says why, `AGENTS.md` how the work runs).
 
 ## Playing on a server
 
-A client joins only a server built from the same commit: a join is declined when the protocol, the worldgen version or
-the content differs, and the decline says which. So build the client from the commit the server names.
+A client joins a server whose protocol, worldgen version and content agree with its own; the commit is announced but
+not compared (`core/src/announcement.rs#disagreement`). A join that disagrees is declined, saying what differed, and a
+client whose handshake layout differs cannot connect at all (`core/src/protocol.rs#ALPN`). Building the client from the
+commit the server names is the simplest way to agree.
 
 ```sh
 git clone git@github.com:bvbahr/mork.git && cd mork     # or: git fetch
@@ -23,6 +25,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **The server's key.** On the first join you are asked to trust the server's key, which is then pinned in the
   `--player` folder. A server whose key changed is declined and leads to Known servers, where you can forget it; the
   next join asks again.
+- **The content cache.** The client keeps the content it plays in a cache under your user cache folder, bounded by
+  `content_cache_entries` (`content/local/client.libsonnet`); `--cache` puts it elsewhere. A cache that cannot be
+  written stops the start with a message on screen, and the client's output names the folder and the system's error.
 - **Play.** A window started for play stays until you close it, and you see through your player's eyes once you are in
   the world. The keys are mapped to controls in `client/src/window_main.c`.
 
