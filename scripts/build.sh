@@ -29,16 +29,17 @@ esac
 [ "$for_bundle" = no ] || [ "$variant" = linux ] \
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
-headless_sources="platform core_digest crash_log launch visit report walk headless_main"
+headless_sources="platform core_digest crash_log launch visit visit_log report walk headless_main"
 window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render screen_text"
-# What unit-test tests of the windowed client, compiled once and linked into both.
-unit_tested_sources="display_line"
+# What unit-test tests of the windowed client, compiled once and linked into both; the headless
+# client also lists those of them it runs.
+unit_tested_sources="display_line visit_log"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test"
+unit_sources="unit_test_main display_line_test visit_log_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes

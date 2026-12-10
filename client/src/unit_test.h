@@ -8,5 +8,7 @@
 
 /* The `display:` line display_report prints for an X server (display_line_test.c). */
 void display_line_checks(void);
+/* What a visit's log shows and what it only keeps (visit_log_test.c). */
+void visit_log_checks(void);
 
 #endif

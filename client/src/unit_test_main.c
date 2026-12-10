@@ -8,5 +8,6 @@
 int main(void)
 {
     display_line_checks();
+    visit_log_checks();
     return check_summary("unit-test", "");
 }
