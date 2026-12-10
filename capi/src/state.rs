@@ -1171,6 +1171,7 @@ impl CoreApi {
 
     /// Whether the session's replica has nothing under way that would change what is drawn
     /// (`Replica::is_at_rest`); false with no session.
+    #[cfg(feature = "test-inputs")]
     pub fn is_at_rest(&self) -> bool {
         self.replica.as_ref().is_some_and(|replica| !replica.is_ending() && replica.is_at_rest())
     }

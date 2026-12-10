@@ -1006,7 +1006,8 @@ impl Replica {
             self.tables.retry_columns.put(column);
             return;
         }
-        record.life = Life::Dying;
+        // Nothing finds the tops of a column let go any more.
+        (record.life, record.pending) = (Life::Dying, None);
         self.dying_columns += 1;
         if record.held.is_some() {
             self.stats.columns_held -= 1;
@@ -1081,6 +1082,7 @@ impl Replica {
     /// again, and no column's heights waiting for their tops. What is drawn, its light with it, is
     /// then what the replica holds: a scenario that waits for this waits for an event, not for the
     /// drawing to look still for a while.
+    #[cfg(any(test, feature = "test-peers"))]
     pub fn is_at_rest(&self) -> bool {
         !self.pool.has_tasks_out()
             && self.tables.to_mesh.is_empty()
@@ -2165,6 +2167,19 @@ mod tests {
         replica.want(ORIGIN).expect("room");
         assert_eq!((home(&replica).held, home(&replica).fetch), (None, Fetch::Asked));
         assert_eq!(home_height(&replica), SEEDED, "what the record held before is not this column's");
+    }
+
+    #[test]
+    fn a_column_let_go_with_its_tops_still_to_find_leaves_none_to_find() {
+        let mut replica = wanting();
+        answer(&mut replica, 1, &roofed(40));
+        replica.on_column_edit(&edit(2, &roofed(60), 5));
+        let index = replica.column_index(HOME).expect("wanted");
+        assert!(replica.tables.columns[index].pending.is_some(), "the edit's tops are still to find");
+        replica.unwant(ORIGIN).expect("queue room");
+        let record = &replica.tables.columns[index];
+        assert_ne!(record.life, Life::Wanted, "the column is let go");
+        assert_eq!(record.pending, None, "the tops of a column let go are not found, so is_at_rest can hold");
     }
 
     #[test]

@@ -158,6 +158,7 @@ impl Pool {
     }
 
     /// API thread: true while a task submitted has not been taken back by `next_done`.
+    #[cfg(any(test, feature = "test-peers"))]
     pub fn has_tasks_out(&self) -> bool {
         self.out.load(Relaxed) > 0
     }
