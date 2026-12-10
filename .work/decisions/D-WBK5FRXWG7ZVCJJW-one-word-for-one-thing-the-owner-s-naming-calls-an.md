@@ -45,6 +45,8 @@ refs:
   - core/src/content/habitus.rs#MorkHabitus
   - server/src/pilot.rs#Pilot::stall
   - server/src/stats.rs#ServerStats
+  - core/src/content/shared.rs#SharedContent::payload
+  - core/src/content/cache.rs#ContentCache
 ---
 
 # D-WBK5FRXWG7ZVCJJW One word for one thing: the owner's naming calls and the verb for a no
@@ -67,6 +69,8 @@ A thing has one word, and a word names one thing, in code, comments, docs, conte
 - No `bool` crosses the C API (D-4SQBHPR4NLSROU5T).
 - The per-kind content that holds only dolls is the dolls content (`dolls.json`, `DollsContent`, each kind's `DollContent`). "Figure" stays the actor's figure, a mob or a doll (`rigs::Figure`, `FigureInput`).
 - "Extent" keeps two senses, in disjoint modules (the overarching-4 sheet): the rig's `Extent`, a bone's box for the ground fit (`rig::Extent`, `raw::Extent`, core/src/actors), and content's `ExtentContent`, how far the view distance, the sim's reach or interest goes in metres (core/src/content). No file uses both; a module that comes to need both renames one first.
+
+The content a client runs, by slice/cache's design (the lead, 2026-12-10): the payload is the one load's bytes of the shared content, the same in a folder, on the wire and in the cache (`SharedContent::payload`); the content cache keeps payloads, each a cache entry (`ContentCache`); the content stage is the join's step between Announce and Join where the client holds the announced content (`AwaitingContent`). A join the content stage ends is declined; a cache entry or a payload that does not verify, or is past its bound, is refused, as malformed input.
 
 The verb for a no (the lead, 2026-12-08): "refuse" is kept for malformed or out-of-bounds input, the server's answer to a want (`protocol::Refusal`) and trust refused (`MorkTrustVerdict::Refused`). A C API call that does not succeed returns an error; a table that fills is full and rejects; an allocation fails; a join is declined; a build is denied (`build::Denied`).
 
