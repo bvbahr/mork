@@ -118,3 +118,6 @@ C, and the line is recomputed every frame.
   minute, sky level, from `MorkView::sky`) is already among the state lines, and task 4 keeps it at the play-start level in both
   layouts, the compact one included; no new clock work
 - 2026-12-10 drive: task 1's pi review (review-task1.md: 0 Must, 6 Should, 10 Nit) waits for fixes on slice/perf-hud when a coder slot frees; then task 1 merges.
+- 2026-12-10 task 1's review fixed: every Should and Nit in code or docs, N3 to the Harvest; the profile's rows read
+  `columns:`, `whole` and `under-way`, the key's profile is written as the next frame begins, the client's timing
+  line is the core's (`mork_core_timing_line`), and the frames line is one call
