@@ -49,7 +49,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - The leave-and-join test on events.
     - `settled` removed.
   - Done when: the windows leave the allowlist; the `load_fetched` test fails when a planted line keeps the parse or the scratch; the allocation tests pass 20 runs in a row on deb15 under load (`cargo nextest run --test allocation` repeated). This closes the lead's backlog item on CI run 48548226154.
-- [ ] **4c. Races.**
+- [x] **4c. Races.** Terrain waits on the server having sent every answer the centre's want is owed (`chunks_served`), which is stronger than the conditioner's count DESIGN named and needs no link latency: the answers and the refusals share one ordered stream. The inbox test waits on the core's count of answers that waited for a buffer (`Shared::parks_waited`, test builds only).
   - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the conditioner's count; `leaving_while_answers_…` on a counter; prune-builds-test.sh's FIFO.
   - Done when: they leave the allowlist.
 - [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**

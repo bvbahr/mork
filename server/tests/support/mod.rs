@@ -781,6 +781,11 @@ impl ScriptedClient {
         self.core().ignore_ticks(ignore);
     }
 
+    /// How many answers have waited for a buffer of the core's inbox, read without a pump.
+    pub fn parks_waited(&mut self) -> u64 {
+        self.core().parks_waited()
+    }
+
     pub fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
         unsafe { CoreApi::of(self.core) }

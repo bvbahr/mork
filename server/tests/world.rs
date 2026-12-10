@@ -483,9 +483,10 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
         }
     };
     for _ in 0..=INBOX_BUFFERS {
+        let waited = client.parks_waited();
         visit(&mut client);
         // Unpumped, the answers fill the inbox, and the reader waits for a buffer to be freed.
-        std::thread::sleep(Duration::from_millis(150));
+        wait_for("an answer to wait for an inbox buffer", || client.parks_waited(), |&now| now > waited);
         client.disconnect();
         client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
         client.end_world();

@@ -13,10 +13,6 @@ server/tests/world.rs: println!("edit cost: fresh chunks {at_once} at once: {}; 
 server/tests/world.rs: stats.missed_ticks
 server/tests/world.rs: stats.missed_ticks
 
-# 4c: races. The inbox's 150 ms, terrain's ordering sleep, the harness's real clock and its orphan.
-server/tests/world.rs: std::thread::sleep(Duration::from_millis(150));
-server/tests/scenarios/terrain.rs: std::thread::sleep(2 * WANT_LATENCY);
-
 # 5: the tests `world::crowd` and `world::viewer` replace. The walk's span, steady rate and overruns,
 # the viewer's burst peak, the joins' JOIN_LIMIT, the dig's building span, busiest rate and missed
 # ticks, and the ignored building-in-view measure.

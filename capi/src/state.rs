@@ -1164,6 +1164,12 @@ impl CoreApi {
         self.shared.ignore_ticks(ignore);
     }
 
+    /// How many answers have waited for an inbox buffer, which the C API does not offer.
+    #[cfg(feature = "test-inputs")]
+    pub fn parks_waited(&self) -> u64 {
+        self.shared.parks_waited()
+    }
+
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)

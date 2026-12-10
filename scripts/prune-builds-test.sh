@@ -162,19 +162,19 @@ else
     chmod 700 "$unsearched"
     unsearched_live=$(output "$unsearched/live it" "$unsearched/live it")
 fi
-# A dead output that a process still works in.
+# A dead output that a process still works in. The process says it is in its folder on a FIFO, then
+# opens the FIFO again, which with no writer left blocks it there until the script stops it.
 busy=$(output "$work/busy" "$work/busy")
-(cd "$busy/cargo" && exec sleep 60) &
+in_busy=$work/in-busy
+mkfifo "$in_busy"
+(cd "$busy/cargo" && echo in > "$in_busy" && exec cat "$in_busy") &
 stop_on_exit $!
 # Folders that are not a checkout's: names that are not checkout keys, and a key-named link.
 mkdir -p "$build/third-party/deps" "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" \
     "$build/$(checkout_key "$work/gone" | cut -c1-11)" "$work/linked"
 ln -s "$work/linked" "$build/$(checkout_key "$work/linked-away")"
 # The process must be in its folder before the prune looks.
-for _ in $(seq 50); do
-    [ "$(find /proc/[0-9]*/cwd -maxdepth 0 -lname "$busy/cargo" 2> /dev/null | head -n 1)" = "" ] || break
-    sleep 0.1
-done
+read -r _ < "$in_busy"
 
 everything=$(cd "$build" && find . | sort)
 keys() { for folder in "$@"; do basename "$folder"; done | sort; }
