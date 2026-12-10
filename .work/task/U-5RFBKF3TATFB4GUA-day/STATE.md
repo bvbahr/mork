@@ -44,6 +44,9 @@ before and after; neither done yet: the weekly usage ran out.
   alone) and `night_falls_on_the_servers_clock` (test-nightfall set), 2 passed in 5.1 s.
 - C sources syntax-checked with gcc -std=c23 -Wall -Wextra -Wpedantic -Werror against the generated header
   (window_main.c needs Lua headers; left to CI).
+- CI run 48446926801 on task/day (ea24f56d): linux and windows green. Main since the branch point
+  (fdb5ebf3) changes only the project's STATE.md. Earlier runs failed on rustfmt, clippy doc_markdown and
+  infinite_iter, c_api's welcome arity and its content folders lacking time.json; all fixed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
