@@ -34,7 +34,7 @@ Start from nextest's per-test times in a recent CI log (`gh run view <id> --log`
 
 
 ## Next
-Review fixed (the clean roof asserts its deltas, the comments), main merged with content-fetch's client scenario: two CI runs of the merged branch; if over 90 s, the open cuts (the dig builders' building, the leave-and-join's warm-ups) first.
+Two consecutive CI runs of the branch as merged with content-fetch, its fetched-once scenario on the short view distance; recorded below.
 
 ## Evidence
 
@@ -59,6 +59,7 @@ On the build host (nextest -j 4, as CI): the tests sum to 310 s, 183 s of it mor
 | the roof and the doll's floors laid on a desk twice the content's (`support::laying_desk`, `support::lay`) | world.rs roof, doll.rs | the same claims, with twice the edits in a laying tick: the clean roof still reached its client as 8193 deltas and no refetch; at four times it fell back to 50 column refetches, so twice | roof 17.5 → 9.0 s, lossy roof 17.9 → 9.8 s; the doll's three 11.5/5.8/4.9 → 10.8/5.2/4.2 s |
 | the suite's harness run as built (`MORK_HARNESS`), not through `cargo run` each call | env.sh, test.sh, measure-test.sh | unchanged | measurement glue 5.7-11.4 → 2.5-3.5 s |
 | the full server's lost-session wait overlapped with the scenarios after it; the stale-join stand-in starts 0.3 s late, after player_join's first looks | client-test.sh | the same scenarios and counts; the stand-in still starts after the first look, which a log not emptied would fail | client linux 8.1 → 5.8-6.4 s |
+| content-fetch's "fetched once" scenario (merged from main) visits on the short view distance's client content, as the session scenarios do, not the base set's: each visit waited 3 s for the base set's view distance to fill before its 10 ticks | client-test.sh | the same: two visits to a server of other content, the content held, sent once; the view distance is the client's own, not fetched | client linux 17.8 → 5.6 s, asan 16.1 → 5.7 s (each visit's playable 3.1 s → 0.1 s) |
 
 The build host was loaded throughout (load average 7-25 on 8 cores), so its whole-run sums are noise; the times above are of the cut tests, which wait on ticks.
 
@@ -67,6 +68,9 @@ The build host was loaded throughout (load average 7-25 on 8 cores), so its whol
 |---|---|---|---|---|---|---|---|---|---|---|
 | 48508615787 | 96742981 | 2 | 64 | 0 | 5 | 1 | 5 | 2 | 0 | 79 |
 | 48510828444 | 2f1bc656 | 3 | 71 | 1 | 5 | 1 | 6 | 2 | 0 | 89 |
+| 48514568752 | a3af15a9 (main and content-fetch merged; review fixes) | 2 | 60 | 0 | 10 | 1 | 10 | 2 | 1 | 86 |
+
+48514568752 carried content-fetch's scenario as it came (5 s a client step); the two view-distance tests both ran short (11.1 s each) that time, so its 86 s is the low end of that line, which led to the fetched-once cut above.
 
 nextest on CI names a test's time only past its 10 s slow mark, so a cut test that falls under it reads "under 10 s". Per test, s, main's four runs → the branch's two:
 

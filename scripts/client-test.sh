@@ -171,11 +171,13 @@ fi
 # A server of other content than the client's own is joined all the same: the client fetches the
 # server's shared content once, holds it, and plays on it; a second visit finds it in the client's
 # cache under that server's key and fetches nothing. This client loads no asset folder, so the
-# asset pack the content names that the client lacks is no reason to decline (cache task 5).
+# asset pack the content names that the client lacks is no reason to decline (cache task 5). Its
+# own content is the short view distance's, as the session scenarios', so a visit waits for few
+# chunks: the view distance is the client's own, not the server's.
 start_server fetched 2 "$(content_dir skewed)"
 for visit in first second; do
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --content "$base" --player "$(player fetched)" --ticks 10 "$server_addr" \
+    timeout 60 $runner "$client" --content "$short_view_distance" --player "$(player fetched)" --ticks 10 "$server_addr" \
         > "$run_dir/client-fetched-$visit.log" 2>&1 \
         || { echo "FAIL: the $visit visit to a server of other content:" >&2; cat "$run_dir/client-fetched-$visit.log" >&2; exit 1; }
     grep -q '^visit-result OK' "$run_dir/client-fetched-$visit.log" \
