@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MXTSFWNDMKIC4E7Y
 owner:
   - BR
@@ -106,14 +106,15 @@ the scripted client the content stage; a test that wants a server's entry places
   could not tidy. Parses at start are not counted by any instrument, so they were not measured; by the code, the
   seed parses the `--content` folder once, and footprint and load each parse the cache's entry once, as main's
   footprint and load each parsed the folder: one parse more at start. A count is the Harvest's backlog item.
+- pi: review fix first, verify fix again, second verify merge; the branch merged with main green on CI 48464133393 (linux, windows) and merged to main in 694ac49c as tested
 
 ## Harvest
-- [ ] learning: placings that overlap may each let go of entries the other's scan counted, so the count after them
+- [x] learning: placings that overlap may each let go of entries the other's scan counted, so the count after them
   can fall below the bound as well as rise above it; only the upper side is the design's, and the tests hold that.
-- [ ] perf: the seed costs 0.5 to 1.1 ms at start (empty and full cache), footprint 15.8 to 17.5 ms against main's
+- [x] perf: the seed costs 0.5 to 1.1 ms at start (empty and full cache), footprint 15.8 to 17.5 ms against main's
   40.9, load 10.6 to 11.0 against 12.2; launch-to-first-frame 257 to 3336 ms, its spread outside the content calls.
   One run each on rob1.
-- [ ] backlog: count the content parses at start (an instrument beside the content marks), so the one parse the seed
+- [x] backlog: count the content parses at start (an instrument beside the content marks), so the one parse the seed
   adds is measured rather than read off the code; nothing pulls it now.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -146,3 +147,4 @@ the scripted client the content stage; a test that wants a server's entry places
 - 2026-12-10 the verify's fixes: the owners' folders streamed, not collected, and no folder read once the notes are
   full (regression test with 11 unreadable folders). Next: CI, then finalize.
 - 2026-12-10 CI green on the verify's fixes (run 48461036994). Next: finalize.
+- 2026-12-10 phase execute → finalize
