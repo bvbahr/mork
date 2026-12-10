@@ -56,7 +56,9 @@ typedef struct CarriedUniforms {
    colour drawn (`tint`) and the brightest light's encoded brightness (`most`): divided by `most`,
    `tint` is the hue each channel takes, the brightest source's channels, or another's where it is
    brighter in that channel. Every colour has a full channel, so the hue never darkens the brightest
-   level: the picture takes the sources' brightest light channel by channel. */
+   level: the picture takes the sources' brightest light channel by channel. The listed lights come
+   by colour, so a shader gathers a run of one colour once, at the run's brightest level: brightness
+   rises with the level, so that is what gathering each light gives. */
 #define CARRIED_GLSL                                                                                                   \
     "const int CARRIED_SIDE = " CARRIED_VALUE(MORK_CARRIED_GRID_SIDE) ";\n"                                            \
     "const uint CARRIED_WORDS = " CARRIED_VALUE(MORK_CARRIED_LIGHT_BYTES) "u / 4u;\n"                                             \

@@ -118,6 +118,35 @@ void carried_reach(const uint8_t *bytes, int32_t reach[7])
     reach[6] = radius;
 }
 
+/* Whether listed light `a` goes after `b`: by colour, red then green then blue. */
+static bool listed_after(const CarriedUniforms *seen, int32_t a, int32_t b)
+{
+    for (int channel = 0; channel < 3; channel++) {
+        if (seen->colour[a][channel] != seen->colour[b][channel]) {
+            return seen->colour[a][channel] > seen->colour[b][channel];
+        }
+    }
+    return false;
+}
+
+static void listed_swap(CarriedUniforms *seen, int32_t a, int32_t b)
+{
+    int32_t at[4], low[4], high[4];
+    float colour[4];
+    memcpy(at, seen->at[a], sizeof at);
+    memcpy(low, seen->low[a], sizeof low);
+    memcpy(high, seen->high[a], sizeof high);
+    memcpy(colour, seen->colour[a], sizeof colour);
+    memcpy(seen->at[a], seen->at[b], sizeof at);
+    memcpy(seen->low[a], seen->low[b], sizeof low);
+    memcpy(seen->high[a], seen->high[b], sizeof high);
+    memcpy(seen->colour[a], seen->colour[b], sizeof colour);
+    memcpy(seen->at[b], at, sizeof at);
+    memcpy(seen->low[b], low, sizeof low);
+    memcpy(seen->high[b], high, sizeof high);
+    memcpy(seen->colour[b], colour, sizeof colour);
+}
+
 CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect)
 {
     CarriedUniforms seen = {};
@@ -162,6 +191,13 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
         }
         seen.low[count][3] = reach[6];
         count++;
+    }
+    /* Lights of one colour next to one another, so that the shaders gather each colour once, at its
+       brightest level, as gathering each light would. */
+    for (int32_t i = 1; i < count; i++) {
+        for (int32_t j = i; j > 0 && listed_after(&seen, j - 1, j); j--) {
+            listed_swap(&seen, j - 1, j);
+        }
     }
     seen.count[0] = count;
     return seen;

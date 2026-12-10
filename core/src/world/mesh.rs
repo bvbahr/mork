@@ -1115,14 +1115,31 @@ mod tests {
             "tint = max(tint, colour * encoded);",
             "most = max(most, encoded);",
         ];
-        const GATHERED_TERRAIN_GLSL: [&str; 2] =
-            ["float level = max(max(sky_level, v_light.y), carried);", "lit *= tint / most;"];
-        const GATHERED_ACTORS_GLSL: [&str; 2] =
-            ["level = max(level, carried);", "vec3 hue = most > 0.0 ? tint / most : vec3(0.0);"];
+        const GATHERED_TERRAIN_GLSL: [&str; 6] = [
+            "float level = max(max(sky_level, v_light.y), carried);",
+            "lit *= tint / most;",
+            "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
+            "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
+            "run = max(run, level);",
+            "carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);",
+        ];
+        const GATHERED_ACTORS_GLSL: [&str; 6] = [
+            "level = max(level, carried);",
+            "vec3 hue = most > 0.0 ? tint / most : vec3(0.0);",
+            "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
+            "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
+            "run = max(run, carried);",
+            "carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);",
+        ];
+        /// `carried.c` lists the lights by colour, so that each colour's run is gathered once.
+        const LISTED_BY_COLOUR_C: [&str; 2] = [
+            "for (int32_t j = i; j > 0 && listed_after(&seen, j - 1, j); j--) {",
+            "return seen->colour[a][channel] > seen->colour[b][channel];",
+        ];
 
         #[test]
         fn the_copies_stand_for_the_shaders_as_they_are_written() {
-            let sources: [(&str, &str, &[&str]); 8] = [
+            let sources: [(&str, &str, &[&str]); 9] = [
                 ("carried.h", CARRIED_H, &CARRIED_CELL_GLSL),
                 ("carried.c", CARRIED_C, &CARRIED_REACH_C),
                 ("terrain.c", TERRAIN_C, &CARRIED_LIGHT_GLSL),
@@ -1131,6 +1148,7 @@ mod tests {
                 ("carried.h", CARRIED_H, &GATHERED_GLSL),
                 ("terrain.c", TERRAIN_C, &GATHERED_TERRAIN_GLSL),
                 ("actors_render.c", ACTORS_RENDER_C, &GATHERED_ACTORS_GLSL),
+                ("carried.c", CARRIED_C, &LISTED_BY_COLOUR_C),
             ];
             for (name, source, lines) in sources {
                 for line in lines {
@@ -1170,6 +1188,17 @@ mod tests {
             }
             // No light at all draws black, whatever the hue.
             assert_eq!(gathered((0.8, 0.04), &[(0.0, white), (0.0, glowstick)]), [0.0; 3]);
+            // A run of lights of one colour, gathered once at its brightest level as the shaders
+            // gather it, draws what gathering each light draws.
+            for curve in [(0.8, 0.04), (0.5, 0.0), (0.9, 0.5)] {
+                for levels in [[3.0, 7.0, 5.0], [0.0, 2.0, 0.0], [8.0, 8.0, 1.0], [0.0, 0.0, 0.0]] {
+                    let mut each = vec![(4.0, moon)];
+                    each.extend(levels.map(|level| (level, glowstick)));
+                    let brightest = levels.into_iter().fold(0.0, f32::max);
+                    let once = gathered(curve, &[(4.0, moon), (brightest, glowstick)]);
+                    assert_eq!(gathered(curve, &each), once, "{curve:?} {levels:?}");
+                }
+            }
         }
     }
 
