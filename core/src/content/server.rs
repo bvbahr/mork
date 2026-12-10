@@ -229,15 +229,13 @@ pub struct ServerPlayersContent {
     /// How many ticks a player's last input stays its intent without a new one, before it stands: a
     /// client that fell silent must not walk on forever.
     pub stale_after_ticks: u32,
-    /// The voxel column the player of the first seat appears above.
+    /// The voxel column a new player of the first seat stands in, on its highest solid voxel.
     pub spawn_x: i32,
     pub spawn_z: i32,
     /// How many voxels along x each seat's column is from the one before, so that players who
     /// join together do not stand in one another; 0 puts every seat in one column, which a
     /// scenario wanting them to end in one place asks for.
     pub spawn_spacing_voxels: i32,
-    /// How far above that column's terrain surface, in metres, so that the player lands.
-    pub spawn_height_m: u32,
     /// How long a character must have been played to be kept for good. Until then a player new to
     /// a full table may take its place, so that keys made to join once cannot fill the table and
     /// lock every new player out: filling it for good takes this long a stay for every character.
@@ -340,7 +338,6 @@ impl Content for ServerContent {
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
-        between("players.spawn_height_m", players.spawn_height_m, 0, WORLD_HEIGHT_METRES)?;
         between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
         let last_x =
             i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
@@ -376,7 +373,7 @@ mod tests {
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
         "actors": 4, "characters": 4}"#;
 
-    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4, "keep_character_after_s": 600}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "keep_character_after_s": 600}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(

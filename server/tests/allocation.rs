@@ -88,12 +88,12 @@ fn column(x: i32) -> Vec<ChunkPos> {
     (0..2).flat_map(|z| (0..2).map(move |y| ChunkPos::new(x, y, z))).collect()
 }
 
-/// A client that has joined and holds its first column, and the chunk its player landed in, which
+/// A client that has joined and holds its first column, and the chunk its player stands in, which
 /// it aims at the ground in.
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+    client.stepping();
     client.begin_world(&SPEC);
     walk_to(&mut client, 0);
     let [x, y, z] = client.player().position.chunk;

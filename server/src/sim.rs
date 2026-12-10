@@ -526,7 +526,7 @@ impl Sim {
     }
 
     /// Answers a join with a seat and an actor, which is the player's character where it was
-    /// left, or a new one above the seat's spawn; or declines it when there is no seat, no place
+    /// left, or a new one standing in the seat's spawn column; or declines it when there is no seat, no place
     /// in the actor table, or none the table of characters gives a new one. A player whose
     /// character an earlier session still plays waits at the gate while that session is ended:
     /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
@@ -543,7 +543,13 @@ impl Sim {
         };
         let state = match character {
             Some(id) => self.characters.get(id).state(),
-            None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
+            None => spawn_state(
+                &options.content.players,
+                options.habitus_table.player(),
+                seat,
+                &self.store,
+                &options.blocks,
+            ),
         };
         let Some(actor) = self.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)) else {
             return gate.decline(Full::Actors);
@@ -1001,6 +1007,7 @@ mod tests {
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
     use mork_core::world::block::AIR;
+    use mork_core::world::worldgen::plot_building;
 
     use super::*;
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
@@ -1036,7 +1043,8 @@ mod tests {
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
-        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), spawn_state(players, 0, seed)));
+        let state = spawn_state(players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state));
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1099,7 +1107,7 @@ mod tests {
     }
 
     /// Players spawned together on the test set's world, so that one voxel is within the reach of all,
-    /// and landed; every input of theirs builds what the test says.
+    /// and stepping, the chunks around them held; every input of theirs builds what the test says.
     struct Builders {
         shared: Arc<Shared>,
         sim: Sim,
@@ -1109,20 +1117,20 @@ mod tests {
     }
 
     impl Builders {
-        fn landed(seats: usize) -> Self {
+        fn stepping(seats: usize) -> Self {
             let options = test_options(|content| content.players.spawn_spacing_voxels = 0);
             let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
             let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
             let actors = (0..seats)
                 .map(|seat| {
-                    let state = spawn_state(players, seat, seed);
+                    let state = spawn_state(players, options.habitus_table.player(), seat, &sim.store, &options.blocks);
                     let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
                 })
                 .collect();
             let mut builders = Self { shared, sim, actors, seed, tick: 0 };
-            while !builders.first().grounded {
+            while !builders.sim.residency.is_settled() {
                 builders.run(None);
             }
             builders
@@ -1148,7 +1156,6 @@ mod tests {
         fn first(&self) -> ActorState {
             self.sim.actors.get(self.actors[0]).expect("the actor stays").state
         }
-
         /// Each player's last build that changed the world.
         fn last_builds(&self) -> Vec<Option<Built>> {
             self.actors.iter().map(|&actor| self.sim.actors.get(actor).expect("the actor stays").last_build).collect()
@@ -1201,11 +1208,53 @@ mod tests {
         }
     }
 
+    /// How many ticks the join below is watched for: past the content's load ticks for every chunk
+    /// a step waits for.
+    const JOIN_TICKS: u64 = 60;
+
+    /// A player who joins over a building, on whose roof an edit has built, stands on what was built
+    /// from the tick it is placed: through the ticks it waits for its chunks, and once it steps.
+    #[test]
+    fn a_joining_player_stands_on_the_building_and_the_edit_over_its_column_and_never_falls() {
+        let seed = test_options(|_| {}).content.world.terrain_seed;
+        let building = (0..).find_map(|plot| plot_building(test_worldgen(), seed, plot, 0)).expect("a building");
+        let (x, z) = (i32::midpoint(building.min_x, building.max_x), i32::midpoint(building.min_z, building.max_z));
+        let options = test_options(|content| (content.players.spawn_x, content.players.spawn_z) = (x, z));
+        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        // A post of glass on the roof, which stops an actor though light passes it, under mist, which stops neither.
+        let post = building.roof + 3;
+        for (y, name) in (building.roof + 1..=post).map(|y| (y, "glass")).chain([(post + 1, "mist")]) {
+            assert!(sim.edit(VoxelPos::new(x, y, z), block(name), &shared).expect("an edit of the world").is_some());
+        }
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        let mut placed = None;
+        for tick in 1..=JOIN_TICKS {
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+            }
+            let actor = sim.clients[0].actor.expect("admitted at the first tick");
+            let state = sim.actors.get(actor).expect("the actor stays").state;
+            let first = *placed.get_or_insert(state);
+            assert!(state.grounded, "the player stands at tick {tick}");
+            assert_eq!(state.position, first.position, "the player stays where it was put at tick {tick}");
+        }
+        let first = placed.expect("watched");
+        assert_eq!(first.position.voxel(), [x, post + 1, z], "on the post");
+        let stalled = sim_stats(&shared).steps_stalled;
+        assert!(stalled < JOIN_TICKS, "the player stepped after {stalled} ticks waiting for its chunks");
+    }
+
+    fn sim_stats(shared: &Shared) -> ServerStats {
+        shared.stats.snapshot(MorkLinkStats::default(), Vec::new())
+    }
+
     /// A player builds only in a chunk the sim holds, so its first edit of a chunk copies the chunk
     /// and generates nothing on the tick, beside the desk's edits that the cap bounds.
     #[test]
     fn a_builds_first_edit_of_a_chunk_generates_nothing_and_one_of_a_chunk_not_held_does() {
-        let mut builders = Builders::landed(1);
+        let mut builders = Builders::stepping(1);
         let ground = builders.ground();
         assert_eq!(builders.sim.store.edited_state(ground.chunk()), None, "the chunk was never edited");
         builders.run(Some(builders.breaking(ground)));
@@ -1222,7 +1271,7 @@ mod tests {
 
     #[test]
     fn two_players_building_on_one_voxel_at_one_tick_change_it_once() {
-        let mut builders = Builders::landed(2);
+        let mut builders = Builders::stepping(2);
         let at = |builders: &Builders, up, along| builders.at(up, along);
         // The other voxel is in the air beside their heads, under a block it is placed against.
         let ground = builders.ground();
@@ -1248,12 +1297,14 @@ mod tests {
         assert_eq!(builders.applied(), (1, 1));
         assert_eq!(builders.stats().denied_for(Denied::Taken), 1, "the second found the voxel taken");
 
-        // Where one of them stands, and farther than either reaches.
+        // Where one of them stands, and a block farther than either reaches.
         let placed = Some(Built { kind: BuildKind::Place, tick: builders.tick });
         let seen = builders.last_builds();
         assert!(seen.contains(&placed) && seen.iter().all(Option::is_some), "the placer is seen to place: {seen:?}");
+        let far = at(&builders, 0, 40);
+        builders.sim.edit(far, block("stone"), &builders.shared).expect("an edit of the world");
         builders.run(Some(builders.placing(at(&builders, 1, 0), at(&builders, 0, 0))));
-        builders.run(Some(builders.breaking(at(&builders, 0, 40))));
+        builders.run(Some(builders.breaking(far)));
         assert_eq!(builders.last_builds(), seen, "a denied build leaves the last one as it was");
         let stats = builders.stats();
         assert_eq!(builders.applied(), (1, 1));
@@ -1263,7 +1314,7 @@ mod tests {
 
     #[test]
     fn a_break_behind_a_wall_and_a_placing_in_the_air_change_nothing_and_are_counted() {
-        let mut builders = Builders::landed(1);
+        let mut builders = Builders::stepping(1);
         // At eye height ahead: a wall, the block behind it, and the air beyond them.
         let (wall, behind, beyond) = (builders.at(4, 2), builders.at(4, 3), builders.at(7, 3));
         builders.set(wall, block("stone"));
@@ -1289,13 +1340,13 @@ mod tests {
 
     #[test]
     fn a_break_aimed_from_where_the_actors_frame_told_the_player_it_stands_is_allowed() {
-        let mut builders = Builders::landed(1);
-        // A flat floor under the bottom of the player's chunk, and air above it as far as it reaches.
+        // A flat floor under the bottom of the player's chunk, and air above it, as far as the player
+        // reaches from anywhere in the chunk, so that what the terrain is around it does not matter.
+        const FLOOR: std::ops::RangeInclusive<i32> = -12..=28;
+        let mut builders = Builders::stepping(1);
         let chunk = builders.first().position.chunk;
         let corner = ChunkPos::new(chunk[0], chunk[1], chunk[2]).voxel(0);
-        for (along, up, across) in
-            (-10..=10).flat_map(|a| (-1..=5).flat_map(move |u| (-10..=10).map(move |c| (a, u, c))))
-        {
+        for (along, up, across) in FLOOR.flat_map(|a| (-1..=5).flat_map(move |u| FLOOR.map(move |c| (a, u, c)))) {
             let at = VoxelPos::new(corner.x + along, corner.y + up, corner.z + across);
             builders.sim.edit(at, if up < 0 { block("stone") } else { AIR }, &builders.shared).expect("an edit");
         }

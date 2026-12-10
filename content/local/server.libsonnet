@@ -39,7 +39,6 @@
     "spawn_x": 0,
     "spawn_z": 0,
     "spawn_spacing_voxels": 32,
-    "spawn_height_m": 6,
     "keep_character_after_s": 600
   }
 }

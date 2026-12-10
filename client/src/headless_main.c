@@ -67,10 +67,9 @@ int main(int argc, char **argv)
     HeadlessHold hold = { .host = &host, .options = &options };
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false, hold_content,
                &hold);
-    /* A player given a walk holds its pitch from the start, and its keys from once it first stands
-       where the server put it, so that it walks from where it landed, not on its way down. A player
-       given builds makes them from where it stands, looking down at the ground ahead unless given a
-       pitch, which a builder aims along. */
+    /* A player given a walk holds its pitch from the start, and its keys from once the server steps
+       it and it stands (walk_script). A player given builds makes them from where it stands, looking
+       down at the ground ahead unless given a pitch, which a builder aims along. */
     Walk walk;
     walk_init(&walk, settings.turn_rate);
     Dig dig = {};
