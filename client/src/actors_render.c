@@ -57,25 +57,23 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float level = max(sky_level, block_level);\n"                                                                   \
     "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
     "  float run = 0.0;\n"                                                                                             \
-    "  int last = -1;\n"                                                                                               \
     "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
+    "    if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {\n"                                                  \
+    "      carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);\n"                                          \
+    "      run = 0.0;\n"                                                                                                \
+    "    }\n"                                                                                                          \
     /* The eight voxels read lie within three of the one the point is in along the axes, and the     \
        middle of that one within one and a half of the point. */                                     \
     "    vec3 off = abs(p - carried_reach[i].xyz);\n"                                                                  \
     "    if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {\n"                                                    \
     "      continue;\n"                                                                                                \
     "    }\n"                                                                                                          \
-    "    if (last >= 0 && carried_colour[i] != carried_colour[last]) {\n"                                              \
-    "      carried_tint(tint, most, curve, run, carried_colour[last].rgb);\n"                                          \
-    "      run = 0.0;\n"                                                                                                \
-    "    }\n"                                                                                                          \
-    "    last = i;\n"                                                                                                  \
     "    vec3 from = p - vec3(carried_at[i].xyz);\n"                                                                   \
     "    float carried = carried_at_point(i, from);\n"                                                                 \
     "    run = max(run, carried);\n"                                                                                   \
     "    level = max(level, carried);\n"                                                                               \
     "  }\n"                                                                                                            \
-    "  carried_tint(tint, most, curve, run, carried_colour[max(last, 0)].rgb);\n"                                    \
+    "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
     "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                   \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float light = brightness(curve, level) * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"              \

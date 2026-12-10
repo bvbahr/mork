@@ -1113,18 +1113,18 @@ mod tests {
         const GATHERED_TERRAIN_GLSL: [&str; 6] = [
             "float level = max(max(sky_level, v_light.y), carried);",
             "lit *= tint / most;",
-            "if (last >= 0 && carried_colour[i] != carried_colour[last]) {",
-            "carried_tint(tint, most, curve, run, carried_colour[last].rgb);",
+            "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
+            "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
             "run = max(run, level);",
-            "carried_tint(tint, most, curve, run, carried_colour[max(last, 0)].rgb);",
+            "carried_tint(tint, most, curve, run, carried_colour[carried_count.x - 1].rgb);",
         ];
         const GATHERED_ACTORS_GLSL: [&str; 6] = [
             "level = max(level, carried);",
             "vec3 hue = most > 0.0 ? tint / most : vec3(0.0);",
-            "if (last >= 0 && carried_colour[i] != carried_colour[last]) {",
-            "carried_tint(tint, most, curve, run, carried_colour[last].rgb);",
+            "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
+            "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
             "run = max(run, carried);",
-            "carried_tint(tint, most, curve, run, carried_colour[max(last, 0)].rgb);",
+            "carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);",
         ];
         /// `carried.c` lists the lights by colour, so that each colour's run is gathered once.
         const LISTED_BY_COLOUR_C: [&str; 2] = [
