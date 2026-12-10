@@ -15,7 +15,7 @@ refs:
 From its eyes, the own player sees its own body below the eye, its head and neck collapsed (task/first-person). The near plane cuts whatever lies nearer the eye than its corner radius, which depends on content's near, fov and the render's aspect.
 
 ## Decision
-View content may not ask for a near plane whose corner lies farther from the eye than the first-person clearance, the distance the sweep test proves the base doll's visible faces keep from the eye over the pitch range, the gaits, the jump and strikes up to a moderate upward aim. The base view's near plane is lowered to fit within it.
+View content may not ask for a near plane whose corner lies farther from the eye than the first-person clearance, the distance the sweep test proves the base doll's visible faces keep from the eye over the pitch range, the gaits, the jump and the strikes at every pitch, a strike's upward aim being capped by the doll's content (`action.aim.up_limit_degrees`; owner, first-person sheet, cap-aim, 2026-12-10). The base view's near plane is lowered to fit within it.
 
 ## Why
 A body cut open below the eye is what the collapse and the anchor exist to prevent. Content can set fov and near past what the sweep proves, so the bound is held where content is read, for every set and mod, not only in a test.
