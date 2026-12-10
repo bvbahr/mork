@@ -39,9 +39,9 @@ typedef struct Options {
     /* Frames each of those buttons is left up before it is pressed, so that a run measures the UI
        with a screen up as long as it asks. */
     uint32_t ui_hold_frames;
-    /* Server ticks between the blocks the windowed client breaks, and between those it places, by
-       itself at what its player looks at: the scenarios play the player's part with them. 0 for
-       none. */
+    /* Server ticks between the blocks the client breaks, and between those it places, by itself at
+       what its player looks at: the scenarios play the player's part with them, the windowed
+       client's and, for others to watch, the headless client's. 0 for none. */
     uint32_t break_every;
     uint32_t place_every;
     /* Ticks a visit listens to; 0 leaves it to the content. Whether --ticks was given is

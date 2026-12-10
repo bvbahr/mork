@@ -1,11 +1,13 @@
 /* The headless client: visits one server and reports. Exits 0 only if the visit went well.
    See options_parse for the command line. */
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "core_digest.h"
 #include "crash_log.h"
+#include "dig.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "platform.h"
@@ -49,9 +51,15 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
-    /* A player given a pitch stands where the server put it, and holds that pitch. */
+    /* A player given builds stands where the server put it and makes them, looking down at the
+       ground ahead; one given a pitch stands and holds that pitch, which a builder aims along. */
     Walk walk = {};
-    walk_pitch(&walk, options.pitch_turns);
+    Dig dig = {};
+    dig_script(&dig, &walk, options.break_every, options.place_every);
+    bool builds = options.break_every != 0 || options.place_every != 0;
+    if (options.pitch_given) {
+        walk_pitch(&walk, options.pitch_turns);
+    }
     bool pumped = true;
     bool walked = true;
     while (!visit_done(&visit)) {
@@ -64,10 +72,19 @@ int main(int argc, char **argv)
         CpuScope scope = cpu_scope_begin();
         visit_step(&visit);
         cpu_scope_end(host.core, MorkTiming_Visit, scope);
-        if (options.pitch_given && visit.stage == VISIT_LISTEN &&
-            !walk_step(&walk, host.core, mork_core_view(host.core), 0.0f)) {
-            walked = false;
-            break;
+        if ((options.pitch_given || builds) && visit.stage == VISIT_LISTEN) {
+            const MorkView *view = mork_core_view(host.core);
+            if (view->player.tick == 0) {
+                dig_rest(&dig);
+            } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {
+                fprintf(stderr, "the core gave an error for the player's aim\n");
+                walked = false;
+                break;
+            }
+            if (!walk_step(&walk, host.core, view, 0.0f)) {
+                walked = false;
+                break;
+            }
         }
         if (options.crash_test && visit.stage == VISIT_LISTEN) {
             /* The signal a failed assert raises, in the middle of a visit, so the server loses a
@@ -75,6 +92,9 @@ int main(int argc, char **argv)
             abort();
         }
         sleep_ms(PUMP_INTERVAL_MS);
+    }
+    if (builds) {
+        printf("builds: %" PRIu64 " asked of the server\n", dig.asked);
     }
     report_timings(host.core);
     bool ok = pumped && walked && visit.ok;

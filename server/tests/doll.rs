@@ -62,11 +62,10 @@ const FRAME_SECONDS: f32 = 1.0 / 60.0;
 /// A strike a watcher draws the actor `builder` play: what the build did and the tick it took effect, from the age
 /// the snapshot told it at, played on for the one frame since; `None` while its doll strikes nothing.
 fn strike_seen(watcher: &mut ScriptedClient, builder: u32) -> Option<(BuildKind, u64)> {
-    let inputs = watcher.others_inputs();
+    let (inputs, told) = watcher.others_inputs_told();
     let input = inputs.iter().find(|input| input.common.id == Some(builder)).expect("the builder is in view");
     let FigureInput::Doll(doll) = &input.figure else { panic!("the builder is drawn as the doll") };
     let Action { kind, seconds } = doll.action?;
-    let told = watcher.view().player.tick;
     let age = (seconds - f64::from(FRAME_SECONDS)) * f64::from(TICK_HZ);
     assert!((age - age.round()).abs() < 1e-6, "a whole age of ticks, played on a frame: {seconds} s");
     // A whole number of ticks, as the snapshot told it.
@@ -89,7 +88,10 @@ fn strike(
         let heard = builder.view().last_server_tick;
         builder.pump_until("the next tick", |view| view.last_server_tick > heard);
         for ((watcher, seen), over) in watchers.iter_mut().zip(&mut seen).zip(&mut over) {
-            watcher.pump_until("the watcher to hear the tick", |view| view.last_server_tick > heard);
+            // A snapshot told since the last frame, not only a tick's datagram, so that each frame is one on from a
+            // telling.
+            let told = watcher.player().tick;
+            watcher.pump_until("the watcher to hear the next snapshot", |view| view.player.tick > told.max(heard));
             let strike = strike_seen(watcher, actor);
             *over = strike.is_none() && !seen.is_empty();
             seen.extend(strike);
@@ -135,12 +137,12 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
     for (build, kind) in [(placing, BuildKind::Place), (breaking, BuildKind::Break)] {
         let ([left_seen, right_seen], applied) = strike(&mut builder, &mut watchers, build);
         println!("{kind:?} applied at tick {applied}: left saw {left_seen:?}, right saw {right_seen:?}");
-        assert!(!left_seen.is_empty(), "the watchers see the {kind:?}");
-        assert!(
-            left_seen.iter().all(|&strike| strike == (kind, applied)),
-            "it starts on the edit's tick: {left_seen:?}"
-        );
-        assert_eq!(left_seen, right_seen, "and the two see it alike");
+        // Alike: each draws, in every frame it strikes, the one strike of the build, from the tick it landed; how
+        // many frames each draws is the watcher's own pace.
+        for seen in [&left_seen, &right_seen] {
+            assert!(!seen.is_empty(), "each watcher sees the {kind:?}");
+            assert!(seen.iter().all(|&strike| strike == (kind, applied)), "from the edit's tick: {seen:?}");
+        }
         let edited = server.chunk_state(build.at().chunk());
         wait_for(
             "the builder to hold its edit",
