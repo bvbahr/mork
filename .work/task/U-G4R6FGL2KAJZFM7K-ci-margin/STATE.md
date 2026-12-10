@@ -34,7 +34,7 @@ Start from nextest's per-test times in a recent CI log (`gh run view <id> --log`
 
 
 ## Next
-A second CI run of the branch, to show the 90 s twice in a row; then the build host's full suite.
+Held for the owner: the criteria are met (79 and 89 s on two consecutive runs), the second with one second to spare; whether to cut further (the dig builders' 8 s of building, the leave-and-join's two 4 s warm-ups, a quarter of each on the step) or to take the view-distance tests' spread up under B-LCRKFUSRH743OFQ5 is the owner's call. Not merged.
 
 ## Evidence
 
@@ -66,8 +66,24 @@ The build host was loaded throughout (load average 7-25 on 8 cores), so its whol
 | run | commit | measurement glue | rust tests | doc | client linux | ui | client asan | ui asan | other | non-drawn |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 48508615787 | 96742981 | 2 | 64 | 0 | 5 | 1 | 5 | 2 | 0 | 79 |
+| 48510828444 | 2f1bc656 | 3 | 71 | 1 | 5 | 1 | 6 | 2 | 0 | 89 |
 
-nextest's slow tests (over 10 s) on 48508615787, s: eight walking players 14.6, the allocation pair 11.6 and 12.8, eight builders 12.2, the view distance walked 12.1, the join among seven 10.8, the doll's walker 10.5, the lossy edits 10.2. Both roofs and the lossy dig fell under the 10 s mark (17.0-19.8 and 10.5-12.2 before).
+nextest on CI names a test's time only past its 10 s slow mark, so a cut test that falls under it reads "under 10 s". Per test, s, main's four runs → the branch's two:
+
+| test | before | after |
+|---|---|---|
+| roof: a roof above the interest volume | 17.0-17.5 | under 10, both |
+| roof: known on a lossy link | 17.7-19.8 | under 10, both |
+| dig: lossy link | 10.5-12.2 | under 10, both |
+| edits: lossy link | 10.0-10.6 | 10.2, under 10 |
+| doll: a watcher derives the walker's doll | 11.5 | 10.5, 10.5 |
+| untouched, for the noise: the join among seven | 10.5-17.9 | 10.8, 20.0 |
+| untouched: the view distance walked | 11.6-15.3 | 12.1, 18.2 |
+| untouched: eight walking, eight builders, the allocation pair | 14.6-14.9, 12.2-12.4, 11.6 and 12.6-12.9 | unchanged within 0.2 |
+
+The second run's 7 s more Rust step is the two untouched view-distance tests, 16 s slower between them than in the first: those two, which open the client's default view distance and are held by B-LCRKFUSRH743OFQ5's bounds, now decide whether a run lands at 80 or 90.
+
+The build host's whole suite, main (314a4c6b's tests and scripts) then the branch, back to back at load 5-9: 119 s then 96 s of its 120, both passing; the non-drawn steps 65 then 55 s (Rust tests 41 then 39, glue 4 then 2, client linux 8 then 5, client asan 7 then 5).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -78,9 +94,13 @@ nextest's slow tests (over 10 s) on 48508615787, s: eight walking players 14.6, 
 -->
 - [ ] learning: CI's Rust step is throughput-bound on its 4 cores (sum of test times over 4 slots), not long-pole-bound: a test's seconds buy a quarter of themselves on the step, a serial step's seconds buy themselves whole; each server state read or edit from a test costs a tick, 33 ms, so reads in a loop are the hidden cost
 - [ ] backlog: task/content-fetch adds a 5 s scenario to client-test.sh, run twice (linux, asan): 10 s of the non-drawn budget on merge
+- [ ] backlog: the join among seven idle players and the view distance walked spread 10-20 s each on CI's runner, and their spread, not the suite's mean, now decides whether the non-drawn steps land near 80 or 90 s; with B-LCRKFUSRH743OFQ5
+- [ ] backlog: further cuts if the margin is wanted wider: the dig builders' 8 s of building and the leave-and-join's two 4 s warm-ups (whose doc speaks of network buffers, though it counts only the sim and generation threads), each a quarter on the step
+- [ ] process: a subagent's foreground call is moved to the background after 180 s, so the brief's `timeout 590 tail --pid` waits in 170 s pieces instead
 - [ ] perf: test-time work only, no game performance surface; done: the cuts above; not done: nextest's thread count on CI (tests wait on ticks, so 4 slots leave cores idle, but more slots load the wall-time counters B-LCRKFUSRH743OFQ5 holds); gaps: none beyond that
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 read four CI runs and profiled the suite on the build host; cut the tick-paced reads and laying, the harness's cargo runs and the client test's serial waits
+- 2026-12-10 two CI runs of the branch, 79 and 89 s; the build host's suite 119 s on main, 96 s on the branch; held for the owner
