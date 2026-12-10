@@ -298,3 +298,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/ci-margin merged (2168117e) and closed; merge 2 of 3 since the review at a43f9a41
 - 2026-12-10 drive: glow-shade's crowd perf over budget (7 carriers: terrain p99 22.3 ms of 7); coder resumed on the light loop's cut per PLAN §3
 - 2026-12-10 drive: task/glue-folder merged (92b90761) and closed; merge 3 of 3 since the review at a43f9a41: overarching review due
+- 2026-12-10 drive: task/glow-draw merged (082de421) and closed; merge 1 of 3 since review 29
