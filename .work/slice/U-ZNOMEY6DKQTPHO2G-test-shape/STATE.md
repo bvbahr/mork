@@ -69,3 +69,4 @@ Round 1 (decision): plan and design on branch slice/test-shape, then a fresh rev
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 main's CI at db722032 failed once on allocation.rs's a_join_with_a_fetch_leaves_no_net_heap_on_the_client (3 MB left, passed on the same code before): a heap count read at a moment, after a 100 ms settle, may race a free; B-NX7QXJ3SLDLTOPVP; told to the designer for the inventory
 - 2026-12-10 stopgap ahead of PLAN step 2 (main red on the join among seven twice): STEP_LIMIT 20 s -> 60 s, a hang guard only; step 2 still renames it and the other guards
+- 2026-12-10 design: pass 1 (5bb914d8), review 1 (4 Must, 14 Should, 7 Nit), pass 2 (4ddc2eea), review 2 (1 Must, 11 Should, 7 Nit), pass 3 (04bb6662) answering all; the lead checked pass 3's Must (no .await between the fetch's parse and its free, core/src/net/client.rs:326-347); the decision and seven calls to the owner on drive-calls/2026-12-10-test-shape
