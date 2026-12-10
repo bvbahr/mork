@@ -310,3 +310,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/fixtures-pin-key merged (c4c57fa5) and closed; merge 3 of 3 since review 29: overarching review due
 - 2026-12-10 drive: main green at 0dedbe83 (CI 48542600823, both jobs, 80 of 105 s) after 7622c6e0's two aborts on the join among seven; review 30 filed (0 Must, 9 Should, 5 Nit), its fixer started; glow-shade held for the crowd call
 - 2026-12-10 drive: slice/test-shape opened from B-LCRKFUSRH743OFQ5 on the owner's word (top priority): wall-clock bounds out of the suite, performance in shared measured scenarios, test growth disciplined
+- 2026-12-10 drive: fix/review-30 merged (6e748dfc)
