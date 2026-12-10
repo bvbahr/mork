@@ -37,7 +37,7 @@ use mork_core::session::{
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockId;
-use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE};
+use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -139,9 +139,9 @@ impl MorkConfig {
 
 /// The quads a mesh page holds and a run of it, the bits of its header's last word below the runs'
 /// facings and the facings each run has a bit for (`session::page_header`), the words of one quad
-/// (`world::mesh::Quad`), and a chunk's edge in voxels and in metres, which place a quad's
-/// chunk-local corners: named again here as literals because the header takes constants from this
-/// crate alone.
+/// (`world::mesh::Quad`), a chunk's edge in voxels and in metres, which place a quad's chunk-local
+/// corners, and the world's height in metres, past which no distance content gives reaches: named
+/// again here as literals because the header takes constants from this crate alone.
 pub const MORK_PAGE_QUADS: usize = 64;
 pub const MORK_RUN_QUADS: usize = 16;
 pub const MORK_PAGE_COUNT_BITS: u32 = 7;
@@ -149,6 +149,7 @@ pub const MORK_FACES: u32 = 6;
 pub const MORK_QUAD_WORDS: usize = 3;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
+pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
 /// The facings a player's `yaw` tells apart: a whole turn.
 pub const MORK_YAW_STEPS: u32 = 65536;
 /// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
@@ -164,6 +165,7 @@ const _: () = {
     assert!(MORK_QUAD_WORDS * size_of::<u32>() == size_of::<Quad>());
     assert!(MORK_CHUNK_EDGE_VOXELS == EDGE);
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
+    assert!(MORK_WORLD_HEIGHT_METRES == WORLD_HEIGHT_METRES);
 };
 
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,

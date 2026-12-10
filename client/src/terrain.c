@@ -128,10 +128,10 @@ static const char *const TERRAIN_VS =
    lit it from. A point on the edge between two squares of a face, as where a floor meets a wall,
    takes the voxels in front of both, so rounding never lights it from the wrong one alone; on a
    face of every voxel those are among the blend's four, so a light costs four reads of its grid.
-   A light whose lit voxels are all farther from the face than its reads reach, by their box or by
-   their distance from the grid's centre along the axes, is passed over without a read. The
-   rules are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line
-   and the picture to the sim. Where a carried light reaches, the hue is gathered over every source
+   A light is passed over without a read where the face lies farther from its grid's centre voxel,
+   counted along the axes, than its farthest lit voxel does by more than the reads reach. The rules
+   are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line and
+   the picture to the sim. Where a carried light reaches, the hue is gathered over every source
    (`carried_tint`); by day under white sky light that leaves the picture as it was wherever the
    carried light is dimmer than the sky, and adds it where it is brighter. The world voxel is
    rebuilt from `v_seen` and the camera's offset, and the quad's step rides in `v_block`'s high bits,
@@ -511,9 +511,11 @@ static uint32_t list_seen(TerrainRenderer *renderer, const Camera *camera, float
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
         }
+        /* The last ring catches every page past it (TERRAIN_RINGS). */
         ring = ring < TERRAIN_RINGS ? ring : TERRAIN_RINGS - 1;
         starts[ring + 1]++;
-        renderer->seen_pages[seen++] = (TerrainSeenPage){ .page = page, .ring = ring, .facing = facing_eye(low, high) };
+        renderer->seen_pages[seen++] =
+            (TerrainSeenPage){ .page = page, .ring = ring, .facing = facing_eye(low, high) };
     }
     for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
         starts[ring + 1] += starts[ring];

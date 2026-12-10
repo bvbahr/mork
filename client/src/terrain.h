@@ -14,10 +14,11 @@
    core says changed. Each frame the client lists the runs of the live pages whose chunk the camera
    may see and that hold a face that may point at it, from its own copy of the live list and the
    headers, so the terrain last uploaded is still culled for a moving camera once the session has
-   ended. What terrain costs the GPU follows the slots listed, which is why it lists runs rather
-   than pages, and the fragments it shades, which is why it lists the nearest pages first. The vertex shader makes each quad's four vertices from its packed words, placed
-   relative to the camera's chunk, so precision never falls off with distance from the world's
-   origin; a page's slots past its quad count draw nothing. GL only for now: the shaders are GLSL
+   ended. What terrain costs the GPU follows the slots it lists, which is why it lists runs rather
+   than pages, and the fragments it shades, which is why it lists the nearest pages first. The
+   vertex shader makes each quad's four vertices from its packed words, placed relative to the
+   camera's chunk, so precision never falls off with distance from the world's origin; a page's
+   slots past its quad count draw nothing. GL only for now: the shaders are GLSL
    4.3, which storage buffers need. */
 
 /* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms but the
@@ -34,10 +35,11 @@ typedef struct TerrainLight {
 } TerrainLight;
 
 /* How many rings of chunks around the camera's own culling orders the pages by: ring n holds the
-   chunks n chunks from the camera's along the axis they are farthest along. The far plane is the
-   fog's end, which lies within the world's height of 1024 m, 128 chunks, so every page drawn lies in
-   one of these. */
-enum { TERRAIN_RINGS = 129 };
+   chunks n chunks from the camera's along the axis they are farthest along. They reach as far as
+   the fog can end, the world's height at most, past which every face is fogged and its order hides
+   nothing worth shading; pages farther still, which the frustum's corners and the held ring can
+   reach, share the last ring and lose only their order among themselves. */
+enum { TERRAIN_RINGS = MORK_WORLD_HEIGHT_METRES / MORK_CHUNK_EDGE_METRES + 1 };
 
 /* A page the camera may see: its ring, and the facings of the faces in its chunk that may point at
    the camera. */
