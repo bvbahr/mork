@@ -157,6 +157,8 @@ pub struct MorkSettings {
     pub view: MorkViewSettings,
     /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
     pub pump: MorkPumpLimits,
+    /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
+    pub content_cache_entries: u32,
 }
 
 /// A viewpoint the scripted camera holds.
@@ -312,6 +314,7 @@ impl MorkSettings {
             start_failure_texts,
             view: MorkViewSettings::from_content(view),
             pump: content.pump,
+            content_cache_entries: content.content_cache_entries,
         }
     }
 }

@@ -29,8 +29,10 @@ core's, written into a lent buffer (D-GFA2WEPZTFD5MWA7). Built in five parts, ea
 
 
 ## Next
-Part 4: the capi (`cache_dir`, `mork_core_cache_folder`, `mork_core_content_seed`, footprint and load by identity,
-the held record's origin) and its C API and allocation tests.
+CI on this branch (parts 4 and 5 together: the C client must follow the C API in the same commit). Locally, 7 of
+12 content tests of `c_api` failed with "assets/.unpacked: the folder is laid out otherwise: unpack it again", a
+stale local unpack (the assets folder, not the cache), unconfirmed before the weekly budget ran out: CI decides.
+Then: the client manual's `--cache`, the scripted-client handoff note, the perf line by bare `mise run deploy`.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -70,3 +72,8 @@ the held record's origin) and its C API and allocation tests.
   what it could not tidy through a note the caller logs. Next: part 3.
 - 2026-12-10 part 3 done: `StartFailure::CacheUnusable` (code 5), its text, `MorkStartFailure_CacheUnusable`,
   `cache-unusable` for the UI script. Next: part 4.
+- 2026-12-10 parts 4 and 5 committed together, untested on CI: `MorkConfig.cache_dir` and
+  `content_cache_entries`, `MorkResult_CacheUnusable` (16) and `_NoCacheFolder` (17), `mork_core_cache_folder`,
+  `mork_core_content_seed`, footprint and load by identity; the C client's `--cache`, the `content-seed` mark,
+  CacheUnusable on the not-started screen; the scripted client's own cache and the seed in the allocation test.
+  The weekly budget ran out here. Next: see Next.

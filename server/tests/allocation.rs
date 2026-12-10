@@ -308,12 +308,13 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_n
     );
 }
 
-/// A content footprint, fill and release each leave the heap as they found it (D-VJ4AJBXXRDPTBKNA):
-/// what they read is freed before they return, and what they place is in the client's content
-/// block, which the caller lends and frees outside each call. The first calls of the process are
-/// measured, without the kinds and then with them.
+/// A content seed, footprint, fill and release each leave the heap as they found it
+/// (D-VJ4AJBXXRDPTBKNA): what they read, and the seed's placing and pruning of the cache, is freed
+/// before they return, and what they place is in the client's content block, which the caller lends
+/// and frees outside each call. The first calls of the process are measured, without the kinds and
+/// then with them.
 #[test]
-fn a_content_footprint_fill_and_release_each_leave_no_net_heap() {
+fn a_content_seed_footprint_fill_and_release_each_leave_no_net_heap() {
     let mut client = ScriptedClient::start_holding_nothing(&Player::new(), None);
     let assets = mork_test_support::assets::unpacked(STAMP_FILE);
     for (kinds, assets) in [("without the kinds", None), ("with the kinds", Some(assets.as_path()))] {

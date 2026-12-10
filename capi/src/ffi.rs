@@ -41,6 +41,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::folders;
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
@@ -571,19 +572,111 @@ pub unsafe extern "C" fn mork_core_session_footprint(
     unsafe { enter(core, |api| deliver(out, api.session_footprint(spec, announcement))) }
 }
 
-/// What the content block must be like for the content in `content_dir`, the client's own folder,
-/// and the unpacked assets in `assets_dir`, stored in `out` on `MorkResult_Ok`; a null `assets_dir`
-/// measures the content without its actor kinds. Content whose block is past the client's
+/// Writes the user's cache folder to `out`, NUL-terminated: the folder the system names for mork's
+/// cached files, which a client passes as `MorkConfig::cache_dir` unless its player names another,
+/// as it does the player's folder (`mork_core_player_folder`). It needs no core.
+/// `MorkResult_NoCacheFolder` when the system names none; `MorkResult_BadArgument`, with nothing
+/// written, when `out` is null or `capacity` too small.
+///
+/// # Safety
+/// `out` must be null or valid for writes of `capacity` bytes.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_cache_folder(out: *mut c_char, capacity: usize) -> MorkResult {
+    panic_hook::install();
+    // A folder that is not text cannot cross the API, so the system has named none the client can use.
+    let Some(folder) = folders::cache_folder().and_then(|folder| folder.into_os_string().into_string().ok()) else {
+        return MorkResult::NoCacheFolder;
+    };
+    // SAFETY: from the caller.
+    unsafe { write_path(&folder, out, capacity) }
+}
+
+/// Collects what the content cache could not tidy (a file it could not remove, an entry whose time
+/// it could not set), one line each, for `why` on a call that otherwise succeeded.
+#[derive(Default)]
+struct Notes(String);
+
+impl Notes {
+    fn note(&mut self) -> impl FnMut(&str) + '_ {
+        |note: &str| {
+            if !self.0.is_empty() {
+                self.0.push('\n');
+            }
+            self.0.push_str(note);
+        }
+    }
+}
+
+/// Loads the shared content of `content_dir`, the client's own folder, and places it in the content
+/// cache as the client's own entry, replacing one of its identity, which it stores in
+/// `out_identity` on `MorkResult_Ok`: the identity `mork_core_content_footprint` and
+/// `mork_core_content_load` then read it by. A folder whose content does not load is
+/// `MorkResult_BadContent`; a cache that cannot be written, `MorkResult_CacheUnusable`, the start
+/// failure `MorkStartFailure_CacheUnusable`. `why` (when not null) is written on every return, as
+/// `mork_core_load_settings` writes it: the reason, naming the file and the system's error, on a
+/// failure; on `MorkResult_Ok`, what the cache could not tidy, one line each, which the client logs,
+/// or empty.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `content_dir` null or a NUL-terminated
+/// string; `out_identity` null or valid for a write; `why` null or valid for writes of `why_len` bytes.
+#[must_use = "an error means no content was placed and `out_identity` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_content_seed(
+    core: *mut MorkCore,
+    content_dir: *const c_char,
+    out_identity: *mut MorkContentIdentity,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
+    // SAFETY: the caller promises null or a NUL-terminated string.
+    let Some(content_dir) = (unsafe { path_arg(content_dir) }) else {
+        return MorkResult::BadArgument;
+    };
+    if out_identity.is_null() {
+        return MorkResult::BadArgument;
+    }
+    let mut notes = Notes::default();
+    // SAFETY: the caller guarantees the handle, `out_identity` and `why`.
+    unsafe {
+        enter(core, |api| {
+            let seeded = api.seed_content(content_dir, &mut notes.note());
+            match seeded {
+                Ok(identity) => {
+                    explain(why, why_len, &notes.0);
+                    deliver(out_identity, Ok(identity))
+                }
+                Err(error) => {
+                    explain(why, why_len, &error.why);
+                    error.result
+                }
+            }
+        })
+    }
+}
+
+/// What the content block must be like for the content `identity`, read from the content cache,
+/// with the client's own files from `content_dir`, its own folder, and the unpacked assets in
+/// `assets_dir`, stored in `out` on `MorkResult_Ok`; a null `assets_dir` measures the content
+/// without its actor kinds. An entry of `identity` missing from the cache, or no longer its key, is
+/// `MorkResult_BadContent` and `MorkDecline_None`; content whose block is past the client's
 /// `content_block_budget_kib` is `MorkResult_BadContent`. `why` is written as
-/// `mork_core_load_settings` writes it, and `decline`, when not null, on every return: whether the
+/// `mork_core_content_seed` writes it, and `decline`, when not null, on every return: whether the
 /// failure is a reason to decline the join at hand, `MorkDecline_None` when it is not.
 ///
 /// # Safety
-/// `content_dir` and `assets_dir` must be null or NUL-terminated strings; `out` and `decline` null
-/// or valid for a write; `why` null or valid for writes of `why_len` bytes.
+/// `core` must be null or a handle from `mork_core_init`; `content_dir` and `assets_dir` null or
+/// NUL-terminated strings; `out` and `decline` null or valid for a write; `why` null or valid for
+/// writes of `why_len` bytes.
 #[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_content_footprint(
+    core: *mut MorkCore,
+    identity: MorkContentIdentity,
     content_dir: *const c_char,
     assets_dir: *const c_char,
     out: *mut MorkFootprint,
@@ -602,18 +695,27 @@ pub unsafe extern "C" fn mork_core_content_footprint(
     if out.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: from the caller.
-    let measured = CoreApi::content_footprint(content_dir, assets_dir)
-        .map_err(|failure| unsafe { failed(why, why_len, decline, &failure) });
-    // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, measured) }
+    let mut notes = Notes::default();
+    // SAFETY: the caller guarantees the handle, `out`, `decline` and `why`.
+    unsafe {
+        enter(core, |api| {
+            let measured = api.content_footprint(identity, content_dir, assets_dir, &mut notes.note());
+            match measured {
+                Ok(footprint) => {
+                    explain(why, why_len, &notes.0);
+                    deliver(out, Ok(footprint))
+                }
+                Err(failure) => failed(why, why_len, decline, &failure),
+            }
+        })
+    }
 }
 
-/// Loads the content in `content_dir`, the client's own folder, into `block`, sized by
-/// `mork_core_content_footprint`: what `mork_core_content` reads, and the actor kinds it names from
-/// the unpacked assets in `assets_dir`, or none when `assets_dir` is null. The block stays the
-/// core's until `mork_core_content_release` succeeds or `mork_core_shutdown` returns. A second load
-/// before a release is `MorkResult_BadState`. `why` and `decline` are written as
+/// Loads the content `identity` into `block`, sized by `mork_core_content_footprint`, from where
+/// that reads it: what `mork_core_content` reads, and the actor kinds it names from the unpacked
+/// assets in `assets_dir`, or none when `assets_dir` is null. The block stays the core's until
+/// `mork_core_content_release` succeeds or `mork_core_shutdown` returns. A second load before a
+/// release is `MorkResult_BadState`. `why` and `decline` are written as
 /// `mork_core_content_footprint` writes them.
 ///
 /// # Safety
@@ -626,6 +728,7 @@ pub unsafe extern "C" fn mork_core_content_load(
     core: *mut MorkCore,
     block: *mut c_void,
     len: usize,
+    identity: MorkContentIdentity,
     content_dir: *const c_char,
     assets_dir: *const c_char,
     decline: *mut MorkDecline,
@@ -643,11 +746,18 @@ pub unsafe extern "C" fn mork_core_content_load(
     if block.is_null() {
         return MorkResult::BadBlock;
     }
+    let mut notes = Notes::default();
     // SAFETY: the caller guarantees the handle and the block.
     unsafe {
-        enter(core, |api| match api.load_content(block.cast(), len, content_dir, assets_dir) {
-            Ok(()) => MorkResult::Ok,
-            Err(failure) => failed(why, why_len, decline, &failure),
+        enter(core, |api| {
+            let loaded = api.load_content(block.cast(), len, identity, content_dir, assets_dir, &mut notes.note());
+            match loaded {
+                Ok(()) => {
+                    explain(why, why_len, &notes.0);
+                    MorkResult::Ok
+                }
+                Err(failure) => failed(why, why_len, decline, &failure),
+            }
         })
     }
 }
