@@ -35,7 +35,7 @@ deploy.sh builds, then bundles, in two calls that each take build_lock; bundle.s
 
 
 ## Next
-Paused for fix/review-32's crash fix; restart from the beginning when a coder slot frees (nothing was committed).
+Paused for fix/review-32's crash fix. Branch task/deploy-bundle-identity (origin, b61e4223) holds the code commit 'bundle.sh refuses a build other than its caller's'; the suite, CI and evidence remain. Resume from that branch when a coder slot frees.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
