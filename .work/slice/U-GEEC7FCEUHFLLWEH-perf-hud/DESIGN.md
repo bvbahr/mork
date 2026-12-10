@@ -112,10 +112,14 @@ is on the C API, so putting the figures in the UI's view model later is a field,
 
 ### The toggle
 The figures come in two shapes, as the owner chose: compact lines for play, and a table for a closer look. One key
-steps the debug text through its levels: the state lines with the compact figures, then with the table in their
-place, then the compact figures alone, then nothing, and round again; a play run starts with the state lines and the
-compact figures. The table is a step of its own beside the state lines, not a level of its own alone, because a
-closer look at a stutter wants what the world was doing beside it. The state lines keep the in-game time, the
+steps the debug text through its levels, and a play run starts with the state lines and the compact figures. The
+owner's steps, "state lines and figures, figures alone, nothing", leave the table's place open, and read two ways,
+which wait for the owner's answer (the sheet `drive-calls/2026-12-10-debug-text`): the figures alone are the table,
+three steps; or the table is a step beside the state lines and the figures alone are the compact lines, four steps,
+since a closer look at a stutter may want what the world was doing beside it. The steps are therefore a cycle in the
+content (`debug_text.cycle`), so the answer is a content change; the base content takes the owner's words as written,
+the first reading. Beside the state lines the table and the visit's log overflow a 720-line window, so the log gives
+way while the table shows; it is in the client's output still. The state lines keep the in-game time, the
 day, its hour and minute and the sky's level from the clock the client holds (`MorkView::sky`, the `time` line
 `draw_text` draws already), which the owner reads darkness by: it shows at the play-start level in both layouts, the
 compact lines included. Another key writes a profile. The level a run
@@ -123,7 +127,9 @@ starts at is content, so a scripted run keeps today's text and the shots compare
 is two content sets on one build. Both keys are content values beside the kit slot keys (`controls.kit_slot_keys` in
 `content/local/client.libsonnet`, named through `core/src/content/keys.rs`), as the content holds the values; keys.rs
 gains names for the function keys. The base content's defaults are F3 to step the text and F9 to write a profile,
-and no two controls share a key. A scripted run starts at the state lines alone, today's text.
+and no two controls share a key: the content's controls are checked against each other and against the keys the
+walk holds in `window_main.c`, which the core lists (`MorkHeldKey`) and the client asserts it holds, so the two lists
+cannot part. A scripted run starts at the state lines alone, today's text.
 
 ### Cost
 - **Always, shown or not:** a row is filled as its timings are recorded (an add beside each histogram's), and stepped
@@ -219,7 +225,8 @@ must agree, and the suite's play run says so: it has the real client write a pro
 
 ## Risks & open questions
 - The owner answered the sheet `drive-calls/2026-12-10-perf-hud` on 2026-12-10 (the layout, the levels, the keys, the
-  timeline, the road back, as above); what churn counts is the lead's, settled as Allocation churn above.
+  timeline, the road back, as above); what churn counts is the lead's, settled as Allocation churn above. The
+  levels' reading waits on `drive-calls/2026-12-10-debug-text`.
 - A global allocator in the client's library conflicts with a test binary that links it and installs its own. The
   feature is the guard; task 3 proves the workspace's tests and the client both link.
 - The worker totals are read while workers record, so a job's count and its sum can fall in neighbouring rows

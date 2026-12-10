@@ -1908,10 +1908,10 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     // SAFETY: a null `out` is the error under test.
     let unwritable = unsafe { mork_core_recent_frames(core, &raw const asked, 1, 1000, null_mut()) };
     assert_eq!(unwritable, MorkResult::BadArgument);
-    let mut heap = MorkRecentHeap { frames: 7, ..MorkRecentHeap::default() };
+    let mut heap = MorkRecentHeap { resident_bytes: 7, ..MorkRecentHeap::default() };
     // SAFETY: the handle is live and `heap` is valid for a write.
     assert_eq!(unsafe { mork_core_recent_heap(core, 60_000, &raw mut heap) }, MorkResult::Ok);
-    assert_eq!(heap.frames, 3, "the heap's window is the timings' frames");
+    assert_eq!(heap.resident_bytes, 0, "written: the client handed over no resident bytes");
     // SAFETY: a null `out` is the error under test.
     assert_eq!(unsafe { mork_core_recent_heap(core, 1000, null_mut()) }, MorkResult::BadArgument);
     // SAFETY: the handle is live.

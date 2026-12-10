@@ -40,6 +40,9 @@ pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 pub const MORK_MAX_KIT_SLOTS: usize = 9;
+pub const MORK_DEBUG_LEVELS: usize = 6;
+/// How many keys the walk holds (`MorkHeldKey`): the client's table of them is as long.
+pub const MORK_HELD_KEYS: usize = 9;
 /// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
 /// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
 pub const MORK_CACHE_WHY_BYTES: usize = 16384;
@@ -60,6 +63,8 @@ const _: () = {
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_CROSSHAIR_GLYPH_BYTES == mork_core::content::MORK_CROSSHAIR_GLYPH_BYTES);
     assert!(MORK_MAX_KIT_SLOTS == mork_core::content::MAX_KIT_SLOTS);
+    assert!(MORK_DEBUG_LEVELS == mork_core::content::MORK_DEBUG_LEVELS);
+    assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
@@ -175,7 +180,7 @@ pub struct MorkSettings {
     /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
     pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
     /// The key codes that step the debug text through its levels and write a profile; no kit slot
-    /// has either.
+    /// has either, and the walk holds neither.
     pub debug_text_key: u32,
     pub profile_key: u32,
     pub window_width: u32,
@@ -353,7 +358,7 @@ impl MorkSettings {
             view: MorkViewSettings::from_content(view),
             pump: content.pump,
             profiling: content.profiling,
-            debug_text: content.debug_text,
+            debug_text: content.debug_text.settings(),
             content_cache_entries: content.content_cache_entries,
         }
     }

@@ -11,6 +11,35 @@ const F1_CODE: u32 = 290;
 /// The function keys a control may be bound to: those every keyboard has.
 const FUNCTION_KEYS: u32 = 12;
 
+/// The keys the windowed client's walk holds, which no content control may be bound to, by the code
+/// `sokol_app` gives each. The client's table of the walk's keys names its keys by these
+/// (`client/src/window_main.c`, `KEYS`), and asserts that it holds them all, so that the two cannot
+/// drift; the walk's keys become content later (B-VXMLRC5DXCKQLQL7).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MorkHeldKey {
+    Space = 32,
+    A = 65,
+    D = 68,
+    S = 83,
+    W = 87,
+    Right = 262,
+    Left = 263,
+    Down = 264,
+    Up = 265,
+}
+
+/// Every key the walk holds, each once.
+pub const HELD_KEYS: [MorkHeldKey; 9] = {
+    use MorkHeldKey::{A, D, Down, Left, Right, S, Space, Up, W};
+    [W, A, S, D, Left, Right, Up, Down, Space]
+};
+
+/// Whether the walk holds the key of `code`.
+pub fn held_key(code: u32) -> bool {
+    HELD_KEYS.iter().any(|&key| key as u32 == code)
+}
+
 /// The code of the key `name` names, `None` for a name that is no key's.
 pub fn key_code(name: &str) -> Option<u32> {
     match name.as_bytes() {
@@ -43,5 +72,27 @@ mod tests {
         for name in ["", "a", "10", "F0", "F01", "F13", "f1", "F+1", "F1 ", " ", "Ä"] {
             assert_eq!(key_code(name), None, "{name:?}");
         }
+    }
+
+    /// Every held key is listed once: a key added to the enum stops this match compiling, and the
+    /// count below names the enum's keys, so the list is looked at again with it.
+    #[test]
+    fn every_key_the_walk_holds_is_listed_once() {
+        for (at, key) in HELD_KEYS.iter().enumerate() {
+            assert!(!HELD_KEYS[..at].contains(key), "{key:?} twice");
+            match key {
+                MorkHeldKey::Space
+                | MorkHeldKey::A
+                | MorkHeldKey::D
+                | MorkHeldKey::S
+                | MorkHeldKey::W
+                | MorkHeldKey::Right
+                | MorkHeldKey::Left
+                | MorkHeldKey::Down
+                | MorkHeldKey::Up => {}
+            }
+        }
+        assert_eq!(HELD_KEYS.len(), 9, "as many as the enum has");
+        assert!(held_key(87) && held_key(32) && !held_key(81), "W and space, not Q");
     }
 }

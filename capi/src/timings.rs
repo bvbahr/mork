@@ -209,8 +209,6 @@ pub struct MorkRecent {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkRecentHeap {
-    /// The whole frames in the window, as `MorkRecent::frames`.
-    pub frames: u32,
     /// The allocations a frame, on average and at most.
     pub allocations_mean: u64,
     pub allocations_worst: u64,
@@ -455,14 +453,15 @@ impl FrameRing {
         let (mut allocations, mut bytes) = (0, 0);
         // The oldest frame's resident bytes, which the walk reaches last.
         let mut oldest_resident = 0;
+        let mut newest = true;
         let (frames, _) = self.walk_window(window_us, |row| {
             let counted = row.heap();
             let resident = row.resident_bytes.load(Relaxed);
-            if heap.frames == 0 {
+            if newest {
+                newest = false;
                 heap.live_bytes = counted.live_bytes;
                 heap.resident_bytes = resident;
             }
-            heap.frames += 1;
             allocations += counted.allocations;
             bytes += counted.bytes;
             heap.allocations_worst = heap.allocations_worst.max(counted.allocations);
@@ -1182,7 +1181,6 @@ mod tests {
         assert_eq!(
             timings.recent_heap(30),
             MorkRecentHeap {
-                frames: 3,
                 allocations_mean: 7 / 3,
                 allocations_worst: 4,
                 bytes_mean: 700 / 3,
@@ -1193,7 +1191,7 @@ mod tests {
             }
         );
         let all = timings.recent_heap(1000);
-        assert_eq!((all.frames, all.allocations_worst), (4, 9), "the window reaches past the first");
+        assert_eq!((all.allocations_mean, all.allocations_worst), (16 / 4, 9), "the window reaches past the first");
         assert_eq!(all.resident_change, 0, "the first frame holds no reading to measure the change from");
         assert_eq!(keeping(3).recent_heap(1000), MorkRecentHeap::default(), "no frame has begun");
     }

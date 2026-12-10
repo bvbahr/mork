@@ -15,6 +15,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "actors_scene.h"
 #include "camera.h"
@@ -48,9 +49,6 @@ constexpr int FRAMES_AFTER_DONE = 5;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
 constexpr size_t PROFILE_PATH_CAPACITY = 1024;
 constexpr size_t PROFILE_WHY_BYTES = 1024;
-/* What the debug text says of the last profile: a few words, then its path or why there is none. */
-constexpr size_t PROFILE_LINE_BYTES = 32 + (PROFILE_PATH_CAPACITY > PROFILE_WHY_BYTES ? PROFILE_PATH_CAPACITY
-                                                                                      : PROFILE_WHY_BYTES);
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
 static const char *state_name(MorkConnState state)
@@ -134,7 +132,7 @@ static struct {
         bool due;
         FigureLines compact;
         FigureLines table;
-        char profile[PROFILE_LINE_BYTES];
+        char profile[SCREEN_TEXT_LINE_BYTES];
         uint64_t profile_until_ns;
     } debug;
 } app;
@@ -291,7 +289,8 @@ static void block_gap(ScreenText *text, bool *above)
 }
 
 /* The debug text over the world at its level, in the frame ui_window_update began: the state lines,
-   the figures as the cadence last made them, and the visit's log. Whatever the level, a profile just
+   the figures as the cadence last made them, and the visit's log, which gives way to the table, so
+   that the state lines and the table fit the window together. Whatever the level, a profile just
    written is said, and so is a failed visit. */
 static void draw_text(const MorkView *view, uint64_t now)
 {
@@ -307,7 +306,7 @@ static void draw_text(const MorkView *view, uint64_t now)
         block_gap(&text, &above);
         draw_lines(&text, debug_level_shows_table(level) ? &app.debug.table : &app.debug.compact);
     }
-    if (state) {
+    if (debug_level_shows_log(level)) {
         block_gap(&text, &above);
         for (int i = 0; visit_log_shown(&app.visit.log, i) != nullptr; i++) {
             screen_text_line(&text, "%s", visit_log_shown(&app.visit.log, i));
@@ -409,16 +408,25 @@ static bool update_actors(const MorkView *view)
                                in_eyes ? &eye : nullptr);
 }
 
+/* The walk's keys, named by the core's list of the keys it holds (MorkHeldKey), which content keeps
+   its controls clear of: every one of them, once. */
 static const struct {
-    sapp_keycode code;
+    MorkHeldKey code;
     WalkKey key;
 } KEYS[] = {
-    { SAPP_KEYCODE_W, WALK_FORWARD },      { SAPP_KEYCODE_S, WALK_BACK },
-    { SAPP_KEYCODE_A, WALK_LEFT },         { SAPP_KEYCODE_D, WALK_RIGHT },
-    { SAPP_KEYCODE_LEFT, WALK_TURN_LEFT }, { SAPP_KEYCODE_RIGHT, WALK_TURN_RIGHT },
-    { SAPP_KEYCODE_UP, WALK_PITCH_UP },    { SAPP_KEYCODE_DOWN, WALK_PITCH_DOWN },
-    { SAPP_KEYCODE_SPACE, WALK_JUMP },
+    { MorkHeldKey_W, WALK_FORWARD },      { MorkHeldKey_S, WALK_BACK },
+    { MorkHeldKey_A, WALK_LEFT },         { MorkHeldKey_D, WALK_RIGHT },
+    { MorkHeldKey_Left, WALK_TURN_LEFT }, { MorkHeldKey_Right, WALK_TURN_RIGHT },
+    { MorkHeldKey_Up, WALK_PITCH_UP },    { MorkHeldKey_Down, WALK_PITCH_DOWN },
+    { MorkHeldKey_Space, WALK_JUMP },
 };
+static_assert(sizeof KEYS / sizeof KEYS[0] == MORK_HELD_KEYS, "the walk holds every key the core says it holds");
+static_assert((int)MorkHeldKey_W == SAPP_KEYCODE_W && (int)MorkHeldKey_A == SAPP_KEYCODE_A
+                  && (int)MorkHeldKey_S == SAPP_KEYCODE_S && (int)MorkHeldKey_D == SAPP_KEYCODE_D
+                  && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT
+                  && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP
+                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN,
+              "the held keys' codes are sokol's");
 
 static void walk_event(const sapp_event *event)
 {
@@ -427,7 +435,7 @@ static void walk_event(const sapp_event *event)
         return;
     }
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
-        if (KEYS[i].code == event->key_code) {
+        if ((uint32_t)KEYS[i].code == (uint32_t)event->key_code) {
             walk_key(&app.walk, KEYS[i].key, down);
         }
     }
@@ -674,6 +682,18 @@ static void act(UiIntent intent)
     }
 }
 
+/* What the debug text says of the profile just written, for a while: `what`, then the first line of
+   `detail`, cut to the text's line with an ellipsis, as the log says it whole. */
+static void say_profile(const char *what, const char *detail)
+{
+    char *line = app.debug.profile;
+    int written = snprintf(line, sizeof app.debug.profile, "%s: %.*s", what, (int)strcspn(detail, "\n"), detail);
+    if (written >= (int)sizeof app.debug.profile) {
+        memcpy(line + sizeof app.debug.profile - sizeof "...", "...", sizeof "...");
+    }
+    app.debug.profile_until_ns = now_ns() + (uint64_t)app.settings.debug_text.profile_shown_ms * NANOS_PER_MILLI;
+}
+
 /* Writes a play profile for `cause` and says where on stdout, or why not on stderr, and in the debug
    text for a while; what older profiles could not be removed is said too. */
 static void write_profile(MorkProfileCause cause)
@@ -684,14 +704,13 @@ static void write_profile(MorkProfileCause cause)
     char why[PROFILE_WHY_BYTES];
     MorkResult result =
         mork_core_write_profile(app.host.core, (uint32_t)cause, gpu, GPU_TIMER_RING, path, sizeof path, why, sizeof why);
-    app.debug.profile_until_ns = now_ns() + (uint64_t)app.settings.debug_text.profile_shown_ms * NANOS_PER_MILLI;
     if (result != MorkResult_Ok) {
         fprintf(stderr, "no profile was written (result %u): %s\n", (unsigned)result, why);
-        snprintf(app.debug.profile, sizeof app.debug.profile, "no profile was written: %s", why);
+        say_profile("no profile was written", why);
         return;
     }
     printf("profile written: %s\n", path);
-    snprintf(app.debug.profile, sizeof app.debug.profile, "profile written: %s", path);
+    say_profile("profile written", path);
     if (why[0] != '\0') {
         fprintf(stderr, "older profiles stay:\n%s", why);
     }
@@ -706,7 +725,7 @@ static void event(const sapp_event *event)
     bool pressed = event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat;
     if (key && (uint32_t)event->key_code == app.settings.debug_text_key) {
         if (pressed) {
-            app.debug.level = debug_level_next(app.debug.level);
+            app.debug.level = debug_level_next(&app.settings.debug_text, app.debug.level);
             app.debug.due = true;
         }
         return;
@@ -809,8 +828,7 @@ static void figures_unknown(MorkResult result)
    every frame; between two, the lines made last are drawn. A reading the system refuses is left out. */
 static void debug_text_step(MorkCore *core, uint64_t start)
 {
-    uint64_t every = (uint64_t)app.settings.debug_text.redraw_ms * NANOS_PER_MILLI;
-    if (!app.debug.due && app.debug.made_ns != 0 && start - app.debug.made_ns < every) {
+    if (!figures_due(start, app.debug.made_ns, app.settings.debug_text.redraw_ms, app.debug.due)) {
         return;
     }
     app.debug.due = false;

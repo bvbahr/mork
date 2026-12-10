@@ -56,8 +56,9 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 Task 4's criterion 3, the frame run's interleaved rounds on the reference machine with the text shown and hidden
-(`mise run deploy <unit> frame 600 figures-shown`, then `figures-hidden`, in ABBA order), and the owner's look at
-the levels' shots; then PLAN.md's task 5, the harness reads a profile. The rounds wait for the reference machine's
+(`mise run deploy <unit> frame 600 figures-shown`, then `figures-hidden`, in ABBA order), and the owner's answer
+on the levels' sheet (`drive-calls/2026-12-10-debug-text`), whose reading goes into the base content's
+`debug_text.cycle`; then PLAN.md's task 5, the harness reads a profile. The rounds wait for the reference machine's
 display: on 2026-12-10 its `:0` was not the active VT (a greeter on `:1` held tty8), and the synced client blocked
 presenting until the run's timeout.
 
@@ -104,13 +105,16 @@ presenting until the run's timeout.
 - Task 3, the shipped library counts: the suite's play run (`scripts/window-play.sh`) fails unless the quit's profile
   has a whole row that counted an allocation, so a build without `heap-counts` fails it.
 - Task 4, the lines: `client/src/figures_test.c` formats the compact lines and the table from a made-up window (the
-  fps, the four worst systems, the heap and resident figures, an empty window's one line) and steps the levels;
-  `core/src/content/keys.rs` names F1 to F12 and refuses F0, F01 and F13; `core/src/content/client.rs` refuses two
-  controls on one key and a cadence or a profile's showing out of bounds; `capi/src/timings.rs` counts a window's
-  durations and sums its heap; `capi/tests/c_api.rs` drives `mork_core_recent_heap`.
+  fps, the four worst systems, the heap and resident figures in every unit, falling ones included, an empty window's
+  one line), steps both readings' cycles, says which blocks each level shows, and fails if the figures are made
+  every frame or never (`figures_due`); `core/src/content/keys.rs` names F1 to F12, refuses F0, F01 and F13, and
+  lists the walk's keys once; `core/src/content/client.rs` refuses two controls on one key, a control on a key the
+  walk holds, a cycle that repeats a level or lacks play's start, and a cadence beyond the window or a profile's
+  showing out of bounds; `capi/src/timings.rs` counts a window's durations and sums its heap;
+  `capi/tests/c_api.rs` drives `mork_core_recent_heap`.
 - Task 4, the levels on screen (software render, one held view on the short view distance, a scripted visit per
-  level): shots in `/scratch/agent1/U-GEEC7FCEUHFLLWEH-shots/`; the time line shows with the compact lines and with
-  the table.
+  level): the shots on the sheet `drive-calls/2026-12-10-debug-text` on the shelf; the time line shows with the
+  compact lines and with the table, and the visit's log gives way to the table.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -153,7 +157,7 @@ presenting until the run's timeout.
   an allocation of 64 bytes and its free 24 ns p50 counted against 5 ns the system's alone; the frame's boundary
   with the heap's counts taken (`frame_boundary::bench`, re-taken) 61 ns p50, 79 ns p99; the resident bytes' read
   on Linux, a descriptor into a stack buffer, some 2.0 us p50 on the thread's CPU (2.4 us p99) against 2.4 us
-  through stdio, once a window in the `frame` timing; the row grows to 208 bytes, the process block to
+  through stdio, once at the text's cadence (base set 250 ms) in the `frame` timing; the row grows to 208 bytes, the process block to
   1418688 bytes with 3600 rows kept; the frame run (software render, one run each, the same build with and without
   `heap-counts`): `pump` mean 275 us against 285, `mesh-job` mean 340 us against 345, `frame` mean 53405 us against
   54342, within run-to-run spread
@@ -167,13 +171,17 @@ presenting until the run's timeout.
 - [ ] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
   interval and none of the jobs after its boundary, not as an empty row
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
-- [ ] decision: the debug text's levels step state lines with the compact figures, state lines with the table, the
-  compact figures alone, nothing; the table is a step beside the state lines, since a closer look at a stutter wants
-  the world beside it; a scripted run starts at the state lines alone
+- [ ] decision: (pending the owner's answer on `drive-calls/2026-12-10-debug-text`) the debug text's levels are a
+  cycle in the client content, play starting with the state lines and the compact figures and a scripted run with
+  the state lines alone; which cycle is the owner's: the table alone as "figures alone", three steps (the base
+  content until the answer), or the table beside the state lines and the compact lines alone, four
+- [ ] decision: the visit's log gives way while the table shows beside the state lines, so the text fits a 720-line
+  window (pending the same sheet, if the table stays a step beside the state lines)
 - [ ] decision: no two controls share a key: the kit slot keys, the debug text's key and the profile's are checked
-  together when the content loads
-- [ ] backlog: the table beside the state lines and a long visit log runs past the bottom of a 720-line window;
-  the log could yield to the table when the table is shown
+  together when the content loads, and against the keys the walk holds, which the core lists (`MorkHeldKey`) and the
+  client asserts are its walk's; the walk's keys move into content with B-VXMLRC5DXCKQLQL7, and Escape, the free
+  pointer's key on main, joins the list at the merge
+- [ ] decision: the text's cadence is at most the recent window, so the resident change it shows spans a reading
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
 
@@ -216,3 +224,9 @@ presenting until the run's timeout.
   criterion 3's rounds, the manual's keys
 - 2026-12-10 criterion 3's first round timed out on the reference machine, its display's VT inactive; the rounds
   wait for the display
+- 2026-12-10 task 3's fixes and task 4 reviewed (review-ph4, no Must): the levels a content cycle, both readings on
+  the sheet `drive-calls/2026-12-10-debug-text`, the base content the owner's three steps as written until the
+  answer; the log gives way to the table; the walk's keys refused to the controls; the cadence a tested function;
+  the worst heap request shown and the heap window's frame count dropped; the profile's line the text's, its first
+  line only; the client library's counting allocator under clippy; the worst list's figures disjoint, as said
+  beside it

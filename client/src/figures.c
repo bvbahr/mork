@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "platform.h"
+
 const uint32_t figures_timings[FIGURES] = {
     [FIGURE_INTERVAL] = MorkTiming_FrameInterval,
     [FIGURE_CPU] = MorkTiming_Frame,
@@ -68,10 +70,18 @@ static double seconds(uint32_t millis)
     return (double)millis / 1000.0;
 }
 
+/* No lines yet. */
+static void clear(FigureLines *out)
+{
+    out->count = 0;
+    out->full = false;
+}
+
 /* A new line of `out`, formatted as printf does; past FIGURE_LINES the line is left out. */
 [[gnu::format(printf, 2, 3)]] static void add(FigureLines *out, const char *format, ...)
 {
     if (out->count == FIGURE_LINES) {
+        out->full = true;
         return;
     }
     va_list args;
@@ -80,9 +90,13 @@ static double seconds(uint32_t millis)
     va_end(args);
 }
 
-/* More of the last line of `out`, formatted as printf does, cut at its end. */
+/* More of the line added last, formatted as printf does, cut at its end; nothing when that line was
+   left out. */
 [[gnu::format(printf, 2, 3)]] static void append(FigureLines *out, const char *format, ...)
 {
+    if (out->full || out->count == 0) {
+        return;
+    }
     char *line = out->line[out->count - 1];
     size_t used = strlen(line);
     va_list args;
@@ -115,7 +129,7 @@ static double fps(const FigureWindow *window)
 /* The one line that stands for either shape before the window holds a whole frame. */
 static bool no_frames(const FigureWindow *window, FigureLines *out)
 {
-    out->count = 0;
+    clear(out);
     if (window->timings[FIGURE_INTERVAL].frames > 0) {
         return false;
     }
@@ -131,14 +145,21 @@ void figures_compact(const FigureWindow *window, FigureLines *out)
     const MorkRecent *t = window->timings;
     const MorkRecentHeap *heap = &window->heap;
     char asked[32];
+    char asked_worst[32];
     bytes_text((double)heap->bytes_mean, asked, sizeof asked);
+    bytes_text((double)heap->bytes_worst, asked_worst, sizeof asked_worst);
     add(out,
         "%.1f fps  %.1f/%.1f ms | cpu %.1f/%.1f | gpu %.1f/%.1f | heap %" PRIu64 "/%" PRIu64
-        " a frame, %s | %.0f MiB %+.1f",
+        " a frame, %s/%s | %.0f MiB %+.1f",
         fps(window), ms(t[FIGURE_INTERVAL].mean_us), ms(t[FIGURE_INTERVAL].worst_us), ms(t[FIGURE_CPU].mean_us),
         ms(t[FIGURE_CPU].worst_us), ms(t[FIGURE_GPU].mean_us), ms(t[FIGURE_GPU].worst_us), heap->allocations_mean,
-        heap->allocations_worst, asked, (double)heap->resident_bytes / MIB, (double)heap->resident_change / MIB);
-    /* The worst a frame of each system, largest first, the earlier figure first among equals. */
+        heap->allocations_worst, asked, asked_worst, (double)heap->resident_bytes / MIB,
+        (double)heap->resident_change / MIB);
+    /* The worst a frame of each system, largest first, the earlier figure first among equals. The
+       systems named hold no other's time: each CPU figure is its own scope on the main thread, or
+       another thread's (the actors' pump is the core's, after the actors' script; the UI's script
+       runs on its own thread, beside the UI's handing on the main thread), and each GPU figure is
+       its own span. The frame's own figures, which hold them all, are not named. */
     bool named[FIGURES] = {};
     add(out, "worst of %.1f s:", seconds(window->window_ms));
     for (int place = 0; place < WORST_NAMED; place++) {
@@ -192,29 +213,30 @@ void figures_table(const FigureWindow *window, FigureLines *out)
     }
     const MorkRecentHeap *heap = &window->heap;
     char asked[32];
+    char asked_worst[32];
     char live[32];
     bytes_text((double)heap->bytes_mean, asked, sizeof asked);
+    bytes_text((double)heap->bytes_worst, asked_worst, sizeof asked_worst);
     bytes_text((double)heap->live_bytes, live, sizeof live);
-    add(out, "%-16s %7" PRIu64 " %7" PRIu64 " allocations a frame, %s asked; live %s", "heap", heap->allocations_mean,
-        heap->allocations_worst, asked, live);
+    add(out, "%-16s %7" PRIu64 " %7" PRIu64 " allocations a frame, %s asked, %s at worst; live %s", "heap",
+        heap->allocations_mean, heap->allocations_worst, asked, asked_worst, live);
     add(out, "%-16s %.1f MiB, %+.1f over the window", "resident", (double)heap->resident_bytes / MIB,
         (double)heap->resident_change / MIB);
 }
 
-MorkDebugLevel debug_level_next(MorkDebugLevel level)
+bool figures_due(uint64_t now_ns, uint64_t made_ns, uint32_t redraw_ms, bool forced)
 {
-    switch (level) {
-    case MorkDebugLevel_StateAndFigures:
-        return MorkDebugLevel_StateAndTable;
-    case MorkDebugLevel_StateAndTable:
-        return MorkDebugLevel_Figures;
-    case MorkDebugLevel_Figures:
-        return MorkDebugLevel_Hidden;
-    case MorkDebugLevel_State:
-    case MorkDebugLevel_Hidden:
-        return MorkDebugLevel_StateAndFigures;
+    return forced || made_ns == 0 || now_ns - made_ns >= (uint64_t)redraw_ms * NANOS_PER_MILLI;
+}
+
+MorkDebugLevel debug_level_next(const MorkDebugText *text, MorkDebugLevel level)
+{
+    for (uint32_t at = 0; at < text->cycle_length; at++) {
+        if (text->cycle[at] == level) {
+            return text->cycle[(at + 1) % text->cycle_length];
+        }
     }
-    return MorkDebugLevel_StateAndFigures;
+    return text->cycle[0];
 }
 
 bool debug_level_shows_state(MorkDebugLevel level)
@@ -230,5 +252,10 @@ bool debug_level_shows_compact(MorkDebugLevel level)
 
 bool debug_level_shows_table(MorkDebugLevel level)
 {
-    return level == MorkDebugLevel_StateAndTable;
+    return level == MorkDebugLevel_StateAndTable || level == MorkDebugLevel_Table;
+}
+
+bool debug_level_shows_log(MorkDebugLevel level)
+{
+    return debug_level_shows_state(level) && !debug_level_shows_table(level);
 }

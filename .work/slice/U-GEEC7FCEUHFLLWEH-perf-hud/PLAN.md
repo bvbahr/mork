@@ -48,17 +48,19 @@ churn).
 
 - [ ] **4. The figures' layout, levels and keys, as the owner picked them.**
   - Changes: the recent window's compact lines for play and its table for a closer look in `draw_text` through
-    `client/src/screen_text.h`, formatted at the cadence and drawn each frame; the levels (state lines and figures,
-    state lines and table, figures alone, nothing), a play run starting at the first and a scripted run keeping today's text, the state
-    lines keeping today's in-game time line (day, hour and minute, sky level) at the play-start level in both
-    layouts, the compact one included; the level key
-    (F3) and the capture key (F9) as content beside `controls.kit_slot_keys`, F9 leaving `window_main.c`, with names
-    for the function keys in `core/src/content/keys.rs`; the window's cadence and the start level as content, with
-    content sets for the text hidden and shown; the path of a written profile shown in the text for a while; the
-    client manual's keys.
-  - Shown by: shots of each level over a held view, on a dert sheet for the owner's approval (criterion 4); a unit
-    test of the lines' text from a made-up window (`client/src/display_line_test.c`'s kind); scripted runs' existing
-    shots unmoved at their content's level.
+    `client/src/screen_text.h`, formatted at the cadence and drawn each frame; the levels the key steps through as
+    a content cycle, pending the owner's answer between two readings of "state lines and figures, figures alone,
+    nothing" (DESIGN.md, The toggle), a play run starting with the state lines and the compact figures and a
+    scripted run keeping today's text, the state lines keeping today's in-game time line (day, hour and minute, sky
+    level) at the play-start level in both layouts, the compact one included; the level key (F3) and the capture
+    key (F9) as content beside `controls.kit_slot_keys`, F9 leaving `window_main.c`, with names for the function
+    keys in `core/src/content/keys.rs` and the walk's keys refused to them; the window's cadence and the start level
+    as content, with content sets for the text hidden and shown; the path of a written profile shown in the text
+    for a while; the client manual's keys.
+  - Shown by: shots of each level over a held view, on the dert sheet `drive-calls/2026-12-10-debug-text` for the
+    owner's answer and approval (criterion 4); a unit test of the lines' text from a made-up window
+    (`client/src/display_line_test.c`'s kind) and of the cadence; scripted runs' existing shots unmoved at their
+    content's level.
   - Perf: criterion 3. The standing frame run through `mise run deploy` on the reference machine, interleaved rounds
     of one build with the text shown and hidden; `frame`, `draw`, `ui`, `gpu` p99 beside their spread between rounds.
 

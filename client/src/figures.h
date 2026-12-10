@@ -45,12 +45,14 @@ typedef struct {
 
 /* The longest figure line, with its NUL. */
 constexpr size_t FIGURE_LINE_BYTES = 160;
-/* The most lines a shape has: the table's. */
-constexpr int FIGURE_LINES = 24;
+/* The most lines a shape has: the table's, which fills them. */
+constexpr int FIGURE_LINES = 20;
 
-/* The lines of one shape, made at the text's cadence and drawn each frame until the next. */
+/* The lines of one shape, made at the text's cadence and drawn each frame until the next. Past
+   FIGURE_LINES a line is left out, and so is what would be added to it. */
 typedef struct {
     int count;
+    bool full;
     char line[FIGURE_LINES][FIGURE_LINE_BYTES];
 } FigureLines;
 
@@ -61,13 +63,18 @@ void figures_compact(const FigureWindow *window, FigureLines *out);
    or GPU, the jobs with their count, then the heap and the resident bytes. */
 void figures_table(const FigureWindow *window, FigureLines *out);
 
-/* The level the key steps `level` to: the state lines with the compact lines, with the table, the
-   compact lines alone, nothing, and round again. A scripted run's state lines alone step to play's
-   first. */
-MorkDebugLevel debug_level_next(MorkDebugLevel level);
-/* Whether `level` shows the state lines, and which of the figures' shapes, if any. */
+/* Whether the figures are made anew at `now_ns`: when asked for (`forced`, as a level just
+   changed), when never made (`made_ns` 0), or once `redraw_ms` have passed since they were. */
+bool figures_due(uint64_t now_ns, uint64_t made_ns, uint32_t redraw_ms, bool forced);
+
+/* The level the key steps `level` to through the content's cycle (`text`), round again from its
+   last; a level outside it, as a scripted run's may be, steps to its first. */
+MorkDebugLevel debug_level_next(const MorkDebugText *text, MorkDebugLevel level);
+/* Whether `level` shows the state lines, which of the figures' shapes, if any, and the visit's
+   log, which gives way to the table. */
 bool debug_level_shows_state(MorkDebugLevel level);
 bool debug_level_shows_compact(MorkDebugLevel level);
 bool debug_level_shows_table(MorkDebugLevel level);
+bool debug_level_shows_log(MorkDebugLevel level);
 
 #endif
