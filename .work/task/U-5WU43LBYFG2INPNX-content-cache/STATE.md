@@ -29,7 +29,7 @@ core's, written into a lent buffer (D-GFA2WEPZTFD5MWA7). Built in five parts, ea
 
 
 ## Next
-CI on the review's fixes, then the review's verify and finalize. The lead updates D-VJ4AJBXXRDPTBKNA's ref on main:
+The review's verify (its fixes are green on CI, run 48457534903), then finalize. The lead updates D-VJ4AJBXXRDPTBKNA's ref on main:
 the allocation test is renamed `a_content_seed_footprint_fill_and_release_each_leave_no_net_heap` (it measures the
 seed too); until then `dev-proc check` on this branch fails on that ref alone. Handoff to task 5 (the join's content stage), for the scripted client
 (`server/tests/support/mod.rs`): each `ScriptedClient` holds its own cache in a `Scratch`, so no two tests share
@@ -54,7 +54,8 @@ the scripted client the content stage; a test that wants a server's entry places
   `placings_together_from_two_processes_leave_whole_entries_within_the_bound`,
   `partial_files_of_killed_writers_are_left_while_young_and_removed_when_old` (writers that abort mid-write),
   `a_removal_that_fails_is_noted_and_the_placing_kept` (unix: a read-only owner folder).
-- The review's fixes (24 core cache and client tests, 5 C API tests passed locally; CI below):
+- The review's fixes, `b2dfb7be`: CI run 48457534903 green on linux and windows (locally first: 24 core cache and
+  client tests, 5 C API tests):
   - Bounded, lossless notes: `CacheNotes` keeps at most `MAX_CACHE_NOTES` (8), each at most `MAX_CACHE_NOTE_BYTES`
     (a longer one, for a cache folder longer than the client lends, cut and marked `…`); a full call tidies no
     further and says so, so no failure it met goes untold. The content calls' `why` must hold
@@ -74,7 +75,10 @@ the scripted client the content stage; a test that wants a server's entry places
   - End to end: `scripts/window-ui.sh` runs the windowed client with `--cache` a file: it must end with status 1,
     its log must say `the content cache in <file> cannot be written: <file>/content/…(os error N)`, which the run
     prints, and the not-started screen is shot to `window-ui-shots/cache-unusable/not-started.png` (CI's
-    `shots-linux` artifact).
+    `shots-linux` artifact). On run 48457534903: the shot, http://rob1.lan:8765/_/s/5bvigm5o3h, shows "The game
+    did not start" with the `cache_unusable` text and Quit; the log, http://rob1.lan:8765/_/s/mspr54mnb4, says
+    `…/window-ui-cache-file cannot be written: …/window-ui-cache-file/content/install/<entry>.partial-13470-0: Not a
+    directory (os error 20)`.
 - Part 3 (`CacheUnusable`): `start_failure_texts_are_held_as_decline_texts_are` names `cache_unusable`; capi's lib
   tests (14) and mork-content's pass locally; the C UI test, which shows every failure's screen, runs on CI.
 - Parts 4 and 5 (capi, C client, scripted client), `fee71c88`: CI run 48452583770 green on linux and windows: the
@@ -135,3 +139,5 @@ the scripted client the content stage; a test that wants a server's entry places
 - 2026-12-10 the review's fixes: bounded notes kept on every return and a `why` of `MORK_CACHE_WHY_BYTES`, every scan
   failure noted, the windowed client's end-to-end cache-unusable run, the two-process start line, another writer's
   partial kept; D-VJ4AJBXXRDPTBKNA's edit reverted for the lead. Next: CI, then the review's verify.
+- 2026-12-10 CI green on the review's fixes (run 48457534903), the cache-unusable shot and log kept on the shelf.
+  Next: the review's verify.
