@@ -514,10 +514,16 @@ cp "$here/scripts/deploy.sh" "$here/scripts/env.sh" "$here/scripts/budget.sh" "$
 cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$template/scripts/"
 : > "$template/measure.env"
 echo "name deploy-test" > "$template/provenance"
+# The harness the stand-ins run: the one the suite built, as env.sh's `harness` runs it, or else
+# through cargo.
+if [ -n "${MORK_HARNESS:-}" ]; then
+    run_harness="exec '$MORK_HARNESS' \"\$@\""
+else
+    run_harness="exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\""
+fi
 # shellcheck disable=SC2016 # the stand-ins expand their own arguments
 {
-    printf '%s\n' '#!/usr/bin/env bash' "exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
-        > "$deploying/out/linux/mork-harness"
+    printf '%s\n' '#!/usr/bin/env bash' "$run_harness" > "$deploying/out/linux/mork-harness"
     cp "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'mkdir -p "$MORK_OUT/run" "$MORK_OUT/shots"' \
         'echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Gait evidence, not a gameplay or budget scenario: six headless players join in turn, so that they take the
-# seats content/sets/walkers.jsonnet frames on a flat roof, and once each has landed it holds the keys of one way
+# seats content/sets/walkers.jsonnet frames on a flat roof, and once each stands there it holds the keys of one way
 # of moving: it stands, steps sideways, walks, backs away, jumps where it stands or runs, each that goes
 # somewhere turning as it goes, so that it goes round in its viewpoint. A windowed client, the seventh player,
 # flies the set's viewpoints and shoots their dolls as the server moves them.

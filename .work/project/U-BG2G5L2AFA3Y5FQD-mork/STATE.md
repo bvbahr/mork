@@ -42,6 +42,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- task/ci-margin (U-G4R6FGL2KAJZFM7K, from B-CL5LKDCO7HXV6JC7): CI's non-drawn steps cut from 94-108 s to 76-77 s of 105, no assertion weakened (L-UFLJ4CIJEFEELKTO); merged 2168117e.
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -286,3 +287,11 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/first-person merged (e23a2c42) and harvested, held on drive-calls/2026-12-10-first-person; B-CL5LKDCO7HXV6JC7 filed (CI's margin gone)
 - 2026-12-10 drive: overarching review 27 at 63babaeb (range 9a204938..63babaeb; trial-rungs, kit and first-person were merges 1, 2 and 3 of 3 since the review at 9a204938): ten findings, nine direct fixes on review-27-fixes, one owner call (trials sheet); merge 0 of 3 since the review at this commit
 - 2026-12-10 drive: task/glow merged (716e4523) and closed; merge 1 of 3 since the review at e42e3894
+- 2026-12-10 drive: task/spawn-standing merged (743e76eb), held for the owner's spawn calls; merge 2 of 3 since the review at e42e3894
+- 2026-12-10 drive: review 27's fixes merged (0233b8fe; records and four comments, no behaviour; review fixes are not counted as merges); task/glow-shade opened from task/glow-draw's split
+- 2026-12-10 drive: task/content-fetch merged (98427bad), held for hello-patience; merge 3 of 3 since the review at e42e3894: an overarching review is due
+- 2026-12-10 drive: overarching review 28 at a43f9a41 (range e42e3894..a43f9a41): eleven findings, nine direct fixes on review-28-fixes, glow-draw narrowed, the judged suite run deferred to an unloaded host; merge 0 of 3 since the review at this commit
+- 2026-12-10 drive: review 28's fixes merged (b5115771; records and docs, and the spawn's covered columns derived with a test; not counted as a merge)
+- 2026-12-10 drive: task/model-identity merged (456de6fb) and closed; merge 1 of 3 since the review at a43f9a41
+- 2026-12-10 drive: main green at be75a489 (CI 48519950779, non-drawn steps 96 of 105 s): review 28's fixes and model-identity's hand-resolved merge
+- 2026-12-10 drive: task/ci-margin merged (2168117e) and closed; merge 2 of 3 since the review at a43f9a41

@@ -109,9 +109,8 @@ impl Scenario {
                 client.want(pos);
             }
         }
-        for pos in held_volume() {
-            self.truth.insert(pos, self.server.chunk_state(pos));
-        }
+        let server = &self.server;
+        self.truth.extend(support::read_together(&held_volume(), |&pos| (pos, server.chunk_state(pos))));
     }
 
     /// Pumps every client until each holds every chunk of the held volume as the server has it, and
@@ -190,8 +189,10 @@ impl Scenario {
         self.settle("the second edits");
         edits += self.edit_chunk_in_one_tick(held_volume()[0], 2);
         self.settle("the edits made within one tick");
-        for (pos, state) in &self.truth {
-            assert_eq!(self.server.chunk_state(*pos), *state, "the scenario's own books and the server disagree");
+        let books: Vec<_> = self.truth.iter().map(|(&pos, &state)| (pos, state)).collect();
+        let server = &self.server;
+        for (held, booked) in support::read_together(&books, |&(pos, booked)| (server.chunk_state(pos), booked)) {
+            assert_eq!(held, booked, "the scenario's own books and the server disagree");
         }
         let steady = self.steady_kbit();
         let (mut applied, mut refetches, mut differing) = (0, 0, 0);
@@ -385,7 +386,8 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     edit_window(&server);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+    // Its builds wait, as its steps do, until the chunks around it are held.
+    client.stepping();
     // Something to break straight below the player's eyes, whatever the terrain has there.
     let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
     let under = VoxelPos::new(x, y, z);
@@ -672,12 +674,12 @@ mod roof {
         span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(x, z)))
     }
 
-    /// Sets the roof's layer to `block`, as many voxels a tick as the desk takes.
+    /// Sets the roof's layer to `block`, as many voxels a tick as the server's laying desk takes.
     fn lay_roof(server: &Server, block: u16) {
         let (first, last) = (-16 * RADIUS - ROOF_REACH, 16 * RADIUS + 15 + ROOF_REACH);
         let voxels: Vec<VoxelPos> =
             (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(x, ROOF_Y, z))).collect();
-        support::fill(server, &voxels, block);
+        support::lay(server, &voxels, block);
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
@@ -692,8 +694,10 @@ mod roof {
         since: Instant,
         expected: Option<u64>,
     ) -> (u64, Duration) {
-        // Read once: each read waits for the sim's next tick, and the edits are all made by now.
-        let truth: Vec<_> = lit_from().map(|column| (column, server.column_state(column))).collect();
+        // Read once, together: each read waits for the sim's next tick, and the edits are all made
+        // by now.
+        let columns: Vec<_> = lit_from().collect();
+        let truth = support::read_together(&columns, |&column| (column, server.column_state(column)));
         let started = Instant::now();
         let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
         loop {
@@ -721,7 +725,7 @@ mod roof {
     }
 
     fn scenario(link: Option<LinkConditions>) {
-        let server = start_server(TICK_HZ, link);
+        let server = start_server_with(TICK_HZ, link, support::laying_desk);
         let mut client = ScriptedClient::start(link);
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
@@ -799,6 +803,15 @@ mod roof {
         );
         assert_tick_budget(&stats, TICK_HZ);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
+        if link.is_none() {
+            // A clean link loses nothing, so every edit reaches the client as its column's delta, and
+            // no column is fetched again: the laying desk lays no faster than the deltas keep up.
+            assert_eq!(world.column_refetches, 0, "a clean link's client fetched columns again");
+            assert_eq!(
+                world.column_edits_applied, stats.edits_applied,
+                "a clean link's client applied a delta for every edit"
+            );
+        }
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }
 
@@ -841,7 +854,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.enter(server.local_addr());
     }
     for player in &mut players {
-        player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+        player.stepping();
     }
 
     // Joining stalls every player while the ground around it comes in; the walk's stalled steps are
@@ -876,7 +889,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
     println!(
         "walk: {PLAYERS} players walking for {WALKING:?}, {:.0} m on average; steady {steady} kbit/s to the busiest; \
          {}; {}; inputs late {}, refused {}; of {} player ticks walking, \
-         {stalled_walking} stalled for chunks (joining and landing stalled {}), {overruns_walking} loads waited for",
+         {stalled_walking} stalled for chunks (joining stalled {}), {overruns_walking} loads waited for",
         mean_walked,
         tick_busy(&stats),
         generation_work(&stats),
@@ -1111,7 +1124,7 @@ mod players_trial {
     /// interest from the start, and the walk to the circle is short.
     const SPAWN_SPACING_VOXELS: i32 = 2;
 
-    /// A server with seats for `players`, all but the last seated and landed, and the last joined
+    /// A server with seats for `players`, all but the last seated and standing, and the last joined
     /// among them with the client's view distance open: the server, the seated, the last, and how
     /// long its view distance took to be drawn from the start of its join.
     pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, Duration) {
@@ -1133,7 +1146,7 @@ mod players_trial {
             player.enter(server.local_addr());
         }
         for player in &mut seated {
-            player.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+            player.stepping();
         }
         let mut viewer = ScriptedClient::start(None);
         let joined = join_and_open(server.local_addr(), &mut viewer, &mut seated);
@@ -1339,7 +1352,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+    client.stepping();
     client.begin_world(&spec);
     client.look_from(start, view_distance);
     client.take_input_latency();
@@ -1446,11 +1459,12 @@ fn is_drawn(world: &MorkWorldStats) -> bool {
 /// Join to a playable view distance on a LAN (D-CBCY4M2MH23FPM7A).
 const JOIN_LIMIT: Duration = Duration::from_secs(5);
 
-/// How long each player took from asking to join to the server's welcome, and to standing on held
-/// ground; all join at once, and trust a server new to them as soon as they are asked.
+/// How long each player took from asking to join to the server's welcome, and to stepping, which
+/// waits for the ground around it to be held; all join at once, and trust a server new to them as
+/// soon as they are asked.
 struct Joined {
     welcomed: Vec<Duration>,
-    landed: Vec<Duration>,
+    stepping: Vec<Duration>,
 }
 
 fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
@@ -1459,18 +1473,23 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
         player.connect(server.local_addr());
     }
     let mut welcomed = vec![None; players.len()];
-    let mut landed = vec![None; players.len()];
-    while landed.iter().any(Option::is_none) {
-        assert!(started.elapsed() < STEP_LIMIT, "the players did not all land: {landed:?}");
+    // The input each stands still by, sent once it is told of its player: applied, it has stepped.
+    let mut still = vec![None; players.len()];
+    let mut stepping = vec![None; players.len()];
+    while stepping.iter().any(Option::is_none) {
+        assert!(started.elapsed() < STEP_LIMIT, "the players did not all step: {stepping:?}");
         for (n, player) in players.iter_mut().enumerate() {
             let view = player.view();
-            let (state, on_ground) = (view.state, view.player.tick > 0 && view.player.grounded != 0);
+            let (state, told, applied) = (view.state, view.player.tick > 0, view.player.applied_seq);
             match state {
                 MorkConnState::Trusting => player.trust(true),
+                MorkConnState::AwaitingContent => assert!(player.answer_content_stage().is_none(), "the content loads"),
                 MorkConnState::Connected => {
                     welcomed[n] = welcomed[n].or_else(|| Some(started.elapsed()));
-                    if on_ground {
-                        landed[n] = landed[n].or_else(|| Some(started.elapsed()));
+                    match still[n] {
+                        None if told => still[n] = Some(player.walk(MoveInput::default())),
+                        Some(seq) if applied >= seq => stepping[n] = stepping[n].or_else(|| Some(started.elapsed())),
+                        _ => {}
                     }
                 }
                 MorkConnState::Connecting => {}
@@ -1479,7 +1498,7 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    Joined { welcomed: welcomed.into_iter().flatten().collect(), landed: landed.into_iter().flatten().collect() }
+    Joined { welcomed: welcomed.into_iter().flatten().collect(), stepping: stepping.into_iter().flatten().collect() }
 }
 
 /// The block's bytes for the content with `more` added to its capacities for players, the
@@ -1489,7 +1508,7 @@ fn block_with(more_seats: u32, more_characters: u32) -> usize {
     content.capacity.players += more_seats;
     content.capacity.actors += more_seats;
     content.capacity.characters += more_characters;
-    mork_server::block_bytes(&content, &support::shared().items().spawn_kit())
+    mork_server::block_bytes(&content, &support::shared().items().spawn_kit(), support::shared().payload().len())
 }
 
 /// What a join costs the server's players: as strangers, who are asked about its key and
@@ -1515,20 +1534,20 @@ fn eight_players_join_within_the_budget_as_strangers_and_as_known_players() {
     let most = |took: &[Duration]| took.iter().max().copied().unwrap_or_default();
     let block = block_with(0, 0);
     println!(
-        "join: {PLAYERS} players at once, as strangers welcomed within {:?} and landed within {:?}; as known players \
-         welcomed within {:?} and landed within {:?}; server block {block} bytes, {} more a seat and {} more a \
+        "join: {PLAYERS} players at once, as strangers welcomed within {:?} and stepping within {:?}; as known \
+         players welcomed within {:?} and stepping within {:?}; server block {block} bytes, {} more a seat and {} more a \
          character kept; {}",
         most(&strangers.welcomed),
-        most(&strangers.landed),
+        most(&strangers.stepping),
         most(&known.welcomed),
-        most(&known.landed),
+        most(&known.stepping),
         block_with(1, 0) - block,
         block_with(0, 1) - block,
         tick_busy(&stats),
     );
     assert_eq!(stats.sessions_started, 2 * PLAYERS as u64, "a stranger's question costs the server no session");
     for joined in [&strangers, &known] {
-        assert!(most(&joined.landed) <= JOIN_LIMIT, "a join took {:?}", joined.landed);
+        assert!(most(&joined.stepping) <= JOIN_LIMIT, "a join took {:?}", joined.stepping);
     }
 }
 
@@ -1549,17 +1568,17 @@ mod dig {
     /// Where the players look from their eyes as they build: down at the ground around them.
     const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
 
-    /// Enters every client, one after another, so that their players fall and land together.
+    /// Enters every client, one after another, so that their players stand together.
     fn enter_all(server: &Server, clients: &mut [ScriptedClient]) {
         for client in clients {
             client.enter(server.local_addr());
         }
     }
 
-    /// An entered client lands and follows the chunks around `centre`, or around itself: the
+    /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.
-    fn land_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
-        client.pump_until("the player to land", |view| view.player.tick > 0 && view.player.grounded != 0);
+    fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
+        client.stepping();
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
         client.begin_world(&SPEC);
@@ -1579,9 +1598,9 @@ mod dig {
     /// and the heights of their columns. The server changes nothing meanwhile.
     fn settle(clients: &mut [ScriptedClient], server: &Server, touched: &BTreeSet<[i32; 3]>, what: &str) {
         let chunks: Vec<_> = touched.iter().map(|&[x, y, z]| ChunkPos::new(x, y, z)).collect();
-        // Read once: each read waits for the sim's next tick.
-        let truth: Vec<_> =
-            chunks.iter().map(|&pos| (pos, server.chunk_state(pos), server.column_state(pos.column()))).collect();
+        // Read once, together: each read waits for the sim's next tick.
+        let truth =
+            support::read_together(&chunks, |&pos| (pos, server.chunk_state(pos), server.column_state(pos.column())));
         let started = Instant::now();
         loop {
             let agreed = clients.iter_mut().all(|client| {
@@ -1612,9 +1631,9 @@ mod dig {
         let mut clients: Vec<ScriptedClient> =
             (0..PLAYERS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
         enter_all(&server, &mut clients);
-        let centre = land_and_follow(&mut clients[0], None);
+        let centre = stand_and_follow(&mut clients[0], None);
         for client in &mut clients[1..] {
-            land_and_follow(client, Some(centre));
+            stand_and_follow(client, Some(centre));
         }
 
         let (mut sent, mut touched) = (0, BTreeSet::new());
@@ -1706,7 +1725,7 @@ mod dig {
         let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
         enter_all(&server, &mut players);
         for player in &mut players {
-            land_and_follow(player, None);
+            stand_and_follow(player, None);
         }
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
         pump_current(&server, &mut players);
@@ -1779,7 +1798,7 @@ mod dig {
         let mut players: Vec<ScriptedClient> = (0..PLAYERS).map(|_| ScriptedClient::start(None)).collect();
         enter_all(&server, &mut players);
         for player in &mut players {
-            land_and_follow(player, None);
+            stand_and_follow(player, None);
         }
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
         pump_current(&server, &mut players);

@@ -858,6 +858,10 @@ static void test_base_mod(void)
     check(!imgui_frame(&drawn).interactive, "connecting leaves the player's input to the game");
 
     for (int decline = MorkDecline_None + 1; decline < MORK_DECLINE_TEXTS; decline++) {
+        /* A retired code is never in a view. */
+        if (UI_DECLINE_NAMES[decline] == nullptr) {
+            continue;
+        }
         view = stage_view(UI_STAGE_DECLINED, (MorkDecline)decline, revision++);
         check_ended(&view, view.reason);
     }
@@ -890,6 +894,8 @@ static void test_base_mod(void)
     check_ended(&view, view.address);
     view = stage_view(UI_STAGE_KNOWN_SERVERS_UNUSABLE, MorkDecline_None, revision++);
     check_ended(&view, view.known_servers);
+    view = stage_view(UI_STAGE_CACHE_UNUSABLE, MorkDecline_None, revision++);
+    check_ended(&view, "cache folder");
     /* A game that did not start says why, and offers only to quit: there is nothing to try again
        until the player has mended it. */
     char answer[32];

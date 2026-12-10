@@ -531,11 +531,12 @@ impl Generator {
     }
 }
 
-/// The generated top of one voxel column, voxel by voxel: the definition `column_tops` must agree with.
-pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, table: &MorkBlockTable) -> i32 {
+/// The topmost generated voxel of one voxel column whose block `is` holds, found voxel by voxel, or
+/// `NO_TOP` where there is none: for the opaque blocks, the definition `column_tops` must agree with.
+pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
     let building = building_at(worldgen, seed, x, z);
     let highest = column_bound(worldgen, surface_height(seed, x, z), building).min(MAX_Y - 1);
-    (MIN_Y..=highest).rev().find(|&y| table.opaque(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
+    (MIN_Y..=highest).rev().find(|&y| is(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
 #[cfg(test)]
@@ -575,7 +576,11 @@ mod tests {
             for z in (0..EDGE).step_by(3) {
                 for x in (0..EDGE).step_by(3) {
                     let (wx, wz) = ((cx << SHIFT) + x as i32, (cz << SHIFT) + z as i32);
-                    assert_eq!(tops[column_index(x, z)], column_top(&worldgen, seed, wx, wz, &table), "at {wx} {wz}");
+                    assert_eq!(
+                        tops[column_index(x, z)],
+                        column_top(&worldgen, seed, wx, wz, |block| table.opaque(block)),
+                        "at {wx} {wz}"
+                    );
                 }
             }
         }

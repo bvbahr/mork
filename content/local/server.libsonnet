@@ -4,9 +4,11 @@
   "threads": 2,
   "idle_timeout_ms": 10000,
   "join_patience_ms": 5000,
+  "content_patience_ms": 30000,
   "capacity": {
     "players": 8,
     "pending_joins": 8,
+    "joins_in_flight": 8,
     "input_ring": 256,
     "outbox": 64,
     "answers_in_flight": 256,
@@ -37,7 +39,6 @@
     "spawn_x": 0,
     "spawn_z": 0,
     "spawn_spacing_voxels": 32,
-    "spawn_height_m": 6,
     "keep_character_after_s": 600
   }
 }

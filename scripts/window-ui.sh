@@ -71,9 +71,13 @@ client() {
     client_ending 0 "$@"
 }
 
+# The server's content wants an asset pack the client's asset folder lacks, so the client declines
+# the join at its content stage, each time, for asset_pack_missing.
 serve declined 2 127.0.0.1:0 skewed
 client declined --ticks 10 --ui-clicks trust,retry,quit
-[ "$(grep -c '^declined: .*asset packs differ' "$log")" -eq 2 ] || fail "the client was not declined twice"
+[ "$(grep -c '^declined: .*art your game lacks' "$log")" -eq 2 ] || fail "the client did not decline twice"
+grep -q "^the server's content cannot be held here: .*skelly.skewed" "$log" \
+    || fail "the client's log does not name the pack it lacks"
 grep -q '^ui: clicked retry' "$log" || fail "retry was not clicked"
 grep -q '^retrying the join' "$log" || fail "retry did not join again"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
