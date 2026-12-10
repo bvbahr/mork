@@ -20,4 +20,5 @@ The lower-body turn checks its limit once, at load, against the counter bone's t
 Content that fits at load cannot exceed the joint at run time, so a per-frame clamp would only cost. A joint's order is the joint's own (`rig::Joint::pronates`), which the load check, reading only the twist limit, does not need.
 
 ## Consequences
-TODO: what this makes easier, harder, or forbidden from now on.
+- A rig whose counter bone cannot twist through `lower_body.yaw_limit_degrees` is refused at load, naming the figure.
+- A runtime source of yaw past the content limit (none today) would need its own clamp.

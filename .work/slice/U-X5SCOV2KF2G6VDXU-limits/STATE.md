@@ -57,6 +57,7 @@ Awaiting the owner: run the actors trial (and trial-view; trial-players needs no
 - [ ] backlog: the trials' software checks in CI's Scenarios step: each drawn trial's first rung under llvmpipe and players' first rung headless, after B-ZMJ5UBTQ43G7MLIE's frame run joins that step, so a broken trial shows before a deploy; never a limit
 - [x] backlog: note on B-RETNLXFQNLMZ63M3 that its "count included" is declined: the crowd's framing, kind and default count move into the `trial-actors` content set, and the count stays a run argument (`--actors`), as it drives the client's own measuring load, not the game's
 - [ ] backlog (perf): the standing frame scenario reads its figures over a measured window, as the trials do; it moves every baseline, so it is its own change
+- [ ] decision: slice/test-shape's measured run (scenarios, D-XZPKTZAKR3B25SHE) reads trials.json's budgets, and the server's figures (tick, load overruns, missed ticks, rates) are added there; trials.json stays limits' home of the budgets and the trials' runs are unchanged (agreed with slice/test-shape, U-ZNOMEY6DKQTPHO2G)
 
 ## Log
 - 2026-12-09 initialized
