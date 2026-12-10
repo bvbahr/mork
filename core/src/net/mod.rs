@@ -37,6 +37,10 @@ pub enum MorkFailure {
     /// The servers the player trusts could not be read or written: no server could be judged, or
     /// the key asked to be forgotten is still trusted.
     Pins = 4,
+    /// The content cache could not be written or read during a join: the server sent what it
+    /// announced, and the client could not keep it. The view's `decline_detail` names the folder or
+    /// file and the system's error.
+    Cache = 5,
 }
 
 /// Anything that ends a session abnormally, with the failure to report.

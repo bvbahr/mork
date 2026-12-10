@@ -21,13 +21,14 @@ static void begin(Visit *visit)
     visit->ok = true;
     visit->joined = false;
     visit->decline = MorkDecline_None;
+    visit->client_declined = false;
     visit->trust = (MorkTrust){};
     visit->forgotten = false;
     visit->failure = MorkFailure_None;
 }
 
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings, bool asks_trust)
+                const MorkSettings *settings, bool asks_trust, VisitHold hold, void *hold_context)
 {
     memset(visit, 0, sizeof *visit);
     visit->core = core;
@@ -37,6 +38,8 @@ void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t tick
     visit->spec = settings->session;
     visit->decline_texts = settings->decline_texts;
     visit->asks_trust = asks_trust;
+    visit->hold = hold;
+    visit->hold_context = hold_context;
     visit->log = visit_log_to_stdout();
     if (mork_core_known_servers(core, visit->known_servers, sizeof visit->known_servers) != MorkResult_Ok) {
         visit_log_show(&visit->log, "the player's known servers file has a path too long to show");
@@ -87,34 +90,55 @@ static void finish(Visit *visit, const MorkView *view)
     visit->stage = VISIT_DONE;
 }
 
-/* Says which build the server is and which asset packs it runs, which is what a player or an operator
-   needs to tell a server that declined or joined from one that was meant. */
+/* Says which build the server is and which content it runs, by its full digest, which is what a
+   player or an operator needs to tell a server that declined or joined from one that was meant. */
 static void log_server(Visit *visit, const MorkAnnouncement *announcement)
 {
-    char asset_packs[VISIT_LOG_WIDTH] = "";
-    size_t used = 0;
-    for (uint32_t i = 0; i < announcement->asset_pack_count && i < MORK_MAX_ASSET_PACKS; i++) {
-        int written = snprintf(asset_packs + used, sizeof asset_packs - used, "%s%s", i == 0 ? "" : ",",
-                               (const char *)announcement->asset_packs[i]);
-        if (written < 0 || (size_t)written >= sizeof asset_packs - used) {
-            break;
-        }
-        used += (size_t)written;
-    }
-    visit_log_show(&visit->log, "server: build %s, asset packs %s", (const char *)announcement->build_id, asset_packs);
+    visit_log_show(&visit->log, "server: build %s, content 0x%016" PRIx64, (const char *)announcement->build_id,
+                   announcement->content.full);
 }
 
 /* Fails the visit with the reason the player is shown, text from content by the view's code, and
    keeps what differed in the log, unshown (visit_log_declined). */
 static void declined(Visit *visit, const MorkView *view)
 {
-    /* A server that declined at the hello announced nothing; any announcement names its build. */
-    if (view->announcement.build_id[0] != '\0') {
+    /* A server that declined at the hello announced nothing; any announcement names its build. A
+       join the client declined has said so at its content stage. */
+    if (view->announcement.build_id[0] != '\0' && !visit->client_declined) {
         log_server(visit, &view->announcement);
     }
     visit->decline = view->decline;
     visit_log_declined(&visit->log, visit->decline_texts[view->decline].chars, &view->decline_detail);
-    fail(visit, "the server declined the join");
+    fail(visit, visit->client_declined ? "the client declined the server's content" : "the server declined the join");
+}
+
+/* The join's content stage: the server's content is held, as the client's own or as this server
+   sent it, and the client asks for a seat; else the client has its content loaded in its place and
+   asks then, or declines the join for the reason the load gives. */
+static void content_stage(Visit *visit, const MorkView *view)
+{
+    log_server(visit, &view->announcement);
+    if (view->held_content_matches == 0) {
+        char why[MORK_CACHE_WHY_BYTES] = "";
+        MorkDecline decline = MorkDecline_None;
+        if (visit->hold == nullptr
+            || !visit->hold(visit->hold_context, view->announcement.content, &decline, why, sizeof why)) {
+            visit_log_show(&visit->log, "the server's content cannot be held here: %s", why);
+            if (mork_core_decline_join(visit->core, (uint32_t)decline) != MorkResult_Ok) {
+                fail(visit, "the core gave an error for the decline");
+            } else if (decline == MorkDecline_None) {
+                /* Given up without a reason the server is told. */
+                fail(visit, "the server's content could not be held");
+            } else {
+                visit->client_declined = true;
+            }
+            return;
+        }
+        visit_log_show(&visit->log, "holding the server's content 0x%016" PRIx64, view->announcement.content.full);
+    }
+    if (mork_core_join(visit->core) != MorkResult_Ok) {
+        fail(visit, "the core gave an error for the join");
+    }
 }
 
 void visit_trust(Visit *visit, bool trusted)
@@ -336,7 +360,7 @@ void visit_step(Visit *visit)
            may never answer: it gives it up, and connects once the core has let it go. One after a
            forget that timed out waits until the core is done with the file. */
         if (view->state == MorkConnState_Connecting || view->state == MorkConnState_Trusting
-            || view->state == MorkConnState_Connected) {
+            || view->state == MorkConnState_AwaitingContent || view->state == MorkConnState_Connected) {
             if (mork_core_disconnect(visit->core) != MorkResult_Ok) {
                 fail(visit, "could not end the join that timed out");
             }
@@ -356,7 +380,6 @@ void visit_step(Visit *visit)
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
             visit->joined = true;
-            log_server(visit, &view->announcement);
             visit_log_show(&visit->log, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; the ticks asked for take the time they take. */
             if (view->server_tick_hz > 0) {
@@ -365,6 +388,8 @@ void visit_step(Visit *visit)
             if (open_session(visit, view)) {
                 visit->stage = VISIT_LISTEN;
             }
+        } else if (view->state == MorkConnState_AwaitingContent) {
+            content_stage(visit, view);
         } else if (view->state == MorkConnState_Trusting) {
             asked(visit, view);
         } else if (view->state == MorkConnState_Untrusted) {
@@ -376,6 +401,9 @@ void visit_step(Visit *visit)
             if (view->failure == MorkFailure_Pins) {
                 visit_log_show(&visit->log, "the servers this player trusts could not be read or written: %s",
                                visit->known_servers);
+            } else if (view->failure == MorkFailure_Cache) {
+                visit_log_show(&visit->log, "the content cache could not hold the server's content: %s",
+                               (const char *)view->decline_detail.text);
             }
             fail(visit, "could not join");
         }

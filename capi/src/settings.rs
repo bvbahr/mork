@@ -19,14 +19,13 @@ use crate::state::MorkDecline;
 // The sizes of the arrays in the core's records, named again here because the header takes
 // constants from this crate alone, and as literals. The assertions below hold each to the core's.
 pub const MORK_BUILD_ID_BYTES: usize = 20;
-pub const MORK_MAX_ASSET_PACKS: usize = 8;
-pub const MORK_ASSET_PACK_NAME_BYTES: usize = 33;
 pub const MORK_TEXT_BYTES: usize = 256;
 pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 
-/// How many entries the decline texts hold: one per decline code, which start at 1, and the
-/// entry 0 of `MorkDecline::None`, so that a code indexes its own text.
-pub const MORK_DECLINE_TEXTS: usize = 8;
+/// How many entries the decline texts hold: one per decline code up to the highest, which start at
+/// 1, and the entry 0 of `MorkDecline::None`, so that a code indexes its own text. A retired code
+/// keeps its entry, empty.
+pub const MORK_DECLINE_TEXTS: usize = 9;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 6;
@@ -61,11 +60,9 @@ const _: () = {
     assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
-    assert!(MORK_MAX_ASSET_PACKS == mork_core::announcement::MORK_MAX_ASSET_PACKS);
-    assert!(MORK_ASSET_PACK_NAME_BYTES == mork_core::announcement::MORK_ASSET_PACK_NAME_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
     assert!(MORK_DECLINE_DETAIL_BYTES == mork_core::protocol::MORK_DECLINE_DETAIL_BYTES);
-    assert!(MORK_DECLINE_TEXTS == Decline::all().len() + 1);
+    assert!(MORK_DECLINE_TEXTS == Decline::highest_code() as usize + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
 };
 

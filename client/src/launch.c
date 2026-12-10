@@ -1,6 +1,7 @@
 #include "launch.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -324,27 +325,50 @@ bool host_load_content(Host *host, const Options *options, const char *assets_di
     }
     report_mark("content-seed", seeding_ns);
     log_untidy(why);
+    /* Its own content is no join's, so whether a failure would decline one is not read. */
+    MorkDecline decline = MorkDecline_None;
+    if (!host_hold_content(host, options, assets_dir, identity, &decline, why, sizeof why)) {
+        fprintf(stderr, "the content is unusable: %s\n", why);
+        return false;
+    }
+    return true;
+}
+
+bool host_hold_content(Host *host, const Options *options, const char *assets_dir, MorkContentIdentity identity,
+                       MorkDecline *decline, char *why, size_t why_bytes)
+{
+    *decline = MorkDecline_None;
+    if (host->content != nullptr) {
+        if (mork_core_content_release(host->core) != MorkResult_Ok) {
+            snprintf(why, why_bytes, "the core would not give the content block back");
+            return false;
+        }
+        report_block_freed(host->content_bytes);
+        host->content = nullptr;
+    }
+    block_free(host->content_block);
+    host->content_block = nullptr;
+    host->content_bytes = 0;
     MorkFootprint footprint = {};
     uint64_t sizing_ns = now_ns();
-    /* Its own content is no join's, so whether a failure would decline one is not read. */
-    if (mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, &footprint, nullptr, why,
-                                    sizeof why)
+    if (mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, &footprint, decline, why,
+                                    why_bytes)
         != MorkResult_Ok) {
-        fprintf(stderr, "the content is unusable: %s\n", why);
         return false;
     }
     report_mark("content-footprint", sizing_ns);
     log_untidy(why);
     host->content_block = block_alloc(footprint.bytes, footprint.alignment);
     if (host->content_block == nullptr) {
-        fprintf(stderr, "no memory for the content block\n");
+        snprintf(why, why_bytes, "no memory for the content block of %" PRIu64 " bytes", footprint.bytes);
         return false;
     }
     uint64_t loading_ns = now_ns();
     if (mork_core_content_load(host->core, host->content_block, footprint.bytes, identity, options->content_dir,
-                               assets_dir, nullptr, why, sizeof why)
+                               assets_dir, decline, why, why_bytes)
         != MorkResult_Ok) {
-        fprintf(stderr, "the content did not load: %s\n", why);
+        block_free(host->content_block);
+        host->content_block = nullptr;
         return false;
     }
     report_mark("content-load", loading_ns);

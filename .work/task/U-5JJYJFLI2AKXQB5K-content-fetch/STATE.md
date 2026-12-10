@@ -19,16 +19,31 @@ success_criteria:
 Cache task 5 (slice/cache PLAN.md, '5. content-fetch'): the join's content stage, so a client fetches a server's peer-shared content instead of being declined
 
 ## Scope
-In: TODO
-Out: TODO
+In: PLAN.md task 5 as written: the protocol's ContentWant/SharedContent and the retired decline codes,
+ContentMismatch; the client's content stage in `core/src/net/client.rs` (cache, else fetch, verify, place) and
+`MorkFailure::Cache`; the server's answer from its block (payload kept beside `ServerOptions`), its patience and
+`joins_in_flight`; the C API's `AwaitingContent`, `held_content_matches`, `mork_core_join`,
+`mork_core_decline_join`, connect needing no content; the C client's stage; DESIGN part 5's scenario tests.
+Out: fetching asset packs (own-install: a missing pack declines); a log on the client's net thread; anything
+outside the join's content stage that cache tasks 1-4 own.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Cache tasks 1-4 are on main: the one load (`SharedContent::from_payload`), the content identity, the cache
+(`ContentCache::load`/`place`, origins `Install` and `Server(fingerprint)`), the footprint by identity, and
+task/decline-detail's `MorkDeclineDetail`. Cornerstones met: static allocation (the payload lives in the server's
+block, the client's fetch in the join's scratch, freed before Join); servers send only data (the shared
+content payload, never asset packs or local files). PROTOCOL_DIGEST and MORK_API_DIGEST move; task/action re-pins
+PROTOCOL_DIGEST too, and whoever merges second re-pins again.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The content stage runs end to end: the Rust side and the C client (visit's content stage through a hold
+callback, `host_hold_content`, the terrain re-coloured and the crowd re-kinded, the base UI's cache-unusable
+stage). Next: DESIGN part 5's scenarios in `server/tests/scenarios/cache.rs`, the remaining C API tests (release
+throughout `Ending`, another server's entry of the announced identity), the decline-text test, the allocation
+tests, then the perf line.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -40,7 +55,16 @@ TODO: what is already true, what must stay true, resources available.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: what the content cache could not tidy during a join's lookup or placing on the net thread goes
+  untold (`core/src/net/client.rs#fetch` drops its `CacheNotes`): the net thread has no log; carry them to the
+  API thread for the client's log.
+- [ ] learning: `server/src/block.rs#PAYLOAD_OWNER_BYTES` budgets `Bytes::from_owner`'s shared record as bytes 1.x's
+  private `Owned` (a reference count and the boxed slice, three words); the block's exact-bytes test catches a
+  `bytes` upgrade that moves it.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 the content stage: protocol, client fetch, server answer, C API, C client; a skewed server is now
+  joined by a client with no asset folder (client-test.sh) and declined for asset_pack_missing by one with
+  (window-ui.sh, ui-screen.sh)

@@ -19,7 +19,7 @@ use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, wr
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
 use crate::movement::MoveInput;
-use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, Tag};
+use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, Tag, encode_shared_content_header};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -210,6 +210,18 @@ impl Session {
     /// Sends `message` on the control stream, and returns how many bytes it took.
     pub async fn send(&mut self, message: &Message) -> Result<usize, Failure> {
         write_message(&mut self.send, message, &mut self.outgoing).await
+    }
+
+    /// Sends the server's shared content, `payload`, as one `SharedContent` message: the fixed body
+    /// written here, then the payload handed to the stream as it is, not copied per connection.
+    /// Returns how many bytes the message took.
+    pub async fn send_shared_content(&mut self, payload: Bytes) -> Result<usize, Failure> {
+        self.outgoing.clear();
+        encode_shared_content_header(&mut self.outgoing, payload.len());
+        self.send.write_all(&self.outgoing).await?;
+        let bytes = self.outgoing.len() + payload.len();
+        self.send.write_chunk(payload).await?;
+        Ok(bytes)
     }
 
     /// Tells the client what this server is, for it to judge before it asks to join.

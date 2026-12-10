@@ -15,6 +15,20 @@
 
 constexpr unsigned PUMP_INTERVAL_MS = 1;
 
+/* What the visit's content stage loads with: the host's content folder, and no asset folder, as
+   this client draws nothing. */
+typedef struct {
+    Host *host;
+    const Options *options;
+} HeadlessHold;
+
+static bool hold_content(void *context, MorkContentIdentity identity, MorkDecline *decline, char *why,
+                         size_t why_bytes)
+{
+    const HeadlessHold *hold = context;
+    return host_hold_content(hold->host, hold->options, nullptr, identity, decline, why, why_bytes);
+}
+
 int main(int argc, char **argv)
 {
     if (!core_agrees()) {
@@ -48,7 +62,9 @@ int main(int argc, char **argv)
     Visit visit;
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
-    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
+    HeadlessHold hold = { .host = &host, .options = &options };
+    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false, hold_content,
+               &hold);
     /* A player given a pitch stands where the server put it, and holds that pitch. */
     Walk walk = {};
     walk_pitch(&walk, options.pitch_turns);

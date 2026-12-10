@@ -100,17 +100,28 @@ impl MorkContent {
 
 /// Why content could not be measured or loaded: the result, whether it is a reason to decline the
 /// join at hand (DESIGN part 3's table; `MorkDecline::None` when it is not the content's doing),
-/// and the reason in words.
+/// the reason in words for the client's log, and what the server is told of it if the join is
+/// declined for it: the asset pack and its digests, or the content's file and the value refused,
+/// by their names in the content. The `why` names the client's own folders; the detail is told
+/// apart from it, and the core takes out any folder of the client's it still names
+/// (`CoreApi::keep_detail`) before it is sent (B-OJRN6UC4H47BCUOS).
 #[derive(Debug)]
 pub struct ContentFailure {
     pub result: MorkResult,
     pub decline: MorkDecline,
     pub why: String,
+    pub detail: String,
 }
 
 impl ContentFailure {
     fn of(result: MorkResult, decline: MorkDecline, why: impl Into<String>) -> Self {
-        Self { result, decline, why: why.into() }
+        let why = why.into();
+        Self { result, decline, detail: why.clone(), why }
+    }
+
+    /// The failure, telling the server `detail` in place of its `why`.
+    fn telling(self, detail: impl Into<String>) -> Self {
+        Self { detail: detail.into(), ..self }
     }
 
     /// Content the client's own folder holds wrongly, or files that are not as measured.
@@ -170,9 +181,9 @@ impl ContentFiles {
             source.cache.load(source.identity, source.server, notes).map_err(|why| ContentFailure::broken(&why))?;
         let content_dir = source.content_dir;
         let client = ClientContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
-        let references = client
-            .resolve(&shared)
-            .map_err(|why| ContentFailure::unusable(format!("{}: {why}", content_dir.display())))?;
+        let references = client.resolve(&shared).map_err(|why| {
+            ContentFailure::unusable(format!("{}: {why}", content_dir.display())).telling(why.clone())
+        })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
         Ok(Self { shared, origin, references, budget_bytes, kinds })
@@ -200,13 +211,22 @@ impl ContentFiles {
 
 /// The kinds' files under the unpacked assets, each kind of `shared` looked up in the release's
 /// manifest beside them, once the folder's stamp says it holds the asset packs and the manifest
-/// `shared` wants.
+/// `shared` wants. A folder short of them tells the server the asset pack and the digests, wanted
+/// and found, and not the folder.
 fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles>, ContentFailure> {
     let missing = |why| ContentFailure::of(MorkResult::BadContent, MorkDecline::AssetPackMissing, why);
-    Stamp::load(assets_dir)
-        .map_err(missing)?
-        .validate_against_assets(shared.assets())
-        .map_err(|why| missing(format!("{}: {why}", assets_dir.display())))?;
+    let assets = shared.assets();
+    let stamp = Stamp::load(assets_dir).map_err(|why| {
+        let first = assets.asset_packs.iter().next();
+        let detail = first.map_or_else(
+            || format!("the manifest at {} is not unpacked", assets.manifest),
+            |(name, digest)| format!("asset pack {name} at {digest} is not unpacked"),
+        );
+        missing(why).telling(detail)
+    })?;
+    stamp
+        .validate_against_assets(assets)
+        .map_err(|why| missing(format!("{}: {why}", assets_dir.display())).telling(why))?;
     let manifest = Manifest::load(assets_dir).map_err(|why| ContentFailure::broken(&why))?;
     Ok(manifest.kind_files(assets_dir, shared)?)
 }
@@ -244,7 +264,6 @@ struct Held<'a> {
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
-    #[expect(dead_code, reason = "the join's content stage, slice/cache's task 5, reads it")]
     origin: ContentOrigin,
 }
 
@@ -311,6 +330,11 @@ impl Actors {
         self.content.as_ref().map(|held| held.content)
     }
 
+    /// The held content's identity, and the cache entry it was loaded from.
+    pub fn held(&self) -> Option<(MorkContentIdentity, ContentOrigin)> {
+        self.content.as_ref().map(|held| (held.content.identity, held.origin))
+    }
+
     /// The held content's day: its game time factor, start and phases.
     pub fn day(&self) -> Option<&'static Day> {
         self.content.as_ref().map(|held| held.day)
@@ -330,12 +354,12 @@ impl Actors {
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
     ) -> Result<(usize, usize), MorkResult> {
-        let world =
-            session::footprint(spec, announcement).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         let content = self.content().ok_or(MorkResult::BadState)?;
         if content.identity != announcement.content {
             return Err(MorkResult::OtherContent);
         }
+        let world =
+            session::footprint(spec, &content.blocks).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         if spec.actors == 0 {
             return Ok((world, world));
         }

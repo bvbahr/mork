@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+
+use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
 use mork_core::content::{ServerContent, ServerWorldContent};
@@ -30,6 +32,12 @@ pub(crate) struct Shared {
     /// A place for each gate: a join that waits for one is not declined for want of a seat, since
     /// the gates are not seats.
     pub(crate) joining: Semaphore,
+    /// A place for each connection between the announcement and its admission
+    /// (`capacity.joins_in_flight`): the server accepts a connection only once it holds one.
+    pub(crate) in_flight: Semaphore,
+    /// The shared content's payload, as `SharedContent::load` read it at start, which every
+    /// `ContentWant` is answered with: a clone shares it, so no connection copies it.
+    pub(crate) payload: Bytes,
     /// Where edits and reads of the edited chunks wait for the sim.
     pub(crate) desk: Desk,
     pub(crate) jobs: Jobs,
@@ -41,14 +49,18 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(options: &ServerOptions) -> Self {
+    fn new(options: &ServerOptions, payload: &[u8]) -> Self {
         let capacity = &options.content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
+        // Made shared now, so that the clone of each answer allocates nothing.
+        let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
         Self {
             options: *options,
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
+            in_flight: Semaphore::new(capacity.joins_in_flight as usize),
+            payload,
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
             loads: Loads::new(capacity.loads_in_flight as usize),
@@ -58,12 +70,15 @@ impl Shared {
         }
     }
 
-    /// The heap of a `Shared` made for `content`, and the `Arc` around it.
-    fn bytes(content: &ServerContent) -> usize {
+    /// The heap of a `Shared` made for `content` and a payload of `payload_bytes`, and the `Arc`
+    /// around it.
+    fn bytes(content: &ServerContent, payload_bytes: usize) -> usize {
         let capacity = &content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         2 * size_of::<usize>()
             + size_of::<Self>()
+            + payload_bytes
+            + PAYLOAD_OWNER_BYTES
             + capacity.players as usize * Lane::bytes(capacity)
             + capacity.pending_joins as usize * size_of::<Gate>()
             + Desk::bytes(capacity.operator_requests as usize)
@@ -96,6 +111,10 @@ impl Shared {
     }
 }
 
+/// What `Bytes::from_owner` takes besides the payload: the shared record that holds its owner, the
+/// boxed payload's pointer and length, beside its reference count (bytes 1.x's `Owned`).
+const PAYLOAD_OWNER_BYTES: usize = size_of::<std::sync::atomic::AtomicUsize>() + size_of::<Box<[u8]>>();
+
 /// What the capacities allocate, before the threads that use it exist.
 pub(crate) struct Block {
     pub(crate) shared: Arc<Shared>,
@@ -104,18 +123,20 @@ pub(crate) struct Block {
 }
 
 impl Block {
-    pub(crate) fn allocate(options: &ServerOptions) -> Self {
+    /// Allocates the block for `options`, with the shared content's `payload` to send kept in it.
+    pub(crate) fn allocate(options: &ServerOptions, payload: &[u8]) -> Self {
         let content = &options.content;
         Self {
-            shared: Arc::new(Shared::new(options)),
+            shared: Arc::new(Shared::new(options, payload)),
             sim: Sim::new(content, options.blocks, options.worldgen),
             workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect(),
         }
     }
 
-    /// The bytes `allocate` takes from the heap for `content`: a function of its capacities alone.
-    pub(crate) fn bytes(content: &ServerContent) -> usize {
-        Shared::bytes(content) + Sim::heap_bytes(content) + workshops_bytes(&content.world)
+    /// The bytes `allocate` takes from the heap for `content` and a payload of `payload_bytes`: a
+    /// function of its capacities and the payload's length alone.
+    pub(crate) fn bytes(content: &ServerContent, payload_bytes: usize) -> usize {
+        Shared::bytes(content, payload_bytes) + Sim::heap_bytes(content) + workshops_bytes(&content.world)
     }
 }
 
@@ -186,7 +207,7 @@ mod tests {
     /// What allocating the block takes from this thread's heap, which nothing else touches.
     fn allocated(options: &ServerOptions) -> usize {
         let before = thread_live_bytes();
-        let block = Block::allocate(options);
+        let block = Block::allocate(options, test_shared().payload());
         let taken = thread_live_bytes() - before;
         drop(block);
         usize::try_from(taken).expect("allocating takes bytes")
@@ -195,12 +216,29 @@ mod tests {
     #[test]
     fn the_block_takes_exactly_the_bytes_its_capacities_declare() {
         let plain = options(|_| {});
-        assert_eq!(allocated(&plain), Block::bytes(&plain.content));
+        assert_eq!(allocated(&plain), Block::bytes(&plain.content, test_shared().payload().len()));
+    }
+
+    #[test]
+    fn the_payload_is_in_the_block_and_an_answer_s_clone_of_it_allocates_nothing() {
+        let plain = options(|_| {});
+        let payload = test_shared().payload();
+        assert_eq!(
+            Block::bytes(&plain.content, payload.len()) - Block::bytes(&plain.content, 0),
+            payload.len(),
+            "the block grows by the payload alone"
+        );
+        let block = Block::allocate(&plain, payload);
+        let before = thread_live_bytes();
+        let answer = block.shared.payload.clone();
+        assert_eq!(thread_live_bytes(), before, "a clone shares the payload");
+        assert_eq!(&answer[..], payload);
     }
 
     type Change = fn(&mut ServerContent);
 
-    /// Each capacity that sizes the block, changed alone.
+    /// Each capacity that sizes the block, changed alone. `joins_in_flight` sizes none of it: it is
+    /// a count of the accept loop's permits, which hold no storage of their own.
     const CAPACITIES: [(&str, Change); 16] = [
         ("chunk_answers_in_flight", |content| content.capacity.chunk_answers_in_flight += 1),
         ("loads_in_flight", |content| content.capacity.loads_in_flight += 1),
@@ -225,8 +263,13 @@ mod tests {
         let plain = options(|_| {});
         for (name, change) in CAPACITIES {
             let changed = options(change);
-            assert_ne!(Block::bytes(&changed.content), Block::bytes(&plain.content), "{name} is not in the bytes");
-            assert_eq!(allocated(&changed), Block::bytes(&changed.content), "{name} is not as declared");
+            let payload = test_shared().payload().len();
+            assert_ne!(
+                Block::bytes(&changed.content, payload),
+                Block::bytes(&plain.content, payload),
+                "{name} is not in the bytes"
+            );
+            assert_eq!(allocated(&changed), Block::bytes(&changed.content, payload), "{name} is not as declared");
         }
     }
 }

@@ -56,10 +56,10 @@ fn asset_packs_written_in_another_order_are_the_same_content() {
     };
     let (sorted, unsorted) = (loaded(sorted), loaded(unsorted));
     assert_eq!(MorkContentIdentity::of(&sorted), MorkContentIdentity::of(&unsorted));
+    let names: Vec<&String> = sorted.assets().asset_packs.keys().collect();
+    assert!(names.is_sorted() && names.len() == packs.len(), "{names:?}");
     let (sorted, unsorted) = (MorkAnnouncement::of_this_build(&sorted), MorkAnnouncement::of_this_build(&unsorted));
     assert_eq!(sorted, unsorted);
-    let names: Vec<&str> = sorted.asset_pack_names().collect();
-    assert!(names.is_sorted() && names.len() == packs.len(), "{names:?}");
 }
 
 #[test]

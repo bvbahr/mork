@@ -1,16 +1,20 @@
 //! The wire protocol (D-X64KZJS6PXJEYSZI). A session is one QUIC connection:
 //!
-//! - the control stream (reliable, ordered): the client's `Hello`, `Join` or its own `Declined`,
-//!   its wants and unwants of chunks and columns, and `Bye`; the server's `Announce`, `Welcome` or
-//!   `Declined`, and the `ChunkState` or `Refused` that answers each `Want`, as `ColumnState` or
+//! - the control stream (reliable, ordered): the client's `Hello`, `ContentWant`, `Join` or its own
+//!   `Declined`, its wants and unwants of chunks and columns, and `Bye`; the server's `Announce`,
+//!   `SharedContent`, `Welcome` or `Declined`, and the `ChunkState` or `Refused` that answers each
+//!   `Want`, as `ColumnState` or
 //!   `ColumnRefused` answers each `WantColumn`: the heights sky light starts from, which a roof
 //!   above everything a client holds still changes. An `Unwant` or an
 //!   `UnwantColumn` ends what a want began and has no answer: the stream is ordered, so a want
 //!   that follows it begins anew. A join runs
-//!   `Hello`, `Announce` (or `Declined`), `Join` (or the client's own `Declined`), `Welcome`: the
-//!   client judges what the server is before it asks for a place, so a server allocates nothing
-//!   for a client that will not stay and can count why each one left; a server with no place left
-//!   answers the `Join` with `Declined` where it would have sent `Welcome`;
+//!   `Hello`, `Announce` (or `Declined`), the content stage, `Join` (or the client's own
+//!   `Declined`), `Welcome`: the client judges the server's protocol and worldgen, then holds the
+//!   server's shared content, from its cache or asked for once with `ContentWant` and answered with
+//!   one `SharedContent`, before it asks for a place, so a server allocates nothing for a client
+//!   that will not stay and can count why each one left; a server with no place left answers the
+//!   `Join` with `Declined` where it would have sent `Welcome`. A second `ContentWant` on one
+//!   connection breaks the protocol;
 //! - the input stream (reliable, ordered), client to server, which the client opens once it is
 //!   welcomed: its `Input`s, nothing else. A server holds the control stream back while a client
 //!   asks for chunks faster than it answers, and a step must not wait behind those asks;
@@ -39,8 +43,9 @@ use std::fmt;
 use bytes::BufMut;
 
 use crate::actors::position::MorkPosition;
-use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS, MorkAnnouncement};
+use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, Look};
+use crate::content::MAX_SHARED_CONTENT_BYTES;
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
@@ -86,10 +91,13 @@ const PROTOCOL_SOURCES: [&[u8]; 12] = [
 /// `the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn` pins beside it.
 pub const ALPN: &[u8] = b"mork/handshake3";
 
-/// An announcement on the wire: the build id, the protocol digest, two versions and counts, the
-/// two identities, the asset pack count, and every asset pack's field.
-const ANNOUNCEMENT_BYTES: usize =
-    MORK_BUILD_ID_BYTES + 8 + 4 * 2 + 8 * 2 + 1 + MORK_MAX_ASSET_PACKS * MORK_ASSET_PACK_NAME_BYTES;
+/// An announcement on the wire: the build id, the protocol digest, the worldgen version and the
+/// content's two identities.
+const ANNOUNCEMENT_BYTES: usize = MORK_BUILD_ID_BYTES + 8 + 4 + 8 * 2;
+
+/// A shared content payload's length, before the payload: 32 bits, as the bound is past sixteen.
+const SHARED_CONTENT_LEN_BYTES: usize = 4;
+const _: () = assert!(MAX_SHARED_CONTENT_BYTES <= u32::MAX as usize);
 
 /// The smallest UDP payload every QUIC path carries (RFC 9000, section 14), which is quinn's
 /// initial MTU and the floor its path MTU discovery never goes below.
@@ -185,8 +193,10 @@ impl Refusal {
 }
 
 /// Why a join is declined, by the server in a `Declined` or by the client on reading the
-/// `Announce`. A code travels, and the words the player reads come from content
-/// (`content::DeclineContent`): codes are appended, never renumbered, as the client compiles them in.
+/// `Announce` or in the content stage. A code travels, and the words the player reads come from
+/// content (`content::DeclineContent`): codes are appended, never renumbered, as the client
+/// compiles them in. Codes 3 and 4 are retired and stay unused: they declined content that
+/// differed, which a client now takes from the server instead.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Decline {
@@ -194,11 +204,6 @@ pub enum Decline {
     ProtocolDigest = 1,
     /// Their terrain would differ chunk for chunk.
     WorldgenVersion = 2,
-    /// Their content packs (blocks, actor kinds, worldgen), asset packs or schemas differ: a world
-    /// of one could not be read by the other.
-    StructuralContent = 3,
-    /// Their values differ.
-    FullContent = 4,
     /// The server has no place left for another player.
     ServerFull = 5,
     /// The client's asset folder lacks an asset pack the content wants, or holds it, or the
@@ -207,25 +212,45 @@ pub enum Decline {
     /// The client cannot run the content: its own content names what the content lacks, or the
     /// content's block is past the client's budget for it.
     ContentUnusable = 7,
+    /// The server sent shared content of another identity than it announced.
+    ContentMismatch = 8,
 }
 
 impl Decline {
     /// Every reason, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 7] {
+    pub const fn all() -> [Self; 6] {
         [
             Self::ProtocolDigest,
             Self::WorldgenVersion,
-            Self::StructuralContent,
-            Self::FullContent,
             Self::ServerFull,
             Self::AssetPackMissing,
             Self::ContentUnusable,
+            Self::ContentMismatch,
         ]
     }
 
-    /// Where this reason sits among `all()`, for a table with one entry for each.
+    /// The highest code a reason has: a table indexed by code has one entry more.
+    pub const fn highest_code() -> u8 {
+        let all = Self::all();
+        let (mut at, mut highest) = (0, 0);
+        while at < all.len() {
+            if all[at] as u8 > highest {
+                highest = all[at] as u8;
+            }
+            at += 1;
+        }
+        highest
+    }
+
+    /// Where this reason sits among `all()`, for a table with one entry for each: the codes have
+    /// gaps where reasons were retired, so it is not the code.
     pub const fn index(self) -> usize {
-        self as usize - 1
+        let all = Self::all();
+        let mut at = 0;
+        while all[at] as u8 != self as u8 {
+            at += 1;
+        }
+        at
     }
 
     /// The reason in a log line: the field of `declines.json` that holds its words, which an
@@ -234,11 +259,10 @@ impl Decline {
         match self {
             Self::ProtocolDigest => "protocol_digest",
             Self::WorldgenVersion => "worldgen_version",
-            Self::StructuralContent => "structural_content",
-            Self::FullContent => "full_content",
             Self::ServerFull => "server_full",
             Self::AssetPackMissing => "asset_pack_missing",
             Self::ContentUnusable => "content_unusable",
+            Self::ContentMismatch => "content_mismatch",
         }
     }
 
@@ -395,8 +419,19 @@ pub enum Message {
     Announce {
         announcement: MorkAnnouncement,
     },
-    /// The client's answer to an `Announce` it accepts: it asks for a place.
+    /// The client's answer to an `Announce` it accepts, once it holds the server's content: it asks
+    /// for a place.
     Join,
+    /// The client asks for the server's shared content, which its cache does not hold: at most once
+    /// a connection, after `Announce` and before `Join`.
+    ContentWant,
+    /// The answer to a `ContentWant`: the server's shared content, the one load's payload
+    /// (`content::SharedContent::payload`), at most `MAX_SHARED_CONTENT_BYTES`. A reader that holds
+    /// the bytes reads it in place (`shared_content_in`); the server writes the payload from its
+    /// block after the header (`encode_shared_content_header`).
+    SharedContent {
+        payload: Vec<u8>,
+    },
     /// The answer to a `Join` the server admits.
     Welcome {
         tick_hz: u32,
@@ -519,6 +554,8 @@ pub enum Tag {
     ColumnDigests = 19,
     Unwant = 20,
     UnwantColumn = 21,
+    ContentWant = 22,
+    SharedContent = 23,
 }
 
 impl Tag {
@@ -545,6 +582,8 @@ impl Tag {
             Self::ColumnDigests,
             Self::Unwant,
             Self::UnwantColumn,
+            Self::ContentWant,
+            Self::SharedContent,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -553,7 +592,8 @@ impl Tag {
     /// The bytes of the body that follow the tag, before any payload.
     pub const fn fixed_body_len(self) -> usize {
         match self {
-            Self::Bye | Self::Join => 0,
+            Self::Bye | Self::Join | Self::ContentWant => 0,
+            Self::SharedContent => SHARED_CONTENT_LEN_BYTES,
             Self::Hello | Self::Tick => 8,
             Self::Digests | Self::ColumnDigests => 1,
             Self::Declined => 1 + MORK_DECLINE_DETAIL_BYTES,
@@ -596,6 +636,10 @@ impl Tag {
             Self::Actors => {
                 let count = usize::from(*body.get(Self::Actors.fixed_body_len() - 1)?);
                 (count <= MAX_ACTORS).then_some(count * ACTOR_BYTES)
+            }
+            Self::SharedContent => {
+                let len = u32::from_le_bytes(body.get(..SHARED_CONTENT_LEN_BYTES)?.try_into().ok()?);
+                usize::try_from(len).ok().filter(|len| *len <= MAX_SHARED_CONTENT_BYTES)
             }
             _ => Some(0),
         }
@@ -729,22 +773,9 @@ impl<'a> Reader<'a> {
     fn announcement(&mut self) -> Option<MorkAnnouncement> {
         let build_id = self.array()?;
         let protocol_digest = self.u64()?;
-        let (worldgen_version, block_kinds) = (self.u32()?, self.u32()?);
+        let worldgen_version = self.u32()?;
         let content = MorkContentIdentity { structural: self.u64()?, full: self.u64()? };
-        let asset_pack_count = u32::from(self.u8()?);
-        let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
-        for asset_pack in &mut asset_packs {
-            *asset_pack = self.array()?;
-        }
-        let announcement = MorkAnnouncement {
-            build_id,
-            worldgen_version,
-            block_kinds,
-            asset_pack_count,
-            protocol_digest,
-            content,
-            asset_packs,
-        };
+        let announcement = MorkAnnouncement { build_id, worldgen_version, protocol_digest, content };
         announcement.is_well_formed().then_some(announcement)
     }
 }
@@ -753,15 +784,25 @@ fn put_announcement(out: &mut impl BufMut, announcement: &MorkAnnouncement) {
     out.put_slice(&announcement.build_id);
     out.put_u64_le(announcement.protocol_digest);
     out.put_u32_le(announcement.worldgen_version);
-    out.put_u32_le(announcement.block_kinds);
     out.put_u64_le(announcement.content.structural);
     out.put_u64_le(announcement.content.full);
-    out.put_u8(
-        u8::try_from(announcement.asset_pack_count).expect("an announcement counts at most MORK_MAX_ASSET_PACKS"),
-    );
-    for asset_pack in &announcement.asset_packs {
-        out.put_slice(asset_pack);
-    }
+}
+
+/// Writes a `SharedContent` message's tag and length, which `len` bytes of payload must follow on
+/// the stream: the server writes them from its block, not from a copy for the connection. `len`
+/// is at most `MAX_SHARED_CONTENT_BYTES`.
+pub fn encode_shared_content_header(out: &mut impl BufMut, len: usize) {
+    out.put_u8(Tag::SharedContent as u8);
+    out.put_u32_le(u32::try_from(len).expect("a payload is at most MAX_SHARED_CONTENT_BYTES"));
+}
+
+/// The payload of a `SharedContent` message, read in place; `None` unless `bytes` is exactly one.
+pub fn shared_content_in(bytes: &[u8]) -> Option<&[u8]> {
+    let mut reader = Reader(bytes);
+    (Tag::from_byte(reader.u8()?)? == Tag::SharedContent).then_some(())?;
+    let len = usize::try_from(reader.u32()?).ok().filter(|len| *len <= MAX_SHARED_CONTENT_BYTES)?;
+    let payload = reader.take(len)?;
+    reader.0.is_empty().then_some(payload)
 }
 
 /// An input's build: what it does, its voxel, the block it places and the look it was aimed along.
@@ -951,6 +992,8 @@ impl Message {
             Self::Welcome { .. } => Tag::Welcome,
             Self::Announce { .. } => Tag::Announce,
             Self::Join => Tag::Join,
+            Self::ContentWant => Tag::ContentWant,
+            Self::SharedContent { .. } => Tag::SharedContent,
             Self::Declined { .. } => Tag::Declined,
             Self::ChunkState { .. } => Tag::ChunkState,
             Self::Tick { .. } => Tag::Tick,
@@ -975,11 +1018,21 @@ impl Message {
             Self::Digests(digests) => return encode_digests(out, digests),
             Self::ColumnDigests(digests) => return encode_column_digests(out, digests),
             Self::Actors { header, actors } => return encode_actors(out, header, actors),
+            Self::SharedContent { payload } => {
+                encode_shared_content_header(out, payload.len());
+                return out.put_slice(payload);
+            }
             _ => {}
         }
         out.put_u8(self.tag() as u8);
         match self {
-            Self::Bye | Self::Join | Self::Digests(_) | Self::ColumnDigests(_) | Self::Actors { .. } => {}
+            Self::Bye
+            | Self::Join
+            | Self::ContentWant
+            | Self::SharedContent { .. }
+            | Self::Digests(_)
+            | Self::ColumnDigests(_)
+            | Self::Actors { .. } => {}
             Self::WantColumn { column } | Self::UnwantColumn { column } => put_column(out, *column),
             Self::Unwant { pos } => put_pos(out, *pos),
             Self::ColumnState { column, state, payload } => {
@@ -1056,6 +1109,7 @@ impl Message {
     }
 
     /// `None` for an unknown tag, a wrong length, or a value the message cannot hold.
+    #[allow(clippy::too_many_lines)] // one arm a tag
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut reader = Reader(bytes);
         let tag = Tag::from_byte(reader.u8()?)?;
@@ -1099,6 +1153,8 @@ impl Message {
             }
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
             Tag::Join => Self::Join,
+            Tag::ContentWant => Self::ContentWant,
+            Tag::SharedContent => return Some(Self::SharedContent { payload: shared_content_in(bytes)?.to_vec() }),
             Tag::Declined => Self::Declined { reason: reader.decline()?, detail: reader.decline_detail()? },
             Tag::ChunkState => {
                 let (pos, state) = (reader.pos()?, reader.state()?);
@@ -1177,19 +1233,12 @@ mod tests {
     fn announcement() -> MorkAnnouncement {
         let mut build_id = [b'a'; MORK_BUILD_ID_BYTES];
         build_id[MORK_BUILD_ID_BYTES - 1] = 0;
-        let mut announcement = MorkAnnouncement {
+        MorkAnnouncement {
             build_id,
             protocol_digest: PROTOCOL_DIGEST,
             worldgen_version: 2,
-            block_kinds: 300,
-            asset_pack_count: 2,
             content: MorkContentIdentity { structural: u64::MAX, full: 5 },
-            ..MorkAnnouncement::default()
-        };
-        announcement.asset_packs[0][..4].copy_from_slice(b"base");
-        announcement.asset_packs[1] = [b'z'; MORK_ASSET_PACK_NAME_BYTES];
-        announcement.asset_packs[1][MORK_ASSET_PACK_NAME_BYTES - 1] = 0;
-        announcement
+        }
     }
 
     fn announce(announcement: &MorkAnnouncement) -> Message {
@@ -1235,11 +1284,10 @@ mod tests {
             Message::Want { pos: pos(), full: true },
             Message::Want { pos: pos(), full: false },
             announce(&announcement()),
-            announce(&MorkAnnouncement {
-                asset_pack_count: 0,
-                asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
-                ..announcement()
-            }),
+            announce(&MorkAnnouncement { build_id: [0; MORK_BUILD_ID_BYTES], ..MorkAnnouncement::default() }),
+            Message::ContentWant,
+            Message::SharedContent { payload: (0..=u8::MAX).collect() },
+            Message::SharedContent { payload: Vec::new() },
             Message::Join,
             Message::Welcome {
                 tick_hz: 30,
@@ -1271,7 +1319,7 @@ mod tests {
             },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
-            Message::Declined { reason: Decline::FullContent, detail: full_detail() },
+            Message::Declined { reason: Decline::ContentMismatch, detail: full_detail() },
             Message::Declined { reason: Decline::ServerFull, detail: MorkDeclineDetail::NONE },
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
@@ -1361,6 +1409,27 @@ mod tests {
         let at = 1 + Tag::ChunkState.fixed_body_len() - 4;
         bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(Tag::ChunkState.trailing_len(&bytes[1..]), None);
+    }
+
+    #[test]
+    fn shared_content_reads_in_place_and_a_payload_past_the_bound_is_refused() {
+        let payload = vec![7; MAX_SHARED_CONTENT_BYTES];
+        let bytes = Message::SharedContent { payload: payload.clone() }.encode();
+        assert_eq!(shared_content_in(&bytes), Some(payload.as_slice()));
+        assert_eq!(Tag::SharedContent.trailing_len(&bytes[1..]), Some(MAX_SHARED_CONTENT_BYTES));
+        assert!(shared_content_in(&bytes[..bytes.len() - 1]).is_none());
+        assert!(shared_content_in(&[bytes.as_slice(), &[0]].concat()).is_none());
+        assert!(shared_content_in(&Message::ContentWant.encode()).is_none());
+        let mut header = Vec::new();
+        encode_shared_content_header(&mut header, payload.len());
+        assert_eq!(header, bytes[..=SHARED_CONTENT_LEN_BYTES], "the header the server writes before its block's bytes");
+
+        let past = u32::try_from(MAX_SHARED_CONTENT_BYTES + 1).expect("the bound fits the field");
+        let mut long = Message::SharedContent { payload: vec![0] }.encode();
+        long[1..=SHARED_CONTENT_LEN_BYTES].copy_from_slice(&past.to_le_bytes());
+        assert_eq!(Tag::SharedContent.trailing_len(&long[1..]), None);
+        assert!(shared_content_in(&long).is_none());
+        assert_eq!(Message::decode(&long), None);
     }
 
     #[test]
@@ -1531,11 +1600,24 @@ mod tests {
     #[test]
     fn a_decline_of_an_unknown_reason_is_refused() {
         let mut bytes = Message::Declined { reason: Decline::ProtocolDigest, detail: MorkDeclineDetail::NONE }.encode();
-        let past_the_last = Decline::all().iter().map(|reason| *reason as u8).max().expect("some reasons") + 1;
-        for unknown in [0, past_the_last] {
+        let past_the_last = Decline::highest_code() + 1;
+        // Codes 3 and 4 are retired: no peer of this protocol sends them.
+        for unknown in [0, 3, 4, past_the_last] {
             bytes[1] = unknown;
             assert_eq!(Message::decode(&bytes), None);
         }
+    }
+
+    /// The codes have gaps where reasons were retired, so a reason's place in a table is its place
+    /// in `all()`, and a table indexed by code has the highest code's entry.
+    #[test]
+    fn a_reason_s_index_is_its_place_among_all_whatever_its_code() {
+        for (at, reason) in Decline::all().into_iter().enumerate() {
+            assert_eq!(reason.index(), at, "{reason:?}");
+            assert_eq!(Decline::from_byte(reason as u8), Some(reason));
+        }
+        assert_eq!(Decline::highest_code(), Decline::ContentMismatch as u8);
+        assert_eq!(Decline::ContentMismatch.index(), Decline::all().len() - 1);
     }
 
     /// A detail is a line of a log whatever a peer sends: printable text, its padding and its NUL.
@@ -1577,16 +1659,13 @@ mod tests {
             Message::decode(&announce(&announcement).encode())
         };
         assert!(broken(|_| {}).is_some());
-        assert_eq!(broken(|a| a.asset_pack_count = 3), None, "a counted asset pack without a name");
-        assert_eq!(broken(|a| a.asset_packs[5][0] = b'x'), None, "a name past the count");
         assert_eq!(broken(|a| a.build_id[0] = 0xff), None, "text that is not printable");
         assert_eq!(broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'a'), None, "text with no end");
     }
 
-    /// The bounds of `is_well_formed` (core/src/announcement.rs) and of `VoxelWidth::for_kinds`
-    /// (core/src/world/chunk.rs), named here by value: they judge which announcements decode from
-    /// outside the protocol's source, so a change to either fails here, and the fix, in this file,
-    /// moves `PROTOCOL_DIGEST`.
+    /// The bounds of `is_well_formed` (core/src/announcement.rs), named here by value: they judge
+    /// which announcements decode from outside the protocol's source, so a change to them fails here,
+    /// and the fix, in this file, moves `PROTOCOL_DIGEST`.
     #[test]
     fn an_announcement_decodes_within_bounds_named_by_value() {
         fn decodes(change: impl FnOnce(&mut MorkAnnouncement)) -> bool {
@@ -1597,28 +1676,11 @@ mod tests {
         // Text is printable ASCII, '!' to '~': not a space, nor DEL.
         for (byte, printable) in [(b' ', false), (b'!', true), (b'~', true), (0x7f, false)] {
             assert_eq!(decodes(|a| a.build_id[0] = byte), printable, "a build id's byte {byte:#04x}");
-            assert_eq!(decodes(|a| a.asset_packs[0][0] = byte), printable, "an asset pack name's byte {byte:#04x}");
         }
         assert!(decodes(|a| a.build_id.fill(0)), "an empty build id");
         assert!(!decodes(|a| a.build_id[5] = 0), "a build id after padding");
-        assert!(!decodes(|a| a.asset_packs[0][5] = b'x'), "an asset pack name after padding");
-        assert!(
-            !decodes(|a| a.asset_packs[1][MORK_ASSET_PACK_NAME_BYTES - 1] = b'z'),
-            "an asset pack name with no end"
-        );
-        // From one block kind to as many as a 16-bit id names.
-        for (kinds, holds) in [(0, false), (1, true), (65_536, true), (65_537, false)] {
-            assert_eq!(decodes(|a| a.block_kinds = kinds), holds, "{kinds} block kinds");
-        }
-        for (count, holds) in [(8, true), (9, false)] {
-            let named = |a: &mut MorkAnnouncement| {
-                for field in &mut a.asset_packs {
-                    field[0] = b'n';
-                }
-                a.asset_pack_count = count;
-            };
-            assert_eq!(decodes(named), holds, "{count} asset packs");
-        }
+        assert!(decodes(|a| a.content = MorkContentIdentity::default()), "any identity");
+        assert!(decodes(|a| a.worldgen_version = u32::MAX), "any worldgen version");
     }
 
     /// What a peer of any protocol must still read, so that it can be told no or say which protocol
@@ -1688,7 +1750,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 13_101_158_710_210_439_671, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 2_566_823_788_246_301_833, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

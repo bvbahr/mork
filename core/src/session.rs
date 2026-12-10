@@ -39,7 +39,6 @@ use std::sync::atomic::{
 };
 
 use crate::actors::arena::Arena;
-use crate::announcement::MorkAnnouncement;
 use crate::content::MAX_SLOTS;
 use crate::replica::Tables;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
@@ -455,9 +454,9 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
     })
 }
 
-/// What the block must hold for `spec` and `announcement`; `None` when either is refused.
-pub fn footprint(spec: &MorkSessionSpec, announcement: &MorkAnnouncement) -> Option<usize> {
-    Some(layout(spec, announcement.voxel_width()?)?.total)
+/// What the block must hold for `spec` and a world of `table`'s palette; `None` when either is refused.
+pub fn footprint(spec: &MorkSessionSpec, table: &MorkBlockTable) -> Option<usize> {
+    Some(layout(spec, VoxelWidth::for_kinds(table.kinds)?)?.total)
 }
 
 impl Session {
@@ -468,13 +467,11 @@ impl Session {
         block: *mut u8,
         len: usize,
         spec: &MorkSessionSpec,
-        announcement: &MorkAnnouncement,
         table: &MorkBlockTable,
         worldgen: &MorkWorldgen,
     ) -> Result<NonNull<Session>, InitError> {
-        let Some((layout, width)) = announcement
-            .voxel_width()
-            .filter(|_| table.validate().is_ok() && table.kinds == announcement.block_kinds)
+        let Some((layout, width)) = VoxelWidth::for_kinds(table.kinds)
+            .filter(|_| table.validate().is_ok())
             .filter(|_| worldgen.validate_against_blocks(table).is_ok())
             .and_then(|width| Some((layout(spec, width)?, width)))
         else {
@@ -504,7 +501,7 @@ impl Session {
                 columns: spec.columns,
                 pages: spec.mesh_pages,
                 width,
-                kinds: announcement.block_kinds,
+                kinds: table.kinds,
                 table: *table,
                 worldgen: *worldgen,
                 free_pages: Mutex::new(spec.mesh_pages),
@@ -994,9 +991,9 @@ mod tests {
     use crate::world::coords::AREA;
     use std::alloc::{Layout as AllocLayout, alloc_zeroed, dealloc};
 
-    /// An announcement of a palette of `kinds` blocks; the session cares for nothing else of it.
-    fn palette(kinds: u32) -> MorkAnnouncement {
-        MorkAnnouncement { block_kinds: kinds, ..MorkAnnouncement::default() }
+    /// A palette of `kinds` blocks, for the footprint, which reads nothing else of it.
+    fn palette(kinds: u32) -> MorkBlockTable {
+        MorkBlockTable { kinds, ..MorkBlockTable::default() }
     }
 
     const SPEC: MorkSessionSpec =
@@ -1006,13 +1003,12 @@ mod tests {
     fn session() -> (ApiSide, *mut u8, AllocLayout) {
         let world = crate::content::tests_support::test_shared();
         let table = world.table();
-        let announcement = palette(table.kinds);
-        let size = footprint(&SPEC, &announcement).expect("accepted");
+        let size = footprint(&SPEC, &table).expect("accepted");
         let memory = AllocLayout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
-        let session = unsafe { Session::init(block, size, &SPEC, &announcement, &table, &world.worldgen()) };
+        let session = unsafe { Session::init(block, size, &SPEC, &table, &world.worldgen()) };
         // SAFETY: the one handle, and the block outlives it.
         (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
     }

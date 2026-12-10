@@ -14,17 +14,17 @@ const char *const UI_STAGE_NAMES[UI_STAGES] = {
     [UI_STAGE_FORGETTING] = "forgetting",
     [UI_STAGE_FORGOTTEN] = "forgotten",
     [UI_STAGE_KNOWN_SERVERS_UNUSABLE] = "known-servers-unusable",
+    [UI_STAGE_CACHE_UNUSABLE] = "cache-unusable",
     [UI_STAGE_NOT_STARTED] = "not-started",
 };
 
 const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS] = {
     [MorkDecline_ProtocolDigest] = "protocol-digest",
     [MorkDecline_WorldgenVersion] = "worldgen-version",
-    [MorkDecline_StructuralContent] = "structural-content",
-    [MorkDecline_FullContent] = "full-content",
     [MorkDecline_ServerFull] = "server-full",
     [MorkDecline_AssetPackMissing] = "asset-pack-missing",
     [MorkDecline_ContentUnusable] = "content-unusable",
+    [MorkDecline_ContentMismatch] = "content-mismatch",
 };
 
 const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {

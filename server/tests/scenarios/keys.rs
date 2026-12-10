@@ -68,8 +68,12 @@ fn leave(client: &mut ScriptedClient) {
 fn connect_to_question(client: &mut ScriptedClient, address: std::net::SocketAddr) -> MorkConnState {
     client.connect(address);
     client.pump_until("the server's key to be judged", |view| {
-        matches!(view.state, MorkConnState::Trusting | MorkConnState::Untrusted | MorkConnState::Connected)
+        matches!(view.state, MorkConnState::Trusting | MorkConnState::Untrusted | MorkConnState::AwaitingContent)
     });
+    // A key the player trusts leads on to the content, and the join goes on to the server's answer.
+    if client.view().state == MorkConnState::AwaitingContent {
+        client.finish_join();
+    }
     client.view().state
 }
 
@@ -203,7 +207,8 @@ fn a_new_server_is_asked_about_once_and_then_joined_on_its_pin() {
     assert_eq!(server.stats().sessions_started, 0, "nothing is said to a server the player has not trusted");
 
     client.trust(true);
-    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    client.finish_join();
+    assert_eq!(client.view().state, MorkConnState::Connected, "the trusted server welcomes the player");
     let pins = client.player_folder().pins();
     assert_eq!(pins.judge(address, key.fingerprint()).expect("the pins read"), Judgement::Pinned);
     leave(&mut client);

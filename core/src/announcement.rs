@@ -6,17 +6,11 @@
 use crate::content::SharedContent;
 use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::protocol::{Decline, MorkDeclineDetail, PROTOCOL_DIGEST};
-use crate::world::VoxelWidth;
 use crate::world::worldgen::WORLDGEN_VERSION;
 
-/// The most asset packs an announcement lists.
-pub const MORK_MAX_ASSET_PACKS: usize = 8;
-
-/// The field an asset pack name sits in: its text, at most 32 bytes, and at least one NUL.
-pub const MORK_ASSET_PACK_NAME_BYTES: usize = 33;
-
 /// A fixed-size record, so that it lives in the blocks the client lends the core and crosses the
-/// C API as plain data.
+/// C API as plain data. What the content is made of, its palette and its asset packs, is not in
+/// it: the client holds the server's content before it plays (the content stage), and reads it there.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkAnnouncement {
@@ -24,16 +18,11 @@ pub struct MorkAnnouncement {
     /// differed from it, NUL-padded; informational, never compared.
     pub build_id: [u8; MORK_BUILD_ID_BYTES],
     pub worldgen_version: u32,
-    /// How many block ids the world uses: the ids are `0..block_kinds`.
-    pub block_kinds: u32,
-    /// How many of `asset_packs` are names.
-    pub asset_pack_count: u32,
-    /// Which protocol the build speaks (`protocol::PROTOCOL_DIGEST`); after the `u32`s, so that it
+    /// Which protocol the build speaks (`protocol::PROTOCOL_DIGEST`); after the `u32`, so that it
     /// starts on its own alignment with no padding before it.
     pub protocol_digest: u64,
+    /// The identity of the server's shared content, which the client holds before it joins.
     pub content: MorkContentIdentity,
-    /// The asset packs the world runs, each NUL-padded.
-    pub asset_packs: [[u8; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
 }
 
 /// The announcement of nothing: what a view shows before a server has announced anything.
@@ -42,11 +31,8 @@ impl Default for MorkAnnouncement {
         Self {
             build_id: [0; MORK_BUILD_ID_BYTES],
             worldgen_version: 0,
-            block_kinds: 0,
-            asset_pack_count: 0,
             protocol_digest: 0,
             content: MorkContentIdentity::default(),
-            asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
         }
     }
 }
@@ -60,45 +46,27 @@ fn padded_text(field: &[u8]) -> Option<&str> {
 }
 
 impl MorkAnnouncement {
-    /// What this build announces, or compares against, with `shared` content; the asset packs in the
-    /// order of their names.
+    /// What this build announces with `shared` content.
     pub fn of_this_build(shared: &SharedContent) -> Self {
-        let assets = shared.assets();
-        let mut asset_packs = [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS];
-        for (field, name) in asset_packs.iter_mut().zip(assets.asset_packs.keys()) {
-            field[..name.len()].copy_from_slice(name.as_bytes());
-        }
         Self {
             build_id: BUILD_ID,
             worldgen_version: WORLDGEN_VERSION,
-            block_kinds: shared.table().kinds,
-            asset_pack_count: u32::try_from(assets.asset_packs.len())
-                .expect("the content check bounds the asset packs"),
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::of(shared),
-            asset_packs,
         }
     }
 
-    /// What a client of this core with content of `content` is, to hold a server against: the
-    /// protocol digest, the worldgen version and the build are the code's, so that no caller can
-    /// speak for the core, and the palette and the asset packs are the content's own business,
-    /// which only the identities compare.
+    /// What a client of this core is, to hold a server against: the protocol digest, the worldgen
+    /// version and the build are the code's, so that no caller can speak for the core. The content is
+    /// not judged: the client takes the server's.
     #[must_use]
-    pub fn of_this_core(content: MorkContentIdentity) -> Self {
+    pub fn of_this_core() -> Self {
         Self {
             build_id: BUILD_ID,
             worldgen_version: WORLDGEN_VERSION,
-            block_kinds: 0,
-            asset_pack_count: 0,
             protocol_digest: PROTOCOL_DIGEST,
-            content,
-            asset_packs: [[0; MORK_ASSET_PACK_NAME_BYTES]; MORK_MAX_ASSET_PACKS],
+            content: MorkContentIdentity::default(),
         }
-    }
-
-    pub fn voxel_width(&self) -> Option<VoxelWidth> {
-        VoxelWidth::for_kinds(self.block_kinds)
     }
 
     /// The build id as text.
@@ -106,43 +74,24 @@ impl MorkAnnouncement {
         padded_text(&self.build_id)
     }
 
-    /// The names of the asset packs the world runs.
-    pub fn asset_pack_names(&self) -> impl Iterator<Item = &str> {
-        self.asset_packs.iter().take(self.asset_pack_count as usize).filter_map(|field| padded_text(field))
-    }
-
-    /// Whether the record holds what a peer may send: text where text goes, nothing past the asset packs
-    /// it counts, and a palette the chunk store can hold. The wire accepts nothing else.
+    /// Whether the record holds what a peer may send: a build id of text. The wire accepts nothing else.
     pub fn is_well_formed(&self) -> bool {
-        let count = self.asset_pack_count as usize;
-        count <= MORK_MAX_ASSET_PACKS
-            && self.build().is_some()
-            && self.voxel_width().is_some()
-            && self.asset_packs[..count].iter().all(|field| padded_text(field).is_some_and(|name| !name.is_empty()))
-            && self.asset_packs[count..].iter().flatten().all(|byte| *byte == 0)
+        self.build().is_some()
     }
 
     /// Why a client that holds `self` cannot play on a server that announces `server`, with what
     /// differed: the first that applies, in the order a peer can still be understood: what the
-    /// wire means, what the world is made of, what its values are. The build id is not compared
-    /// (`identity::BUILD_ID`).
+    /// wire means, then what the terrain is. Neither the build id (`identity::BUILD_ID`) nor the
+    /// content is compared: the client takes the server's content.
     pub fn disagreement(&self, server: &Self) -> Option<(Decline, MorkDeclineDetail)> {
         let client = self;
         Self::protocol_disagreement(client.protocol_digest, server.protocol_digest).or_else(|| {
-            let (theirs, ours) = (server.content, client.content);
-            if client.worldgen_version != server.worldgen_version {
+            (client.worldgen_version != server.worldgen_version).then(|| {
                 let (client, server) = (client.worldgen_version, server.worldgen_version);
                 let detail =
                     MorkDeclineDetail::of(format_args!("the worldgen version: client {client}, server {server}"));
-                Some((Decline::WorldgenVersion, detail))
-            } else if ours.structural != theirs.structural {
-                let detail = digests("the content's structural identity", ours.structural, theirs.structural);
-                Some((Decline::StructuralContent, detail))
-            } else if ours.full != theirs.full {
-                Some((Decline::FullContent, digests("the content's full digest", ours.full, theirs.full)))
-            } else {
-                None
-            }
+                (Decline::WorldgenVersion, detail)
+            })
         })
     }
 
@@ -172,8 +121,7 @@ mod tests {
         let announcement = base();
         assert!(announcement.is_well_formed());
         assert_eq!(announcement.disagreement(&announcement), None);
-        assert!(announcement.asset_pack_names().eq(["skelly.bestiary", "skelly.body"]));
-        assert_eq!(announcement.block_kinds, crate::content::tests_support::base_blocks().kinds);
+        assert_eq!(MorkAnnouncement::of_this_core().disagreement(&announcement), None);
     }
 
     #[test]
@@ -187,8 +135,8 @@ mod tests {
         assert_eq!(skewed(|theirs| theirs.build_id = [b'x'; MORK_BUILD_ID_BYTES]), None, "a build is not compared");
         assert_eq!(skewed(|theirs| theirs.protocol_digest ^= 1), Some(Decline::ProtocolDigest));
         assert_eq!(skewed(|theirs| theirs.worldgen_version += 1), Some(Decline::WorldgenVersion));
-        assert_eq!(skewed(|theirs| theirs.content.structural += 1), Some(Decline::StructuralContent));
-        assert_eq!(skewed(|theirs| theirs.content.full += 1), Some(Decline::FullContent));
+        assert_eq!(skewed(|theirs| theirs.content.structural += 1), None, "the client takes the server's content");
+        assert_eq!(skewed(|theirs| theirs.content.full += 1), None, "the client takes the server's content");
         let everything = |theirs: &mut MorkAnnouncement| {
             theirs.protocol_digest ^= 1;
             theirs.worldgen_version += 1;
@@ -218,14 +166,6 @@ mod tests {
             "the protocol digest: client 0x0123456789abcdef, server 0x0000000000000010"
         );
         assert_eq!(detail(|server| server.worldgen_version = 4), "the worldgen version: client 3, server 4");
-        assert_eq!(
-            detail(|server| server.content.structural = 2),
-            "the content's structural identity: client 0x0000000000000001, server 0x0000000000000002"
-        );
-        assert_eq!(
-            detail(|server| server.content.full = 0),
-            "the content's full digest: client 0xffffffffffffffff, server 0x0000000000000000"
-        );
     }
 
     #[test]
@@ -236,12 +176,8 @@ mod tests {
             change(&mut announcement);
             announcement.is_well_formed()
         };
-        assert!(!broken(|a| a.asset_pack_count = u32::try_from(MORK_MAX_ASSET_PACKS).expect("a few asset packs") + 1));
-        assert!(!broken(|a| a.asset_pack_count = 0), "a name past the count");
-        assert!(!broken(|a| a.asset_packs[0][0] = 0), "a counted asset pack without a name");
-        assert!(!broken(|a| a.asset_packs[0][1] = b' '), "a space is not printable name text");
+        assert!(broken(|_| {}));
         assert!(!broken(|a| a.build_id[MORK_BUILD_ID_BYTES - 1] = b'x'), "text after padding");
-        assert!(!broken(|a| a.block_kinds = 0));
-        assert!(!broken(|a| a.block_kinds = u32::MAX));
+        assert!(!broken(|a| a.build_id[0] = b'\n'), "a byte that is not printable");
     }
 }

@@ -16,9 +16,10 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use mork_capi::actors::ContentFailure;
 use mork_capi::state::{
-    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
-    MorkView,
+    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult,
+    MorkSessionState, MorkView,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -27,6 +28,7 @@ use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -159,6 +161,9 @@ pub struct ScriptedClient {
     block: Lent,
     session_block: Option<Lent>,
     content_block: Option<Lent>,
+    /// The unpacked assets the client's content is loaded with, if any: a load for a join's
+    /// content stage is made with them too.
+    assets: Option<PathBuf>,
     last_input_tick: u64,
     /// The inputs sent that the server has not yet said it applied, with when each was sent.
     unapplied: VecDeque<(u32, Instant)>,
@@ -244,6 +249,7 @@ impl ScriptedClient {
             block,
             session_block: None,
             content_block: None,
+            assets: None,
             last_input_tick: 0,
             unapplied: VecDeque::new(),
             applied_after: Vec::new(),
@@ -255,10 +261,17 @@ impl ScriptedClient {
     fn load_content(&mut self, assets: Option<&Path>) {
         let content = content_folder();
         let identity = self.core().seed_content(&content, &mut Untidy::default()).expect("the content is seeded");
-        let footprint = self
-            .core()
-            .content_footprint(identity, &content, assets, &mut Untidy::default())
-            .expect("the content is usable");
+        self.assets = assets.map(Path::to_path_buf);
+        self.load_identity(identity).expect("the content loads");
+    }
+
+    /// Loads the content `identity` from the cache into a new content block, with the client's own
+    /// files from the scenarios' content folder and its kinds from the client's assets, as the C
+    /// client does: measured first, then filled.
+    pub fn load_identity(&mut self, identity: MorkContentIdentity) -> Result<(), ContentFailure> {
+        let content = content_folder();
+        let assets = self.assets.clone();
+        let footprint = self.core().content_footprint(identity, &content, assets.as_deref(), &mut Untidy::default())?;
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it or is shut down.
@@ -268,12 +281,40 @@ impl ScriptedClient {
                 lent.layout.size(),
                 identity,
                 &content,
-                assets,
+                assets.as_deref(),
                 &mut Untidy::default(),
             )
         };
-        loaded.expect("the content loads");
+        loaded?;
         self.content_block = Some(lent);
+        Ok(())
+    }
+
+    /// Gives the content block back, which the core must take.
+    pub fn release_content(&mut self) {
+        assert_eq!(self.core().release_content(), MorkResult::Ok, "no session is open");
+        self.content_block = None;
+    }
+
+    /// Answers the join's content stage as the C client does: joins when the held content matches;
+    /// else releases it and loads the announced content, then joins, or declines with the load's
+    /// reason. The load's failure, if any.
+    pub fn answer_content_stage(&mut self) -> Option<ContentFailure> {
+        let view = self.view();
+        assert_eq!(view.state, MorkConnState::AwaitingContent);
+        let (matches, announced) = (view.held_content_matches, view.announcement.content);
+        if matches == 0 {
+            if self.content_block.is_some() {
+                self.release_content();
+            }
+            if let Err(failure) = self.load_identity(announced) {
+                let reason = MorkDecline::of_code(failure.decline as u32).expect("a decline's code");
+                assert_eq!(self.core().decline_join(reason), MorkResult::Ok);
+                return Some(failure);
+            }
+        }
+        assert_eq!(self.core().join(), MorkResult::Ok, "the held content is the announced");
+        None
     }
 
     /// The player this client plays as, for another client of the same player.
@@ -296,8 +337,18 @@ impl ScriptedClient {
     /// Loads the content again with the actor kinds from the unpacked assets of the build folder,
     /// so that the session can draw the other players; before any session is begun.
     pub fn load_actors(&mut self) {
-        assert_eq!(self.core().release_content(), MorkResult::Ok, "no session is open");
+        self.release_content();
         self.load_content(Some(&mork_test_support::assets::unpacked(STAMP_FILE)));
+    }
+
+    /// Has the client's later loads read the kinds from `assets`, or none.
+    pub fn use_assets(&mut self, assets: Option<&Path>) {
+        self.assets = assets.map(Path::to_path_buf);
+    }
+
+    /// The client's content cache.
+    pub fn cache_folder(&self) -> &Path {
+        self.cache.path()
     }
 
     /// The bytes this thread's heap holds after each of the content calls, a seed, a footprint, a
@@ -619,20 +670,62 @@ impl ScriptedClient {
         assert_eq!(self.core().trust(trusted), MorkResult::Ok);
     }
 
-    /// Joins the server at `address` as a player who trusts a server new to them, and waits for
-    /// the server's answer, a welcome or a decline; how long that took.
+    /// Joins the server at `address` as a player who trusts a server new to them, holds the
+    /// content it announces (`answer_content_stage`), and waits for the server's answer, a welcome
+    /// or a decline; how long that took.
     pub fn join(&mut self, address: SocketAddr) -> Duration {
         let started = Instant::now();
         self.connect(address);
-        let answered = |view: &MorkView| matches!(view.state, MorkConnState::Connected | MorkConnState::Declined);
-        self.pump_until("the server's key or its answer", |view| {
-            answered(view) || view.state == MorkConnState::Trusting
+        self.pump_until("the server's key, its content or its answer", |view| {
+            answered(view) || matches!(view.state, MorkConnState::Trusting | MorkConnState::AwaitingContent)
         });
         if self.view().state == MorkConnState::Trusting {
             self.trust(true);
+            self.pump_until("the server's content or its answer", |view| {
+                answered(view) || view.state == MorkConnState::AwaitingContent
+            });
+        }
+        if self.view().state == MorkConnState::AwaitingContent {
+            self.answer_content_stage();
         }
         self.pump_until("the answer to the join", answered);
         started.elapsed()
+    }
+
+    /// Goes on with a join under way, the player's trust answered: holds the content the server
+    /// announces once the join reaches its content stage, and waits for the server's answer.
+    pub fn finish_join(&mut self) {
+        self.pump_until("the server's content or its answer", |view| {
+            answered(view) || view.state == MorkConnState::AwaitingContent
+        });
+        if self.view().state == MorkConnState::AwaitingContent {
+            self.answer_content_stage();
+        }
+        self.pump_until("the answer to the join", answered);
+    }
+
+    /// Connects to `address` as a player who trusts a server new to them, and waits for the join's
+    /// content stage, or for the join to end before it.
+    pub fn reach_content_stage(&mut self, address: SocketAddr) {
+        self.connect(address);
+        let stage = |view: &MorkView| answered(view) || view.state == MorkConnState::AwaitingContent;
+        self.pump_until("the server's key or its content", |view| stage(view) || view.state == MorkConnState::Trusting);
+        if self.view().state == MorkConnState::Trusting {
+            self.trust(true);
+            self.pump_until("the server's content", stage);
+        }
+    }
+
+    /// Pumps until the view shows `state`, a failure among them, which `pump_until` takes for an error.
+    pub fn pump_to(&mut self, state: MorkConnState) -> &MorkView {
+        let started = Instant::now();
+        loop {
+            if self.view().state == state {
+                return self.view();
+            }
+            assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {state:?}: {:?}", self.view().state);
+            std::thread::sleep(PUMP_INTERVAL);
+        }
     }
 
     /// `join`, for a scenario that needs the server to welcome the player.
@@ -687,6 +780,11 @@ impl ScriptedClient {
             std::thread::sleep(PUMP_INTERVAL);
         }
     }
+}
+
+/// Whether the server has answered the join: welcomed or declined it.
+fn answered(view: &MorkView) -> bool {
+    matches!(view.state, MorkConnState::Connected | MorkConnState::Declined)
 }
 
 /// The notes of a scenario's cache, its client's own and tidied by it alone, which never has a file it
@@ -852,29 +950,45 @@ pub fn start_server_with(
 ) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
     let content = change(ServerContent { tick_hz, ..content });
-    start_server_on(content, link, &content_announcement(), &Credential::generate(), ANY_PORT)
+    start_server_on(content, link, shared(), &content_announcement(), &Credential::generate(), ANY_PORT)
 }
 
 /// A server on the content that announces `announcement` instead of what it is, to be
-/// joined by clients it does not agree with.
+/// joined by clients it does not agree with; it sends its own content to a client that asks.
 pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(content, None, announcement, &Credential::generate(), ANY_PORT)
+    start_server_on(content, None, shared(), announcement, &Credential::generate(), ANY_PORT)
 }
 
 /// A server that proves it holds `key`, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
 pub fn start_server_keyed(tick_hz: u32, key: &Credential, listen: SocketAddr) -> Server {
     let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(ServerContent { tick_hz, ..content }, None, &content_announcement(), key, listen)
+    start_server_on(ServerContent { tick_hz, ..content }, None, shared(), &content_announcement(), key, listen)
+}
+
+/// A server of the compiled content set `set`, not the scenarios' own: its shared content, which it
+/// announces and sends, and its `server.json`. Its announcement is `announce`'s change of its own.
+pub fn start_server_of(set: &str, announce: impl FnOnce(&mut MorkAnnouncement)) -> (Server, &'static SharedContent) {
+    let folder = mork_test_support::content::compiled(set);
+    // Each set's content is loaded once a process, and lives as long as the servers of it.
+    let served: &'static SharedContent =
+        Box::leak(Box::new(SharedContent::load(&folder).expect("the set's shared content loads")));
+    let content = ServerContent::load(&folder).expect("the set's server content loads");
+    let mut announcement = MorkAnnouncement::of_this_build(served);
+    announce(&mut announcement);
+    (start_server_on(content, None, served, &announcement, &Credential::generate(), ANY_PORT), served)
 }
 
 /// A free local port, for a server whose clients need not find it at an address they know.
 pub const ANY_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
 
+/// A server of `content` that runs on, and sends, the shared content `served`, and announces
+/// `announcement`.
 fn start_server_on(
     content: ServerContent,
     link: Option<LinkConditions>,
+    served: &SharedContent,
     announcement: &MorkAnnouncement,
     key: &Credential,
     listen: SocketAddr,
@@ -883,17 +997,17 @@ fn start_server_on(
     let options = ServerOptions {
         listen,
         content,
-        blocks: shared().table(),
-        worldgen: shared().worldgen(),
-        habitus_table: shared().actors().habitus_table(),
-        game_time_at_start_ms: u64::from(shared().time().day().start_ms()),
+        blocks: served.table(),
+        worldgen: served.worldgen(),
+        habitus_table: served.actors().habitus_table(),
+        game_time_at_start_ms: u64::from(served.time().day().start_ms()),
         link,
         stop_after_sessions: None,
         secret_seed: TEST_SECRET_SEED,
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    Server::start(options, key).expect("the server starts")
+    Server::start(options, served.payload(), key).expect("the server starts")
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

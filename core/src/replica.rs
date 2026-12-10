@@ -1142,6 +1142,7 @@ impl Replica {
             Event::Connected { .. }
             | Event::ActorsFrame { .. }
             | Event::Actor(_)
+            | Event::AwaitingContent
             | Event::Declined(_)
             | Event::Trust(_)
             | Event::Closed
@@ -1805,7 +1806,6 @@ impl Replica {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::announcement::MorkAnnouncement;
     use crate::content::tests_support::base_pump;
     use crate::session::{
         BLOCK_ALIGNMENT, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, Session, footprint, page_header,
@@ -1848,13 +1848,12 @@ mod tests {
     fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let world = crate::content::tests_support::test_shared();
         let table = world.table();
-        let announcement = MorkAnnouncement { block_kinds: table.kinds, ..MorkAnnouncement::default() };
-        let size = footprint(spec, &announcement).expect("accepted");
+        let size = footprint(spec, &table).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and never freed.
-        let session = unsafe { Session::init(block, size, spec, &announcement, &table, &world.worldgen()) };
+        let session = unsafe { Session::init(block, size, spec, &table, &world.worldgen()) };
         let session = session.expect("fits");
         // SAFETY: the one handle, and the block outlives it.
         let api = unsafe { ApiSide::new(session) };
