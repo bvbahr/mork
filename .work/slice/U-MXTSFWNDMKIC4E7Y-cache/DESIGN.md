@@ -1,7 +1,9 @@
 # Design
 
 Revised 2026-12-09 after the design review (scratchpad `U-MXTSFWNDMKIC4E7Y-design-review.md`, against main at
-f61b9208); the account of today's code is checked again at 75503925.
+f61b9208); the account of today's code is checked again at 75503925. Revised 2026-12-10 with the owner's answers
+of 2026-12-09 (asset-source: own-install; content-reach: per-server; "The owner's answers" below), and checked
+against main at e7382431, with tasks 1 to 3 merged.
 
 ## Problem
 
@@ -139,7 +141,8 @@ across each fill") say one thing. What is missing is a test of the whole load: `
 computes the identity and the kinds' files on the heap and keeps its record (`Held`) inside `Actors`, in the
 process block. So the rule stands as written: a content load leaves no net heap; parse trees, file texts and file
 lists are freed before it returns, and what it made is in the content block or in the core's fixed record of it.
-Task 3 adds the test at the C API: footprint, load and release under the counting allocator, net zero.
+Task 3 added the test through the C API: footprint, load and release under the counting allocator, net zero, with
+and without the kinds (`server/tests/allocation.rs#a_content_footprint_fill_and_release_each_leave_no_net_heap`).
 
 ### 2. Asset packs: a sorted set of digests
 
@@ -182,6 +185,13 @@ and built the null asset folder below; task 5 sends the decline.
 A server of other asset packs now differs in the full digest only, so it is a `FullContent` decline until task 5
 retires it.
 
+**Asset packs come with the install** (asset-source, owner, 2026-12-09: own-install, "KISS for now"). The player's
+install holds the asset packs, unpacked by mork-assets as today; nothing in this slice downloads one, and a server
+never sends one, so what a server sends stays JSON (D-KLDRXVXUNT5YLWRL). A server's content that wants an asset pack
+the install lacks, or holds at another digest, is declined with `AssetPackMissing`, whose text tells the player to
+install the game's art again or ask the server's host which version it runs. The owner expects a later feature to
+streamline getting the art; it is not designed here.
+
 **The asset folder rule.** A null `assets_dir` is the client stating it draws no actors: the headless client, and a
 backend without actor shaders (D3D11, B-6AIAUXWVSCGRCF5S). Its load holds everything but the kinds, and it joins
 any server; the server stays authoritative over actors it does not draw. A folder that is given is held to the
@@ -222,7 +232,8 @@ The content block holds everything the client's loaded content becomes (D-VJ4AJB
   any session is open or ending is `BadState`, no longer only one with actors, and so is releasing it while the view
   shows `Connecting` or `Closing`, as a connect the net task may not have taken yet reads the held identity
   (task 3, `mork_core_content_release`'s doc). `mork_core_connect` with no content held is
-  `BadState`: the net task judges the announcement against the held identity, which the API thread sets.
+  `BadState`: the net task judges the announcement against the held identity, which the API thread sets. Both
+  rules rest on that read alone, and task 5, which ends it, drops them (part 4, the fetch).
 - A load with a null `assets_dir` holds everything but the kinds (part 2's rule), and a session spec with actors is
   then `BadState`; the C client chooses the argument it passes in `actors_scene_assets`
   (`client/src/actors_scene.c`).
@@ -247,8 +258,10 @@ The content block holds everything the client's loaded content becomes (D-VJ4AJB
   retry fetches again.
 - The server's memory is its own block (D-NQZOY45L24TQMRQ7); it builds its options from `SharedContent` as above.
 
-Until part 4, the C client loads its block from its own `--content` folder before it connects, and judges the
-server against the held identity, which keeps task 3 shippable alone.
+As built (task 3), the C client loads its block from its own `--content` folder before it connects
+(`client/src/launch.c#host_load_content`), and the net task judges the announcement against the held identity,
+which `mork_core_connect` copies into its command. Task 4 keeps that order, loading by identity from the cache; task
+5 moves the load after the announcement.
 
 ### 4. The client's content cache and the join's content stage
 
@@ -257,22 +270,29 @@ plays only its own content, now loaded through the cache; the second lets it tak
 
 #### The cache
 
-**What and where.** An entry is one file, the payload of part 1, named by the content's full digest and the
-protocol digest it is laid out for: `<cache>/content/<owner>/<full digest hex>.<protocol digest hex>`. The owner is
-the server's key fingerprint for content a server sent, and `install` for the client's own (content-reach's
-per-server option; under either shared option the owner level goes). The fingerprint is written as its 32 bytes in
-64 lowercase hex digits with no separator, as a digest is everywhere else in a cache path: `Fingerprint::text` is
-the form for reading, eight groups with spaces, and spaces stay out of paths. A fingerprint comes from a TLS
-handshake in which the server proved its key (D-PGXHPDFUMPM7NPDX), so no server can claim another's folder. The
-protocol digest in the name keeps two builds on one cache from reading each other's layout; an old build's entries
-age out under the bound. It sits beside mork-assets' `<cache>/<sha256>/<file>` under the same root, whose names are
-all 64 hex digits, so `content` collides with none.
+**What and where.** An entry is one file, the payload of part 1, named by the content's full digest and the protocol
+digest it is laid out for: `<cache>/content/<owner>/<full digest hex>.<protocol digest hex>`. The owner is the
+server's key fingerprint for content a server sent, and `install` for the client's own. The fingerprint is written as
+its 32 bytes in 64 lowercase hex digits with no separator, as a digest is everywhere else in a cache path:
+`Fingerprint::text` is the form for reading, eight groups with spaces, and spaces stay out of paths. A fingerprint
+comes from a TLS handshake in which the server proved its key (D-PGXHPDFUMPM7NPDX), so no server can claim another's
+folder. The protocol digest in the name keeps two builds on one cache from reading each other's layout; an old build's
+entries age out under the bound. It sits beside mork-assets' `<cache>/<sha256>/<file>` under the same root, whose
+names are all 64 hex digits, so `content` collides with none.
 
-**The cache folder.** `MorkConfig` gains `cache_dir`, read once at init, which the client fills from `--cache` or
-from `mork_core_cache_folder`, as it fills `player_dir` (D-GFA2WEPZTFD5MWA7). `core/src/folders.rs#cache_folder`
-gains a Windows branch, `%LOCALAPPDATA%\mork`, tested beside `the_player_folder_is_under_appdata`; today it reads
-only `XDG_CACHE_HOME` and `HOME`, which a Windows client usually lacks. A client with no cache folder and no
-`--cache` fails to start, as one with no player folder does (`client/src/launch.c`: "give one with --cache").
+**Each server's content is kept apart** (content-reach, owner, 2026-12-09: per-server). An entry a server sent is
+read only for a join to that server; the `install` entries are read for any join. So a server can change what a
+player sees on that server alone, which it decides anyway, and the content identity, a 64-bit FNV-1a fold
+(D-SVTMN53MHEW7BS6X), stays a check between honest peers and is never taken as proof across servers. The cost is
+that servers of the same non-base content each send it once; task 5 measures the bytes of a fetch.
+
+**The cache folder.** `MorkConfig` gains `cache_dir`, read once at init, which the client fills from `--cache` or from
+`mork_core_cache_folder(out, capacity)`, the counterpart of `mork_core_player_folder`, as it fills `player_dir`
+(D-GFA2WEPZTFD5MWA7: a path the contract states is the core's, written whole into a buffer the caller lends).
+`core/src/folders.rs#cache_folder` gains a Windows branch, `%LOCALAPPDATA%\mork`, tested beside
+`the_player_folder_is_under_appdata`; today it reads only `XDG_CACHE_HOME` and `HOME`, which a Windows client usually
+lacks. A client with no cache folder and no `--cache` fails to start, as one with no player folder does
+(`client/src/launch.c`: "give one with --cache").
 
 **Keyed by the full digest.** The cache holds content to run, and the handshake requires the full digest to match,
 so the full digest is the key. The structural identity still keys what a world's stored data depends on: the save
@@ -291,18 +311,24 @@ does not verify, and never keeps it.
 floor of 4. Recency is the entry's modification time, set at every load. The bound is enforced at placing only:
 placing past it removes the oldest files under `<cache>/content/`, entries of any owner or protocol and leftover
 partial files alike, but no partial file younger than an hour (a write takes milliseconds; an older one is a
-crash's leftover). An entry another process holds may be removed: a loaded block reads no file, so that costs a
+crash's leftover), and then an owner's folder it left empty, so that servers joined once leave no folders behind.
+An entry another process holds may be removed: a loaded block reads no file, so that costs a
 later fetch, not a fault.
 
 **Seeded from the client's own folder.** At start the client places its own `--content` folder through one call,
-`mork_core_content_cache_folder(core, content_dir, out_identity)`: it loads the folder through the one load and
+`mork_core_content_seed(core, content_dir, out_identity)` (named for what it does, as `mork_core_cache_folder` is
+the folder's name): it loads the folder through the one load and
 places the payload as an `install` entry, replacing an entry of that identity (the folder is the player's own
 install), and returns the identity. A fresh client joining a base-content server, and single-player
 (D-B55FU43Y54ZJ5EEM: the same install on loopback), then fetch nothing.
 
 **Loaded one way.** The content block is always loaded by identity: `mork_core_content_footprint` and
 `_content_load` take the core, an identity, the client's own content folder (for its local files) and the asset
-folder, and read the shared content from the cache entry. One path to a loaded block, whatever filled the cache.
+folder, and read the shared content from the cache entry. The entry is looked up under `install` and, while a
+join's content stage is open (`AwaitingContent`, part 4's fetch), under the announcing server's fingerprint, which
+the core took from the handshake; no call names an owner, so the client cannot reach one server's entry for
+another. One path to a loaded block, whatever filled the cache. `client.json` and the client's other local files
+are read from `content_dir` alone, by both `mork_core_load_settings` and the content load, and never from the cache.
 
 **What a server can send is closed (D-KLDRXVXUNT5YLWRL).** A payload and an entry hold `SharedContent`'s files
 only, which are JSON read with `deny_unknown_fields`. Every local file, the UI script (`ui.json` and the Luau it
@@ -320,46 +346,63 @@ digest and the worldgen version as today. Content is then not judged equal or no
    holding the payload's length, then the payload, bounded by `Tag::trailing_len` to `MAX_SHARED_CONTENT_BYTES` as
    `ChunkState` is to its bound, and read in place. No file name comes off the wire, and a new shared file is sent
    by construction. The net thread buffers it in the join's scratch, verifies it through the one load, and places
-   it. A payload that does not load in this build is declined with `ContentUnusable` ("this client cannot run
-   this server's content"); one that loads as another identity than announced with `ContentMismatch` ("the server
-   sent content that is not what it announced"). Either way nothing is placed. One `ContentWant` a connection; a
-   second is a protocol breach.
+   it under the server's fingerprint. A payload that does not load in this build is declined with
+   `ContentUnusable` ("this client cannot run this server's content"); one that loads as another identity than
+   announced with `ContentMismatch` ("the server sent content that is not what it announced"), the announced and
+   the sent identities written to the client's log (D-WKXBE4UQWRSC7MZS). Either way nothing is placed. One
+   `ContentWant` a connection; a second is a protocol breach.
 3. The core's view shows the state `AwaitingContent` with the announcement. The C client releases its content block
    if it holds another identity (no session is open), sizes and loads one for the announced identity, and calls
    `mork_core_join(core)`, which sends Join and is `BadState` unless the held identity is the announced one. A load
    that fails hands its out `MorkDecline` (part 3) to `mork_core_decline_join(core, decline)`, which sends
-   `Declined` with it, or ends the connection without one for `MorkDecline_None`.
+   `Declined` with it, or ends the connection without one for `MorkDecline_None`. A wanted asset pack that the
+   given asset folder lacks, or holds at another digest, is such a failure: the load sets `AssetPackMissing`
+   (part 2's rule, as task 3 built it), and the join is declined with it; nothing is fetched.
 4. Only then does the server ask the sim for a seat, so a client fetching content holds no seat, as a client that
    declines holds none today.
+
+**Connect needs no content.** The net task no longer reads the held identity, so `mork_core_connect` with no
+content held is no longer `BadState`, and `mork_core_content_release` no longer refuses while the view shows
+`Connecting` or `Closing`: both rules (part 3) guarded that read. Release stays `BadState` while a session is open
+or ending, and a session still needs held content of the announced identity. The C client opens its world and its
+actors' scenes once the content is held, after `AwaitingContent`, not at start.
 
 **The fetch's bytes on the client (D-VJ4AJBXXRDPTBKNA).** The payload is held in the join's scratch on the net
 thread, which already reads and writes the pins, bounded by `MAX_SHARED_CONTENT_BYTES`; the one load's parse is the
 transient heap of a load; all of it is freed before `Join` is sent. An allocation test covers a join with a fetch.
 
-**The server.** It reads its shared files once at start into a payload, loads them through `from_payload`, and
-keeps the payload in its block to send (D-NQZOY45L24TQMRQ7: a size known at start). It writes the payload to the
-stream from the block after the message's fixed body, not through a per-connection copy, so serving content
-allocates nothing past what a connection already does.
+**The server.** It reads its shared files once at start through `SharedContent::load`, as today
+(`server/src/main.rs#options`), and keeps the payload in its block (`server/src/block.rs#Shared`) to send
+(D-NQZOY45L24TQMRQ7: a size known at start), handed to it beside `ServerOptions`, which stays `Copy`. It writes
+the payload to the stream from the block after the message's fixed body, not through a per-connection copy, so
+serving content allocates nothing past what a connection already does.
 
 **The server's patience.** `server.json` gains `content_patience_ms`, from Announce to `Join` or `Declined`,
 within 1 000 to 120 000 ms: long enough for a fetch at the bandwidth budget and a client's load, short enough that a
 client that never joins frees its place. `join_patience_ms` stays what its doc says, from asking for a seat to the
 sim's answer. Today nothing bounds that wait but QUIC's idle timeout, which a client that keeps the connection
-alive never trips. `server.json` also gains `max_joining`, how many connections may be between Announce and
-admission at once (each may ask for the content); the server accepts no further connection until one of those is
-admitted, declined or out of patience, and a waiting client sees its own connect time out.
+alive never trips. `server.json`'s `capacity` also gains `joins_in_flight`, how many connections may be between
+Announce and admission at once (each may ask for the content), named and bounded as its other capacities are
+(`capacity.pending_joins` stays the joins waiting for the next tick, which come after); the server accepts no
+further connection until one of those is admitted, declined or out of patience, and a waiting client sees its own
+connect time out.
 
 **Declines.** `Decline::StructuralContent` and `Decline::FullContent` are retired: a client no longer declines
 content for differing, it takes the server's, and schema skew is now a `ProtocolDigest`. Their numbers stay unused,
 as codes are appended and never renumbered; `ContentMismatch` is appended, with its text in `declines.json`, as
-task 3 appended `AssetPackMissing` and `ContentUnusable` with theirs. With gaps in the codes, `Decline::index` (`self as usize - 1`)
-goes: `MORK_DECLINE_TEXTS` is sized by the highest code, a code indexes its own slot, retired codes keep empty
-slots, and a test holds that every live code has a text and every retired one none.
+task 3 appended `AssetPackMissing` and `ContentUnusable` with theirs; `MorkDecline` and `declines.json` lose the two
+retired entries. With gaps in the codes, `Decline::index` computes what its doc already says, a reason's place in
+`all()`, not `self as usize - 1`, for the server's counts (`server/src/stats.rs#sessions_declined`). The client's
+texts are already indexed by code (`capi/src/settings.rs#MorkSettings::from_content`); `MORK_DECLINE_TEXTS` becomes
+the highest code plus one in place of `Decline::all().len() + 1`, retired codes keep empty slots, and a test holds
+that every live code has a text and every retired one none.
 
 **The announcement sheds what the content now says.** `MorkAnnouncement::disagreement` judges the protocol and the
 worldgen version only, and `of_this_core` loses its content argument. `asset_packs` and `block_kinds` leave the
 announcement: once the client holds the server's content they restate `assets.json` and the palette, and
-`core/src/session.rs`'s check of the palette against `block_kinds` reads the held content instead. The ALPN's
+`core/src/session.rs#Session::init`'s check of the palette against `block_kinds`, and the session's `kinds`, read
+the held content instead. `MORK_MAX_ASSET_PACKS` and `MORK_ASSET_PACK_NAME_BYTES` go with the field, and the C
+client's log of the announcement (`client/src/visit.c`) names the build and the full digest. The ALPN's
 pinned start (the tag, the build id and the protocol digest) does not move.
 
 ### 5. Scenario tests
@@ -373,12 +416,15 @@ In `server/tests/scenarios/` (a new `cache.rs` beside `handshake.rs`), each agai
 - **Another server's content:** a client seeded from the base set joins a server of the `skewed` set, fetches it,
   and plays on the server's palette (held identity, the block table in `mork_core_content`).
 - **Seeded:** a client seeded from the base set joins a base server with no fetch.
+- **Per server:** a client that fetched the `skewed` set from one server fetches it again from a second server of
+  the same set, though the cache holds that identity; the cache then holds an entry under each server's fingerprint.
 - **Refusal:** a server announcing an identity its payload does not have (`start_server_announcing` with a changed
   full digest) is declined with `ContentMismatch`, and the cache gains no entry.
 - **Unusable:** a payload that does not load in the client's build (a scripted server sending a value past a bound)
   is declined with `ContentUnusable`, and the cache gains no entry.
-- **Missing asset pack:** under asset-source's own-install, a client whose given asset folder lacks a wanted pack
-  declines with `AssetPackMissing`; the test reads the decline code and the load's `why`, which names the pack.
+- **Missing asset pack:** a client whose given asset folder lacks a pack the server's content wants declines with
+  `AssetPackMissing` and fetches no asset pack; the test reads the decline code and the load's `why`, which names
+  the pack.
 - **No asset folder:** a client loading with a null `assets_dir` joins and holds no kinds.
 - **Closed fetch (D-KLDRXVXUNT5YLWRL):** a server whose folder has another `ui.json`, UI script and `client.json`
   sends none of them; the client's held local content and UI script are its own folder's.
@@ -395,19 +441,21 @@ Core and C API tests, in their tasks:
 
 - **Reordering changes no identity:** two `assets.json` texts listing the same asset packs in different orders
   parse to equal identities.
-- **The eviction bound:** placing past `content_cache_entries` removes the oldest by modification time, leaves a
-  young partial file, and a load refreshes an entry's time.
+- **The eviction bound:** placing past `content_cache_entries` removes the oldest by modification time, of any
+  owner, leaves a young partial file and removes an owner's folder it emptied, and a load refreshes an entry's time.
+- **Owners kept apart:** an entry placed under one server's fingerprint is not found for another server, and an
+  `install` entry is found for any.
 - **The cache folder on Windows:** `%LOCALAPPDATA%\mork`, beside `the_player_folder_is_under_appdata`.
-- **C API:** a content load leaves no net heap; release is `BadState` while any session is open; connect with no
-  content is `BadState`; a join before the announced content is held is `BadState`; each failure of part 3's table
-  sets its `MorkDecline`.
+- **C API:** a content load leaves no net heap; release is `BadState` while any session is open (task 3); connect
+  with no content held is accepted, and release during `Connecting` is not refused (task 5); a join before the
+  announced content is held is `BadState`; each failure of part 3's table sets its `MorkDecline` (task 3).
 
 ### 6. Splitting
 
 PLAN.md: 1 one-load, 2 asset-packs, 3 content-block, 4 content-cache, 5 content-fetch, in that order. 2 runs before
 3, as both rewrite `capi/src/actors.rs`'s load (the stamp check; the whole held record). Each is shippable alone and
-leaves main a game two players can play. 4 waits on content-reach (its layout), 5 on asset-source; 1 to 3 wait on
-no call.
+leaves main a game two players can play. 1 to 3 are merged; the owner answered the calls 4 and 5 waited on
+(2026-12-09), so no task waits on the owner.
 
 ## Alternatives considered
 
@@ -433,10 +481,12 @@ no call.
 ## Risks & open questions
 
 - **The identity is a 64-bit FNV-1a fold, not collision resistant** (D-SVTMN53MHEW7BS6X): a server can forge a
-  chosen digest in at most about 2^32 work. Call content-reach. Under per-server the content identity stays a check
-  between honest peers, not proof against a hostile one: anything that later treats a digest as proof across
-  origins (third-party packs, a shared cache, a mod listing) must first replace it. The cache's decision record and
-  `core/src/identity.rs`'s doc say so.
+  chosen digest in at most about 2^32 work, as FNV-1a is invertible step by step. Per-server (the owner's answer)
+  takes the shared store away instead of defending it, so this slice needs no other digest: the content identity
+  stays a check between honest peers, not proof against a hostile one. Anything that later treats a digest as
+  proof across origins (third-party packs, a shared cache, a mod listing) must first replace it, for which SHA-256
+  by `ring`, which the core already links for key fingerprints, is at hand; the cache's layout would not change.
+  The cache's decision record and `core/src/identity.rs`'s doc say so.
 - **`client.json` names the block the player places** by key. A server whose content lacks it makes the client's
   content unusable there (`ContentUnusable`) until the spawn kit (slice 10) gives the build block to the server.
 - **The C client's start moves**: content is loaded after the announcement, not before connecting
@@ -476,50 +526,20 @@ engineering; they are decided here. The owner may still overrule any of them.
   "caches" are caches of a world's data (D-X64KZJS6PXJEYSZI's client chunk cache), which stay checked against the
   structural identity; the record is reworded to say so.
 
-## Calls for the owner
+## The owner's answers
 
-The owner's sheet: `drive-calls/2026-12-09-cache.ask.json` on the dert shelf. Each call is named by its id there.
+On the sheet `drive-calls/2026-12-09-cache.ask.json`, answered 2026-12-09. Each call is named by its id there.
 
-**asset-source: Where does a missing asset pack come from?** (The milestone's plan leaves this for the start of
-this slice.) An asset pack is a bundle of the game's art. A server's content names the asset packs it needs.
-
-- **own-install (recommended): from the player's own install.** The game ships with the base art, as today. If a
-  server needs an asset pack the install lacks, or has in another version, the client does not join and says which
-  one. A client with no art folder at all still joins and draws no characters, as today (the headless client, and
-  graphics that cannot draw characters yet). A server never makes a client download anything.
-- download: the client downloads it from the game's release page on GitHub and checks it. The game needs a
-  downloader of its own, and a first join that lacks a pack fails when GitHub is down.
-- server-sends: the server sends it. Megabytes on a first join, every server must hold the art, and it widens the
-  owner's rule that a server sends only JSON and CEL (D-KLDRXVXUNT5YLWRL): clients would read art files a server
-  chose.
-
-Why own-install: this milestone has only the base art, so a missing pack means a broken install, and a download path
-would be built for nobody. The question returns with third-party art in the moddable milestone. Under own-install,
-the plan's "asset-pack fetch" becomes "asset packs come with the install".
-
-**content-reach: How far does content sent by one server reach?** A client keeps the content a server sends so it
-need not fetch it again. Content is only data, never script (D-KLDRXVXUNT5YLWRL). But the number that names a set of
-content is a simple checksum: fine between honest machines, cheap for a hostile server to fake. A server you joined
-once could send altered content under the name of content another server uses.
-
-- **per-server (recommended): keep each server's content apart.** What a server sends is used only on that server.
-  The install's own content is kept too and used wherever a server runs the same. A server can then change only what
-  you see on that server, which it controls anyway. Cost: servers that run the same non-base content each send it
-  once (expected small; task 5 measures it). The checksum stays a check between honest machines, and the record
-  will say it must not be used as proof.
-- shared-crypto: one shared store, with a cryptographic digest in place of the checksum. Sound, and servers with the
-  same content share one copy. More work in this slice: the identity, the announcement and the C header change.
-- shared-checksum: one shared store with today's checksum. Nothing to build now. A hostile server can quietly change
-  the numbers you play by on another server until the copy ages out, and nobody is told. A cryptographic digest
-  would go on the backlog.
-
-Why per-server: it removes the shared thing instead of defending it, as the owner's rule on scripts does.
-shared-crypto stays possible later without redoing the cache.
-
-For the engineer, not the sheet: the identity is a 64-bit FNV-1a fold (D-SVTMN53MHEW7BS6X), which a server can
-forge to a chosen digest in at most about 2^32 work, as FNV-1a is invertible step by step. Under shared-crypto the
-digest would be SHA-256 by `ring`, which the core already links for key fingerprints, kept whole as `Fingerprint`
-keeps it, and the ALPN would not move.
+- **asset-source: own-install.** A missing asset pack comes from the player's own install: the game ships with
+  its art, and a server's content that wants an asset pack the install lacks, or has in another version, is
+  declined with `AssetPackMissing`, naming the pack (part 2, "Asset packs come with the install"; part 4's step 3).
+  A client with no asset folder joins and draws no characters, as before. The owner: "we'll likely add a feature
+  at some point to streamline all of this, but KISS for now". This milestone has only the base art, so a missing
+  pack is a broken install; the question returns with third-party art in the moddable milestone.
+- **content-reach: per-server.** Each server's content is cached separately: an entry a server sent is read only
+  for joins to that server, and the install's own entries for any (part 4, "Each server's content is kept
+  apart"). It removes the shared store instead of defending it, as the owner's rule on scripts removes pushed code
+  (D-KLDRXVXUNT5YLWRL), so the content identity needs no cryptographic replacement in this slice (Risks).
 
 ## Proposed amendments
 
@@ -546,26 +566,28 @@ Each is made by the lead on main as its task lands.
   every kind's habitus, the kinds, the identity and the client's references resolved against them; `MorkConfig`
   carries no content; releasing it while any session is open is an error; the footprint and load name the decline;
   it is loaded from the cache by identity (task 4); a fetch's bytes are the join's transient scratch on the net
-  thread (task 5); the no-net-heap rule is held by a test of the whole load through the C API.
+  thread, and the release contract loses its `Connecting` and `Closing` clause, as `Command::Connect` no longer
+  borrows the held identity (task 5); the no-net-heap rule is held by a test of the whole load through the C API.
 - **D-6APLHSJFZUOZ2F3A** (task 3): its last Consequence becomes: the client's own "no unpacked assets" line stays
   product output, for a client with no asset folder, which joins and draws no actors; a folder given but lacking a
   wanted pack declines the join with `AssetPackMissing` (task 5).
 - **D-HH3NYQT5LVTDT3SP** (task 1, then 5): the protocol digest covers the shared files' schema, so schema skew is a
   `ProtocolDigest` decline (task 1); the content stage between Announce and Join (`ContentWant`, the
   `SharedContent` message, the `AwaitingContent` state, `mork_core_join`, `mork_core_decline_join`),
-  `content_patience_ms` and `max_joining`; `StructuralContent` and `FullContent` retired, `ContentMismatch` appended
-  (task 5; `AssetPackMissing` and `ContentUnusable` by task 3),
-  the text table indexed by code; `asset_packs` and `block_kinds` leave the announcement (task 5).
+  `content_patience_ms` and `capacity.joins_in_flight`; `StructuralContent` and `FullContent` retired,
+  `ContentMismatch` appended (task 5; `AssetPackMissing` and `ContentUnusable` by task 3), codes kept with gaps;
+  connect judges no content; `asset_packs` and `block_kinds` leave the announcement (task 5).
 - **D-NQZOY45L24TQMRQ7** (task 5): the server's block holds its shared content's payload, sent from there.
 - **D-WBK5FRXWG7ZVCJJW** (tasks 4 and 5): the new words: the content cache, a cache entry, the payload, the content
   stage; a join is declined, while a cache entry that does not verify is refused (malformed input).
 - **The milestone's PLAN 5c**: "hashed into the identity in place of their names" becomes "into the full digest"
-  (asset packs count as tuning); and when asset-source is answered own-install, its title "content cache and
-  asset-pack fetch" and "their contents are hashed" are restated: asset packs come with the install, and their
-  contents are identified by the archives' digests.
-- **The cache's decision record** (harvested, task 4) and `core/src/identity.rs`'s doc: the content identity is a
-  check between honest peers, not proof against a hostile one; nothing may treat a digest as proof across origins
-  until it is replaced by a cryptographic one.
+  (asset packs count as tuning, harvested at task 2); and, asset-source answered own-install (2026-12-09), its title
+  "content cache and asset-pack fetch" and "their contents are hashed" are restated: asset packs come with the
+  install, and their contents are identified by the archives' digests.
+- **The cache's decision record** (harvested, task 4) and `core/src/identity.rs`'s doc: the content cache keeps
+  each server's content apart (content-reach: per-server, owner, 2026-12-09); the content identity is a check
+  between honest peers, not proof against a hostile one; nothing may treat a digest as proof across origins until
+  it is replaced by a cryptographic one.
 
 No amendment: D-4YGMDV6C6WHJW46H and D-6APLHSJFZUOZ2F3A's placing (the build tools keep `placing`, and the payload is
 the one artefact a server sends); D-GFA2WEPZTFD5MWA7 (the cache folder is a core fact already, gaining Windows'
@@ -587,5 +609,20 @@ Stale:
 - The same note's "validate runs once, at parse" describes the remedy, not the code, which validates three times.
 - B-H7WQF7SAJOMQ55JR's "the records disagreed" on a load leaving no net heap: the records agree today (part 1);
   what was missing was a test of the whole load.
-- `capi/src/actors.rs`'s module comment, "the content block stands in for slice 5's", is a code comment that
-  task 3 replaces.
+- `capi/src/actors.rs`'s module comment, "the content block stands in for slice 5's", was a code comment that
+  task 3 replaced (done).
+
+Checked again at e7382431, against what tasks 4 and 5 build on (2026-12-10). Stale in this design, and fixed:
+- `Decline::index` was to go because the decline texts index by it; they index by code already
+  (`MorkSettings::from_content`), and its user is the server's counts (`server/src/stats.rs`). Part 4 says so.
+- `max_joining` stood beside `server.json`'s capacities, which live in `capacity` with no `max_` prefix
+  (`capacity.pending_joins`); it is `capacity.joins_in_flight`.
+- The seeding call `mork_core_content_cache_folder` read as the cache folder's name beside
+  `mork_core_cache_folder`; it is `mork_core_content_seed`.
+- PLAN step 4's handoff named `mork_core_settings`; the call is `mork_core_load_settings`.
+- "Keeps the payload in its block": the server's options (`ServerOptions`) are `Copy`; the payload goes in
+  `server/src/block.rs#Shared` beside them.
+- The announcement's `block_kinds` is also the session's `kinds` (`Session::init`), and `asset_packs` is logged by
+  `client/src/visit.c` and bounded by two header constants; part 4 names them.
+- The release and connect rules of part 3 rest on `Command::Connect` borrowing the held identity, which task 5
+  ends; part 4 drops them with it.

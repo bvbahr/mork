@@ -7,13 +7,14 @@ changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 ## Steps
 
-Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset-source own-install ("KISS for now; a feature to streamline it may come later") and content-reach per-server. Tasks 4 and 5 are free of the owner; under the tandem drive (CLAUDE.local.md) they run in the depth slot, pulled by the milestone's handshake criterion.
-- [ ] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`); a review of DESIGN.md after the answers are folded in
+Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset-source own-install ("KISS for now; a feature to streamline it may come later") and content-reach per-server, folded into DESIGN.md on 2026-12-10 ("The owner's answers"). Tasks 4 and 5 are free of the owner; under the tandem drive (CLAUDE.local.md) they run in the depth slot, pulled by the milestone's handshake criterion.
+- [x] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`, 2026-12-09), folded into DESIGN.md and this plan (2026-12-10)
+- [ ] A review of DESIGN.md after the answers are folded in (the lead, through pi)
 - [x] 1. one-load
 - [x] 2. asset-packs
 - [x] 3. content-block
-- [ ] 4. content-cache (content-reach for the layout)
-- [ ] 5. content-fetch (asset-source for the missing asset pack)
+- [ ] 4. content-cache (per-server layout)
+- [ ] 5. content-fetch (own-install: a missing asset pack declines)
 - [ ] Slice close: evidence per criterion, the perf lines, the amendments harvested
 
 ## Children
@@ -100,45 +101,90 @@ the split on the reference machine (backlog).
 
 ### 4. content-cache: the cache, filled from the client's own folder (DESIGN part 4, the cache)
 Changes:
-- `core/src/folders.rs#cache_folder`: `%LOCALAPPDATA%\mork` on Windows, with its test.
-- New `core/src/content/cache.rs`: the entry's name and owner level (per content-reach), placing by one rename, loading by
-  identity (verified; a mismatch removes the entry), the bound by modification time and the partial-file rule.
-- `capi`: `MorkConfig::cache_dir`; `mork_core_cache_folder`; `mork_core_content_cache_folder`; content footprint
-  and load by identity, reading the shared content from the entry.
+- `core/src/folders.rs#cache_folder`: `%LOCALAPPDATA%\mork` on Windows, tested beside
+  `the_player_folder_is_under_appdata`; the module doc names the client's content cache among its users.
+- New `core/src/content/cache.rs`: an entry's path, `<cache>/content/<owner>/<full digest hex>.<protocol digest
+  hex>`, whose owner is `install` or a server's fingerprint in 64 lowercase hex digits (content-reach: per-server);
+  placing only a payload the one load verified as its key, written as `<name>.partial-<process id>` and renamed
+  onto its name; finding an identity under `install` and under one given server's fingerprint, never another
+  server's; loading an entry through `SharedContent::from_payload`, comparing its identity and removing an entry
+  that does not load as its key; the bound, enforced at placing, over every owner's entries and partial files by
+  modification time, keeping partial files younger than an hour and removing an owner's folder it emptied; a load
+  setting an entry's modification time.
+- `core/src/content/client.rs`, `content/local/client.libsonnet`: `client.json` gains `content_cache_entries`, held
+  to a mechanism bound with a floor of 4.
 - `core/src/identity.rs`'s doc: `structural` keys saves and is what a world's data caches are checked against; the
-  content cache is keyed by `full`; the content identity is a check between honest peers, not proof against a
-  hostile one.
-- `client.json`: `content_cache_entries`. The C client: `--cache`, failing to start without a cache folder; it seeds
-  the cache from its `--content` folder at start and loads by identity; the crowd and doll close-up scenes too.
-- Handoff from task 3: `client.json` is read from the `--content` folder by both `mork_core_settings` and the
-  content load, as task 3 left it; parting the cache from the client's own content, task 4 says which folder each
-  reads.
-Holds: a client still plays only its own content, now through the cache. `MORK_API_DIGEST` moves.
-Shown by: tests of placing and loading by identity, of a changed entry removed at load, of the eviction bound (the
-oldest by modification time, a young partial file kept, a load refreshing an entry's time), of two placings of one
-key, of the closed fetch's half (an entry holds only `SharedContent`'s files; local files come from the client's
-folder), and of the Windows cache folder; CI green on both jobs.
-Perf: start time with the seeding placing; the parses at start (seed, footprint, load) in the client's marks.
+  content cache is keyed by `full`, each server's content apart; the content identity is a check between honest
+  peers, not proof against a hostile one.
+- `capi`: `MorkConfig::cache_dir`, read once at init; `mork_core_cache_folder(out, capacity)`, as
+  `mork_core_player_folder`; `mork_core_content_seed(core, content_dir, out_identity)`, which loads the folder's
+  shared content through the one load and places it as an `install` entry, replacing one of that identity;
+  `mork_core_content_footprint` and `_content_load` take the core and an identity besides `content_dir` and
+  `assets_dir`, and `capi/src/actors.rs#ContentFiles::read` reads the shared content from the identity's entry and
+  `client.json` from `content_dir`. An entry missing or no longer its key fails them with `MorkDecline_None`
+  (DESIGN part 3's table). `MORK_API_DIGEST` moves.
+- The C client (`client/src/launch.c`, `launch.h`, `window_main.c`, `headless_main.c`): `--cache`, else
+  `mork_core_cache_folder`, failing to start without one ("give one with --cache"); `host_load_content` seeds the
+  cache from `--content` and loads by the seeded identity, still before connecting.
+- `server/tests/support/mod.rs`: the scripted client gets a cache folder of its own per test.
+- The handoff from task 3 settled (DESIGN part 4, "Loaded one way"): `client.json` and the other local files are
+  read from `content_dir` alone, by `mork_core_load_settings` and the content load; the cache holds shared content
+  only.
+Holds: a client still plays only its own content, now through the cache; the server is unchanged.
+Shown by: core tests of placing and loading by identity, of an entry changed on disk removed at load, of the
+eviction bound (the oldest by modification time over every owner, a young partial file kept, an emptied owner's
+folder removed, a load refreshing an entry's time), of two placings of one key leaving one whole entry, of owners
+kept apart (an entry under one server's fingerprint not found for another, an `install` entry found for any), of
+an entry holding only `SharedContent`'s files while local files come from the client's folder, and of the Windows
+cache folder; C API tests of seeding, of footprint and load by identity, of a missing entry failing with
+`MorkDecline_None`, and of no net heap across seed, footprint, load and release
+(`server/tests/allocation.rs`); the C client's own tests and shots; CI green on both jobs.
+Perf: start time with the seeding placing; the parses at start (seed, footprint, load) in the client's
+`content-footprint` and `content-load` marks, before and after, on the reference machine through `mise run deploy`.
 
 ### 5. content-fetch: the join's content stage (DESIGN part 4, the fetch, and part 5)
 Changes:
-- `core/src/protocol.rs`: `ContentWant`, the `SharedContent` message (`trailing_len` bounded by
-  `MAX_SHARED_CONTENT_BYTES`, read in place); `Decline` retires `StructuralContent` and `FullContent`, appends
-  `ContentMismatch` (task 3 appended `AssetPackMissing` and `ContentUnusable`); `index` goes, the text table indexed
-  by code. `MorkAnnouncement` loses `asset_packs` and `block_kinds`; `disagreement` judges protocol and worldgen only.
-  `content/local/declines.libsonnet` words it.
-- `core/src/net/client.rs#join`: the content stage, the fetch in the join's scratch on the net thread, verified and
-  placed there, freed before Join; `core/src/session.rs` reads the palette from the held content.
-- `server/src/session.rs#join`: answers `ContentWant` from its block, counts the content it sent, holds no seat
-  before Join; `server.json`'s `content_patience_ms` and `max_joining`; the server's block holds the payload.
-- `capi`: `mork_core_join`, `mork_core_decline_join`, the `AwaitingContent` connection state.
-- The C client: connect, wait for `AwaitingContent`, release and load by identity, join or decline with the load's
-  `MorkDecline`.
-- The missing asset pack's path per asset-source (recommended own-install: decline with `AssetPackMissing`).
-Shown by: the scenario tests of DESIGN part 5 (fetch, refetch, another server's content, seeded, refusal, unusable,
-missing asset pack, no asset folder, closed fetch, a client that never joins, a second `ContentWant`, a payload past
-the bound, a full server while another fetches, two clients placing one entry, allocation on both ends); C API tests
-of the join before content and of a decline from the client; CI green on both jobs.
+- `core/src/protocol.rs`: `Tag::ContentWant` and `Tag::SharedContent` (a fixed body of the payload's length,
+  `trailing_len` bounded by `MAX_SHARED_CONTENT_BYTES`, read in place); `Decline` retires `StructuralContent` and
+  `FullContent`, their codes left unused, and appends `ContentMismatch`; `Decline::index` computes a reason's place
+  in `all()` for `server/src/stats.rs`. `MorkAnnouncement` (`core/src/announcement.rs`) loses `asset_packs`,
+  `asset_pack_count` and `block_kinds`, with `MORK_MAX_ASSET_PACKS` and `MORK_ASSET_PACK_NAME_BYTES`;
+  `disagreement` judges protocol and worldgen only; `of_this_core` takes no content.
+- `core/src/content/declines.rs`, `content/local/declines.libsonnet`: `structural_content` and `full_content` go,
+  `content_mismatch` comes; `capi/src/settings.rs`: `MORK_DECLINE_TEXTS` is the highest code plus one, retired
+  codes with empty texts; `capi/src/state.rs#MorkDecline` follows `Decline`.
+- `core/src/net/client.rs#join`: after Announce, the content stage: the cache's entry of the announced full digest
+  under this server's fingerprint or `install`, verified, else `ContentWant`, the payload read into the join's
+  scratch, verified through the one load and placed under the server's fingerprint, freed before Join; declines
+  `ContentUnusable` and `ContentMismatch`, the latter with both identities in the log; the `AwaitingContent` state
+  until the API thread joins or declines. `Command::Connect` carries no identity.
+- `core/src/session.rs#Session::init`: the palette's kinds come from the held content, not the announcement.
+- `server/src/main.rs#options`, `server/src/block.rs#Shared`: the payload of `SharedContent::load` is kept in the
+  block, beside `ServerOptions`, which stays `Copy`; `server/src/session.rs#join` answers `ContentWant` from it,
+  once a connection, holding no seat before Join; `server/src/stats.rs` counts the content sent and its bytes.
+- `core/src/content/server.rs`, `content/local/server.libsonnet`: `content_patience_ms` (1 000 to 120 000 ms), from
+  Announce to Join or Declined, and `capacity.joins_in_flight`, the connections between Announce and admission at
+  once.
+- `capi`: the `AwaitingContent` connection state; `mork_core_join(core)`, `BadState` unless the held identity is
+  the announced one; `mork_core_decline_join(core, decline)`; `mork_core_connect` needs no held content, and
+  `mork_core_content_release` no longer refuses during `Connecting` or `Closing` (DESIGN part 4, "Connect needs no
+  content"). `MORK_API_DIGEST` moves.
+- The C client (`client/src/visit.c`, `window_main.c`, `launch.c`, `headless_main.c`): connect, wait for
+  `AwaitingContent`, release a block of another identity, load by the announced identity, open the world and the
+  actors' scenes, then join, or decline with the load's `MorkDecline`; the announcement's log line names the build
+  and the full digest.
+- The missing asset pack (asset-source: own-install): a load failing with `AssetPackMissing` declines the join
+  with it, through `mork_core_decline_join`; no asset pack is fetched.
+- `server/tests/support/mod.rs`: the scripted client and server speak the content stage.
+Holds: a client joins a server of other content, fetching it once per server; a server never sends asset packs or
+local files.
+Shown by: the scenario tests of DESIGN part 5 (fetch, refetch, another server's content, seeded, per server,
+refusal, unusable, missing asset pack, no asset folder, closed fetch, a client that never joins, a second
+`ContentWant`, a payload past the bound, a full server while another fetches, two clients placing one entry,
+allocation on both ends); the decline-text test (every live code has a text, every retired one none); C API tests
+of a join before content is held, a decline from the client, a connect with no content held and a release while
+`Connecting`; the
+C client's own tests and shots; CI green on both jobs.
 Perf: join time, cached and with a fetch; bytes sent per fetch; the server block's growth; the three parses of a
 fetched entry (verification, footprint, load); measured on the reference machine through `mise run deploy`.
 
@@ -152,5 +198,6 @@ fetched entry (verification, footprint, load); measured on the reference machine
 - Criterion 4 (doll coverage at one stage, a role map validated once): task 1's `Manifest::kinds` and `RoleMap`
   tests; a grep for `.validate()` on a role map or dolls outside parse finds none.
 - Criterion 5 (sorted set, digests in the identity, reorder): task 2's tests.
-- Criterion 6 (the missing asset pack): the owner's answer to asset-source in Log, and task 5's scenario test.
+- Criterion 6 (the missing asset pack): the owner's answer, own-install, in STATE.md's Log (2026-12-09) and
+  DESIGN.md's "The owner's answers", and task 5's missing asset pack scenario test.
 - Perf: each child's line above, gathered at slice close.
