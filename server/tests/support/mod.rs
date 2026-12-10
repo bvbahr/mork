@@ -1013,11 +1013,15 @@ impl SetServer {
 /// A server of the compiled content set `set`, its `server.json` as `change` leaves it, which
 /// announces and sends the set's shared content.
 pub fn start_server_of(set: &str, change: impl FnOnce(ServerContent) -> ServerContent) -> SetServer {
-    let folder = mork_test_support::content::compiled(set);
+    start_server_in(&mork_test_support::content::compiled(set), change)
+}
+
+/// A server of the compiled content in `folder`, as `start_server_of` starts one of a set.
+pub fn start_server_in(folder: &Path, change: impl FnOnce(ServerContent) -> ServerContent) -> SetServer {
     // Loaded for each server and kept as long as the process, as the server's own `main` keeps it.
     let shared_files: &'static SharedContent =
-        Box::leak(Box::new(SharedContent::load(&folder).expect("the set's shared content loads")));
-    let content = change(ServerContent::load(&folder).expect("the set's server content loads"));
+        Box::leak(Box::new(SharedContent::load(folder).expect("the set's shared content loads")));
+    let content = change(ServerContent::load(folder).expect("the set's server content loads"));
     let credential = Credential::generate();
     let announcement = MorkAnnouncement::of_this_build(shared_files);
     let server = start_server_on(content, None, shared_files, &announcement, &credential, ANY_PORT);

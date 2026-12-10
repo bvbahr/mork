@@ -3,7 +3,7 @@
 //! from the server once and kept under its key, and joins; or declines for why it cannot.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mork_capi::state::{MorkConnState, MorkDecline};
@@ -14,11 +14,11 @@ use mork_core::net::MorkFailure;
 use mork_core::net::test_peers::want_content;
 use mork_core::net::trust::Credential;
 use mork_core::protocol::{CloseCode, Decline, Message};
-use mork_test_support::assets;
+use mork_test_support::{Scratch, assets};
 
 use crate::support::{
     ScriptedClient, ScriptedServer, content_announcement, content_folder, payload_changing, payload_texts, server_log,
-    server_log_line, start_server, start_server_announcing, start_server_of, wait_for,
+    server_log_line, start_server, start_server_announcing, start_server_in, start_server_of, wait_for,
 };
 
 const TICK_HZ: u32 = 30;
@@ -302,24 +302,53 @@ fn a_client_with_no_asset_folder_joins_and_holds_no_kinds() {
     assert_eq!(kinds, 0, "no asset folder, no kinds");
 }
 
-#[test]
-fn a_server_sends_only_its_shared_files_never_its_local_ones() {
-    let set = OTHER;
-    let folder = mork_test_support::content::compiled(set);
-    let theirs = std::fs::read_to_string(folder.join("client.json")).expect("the set's client.json");
-    let ours = std::fs::read_to_string(content_folder().join("client.json")).expect("the client's client.json");
-    assert_ne!(theirs, ours, "the server's folder holds other local files than the client's");
-    let server = start_server_of(set, |content| content);
+/// Copies the compiled content folder `from`, its `ui` folder included, into `to`.
+fn copy_content(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).expect("the folder lists") {
+        let path = entry.expect("the folder lists").path();
+        let target = to.join(path.file_name().expect("a named entry"));
+        if path.is_dir() {
+            std::fs::create_dir_all(&target).expect("the folder is made");
+            copy_content(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).expect("the file is copied");
+        }
+    }
+}
 
-    for (name, text) in payload_texts(server.served.payload()) {
-        let file = std::fs::read_to_string(folder.join(name)).expect("a shared file reads");
-        assert_eq!(text, file, "{name} is sent as the set has it");
+#[test]
+fn a_server_sends_only_its_shared_files_never_its_local_ones_or_its_ui() {
+    // The set's local files are other than the client's; its UI script is made another here.
+    let folder = Scratch::new("closed-fetch");
+    copy_content(&mork_test_support::content::compiled(OTHER), folder.path());
+    let marker = "-- the server's own UI, which no client is sent";
+    let script = folder.path().join("ui").join("base.luau");
+    let text = std::fs::read_to_string(&script).expect("the UI script reads");
+    std::fs::write(&script, format!("{text}\n{marker}\n")).expect("the UI script is written");
+    for local in ["client.json", "ui.json", "ui/base.luau"] {
+        let theirs = std::fs::read_to_string(folder.path().join(local)).expect("the server's file reads");
+        let ours = std::fs::read_to_string(content_folder().join(local)).expect("the client's file reads");
+        assert_ne!(theirs, ours, "the server's {local} is other than the client's");
+    }
+    let server = start_server_in(folder.path(), |content| content);
+
+    let texts = payload_texts(server.served.payload());
+    for (name, text) in &texts {
+        let file = std::fs::read_to_string(folder.path().join(name)).expect("a shared file reads");
+        assert_eq!(*text, file, "{name} is sent as the server's folder has it");
+        assert!(!text.contains(marker), "no UI script is in {name}");
     }
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    let held = client.core().content().expect("content is held");
-    let own = ScriptedClient::start(None).core().content().expect("content is held").actor_kind;
-    assert_eq!(held.actor_kind, own, "the client's local references are its own folder's");
+    assert_eq!(sent(&server.server), 1);
+    let held = *client.core().content().expect("content is held");
+    let own = *ScriptedClient::start(None).core().content().expect("content is held");
+    assert_eq!(held.identity, server.identity(), "the shared content is the server's");
+    assert_eq!(
+        (held.place_block, held.actor_kind),
+        (own.place_block, own.actor_kind),
+        "the local references are the client's own folder's, not the server's client.json"
+    );
 }
 
 #[test]

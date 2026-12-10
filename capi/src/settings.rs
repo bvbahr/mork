@@ -459,15 +459,24 @@ mod tests {
         assert_eq!(bytes, "älter: 古い".as_bytes());
     }
 
+    /// The decline-text test: every live decline code indexes its own text, and every other code,
+    /// none and the retired 3 and 4, indexes none, so that a client shows no words for a code no
+    /// peer of this build sends.
     #[test]
-    fn every_decline_code_indexes_its_own_nul_terminated_text() {
+    fn every_live_decline_code_indexes_its_own_nul_terminated_text_and_every_retired_one_none() {
         let settings = base();
-        assert_eq!(settings.decline_texts[0], MorkText::EMPTY);
-        for decline in Decline::all() {
-            let text = &settings.decline_texts[MorkDecline::from(decline) as usize];
+        let mut retired = Vec::new();
+        for (code, text) in settings.decline_texts.iter().enumerate() {
             let bytes: Vec<u8> = text.chars.iter().map(|char| char.to_ne_bytes()[0]).take_while(|b| *b != 0).collect();
-            assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{decline:?}");
+            if let Some(decline) = Decline::from_byte(u8::try_from(code).expect("a decline code is a byte")) {
+                assert_eq!(MorkDecline::from(decline) as usize, code, "{decline:?} is indexed by its code");
+                assert!(!bytes.is_empty() && bytes.len() < MORK_TEXT_BYTES, "{decline:?}");
+            } else {
+                assert_eq!(*text, MorkText::EMPTY, "code {code} is no live decline's, and has no text");
+                retired.push(code);
+            }
         }
+        assert_eq!(retired, [0, 3, 4], "no decline, and the retired codes");
     }
 
     #[test]

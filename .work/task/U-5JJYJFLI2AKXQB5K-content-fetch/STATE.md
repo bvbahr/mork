@@ -42,8 +42,9 @@ PROTOCOL_DIGEST too, and whoever merges second re-pins again.
 The content stage runs end to end: the Rust side and the C client (visit's content stage through a hold
 callback, `host_hold_content`, the terrain re-coloured and the crowd re-kinded, the base UI's cache-unusable
 stage), and DESIGN part 5's scenarios run against a real server (`server/tests/scenarios/cache.rs`, on the
-`test-skewed` set). Next: the remaining C API tests (release throughout `Ending`, another server's entry of the
-announced identity), the decline-text test, the allocation tests, then the perf line.
+`test-skewed` set); the C API's task-5 tests and the decline-text test pass. Next: the allocation tests (a join
+with a fetch on the client, the server's steady state while it serves content), then the full check and suite,
+and the perf line.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -51,7 +52,18 @@ announced identity), the decline-text test, the allocation tests, then the perf 
   same cache, refetch of an entry changed on disk, another server's palette, seeded, per server, forged identity,
   refusal, unusable payload, missing asset pack, unusable cache, leaving mid-stage, no asset folder, only shared
   files sent, never joins, second ContentWant, payload past the bound, full server while fetching, two clients
-  placing one entry); the scenarios binary 51/51, twice.
+  placing one entry); the scenarios binary 51/51, twice. Closed fetch serves from a copy of the set whose
+  `client.json` places another block, whose `ui.json` has another grace and whose UI script is marked: the payload
+  is the six shared files as the folder has them, and the client keeps its own `place_block`.
+- The C API's task-5 tests (`capi/tests/c_api.rs`, 33/33): a join before the announced content is held, a decline
+  from the client and its bad codes (`the_content_stage_is_answered_with_a_join_or_a_decline_through_the_c_api`);
+  another server's entry of the announced identity is `BadState`, the server's own fetched entry joins
+  (`a_join_on_another_server_s_entry_of_the_announced_identity_is_bad_state`); release refused at every pump of
+  `Ending`, Ok while `Closing` with no session
+  (`a_release_is_refused_throughout_ending_and_not_while_closing_without_a_session`); connect with no content held
+  and release while `Connecting` (`a_join_no_server_answers_can_be_given_up`).
+- The decline-text test: `capi/src/settings.rs#every_live_decline_code_indexes_its_own_nul_terminated_text_and_every_retired_one_none`
+  (codes 0, 3 and 4 have no text, every live one its own).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,3 +87,5 @@ announced identity), the decline-text test, the allocation tests, then the perf 
   (window-ui.sh, ui-screen.sh)
 - 2026-12-10 DESIGN part 5's scenarios in `cache.rs`, with a scripted content server and a content-stage test
   peer
+- 2026-12-10 closed fetch with the server's own local files and UI script; the C API's task-5 tests; the
+  decline-text test
