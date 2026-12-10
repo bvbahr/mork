@@ -32,7 +32,8 @@ cd "${1:-$here}"
 # The reader, an awk program: reads Rust or C files as code. Comments, and what strings and
 # character literals hold, are not code, so a clock read named in either is not one. Prints, for
 # each file it is given,
-#   hit <path> <line>              a line of test code whose code matches `reads`
+#   hit <path> <line>              a line of test code whose code matches `reads`, given in the
+#                                  environment, as `-v` would take its backslashes for escapes
 #   module <path> <line> <name>    a module test code declares and keeps in a file of its own (`mod
 #                                  name;`), which is test code too; `=<path>` for its name when a
 #                                  `path` attribute places it
@@ -55,7 +56,7 @@ FNR == 1 {
     tested = region || whole
     scan(code)
     if (tested) {
-        if (code ~ reads) print "hit", FILENAME, FNR
+        if (code ~ ENVIRON["WALL_READS"]) print "hit", FILENAME, FNR
         declared(code)
     }
 }
@@ -189,9 +190,10 @@ module_file() {
 # read_files <whole> <path>...: the reader's lines for the files, each declared module that is not
 # yet test code added to `whole` and `queue`, and each hit to `hits` (path and line).
 read_files() {
-    local whole_files=$1 kind path number name file
+    local whole_files=$1 said kind path number name file
     shift
     [ "$#" -gt 0 ] || return 0
+    said=$(WALL_READS=$reads awk -v whole="$whole_files" "$reader" "$@")
     while read -r kind path number name; do
         case $kind in
             hit) hits+=("$path $number") ;;
@@ -203,7 +205,7 @@ read_files() {
                 fi
                 ;;
         esac
-    done < <(awk -v whole="$whole_files" -v reads="$reads" "$reader" "$@")
+    done <<< "$said"
 }
 
 declare -A whole=()
