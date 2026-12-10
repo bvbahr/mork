@@ -251,3 +251,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: slice/cache's folded design merged after pi's review and verifies; task 4 (content-cache) next in the depth slot when one frees
 - 2026-12-10 drive: depth: task/content-cache (U-5WU43LBYFG2INPNX), slice/cache's task 4, started
 - 2026-12-10 drive: task/content-cache (U-5WU43LBYFG2INPNX) all five parts pushed at fee71c88, CI 48452583770 green on linux and windows; open: the perf line, --cache in the client manual, pi's unit review, then merge (the coder stopped at the weekly budget's end)
+- 2026-12-10 drive: merged task/decline-detail (686f088f, pi verified, CI 48452868543 green), harvested and closed; merge 2 of 3 since the review at aee37c17
