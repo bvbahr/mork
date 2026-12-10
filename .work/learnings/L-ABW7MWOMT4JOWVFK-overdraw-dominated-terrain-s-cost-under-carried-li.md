@@ -6,10 +6,10 @@ refs:
   - client/src/terrain.c#list_seen
 ---
 
-# L-ABW7MWOMT4JOWVFK Overdraw dominated terrain's cost under carried lights; a per-light box test did not pay On the reference machine, walkers' close views with two view-covering carried grids: overdraw cost about 1.9 ms of terrain's p99. Adding a test of each light against its lit box cost about 0.35 ms more than it saved, because merged grids' boxes cover the view, so every fragment passes it.
+# L-ABW7MWOMT4JOWVFK Overdraw dominated terrain's cost under carried lights; a per-light box test did not pay
 
 ## Observation
-TODO: what was discovered, as a cue (where to look via `refs`), not a description of the code.
+On the reference machine, in walkers' close views under two view-covering carried grids, overdraw cost about 1.9 ms of terrain's p99. Testing each light against its lit box as well cost about 0.35 ms more than it saved.
 
 ## Why it matters
-TODO: what it changes for future work, and when it would stop being true.
+Merged grids' boxes cover the view, so nearly every fragment passes a box test and pays for it; cut hidden fragments first. It stops being true if lights stay small against the view (unmerged, short reach), where a box test would reject most fragments.
