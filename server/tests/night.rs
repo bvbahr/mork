@@ -16,10 +16,16 @@ use mork_capi::lights::MORK_CARRIED_GRID_SIDE;
 use mork_capi::sky::MorkSky;
 use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
+use mork_core::movement::MoveInput;
 use mork_core::session::MorkSessionSpec;
+use mork_core::world::ChunkPos;
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_server::Server;
+use mork_test_support::{CountingAllocator, thread_allocations};
 use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
+
+#[global_allocator]
+static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
 /// A watcher's session: room for a few other players, and few chunks, as it watches no terrain.
@@ -220,6 +226,84 @@ fn every_client_sees_the_glowstick_wielded() {
     let lit = watcher.figures_lit();
     assert_eq!(lit.len(), 2, "both players drawn");
     assert!(lit.iter().all(|light| light.sky <= 15 && light.block <= 15), "{lit:?}");
+    server.stop();
+}
+
+/// Ticks the carrier walks one way before it turns back, which keeps it within a few metres of where it
+/// stood, and the walks it makes.
+const WALK_TICKS: u64 = 8;
+const WALKS: u64 = 4;
+/// The most frames of 5 ms a step of the scenario waits for, ten seconds.
+const FRAMES_WITHIN: u32 = 2000;
+
+/// The frames of a watcher, on the thread that calls them, allocate nothing (D-PSG42SGCEEZ762OS) while
+/// a carrier walks to and fro and the workers relight its grid as it goes, while a chunk in its box is
+/// loaded and let go, and across the session's release: a pump, the actors' frame, and the slots read
+/// and taken, as the C client calls them each frame (night task 3). The carrier's own pumps, on the
+/// same thread, are not counted. What the jobs do on the workers is `world::light`'s test of the box.
+#[test]
+fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_release() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let mut watcher = ScriptedClient::start(None);
+    watcher.enter(server.local_addr());
+    watcher.load_actors();
+    watcher.begin_world(&WATCHER);
+    let mut carrier = entered(&Player::new(), server.local_addr());
+    carrier.pump_until("the carrier to land", |view| view.player.grounded == 1);
+    watcher.frames_until(Duration::from_millis(5), 2000, |watcher| watcher.light_frame().live.count_ones() == 2);
+
+    let mut allocations = 0;
+    let mut frame = |watcher: &mut ScriptedClient| {
+        let before = thread_allocations();
+        let slots = watcher.light_frame();
+        allocations += thread_allocations() - before;
+        std::thread::sleep(Duration::from_millis(5));
+        slots
+    };
+    let published = frame(&mut watcher).sequence;
+    for walk in 0..WALKS {
+        let forward = if walk % 2 == 0 { 127 } else { -127 };
+        let until = carrier.view().clock_tick + WALK_TICKS;
+        for count in 0.. {
+            assert!(count < FRAMES_WITHIN, "the carrier's walk {walk} took too long");
+            if carrier.view().clock_tick >= until {
+                break;
+            }
+            carrier.walk_once_a_tick(MoveInput { forward, ..MoveInput::default() });
+            frame(&mut watcher);
+        }
+    }
+    let walked = frame(&mut watcher).sequence;
+    assert!(walked >= published + WALKS, "the carrier's light relit as it walked: {published} to {walked}");
+
+    // The chunk the carrier stands in, loaded into its box and let go.
+    let [x, y, z] = carrier.player().position.chunk;
+    let below = ChunkPos::new(x, y, z);
+    watcher.want(below);
+    let mut relit = false;
+    for _ in 0..FRAMES_WITHIN {
+        relit = frame(&mut watcher).sequence > walked && watcher.held(below).is_some();
+        if relit {
+            break;
+        }
+    }
+    assert!(relit, "the chunk was held and the light relit with it");
+    watcher.unwant(below);
+    for _ in 0..20 {
+        frame(&mut watcher);
+    }
+
+    // The session's release, the carrier still lit.
+    let before = thread_allocations();
+    leave(&mut watcher);
+    allocations += thread_allocations() - before;
+    println!("a watcher's frames: {walked} publications after {published}, {allocations} allocations");
+    assert_eq!(allocations, 0, "the watcher's frames allocated");
+    // The control: one allocation here is counted as one.
+    let before = thread_allocations();
+    std::hint::black_box(Box::new(0u64));
+    assert_eq!(thread_allocations() - before, 1, "the counting allocator counts this thread's allocations");
     server.stop();
 }
 

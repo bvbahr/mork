@@ -459,6 +459,17 @@ impl ScriptedClient {
         self.core().light_slots().expect("a session's world is held")
     }
 
+    /// A frame of the C client's (`client/src/window_main.c`) as the slots see it: a pump, a frame
+    /// of the actors, and the light slots read and taken as their mirror copies them. The slots as
+    /// read, borrowed until the next pump.
+    pub fn light_frame(&mut self) -> MorkLightSlots {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        let slots = self.core().light_slots().expect("a session's world is held");
+        assert_eq!(self.core().light_slots_taken(slots.sequence), MorkResult::Ok);
+        slots
+    }
+
     /// Says the client has copied the light slots' changes through `through`.
     pub fn light_slots_taken(&mut self, through: u64) -> MorkResult {
         self.core().light_slots_taken(through)
