@@ -49,7 +49,7 @@ impl MorkContentIdentity {
     /// destructured without `..`, so one added to it does not compile until it is fed here.
     pub fn of(shared: &SharedContent) -> Self {
         // The payload is the files' text, which are identified by their values.
-        let SharedContent { blocks, worldgen, actors, assets, dolls, payload: _ } = shared;
+        let SharedContent { blocks, worldgen, actors, assets, dolls, time, payload: _ } = shared;
         let mut structural = IdentityHasher::new();
         structural.u64(STRUCTURAL_SCHEMA_DIGEST);
         blocks.feed_structural(&mut structural);
@@ -62,6 +62,7 @@ impl MorkContentIdentity {
         actors.feed_tunable(&mut full);
         assets.feed_tunable(&mut full);
         dolls.feed_tunable(&mut full);
+        time.feed_tunable(&mut full);
         Self { structural: structural.finish(), full: full.finish() }
     }
 }

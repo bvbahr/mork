@@ -72,6 +72,8 @@ pub enum Event {
         actor: u16,
         /// How many ticks past the server's an input may be stamped.
         input_lead_ticks: u32,
+        /// The game time at the sim's tick 0 (`Message::Welcome`).
+        game_time_at_start_ms: u64,
     },
     /// An `Actors` datagram arrived: `count` `Actor` events, which follow at once, belong to it.
     /// Datagrams older than one already delivered are dropped, so frames only go forward.
@@ -150,6 +152,9 @@ pub struct Shared {
     wake: Notify,
     ticks_received: AtomicU64,
     last_tick: AtomicU64,
+    /// Whether `Tick` datagrams are dropped as they arrive, so a test loses them alone.
+    #[cfg(feature = "test-peers")]
+    ignore_ticks: std::sync::atomic::AtomicBool,
     /// What the server last announced, for the event that follows it: the ring's slots are small,
     /// and an announcement is read once per join.
     announcement: Mutex<MorkAnnouncement>,
@@ -172,6 +177,8 @@ impl Shared {
             wake: Notify::new(),
             ticks_received: AtomicU64::new(0),
             last_tick: AtomicU64::new(0),
+            #[cfg(feature = "test-peers")]
+            ignore_ticks: std::sync::atomic::AtomicBool::new(false),
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
             inbox: Inbox::new(),
@@ -255,7 +262,26 @@ impl Shared {
 
     /// Runtime.
     pub fn record_tick(&self, tick: u64) {
+        if self.ignores_ticks() {
+            return;
+        }
         self.ticks_received.fetch_add(1, Relaxed);
         self.last_tick.fetch_max(tick, Relaxed);
+    }
+
+    /// Runtime: whether a `Tick` datagram is dropped as it arrives, as if lost; only a test asks for it.
+    fn ignores_ticks(&self) -> bool {
+        #[cfg(feature = "test-peers")]
+        let ignores = self.ignore_ticks.load(Relaxed);
+        #[cfg(not(feature = "test-peers"))]
+        let ignores = false;
+        ignores
+    }
+
+    /// API thread: drops every `Tick` datagram from now on, or no more of them, so that a test of
+    /// a client's clock loses them and nothing else; no shipped build has it.
+    #[cfg(feature = "test-peers")]
+    pub fn ignore_ticks(&self, ignore: bool) {
+        self.ignore_ticks.store(ignore, Relaxed);
     }
 }

@@ -218,7 +218,8 @@ impl Session {
     }
 
     /// Welcomes the client, telling it the tick rate and the tick it joins on: the tick the sim
-    /// admitted it on, so the client hears every tick after it and none before.
+    /// admitted it on, so the client hears every tick after it and none before; and the game time
+    /// at the sim's tick 0, which with the tick numbers the client's sky.
     pub async fn welcome(
         &mut self,
         tick_hz: u32,
@@ -226,8 +227,10 @@ impl Session {
         terrain_seed: u64,
         actor: u16,
         input_lead_ticks: u32,
+        game_time_at_start_ms: u64,
     ) -> Result<(), Failure> {
-        self.send(&Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks }).await.map(drop)
+        let welcome = Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms };
+        self.send(&welcome).await.map(drop)
     }
 
     /// Tells the client why it may not join, waits for the client to have the answer, and ends the

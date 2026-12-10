@@ -273,8 +273,8 @@ async fn join(
     write_message(&mut send, &Message::Join, &mut scratch).await?;
     read_frame(&mut recv, &mut scratch).await?;
     let connected = match Message::decode(&scratch) {
-        Some(Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks }) => {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks }
+        Some(Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms }) => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms }
         }
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason }) => {
