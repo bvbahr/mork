@@ -10,7 +10,7 @@ use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::MAX_Y;
-use mork_core::world::light::NO_TOP;
+use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
 use mork_core::world::store::ChunkStore;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,9 +104,10 @@ pub(crate) fn spawn_state(
     world: &ChunkStore,
     table: &MorkBlockTable,
 ) -> ActorState {
-    // A box of `MAX_BODY_METRES` across covers this many voxel columns at most, four each way of
-    // its own; a wider one, which content refuses, would only find its columns' seeds again.
-    const COVERED: usize = 81;
+    // A box no wider than `MAX_BODY_METRES` covers at most `MAX_BODY_VOXELS` voxel columns on
+    // each axis (a test holds `stand`'s reach to it); a wider one, which content refuses, would
+    // only find its columns' seeds again.
+    const COVERED: usize = MAX_BODY_VOXELS * MAX_BODY_VOXELS;
     let seat = i32::try_from(seat).expect("content bounds the seats");
     let x = players.spawn_x + seat * players.spawn_spacing_voxels;
     let solid = |block| table.solid(block);
@@ -229,7 +230,7 @@ impl Interest {
 mod tests {
     use std::time::Instant;
 
-    use mork_core::content::{ServerLocal, SharedContent};
+    use mork_core::content::{MAX_BODY_METRES, ServerLocal, SharedContent};
     use mork_core::movement::reach_columns;
     use mork_core::world::coords::MIN_Y;
     use mork_core::world::store::generated_chunk;
@@ -337,6 +338,12 @@ mod tests {
         assert_eq!(interest.select(&table, own, 1, 1.0, 1.0)[0].wielded, 0, "an empty hand until a kit is given");
         table.get_mut(own).expect("spawned").wielded = 7;
         assert_eq!(interest.select(&table, own, 2, 1.0, 1.0)[0].wielded, 7);
+    }
+
+    #[test]
+    fn the_widest_box_content_allows_covers_the_columns_the_spawn_search_keeps() {
+        let widest = MorkHabitus { radius: MAX_BODY_METRES / 2.0, ..*test_options(|_| {}).habitus_table.player() };
+        assert_eq!(usize::try_from(2 * reach_columns(&widest) + 1), Ok(MAX_BODY_VOXELS));
     }
 
     /// The voxel columns the box of a player standing in the middle of (`x`, `z`) covers.

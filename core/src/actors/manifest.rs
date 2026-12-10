@@ -11,7 +11,7 @@
 //! mork's word for it); the manifest is the release's,
 //! pinned by its digest, so fields it adds are skipped rather than refused.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -194,32 +194,50 @@ impl Manifest {
         files::json(&path, &text).map_err(|error| error.to_string())
     }
 
-    /// What `model` is: a mob or a doll of the release in its asset pack. That the assets list its asset pack is
-    /// the shared content's rule (`ActorsContent::validate_against_assets`). A model the release does not have,
-    /// or has in another asset pack, is the shared content's fault (`LoadError::Unusable`); one the manifest
-    /// lists as both, the manifest's (`Broken`).
+    /// What `model` is: the one mob or doll of the release with its asset pack and name, the identity
+    /// `doll_files` finds a doll's parts by, so the manifest's order never picks among entries. That the
+    /// assets list its asset pack is the shared content's rule (`ActorsContent::validate_against_assets`). A
+    /// model the release does not have, or has only in other asset packs, is the shared content's fault
+    /// (`LoadError::Unusable`); one the manifest lists more than once, as both or twice as either, the
+    /// manifest's (`Broken`), since which entry is drawn would be a guess.
     pub fn resolve(&self, model: &KindModel) -> Result<Drawn<'_>, LoadError> {
-        let mob = self.models.iter().find(|entry| entry.kind == MOB && entry.id == model.name);
-        let doll = self.dolls.iter().find(|entry| entry.id == model.name);
-        let (asset_pack, drawn) = match (mob, doll) {
-            (Some(mob), None) => (&mob.asset_pack, Drawn::Mob(mob)),
-            (None, Some(doll)) => (&doll.asset_pack, Drawn::Doll(doll)),
-            (None, None) => {
-                return Err(LoadError::unusable(format!("model {model} is neither a mob nor a doll of the release")));
-            }
-            (Some(_), Some(_)) => {
-                return Err(LoadError::Broken(format!(
-                    "{MANIFEST_FILE}: model {model} is both a mob and a doll of the release"
-                )));
-            }
+        let named = |asset_pack: &str, id: &str| asset_pack == model.asset_pack && id == model.name;
+        let mobs: Vec<_> =
+            self.models.iter().filter(|entry| entry.kind == MOB && named(&entry.asset_pack, &entry.id)).collect();
+        let dolls: Vec<_> = self.dolls.iter().filter(|entry| named(&entry.asset_pack, &entry.id)).collect();
+        let listed_more_than_once = |what: &str, times: usize| {
+            Err(LoadError::Broken(format!(
+                "{MANIFEST_FILE}: model {model} is listed {times} times as a {what} of the release"
+            )))
         };
-        if *asset_pack != model.asset_pack {
-            return Err(LoadError::unusable(format!(
-                "model {model} is in asset pack {asset_pack} of the release, not in {}",
-                model.asset_pack
-            )));
+        match (mobs.as_slice(), dolls.as_slice()) {
+            ([mob], []) => Ok(Drawn::Mob(mob)),
+            ([], [doll]) => Ok(Drawn::Doll(doll)),
+            ([], []) => Err(LoadError::unusable(self.elsewhere(model))),
+            ([_, ..], [_, ..]) => Err(LoadError::Broken(format!(
+                "{MANIFEST_FILE}: model {model} is both a mob and a doll of the release"
+            ))),
+            (mobs, []) => listed_more_than_once(MOB, mobs.len()),
+            ([], dolls) => listed_more_than_once("doll", dolls.len()),
         }
-        Ok(drawn)
+    }
+
+    /// Why `model`, of no mob or doll in its asset pack, is not found: the asset packs that have a mob or a
+    /// doll of its name, sorted, or that none does.
+    fn elsewhere(&self, model: &KindModel) -> String {
+        let mobs = self.models.iter().filter(|entry| entry.kind == MOB).map(|entry| (&entry.asset_pack, &entry.id));
+        let dolls = self.dolls.iter().map(|entry| (&entry.asset_pack, &entry.id));
+        let asset_packs: BTreeSet<&str> =
+            mobs.chain(dolls).filter(|(_, id)| **id == model.name).map(|(asset_pack, _)| asset_pack.as_str()).collect();
+        let asset_packs: Vec<_> = asset_packs.into_iter().collect();
+        let not_in = &model.asset_pack;
+        match asset_packs.as_slice() {
+            [] => format!("model {model} is neither a mob nor a doll of the release"),
+            [one] => format!("model {model} is in asset pack {one} of the release, not in {not_in}"),
+            several => {
+                format!("model {model} is in asset packs {} of the release, not in {not_in}", several.join(", "))
+            }
+        }
     }
 
     /// What each kind of `shared` is drawn as, in the order the kinds are numbered, the first that is not
@@ -327,14 +345,18 @@ impl Manifest {
 mod tests {
     use super::*;
 
-    /// A manifest of a mob and an item in `p`, a doll in `q` with its motions, and a name that is both
-    /// a mob and a doll.
+    /// A manifest of a mob and an item in `p`, a doll in `q` with its motions, a name that is both a mob and
+    /// a doll, a name that is a mob in `p` and another in `q`, and a mob listed twice.
     const MANIFEST: &str = r#"{
         "models": [
             {"id": "shambler", "kind": "mob", "pack": "p", "path": "a/shambler.glb", "body": "b.json", "clips": "c.json"},
             {"id": "bust", "kind": "item", "pack": "q", "path": "a/bust.glb"},
             {"id": "twin", "kind": "mob", "pack": "p", "path": "a/twin.glb", "body": "b.json", "clips": "c.json"},
-            {"id": "faraway", "kind": "mob", "pack": "p", "path": "../../etc/passwd", "body": "b.json", "clips": "c.json"}
+            {"id": "faraway", "kind": "mob", "pack": "p", "path": "../../etc/passwd", "body": "b.json", "clips": "c.json"},
+            {"id": "wanderer", "kind": "mob", "pack": "p", "path": "a/wanderer.p.glb", "body": "b.json", "clips": "c.json"},
+            {"id": "wanderer", "kind": "mob", "pack": "q", "path": "a/wanderer.q.glb", "body": "b.json", "clips": "c.json"},
+            {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"},
+            {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"}
         ],
         "dolls": [
             {"id": "player", "pack": "q", "rig": "m/rig.json", "models": {"bust": "bust"}},
@@ -369,8 +391,39 @@ mod tests {
         assert!(unusable("p/ghost").contains("p/ghost is neither a mob nor a doll"));
         assert!(unusable("q/bust").contains("q/bust is neither"), "an item is not a mob");
         assert!(unusable("p/player").contains("is in asset pack q of the release, not in p"));
-        let LoadError::Broken(why) = refused("p/twin") else { panic!("a model listed twice is the manifest's fault") };
-        assert_eq!(why, "manifest.json: model p/twin is both a mob and a doll of the release");
+        assert!(unusable("r/wanderer").contains("is in asset packs p, q of the release, not in r"));
+        let broken = |name: &str| match refused(name) {
+            LoadError::Broken(why) => why,
+            unusable @ LoadError::Unusable { .. } => {
+                panic!("{name}: the manifest's fault, not the content's: {unusable}")
+            }
+        };
+        assert_eq!(broken("p/twin"), "manifest.json: model p/twin is both a mob and a doll of the release");
+        assert_eq!(broken("p/dupe"), "manifest.json: model p/dupe is listed 2 times as a mob of the release");
+    }
+
+    /// Each model's outcome, an entry's files or the refusal, so two manifests can be compared.
+    fn outcomes(manifest: &Manifest) -> Vec<String> {
+        let names =
+            ["p/shambler", "q/player", "p/wanderer", "q/wanderer", "r/wanderer", "p/player", "p/twin", "p/dupe"];
+        let outcome = |name: &str| match manifest.resolve(&model(name)) {
+            Ok(Drawn::Mob(mob)) => format!("mob {}/{} at {}", mob.asset_pack, mob.id, mob.path),
+            Ok(Drawn::Doll(doll)) => format!("doll {}/{} on {}", doll.asset_pack, doll.id, doll.rig),
+            Err(error) => error.to_string(),
+        };
+        names.into_iter().map(outcome).collect()
+    }
+
+    #[test]
+    fn a_model_is_its_asset_packs_entry_whatever_the_manifests_order() {
+        let manifest = Manifest::parse(MANIFEST).expect("parses");
+        let found = outcomes(&manifest);
+        assert_eq!(found[2..4], ["mob p/wanderer at a/wanderer.p.glb", "mob q/wanderer at a/wanderer.q.glb"]);
+        let mut reversed = Manifest::parse(MANIFEST).expect("parses");
+        reversed.models.reverse();
+        reversed.dolls.reverse();
+        reversed.motions.reverse();
+        assert_eq!(outcomes(&reversed), found);
     }
 
     #[test]
