@@ -19,19 +19,23 @@ success_criteria:
 Night task 3 (slice/night PLAN §3, DESIGN part 3), a tracer: the wielded glowstick lights the dark around its carrier on every client, and actors are lit where they stand.
 
 ## Scope
-In: TODO
-Out: TODO
+In: one generic flood (`world::light::Flood`) behind the chunk neighbourhood and an actor's box; the point light's grid (29 a side) with a copy pooled per coarse step, and the actor light, from one box per actor; MAX_ACTORS light slots in the session block, filled by worker jobs (Task kind 3) and published whole on the API thread; `mork_core_light_slots` and `_taken`, actor rows' actor light, item lights in the content the core hands the client; the client's slot mirror on the GPU and the terrain and actor shaders reading it; the night shots and the PLAN §3 perf line on rob1.
+Out: carried light on the server (perception reads none yet); lights other than the point shape; binning the shader's light loop by tile unless the perf line shows it (backlog if not); sprinting by light, mobs drawn to it.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Built on task/kit (the wielded item on the wire and in MorkView, the glowstick at level 8, #62ff81); kit's branch may still move after its review and is merged when the lead says.
+- Static allocation (D-PSG42SGCEEZ762OS): slots, their buffers and the box each worker lights in are sized once; nothing allocates across pumps.
+- Light model D-DN5S2O3ILYK6OQWP: a carried light is block light at its level from the eye voxel; it must light as a lamp of that level does, and the picture is never darker than the sim.
+- An actor's box is 37 voxels a side (a body of up to 9 voxels, 4 m, and 14 around), so a job reads up to 4×4×4 chunks and 4×4 columns, not the 27 and 9 of a mesh job: the bestiary's 2.2 m kind does not fit a 33-voxel box. A question for the owner in the report.
+- Shared host: `mise run check` before commits, the suite in one foreground shell; rob1 runs through the deploy lock, interleaved with main.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Step 2: light slots in the session block, Task::Light jobs on the workers, publication on the API thread, and the slot tests; mesh_job::bench A/B on rob1 at measurement (the flood is now generic)
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: world::light tests a_carried_light_lights_as_a_lamp_of_its_level_at_its_eye (levels 14, 8, 1 against a lamp-lit LightVolume), a_wall_stops_a_carried_light_and_an_eye_in_rock_lights_nothing, each_pooled_copy_holds_the_brightest_of_its_cells, an_actor_is_lit_by_the_brightest_light_over_its_body pass; all 53 core world tests pass
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -44,3 +48,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 Step 1: generic Flood, ActorBox with the carried grid, pooled copies and actor light, and their tests

@@ -7,9 +7,14 @@
 //! from its neighbourhood alone, any time, in any order, and gets the same light however its
 //! neighbours came. A `LightVolume` lights one chunk's neighbourhood, and is the sim's light model,
 //! so that the mesh and, once it reads light, the server's perception read the same values.
+//!
+//! A carried light is block light that moves (slice/night DESIGN part 3): a point light floods from
+//! its carrier's eye voxel by the same rule, and an actor is drawn by the light its body stands in.
+//! Both are lit in an `ActorBox`, the box around one actor, by the flood every box shares (`Flood`),
+//! so a carried light and a lamp of one level light a room alike.
 
 use super::block::{AIR, MorkBlockId, MorkBlockTable};
-use super::coords::{AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VoxelPos, column_index, local_xyz};
+use super::coords::{AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VoxelPos, column_index, local_index, local_xyz};
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
 pub const MAX_LIGHT: u8 = 15;
@@ -38,12 +43,16 @@ pub fn perceived(light: Light, sky_level: u8) -> u8 {
     u8::try_from(scaled).expect("at most MAX_LIGHT").max(block(light))
 }
 
+/// How lit a voxel is with the carried lights that reach it, `carried` the brightest of their
+/// levels there: the brightest of the sky, the blocks and those, each source at its brightest.
+pub fn perceived_with(light: Light, sky_level: u8, carried: u8) -> u8 {
+    perceived(light, sky_level).max(carried)
+}
+
 /// The voxels lit around a chunk: the chunk and its 26 neighbours. A voxel's light depends on
 /// blocks `MAX_LIGHT` away, and a mesh reads the light one voxel outside its chunk, so a
 /// neighbourhood one chunk wide on each side holds all that a chunk's mesh depends on.
 pub const SIDE: usize = 3 * EDGE;
-const SIDE_AREA: usize = SIDE * SIDE;
-const SIDE_VOLUME: usize = SIDE_AREA * SIDE;
 /// Where the centre chunk starts inside the volume, on each axis.
 pub const CENTRE: usize = EDGE;
 const _: () = assert!(CENTRE > MAX_LIGHT as usize, "the shell's light depends on MAX_LIGHT voxels around it");
@@ -74,7 +83,166 @@ pub const fn neighbour_column_offset(c: usize) -> [i32; 2] {
 
 /// A voxel's index in the volume, from its coordinates in it.
 pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
-    x + SIDE * (z + SIDE * y)
+    Flood::<SIDE>::index(x, y, z)
+}
+
+/// A cube of `N` voxels a side, each open or opaque, and the light flooded through it: the one
+/// implementation of the rule that light falls by one per open voxel and stops at opaque ones, for
+/// every box lit, a chunk's neighbourhood or an actor's box. Its buffers are made once and reused,
+/// so a flood allocates nothing.
+pub struct Flood<const N: usize> {
+    opaque: Vec<bool>,
+    light: Vec<Light>,
+    /// The voxels a flood is spreading from, and the ones it reaches next; a voxel is in at most
+    /// one wave of a channel, as it is reached at its brightest.
+    wave: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl<const N: usize> Default for Flood<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> Flood<N> {
+    const AREA: usize = N * N;
+    pub const VOLUME: usize = N * N * N;
+
+    pub fn new() -> Self {
+        const { assert!(N * N * N <= u32::MAX as usize, "a voxel's index is a u32 in a wave") };
+        Self {
+            opaque: vec![false; Self::VOLUME],
+            light: vec![0; Self::VOLUME],
+            wave: Vec::with_capacity(Self::VOLUME),
+            next: Vec::with_capacity(Self::VOLUME),
+        }
+    }
+
+    /// A voxel's index in the box, from its coordinates in it: x fastest, then z, then y, as a
+    /// chunk's voxels are ordered.
+    pub const fn index(x: usize, y: usize, z: usize) -> usize {
+        x + N * (z + N * y)
+    }
+
+    pub fn opaque(&self, v: usize) -> bool {
+        self.opaque[v]
+    }
+
+    pub fn light(&self, v: usize) -> Light {
+        self.light[v]
+    }
+
+    /// Every open voxel above its column's top is full, `tops` by `x + N * z` and the box's lowest
+    /// voxel at height `y0`. Only those that may have a darker voxel beside them spread anything:
+    /// the one just above the top, and those no higher than the highest top of the columns beside it.
+    fn flood_sky(&mut self, tops: &[i32], y0: i32) {
+        self.wave.clear();
+        for z in 0..N {
+            for x in 0..N {
+                let top = tops[x + N * z];
+                let side = [
+                    x.checked_sub(1).map(|x| (x, z)),
+                    (x + 1 < N).then_some((x + 1, z)),
+                    z.checked_sub(1).map(|z| (x, z)),
+                    (z + 1 < N).then_some((x, z + 1)),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|(x, z)| tops[x + N * z])
+                .max()
+                .unwrap_or(top);
+                let first = (top + 1 - y0).clamp(0, N as i32) as usize;
+                for y in first..N {
+                    let v = Self::index(x, y, z);
+                    if self.opaque[v] {
+                        continue;
+                    }
+                    self.light[v] = MAX_LIGHT << 4;
+                    let height = y0 + y as i32;
+                    if height == top + 1 || height <= side {
+                        self.wave.push(v as u32);
+                    }
+                }
+            }
+        }
+        for level in (2..=MAX_LIGHT).rev() {
+            self.spread::<true>(level);
+        }
+    }
+
+    /// Floods block light from `sources`, open voxels each at the level `level_of` gives it; sorts
+    /// them, brightest last, and empties them.
+    fn flood_blocks(&mut self, sources: &mut Vec<u32>, level_of: impl Fn(u32) -> u8) {
+        sources.sort_unstable_by_key(|&v| level_of(v));
+        self.wave.clear();
+        for level in (1..=MAX_LIGHT).rev() {
+            while let Some(&v) = sources.last() {
+                if level_of(v) != level {
+                    break;
+                }
+                sources.pop();
+                if block(self.light[v as usize]) < level {
+                    self.light[v as usize] = (self.light[v as usize] & 0xf0) | level;
+                    self.wave.push(v);
+                }
+            }
+            if level > 1 {
+                self.spread::<false>(level);
+            }
+        }
+        sources.clear();
+    }
+
+    /// Spreads the wave at `level` one voxel, and makes what it reached the next wave.
+    fn spread<const SKY: bool>(&mut self, level: u8) {
+        let get = |light: Light| if SKY { sky(light) } else { block(light) };
+        let reached = level - 1;
+        self.next.clear();
+        for &v in &self.wave {
+            let v = v as usize;
+            let (x, rest) = (v % N, v / N);
+            let (z, y) = (rest % N, rest / N);
+            let steps = [
+                (x > 0).then(|| v - 1),
+                (x + 1 < N).then(|| v + 1),
+                (y > 0).then(|| v - Self::AREA),
+                (y + 1 < N).then(|| v + Self::AREA),
+                (z > 0).then(|| v - N),
+                (z + 1 < N).then(|| v + N),
+            ];
+            for n in steps.into_iter().flatten() {
+                if self.opaque[n] || get(self.light[n]) >= reached {
+                    continue;
+                }
+                self.light[n] =
+                    if SKY { (self.light[n] & 0x0f) | reached << 4 } else { (self.light[n] & 0xf0) | reached };
+                self.next.push(n as u32);
+            }
+        }
+        std::mem::swap(&mut self.wave, &mut self.next);
+    }
+
+    /// Lights the box by the sky above `tops` and by the blocks `ids` emit, its lowest voxel at
+    /// height `y0`; `sources` is room for the emitting voxels.
+    fn flood_all(
+        &mut self,
+        tops: &[i32],
+        y0: i32,
+        ids: &[MorkBlockId],
+        table: &MorkBlockTable,
+        sources: &mut Vec<u32>,
+    ) {
+        self.light.fill(0);
+        self.flood_sky(tops, y0);
+        sources.clear();
+        for (v, &id) in ids.iter().enumerate() {
+            if !self.opaque[v] && table.emission(id) > 0 {
+                sources.push(v as u32);
+            }
+        }
+        self.flood_blocks(sources, |v| table.emission(ids[v as usize]));
+    }
 }
 
 /// One chunk's neighbourhood, lit. Its buffers are made once and reused, so lighting a chunk
@@ -82,16 +250,11 @@ pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
 pub struct LightVolume {
     centre: ChunkPos,
     ids: Vec<MorkBlockId>,
-    opaque: Vec<bool>,
-    light: Vec<Light>,
     /// Column tops by `x + SIDE * z`.
     tops: Vec<i32>,
-    /// The voxels a flood is spreading from, and the ones it reaches next; a voxel is in at most
-    /// one wave of a channel, as it is reached at its brightest.
-    wave: Vec<u32>,
-    next: Vec<u32>,
-    /// The open emitting voxels, sorted by emission, brightest last.
+    /// The open emitting voxels, which the block flood starts from.
     emitters: Vec<u32>,
+    flood: Flood<SIDE>,
 }
 
 impl Default for LightVolume {
@@ -102,15 +265,13 @@ impl Default for LightVolume {
 
 impl LightVolume {
     pub fn new() -> Self {
+        let volume = Flood::<SIDE>::VOLUME;
         Self {
             centre: ChunkPos::new(0, 0, 0),
-            ids: vec![AIR; SIDE_VOLUME],
-            opaque: vec![false; SIDE_VOLUME],
-            light: vec![0; SIDE_VOLUME],
-            tops: vec![NO_TOP; SIDE_AREA],
-            wave: Vec::with_capacity(SIDE_VOLUME),
-            next: Vec::with_capacity(SIDE_VOLUME),
-            emitters: Vec::with_capacity(SIDE_VOLUME),
+            ids: vec![AIR; volume],
+            tops: vec![NO_TOP; SIDE * SIDE],
+            emitters: Vec::with_capacity(volume),
+            flood: Flood::new(),
         }
     }
 
@@ -135,7 +296,7 @@ impl LightVolume {
                 let row = volume_index(0, y, z);
                 for x in 0..SIDE {
                     self.ids[row + x] = AIR;
-                    self.opaque[row + x] = y0 + y as i32 <= self.tops[x + SIDE * z];
+                    self.flood.opaque[row + x] = y0 + y as i32 <= self.tops[x + SIDE * z];
                 }
             }
         }
@@ -148,7 +309,7 @@ impl LightVolume {
             let (x, y, z) = local_xyz(i);
             let v = volume_index(dx + x, dy + y, dz + z);
             self.ids[v] = id;
-            self.opaque[v] = table.opaque(id);
+            self.flood.opaque[v] = table.opaque(id);
         }
     }
 
@@ -162,11 +323,11 @@ impl LightVolume {
     }
 
     pub fn opaque(&self, v: usize) -> bool {
-        self.opaque[v]
+        self.flood.opaque(v)
     }
 
     pub fn light(&self, v: usize) -> Light {
-        self.light[v]
+        self.flood.light(v)
     }
 
     /// The volume index of world voxel `v`, if it lies in the volume.
@@ -180,104 +341,273 @@ impl LightVolume {
     /// Lights the volume as laid. Exact within `MAX_LIGHT` voxels of its faces' insides, which
     /// holds the centre chunk and its shell: a path of light to them never leaves the volume.
     pub fn flood(&mut self, table: &MorkBlockTable) {
-        self.light.fill(0);
-        self.flood_sky();
-        self.flood_blocks(table);
-    }
-
-    /// Every open voxel above its column's top is full. Only those that may have a darker voxel
-    /// beside them spread anything: the one just above the top, and those no higher than the
-    /// highest top of the columns beside it.
-    fn flood_sky(&mut self) {
-        self.wave.clear();
         let y0 = self.min_y();
-        for z in 0..SIDE {
-            for x in 0..SIDE {
-                let top = self.tops[x + SIDE * z];
-                let side = [
-                    x.checked_sub(1).map(|x| (x, z)),
-                    (x + 1 < SIDE).then_some((x + 1, z)),
-                    z.checked_sub(1).map(|z| (x, z)),
-                    (z + 1 < SIDE).then_some((x, z + 1)),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|(x, z)| self.tops[x + SIDE * z])
-                .max()
-                .unwrap_or(top);
-                let first = (top + 1 - y0).clamp(0, SIDE as i32) as usize;
-                for y in first..SIDE {
-                    let v = volume_index(x, y, z);
-                    if self.opaque[v] {
-                        continue;
-                    }
-                    self.light[v] = MAX_LIGHT << 4;
-                    let height = y0 + y as i32;
-                    if height == top + 1 || height <= side {
-                        self.wave.push(v as u32);
-                    }
-                }
-            }
-        }
-        for level in (2..=MAX_LIGHT).rev() {
-            self.spread::<true>(level);
+        self.flood.flood_all(&self.tops, y0, &self.ids, table, &mut self.emitters);
+    }
+}
+
+/// How far a carried light of the brightest level reaches from its source on each axis: it falls
+/// one a voxel, and the last voxel it reaches gets 1.
+pub const CARRIED_REACH: usize = MAX_LIGHT as usize - 1;
+/// The side of a point light's grid, its source at the centre: every voxel a light of any level
+/// reaches. A bound of the mechanism (slice/night DESIGN part 3).
+pub const CARRIED_GRID_SIDE: usize = 2 * CARRIED_REACH + 1;
+pub const CARRIED_GRID_VOXELS: usize = CARRIED_GRID_SIDE.pow(3);
+
+/// The edge in voxels of the cells of each coarse step a chunk is meshed at (`mesh::COARSE_LEVELS`):
+/// a coarse face is lit from the brightest of a cell, so a grid keeps a copy pooled at each.
+pub const POOLED_EDGES: [usize; 2] = [2, 4];
+const _: () = assert!(POOLED_EDGES.len() == super::mesh::COARSE_LEVELS, "a pooled copy for each coarse step");
+
+/// How many cells a side a grid's copy pooled at cells of `edge` voxels has: the most cells, which
+/// start where the world's voxels do, a grid's side meets wherever it starts.
+pub const fn pooled_side(edge: usize) -> usize {
+    (CARRIED_GRID_SIDE + edge - 2) / edge + 1
+}
+
+/// Where each pooled copy starts in a carried light's bytes, after the grid.
+pub const POOLED_OFFSETS: [usize; 2] = [CARRIED_GRID_VOXELS, CARRIED_GRID_VOXELS + pooled_side(POOLED_EDGES[0]).pow(3)];
+/// A carried light's bytes: its grid, then each pooled copy, a level a byte, x fastest, then z, then y.
+pub const CARRIED_LIGHT_BYTES: usize = POOLED_OFFSETS[1] + pooled_side(POOLED_EDGES[1]).pow(3);
+
+/// The index in a grid of its voxel `x`, `y`, `z`.
+pub const fn grid_index(x: usize, y: usize, z: usize) -> usize {
+    x + CARRIED_GRID_SIDE * (z + CARRIED_GRID_SIDE * y)
+}
+
+/// The lowest corner of the grid of a point light whose source is at `eye`.
+pub const fn carried_corner(eye: VoxelPos) -> VoxelPos {
+    let reach = CARRIED_REACH as i32;
+    VoxelPos::new(eye.x - reach, eye.y - reach, eye.z - reach)
+}
+
+/// The first cell on each axis of the copy pooled at cells of `edge` voxels of a grid whose lowest
+/// corner is `corner`.
+pub const fn pooled_corner(corner: VoxelPos, edge: usize) -> [i32; 3] {
+    let edge = edge as i32;
+    [corner.x.div_euclid(edge), corner.y.div_euclid(edge), corner.z.div_euclid(edge)]
+}
+
+/// The most voxels an actor's body spans on an axis: the largest body content may give, four
+/// metres (`content::habitus`), across the voxels it meets wherever it starts.
+pub const MAX_BODY_VOXELS: usize = 9;
+/// The side of the box an actor is lit in: its body and every voxel within `CARRIED_REACH` of it,
+/// which holds every source a voxel of the body is lit from, and the grid around its eye, as the
+/// eye is in the body.
+pub const ACTOR_BOX_SIDE: usize = MAX_BODY_VOXELS + 2 * CARRIED_REACH;
+/// The chunks an actor's box meets on each axis, wherever it starts. Its chunks and columns are
+/// numbered from the chunk of its lowest corner, x fastest, then z, then y.
+pub const ACTOR_BOX_CHUNKS_A_SIDE: usize = (ACTOR_BOX_SIDE - 1).div_ceil(EDGE) + 1;
+pub const ACTOR_BOX_CHUNKS: usize = ACTOR_BOX_CHUNKS_A_SIDE.pow(3);
+pub const ACTOR_BOX_COLUMNS: usize = ACTOR_BOX_CHUNKS_A_SIDE.pow(2);
+
+/// The number among an actor box's chunks of the one `dx`, `dy`, `dz` chunks from its first.
+pub const fn box_chunk(dx: usize, dy: usize, dz: usize) -> usize {
+    dx + ACTOR_BOX_CHUNKS_A_SIDE * (dz + ACTOR_BOX_CHUNKS_A_SIDE * dy)
+}
+
+/// How many chunks from the box's first its chunk `n` is on each axis.
+pub const fn box_chunk_offset(n: usize) -> [usize; 3] {
+    let side = ACTOR_BOX_CHUNKS_A_SIDE;
+    [n % side, n / (side * side), n / side % side]
+}
+
+/// The number among an actor box's columns of the one `dx`, `dz` chunks from its first.
+pub const fn box_column(dx: usize, dz: usize) -> usize {
+    dx + ACTOR_BOX_CHUNKS_A_SIDE * dz
+}
+
+/// The voxels an actor's body spans: its lowest and its highest on each axis, both included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Body {
+    pub low: VoxelPos,
+    pub high: VoxelPos,
+}
+
+impl Body {
+    /// The lowest corner of the box the body is lit in.
+    pub const fn box_origin(self) -> VoxelPos {
+        let reach = CARRIED_REACH as i32;
+        VoxelPos::new(self.low.x - reach, self.low.y - reach, self.low.z - reach)
+    }
+
+    /// Whether the body fits its box: at most `MAX_BODY_VOXELS` on each axis.
+    pub fn fits(self) -> bool {
+        let fits = |low: i32, high: i32| low <= high && high - low < MAX_BODY_VOXELS as i32;
+        fits(self.low.x, self.high.x) && fits(self.low.y, self.high.y) && fits(self.low.z, self.high.z)
+    }
+
+    /// Whether `v` is one of the body's voxels.
+    pub fn holds(self, v: VoxelPos) -> bool {
+        let within = |at: i32, low: i32, high: i32| low <= at && at <= high;
+        within(v.x, self.low.x, self.high.x)
+            && within(v.y, self.low.y, self.high.y)
+            && within(v.z, self.low.z, self.high.z)
+    }
+}
+
+/// The light an actor is drawn by: the brightest sky light and the brightest block light over the
+/// voxels its body spans, each on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActorLight {
+    pub sky: u8,
+    pub block: u8,
+}
+
+/// The box around one actor's body, laid from the chunks and column tops it meets as a chunk's
+/// neighbourhood is, and lit twice: by the sky and the blocks for the light its body stands in, and
+/// by its carried point light alone for the grid around its eye. Made once a worker, and reused.
+pub struct ActorBox {
+    origin: VoxelPos,
+    ids: Vec<MorkBlockId>,
+    /// Column tops by `x + ACTOR_BOX_SIDE * z`.
+    tops: Vec<i32>,
+    sources: Vec<u32>,
+    flood: Flood<ACTOR_BOX_SIDE>,
+}
+
+impl Default for ActorBox {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ActorBox {
+    pub fn new() -> Self {
+        let volume = Flood::<ACTOR_BOX_SIDE>::VOLUME;
+        Self {
+            origin: VoxelPos::new(0, 0, 0),
+            ids: vec![AIR; volume],
+            tops: vec![NO_TOP; ACTOR_BOX_SIDE * ACTOR_BOX_SIDE],
+            sources: Vec::with_capacity(volume),
+            flood: Flood::new(),
         }
     }
 
-    fn flood_blocks(&mut self, table: &MorkBlockTable) {
-        self.emitters.clear();
-        for (v, &id) in self.ids.iter().enumerate() {
-            if !self.opaque[v] && table.emission(id) > 0 {
-                self.emitters.push(v as u32);
+    /// Starts the box of `body` from the tops of the columns it meets, by `box_column` from the
+    /// column of `body.box_origin()`. Until a chunk is laid in, its voxels are what the tops make of
+    /// them, as in a chunk's neighbourhood.
+    pub fn begin(&mut self, body: Body, tops: [&ColumnTops; ACTOR_BOX_COLUMNS]) {
+        assert!(body.fits(), "a body fits its box");
+        let origin = body.box_origin();
+        self.origin = origin;
+        let first = origin.chunk();
+        let n = ACTOR_BOX_SIDE;
+        for z in 0..n {
+            for x in 0..n {
+                let at = VoxelPos::new(origin.x + x as i32, 0, origin.z + z as i32);
+                let column = box_column((at.chunk().x - first.x) as usize, (at.chunk().z - first.z) as usize);
+                self.tops[x + n * z] = tops[column][at.column_index()];
             }
         }
-        let ids = &self.ids;
-        self.emitters.sort_unstable_by_key(|&v| table.emission(ids[v as usize]));
-        self.wave.clear();
-        for level in (1..=MAX_LIGHT).rev() {
-            while let Some(&v) = self.emitters.last() {
-                if table.emission(self.ids[v as usize]) != level {
-                    break;
+        for y in 0..n {
+            for z in 0..n {
+                let row = Flood::<ACTOR_BOX_SIDE>::index(0, y, z);
+                for x in 0..n {
+                    self.ids[row + x] = AIR;
+                    self.flood.opaque[row + x] = origin.y + y as i32 <= self.tops[x + n * z];
                 }
-                self.emitters.pop();
-                if block(self.light[v as usize]) < level {
-                    self.light[v as usize] = (self.light[v as usize] & 0xf0) | level;
-                    self.wave.push(v);
-                }
-            }
-            if level > 1 {
-                self.spread::<false>(level);
             }
         }
     }
 
-    /// Spreads the wave at `level` one voxel, and makes what it reached the next wave.
-    fn spread<const SKY: bool>(&mut self, level: u8) {
-        let get = |light: Light| if SKY { sky(light) } else { block(light) };
-        let reached = level - 1;
-        self.next.clear();
-        for &v in &self.wave {
-            let v = v as usize;
-            let (x, rest) = (v % SIDE, v / SIDE);
-            let (z, y) = (rest % SIDE, rest / SIDE);
-            let steps = [
-                (x > 0).then(|| v - 1),
-                (x + 1 < SIDE).then(|| v + 1),
-                (y > 0).then(|| v - SIDE_AREA),
-                (y + 1 < SIDE).then(|| v + SIDE_AREA),
-                (z > 0).then(|| v - SIDE),
-                (z + 1 < SIDE).then(|| v + SIDE),
-            ];
-            for n in steps.into_iter().flatten() {
-                if self.opaque[n] || get(self.light[n]) >= reached {
-                    continue;
+    /// Lays in the box's voxels of its chunk `n` (`box_chunk`), `block` giving the chunk's block at
+    /// each voxel index.
+    pub fn lay(&mut self, n: usize, block: impl Fn(usize) -> MorkBlockId, table: &MorkBlockTable) {
+        let first = self.origin.chunk();
+        let [dx, dy, dz] = box_chunk_offset(n);
+        let chunk = [first.x + dx as i32, first.y + dy as i32, first.z + dz as i32];
+        let origin = [self.origin.x, self.origin.y, self.origin.z];
+        // The box's voxels inside the chunk on `axis`, in the box's coordinates.
+        let span = |axis: usize| {
+            let low = (chunk[axis] << SHIFT) - origin[axis];
+            low.max(0)..(low + EDGE as i32).min(ACTOR_BOX_SIDE as i32)
+        };
+        let local = |at: i32, axis: usize| (at + origin[axis]).rem_euclid(EDGE as i32) as usize;
+        for y in span(1) {
+            for z in span(2) {
+                for x in span(0) {
+                    let id = block(local_index(local(x, 0), local(y, 1), local(z, 2)));
+                    let v = Flood::<ACTOR_BOX_SIDE>::index(x as usize, y as usize, z as usize);
+                    self.ids[v] = id;
+                    self.flood.opaque[v] = table.opaque(id);
                 }
-                self.light[n] =
-                    if SKY { (self.light[n] & 0x0f) | reached << 4 } else { (self.light[n] & 0xf0) | reached };
-                self.next.push(n as u32);
             }
         }
-        std::mem::swap(&mut self.wave, &mut self.next);
+    }
+
+    /// The box's index of world voxel `v`, if it lies in the box.
+    fn index_of(&self, v: VoxelPos) -> Option<usize> {
+        let (x, y, z) = (v.x - self.origin.x, v.y - self.origin.y, v.z - self.origin.z);
+        let inside = |c: i32| (0..ACTOR_BOX_SIDE as i32).contains(&c);
+        (inside(x) && inside(y) && inside(z))
+            .then(|| Flood::<ACTOR_BOX_SIDE>::index(x as usize, y as usize, z as usize))
+    }
+
+    /// Lights the box by the sky and the blocks and gives the light over the voxels of `body`, the
+    /// box was begun for: exact, as every path of light to them lies in the box.
+    pub fn actor_light(&mut self, table: &MorkBlockTable, body: Body) -> ActorLight {
+        assert_eq!(body.box_origin(), self.origin, "the box is the body's");
+        self.flood.flood_all(&self.tops, self.origin.y, &self.ids, table, &mut self.sources);
+        let mut lit = ActorLight::default();
+        for y in body.low.y..=body.high.y {
+            for z in body.low.z..=body.high.z {
+                for x in body.low.x..=body.high.x {
+                    let v = self.index_of(VoxelPos::new(x, y, z)).expect("the body is in its box");
+                    let light = self.flood.light(v);
+                    lit = ActorLight { sky: lit.sky.max(sky(light)), block: lit.block.max(block(light)) };
+                }
+            }
+        }
+        lit
+    }
+
+    /// Lights the box by a point light of `level` at `eye` alone, and writes its grid, centred on
+    /// `eye`, and the grid's pooled copies into `out`, `CARRIED_LIGHT_BYTES` long. An eye in an
+    /// opaque voxel lights nothing, as a lamp there would not.
+    pub fn carried(&mut self, eye: VoxelPos, level: u8, out: &mut [u8]) {
+        assert_eq!(out.len(), CARRIED_LIGHT_BYTES, "a carried light's bytes");
+        assert!((1..=MAX_LIGHT).contains(&level), "a carried light's level is a light level");
+        self.flood.light.fill(0);
+        let source = self.index_of(eye).expect("the eye is in its body's box");
+        self.sources.clear();
+        if !self.flood.opaque(source) {
+            self.sources.push(source as u32);
+        }
+        self.flood.flood_blocks(&mut self.sources, |_| level);
+        let corner = carried_corner(eye);
+        let first = self.index_of(corner).expect("the grid is in its body's box");
+        for y in 0..CARRIED_GRID_SIDE {
+            for z in 0..CARRIED_GRID_SIDE {
+                let row = first + Flood::<ACTOR_BOX_SIDE>::index(0, y, z);
+                for x in 0..CARRIED_GRID_SIDE {
+                    out[grid_index(x, y, z)] = block(self.flood.light(row + x));
+                }
+            }
+        }
+        pool(corner, out);
+    }
+}
+
+/// Fills a carried light's pooled copies from its grid, whose lowest corner is `corner`: each cell
+/// the brightest of the grid's voxels in it.
+fn pool(corner: VoxelPos, bytes: &mut [u8]) {
+    let corner_at = [corner.x, corner.y, corner.z];
+    for (&edge, &offset) in POOLED_EDGES.iter().zip(&POOLED_OFFSETS) {
+        let (side, first) = (pooled_side(edge), pooled_corner(corner, edge));
+        bytes[offset..offset + side.pow(3)].fill(0);
+        // The cell on `axis` of the grid's voxel `at` along it.
+        let cell =
+            |at: usize, axis: usize| ((corner_at[axis] + at as i32).div_euclid(edge as i32) - first[axis]) as usize;
+        for y in 0..CARRIED_GRID_SIDE {
+            for z in 0..CARRIED_GRID_SIDE {
+                let row = offset + side * (cell(z, 2) + side * cell(y, 1));
+                for x in 0..CARRIED_GRID_SIDE {
+                    let (level, at) = (bytes[grid_index(x, y, z)], row + cell(x, 0));
+                    bytes[at] = bytes[at].max(level);
+                }
+            }
+        }
     }
 }
 
@@ -285,6 +615,8 @@ impl LightVolume {
 mod tests {
     use super::*;
     use crate::content::tests_support::{test_block, test_shared};
+
+    const VOLUME_VOXELS: usize = Flood::<SIDE>::VOLUME;
 
     fn table() -> MorkBlockTable {
         test_shared().table()
@@ -296,7 +628,7 @@ mod tests {
         if volume.opaque(v) {
             return 0;
         }
-        let mut distance = vec![u32::MAX; SIDE_VOLUME];
+        let mut distance = vec![u32::MAX; VOLUME_VOXELS];
         let mut queue = std::collections::VecDeque::from([v]);
         distance[v] = 0;
         let (mut sky_level, mut block_level) = (0u8, 0u8);
@@ -306,12 +638,12 @@ mod tests {
             if d >= u32::from(MAX_LIGHT) {
                 continue;
             }
-            let (x, y, z) = (at % SIDE, at / SIDE_AREA, at / SIDE % SIDE);
+            let (x, y, z) = (at % SIDE, at / (SIDE * SIDE), at / SIDE % SIDE);
             if y0 + y as i32 > volume.tops[x + SIDE * z] {
                 sky_level = sky_level.max(MAX_LIGHT - d as u8);
             }
             block_level = block_level.max(table.emission(volume.id(at)).saturating_sub(d as u8));
-            for (axis, size) in [(x, 1), (y, SIDE_AREA), (z, SIDE)] {
+            for (axis, size) in [(x, 1), (y, SIDE * SIDE), (z, SIDE)] {
                 for n in [(axis > 0).then(|| at - size), (axis + 1 < SIDE).then(|| at + size)].into_iter().flatten() {
                     if !volume.opaque(n) && distance[n] == u32::MAX {
                         distance[n] = d + 1;
@@ -368,6 +700,8 @@ mod tests {
         assert_eq!(perceived(15 << 4 | 3, 4), 4);
         assert_eq!(perceived(7 << 4 | 3, 4), 3, "7 * 4 / 15 rounds down to 1");
         assert_eq!(perceived(0, 15), 0);
+        assert_eq!(perceived_with(7 << 4 | 3, 4, 6), 6, "a carried light brighter than both");
+        assert_eq!(perceived_with(15 << 4, 15, 6), 15, "and one darker than the sky adds nothing");
     }
 
     #[test]
@@ -382,5 +716,248 @@ mod tests {
             assert_eq!(neighbour_column(dx, dz), c);
         }
         assert_eq!(neighbour_column(0, 0), 4);
+        for n in 0..ACTOR_BOX_CHUNKS {
+            let [dx, dy, dz] = box_chunk_offset(n);
+            assert_eq!(box_chunk(dx, dy, dz), n);
+        }
+    }
+
+    /// A world for comparing boxes with chunk neighbourhoods: rough rock, some glass, under column
+    /// tops that vary, with lamps where `lamps` says.
+    struct World {
+        stone: MorkBlockId,
+        glass: MorkBlockId,
+        lamp: MorkBlockId,
+        lamps: fn(VoxelPos) -> bool,
+        /// Voxels kept open, whatever the rock does there.
+        open: Body,
+    }
+
+    fn mix(x: i32, y: i32, z: i32) -> u32 {
+        let h = (x as u32).wrapping_mul(0x9e37_79b1)
+            ^ (y as u32).wrapping_mul(0x85eb_ca77)
+            ^ (z as u32).wrapping_mul(0xc2b2_ae3d);
+        let h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+        h ^ h >> 12
+    }
+
+    impl World {
+        fn new(lamps: fn(VoxelPos) -> bool, open: Body) -> Self {
+            Self { stone: test_block("stone"), glass: test_block("glass"), lamp: test_block("lamp"), lamps, open }
+        }
+
+        fn at(&self, v: VoxelPos) -> MorkBlockId {
+            if (self.lamps)(v) {
+                return self.lamp;
+            }
+            if self.open.holds(v) {
+                return AIR;
+            }
+            match mix(v.x, v.y, v.z) % 100 {
+                0..30 => self.stone,
+                30..35 => self.glass,
+                _ => AIR,
+            }
+        }
+
+        fn tops(column: ColumnPos) -> ColumnTops {
+            std::array::from_fn(|c| {
+                let (x, z) = column.voxel_column(c);
+                30 + (mix(x, 0, z) % 7) as i32
+            })
+        }
+
+        fn chunk(&self, chunk: ChunkPos) -> impl Fn(usize) -> MorkBlockId + '_ {
+            move |i| self.at(chunk.voxel(i))
+        }
+
+        /// The neighbourhood of `centre`, every chunk laid, lit.
+        fn volume(&self, table: &MorkBlockTable, centre: ChunkPos) -> LightVolume {
+            let tops: Vec<ColumnTops> = (0..NEIGHBOUR_COLUMNS)
+                .map(|c| {
+                    let [dx, dz] = neighbour_column_offset(c);
+                    Self::tops(ColumnPos::new(centre.x + dx, centre.z + dz))
+                })
+                .collect();
+            let mut volume = LightVolume::new();
+            volume.begin(centre, std::array::from_fn(|c| &tops[c]));
+            for n in 0..NEIGHBOURS {
+                let [dx, dy, dz] = neighbour_offset(n);
+                let chunk = ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz);
+                volume.lay(n, (0..VOLUME).map(self.chunk(chunk)), table);
+            }
+            volume.flood(table);
+            volume
+        }
+
+        /// The box of `body`, every chunk laid.
+        fn actor_box(&self, table: &MorkBlockTable, body: Body) -> ActorBox {
+            let first = body.box_origin().chunk();
+            let tops: Vec<ColumnTops> = (0..ACTOR_BOX_COLUMNS)
+                .map(|c| {
+                    let (dx, dz) = (c % ACTOR_BOX_CHUNKS_A_SIDE, c / ACTOR_BOX_CHUNKS_A_SIDE);
+                    Self::tops(ColumnPos::new(first.x + dx as i32, first.z + dz as i32))
+                })
+                .collect();
+            let mut lit = ActorBox::new();
+            lit.begin(body, std::array::from_fn(|c| &tops[c]));
+            for n in 0..ACTOR_BOX_CHUNKS {
+                let [dx, dy, dz] = box_chunk_offset(n);
+                let chunk = ChunkPos::new(first.x + dx as i32, first.y + dy as i32, first.z + dz as i32);
+                lit.lay(n, self.chunk(chunk), table);
+            }
+            lit
+        }
+    }
+
+    use super::super::coords::ColumnPos;
+
+    /// A body in the centre chunk of the neighbourhood of chunk 0 1 0, across a chunk's edge in
+    /// neither, and its eye.
+    const BODY: Body = Body { low: VoxelPos::new(5, 18, 6), high: VoxelPos::new(6, 21, 7) };
+    const EYE: VoxelPos = VoxelPos::new(6, 21, 7);
+    const CENTRE_CHUNK: ChunkPos = ChunkPos::new(0, 1, 0);
+
+    fn at_eye(v: VoxelPos) -> bool {
+        v == EYE
+    }
+
+    #[test]
+    fn a_carried_light_lights_as_a_lamp_of_its_level_at_its_eye() {
+        let table = table();
+        let world = World::new(at_eye, BODY);
+        // The lamp at the eye is the only emitter, so the volume's block light is its alone.
+        let volume = world.volume(&table, CENTRE_CHUNK);
+        let mut lit = world.actor_box(&table, BODY);
+        let mut grid = vec![0; CARRIED_LIGHT_BYTES];
+        let lamp = table.emission(world.lamp);
+        for level in [lamp, 8, 1] {
+            lit.carried(EYE, level, &mut grid);
+            let corner = carried_corner(EYE);
+            let mut reached = 0;
+            for y in 0..CARRIED_GRID_SIDE {
+                for z in 0..CARRIED_GRID_SIDE {
+                    for x in 0..CARRIED_GRID_SIDE {
+                        let at = VoxelPos::new(corner.x + x as i32, corner.y + y as i32, corner.z + z as i32);
+                        let lamp_lit = block(volume.light(volume.index_of(at).expect("the grid is in the volume")));
+                        let expected = lamp_lit.saturating_sub(lamp - level);
+                        assert_eq!(grid[grid_index(x, y, z)], expected, "level {level} at {at:?}");
+                        reached += usize::from(expected > 0);
+                    }
+                }
+            }
+            assert_eq!(grid[grid_index(CARRIED_REACH, CARRIED_REACH, CARRIED_REACH)], level, "full at the eye");
+            assert!(level == 1 || reached > 7, "level {level} spreads past its eye: {reached}");
+        }
+    }
+
+    #[test]
+    fn a_wall_stops_a_carried_light_and_an_eye_in_rock_lights_nothing() {
+        let table = table();
+        let stone = test_block("stone");
+        let air = |_: usize| AIR;
+        // Open air, but for a wall of stone two voxels from the eye on x.
+        let mut lit = ActorBox::new();
+        lit.begin(BODY, [&[NO_TOP; AREA]; ACTOR_BOX_COLUMNS]);
+        let wall_x = EYE.x + 2;
+        for n in 0..ACTOR_BOX_CHUNKS {
+            let first = BODY.box_origin().chunk();
+            let chunk_x = first.x + box_chunk_offset(n)[0] as i32;
+            lit.lay(n, |i| if (chunk_x << SHIFT) + local_xyz(i).0 as i32 == wall_x { stone } else { AIR }, &table);
+        }
+        let mut grid = vec![0; CARRIED_LIGHT_BYTES];
+        lit.carried(EYE, MAX_LIGHT, &mut grid);
+        let c = CARRIED_REACH;
+        assert_eq!(grid[grid_index(c + 1, c, c)], MAX_LIGHT - 1);
+        assert_eq!(grid[grid_index(c + 2, c, c)], 0, "the wall is dark");
+        for x in c + 2..CARRIED_GRID_SIDE {
+            for y in 0..CARRIED_GRID_SIDE {
+                for z in 0..CARRIED_GRID_SIDE {
+                    assert_eq!(grid[grid_index(x, y, z)], 0, "behind the wall at {x} {y} {z}");
+                }
+            }
+        }
+        assert_eq!(grid[grid_index(c - 14, c, c)], 1, "the open side is lit to its reach");
+        // The same air without the wall, but the eye in stone.
+        lit.begin(BODY, [&[NO_TOP; AREA]; ACTOR_BOX_COLUMNS]);
+        for n in 0..ACTOR_BOX_CHUNKS {
+            lit.lay(n, air, &table);
+        }
+        lit.lay(
+            box_chunk(
+                (EYE.chunk().x - BODY.box_origin().chunk().x) as usize,
+                (EYE.chunk().y - BODY.box_origin().chunk().y) as usize,
+                (EYE.chunk().z - BODY.box_origin().chunk().z) as usize,
+            ),
+            |i| if i == EYE.index() { stone } else { AIR },
+            &table,
+        );
+        lit.carried(EYE, MAX_LIGHT, &mut grid);
+        assert!(grid.iter().all(|&level| level == 0), "an eye in rock lights nothing");
+    }
+
+    #[test]
+    fn each_pooled_copy_holds_the_brightest_of_its_cells() {
+        // Corners on both sides of zero, so that cells floor rather than truncate.
+        for corner in [VoxelPos::new(-3, -17, 5), VoxelPos::new(1, 0, -2), VoxelPos::new(-14, 7, -1)] {
+            let mut bytes = vec![0xee; CARRIED_LIGHT_BYTES];
+            for (i, level) in bytes[..CARRIED_GRID_VOXELS].iter_mut().enumerate() {
+                *level = (mix(i as i32, corner.x, corner.z) % 16) as u8;
+            }
+            pool(corner, &mut bytes);
+            for (&edge, &offset) in POOLED_EDGES.iter().zip(&POOLED_OFFSETS) {
+                let (side, first) = (pooled_side(edge), pooled_corner(corner, edge));
+                let mut expected = vec![0u8; side.pow(3)];
+                for y in 0..CARRIED_GRID_SIDE {
+                    for z in 0..CARRIED_GRID_SIDE {
+                        for x in 0..CARRIED_GRID_SIDE {
+                            let world = [corner.x + x as i32, corner.y + y as i32, corner.z + z as i32];
+                            let [cx, cy, cz] = std::array::from_fn(|a| world[a].div_euclid(edge as i32) - first[a])
+                                .map(|c| {
+                                    assert!((0..side as i32).contains(&c), "every voxel has its cell");
+                                    c as usize
+                                });
+                            let cell = &mut expected[cx + side * (cz + side * cy)];
+                            *cell = (*cell).max(bytes[grid_index(x, y, z)]);
+                        }
+                    }
+                }
+                assert_eq!(&bytes[offset..offset + side.pow(3)], &expected[..], "cells of {edge} at {corner:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_actor_is_lit_by_the_brightest_light_over_its_body() {
+        let table = table();
+        // Lamps here and there, sky above the tops: both channels vary over the body.
+        let world = World::new(|v| mix(v.x, v.y, v.z).is_multiple_of(97), BODY);
+        let volume = world.volume(&table, CENTRE_CHUNK);
+        let mut seen = Vec::new();
+        for body in [
+            BODY,
+            Body { low: VoxelPos::new(2, 16, 3), high: VoxelPos::new(10, 24, 11) },
+            Body { low: VoxelPos::new(9, 26, 1), high: VoxelPos::new(9, 27, 1) },
+        ] {
+            let mut lit = world.actor_box(&table, body);
+            let mut expected = ActorLight::default();
+            for y in body.low.y..=body.high.y {
+                for z in body.low.z..=body.high.z {
+                    for x in body.low.x..=body.high.x {
+                        let light = volume.light(volume.index_of(VoxelPos::new(x, y, z)).expect("in the volume"));
+                        expected =
+                            ActorLight { sky: expected.sky.max(sky(light)), block: expected.block.max(block(light)) };
+                    }
+                }
+            }
+            assert_eq!(lit.actor_light(&table, body), expected, "{body:?}");
+            seen.push(expected);
+        }
+        // Lit by neither channel alone nor alike everywhere, or the comparison shows little.
+        assert!(seen.iter().any(|lit| lit.sky > 0) && seen.iter().any(|lit| lit.block > 0), "{seen:?}");
+        assert!(
+            seen.iter().any(|lit| lit.sky < MAX_LIGHT && lit.sky > 0 || lit.block > 0 && lit.block < MAX_LIGHT),
+            "{seen:?}"
+        );
     }
 }
