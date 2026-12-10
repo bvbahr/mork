@@ -32,7 +32,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
-use mork_core::net::server::Listener;
+use mork_core::net::server::{Listener, Pending};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::protocol::Message;
@@ -1040,6 +1040,16 @@ pub struct ScriptedServer {
 
 impl ScriptedServer {
     pub fn start(announcement: MorkAnnouncement, payload: Vec<u8>) -> Self {
+        Self::start_answering(announcement, payload, None)
+    }
+
+    /// The same, serving each connection at once, and answering no `ContentWant` until `together`
+    /// of them have come: so that as many clients ask, and are answered, at the same time.
+    pub fn start_answering_together(announcement: MorkAnnouncement, payload: Vec<u8>, together: usize) -> Self {
+        Self::start_answering(announcement, payload, Some(together))
+    }
+
+    fn start_answering(announcement: MorkAnnouncement, payload: Vec<u8>, together: Option<usize>) -> Self {
         let runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
         let credential = Credential::generate();
@@ -1051,21 +1061,15 @@ impl ScriptedServer {
         let said = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&said);
         let payload = bytes::Bytes::from(payload);
+        let barrier = together.map(|count| Arc::new(tokio::sync::Barrier::new(count)));
         runtime.spawn(async move {
             // A client yet to trust the server leaves before its control stream, and comes back.
             while let Some(pending) = listener.accept().await {
-                let Ok(mut session) = pending.establish().await else { continue };
-                if session.receive_hello().await.is_err() || session.announce(&announcement).await.is_err() {
-                    continue;
-                }
-                while let Ok(message) = session.next_message().await {
-                    if matches!(message, Message::ContentWant) {
-                        if session.send_shared_content(payload.clone()).await.is_err() {
-                            break;
-                        }
-                    } else {
-                        kept.lock().expect("no test panics while holding the lock").push(message);
-                    }
+                let serve = serve_scripted(pending, announcement, payload.clone(), Arc::clone(&kept), barrier.clone());
+                if barrier.is_some() {
+                    tokio::spawn(serve);
+                } else {
+                    serve.await;
                 }
             }
         });
@@ -1075,6 +1079,33 @@ impl ScriptedServer {
     /// What the clients said after their hellos, `ContentWant` aside, so far.
     pub fn said(&self) -> Vec<Message> {
         self.said.lock().expect("no test panics while holding the lock").clone()
+    }
+}
+
+/// A scripted server's session: the announcement, the payload for a `ContentWant` once `barrier`
+/// lets it through, and every other message kept in `kept`.
+async fn serve_scripted(
+    pending: Pending,
+    announcement: MorkAnnouncement,
+    payload: bytes::Bytes,
+    kept: Arc<Mutex<Vec<Message>>>,
+    barrier: Option<Arc<tokio::sync::Barrier>>,
+) {
+    let Ok(mut session) = pending.establish().await else { return };
+    if session.receive_hello().await.is_err() || session.announce(&announcement).await.is_err() {
+        return;
+    }
+    while let Ok(message) = session.next_message().await {
+        if matches!(message, Message::ContentWant) {
+            if let Some(barrier) = &barrier {
+                barrier.wait().await;
+            }
+            if session.send_shared_content(payload.clone()).await.is_err() {
+                break;
+            }
+        } else {
+            kept.lock().expect("no test panics while holding the lock").push(message);
+        }
     }
 }
 

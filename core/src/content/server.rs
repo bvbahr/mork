@@ -273,7 +273,8 @@ pub struct ServerContent {
     pub join_patience_ms: u32,
     /// How long a client may take over the join's content stage, from the announcement to its join
     /// or decline: a fetch of the content and a load of it. Past it the connection is ended, so
-    /// that a client that never joins frees its place among `capacity.joins_in_flight`.
+    /// that a client that never joins frees its place among `capacity.joins_in_flight`. It bounds
+    /// a connection's hello too, from its arrival: one that says nothing frees its place as well.
     pub content_patience_ms: u32,
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,

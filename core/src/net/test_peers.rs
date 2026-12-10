@@ -117,6 +117,52 @@ impl AtContentStage {
     }
 }
 
+/// A connection to a server that never opens its control stream, kept alive by its pings, so that
+/// only the server's own patience can end it. Open until it is dropped or the server closes it.
+pub struct Silent {
+    connection: Connection,
+    _endpoint: Endpoint,
+}
+
+impl Silent {
+    /// Waits for the server to close the connection.
+    pub async fn closed(&self) {
+        self.connection.closed().await;
+    }
+}
+
+/// Connects to the server at `address` as `player` and says nothing.
+pub async fn connect_silently(address: SocketAddr, player: &Credential) -> Result<Silent, Failure> {
+    let failed = |_| Failure(MorkFailure::Connect);
+    let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
+    let mut transport = TransportConfig::default();
+    transport.keep_alive_interval(Some(Duration::from_millis(500)));
+    let mut config = client_config(player);
+    config.transport_config(Arc::new(transport));
+    let connection =
+        endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
+    Ok(Silent { connection, _endpoint: endpoint })
+}
+
+/// Says hello to the server at `address` as `player`, reads its announcement, asks for its
+/// content on a control stream whose window takes `window` bytes, and reads nothing more: the
+/// server's send of a payload larger than the window waits on the client.
+pub async fn want_content_unread(
+    address: SocketAddr,
+    player: &Credential,
+    window: u32,
+) -> Result<AtContentStage, Failure> {
+    let mut transport = TransportConfig::default();
+    transport.stream_receive_window(VarInt::from_u32(window));
+    let (connection, mut send, mut recv, endpoint) = hello(address, player, transport).await?;
+    let mut bytes = Vec::new();
+    let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
+        return Err(Failure(MorkFailure::Protocol));
+    };
+    write_message(&mut send, &Message::ContentWant, &mut bytes).await?;
+    Ok(AtContentStage { connection, _streams: (send, recv), endpoint, payloads: Vec::new() })
+}
+
 /// Says hello to the server at `address` as `player`, reads its announcement, and asks for its
 /// content `wants` times, reading each answer, as a client of this core asks once: it then waits,
 /// joining nothing. Asking stops at the first answer that does not come.

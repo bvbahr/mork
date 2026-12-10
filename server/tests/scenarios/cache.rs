@@ -11,7 +11,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ContentCache, ContentOrigin, MAX_CONTENT_PATIENCE_MS, MAX_SHARED_CONTENT_BYTES};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::net::MorkFailure;
-use mork_core::net::test_peers::want_content;
+use mork_core::net::test_peers::{connect_silently, want_content, want_content_unread};
 use mork_core::net::trust::Credential;
 use mork_core::protocol::{CloseCode, Decline, Message};
 use mork_test_support::{Scratch, assets};
@@ -374,6 +374,54 @@ fn a_client_that_never_joins_is_let_go_after_the_content_patience_and_its_place_
     assert!(patience < MAX_CONTENT_PATIENCE_MS);
 }
 
+/// A stream window that takes the announcement but not the payload after it. Whether the server's
+/// transport buffers the payload past it, as quinn does now, or waits on the client's window, the
+/// stalled client's place is freed after the patience: the send is under it too.
+const STALLED_WINDOW: u32 = 1024;
+
+#[test]
+fn a_client_that_asks_for_the_content_and_never_reads_it_is_let_go_after_the_content_patience() {
+    let patience = mork_core::content::MIN_CONTENT_PATIENCE_MS;
+    let server = start_server_of(OTHER, |mut content| {
+        content.content_patience_ms = patience;
+        content.capacity.joins_in_flight = 1;
+        content
+    });
+    assert!(server.served.payload().len() > 2 * STALLED_WINDOW as usize, "the payload does not fit the window");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let stalled = Credential::generate();
+    let started = Instant::now();
+    let stage =
+        runtime.block_on(want_content_unread(server.local_addr(), &stalled, STALLED_WINDOW)).expect("the stage");
+
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "the place was freed only after the patience");
+    server_log_line(&[&stalled.fingerprint().to_string(), "given up", "content_patience_ms"]);
+    // Closed, by whatever code reaches a client whose stream still holds unread bytes.
+    runtime.block_on(stage.closed());
+}
+
+#[test]
+fn a_connection_that_never_says_hello_is_let_go_after_the_content_patience() {
+    let patience = mork_core::content::MIN_CONTENT_PATIENCE_MS;
+    let server = start_server_of(OTHER, |mut content| {
+        content.content_patience_ms = patience;
+        content.capacity.joins_in_flight = 1;
+        content
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let started = Instant::now();
+    let silent = runtime.block_on(connect_silently(server.local_addr(), &Credential::generate())).expect("connected");
+
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "the place was freed only after the patience");
+    server_log_line(&["a connection let go", "content_patience_ms"]);
+    runtime.block_on(silent.closed());
+    assert_eq!(server.server.stats().sessions_ended_lost, 0, "no session was started for it");
+}
+
 #[test]
 fn a_second_content_want_on_one_connection_ends_it() {
     let server = start_server_of(OTHER, |content| content);
@@ -420,24 +468,28 @@ fn a_fetching_client_holds_no_seat_and_one_that_joins_first_takes_the_last() {
 }
 
 #[test]
-fn two_clients_placing_one_entry_at_once_both_join_and_the_cache_holds_one_whole_entry() {
-    let server = start_server_of(OTHER, |content| content);
+fn two_clients_placing_one_entry_at_once_both_reach_the_join_and_the_cache_holds_one_whole_entry() {
+    // A server that answers neither until both have asked, so that both miss the cache they share,
+    // both fetch, and both place the one entry.
+    let set = start_server_of(OTHER, |content| content);
+    let announcement = MorkAnnouncement::of_this_build(set.served);
+    let server = ScriptedServer::start_answering_together(announcement, set.served.payload().to_vec(), 2);
     let mut one = ScriptedClient::start(None);
     let mut other = ScriptedClient::start_sharing_cache(&one);
-    let address = server.local_addr();
-    one.connect(address);
-    other.connect(address);
     for client in [&mut one, &mut other] {
+        client.connect(server.address);
         client.pump_to(MorkConnState::Trusting);
         client.trust(true);
     }
     for client in [&mut one, &mut other] {
-        client.finish_join();
-        assert_eq!(client.view().state, MorkConnState::Connected);
-        assert_eq!(client.held_content(), Some(server.identity()));
+        client.pump_to(MorkConnState::AwaitingContent);
+        assert_eq!(client.view().held_content_matches, 0, "the client holds other content");
+        assert!(client.answer_content_stage().is_none(), "the client loads the entry and asks to join");
+        assert_eq!(client.held_content(), Some(set.identity()));
     }
     let [entry] = entries(&one, ContentOrigin::Server(server.key)).try_into().expect("one whole entry");
     let cache = ContentCache::new(one.cache_folder(), 8);
-    assert_eq!(cache.entry_path(ContentOrigin::Server(server.key), server.identity()), entry);
-    assert!(sent(&server.server) >= 1);
+    assert_eq!(cache.entry_path(ContentOrigin::Server(server.key), set.identity()), entry);
+    let said = wait_for("both joins to reach the server", || server.said(), |said| said.len() == 2);
+    assert!(said.iter().all(|message| matches!(message, Message::Join)), "{said:?}");
 }

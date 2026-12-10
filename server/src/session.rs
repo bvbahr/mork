@@ -32,13 +32,24 @@ enum Joined {
 }
 
 /// Serves a connection, holding its place among the joins in flight until its join is answered.
+/// A connection that has not said hello within `content_patience_ms` of its arrival is let go, as
+/// one whose content stage ran out of it is: a peer that keeps a connection alive and says
+/// nothing holds no place for longer.
 pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight) {
     let shared = in_flight.0.clone();
-    let Ok(mut session) = pending.establish().await else {
+    let patience_ms = shared.options.content.content_patience_ms;
+    let hello_by = Instant::now() + Duration::from_millis(u64::from(patience_ms));
+    let Ok(established) = timeout_at(hello_by, pending.establish()).await else {
+        (shared.options.log)(format_args!(
+            "a connection let go: no control stream within content_patience_ms, {patience_ms} ms"
+        ));
+        return;
+    };
+    let Ok(mut session) = established else {
         return;
     };
     shared.stats.session_started();
-    let joined = join(&mut session, &shared).await;
+    let joined = join(&mut session, &shared, hello_by).await;
     drop(in_flight);
     let end = match joined {
         Ok(Joined::Admitted { seat, tick, actor }) => {
@@ -65,9 +76,17 @@ pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight) {
 /// the server's content if it lacks it (the content stage), and asks to join or declines; only a
 /// join asks the sim for a seat: a client that will not stay, or is still fetching, costs the
 /// server no seat, and a full server would still say why the client cannot play.
-async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure> {
+async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Result<Joined, Failure> {
     let announcement = &shared.options.announcement;
-    let client_digest = session.receive_hello().await?;
+    let Ok(hello) = timeout_at(hello_by, session.receive_hello()).await else {
+        (shared.options.log)(format_args!(
+            "join of {} given up: no hello within content_patience_ms, {} ms",
+            session.player(),
+            shared.options.content.content_patience_ms
+        ));
+        return Ok(Joined::GivenUp);
+    };
+    let client_digest = hello?;
     let server_digest = announcement.protocol_digest;
     if let Some((reason, detail)) = MorkAnnouncement::protocol_disagreement(client_digest, server_digest) {
         return Ok(decline(session, shared, reason, detail).await);
@@ -102,18 +121,22 @@ async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure>
 
 /// The join's content stage on the server's side: answers one `ContentWant` with the shared
 /// content, and waits, `content_patience_ms` from the announcement at most, for the client's join or
-/// decline. `None` once the client asks to join; a second `ContentWant` is a breach.
+/// decline. `None` once the client asks to join; a second `ContentWant` is a breach. The payload's
+/// send is within the patience too: a client that asks and does not read holds no place past it.
 async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<Joined>, Failure> {
     let patience_ms = shared.options.content.content_patience_ms;
     let deadline = Instant::now() + Duration::from_millis(u64::from(patience_ms));
+    let given_up = |session: &Session| {
+        (shared.options.log)(format_args!(
+            "join of {} given up: neither a join nor a decline within content_patience_ms, {patience_ms} ms",
+            session.player()
+        ));
+        Ok(Some(Joined::GivenUp))
+    };
     let mut sent = false;
     loop {
         let Ok(message) = timeout_at(deadline, session.next_message()).await else {
-            (shared.options.log)(format_args!(
-                "join of {} given up: neither a join nor a decline within content_patience_ms, {patience_ms} ms",
-                session.player()
-            ));
-            return Ok(Some(Joined::GivenUp));
+            return given_up(session);
         };
         match message? {
             Message::Join => return Ok(None),
@@ -123,7 +146,11 @@ async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<
             }
             Message::ContentWant if !sent => {
                 sent = true;
-                let bytes = session.send_shared_content(shared.payload.clone()).await?;
+                let Ok(sent_bytes) = timeout_at(deadline, session.send_shared_content(shared.payload.clone())).await
+                else {
+                    return given_up(session);
+                };
+                let bytes = sent_bytes?;
                 shared.stats.content_sent(u64::try_from(bytes).expect("a message's length is a u64"));
             }
             _ => return Err(Failure(MorkFailure::Protocol)),

@@ -510,9 +510,7 @@ fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
     );
     let cached: Vec<i64> = (0..CACHED_JOINS).map(|_| stage_growth(&mut client)).collect();
     assert_eq!(server.server.stats().content_sent, 2, "the later joins found it in the cache");
-    let mut sorted = cached.clone();
-    sorted.sort_unstable();
-    let median = sorted[CACHED_JOINS / 2];
+    let largest = *cached.iter().max().expect("cached joins");
     client.enter(server.local_addr());
     assert_eq!(client.view().state, MorkConnState::Connected, "a join from the stage measured is welcomed");
     println!(
@@ -520,12 +518,14 @@ fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
          of {payload}, by {cached:?} with the content in the cache"
     );
     // A scratch kept at the payload's room, or what the load parsed it into, would hold the fetched
-    // join's heap a payload or more above a join from the cache, where they differ by a few hundred
-    // bytes among themselves.
+    // join's heap a payload or more above a join from the cache. The joins from the cache differ by
+    // up to about two thousand bytes among themselves, as the transport's buffers fall, so the
+    // fetched join is held to the largest of them, give or take a quarter payload: a kept payload
+    // is past that even from the smallest.
     assert!(
-        fetched - median < payload / 2,
-        "the fetch left {} bytes on the client's net runtime past a join from the cache ({cached:?})",
-        fetched - median
+        fetched - largest < payload / 4,
+        "the fetch left {} bytes on the client's net runtime past the largest join from the cache ({cached:?})",
+        fetched - largest
     );
 }
 
@@ -564,9 +564,11 @@ fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows
         }
         ended += FETCHES_A_ROUND as u64;
         wait_for("the round's sessions to end", || server.server.stats(), |stats| stats.sessions_ended_lost == ended);
-        group_live_bytes(Group::Network)
+        settled(Group::Network)
     };
-    // The first round sizes what the runtime keeps for connections that come and go.
+    // The first rounds size what the runtime keeps for connections that come and go: its heap steps up
+    // once, in the second, by a buffer reaching the size it then keeps.
+    round();
     round();
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
@@ -575,16 +577,19 @@ fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows
     let stats = server.server.stats();
     println!(
         "{} fetches of {payload} bytes: the sim made {} allocations, the generation threads {}; the network \
-         runtime's live bytes after each round {floors:?}",
+         runtime's live bytes, settled after each round, {floors:?}",
         stats.content_sent,
         after.0 - before.0,
         after.1 - before.1
     );
-    assert_eq!(stats.content_sent, ((FETCH_ROUNDS + 1) * FETCHES_A_ROUND) as u64);
+    assert_eq!(stats.content_sent, ((FETCH_ROUNDS + 2) * FETCHES_A_ROUND) as u64);
     assert!(group_allocations(Group::Network) > network_before, "the network group was never counted");
     assert_eq!(after, before, "a thread that owns the world allocated while content was served");
+    // A copy of the payload kept per fetch would raise the settled heap by a payload a fetch.
+    let grown = floors.last().expect("rounds") - floors.first().expect("rounds");
     assert!(
-        !floors.windows(2).all(|pair| pair[1] > pair[0]),
-        "the network runtime's heap grew in every round of fetches: {floors:?}"
+        grown < i64::try_from(payload / 2).expect("a bounded payload"),
+        "the network runtime's settled heap grew by {grown} bytes over {} fetches: {floors:?}",
+        (FETCH_ROUNDS - 1) * FETCHES_A_ROUND
     );
 }

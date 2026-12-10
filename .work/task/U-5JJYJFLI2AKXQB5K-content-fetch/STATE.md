@@ -43,7 +43,10 @@ The content stage runs end to end: the Rust side and the C client (visit's conte
 callback, `host_hold_content`, the terrain re-coloured and the crowd re-kinded, the base UI's cache-unusable
 stage), and DESIGN part 5's scenarios run against a real server (`server/tests/scenarios/cache.rs`, on the
 `test-skewed` set); the C API's task-5 tests, the decline-text test and the allocation tests on both ends pass.
-Next: the full check and suite, the perf line on the reference machine, a pi review.
+The full suite passes (two world tick-timing tests failed under load and pass alone) and the perf line is
+measured on the reference machine. A review's findings are fixed: a connection's place among the joins in flight
+is bounded through its hello and its payload's send by `content_patience_ms`. Next: CI on linux and windows, then
+the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -51,7 +54,11 @@ Next: the full check and suite, the perf line on the reference machine, a pi rev
   same cache, refetch of an entry changed on disk, another server's palette, seeded, per server, forged identity,
   refusal, unusable payload, missing asset pack, unusable cache, leaving mid-stage, no asset folder, only shared
   files sent, never joins, second ContentWant, payload past the bound, full server while fetching, two clients
-  placing one entry); the scenarios binary 51/51, twice. Closed fetch serves from a copy of the set whose
+  placing one entry, now forced by a scripted server that answers neither until both have asked); the scenarios
+  binary 51/51, twice. Two more for the review's findings: a client that asks for the content and never reads it,
+  and a connection that never says hello, are each let go after `content_patience_ms` with
+  `joins_in_flight` 1, a second client then joining (the hello one fails without the fix, at 35 s); the scenarios,
+  allocation and interest, 62/62. Closed fetch serves from a copy of the set whose
   `client.json` places another block, whose `ui.json` has another grace and whose UI script is marked: the payload
   is the six shared files as the folder has them, and the client keeps its own `place_block`.
 - The C API's task-5 tests (`capi/tests/c_api.rs`, 33/33): a join before the announced content is held, a decline
@@ -66,9 +73,29 @@ Next: the full check and suite, the perf line on the reference machine, a pi rev
 - Allocation on both ends (`server/tests/allocation.rs`): `a_join_with_a_fetch_leaves_no_net_heap_on_the_client`
   (a client's net runtime, a group of its own now, grows by 3 060 064..3 060 090 bytes from a drained heap to the
   content stage of a join that fetched 3 126 bytes, and by 3 059 779..3 061 517 for joins from the cache, over
-  three runs: the payload and its parse are gone before `Join`);
-  `serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap` (28 fetches:
-  the sim and generation threads 0 allocations, the network floor flat round after round).
+  three runs: the payload and its parse are gone before `Join`; held to the largest join from the cache within a
+  quarter payload, after one run under load 19 went 1 861 bytes past their median);
+  `serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap` (32 fetches:
+  the sim and generation threads 0 allocations; the network runtime's heap, settled after each round past two
+  warm-up rounds, grows by less than half a payload over the six measured, flat at 5 698 or 5 962 bytes).
+- Review (`pi`, openai/gpt-6-astra:medium, of the unit's diff): two high findings fixed in `server/src/session.rs`
+  (the payload's send was outside `content_patience_ms`; establishment and the hello had no deadline at all, so a
+  silent connection held a `joins_in_flight` place for as long as it kept the connection alive), two medium ones
+  in the tests (the two-clients scenario did not force two fetches; the server's network-heap assertion only
+  rejected a heap that grew in every round).
+- The full suite at 6a365cb4 (`mise run test`, not measured): rust tests 649/651 twice, the failures world
+  tick-timing tests on a host at load 9 to 21, each passing alone (`a_join_among_seven_idle_players_misses_no_tick`
+  in both runs, `eight_walking_players_hold_the_tick_budget_and_the_steady_rate` in the second); the steps after
+  them, run on their own in test.sh's order, all ok: doc tests, client linux, unit linux, ui analyze, ui linux,
+  window without assets, window ui, window play, client asan, unit asan, ui asan.
+- The full suite after the review's fixes (`mise run test`, not measured): rust tests 651/653, the failures
+  `a_join_among_seven_idle_players_misses_no_tick` and `roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again`,
+  the sim waiting for loads on a host at load 15 to 19, both passing alone; the steps after them all ok but window
+  ui, which timed out meshing (10.8 s to near-meshed at load 19) and passes alone. A first run failed in the
+  measurement glue while another worktree's suite ran it too; alone it passes.
+- The perf line: `mise run deploy U-5JJYJFLI2AKXQB5K client-test` at 6a365cb438 (exit 0; logs under
+  `$MORK_OUT/deploy/U-5JJYJFLI2AKXQB5K-6a365cb438/client-test/`), one visit each, client-test being evidence and
+  not a quiet-host measurement.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -80,6 +107,26 @@ Next: the full check and suite, the perf line on the reference machine, a pi rev
 - [ ] backlog: what the content cache could not tidy during a join's lookup or placing on the net thread goes
   untold (`core/src/net/client.rs#fetch` drops its `CacheNotes`): the net thread has no log; carry them to the
   API thread for the client's log.
+- [ ] perf: on the reference machine (deploy client-test at 6a365cb438, one sample each): connect-to-joined
+  55.5 ms for a join that fetched test-skewed's content, 15.3 ms for the next join from the cache (65.7 ms for the
+  run's first join of the client's own content, cold); 5213 bytes sent per fetch for 5208 bytes of content; the
+  server block grows by the payload beside `PAYLOAD_OWNER_BYTES`' 24, byte for byte (34 486 307 bytes serving the
+  base set's 5119, 34 486 396 serving test-skewed's 5208); of a fetched entry's three parses, the footprint's
+  0.415 ms and the load's 0.309 ms (0.160 and 0.074 ms warm), the net thread's verification unmarked as it has
+  no log: it is inside the fetching join's time.
+- [ ] backlog: the fetch's verification parse on the net thread has no timing of its own; a mark carried to the
+  API thread with the cache's notes would give the third parse its number.
+- [ ] learning: a client's first join to a new server is two connections, the question of trust's and the
+  join's, and the first one's quinn state (about 3 MB on the client's runtime) drains a while after its close: a
+  heap measured across joins compares joins of a player who already trusts the server, from a settled heap
+  (`server/tests/allocation.rs#a_join_with_a_fetch_leaves_no_net_heap_on_the_client`).
+- [ ] decision: `content_patience_ms` bounds a connection's whole time before its content stage ends, its
+  hello included, from its arrival: one bound for every way a connection holds a `joins_in_flight` place, and no
+  new setting (text in the scratch dir: `decision-hello-patience.md`).
+- [ ] learning: two worktrees' `mise run test` at once share `$MORK_BUILD/<hash>/run/measure-test`, and each
+  one's fake deploy tramples the other's (`budget_run_measures: 'client-test' is not one of bundle-run.sh's runs`,
+  exit 2 where 1 or 5 is wanted): the measurement glue fails for both. A work folder of the run's own, or the
+  suite's lock, would keep them apart.
 - [ ] learning: `server/src/block.rs#PAYLOAD_OWNER_BYTES` budgets `Bytes::from_owner`'s shared record as bytes 1.x's
   private `Owned` (a reference count and the boxed slice, three words); the block's exact-bytes test catches a
   `bytes` upgrade that moves it.
@@ -96,3 +143,6 @@ Next: the full check and suite, the perf line on the reference machine, a pi rev
   decline-text test
 - 2026-12-10 the allocation tests of a fetch on both ends; test-support counts the client's net runtime as a
   group
+- 2026-12-10 the C client marks connect-to-joined; full suite; the perf line from the reference machine
+- 2026-12-10 review: the hello and the payload's send under `content_patience_ms`; the two-clients scenario
+  forced; the allocation tests' bounds against settled baselines
