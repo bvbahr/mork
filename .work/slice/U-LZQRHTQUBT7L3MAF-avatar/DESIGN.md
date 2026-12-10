@@ -114,11 +114,7 @@ pitch.**
   datagram loses nothing (a consequence for that decision, in the Harvest).
 - `pitch` joins `MoveInput` and `ActorState` beside `yaw` (65536ths of a turn, signed), so others' bodies bend where the
   player looks and anything aimed later has it.
-- Bytes: +4 per actor (pitch 2, kind 1, age 1; no bit-packing), `ACTOR_BYTES` 30 → 34. At 8 players ≈ 64 → 72 kbit/s
-  down per client, inside 256; up +0.5 kbit/s. `MAX_DATAGRAM_BYTES` is derived from what QUIC carries (1150 B, task
-  0), so `MAX_ACTORS` goes from 37 to 33, above the "eight players and the mobs around them" assert of 31. A full
-  datagram at 30 Hz exceeds the 256 kbit/s placeholder; the budget's target is B-2A7BOWBMRMBGMAOP. The wire's golden pin is
-  re-pinned, which moves `PROTOCOL_DIGEST`.
+- Bytes: as built by task/action, the record carries pitch and the last build with a u16 saturating age, not one byte (D-N6QU5CUSP5XM562R: a one-byte age would cut clips short); the record's size and the actors a datagram holds are `ACTOR_BYTES` and `MAX_ACTORS` in core/src/protocol.rs, and the 8-player rate measured is in task/action's Evidence. A full datagram at 30 Hz exceeds the 256 kbit/s placeholder; the budget's target is B-2A7BOWBMRMBGMAOP. The wire's golden pin moves `PROTOCOL_DIGEST`.
 - Determinism: presentation is not sim (D-276Z5EFVMZJ73CIW). "Every client shows the same state" holds per tick; phases
   within a loop or an idle may differ by a fraction between clients, with no gameplay meaning (hits will pose from the
   server's state with the same function).

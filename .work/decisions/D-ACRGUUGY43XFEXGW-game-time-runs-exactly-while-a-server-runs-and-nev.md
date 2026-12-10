@@ -6,8 +6,11 @@ read_if:
   - you touch clocks or day/night
   - you decide what happens to a world while no server runs
   - you write the save
+importance: structural
 refs:
   - server/src/sim.rs
+  - core/src/world/day.rs#game_ms
+  - core/src/content/time.rs#TimeContent
 supersedes:
   - D-SHEK7V45XSFBH4T5
 ---

@@ -29,7 +29,7 @@ esac
 [ "$for_bundle" = no ] || [ "$variant" = linux ] \
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
-headless_sources="platform core_digest crash_log launch visit visit_log report walk headless_main"
+headless_sources="platform core_digest crash_log launch visit visit_log report camera walk dig headless_main"
 window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target sky terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.

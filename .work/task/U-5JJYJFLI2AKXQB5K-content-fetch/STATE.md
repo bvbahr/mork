@@ -45,8 +45,8 @@ stage), and DESIGN part 5's scenarios run against a real server (`server/tests/s
 `test-skewed` set); the C API's task-5 tests, the decline-text test and the allocation tests on both ends pass.
 The full suite passes (two world tick-timing tests failed under load and pass alone) and the perf line is
 measured on the reference machine. A review's findings are fixed: a connection's place among the joins in flight
-is bounded through its hello and its payload's send by `content_patience_ms`. Next: CI on linux and windows, then
-the lead's review and merge.
+is bounded through its hello and its payload's send by `content_patience_ms`. Main (f5b14522) is merged in and the
+wire re-pinned. Next: CI on linux and windows, then the lead's review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -93,6 +93,17 @@ the lead's review and merge.
   the sim waiting for loads on a host at load 15 to 19, both passing alone; the steps after them all ok but window
   ui, which timed out meshing (10.8 s to near-meshed at load 19) and passes alone. A first run failed in the
   measurement glue while another worktree's suite ran it too; alone it passes.
+- Merge of main at f5b14522 (task/action among it): `core/src/protocol.rs` takes both sides' imports (action's
+  `BuildKind` and `MAX_TICK_HZ`, the content stage's `MAX_SHARED_CONTENT_BYTES`; main's asset-pack constants are
+  dropped, as this unit's announcement no longer carries packs) and re-pins the wire's golden pin from the merged
+  wire, 7_139_385_726_696_726_259 (PROTOCOL_DIGEST follows the file's source); `client/src/headless_main.c` keeps
+  main's walking and building client whole, its `visit_init` given this unit's content hold. After it: protocol
+  tests 30/30; the full suite's rust tests 662/664, the failures
+  `eight_players_opening_their_view_distances_at_once_keep_the_tick_rate` and
+  `a_join_among_seven_idle_players_misses_no_tick` at load 15 to 20, both passing alone; the measurement glue ok,
+  run after another worktree's suite had ended; the steps after the rust tests all ok; `scripts/walkers.sh` and
+  `scripts/action.sh` with MORK_SOFTWARE_RENDER=1 exit 0, their shots showing the six gaits and a block broken
+  between `quarter` and `quarter-later`.
 - The perf line: `mise run deploy U-5JJYJFLI2AKXQB5K client-test` at 6a365cb438 (exit 0; logs under
   `$MORK_OUT/deploy/U-5JJYJFLI2AKXQB5K-6a365cb438/client-test/`), one visit each, client-test being evidence and
   not a quiet-host measurement.
@@ -123,10 +134,11 @@ the lead's review and merge.
 - [ ] decision: `content_patience_ms` bounds a connection's whole time before its content stage ends, its
   hello included, from its arrival: one bound for every way a connection holds a `joins_in_flight` place, and no
   new setting (text in the scratch dir: `decision-hello-patience.md`).
-- [ ] learning: two worktrees' `mise run test` at once share `$MORK_BUILD/<hash>/run/measure-test`, and each
+- [ ] backlog: two worktrees' `mise run test` at once share `$MORK_BUILD/<hash>/run/measure-test`, and each
   one's fake deploy tramples the other's (`budget_run_measures: 'client-test' is not one of bundle-run.sh's runs`,
-  exit 2 where 1 or 5 is wanted): the measurement glue fails for both. A work folder of the run's own, or the
-  suite's lock, would keep them apart.
+  exit 2 where 1 or 5 is wanted): the measurement glue fails for both, and passes when run once the other's
+  suite has ended. Give `scripts/measure-test.sh` a work folder of its own run (mktemp under the build), or hold
+  a suite lock over it; a sibling of B-Y3PR7WZVAVYG7LW5 (the fixtures' fetch racing between worktrees).
 - [ ] learning: `server/src/block.rs#PAYLOAD_OWNER_BYTES` budgets `Bytes::from_owner`'s shared record as bytes 1.x's
   private `Owned` (a reference count and the boxed slice, three words); the block's exact-bytes test catches a
   `bytes` upgrade that moves it.
@@ -146,3 +158,5 @@ the lead's review and merge.
 - 2026-12-10 the C client marks connect-to-joined; full suite; the perf line from the reference machine
 - 2026-12-10 review: the hello and the payload's send under `content_patience_ms`; the two-clients scenario
   forced; the allocation tests' bounds against settled baselines
+- 2026-12-10 merged main (f5b14522): the protocol re-pinned on the merged wire, the headless client walks and
+  builds and holds content

@@ -62,7 +62,23 @@ pub enum Build {
     Place { at: VoxelPos, block: MorkBlockId, look: Look },
 }
 
+/// What a build does, without where: what an actor's last build is told to others as (`protocol::ActorWire`),
+/// and which clip its figure plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildKind {
+    Break,
+    Place,
+}
+
 impl Build {
+    /// What it does.
+    pub const fn kind(&self) -> BuildKind {
+        match self {
+            Self::Break { .. } => BuildKind::Break,
+            Self::Place { .. } => BuildKind::Place,
+        }
+    }
+
     /// The voxel it changes.
     pub const fn at(&self) -> VoxelPos {
         match *self {

@@ -178,9 +178,9 @@ Changes:
   flashlight on, synced; its viewpoints in the night set's `view.json`; `night` listed among `bundle-run.sh`'s runs,
   its measurements and its drawn runs, so `budget.sh`'s gate waits for a quiet host, holds its stamp and judges it.
 - The night scene's numbers reported against D-CBCY4M2MH23FPM7A's rob1 shares (terrain and its shadows 7 ms, actors 4
-  ms, GPU 14 ms p99, main thread 8 ms p99), which stay open on the owner's call: reported, not accepted.
-Shown by: the run on the reference machine through `mise run deploy`, its report in Evidence; every gap against the
-shares on the backlog marked perf, or put to the owner with the reference machine's budget call.
+  ms, GPU 14 ms p99, main thread 8 ms p99), confirmed on rob1's Radeon (owner, 2026-12-10): valid measured runs are judged against them.
+Shown by: the run on the reference machine through `mise run deploy`, its report in Evidence; a gap against a
+share fails the criterion until fixed, or goes to the owner as a proposed budget change (budgets are the owner's).
 Perf: this task is the slice's measurement; its numbers are the slice's perf line.
 
 ## Verification

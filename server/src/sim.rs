@@ -27,7 +27,7 @@ use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::{Actor, ActorTable, Interest, spawn_state};
+use crate::actors::{Actor, ActorTable, Built, Interest, spawn_state};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{Reply, Request};
@@ -539,7 +539,7 @@ impl Sim {
             Some(id) => self.characters.get(id).state(),
             None => spawn_state(&options.content.players, seat, options.content.world.terrain_seed),
         };
-        let Some(actor) = self.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }) else {
+        let Some(actor) = self.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)) else {
             return gate.decline(Full::Actors);
         };
         let character = match character {
@@ -660,7 +660,7 @@ impl Sim {
     fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
-        let Some(Actor { kind, state }) = self.actors.get(id).copied() else { return };
+        let Some(&Actor { kind, state, .. }) = self.actors.get(id) else { return };
         let habitus =
             shared.options.habitus_table.of(kind).expect("an actor is only spawned of a kind the content has");
         let [x, y, z] = state.position.chunk;
@@ -675,19 +675,23 @@ impl Sim {
         // at begins, which is where its client aimed from when the input came in time and the
         // frame of the tick it heard last reached it; a late input, or a lost frame, aims from
         // elsewhere.
-        if let Some(build) = due.build {
+        let built = due.build.filter(|&build| {
             let told = ActorState { position: told_position(&state.position), ..state };
-            self.build(habitus, &told, build, shared);
-        }
+            self.build(habitus, &told, build, shared)
+        });
         let stepped = step(habitus, self.step_seconds, &state, due.intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
+            if let Some(build) = built {
+                actor.last_build = Some(Built { kind: build.kind(), tick });
+            }
         }
     }
 
     /// Makes of the world what `actor`, of `habitus`, builds, where the rules every actor builds by
-    /// allow it and the store has room; what changes nothing is counted, by its reason.
-    fn build(&mut self, habitus: &MorkHabitus, actor: &ActorState, build: Build, shared: &Shared) {
+    /// allow it and the store has room, and says whether it did; what changes nothing is counted, by
+    /// its reason.
+    fn build(&mut self, habitus: &MorkHabitus, actor: &ActorState, build: Build, shared: &Shared) -> bool {
         let options = &shared.options;
         let standing = self.actors.iter().map(|(_, _, other)| {
             let habitus =
@@ -700,9 +704,13 @@ impl Sim {
             Err(denied) => shared.stats.build_denied(denied),
             Ok(Err(EditError::StoreFull)) => shared.stats.build_unstored(),
             // The rules allowed a change of a voxel the sim holds to a block the world has.
-            Ok(Ok(Some(_))) => shared.stats.build_applied(build),
+            Ok(Ok(Some(_))) => {
+                shared.stats.build_applied(build);
+                return true;
+            }
             Ok(unexpected) => unreachable!("an allowed build made {unexpected:?}"),
         }
+        false
     }
 
     /// Takes back the answer slots the network task has delivered, noting what they learned of
@@ -899,6 +907,7 @@ impl Sim {
             let nearby = self.interest.select(
                 &self.actors,
                 own,
+                tick,
                 metres(world.interest.horizontal_m),
                 metres(world.interest.vertical_m),
             );
@@ -979,7 +988,7 @@ mod tests {
     use std::sync::atomic::Ordering::Relaxed;
 
     use mork_core::actors::position::MorkPosition;
-    use mork_core::build::{Denied, Look, aim_from, eyes};
+    use mork_core::build::{BuildKind, Denied, Look, aim_from, eyes};
     use mork_core::movement::MoveInput;
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
@@ -1019,8 +1028,7 @@ mod tests {
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
-        let actor =
-            sim.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state: spawn_state(players, 0, seed) });
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), spawn_state(players, 0, seed)));
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1100,8 +1108,7 @@ mod tests {
             let actors = (0..seats)
                 .map(|seat| {
                     let state = spawn_state(players, seat, seed);
-                    let actor =
-                        sim.actors.spawn(Actor { kind: options.habitus_table.player_kind(), state }).expect("room");
+                    let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
                 })
@@ -1132,6 +1139,11 @@ mod tests {
 
         fn first(&self) -> ActorState {
             self.sim.actors.get(self.actors[0]).expect("the actor stays").state
+        }
+
+        /// Each player's last build that changed the world.
+        fn last_builds(&self) -> Vec<Option<Built>> {
+            self.actors.iter().map(|&actor| self.sim.actors.get(actor).expect("the actor stays").last_build).collect()
         }
 
         /// The voxel `up` and `along` x from the one under the first player's feet.
@@ -1214,6 +1226,11 @@ mod tests {
         assert!(!is_solid(builders.sim.store.block(ground)));
         assert_eq!(builders.applied(), (1, 0));
         assert_eq!(builders.stats().denied_for(Denied::Empty), 1, "the second found nothing to break");
+        // Only the build that changed the world is the one its player is seen to make.
+        let broke = Some(Built { kind: BuildKind::Break, tick: builders.tick });
+        let mut seen = builders.last_builds();
+        seen.sort_unstable_by_key(Option::is_some);
+        assert_eq!(seen, [None, broke], "one player broke the ground, and the other is seen to build nothing");
 
         builders.run(Some(builders.placing(beside, above)));
         assert_eq!(
@@ -1224,8 +1241,12 @@ mod tests {
         assert_eq!(builders.stats().denied_for(Denied::Taken), 1, "the second found the voxel taken");
 
         // Where one of them stands, and farther than either reaches.
+        let placed = Some(Built { kind: BuildKind::Place, tick: builders.tick });
+        let seen = builders.last_builds();
+        assert!(seen.contains(&placed) && seen.iter().all(Option::is_some), "the placer is seen to place: {seen:?}");
         builders.run(Some(builders.placing(at(&builders, 1, 0), at(&builders, 0, 0))));
         builders.run(Some(builders.breaking(at(&builders, 0, 40))));
+        assert_eq!(builders.last_builds(), seen, "a denied build leaves the last one as it was");
         let stats = builders.stats();
         assert_eq!(builders.applied(), (1, 1));
         assert_eq!((stats.denied_for(Denied::Occupied), stats.denied_for(Denied::OutOfReach)), (2, 2));

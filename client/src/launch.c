@@ -87,9 +87,57 @@ static bool pitch_flag(int argc, char **argv, int *i, float *out)
     return true;
 }
 
+/* A share of the way, above 0 and at most 1, as --pace takes it. */
+static bool pace_flag(int argc, char **argv, int *i, float *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    float share = (float)strtod(text, &end);
+    if (errno != 0 || end == text || *end != '\0' || !(share > 0.0f && share <= 1.0f)) {
+        fprintf(stderr, "%s needs a share above 0 and at most 1, not '%s'\n", flag, text);
+        return false;
+    }
+    *out = share;
+    return true;
+}
+
+/* Walk keys by name, comma separated, as --hold takes them, a bit for each. */
+static bool keys_flag(int argc, char **argv, int *i, uint32_t *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    uint32_t keys = 0;
+    for (const char *name = text;;) {
+        size_t length = strcspn(name, ",");
+        WalkKey key;
+        if (!walk_key_named(name, length, &key)) {
+            fprintf(stderr, "%s needs keys from forward, back, left, right, turn-left, turn-right, pitch-up, "
+                            "pitch-down and jump, comma separated, not '%s'\n",
+                    flag, text);
+            return false;
+        }
+        keys |= 1u << key;
+        if (name[length] == '\0') {
+            break;
+        }
+        name += length + 1;
+    }
+    *out = keys;
+    return true;
+}
+
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log)
 {
     memset(options, 0, sizeof *options);
+    options->pace = 1.0f;
     options->crash_log = default_crash_log;
     options->content_dir = DEFAULT_CONTENT_DIR;
     options->assets_dir = DEFAULT_ASSETS_DIR;
@@ -171,7 +219,18 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!pitch_flag(argc, argv, &i, &options->pitch_turns)) {
                 return false;
             }
+            options->walks = true;
             options->pitch_given = true;
+        } else if (strcmp(argv[i], "--hold") == 0) {
+            if (!keys_flag(argc, argv, &i, &options->held_keys)) {
+                return false;
+            }
+            options->walks = true;
+        } else if (strcmp(argv[i], "--pace") == 0) {
+            if (!pace_flag(argc, argv, &i, &options->pace)) {
+                return false;
+            }
+            options->walks = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -183,7 +242,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
-                        "[--pitch TURNS (headless)] [--actors N] ADDRESS\n",
+                        "[--pitch TURNS (headless)] [--hold KEY,... (headless)] [--pace SHARE (headless)] "
+                        "[--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }

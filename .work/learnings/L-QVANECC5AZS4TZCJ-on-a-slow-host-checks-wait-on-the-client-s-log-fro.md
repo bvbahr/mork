@@ -4,7 +4,7 @@ read_if:
   - you write a check that drives a running client
   - a check passes here and fails on a slower host
 refs:
-  - scripts/env.sh#server_log_fresh
+  - scripts/env.sh#log_fresh
 ---
 
 # L-QVANECC5AZS4TZCJ On a slow host, checks wait on the client's log from an emptied log, run without fixed lengths, and size fixtures for the slowest build

@@ -1,7 +1,8 @@
 //! A figure's pose from its game inputs. A mob's is layered in skelly's order: the walk cross-faded into the
 //! stance idle, then the attack overlay, the head yaw, and the hit flinch. A doll's is its gaits blended by speed
-//! into its idle, faded to its airborne pose off the ground, its lower body turned toward travel, and its upper body
-//! bent to its pitch. Poses are in the actor's own frame, facing +z; `yaw_of` is the turn that puts it into the
+//! into its idle, faded to its airborne pose off the ground, its lower body turned toward travel, its upper body
+//! faded to the strike of a build it plays, and bent to its pitch, the striking shoulder taking what the pitch's
+//! bones below it leave. Poses are in the actor's own frame, facing +z; `yaw_of` is the turn that puts it into the
 //! world.
 
 use std::f64::consts::PI;
@@ -9,13 +10,14 @@ use std::f64::consts::PI;
 use super::arena::{Arena, Full};
 use super::doll::Doll;
 use super::layers::{
-    FitScratch, GROUND_SMOOTHING, apply_bend, apply_head_yaw, apply_motion, apply_overlay, ground_offset,
+    FitScratch, GROUND_SMOOTHING, apply_bend, apply_head_yaw, apply_motion, apply_overlay, ground_offset, held,
 };
-use super::math::{IDENTITY, Mat3, Vec3, clamp, mul_mm, rot_y, transpose};
+use super::math::{IDENTITY, Mat3, Vec3, clamp, mat_to_quat, mul_mm, quat_to_mat, rot_x, rot_y, slerp, transpose};
 use super::motion::Support;
 use super::pose::{BoneXform, blend, forward_kinematics, sample_clip};
-use super::rig::{Humanoid, OverlayClip, Pose, PoseRef};
+use super::rig::{Body, Humanoid, OverlayClip, Pose, PoseRef};
 use super::rigs::Figure;
+use crate::build::BuildKind;
 
 /// What the game says about one actor this frame: what every figure reads, and what its own figure adds.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +77,15 @@ pub struct DollInput {
     pub lower_body_turn: f64,
     /// Radians above level the player looks, the server's (`Motion::pitch`).
     pub pitch: f64,
+    /// The build it plays, if one is under way.
+    pub action: Option<Action>,
+}
+
+/// A build a figure plays: what it does, and seconds since it took effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Action {
+    pub kind: BuildKind,
+    pub seconds: f64,
 }
 
 /// Everything compose needs to work in, placed once for the largest rig it serves and reused for
@@ -213,9 +224,10 @@ impl Humanoid<'_> {
 impl Doll<'_> {
     /// The doll's pose: its idle and speed-authored gaits sampled at one normalised phase, the lowest gait's
     /// authored speed being where its blend from the idle completes; faded toward the airborne pose by
-    /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`; its upper body bent by `doll.pitch`, each
-    /// pitch bone its share of looking up or down and no further than its joint allows. A mob's attack, flinch and head yaw do not reach
-    /// the doll; its own action layer follows separately.
+    /// `doll.airborne`; its lower body turned by `doll.lower_body_turn`; its upper body faded to the strike of
+    /// `doll.action`; bent by `doll.pitch`, each pitch bone its share of looking up or down and no further than its
+    /// joint allows; and the strike's shoulder turned by what of the pitch the bones below it did not take. A mob's attack,
+    /// flinch and head yaw do not reach the doll.
     ///
     /// # Panics
     /// If the rig is larger than `scratch` was placed for.
@@ -230,9 +242,9 @@ impl Doll<'_> {
         let (pose, walk, idle) = (&mut pose[..bones], &mut walk[..bones], &mut idle[..bones]);
         let mut pose = if doll.airborne > 0.0 {
             // The ground pose goes to `idle`, the airborne one to `walk`, and the two blend into `pose`.
-            let mut ground = Pose { root: [0.0; 3], rot: idle };
+            let mut ground = Pose { root: [0.0; 3], rot: &mut *idle };
             self.ground_pose(common, doll.gait_phase, pose, walk, &mut ground);
-            let mut airborne = Pose { root: [0.0; 3], rot: walk };
+            let mut airborne = Pose { root: [0.0; 3], rot: &mut *walk };
             match self.clips.airborne(doll.support) {
                 Some(clip) => sample_clip(&clip, doll.stage_seconds, &mut airborne),
                 None => self.idle_pose(common, &mut airborne),
@@ -248,8 +260,21 @@ impl Doll<'_> {
         if doll.lower_body_turn != 0.0 {
             self.turn_lower_body(&mut pose, doll.lower_body_turn);
         }
+        let strike = doll.action.and_then(|action| {
+            let weight = self.action.weight(action.seconds, self.clips.action(action.kind).span);
+            (weight > 0.0).then_some((action, weight))
+        });
+        // The striking shoulder's turn in the actor's frame before the pitch bends what carries it.
+        let shoulder = strike.map(|(action, weight)| {
+            self.strike(&mut pose, action, weight, walk);
+            let shoulder = self.action.aim(action.kind);
+            (shoulder, frame_turn(&self.rig.body, pose.rot, shoulder), weight)
+        });
         for share in self.pitch.shares(doll.pitch) {
             apply_bend(&self.rig.body, &mut pose, share.bone, doll.pitch * share.share);
+        }
+        if let Some((bone, level, weight)) = shoulder {
+            self.aim(&mut pose, bone, &level, doll.pitch, weight);
         }
         *root = pose.root;
         PoseRef { root: *root, rot: pose.rot }
@@ -302,6 +327,41 @@ impl Doll<'_> {
         apply_motion(idle.motion, out, common.idle_time.unwrap_or(0.0), common.id.map_or(common.seed, f64::from));
     }
 
+    /// Fades the action layer's bones `weight` of the way to the strike `action.seconds` into its clip, sampled into
+    /// `room`. The layer's own bone takes the clip's turn in the actor's frame, whatever the bones under it do, so
+    /// the strike keeps the facing over hips turned toward travel or swaying in a gait; the bones above it take
+    /// the clip's turns on it.
+    fn strike(&self, pose: &mut Pose<'_>, action: Action, weight: f64, room: &mut [Mat3]) {
+        let body = &self.rig.body;
+        let layer = self.action.bone;
+        let mut struck = Pose { root: [0.0; 3], rot: room };
+        sample_clip(self.clips.action(action.kind), action.seconds, &mut struck);
+        let parent = body.bones[layer].parent.expect("loading holds the action's bone below the root");
+        // `held * on = struck` in the actor's frame gives the layer bone's turn on its parent as posed.
+        let on = mul_mm(&transpose(&frame_turn(body, pose.rot, parent)), &frame_turn(body, struck.rot, layer));
+        for (bone, _) in self.action.posed.iter().enumerate().filter(|(_, posed)| **posed) {
+            let target = if bone == layer { on } else { struck.rot[bone] };
+            pose.rot[bone] = quat_to_mat(&slerp(&mat_to_quat(&pose.rot[bone]), &mat_to_quat(&target), weight));
+        }
+    }
+
+    /// Turns the striking `shoulder`, whose turn in the actor's frame was `level` before the pitch bent what carries
+    /// it, `weight` of the way to `level` turned by the whole `pitch` radians about the actor's sideways axis: it
+    /// takes whatever of the pitch the bones below it did not, so the strike follows the look. Held to its limits.
+    fn aim(&self, pose: &mut Pose<'_>, shoulder: usize, level: &Mat3, pitch: f64, weight: f64) {
+        if pitch == 0.0 {
+            return;
+        }
+        let body = &self.rig.body;
+        let parent = body.bones[shoulder].parent.expect("loading holds the shoulder below the action's bone");
+        // The actor faces +z, so a turn about x by a negative angle lifts what points ahead.
+        let looking = mul_mm(&rot_x(-pitch.to_degrees()), level);
+        let on = mul_mm(&transpose(&frame_turn(body, pose.rot, parent)), &looking);
+        let aimed = slerp(&mat_to_quat(&pose.rot[shoulder]), &mat_to_quat(&on), weight);
+        let joint = body.bones[shoulder].joint.as_ref().expect("loading holds the shoulder to be a framed joint");
+        pose.rot[shoulder] = held(joint, &quat_to_mat(&aimed));
+    }
+
     /// Turns the whole pose by `radians` about the vertical through the root bone's head, and the counter bone,
     /// the root's child, back by as much in the world, so the legs turn and the body above keeps the facing.
     fn turn_lower_body(&self, pose: &mut Pose<'_>, radians: f64) {
@@ -315,6 +375,17 @@ impl Doll<'_> {
         let back = mul_mm(&transpose(&held), &mul_mm(&transpose(&turn), &held));
         pose.rot[counter] = mul_mm(&back, &pose.rot[counter]);
     }
+}
+
+/// The turn of `bone` in the actor's frame in a pose of `rot`: its parents' turns and its own, outermost first.
+fn frame_turn(body: &Body<'_>, rot: &[Mat3], bone: usize) -> Mat3 {
+    let mut turn = rot[bone];
+    let mut at = body.bones[bone].parent;
+    while let Some(parent) = at {
+        turn = mul_mm(&rot[parent], &turn);
+        at = body.bones[parent].parent;
+    }
+    turn
 }
 
 impl Figure<'_> {

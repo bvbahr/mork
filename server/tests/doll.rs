@@ -1,7 +1,8 @@
 //! A player drawn as the doll, watched by a second client: a scripted walker stands, walks, runs, jumps,
 //! strafes, backs away and looks up and down against a real server, and the watcher's core derives the
 //! walker's doll from the snapshots it hears, as the C client draws it; standing, the walker is drawn with its
-//! soles on the floor the server stands it on, as tall as the box it moves as. Its own binary, because every
+//! soles on the floor the server stands it on, as tall as the box it moves as. A builder places and breaks
+//! before two watchers, who each see its strike start on the tick its edit lands, alike. Its own binary, because every
 //! scenario here runs on the test set with its player drawn as the doll (content/sets/test-doll.jsonnet), and a
 //! process runs on one content set.
 
@@ -9,14 +10,15 @@ mod support;
 
 use std::f64::consts::{PI, TAU};
 
-use mork_core::actors::compose::{CommonInput, DollInput, FigureInput};
+use mork_core::actors::compose::{Action, CommonInput, DollInput, FigureInput};
 use mork_core::actors::motion::Support;
 use mork_core::actors::position::MorkPosition;
+use mork_core::build::{Build, BuildKind};
 use mork_core::movement::{MAX_PITCH, MoveInput, pitch_radians};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
-use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::coords::{ChunkPos, VOXEL_METRES};
 use mork_server::Server;
 use support::{ScriptedClient, start_server, wait_for};
 
@@ -52,6 +54,108 @@ fn watched(watcher: &mut ScriptedClient) -> Option<Seen> {
         },
         more => panic!("one other player, not {}", more.len()),
     }
+}
+
+/// A frame of the actors, as `ScriptedClient::others_inputs` steps it.
+const FRAME_SECONDS: f32 = 1.0 / 60.0;
+
+/// A strike a watcher draws the actor `builder` play: what the build did and the tick it took effect, from the age
+/// the snapshot told it at, played on for the one frame since; `None` while its doll strikes nothing.
+fn strike_seen(watcher: &mut ScriptedClient, builder: u32) -> Option<(BuildKind, u64)> {
+    let (inputs, told) = watcher.others_inputs_told();
+    let input = inputs.iter().find(|input| input.common.id == Some(builder)).expect("the builder is in view");
+    let FigureInput::Doll(doll) = &input.figure else { panic!("the builder is drawn as the doll") };
+    let Action { kind, seconds } = doll.action?;
+    let age = (seconds - f64::from(FRAME_SECONDS)) * f64::from(TICK_HZ);
+    assert!((age - age.round()).abs() < 1e-6, "a whole age of ticks, played on a frame: {seconds} s");
+    // A whole number of ticks, as the snapshot told it.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some((kind, told - age.round() as u64))
+}
+
+/// The builder makes `build`, and each watcher draws a frame a tick until it has seen the strike and seen it end:
+/// the strikes each saw, frame by frame, and the tick the build took effect, as the builder was told.
+fn strike(
+    builder: &mut ScriptedClient,
+    watchers: &mut [&mut ScriptedClient; 2],
+    build: Build,
+) -> ([Vec<(BuildKind, u64)>; 2], u64) {
+    let seq = builder.build(build);
+    let actor = builder.view().player_actor;
+    let mut seen = [Vec::new(), Vec::new()];
+    let mut over = [false; 2];
+    for _ in 0..TICK_HZ * 2 {
+        let heard = builder.view().last_server_tick;
+        builder.pump_until("the next tick", |view| view.last_server_tick > heard);
+        for ((watcher, seen), over) in watchers.iter_mut().zip(&mut seen).zip(&mut over) {
+            // A snapshot told since the last frame, not only a tick's datagram, so that each frame is one on from a
+            // telling.
+            let told = watcher.player().tick;
+            watcher.pump_until("the watcher to hear the next snapshot", |view| view.player.tick > told.max(heard));
+            let strike = strike_seen(watcher, actor);
+            *over = strike.is_none() && !seen.is_empty();
+            seen.extend(strike);
+        }
+        if over.iter().all(|&over| over) {
+            break;
+        }
+    }
+    builder.pump_until("the build's input to be applied", |view| view.player.applied_seq >= seq);
+    (seen, builder.view().player.applied_tick)
+}
+
+#[test]
+fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_alike() {
+    support::choose_content("test-doll");
+    let server = start_server(TICK_HZ, None);
+    let mut builder = join(&server);
+    let mut left = join(&server);
+    let mut right = join(&server);
+    lay_floor(&server, &mut builder);
+    for watcher in [&mut left, &mut right] {
+        wait_for("the watcher to see the others", || watcher.others_inputs().len(), |seen| *seen == 2);
+    }
+    // The builder aims, as a client does, in the chunks it holds: the one it stands in and those above and below.
+    let [x, y, z] = builder.player().position.chunk;
+    let around = [ChunkPos::new(x, y + 1, z), ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)];
+    for pos in around {
+        builder.want(pos);
+    }
+    let edited = around.map(|pos| server.chunk_state(pos));
+    wait_for(
+        "the builder to hold its floor",
+        || {
+            builder.view();
+            around.map(|pos| builder.held(pos).map(|(state, _)| state))
+        },
+        |held| held.iter().zip(&edited).all(|(held, edited)| held.as_ref() == Some(edited)),
+    );
+    let placing =
+        builder.aim([0.0, -1.0, 0.6]).and_then(|aim| aim.placing(support::rock())).expect("aimed at the floor");
+    let breaking = Build::Break { at: placing.at(), look: placing.look() };
+    let mut watchers = [&mut left, &mut right];
+    for (build, kind) in [(placing, BuildKind::Place), (breaking, BuildKind::Break)] {
+        let ([left_seen, right_seen], applied) = strike(&mut builder, &mut watchers, build);
+        println!("{kind:?} applied at tick {applied}: left saw {left_seen:?}, right saw {right_seen:?}");
+        // Alike: each draws, in every frame it strikes, the one strike of the build, from the tick it landed; how
+        // many frames each draws is the watcher's own pace.
+        for seen in [&left_seen, &right_seen] {
+            assert!(!seen.is_empty(), "each watcher sees the {kind:?}");
+            assert!(seen.iter().all(|&strike| strike == (kind, applied)), "from the edit's tick: {seen:?}");
+        }
+        let edited = server.chunk_state(build.at().chunk());
+        wait_for(
+            "the builder to hold its edit",
+            || {
+                builder.view();
+                builder.held(build.at().chunk()).map(|(state, _)| state)
+            },
+            |held| held.as_ref() == Some(&edited),
+        );
+    }
+    let stats = server.stats();
+    assert_eq!((stats.breaks_applied, stats.placings_applied), (1, 1), "the two builds were applied");
+    server.stop();
 }
 
 /// The walker sends `input` for each of the next `ticks` ticks, and the watcher draws a frame after each.

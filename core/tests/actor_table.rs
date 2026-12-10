@@ -7,7 +7,7 @@ mod fixtures;
 use mork_core::actors::arena::OwnedBlock;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use mork_core::actors::compose::{DollInput, FigureInput, MobInput, Scratch};
+use mork_core::actors::compose::{Action, DollInput, FigureInput, MobInput, Scratch};
 use mork_core::actors::doll::Doll;
 use mork_core::actors::manifest::{KindFiles, Manifest, MobFiles};
 use mork_core::actors::motion::{Motion, Support};
@@ -17,6 +17,7 @@ use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
+use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
 
@@ -461,6 +462,51 @@ fn a_doll_ignores_a_mobs_attack_flinch_and_head_yaw() {
     }
     let last = table.palette_row(row_of(&table, told));
     assert_ne!(first.as_deref(), Some(last), "the idle moves the doll");
+}
+
+/// A build a doll is set to play plays on by frame time from where it was set, poses the doll, and ends with its clip;
+/// a new one takes its place; none of it allocates. A mob ignores it, and a time that is none is refused.
+#[test]
+fn a_dolls_build_plays_on_from_where_it_was_set_and_ends_with_its_clip() {
+    with_one_doll(|rigs, table, handle, doll| {
+        let action = |kind, seconds| Some(Action { kind, seconds });
+        let playing = |table: &Table<'_>| doll_input(table, rigs, handle).1.action;
+        table.pump(rigs, 0.0, FAR).expect("pumped");
+        let standing = table.palette_row(0).to_vec();
+        let dt = 1.0 / 64.0;
+        let allocations = allocations_in(|| {
+            table.set_action(handle, action(BuildKind::Break, 0.125)).expect("a live doll");
+            table.pump(rigs, dt, FAR).expect("pumped");
+        });
+        assert_eq!(allocations, 0, "a build allocated");
+        assert_eq!(playing(table), action(BuildKind::Break, 0.125 + f64::from(dt)), "played on by frame time");
+        assert_ne!(table.palette_row(0), standing, "the strike poses the doll");
+        table.set_action(handle, action(BuildKind::Place, 0.0)).expect("a live doll");
+        assert_eq!(playing(table), action(BuildKind::Place, 0.0), "a new build takes the last one's place");
+        // A clip's span is a few seconds at most, which an f32 holds to well under the hundredth this steps by.
+        #[allow(clippy::cast_possible_truncation)]
+        let place_span = doll.clips.placing.span as f32;
+        table.pump(rigs, place_span - 0.01, FAR).expect("pumped");
+        assert!(playing(table).is_some(), "short of its end");
+        table.pump(rigs, 0.02, FAR).expect("pumped");
+        assert_eq!(playing(table), None, "over with its clip");
+        table.set_action(handle, action(BuildKind::Break, doll.clips.breaking.span)).expect("a live doll");
+        table.pump(rigs, 0.0, FAR).expect("pumped");
+        assert_eq!(playing(table), None, "one set past its end plays nothing");
+        for seconds in [-0.1, f64::NAN, f64::INFINITY] {
+            assert_eq!(table.set_action(handle, action(BuildKind::Break, seconds)), Err(ActorError::BadArgument));
+        }
+        table.set_action(handle, action(BuildKind::Break, 0.1)).expect("a live doll");
+        table.set_action(handle, None).expect("a live doll");
+        assert_eq!(playing(table), None, "none stops it");
+    });
+    let mut loaded = Loaded::new(1);
+    let (rigs, mut table) = loaded.open(1);
+    let (mob, _) = first_mob(&rigs);
+    let handle = table.spawn(&rigs, mob, 3, FAR, 0.0).expect("room");
+    let before = table.input_of(&rigs, handle).expect("a live mob");
+    table.set_action(handle, Some(Action { kind: BuildKind::Break, seconds: 0.1 })).expect("a mob takes the call");
+    assert_eq!(table.input_of(&rigs, handle).expect("a live mob"), before, "and ignores it");
 }
 
 /// A content load parses on the heap and keeps only what it placed in the block (D-VJ4AJBXXRDPTBKNA).

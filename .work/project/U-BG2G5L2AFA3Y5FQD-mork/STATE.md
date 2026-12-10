@@ -5,7 +5,7 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (D-I3IQ65MTM54VNXKW)
+  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (D-RU5OXNOXJ2EKDEIZ)
   - Content and mods load through the declarative pipeline; a new content entry that uses an existing mechanism needs no code change
 ---
 
@@ -35,7 +35,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
-- Reference machine: named in AGENTS.md's Drive, a laptop of the owner's that agents measure on without the owner (D-I3IQ65MTM54VNXKW). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
+- Reference machine: rob1 (D-RU5OXNOXJ2EKDEIZ), named in AGENTS.md's Drive, measured on through deploy without the owner; its Radeon judges the budgets (D-CBCY4M2MH23FPM7A), and every measured run passes one gate (D-V5L3RY3OGNJDL3DT). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
 - Process: dev-proc for work; dert for reviews and owner questions.
@@ -270,3 +270,15 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: deb15 drives alone again: GitHub's main (the old host's lead) reconciled into deb15's (7aa54aec, on both remotes); deb15's duplicates dropped (D-347OUHNPPROSGV2I; its parallel review renamed 24b); task/measure-contract scrapped for task/budget-labels (D-5A4EW7VIGODJF3K7); budget-labels taken over: merged with main, pi's review rerun; trial-rungs merged with main for CI; action, locomotion-shots and hud-look resolving main's conflicts
 - 2026-12-10 drive: merged task/trial-rungs' players fix (49003f7c, CI 48477382437 green); the unit stays open for the measured presenting allowance (the owner's answer); merge 2 of 3 since the review at 694ac49c
 - 2026-12-10 drive: opened task/content-fetch (U-5JJYJFLI2AKXQB5K), slice/cache's task 5, in the freed slot; night task 2 (kit) waits for task/action's merge, since both change the actor wire record
+- 2026-12-10 drive: opened task/kit (U-IYXAFHTWF2HGBZOM), night task 2 (frontier tracer), from task/action's tip 729bba2e as both change the actor record
+- 2026-12-10 drive: merged task/locomotion-shots (b4b992f3, CI 48480478195 green), the unit held for the owner's sheet drive-calls/2026-12-10-locomotion; merge 3 of 3 since the review at 694ac49c: an overarching review is due
+- 2026-12-10 drive: overarching review 25 (694ac49c..7f13c00d, pi): five findings, all fixed directly; report beside shared-world (review-overarching-2026-12-10c.md); merge 0 of 3 since the review at 7f13c00d
+- 2026-12-10 drive: merged task/budget-labels (4b9f75ec, CI 48477458438 green, suite green on the merged tree), harvested and closed; B-QBEDHTUZT6FDNUK2 done; merge 1 of 3 since the review at 63594f01
+- 2026-12-10 drive: merged task/hud-look (f548f3bc, CI 48481531231 green, pi verified), D-3UEHKHOBQGEXZVHF recorded, harvested and closed; merge 2 of 3 since the review at 63594f01
+- 2026-12-10 drive: opened task/first-person (U-6JQWEWDZRKE324OF, avatar step 6) from task/action's tip; a coder started
+- 2026-12-10 drive: merged task/action (f828c217, CI 48484090323 green), its decisions recorded; held for the owner's sheet 2026-12-10-action; merge 3 of 3 since the review at 63594f01 — overarching review 26 due
+- 2026-12-10 drive: overarching review 26 (63594f01..3d209102, report review-overarching-2026-12-10d.md beside shared-world): five findings, four fixed, one backlog (B-FAVMUAPB7MRZ6YTC); merge 0 of 3 since the review at this commit
+- 2026-12-10 drive: task/kit's coder reported (terrain p99 at most 5.44 of 7 ms on rob1); pushed, CI 48488545529 and pi's review running; opened task/glow (U-5DWCWPASYBQVMSTS, night task 3) from task/kit's tip, a coder started
+- 2026-12-10 drive: merged task/trial-rungs (f245969e, CI 48484772626 green), harvested and closed; review 24's sheet applied; merge 1 of 3 since the review at 9a204938
+- 2026-12-10 drive: first-person's coder reported, branch pushed, CI 48491484068 and pi's review running; opened task/spawn-standing (U-Z3VAZUHHATLVFN25) from B-BERSMNCMPEO32DWV, a coder started; B-LCRKFUSRH743OFQ5 gated on the sheet drive-calls/2026-12-10-world-bounds
+- 2026-12-10 drive: task/glow split at its step 2: the core half finishes on task/glow (A/B of the mesh jobs on rob1, the no-allocation test), steps 3 to 6 are task/glow-draw (U-RPLKHXZCGF4SVGVI); four owner calls on drive-calls/2026-12-10-glow

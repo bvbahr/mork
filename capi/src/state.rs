@@ -990,7 +990,7 @@ impl CoreApi {
         self.replica =
             Some(Replica::new(self.shared, self.pool, api, self.view.terrain_seed, spec, self.pump, edits_shown));
         // SAFETY: from the caller; `check_session` accepted the block.
-        unsafe { self.actors.begin_session(block, len, spec, &announcement) };
+        unsafe { self.actors.begin_session(block, len, spec, &announcement, self.view.server_tick_hz) };
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
     }

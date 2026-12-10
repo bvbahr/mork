@@ -25,8 +25,10 @@
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
 //! it from a digest and asks for the chunk again, and one that misses an `Actors` has the next,
-//! which says all of it again. Inputs are reliable and ordered as well: they are few and small, and
-//! one that arrived out of order or not at all would be a different walk. A message is a tag byte
+//! which says all of it again, an actor's last build among it: its kind and how many ticks ago it
+//! took effect, so that a lost snapshot loses no build. Inputs are reliable and ordered as well:
+//! they are few and small, and one that arrived out of order or not at all would be a different
+//! walk. A message is a tag byte
 //! and a body whose length the tag fixes, followed by trailing bytes whose length some bodies
 //! state and the tag bounds (`Tag::trailing_len`).
 //!
@@ -44,8 +46,8 @@ use bytes::BufMut;
 
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
-use crate::build::{Build, Look};
-use crate::content::MAX_SHARED_CONTENT_BYTES;
+use crate::build::{Build, BuildKind, Look};
+use crate::content::{MAX_SHARED_CONTENT_BYTES, MAX_TICK_HZ};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
@@ -143,8 +145,8 @@ const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte
 const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + 1;
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
-/// fixed point, its facing and its pitch.
-const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2;
+/// fixed point, its facing and its pitch, and its last build's kind and age.
+const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2;
 
 /// The most actors one `Actors` carries: what fits a datagram.
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
@@ -380,6 +382,36 @@ pub struct ActorWire {
     /// Its kind, a number among the actors content's.
     pub kind: u8,
     pub state: ActorState,
+    /// The last build it made, `None` until it has made one.
+    pub last_build: Option<LastBuild>,
+}
+
+/// An actor's last build as the wire tells it: state, not an event (D-X64KZJS6PXJEYSZI), so that a client that
+/// missed the snapshot of the tick it landed on learns of it from the next, as far into it as it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LastBuild {
+    pub kind: BuildKind,
+    /// Ticks since it took effect, 0 on its own tick; from `u16::MAX` on it stays there (`ticks`).
+    pub age: u16,
+}
+
+/// The longest a build's clip may play, in seconds, for its age to be told to its end at the fastest tick rate a
+/// server runs: a saturated age says only that the build is long past, so no clip that plays may outlast it. A doll
+/// whose action clip is longer is refused at load (`actors::doll`).
+#[allow(clippy::cast_precision_loss)] // small whole numbers
+pub const LONGEST_BUILD_CLIP_SECONDS: f64 = u16::MAX as f64 / MAX_TICK_HZ as f64;
+
+impl LastBuild {
+    /// A build of `kind` that took effect `ticks` ago, its age saturating.
+    pub fn aged(kind: BuildKind, ticks: u64) -> Self {
+        Self { kind, age: u16::try_from(ticks).unwrap_or(u16::MAX) }
+    }
+
+    /// Ticks since it took effect; `None` once its age has saturated, which says only that it is long past: past the
+    /// end of any clip a doll may play for it (`LONGEST_BUILD_CLIP_SECONDS`).
+    pub const fn ticks(self) -> Option<u16> {
+        if self.age < u16::MAX { Some(self.age) } else { None }
+    }
 }
 
 /// What an `Actors` says before the actors: when, and what became of the client's inputs. An
@@ -716,6 +748,19 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// An actor's last build, `None` within when it has none; with none, its age must be zeroed.
+    // The outer `None` is the reader's malformed, as every read's is.
+    #[allow(clippy::option_option)]
+    fn last_build(&mut self) -> Option<Option<LastBuild>> {
+        let (kind, age) = (self.u8()?, self.u16()?);
+        match kind {
+            NO_BUILD => (age == 0).then_some(None),
+            BREAK => Some(Some(LastBuild { kind: BuildKind::Break, age })),
+            PLACE => Some(Some(LastBuild { kind: BuildKind::Place, age })),
+            _ => None,
+        }
+    }
+
     fn actors_header(&mut self) -> Option<(ActorsHeader, usize)> {
         let header = ActorsHeader {
             tick: self.u64()?,
@@ -738,11 +783,12 @@ impl<'a> Reader<'a> {
         for value in &mut velocity {
             *value = f32::from(self.i16()?) / VELOCITY_STEPS_PER_METRE;
         }
-        let (yaw, pitch) = (self.u16()?, self.pitch()?);
+        let (yaw, pitch, last_build) = (self.u16()?, self.pitch()?, self.last_build()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
         let incarnation = flags >> INCARNATION_SHIFT;
-        Some(ActorWire { id, incarnation, kind, state: ActorState { position, velocity, grounded, yaw, pitch } })
+        let state = ActorState { position, velocity, grounded, yaw, pitch };
+        Some(ActorWire { id, incarnation, kind, state, last_build })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -808,9 +854,17 @@ pub fn shared_content_in(bytes: &[u8]) -> Option<&[u8]> {
 /// An input's build: what it does, its voxel, the block it places and the look it was aimed along.
 /// What a build does not name is carried zeroed, so that an input's length is the tag's.
 const BUILD_BYTES: usize = 1 + 3 * 4 + 2 + 3 * 2;
+/// What a build does, as an input's build and an actor's last build both code it.
 const NO_BUILD: u8 = 0;
 const BREAK: u8 = 1;
 const PLACE: u8 = 2;
+
+const fn build_tag(kind: BuildKind) -> u8 {
+    match kind {
+        BuildKind::Break => BREAK,
+        BuildKind::Place => PLACE,
+    }
+}
 
 fn put_build(out: &mut impl BufMut, build: Option<Build>) {
     let (kind, at, block, look) = match build {
@@ -924,6 +978,9 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     }
     out.put_u16_le(actor.state.yaw);
     out.put_i16_le(actor.state.pitch);
+    let (kind, age) = actor.last_build.map_or((NO_BUILD, 0), |last| (build_tag(last.kind), last.age));
+    out.put_u8(kind);
+    out.put_u16_le(age);
 }
 
 /// Writes an `Actors` message of `actors`, which must not be more than `MAX_ACTORS`.
@@ -1259,8 +1316,13 @@ mod tests {
         ActorsHeader { tick: u64::MAX, applied_seq: 7, applied_tick: 99, refused_seq: u32::MAX }
     }
 
-    /// An actor whose every number is one the wire holds exactly.
+    /// An actor whose every number is one the wire holds exactly; its last build is none, a break or a placing, by id.
     fn actor(id: u16) -> ActorWire {
+        let last_build = match id % 3 {
+            0 => None,
+            1 => Some(LastBuild { kind: BuildKind::Place, age: u16::MAX }),
+            _ => Some(LastBuild { kind: BuildKind::Break, age: 0 }),
+        };
         let position = MorkPosition { chunk: [-3, 7, i32::MAX], offset: [0.0, 3.5, 65535.0 / 8192.0] };
         ActorWire {
             id,
@@ -1273,6 +1335,7 @@ mod tests {
                 yaw: 40000,
                 pitch: -MAX_PITCH,
             },
+            last_build,
         }
     }
 
@@ -1539,8 +1602,8 @@ mod tests {
         // The pitch is the two bytes before the jump.
         let pitch = input.len() - BUILD_BYTES - 3;
         let actors = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(1)] }.encode();
-        // The pitch is an actor's last two bytes.
-        let last = actors.len() - 2;
+        // The pitch is the two bytes before an actor's last build.
+        let last = actors.len() - 5;
         for (mut bytes, at) in [(input, pitch), (actors, last)] {
             // A quarter turn, straight up or down, of the 65536 steps of a turn.
             for (beyond, decodes) in
@@ -1550,6 +1613,43 @@ mod tests {
                 assert_eq!(Message::decode(&bytes).is_some(), decodes, "pitch {beyond}");
             }
         }
+    }
+
+    /// An actor's last build is none, a break or a placing, and none has no age: its three bytes, kind and age,
+    /// named here by value.
+    #[test]
+    fn an_actor_s_last_build_that_is_not_one_is_refused() {
+        let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        let at = bytes.len() - 3;
+        for (kind, age, decodes) in [
+            (0, 0, Some(None)),
+            (0, 1, None),
+            (1, 0, Some(Some(LastBuild { kind: BuildKind::Break, age: 0 }))),
+            (2, 65_534, Some(Some(LastBuild { kind: BuildKind::Place, age: 65_534 }))),
+            (2, u16::MAX, Some(Some(LastBuild { kind: BuildKind::Place, age: u16::MAX }))),
+            (3, 0, None),
+            (u8::MAX, 0, None),
+        ] {
+            let mut bytes = bytes.clone();
+            let [low, high] = u16::to_le_bytes(age);
+            bytes[at..].copy_from_slice(&[kind, low, high]);
+            let decoded = actors_in(&bytes).map(|(_, mut actors)| actors.next().expect("one").last_build);
+            assert_eq!(decoded, decodes, "kind {kind} age {age}");
+        }
+    }
+
+    #[test]
+    fn a_last_build_s_age_saturates() {
+        for (ticks, age) in
+            [(0, 0), (1, 1), (255, 255), (256, 256), (65_535, 65_535), (65_536, 65_535), (u64::MAX, 65_535)]
+        {
+            assert_eq!(LastBuild::aged(BuildKind::Break, ticks), LastBuild { kind: BuildKind::Break, age }, "{ticks}");
+        }
+        assert_eq!(LastBuild::aged(BuildKind::Place, 65_534).ticks(), Some(65_534), "told to the last tick before it");
+        assert_eq!(LastBuild::aged(BuildKind::Place, 65_535).ticks(), None, "a saturated age says only long past");
+        // At the fastest rate a server ticks, the last age told is within a tick of the longest clip a doll may play.
+        let last_told = f64::from(u16::MAX - 1) / f64::from(MAX_TICK_HZ);
+        assert!(LONGEST_BUILD_CLIP_SECONDS - last_told <= 1.0 / f64::from(MAX_TICK_HZ) + 1e-12);
     }
 
     #[test]
@@ -1750,7 +1850,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 2_566_823_788_246_301_833, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 7_139_385_726_696_726_259, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

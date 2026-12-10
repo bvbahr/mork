@@ -64,7 +64,7 @@ fn own_share(kind: Kind, made: &Made) -> Option<u64> {
     }
 }
 
-fn rung(folder: &Path, plan: &Plan, trial: &Trial, made: &Made) -> Result<Value, Exit> {
+fn rung(folder: &Path, trial: &Trial, made: &Made) -> Result<Value, Exit> {
     let timings: Map<String, Value> =
         made.logs.timings.iter().map(|(name, timing)| (name.clone(), summary(timing))).collect();
     let window = made.logs.window.as_ref().map(|window| {
@@ -75,13 +75,9 @@ fn rung(folder: &Path, plan: &Plan, trial: &Trial, made: &Made) -> Result<Value,
     if let Outcome::Ran(said) = &made.outcome {
         for ((limit, verdict), grounds) in trial.limits.iter().zip(said).zip(&made.grounds) {
             let broke = match verdict {
-                Verdict::Breaks(broke) => broke
-                    .iter()
-                    .map(|broke| {
-                        let deferred_by = plan.budget_of(&broke.kpi).and_then(|budget| budget.deferred_by.clone());
-                        json!({ "kpi": broke.kpi, "said": broke.said, "deferred_by": deferred_by })
-                    })
-                    .collect(),
+                Verdict::Breaks(broke) => {
+                    broke.iter().map(|broke| json!({ "kpi": broke.kpi, "said": broke.said })).collect()
+                }
                 Verdict::Holds | Verdict::HostBound(_) => Vec::new(),
             };
             let mut entry = json!({ "verdict": verdict.word(), "broke": broke, "figures": grounds.figures,
@@ -232,7 +228,7 @@ pub fn json(
         .iter()
         .filter(|budget| judged.contains(&budget.kpi.as_str()))
         .map(|budget| {
-            let mut entry = json!({ "kpi": budget.kpi, "ref": budget.cites, "deferred_by": budget.deferred_by });
+            let mut entry = json!({ "kpi": budget.kpi, "ref": budget.cites });
             entry[budget.unit.key()] = budget.limit.into();
             if let Kpi::Systems(systems) = &budget.read {
                 entry["systems"] = systems.clone().into();
@@ -245,7 +241,7 @@ pub fn json(
         "machine": machine(folder, made, measured, deploy_target)?,
         "memory_cap_percent": plan.memory_cap_percent,
         "budgets": budgets,
-        "rungs": made.iter().map(|made| rung(folder, plan, trial, made)).collect::<Result<Vec<_>, _>>()?,
+        "rungs": made.iter().map(|made| rung(folder, trial, made)).collect::<Result<Vec<_>, _>>()?,
         "limit": limits(plan, trial, walk, made),
         "feel": Value::Null,
     }))
@@ -287,17 +283,9 @@ fn mebibytes(value: &Value) -> String {
     value.as_u64().map_or_else(|| "-".into(), |bytes| (bytes >> 20).to_string())
 }
 
-/// A budget as report.md says it: its limit, its reference, and whether its figure's application to
-/// the reference machine is deferred.
+/// A budget as report.md says it: its limit and the record that sets it.
 fn budget_said(budget: &Value) -> String {
-    let deferred = match budget["deferred_by"].as_str() {
-        Some(by) => format!(
-            "; {}'s historical figure, its application to the reference machine deferred ({by})",
-            cell(&budget["ref"])
-        ),
-        None => String::new(),
-    };
-    format!("{} at most {} ({}){deferred}", cell(&budget["kpi"]), limit_said(budget), cell(&budget["ref"]))
+    format!("{} at most {} ({})", cell(&budget["kpi"]), limit_said(budget), cell(&budget["ref"]))
 }
 
 /// Whether a KPI reads the GPU's timer, which a compositor makes a lower bound (L-HIBYQSNT77ESV437).
@@ -305,18 +293,12 @@ fn reads_gpu(kpi: &str) -> bool {
     kpi.starts_with("gpu.") || kpi == "actors.gpu-share"
 }
 
-/// What qualifies a limit as its report gives it: the deferred budgets that bound it, a GPU bound on a
-/// composited display, the queue's pressure at its two rungs, and its trial cap.
+/// What qualifies a limit as its report gives it: a GPU bound on a composited display, the queue's
+/// pressure at its two rungs, and its trial cap.
 fn qualified(report: &Value, limit: &Value) -> Vec<String> {
     let mut said = Vec::new();
-    let bound_by: Vec<&str> = limit["bound_by"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    for kpi in &bound_by {
-        let budget = report["budgets"].as_array().into_iter().flatten().find(|budget| budget["kpi"] == *kpi);
-        if let Some(by) = budget.and_then(|budget| budget["deferred_by"].as_str()) {
-            said.push(format!("{kpi}'s budget deferred ({by})"));
-        }
-    }
-    if report["machine"]["composited"] == true && bound_by.iter().any(|kpi| reads_gpu(kpi)) {
+    let gpu_bound = limit["bound_by"].as_array().into_iter().flatten().filter_map(Value::as_str).any(reads_gpu);
+    if report["machine"]["composited"] == true && gpu_bound {
         said.push("GPU-bound on a composited display: a lower bound".into());
     }
     let pressure = &limit["pressure"];
@@ -675,7 +657,7 @@ pub mod tests {
     fn plan() -> Plan {
         Plan::parse(
             r#"{"schema": 1, "memory_cap_percent": 80,
-                "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW"},
+                "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A"},
                             {"kpi": "system.max", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "systems": ["draw"]},
                             {"kpi": "ui.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A"}],
                 "trials": {"view": {"rungs": [32, 64], "limits": {"frame": ["gpu.p99", "system.max"]}},
@@ -788,9 +770,8 @@ pub mod tests {
         let report = report(false, 15_000);
         assert_eq!(
             report["budgets"],
-            json!([{ "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" },
-                   { "kpi": "system.max", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": null,
-                     "systems": ["draw"] }])
+            json!([{ "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" },
+                   { "kpi": "system.max", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "systems": ["draw"] }])
         );
         let limit = &report["limit"]["limits"][0];
         assert_eq!(limit["state"], "unsettled");
@@ -803,10 +784,9 @@ pub mod tests {
         );
         assert_eq!(limit["spread"]["held"]["system.max"], json!({ "range": [2000, 2500], "noisy": null }), "not a p99");
         assert_eq!(limit["spread"]["next"]["gpu.p99"], json!({ "range": [15000, 15000], "noisy": false }));
-        let broke = &report["rungs"][2]["verdicts"]["frame"]["broke"][0];
         assert_eq!(
-            (broke["kpi"].clone(), broke["deferred_by"].clone()),
-            (json!("gpu.p99"), json!("D-I3IQ65MTM54VNXKW"))
+            report["rungs"][2]["verdicts"]["frame"]["broke"],
+            json!([{ "kpi": "gpu.p99", "said": "15000 us over its 14000 us" }])
         );
         assert_eq!(
             limit["pressure"],
@@ -823,19 +803,18 @@ pub mod tests {
         assert!(
             markdown.contains(
                 "- limit frame: unsettled, holds at 32 m, not at 64, bound by gpu.p99; at 32: gpu.p99 12000..13500, noisy, \
-                 system.max 2000..2500; at 64: gpu.p99 15000..15000, system.max 2000..2000; gpu.p99's budget deferred \
-                 (D-I3IQ65MTM54VNXKW); pressure seen: the queue refused 5 at 64 (capacity 16384)\n"
+                 system.max 2000..2500; at 64: gpu.p99 15000..15000, system.max 2000..2000; pressure seen: the queue \
+                 refused 5 at 64 (capacity 16384)\n"
             ),
             "{markdown}"
         );
         assert!(
             markdown.contains(
-                "- gpu.p99 at most 14.0 ms (D-CBCY4M2MH23FPM7A); D-CBCY4M2MH23FPM7A's historical figure, its application to \
-                 the reference machine deferred (D-I3IQ65MTM54VNXKW)"
+                "\nBudgets judged:\n- gpu.p99 at most 14.0 ms (D-CBCY4M2MH23FPM7A)\n\
+                 - system.max at most 3.0 ms (D-CBCY4M2MH23FPM7A)\n"
             ),
             "{markdown}"
         );
-        assert!(markdown.contains("- system.max at most 3.0 ms (D-CBCY4M2MH23FPM7A)\n"), "{markdown}");
         assert!(markdown.contains("\nFeel (the owner's, watched in its window): -\n"), "{markdown}");
         assert!(markdown.contains("measured; not the reference machine"), "{markdown}");
     }
@@ -861,12 +840,11 @@ pub mod tests {
         assert!(markdown(&owner).contains("a lower bound"));
         let compared = compare(&[report(false, 15_000), owner]).unwrap();
         assert!(compared.contains("- machine 1: reference, "), "{compared}");
-        let deferred = "gpu.p99's budget deferred (D-I3IQ65MTM54VNXKW)";
         let pressure = "pressure seen: the queue refused 5 at 64 (capacity 16384)";
         assert!(
             compared.contains(&format!(
-                "| frame | unsettled | 32 | 64 | gpu.p99 | {deferred}; {pressure} | unsettled | 32 | 64 | gpu.p99 | \
-                 {deferred}; GPU-bound on a composited display: a lower bound; {pressure} |"
+                "| frame | unsettled | 32 | 64 | gpu.p99 | {pressure} | unsettled | 32 | 64 | gpu.p99 | \
+                 GPU-bound on a composited display: a lower bound; {pressure} |"
             )),
             "{compared}"
         );

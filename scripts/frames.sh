@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh, sky.sh,
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-grounded.sh, sky.sh,
 # ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
-# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
-# visit with the same frames_shoot, and measure-test.sh sources it to prove frames_judge. It sources budget.sh for
-# each of them.
+# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh and walkers.sh, which judge no frames,
+# seat the players they watch with frames_seat and shoot their visit with the same frames_shoot, and
+# measure-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
@@ -21,8 +21,8 @@
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
-# refresh to judge by, its frames are judged against the work in them, which a throttled screen
-# would leave far behind.
+# refresh to judge by, its frames are judged against the work in them and what presenting adds,
+# which a throttled screen would leave far behind.
 #
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it
@@ -31,13 +31,13 @@
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
-# budget_run_verdict). The void rule holds such a run (the harness's, D-I3IQ65MTM54VNXKW): it waits
+# budget_run_verdict). The void rule holds such a run (the harness's, D-V5L3RY3OGNJDL3DT): it waits
 # for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
 # processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a
 # measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor
 # ran. That verdict comes before anything fails the run, its client's failure and its
 # frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
-# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-close
+# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-grounded
 # or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
 # the machine left refused fails nothing there.
 
@@ -57,6 +57,11 @@ frames_untimed_percent_limit=5
 # How much slower than the refresh, or than the work in them, the frames may come at their median,
 # in tenths.
 frames_interval_tenths_limit=15
+# What presenting an unsynced frame may add to its interval beyond that, in microseconds: a cost per
+# frame that neither the GPU's timer nor the main thread's CPU counts, and that light work leaves larger
+# than the gate's share of it; set from the reference machine's measured cost with margin, and far
+# below the interval of a 120 fps frame limiter's cap (D-5Z5Q2DZOX7OJWKY5).
+frames_present_allowance_us=2000
 # An unsynced run whose work takes at most this much of a refresh, in tenths, must bring its frames
 # in at most this much of one: a wait on the refresh would hold them to a whole one.
 frames_unsynced_work_tenths=8
@@ -130,6 +135,23 @@ frames_shoot() {
 # Ticks the watched player asks for: more than any run lasts, as it is stopped, not ended.
 frames_watched_ticks=1000000
 
+# frames_seat <log> <guard seconds> <content> [client arguments...]: a headless player for frames_shoot's client
+# to watch, playing as the arguments say (--pitch, --hold, --pace), who has joined once this returns, so that
+# the next takes the next seat. It asks for the watched player's ticks, and is stopped when the script exits.
+frames_seated=""
+frames_seat() {
+    player_join "$@" --ticks "$frames_watched_ticks"
+    frames_seated="$frames_seated $player_pid"
+}
+
+# frames_seats_held: fails, saying why, unless every player frames_seat seated is still playing: one who left
+# before the last shot is missing from it.
+frames_seats_held() {
+    for frames_seated_pid in $frames_seated; do
+        kill -0 "$frames_seated_pid" 2> /dev/null || frames_fail "a seated player left before the shots were taken"
+    done
+}
+
 # frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
 # each while its session was held: the actors are placed by the session's pump, which a shot after the
 # session ended would not show.
@@ -162,7 +184,7 @@ frames_run() {
     [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
     server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$frames_sessions"
     if [ "${frames_watched:-0}" = 1 ]; then
-        player_join "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content" --ticks "$frames_watched_ticks"
+        frames_seat "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content"
         frames_watched_pid=$player_pid
     fi
 
@@ -277,21 +299,28 @@ $frames_reported_on_work"
             frames_interval_us=$(frames_p50 frame-interval | awk '{ print $2 }')
             # The slower of the GPU's frame, its uploads included, and the main thread's.
             frames_work_us=$({ frames_p50 gpu; frames_p50 frame; } | awk '$2 > most { most = $2 } END { print most }')
-            awk -v us="$frames_interval_us" -v work="$frames_work_us" -v tenths="$frames_interval_tenths_limit" \
-                'BEGIN { exit !(us * 10 <= work * tenths) }' \
-                || frames_fail "frames came every $frames_interval_us us at their median, slower than $frames_interval_tenths_limit tenths of the $frames_work_us us of work in them"
-            # Work that leaves a refresh room for the wait shows whether the wait was off: the frames
-            # must then beat the refresh. Heavier work hides it, and the run says so.
-            if awk -v work="$frames_work_us" -v hz="$frames_refresh_hz" -v tenths="$frames_unsynced_work_tenths" \
-                'BEGIN { exit !(work * hz * 10 <= 1e6 * tenths) }'; then
-                awk -v us="$frames_interval_us" -v hz="$frames_refresh_hz" -v tenths="$frames_unsynced_interval_tenths" \
-                    'BEGIN { exit !(us * hz * 10 <= 1e6 * tenths) }' \
-                    || frames_fail "frames came every $frames_interval_us us at their median, not faster than a $frames_refresh_hz Hz refresh: the wait on it was not turned off"
-                echo "unsynced: frames beat the $frames_refresh_hz Hz refresh"
-            else
-                echo "unsynced: the $frames_work_us us of work fills most of a $frames_refresh_hz Hz refresh, so the frames cannot show the wait was off"
-            fi
+            frames_unsynced_gates "$frames_interval_us" "$frames_work_us" "$frames_refresh_hz"
         fi
     fi
     frames_held
+}
+
+# frames_unsynced_gates <interval us> <work us> <refresh Hz>: the gates an unsynced run's frames pass on
+# a real display, given the median frame interval and the work in a frame; each that does not fails the
+# run (frames_fail). The frames come within frames_interval_tenths_limit of their work plus what
+# presenting a frame may add (frames_present_allowance_us), so that a throttle, a frame limiter among
+# them, is caught however light the work; and work that leaves a refresh room for the wait must bring
+# them in faster than the refresh, which shows the wait was off.
+frames_unsynced_gates() {
+    awk -v us="$1" -v work="$2" -v tenths="$frames_interval_tenths_limit" -v present="$frames_present_allowance_us" \
+        'BEGIN { exit !(us * 10 <= work * tenths + present * 10) }' \
+        || frames_fail "frames came every $1 us at their median, slower than $frames_interval_tenths_limit tenths of the $2 us of work in them and $frames_present_allowance_us us of presenting"
+    # Heavier work hides the wait, and the run says so.
+    if awk -v work="$2" -v hz="$3" -v tenths="$frames_unsynced_work_tenths" 'BEGIN { exit !(work * hz * 10 <= 1e6 * tenths) }'; then
+        awk -v us="$1" -v hz="$3" -v tenths="$frames_unsynced_interval_tenths" 'BEGIN { exit !(us * hz * 10 <= 1e6 * tenths) }' \
+            || frames_fail "frames came every $1 us at their median, not faster than a $3 Hz refresh: the wait on it was not turned off"
+        echo "unsynced: frames beat the $3 Hz refresh"
+    else
+        echo "unsynced: the $2 us of work fills most of a $3 Hz refresh, so the frames cannot show the wait was off"
+    fi
 }

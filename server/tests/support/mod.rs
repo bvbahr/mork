@@ -534,11 +534,17 @@ impl ScriptedClient {
 
     /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.
     pub fn others_inputs(&mut self) -> Vec<ActorInput> {
-        let at = self.player().position;
+        self.others_inputs_told().0
+    }
+
+    /// `others_inputs`, with the tick of the snapshot they were last told, heard in the same pump: a later pump
+    /// may hear a newer one.
+    pub fn others_inputs_told(&mut self) -> (Vec<ActorInput>, u64) {
+        let MorkPlayer { position: at, tick, .. } = self.player();
         assert_eq!(self.core().pump_actors(1.0 / 60.0, at), MorkResult::Ok);
         let actors = self.core().actors().expect("the core runs");
         let rows = actors.view().expect("a session holds actors").rows as usize;
-        (0..rows).map(|row| actors.input_at(row).expect("a drawn row")).collect()
+        ((0..rows).map(|row| actors.input_at(row).expect("a drawn row")).collect(), tick)
     }
 
     /// Ends the world session without waiting, and pumps until the core has given the block back.
