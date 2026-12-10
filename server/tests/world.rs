@@ -803,6 +803,15 @@ mod roof {
         );
         assert_tick_budget(&stats, TICK_HZ);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
+        if link.is_none() {
+            // A clean link loses nothing, so every edit reaches the client as its column's delta, and
+            // no column is fetched again: the laying desk lays no faster than the deltas keep up.
+            assert_eq!(world.column_refetches, 0, "a clean link's client fetched columns again");
+            assert_eq!(
+                world.column_edits_applied, stats.edits_applied,
+                "a clean link's client applied a delta for every edit"
+            );
+        }
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }
 

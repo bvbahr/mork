@@ -103,18 +103,18 @@ dep_dir() {
 variant_dir() { echo "$out/$1"; }
 
 # harness <command> [arguments]: the test harness (tools/harness), the one way every script reaches
-# it, told the folder it runs in as MORK_ROOT. In a checkout it is a tool, built in the dev profile and
-# run through cargo (D-RUITRHNFD63Y27BG), as the stamp it gives is what build.sh builds from; a bundle,
+# it, told the folder it runs in as MORK_ROOT. In a checkout it is a tool built in the dev profile
+# (D-RUITRHNFD63Y27BG): the binary a script built and named in MORK_HARNESS, or else run through
+# cargo, as the stamp it gives is what build.sh builds from; a bundle,
 # which has no workspace to build it from, runs the release binary build.sh built for it (--bundle).
 # A checkout here is a folder with the workspace's Cargo.toml, and the harness's own (identity.rs) is
 # a git top level: a checkout has both and a bundle neither, so the two agree. The one build outside
 # the builds' shared hold of MORK_MEASURE_LOCK is this one, when the first call of a script finds the
 # harness stale: test.sh and deploy.sh ask how the lock is held before they take it, as a shared hold
 # would wait behind a caller's exclusive one, the case they ask to refuse. The crate needs libc and
-# serde_json and builds in seconds. A script that has built it names the binary it built in
-# MORK_HARNESS, which a checkout's calls then run as it is: cargo's look at whether it is current
-# costs each call more than most calls take, and the suite's steps, the measurement glue above all,
-# call it dozens of times.
+# serde_json and builds in seconds. The built binary is run as it is because cargo's look at whether
+# it is current costs each call more than most calls take, and the suite's steps, the measurement
+# glue above all, call it dozens of times.
 harness() {
     if [ -f "$here/Cargo.toml" ] && [ -n "${MORK_HARNESS:-}" ]; then
         MORK_ROOT=$here "$MORK_HARNESS" "$@"

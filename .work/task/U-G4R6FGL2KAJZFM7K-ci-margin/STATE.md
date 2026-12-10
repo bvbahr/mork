@@ -34,7 +34,7 @@ Start from nextest's per-test times in a recent CI log (`gh run view <id> --log`
 
 
 ## Next
-Held for the owner: the criteria are met (79 and 89 s on two consecutive runs), the second with one second to spare; whether to cut further (the dig builders' 8 s of building, the leave-and-join's two 4 s warm-ups, a quarter of each on the step) or to take the view-distance tests' spread up under B-LCRKFUSRH743OFQ5 is the owner's call. Not merged.
+Review fixed (the clean roof asserts its deltas, the comments), main merged with content-fetch's client scenario: two CI runs of the merged branch; if over 90 s, the open cuts (the dig builders' building, the leave-and-join's warm-ups) first.
 
 ## Evidence
 
@@ -92,8 +92,7 @@ The build host's whole suite, main (314a4c6b's tests and scripts) then the branc
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: CI's Rust step is throughput-bound on its 4 cores (sum of test times over 4 slots), not long-pole-bound: a test's seconds buy a quarter of themselves on the step, a serial step's seconds buy themselves whole; each server state read or edit from a test costs a tick, 33 ms, so reads in a loop are the hidden cost
-- [ ] backlog: task/content-fetch adds a 5 s scenario to client-test.sh, run twice (linux, asan): 10 s of the non-drawn budget on merge
+- [ ] learning: CI's Rust step is throughput-bound on its 4 cores (sum of test times over 4 slots), not long-pole-bound: a test's seconds buy a quarter of themselves on the step, a serial step's seconds buy themselves whole; each server state read or edit from a test waits for the sim's next tick (`Desk::call`, one tick at the content's TICK_HZ), so reads in a loop are the hidden cost
 - [ ] backlog: the join among seven idle players and the view distance walked spread 10-20 s each on CI's runner, and their spread, not the suite's mean, now decides whether the non-drawn steps land near 80 or 90 s; with B-LCRKFUSRH743OFQ5
 - [ ] backlog: further cuts if the margin is wanted wider: the dig builders' 8 s of building and the leave-and-join's two 4 s warm-ups (whose doc speaks of network buffers, though it counts only the sim and generation threads), each a quarter on the step
 - [ ] process: a subagent's foreground call is moved to the background after 180 s, so the brief's `timeout 590 tail --pid` waits in 170 s pieces instead
@@ -104,3 +103,4 @@ The build host's whole suite, main (314a4c6b's tests and scripts) then the branc
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 read four CI runs and profiled the suite on the build host; cut the tick-paced reads and laying, the harness's cargo runs and the client test's serial waits
 - 2026-12-10 two CI runs of the branch, 79 and 89 s; the build host's suite 119 s on main, 96 s on the branch; held for the owner
+- 2026-12-10 review: the clean roof asserts a delta for every edit and no refetch; main merged twice (the lead's d0010e71, then content-fetch)

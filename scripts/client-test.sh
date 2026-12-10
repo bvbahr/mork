@@ -191,7 +191,8 @@ grep -q '^content: sent 1 ' "$server_log" \
 echo "ok: a server of other content, fetched once"
 
 # A full server declines a second player while the first plays, and both logs say which capacity
-# was full, in the same words. The first then ends abruptly, as nothing else would end it.
+# was full, in the same words. The first then ends abruptly, as nothing else would end it. This
+# server's `timeout 60` (start_server's) spans the scenarios after this one too: it is stopped last.
 start_server full 2 "$(content_dir one-seat)"
 seated_log=$run_dir/client-seated.log
 # shellcheck disable=SC2086
