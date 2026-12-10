@@ -9,6 +9,6 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 
 ## Notes
 - Its own unit, after step 1 (merged). Read task/harness-language's DESIGN.md first (`dev-proc dig U-TVC5SXMRLGBEEUFG`): Approach, Migration, and the records to repoint under "Records the lead edits", Step 2.
-- Absorbs B-MAD5VM4UTP2MHXDP (one helper starts a server), met by construction, and B-AHDLGENGYCIIONZC (judge a measurement's starting power profile and supply), which becomes one call to the harness's verdict.
+- Absorbs B-MAD5VM4UTP2MHXDP (one helper starts a server), met by construction.
 - B-QCG4VN2KZZ4TX5TD (a startup failure inside a stamped run judged by the gate) touches the same starts: do it with or before this.
 - The scenarios are harness subcommands, not nextest tests.

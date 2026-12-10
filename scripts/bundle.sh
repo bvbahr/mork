@@ -10,7 +10,7 @@
 # `provenance` is the identity the build recorded (`harness stamp`) and the binaries' checksums; the
 # stamps of the bundle's runs take the identity from the same file.
 # A bundle offers only runs it can make: it ships every script and every file the linux build made,
-# as a built checkout holds them, not a list kept per run (D-ZPKOLVF6FK4D3ZIK).
+# as a built checkout holds them, not a list kept per run (D-PWALBU6IOERJVPIA).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
