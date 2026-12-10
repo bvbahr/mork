@@ -9,13 +9,13 @@ changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
 
 Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset-source own-install ("KISS for now; a feature to streamline it may come later") and content-reach per-server, folded into DESIGN.md on 2026-12-10 ("The owner's answers"). Tasks 4 and 5 are free of the owner; under the tandem drive (CLAUDE.local.md) they run in the depth slot, pulled by the milestone's handshake criterion.
 - [x] The owner answers DESIGN.md's calls asset-source and content-reach (sheet `drive-calls/2026-12-09-cache.ask.json`, 2026-12-09), folded into DESIGN.md and this plan (2026-12-10)
-- [ ] A review of DESIGN.md after the answers are folded in (the lead, through pi)
+- [x] A review of DESIGN.md after the answers are folded in (the lead, through pi; done 2026-12-10, STATE.md Log)
 - [x] 1. one-load
 - [x] 2. asset-packs
 - [x] 3. content-block
 - [x] 4. content-cache (per-server layout): merged at 694ac49c (CI 48464133393)
 - [x] 5. content-fetch (own-install: a missing asset pack declines; started from main once task/decline-detail, U-AOFUG2QT6VNTECGN, was merged, whose mechanism logs its failures' detail): merged at 98427bad (CI 48511617673); the owner's hello-patience answered one-setting on drive-calls/2026-12-10-spawn-fetch (D-KYR4DJWGXA6T6D4N accepted)
-- [ ] Slice close: evidence per criterion, the perf lines, the amendments harvested
+- [x] Slice close: evidence per criterion, the perf lines, the amendments harvested
 
 ## Children
 
