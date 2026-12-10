@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
 # Lists the build outputs of checkouts that are gone, and with --remove removes them (`mise run
 # prune-builds`). A folder in MORK_BUILD named by a checkout key (env.sh's checkout_key) is a
-# checkout's own, and names its checkout in its record, `checkout` (env.sh). Each is judged by that
-# record alone: the clones that share MORK_BUILD cannot all be known, so no worktree list could prove
-# a folder dead.
-# - dead: its record names a path whose key is the folder's name, and that path is absent
-#   (lookup);
-# - unknown: it has no record, its record names a path of another key, something is at the path
-#   that is no checkout, or the path cannot be looked up; it is listed with its size and kept,
-#   --remove too;
-# - live, and not listed: a checkout is at the path its record names.
+# checkout's own, and names its checkout in its record, `checkout` (env.sh); one that cargo made
+# bare, with no record, names it in its build (built_from). Each is judged by the path it names
+# alone: the clones that share MORK_BUILD cannot all be known, so no worktree list could prove a
+# folder dead.
+# - dead: its record, or else its build, names a path whose key is the folder's name, and that
+#   path is absent (lookup);
+# - unknown: it has no record and its build names no path of its key, its record names a path of
+#   another key, something is at the path that is no checkout, or the path cannot be looked up; it
+#   is listed with its size and kept, --remove too;
+# - live, and not listed: a checkout is at the path it names.
 # A path is absent only when it is proved so: the nearest of its ancestors that a lookup finds is a
 # regular file, or a folder whose listing can be read and does not name the path's next component.
 # Behind a folder that cannot be listed or a link that leads nowhere, under a name a listing has but
 # no lookup finds, the path is unknown, not absent, and so is a path that is not absolute. Stated
 # limits, as the build host has neither: a checkout on a filesystem that is not mounted still reads
 # as gone, as nothing tells it from a removed one; and a listing on a filesystem that folds case or
-# normalizes names may spell a name otherwise than the record, which then reads as absent.
+# normalizes names may spell a name otherwise than the path named, which then reads as absent.
 # Never listed nor removed: a folder whose name is not a checkout key (the third-party store, the
 # reference fixtures and anything else a caller named) and a symbolic link. A dead folder a running
 # process uses, as its working folder, executable, root, an open file or a mapped one, is listed as
@@ -103,6 +104,51 @@ lookup() {
     done
 }
 
+# built_from <folder> <key>: the checkout a folder with no record was built from, as its build names
+# it, or nothing. Such a folder is made by cargo run bare under mise, whose CARGO_TARGET_DIR is in
+# it, with no script to write the record. Cargo's dep-info (*.d) names the sources a `cargo build`
+# built from, and the metadata of each library it compiled (*.rmeta) the folder rustc compiled the
+# workspace in, the checkout. Each path they name and each of its ancestors is a candidate, and the
+# one whose key is the folder's name is its checkout, as surely as a record's path is: the key is
+# what proves it, so where the candidates come from decides only how many folders are judged, never
+# a judgement. Read are the paths spelled with letters, digits and _.@+- alone, with no empty, "."
+# or ".." component, under a top-level folder the host has, as the metadata is binary and the rest
+# of it noise. A build that compiled no library of the workspace and uplifted no binary (`cargo
+# test -p <crate> --lib` of a crate with no workspace dependency) names its checkout only in its
+# executables' debug information, which is not read: it stays unknown, as does a checkout whose
+# path is spelled otherwise.
+built_from() {
+    built_paths=$(find "$1" -type f \( -name '*.d' -o -name '*.rmeta' \) -print0 2> /dev/null \
+        | LC_ALL=C xargs -0 -r grep -a -o -h '/[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*' 2> /dev/null \
+        | LC_ALL=C sort -u || true)
+    [ -n "$built_paths" ] || return 0
+    built_tops=$(cut -d/ -f2 <<< "$built_paths" | LC_ALL=C sort -u | while IFS= read -r top; do
+        [ -z "$top" ] || [ ! -d "/$top" ] || printf '%s\n' "$top"
+    done)
+    built_candidates=$(LC_ALL=C awk -F/ -v tops="$built_tops" '
+        BEGIN { n = split(tops, t, "\n"); for (i = 1; i <= n; i++) top[t[i]] = 1 }
+        $2 in top {
+            p = ""
+            for (i = 2; i <= NF; i++) {
+                if ($i == "" || $i == "." || $i == "..") break
+                p = p "/" $i
+                print p
+            }
+        }' <<< "$built_paths" | LC_ALL=C sort -u)
+    built_found=""
+    while IFS= read -r candidate; do
+        [ -n "$candidate" ] || continue
+        # A folder that is there and no checkout, as the cargo home's are, could not make the
+        # folder dead or live: it is not keyed, which keying a few thousand would cost seconds.
+        ! [ -e "$candidate" ] || [ -f "$candidate/scripts/env.sh" ] || continue
+        [ "$(checkout_key "$candidate")" = "$2" ] || continue
+        # Two paths of one key, which only a collision of the hash makes, leave it unknown.
+        [ -z "$built_found" ] || return 0
+        built_found=$candidate
+    done <<< "$built_candidates"
+    [ -z "$built_found" ] || printf '%s\n' "$built_found"
+}
+
 dead=0
 dead_kib=0
 unknown=0
@@ -112,9 +158,10 @@ for folder in "$build_root"/*; do
     is_checkout_key "$key" && [ -d "$folder" ] && [ ! -L "$folder" ] || continue
     path=""
     [ ! -f "$folder/checkout" ] || IFS= read -r path < "$folder/checkout" || true
+    [ -n "$path" ] || path=$(built_from "$folder" "$key")
     why=""
     if [ -z "$path" ]; then
-        why="no record of its checkout"
+        why="no record of its checkout, and its build names no path of its key"
     elif [ "$(checkout_key "$path")" != "$key" ]; then
         why="its record names $path, whose folder is another"
     else
