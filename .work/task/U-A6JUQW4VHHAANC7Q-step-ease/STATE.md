@@ -17,11 +17,20 @@ success_criteria:
 A grounded actor's voxel step-up reads as a smooth rise in first person and on a doll, not a 0.5 m jolt, with the sim's position exact
 
 ## Scope
-In: TODO
-Out: TODO
+In: the own actor seen from its eyes, and the camera's eye over it, lag below a step up the sim lifted it and rise
+to it over content's `world.remote_easing.step_ms` (`capi/src/remotes.rs#StepLag`, `Remote::hear_step`); the lag
+reaches C as `MorkPlayer::step_lag`, which `camera_on_player` lowers the eye by.
+Out: the other players' dolls, and the own doll seen from outside: their blend (`remote_easing.blend_per_s`) eases
+every move, a step among them, already. Prediction of the own player, the aim from the sim's eye.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Checked first: the client eased the others' dolls (an exponential blend toward the server's word) but stood the own
+actor seen from its eyes, and the eye, exactly where the server said, so a step jumped 0.5 m in one frame. The sim's
+and the wire's positions are untouched: the lag is drawn only. A step is a move from the ground to the ground, up by
+no more than the kind's `step_height` and no farther across than its `walk_speed` carries it between the two words;
+a move it could not walk is a teleport and ends the lag; a jump or a fall adds none. The eye and the own body share
+one lag each frame (the core's pump reads it into the view before the eye is placed, the actors' pump draws by it
+and then lets it fall), so D-AU2CCJZVZMBZ6TH4's near-plane bound, which is relative to the body, holds.
 
 ### Origin
 Promoted from backlog: B-7AZEEEXAFBYLJYC2 The eye and the body ease up a stepped voxel instead of jumping 0.5 m
@@ -37,9 +46,22 @@ A grounded actor steps up a voxel in one tick (D-4DJW22T654YXHX4K), so the eye a
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Run the suite once, then hand to the lead for review and CI; the owner judges the feel and the time (200 ms) in play.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1: `Remotes::advance` draws the own actor seen from its eyes at the told position less its step lag and
+  `camera_on_player` lowers the eye by the same `MorkPlayer::step_lag`; nothing on the server or the wire changed.
+- Criterion 2: `capi/src/remotes/tests.rs#the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_click`
+  extended (`rises_up_a_step_from_its_eyes`): at 64 frames a second, drawn where it stood as the word comes, strictly
+  rising, each frame's height the step less the eye's lag, risen within ceil(step_ms / frame) = 13 frames; a teleport a
+  step up (also midway up a step), a rise past the step and a fall are drawn where told at once. No server test, no
+  wall-clock assertion. `cargo test -p mork-capi --lib remotes`: 4 passed.
+- Criterion 3: frames of a walk up the base world's natural steps from the first-person set's seat, seen from the
+  eyes, captured under Xvfb (llvmpipe, about 11 frames a second), at step_ms 1 (as before), 200 (content) and 1000
+  (slowed, to show the curve), and looking down at the own doll's hands: http://10.11.1.15:8765/_/s/2dovfl4qc5
+  (`strips.png` sets the middle of each frame side by side in time; the GIFs play the frames at their times and at a
+  quarter speed). Check: green (30 s of 60).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,6 +70,18 @@ A grounded actor steps up a voxel in one tick (D-4DJW22T654YXHX4K), so the eye a
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: a few float operations per own word and per frame, nothing per other actor beyond a decay; no
+  measurement needed, no gap left.
+- [ ] decision: the own actor seen from its eyes, and the eye, rise up a walked step over content's
+  `remote_easing.step_ms` (ease-out, lag shrinking as the square of the time left); a teleport ends the lag; the
+  others keep their blend. Closes D-4DJW22T654YXHX4K's "follow it over a few frames" consequence.
+- [ ] backlog: the aim (`build::aim_from`) is taken from the sim's eye while the drawn eye lags up to a step lower for
+  step_ms, so the block under the crosshair can differ from the one aimed at for that long; the owner to say whether
+  it matters.
+- [ ] backlog: the others' blend eases a teleport too (only a move past `MAX_MOVE_METRES` snaps), unlike the own
+  actor's step lag.
+- [ ] learning: frames of a windowed run can be taken under Xvfb with `xwd -name mork` (the client titles its window
+  mork) and converted as taken; raw dumps are 3.7 MB a frame, so never keep them, and never in /tmp (a tmpfs).
 
 ## Log
 - 2026-12-10 initialized
