@@ -1830,6 +1830,12 @@ mod tests {
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
     use crate::world::light::carried_corner;
+    use mork_test_support::{CountingAllocator, thread_allocations};
+
+    // Counts what the allocation tests' stretches of code allocate on their own thread, which other
+    // tests running meanwhile do not touch.
+    #[global_allocator]
+    static COUNTING: CountingAllocator = CountingAllocator;
     use crate::world::sky::encode_heights;
     use std::alloc::{Layout, alloc_zeroed};
 
@@ -2795,25 +2801,137 @@ mod tests {
         assert_eq!(published(&replica).len(), 1);
         assert_eq!(replica.actor_light(2), None);
 
-        // Every actor a frame can tell of has a slot.
-        let crowd: Vec<_> = (0..LIGHT_SLOTS)
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// `count` carriers spread along x from `far`, with ids from `first`.
+    fn crowd(first: u16, count: u32, far: VoxelPos) -> Vec<LitActor> {
+        (0..count)
             .map(|n| {
                 let n = i32::try_from(n).expect("few");
-                carrier(u16::try_from(n + 10).expect("few"), 1, VoxelPos::new(far.x + 3 * n, far.y, far.z), 8)
+                carrier(first + u16::try_from(n).expect("few"), 1, VoxelPos::new(far.x + 3 * n, far.y, far.z), 8)
             })
-            .collect();
-        frame(&mut replica, &crowd);
-        advance_until(&mut replica, "every slot lit", |replica| published(replica).len() == LIGHT_SLOTS as usize);
+            .collect()
+    }
+
+    #[test]
+    fn jobs_done_out_of_order_each_publish_their_own_actor_s_light() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        let (a, b) = (carrier(1, 1, far, 8), carrier(2, 1, VoxelPos::new(far.x + 40, far.y, far.z), 12));
+        frame(&mut replica, &[a, b]);
+        replica.advance();
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let started = std::time::Instant::now();
+        while !pool.is_quiet() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "the jobs were not done");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Taken back as a pump would, but the later first.
+        let done: Vec<_> = std::iter::from_fn(|| pool.next_done()).collect();
+        let [Task::Light(first), Task::Light(second)] = done[..] else { panic!("two light jobs, not {done:?}") };
+        replica.complete_light(second);
+        assert_eq!(replica.light_changes().0, 1, "one change a job");
+        assert_eq!(published(&replica).len(), 1);
+        replica.complete_light(first);
+        let got: Vec<_> =
+            published(&replica).iter().map(|&(id, _, carried)| (id, carried.level, carried.corner)).collect();
+        assert_eq!(got, [(1, 8, carried_corner(a.eye)), (2, 12, carried_corner(b.eye))]);
+        assert_eq!(replica.light_changes(), (2, 0b11));
+        assert!(replica.tables.columns.iter().all(|column| column.pins == 0), "both gave back what they pinned");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_full_frame_lights_every_actor_and_the_next_full_frame_takes_the_slots_of_those_gone() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let far = VoxelPos::new(100, 20, -100);
+        let everyone = |replica: &Replica, first: u16| {
+            let got = published(replica);
+            got.len() == LIGHT_SLOTS as usize && got.iter().all(|&(id, _, _)| (first..first + 40).contains(&id))
+        };
+
+        // As many actors as a frame can tell of, each with a slot; one past the count is not told of.
+        let full = crowd(10, LIGHT_SLOTS, far);
+        frame(&mut replica, &full);
+        advance_until(&mut replica, "every slot lit", |replica| everyone(replica, 10));
         replica.light_actor(carrier(99, 1, far, 8));
         assert!(replica.actor_light(99).is_none(), "an actor past the frame's count is not told of");
 
+        // The next frame is as full, of others: each takes the slot of one gone.
+        let others = crowd(100, LIGHT_SLOTS, VoxelPos::new(far.x, far.y + 3, far.z));
+        frame(&mut replica, &others);
+        assert!(full.iter().all(|actor| replica.actor_light(actor.id).is_none()), "those gone are withdrawn");
+        advance_until(&mut replica, "every slot lit anew", |replica| everyone(replica, 100));
+
         // The session ends with jobs under way: it is given back once they are done.
-        let moved: Vec<_> = crowd.iter().map(|&actor| LitActor { level: 9, ..actor }).collect();
+        let moved: Vec<_> = others.iter().map(|&actor| LitActor { level: 9, ..actor }).collect();
         frame(&mut replica, &moved);
         replica.advance();
         replica.begin_end();
         advance_until(&mut replica, "the session given back", |replica| replica.pool.is_quiet());
         assert!(replica.finish_end());
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The API thread's side of the light slots allocates nothing (D-PSG42SGCEEZ762OS): a carrier
+    /// stepping to and fro relit at every step, a chunk loaded into its box and let go, the
+    /// carrier leaving, and the session's release, with every worker's completion taken back.
+    /// What the job itself does on the worker is `world::light`'s test of the box.
+    #[test]
+    fn the_light_slots_allocate_nothing_across_steady_pumps_a_load_and_a_release() {
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let at = |dx: i32| carrier(3, 1, VoxelPos::new(feet.x + dx, feet.y, feet.z), 8);
+        frame(&mut replica, &[at(0)]);
+        advance_until(&mut replica, "the light published", |replica| replica.light_slots().next().is_some());
+        let above = ChunkPos::new(ORIGIN.x, ORIGIN.y + 1, ORIGIN.z);
+        let mut blocks = crate::world::chunk::air();
+        let worldgen = crate::content::tests_support::test_shared().worldgen();
+        crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, above, &mut blocks);
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+
+        let before = thread_allocations();
+        let lit_at = |replica: &Replica, eye: VoxelPos| {
+            replica.light_slots().next().is_some_and(|view| view.carried.corner == carried_corner(eye))
+        };
+        let relit = replica.light_changes().0;
+        for step in 1..=12 {
+            let walker = at([0, 1, 2, 1][step % 4]);
+            frame(&mut replica, &[walker]);
+            advance_until(&mut replica, "the step published", |replica| lit_at(replica, walker.eye));
+            assert!(replica.light_slots_taken(replica.light_changes().0));
+        }
+        assert!(replica.light_changes().0 >= relit + 12, "relit at every step");
+
+        // A chunk loaded in its box, then let go: relit at each, as it steps on.
+        replica.want(above).expect("room");
+        replica.on_event(Event::ChunkState { pos: above, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk above meshed", |replica| replica.mesh_version(above) == Some(0));
+        let loaded = replica.light_changes().0;
+        frame(&mut replica, &[at(1)]);
+        advance_until(&mut replica, "relit with it", |replica| replica.light_changes().0 > loaded);
+        replica.unwant(above).expect("held");
+        frame(&mut replica, &[at(2)]);
+        advance_until(&mut replica, "relit without it", |replica| lit_at(replica, at(2).eye));
+
+        // The carrier leaves, and the session ends with a job under way.
+        frame(&mut replica, &[at(0)]);
+        frame(&mut replica, &[]);
+        replica.advance();
+        replica.begin_end();
+        advance_until(&mut replica, "the session given back", |replica| replica.pool.is_quiet());
+        assert!(replica.finish_end());
+        let allocations = thread_allocations() - before;
+        assert_eq!(allocations, 0, "the API thread allocated");
 
         pool.stop();
         worker.join().expect("the worker ends");

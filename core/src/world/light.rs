@@ -928,6 +928,47 @@ mod tests {
     }
 
     #[test]
+    fn a_light_job_s_box_allocates_nothing_once_made() {
+        use mork_test_support::thread_allocations;
+        let table = table();
+        let world = World::new(at_eye, BODY);
+        let bodies = [BODY, Body { low: VoxelPos::new(2, 16, 3), high: VoxelPos::new(10, 24, 11) }];
+        // The tops a job reads from the session, made before the stretch counted.
+        let tops: Vec<Vec<ColumnTops>> = bodies
+            .iter()
+            .map(|body| {
+                let first = body.box_origin().chunk();
+                (0..ACTOR_BOX_COLUMNS)
+                    .map(|c| {
+                        let (dx, dz) = (c % ACTOR_BOX_CHUNKS_A_SIDE, c / ACTOR_BOX_CHUNKS_A_SIDE);
+                        World::tops(ColumnPos::new(first.x + dx as i32, first.z + dz as i32))
+                    })
+                    .collect()
+            })
+            .collect();
+        // What a worker makes before the core freezes.
+        let mut lit = ActorBox::new();
+        let mut grid = vec![0; CARRIED_LIGHT_BYTES];
+
+        let before = thread_allocations();
+        for (body, tops) in bodies.iter().zip(&tops) {
+            lit.begin(*body, std::array::from_fn(|c| &tops[c]));
+            let first = body.box_origin().chunk();
+            for n in 0..ACTOR_BOX_CHUNKS {
+                let [dx, dy, dz] = box_chunk_offset(n);
+                lit.lay(
+                    n,
+                    world.chunk(ChunkPos::new(first.x + dx as i32, first.y + dy as i32, first.z + dz as i32)),
+                    &table,
+                );
+            }
+            std::hint::black_box(lit.actor_light(&table, *body));
+            lit.carried(body.high, 8, &mut grid);
+        }
+        assert_eq!(thread_allocations() - before, 0, "a light job allocated");
+    }
+
+    #[test]
     fn an_actor_is_lit_by_the_brightest_light_over_its_body() {
         let table = table();
         // Lamps here and there, sky above the tops: both channels vary over the body.
