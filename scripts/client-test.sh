@@ -51,16 +51,17 @@ logged_key() { tr -d '\r' < "$1" | sed -n 's/^key //p'; }
 # found its line and closed the pipe early): a wine client's carriage returns end its lines, after
 # what each pattern matches.
 
-# start_server <name> [sessions [content folder [address]]]: serves that many sessions (one by
+# start_server <name> [sessions [content folder [address [guard]]]]: serves that many sessions (one by
 # default), then exits, on the base set unless a folder says otherwise, on a free local port
-# unless an address says otherwise. Each name is a server with a key of its own. Sets server_pid,
-# server_log and server_addr.
+# unless an address says otherwise, and is ended once the guard's seconds (60 unless given) have
+# passed, so a hung run cannot hold the machine. Each name is a server with a key of its own. Sets
+# server_pid, server_log and server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
     log_fresh "$server_log"
     server_key=$(server_data "$server_log")
     # shellcheck disable=SC2086 # the runner is a command line or empty
-    timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
+    timeout "${5:-60}" $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
         --data "$server_key" > "$server_log" 2>&1 &
     server_pid=$!
     server_addr=$(server_log_address "$server_log") && return 0
@@ -194,8 +195,11 @@ echo "ok: a server of other content, fetched once"
 
 # A full server declines a second player while the first plays, and both logs say which capacity
 # was full, in the same words. The first then ends abruptly, as nothing else would end it. This
-# server's `timeout 60` (start_server's) spans the scenarios after this one too: it is stopped last.
-start_server full 2 "$(content_dir one-seat)"
+# server spans the scenarios after this one too, as it is stopped last, so its guard, longer than the
+# others', spans them, and a slow runner (wine, asan on a loaded host) is not failed by the guard. On its
+# free local port it can, rarely, take the one the trusted server freed, which the changed-key and
+# exposed-key scenarios below use.
+start_server full 2 "$(content_dir one-seat)" "" 180
 seated_log=$run_dir/client-seated.log
 # shellcheck disable=SC2086
 timeout 60 $runner "$client" --content "$base" --player "$(player seated)" --ticks 1000000 "$server_addr" > "$seated_log" 2>&1 &

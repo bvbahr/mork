@@ -29,7 +29,7 @@ caves (B-VRP67MFGP7V6DLPL), brightness and gamma (B-JY4HKYVLDYMUESVT).
 
 ## Context & constraints
 Design and plan in DESIGN.md and PLAN.md; four owner calls there (day-length, unlit-black, cone-shadows,
-criteria-wording); the reference machine's budgets are confirmed on rob1's Radeon (owner, 2026-12-10, D-CBCY4M2MH23FPM7A) and judge the night's measured runs. The
+criteria-wording); the reference machine's budgets are confirmed on its Radeon (owner, 2026-12-10, D-CBCY4M2MH23FPM7A) and judge the night's measured runs. The
 criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WBK5FRXWG7ZVCJJW keeps "held" for chunks).
 
 

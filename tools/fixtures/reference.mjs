@@ -37,7 +37,18 @@ const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'),
 const models = Object.keys(content.kinds)
   .sort()
   .map((key) => content.kinds[key].model.split('/'));
-const dollOf = ([assetPack, name]) => manifest.dolls.find((doll) => doll.pack === assetPack && doll.id === name);
+/** `entries` unless two share an id: the manifest's order never picks among entries, as in the core. */
+const once = (entries, what) => {
+  const ids = entries.map((entry) => entry.id);
+  const twice = ids.find((id, at) => ids.indexOf(id) !== at);
+  if (twice !== undefined) throw new Error(`manifest.json lists ${what} ${twice} more than once`);
+  return entries;
+};
+const dollOf = ([assetPack, name]) =>
+  once(
+    manifest.dolls.filter((doll) => doll.pack === assetPack && doll.id === name),
+    `in asset pack ${assetPack} the doll`,
+  )[0];
 
 /**
  * The dolls the kinds are drawn as, each its manifest entry with its rig and motions files' paths in the unpacked
@@ -46,9 +57,10 @@ const dollOf = ([assetPack, name]) => manifest.dolls.find((doll) => doll.pack ==
 export const DOLLS = models.map(dollOf).filter(Boolean).map((doll) => ({
   ...doll,
   rigPath: path.join(UNPACKED, doll.pack, doll.rig),
-  motions: manifest.motions
-    .filter((motions) => motions.pack === doll.pack && motions.rig === doll.rig)
-    .map((motions) => ({ id: motions.id, path: path.join(UNPACKED, motions.pack, motions.path) })),
+  motions: once(
+    manifest.motions.filter((motions) => motions.pack === doll.pack && motions.rig === doll.rig),
+    `in asset pack ${doll.pack} for rig ${doll.rig} the motions`,
+  ).map((motions) => ({ id: motions.id, path: path.join(UNPACKED, motions.pack, motions.path) })),
 }));
 
 // The fixtures hold the mobs the client draws: every kind not drawn as a doll. The mob build makes one asset pack, so
