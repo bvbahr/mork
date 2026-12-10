@@ -15,6 +15,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 ## Steps
 
 - [ ] **1. The decision.**
+  - [x] The owner's acceptance and answers on one sheet (2026-12-10, all as recommended; STATE Log).
   - Work: a second review if the lead wants one; then the owner's acceptance and answers on one sheet; then the lead records the decision, with only the refs that resolve today (DESIGN, Draft decision), and its five amendments on main, rewords criteria 1, 2 and 5 per owner questions 7 and 5 (DESIGN, Open questions; C4), and adds the line to slice/limits' STATE.
 - [ ] **2. Guards and the wall check.**
   - Work:
