@@ -44,10 +44,15 @@ The owner (2026-12-09, judging play-in-eyes): a player spawns a few metres up an
 
 
 ## Next
-Run the full suite and the walkers, action and pitch scripts in software; push for CI is the lead's (no push from the coder); report the join's wait and the search's cost.
+Lead: push the branch for CI, judge the owner questions in the report (spawning on a roof or rock over the spawn column; no join wait), then merge
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- criterion 1: server/src/sim.rs#a_joining_player_stands_on_the_building_and_the_edit_over_its_column_and_never_falls (glass posts and mist over a generated building's roof: placed on the posts, grounded and unmoved every tick of 60, stepping within them); core/src/movement.rs#an_actor_stood_on_a_column_rests_on_the_highest_its_box_covers_and_stays_there; server/src/actors.rs#each_seat_spawns_standing_in_a_column_of_its_own_along_x
+- criterion 2: spawn_height_m gone from content, code and tests (rg finds it only in .work records); seats still spawn spacing_voxels apart along x (each_seat_spawns_standing_in_a_column_of_its_own_along_x)
+- criterion 3: placement waits no tick (the spawn is read from the store and the seed at admission); the player then stands until its chunks are held, as before. eight_players_join_within_the_budget (debug, deb15, load ~8): strangers welcomed within 90 ms and stepping within 1.26 s, known players welcomed within 68 ms and stepping within 102 ms; a_join_among_seven_idle_players_misses_no_tick passes alone; search cost in Harvest (perf)
+- suite: mise run test at 6989cffe passed, 638 tests, 117 s of 120 (not measured). An earlier run at e8e9682e under load failed 8, of which 5 wall-clock world tests (eight_walking_players, both roof tests, a_join_among_seven, view distance walked) passed alone; the other 3 were fixed in 6989cffe
+- criterion 4: doll-grounded, pitch, walkers, action and crowd 30 run in software (MORK_SOFTWARE_RENDER=1) at 6989cffe, exit 0; shots (downscaled) in the scratch folder shots/: players stand on the roof, the pitch and the pad where the server put them. CI on the branch is the lead's to run (no push from the coder)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
