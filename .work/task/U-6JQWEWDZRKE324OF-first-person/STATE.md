@@ -65,3 +65,4 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
 - 2026-12-10 windowed --eyes PATH shot from the own eyes, first-person scenario and its shots
 - 2026-12-10 review fixes: the sweep measures faces, the strike exemption is named and pinned, a stale first-person handle is refused
 - 2026-12-10 the sweep culls faces by bone and patch spheres against a 0.25 m margin: 5 s, its findings unchanged
+- 2026-12-10 merged main (task/kit): the server tests' others_wielded passes no eye and leaves the own row out

@@ -72,7 +72,7 @@ fn the_base_set_is_under_a_quarter_of_what_a_payload_holds() {
 fn a_payload_cut_short_running_on_or_past_the_bound_is_refused() {
     let payload = test_shared().payload();
     let short = SharedContent::from_payload(&payload[..payload.len() - 1]).expect_err("cut short").to_string();
-    assert!(short.starts_with("time.json: the payload ends "), "{short}");
+    assert!(short.starts_with("items.json: the payload ends "), "{short}");
     let mut longer = payload.to_vec();
     longer.push(b' ');
     let longer = SharedContent::from_payload(&longer).expect_err("running on").to_string();

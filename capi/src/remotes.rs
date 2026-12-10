@@ -161,6 +161,7 @@ impl Remotes {
             Some(Action { kind: last.kind, seconds: f64::from(last.ticks()?) * self.tick_seconds })
         });
         let _ = table.set_action(remote.handle, action);
+        let _ = table.set_wielded(remote.handle, wire.wielded);
     }
 
     /// An actor the frame did not name has left the player's interest or the world.

@@ -280,3 +280,6 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: overarching review 26 (63594f01..3d209102, report review-overarching-2026-12-10d.md beside shared-world): five findings, four fixed, one backlog (B-FAVMUAPB7MRZ6YTC); merge 0 of 3 since the review at this commit
 - 2026-12-10 drive: task/kit's coder reported (terrain p99 at most 5.44 of 7 ms on rob1); pushed, CI 48488545529 and pi's review running; opened task/glow (U-5DWCWPASYBQVMSTS, night task 3) from task/kit's tip, a coder started
 - 2026-12-10 drive: merged task/trial-rungs (f245969e, CI 48484772626 green), harvested and closed; review 24's sheet applied; merge 1 of 3 since the review at 9a204938
+- 2026-12-10 drive: first-person's coder reported, branch pushed, CI 48491484068 and pi's review running; opened task/spawn-standing (U-Z3VAZUHHATLVFN25) from B-BERSMNCMPEO32DWV, a coder started; B-LCRKFUSRH743OFQ5 gated on the sheet drive-calls/2026-12-10-world-bounds
+- 2026-12-10 drive: task/glow split at its step 2: the core half finishes on task/glow (A/B of the mesh jobs on rob1, the no-allocation test), steps 3 to 6 are task/glow-draw (U-RPLKHXZCGF4SVGVI); four owner calls on drive-calls/2026-12-10-glow
+- 2026-12-10 drive: task/kit merged (a2437ca4) and closed; review by a fallback reviewer, pi timing out on this host

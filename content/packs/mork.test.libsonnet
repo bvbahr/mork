@@ -68,4 +68,15 @@ local habitus = {
       }),
     },
   },
+  // Items of its own: the one wielded numbered after another, so that nothing takes it to be item 1, and
+  // one with no light; a kit of fewer slots than the base set's, its second empty.
+  'items.json': {
+    kinds: contentPack.keyed(ids.test, {
+      candle: { light: { shape: 'point', level: 5, colour: [255, 200, 120] } },
+      glowstick: { light: { shape: 'point', level: 8, colour: [98, 255, 129] } },
+      rope: { light: null },
+    }),
+    kit_slots: 2,
+    spawn_kit: [test('glowstick')],
+  },
 }

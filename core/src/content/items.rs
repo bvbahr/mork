@@ -1,0 +1,97 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::content::{Identified, Structural};
+use crate::identity::IdentityHasher;
+
+mod kit;
+mod validate;
+
+pub use kit::*;
+
+/// `items.json`: the kinds of item there are, how many slots a kit has, and the kit a new character
+/// starts with (DESIGN part 2 of slice/night). Items are numbered by their rank among the keys from 1
+/// (D-KXNRJ3JUHPPXMNEZ), 0 being an empty slot, so a kit is item numbers in slots: the names and
+/// `kit_slots` are structural, as a kept kit is read by them (D-2SMYAVH65PNJUJ37); a light's values
+/// and the spawn kit, which decides only what a new character gets, are tuning.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemsContent {
+    /// Keyed `<content pack>:<name>`, at most `MORK_MAX_ITEM_KINDS`.
+    pub kinds: BTreeMap<String, ItemContent>,
+    /// How many slots a kit has, `1..=MAX_KIT_SLOTS`.
+    pub kit_slots: u8,
+    /// The kinds a new character's kit starts with, by key, in slot order: at most `kit_slots`, the
+    /// slots past them empty, the first wielded. One value of the file, so ordered (D-KXNRJ3JUHPPXMNEZ).
+    pub spawn_kit: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemContent {
+    /// The light the item gives while it is wielded: a carried light, or `null` for none, written
+    /// either way, as a light left unsaid is a mistake and not a default.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub light: Option<LightContent>,
+}
+
+/// A carried light: the engine's shapes, the item's values.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LightContent {
+    pub shape: LightShape,
+    /// `1..=MAX_LIGHT`, at the carrier's eye, falling as block light does.
+    pub level: u8,
+    /// Of full value, as a day phase's light colour: its brightest channel is 255, so it changes the
+    /// hue and never the level the picture is held to.
+    pub colour: [u8; 3],
+}
+
+/// The shapes a carried light takes, in the engine's words (D-3POLEMZNRYHNLS6C).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LightShape {
+    /// Light in every direction from the carrier's eye, flooding as an emitting block's does.
+    Point,
+}
+
+impl ItemsContent {
+    /// The number of the kind keyed `key`, its rank among the keys from 1; `None` when no kind has it.
+    pub fn item_number(&self, key: &str) -> Option<u8> {
+        let at = self.kinds.keys().position(|kind| kind == key)?;
+        Some(u8::try_from(at + 1).expect("an item number is at most MORK_MAX_ITEM_KINDS"))
+    }
+}
+
+impl Structural for ItemsContent {
+    fn feed_structural(&self, into: &mut IdentityHasher) {
+        let Self { kinds, kit_slots, spawn_kit: _ } = self;
+        // A kind is told by its number, which its key gives; a kept kit is that many slots of them.
+        into.texts(kinds.keys().map(String::as_str));
+        into.u32(u32::from(*kit_slots));
+    }
+}
+
+impl Identified for ItemsContent {
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        let Self { kinds, kit_slots: _, spawn_kit } = self;
+        into.texts(spawn_kit.iter().map(String::as_str));
+        for kind in kinds.values() {
+            let ItemContent { light } = kind;
+            into.u32(u32::from(light.is_some()));
+            if let Some(LightContent { shape, level, colour }) = light {
+                into.u32(match shape {
+                    LightShape::Point => 0,
+                });
+                into.u32(u32::from(*level));
+                for channel in colour {
+                    into.u32(u32::from(*channel));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

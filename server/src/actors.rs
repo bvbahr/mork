@@ -17,6 +17,9 @@ pub(crate) struct Actor {
     pub(crate) state: ActorState,
     /// The last build it made, `None` until it has made one: clients are told it as state, its age with it.
     pub(crate) last_build: Option<Built>,
+    /// The item it wields, a number among the items content's, 0 for an empty hand: a player's is its
+    /// character's wielded slot's, set as it enters the world; actors that are not players hold none.
+    pub(crate) wielded: u8,
 }
 
 /// A build an actor made: what it did and the tick it took effect.
@@ -27,15 +30,15 @@ pub(crate) struct Built {
 }
 
 impl Actor {
-    /// An actor of `kind` in `state` that has built nothing yet.
+    /// An actor of `kind` in `state` that has built nothing yet and wields nothing.
     pub(crate) const fn new(kind: u8, state: ActorState) -> Self {
-        Self { kind, state, last_build: None }
+        Self { kind, state, last_build: None, wielded: 0 }
     }
 
     /// What clients are told of it at `tick`, as `id` in its `incarnation`.
     fn wire(&self, id: u16, incarnation: u8, tick: u64) -> ActorWire {
         let last_build = self.last_build.map(|built| LastBuild::aged(built.kind, tick.saturating_sub(built.tick)));
-        ActorWire { id, incarnation, kind: self.kind, state: self.state, last_build }
+        ActorWire { id, incarnation, kind: self.kind, state: self.state, last_build, wielded: self.wielded }
     }
 }
 
@@ -117,6 +120,7 @@ const NOBODY: ActorWire = ActorWire {
         pitch: 0,
     },
     last_build: None,
+    wielded: 0,
 };
 
 impl Interest {
@@ -265,6 +269,16 @@ mod tests {
             let last = told(&mut interest, &table, tick).last_build;
             assert_eq!(last, Some(LastBuild { kind: BuildKind::Place, age }), "at tick {tick}");
         }
+    }
+
+    #[test]
+    fn an_actor_is_told_wielding_its_item_and_spawns_empty_handed() {
+        let mut table = ActorTable::new(1);
+        let own = table.spawn(walker(0.0)).expect("room");
+        let mut interest = Interest::new();
+        assert_eq!(interest.select(&table, own, 1, 1.0, 1.0)[0].wielded, 0, "an empty hand until a kit is given");
+        table.get_mut(own).expect("spawned").wielded = 7;
+        assert_eq!(interest.select(&table, own, 2, 1.0, 1.0)[0].wielded, 7);
     }
 
     #[test]
