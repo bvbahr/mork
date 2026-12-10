@@ -60,11 +60,16 @@ typedef struct Options {
     uint64_t seed;
     /* The headless client crashes on purpose in the middle of the visit, to show the crash log. */
     bool crash_test;
-    /* The headless client's pitch, in turns above level (below when negative), which it tells the
-       server every tick of the visit so that others see its player look up or down: the scenarios
-       play a pitched player with it. Without `pitch_given` it tells the server nothing. */
+    /* The headless client's player, driven as a player at the keys drives one, which it tells the
+       server every tick of the visit so that others see it: the scenarios play pitched and walking
+       players with it. `pitch_turns` is how far above level it looks, in turns (below when
+       negative); `held_keys` the keys it holds, a bit for each WalkKey, from once it first stands on
+       the ground; `pace` how far it pushes the movement keys, a share of the way (walk.h), 1 unless
+       given. Any of them sets `walks`; without it the client tells the server nothing. */
     float pitch_turns;
-    bool pitch_given;
+    uint32_t held_keys;
+    float pace;
+    bool walks;
     /* The unpacked skelly-assets the actors are loaded from: --assets, which must then exist, else
        the default beside the client, without which it plays with no actors (`assets_given`). */
     const char *assets_dir;

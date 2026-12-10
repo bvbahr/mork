@@ -130,8 +130,7 @@ entry in `limit.limits`:
 A percentile is judged on its bucket's upper bound, as `Distribution::percentile` does, so a limit is never
 flattered (B-QOFKQFYNQF2MXYAF). No new budget is set here. On the reference machine the GPU and memory figures
 are judged against D-CBCY's numbers, which the owner confirmed on rob1's Radeon (2026-12-10): a limit is "where
-these numbers break on this machine". trials.json's `deferred_by` labels, from when the call was open, go
-(B-QBEDHTUZT6FDNUK2).
+these numbers break on this machine".
 
 ### One home per number
 
@@ -206,10 +205,10 @@ cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95
   { "schema": 1, "trial": "actors", "unit": "actors", "memory_cap_percent": 80,
     "machine": { <the first rung run's stamp, part by part>, "measured": true|false, "reference": true|false,
                  "deploy_target": <deploy's target>|null, "display": <the render path>, "composited": true|false },
-    "budgets": [ { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" }, ... ],
+    "budgets": [ { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" }, ... ],
     "rungs": [ { "value": 512, "run": 1, "exit": 0, "outcome": "ran", "failure": null,
                  "verdicts": { "frame": { "verdict": "breaks", "figures": { "gpu.p99": 17400, ... }, "unjudged": [],
-                                          "broke": [ { "kpi": "gpu.p99", "said": "17400 us over its 14000 us", "deferred_by": "D-I3IQ65MTM54VNXKW" } ] } },
+                                          "broke": [ { "kpi": "gpu.p99", "said": "17400 us over its 14000 us" } ] } },
                  "timings": { "frame-interval": { "p50": [lo, hi], "p95": [...], "p99": [...], "max": n, "mean": n, "counted": n }, ... },
                  "window": { "frames": n, "fps": n, "resident_bytes": n, "gpu_memory_bytes": n|null }, "window_line": "window: ...",
                  "join_us": n, "tick": { ... }, "own_share_us": n, "load": [ "actors: ..." ],
@@ -227,8 +226,8 @@ cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95
   run, outcome, verdicts, fps, frame p50/p95/p99, main CPU p99, GPU p50/p95/p99, the trial's own share (the
   actors' GPU share; the terrain's for the view), tick p99, resident, GPU memory, join, others %, steady kbit/s
   (the players'), queue refused, then each limit's line with both boundary rungs' spreads and what qualifies it
-  (a deferred budget that bound it, a GPU bound on a composited display, the queue's pressure, the trial cap),
-  the budgets judged with any deferral, the machine's (host, CPU, GPU, governor, power, render path, measured,
+  (a GPU bound on a composited display, the queue's pressure, the trial cap), each budget judged with its limit
+  and its record, the machine's (host, CPU, GPU, governor, power, render path, measured,
   reference), and a line for the owner's feel.
 - `rungs/<value>-<run>/`: each rung run's logs and stamp, unchanged from today's runs.
 

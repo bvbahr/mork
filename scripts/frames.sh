@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-close.sh, doll-grounded.sh, sky.sh,
+# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-grounded.sh, sky.sh,
 # ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
-# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh, which judges no frames, shoots its
-# visit with the same frames_shoot, and measure-test.sh sources it to prove frames_judge. It sources budget.sh for
-# each of them.
+# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh and walkers.sh, which judge no frames,
+# seat the players they watch with frames_seat and shoot their visit with the same frames_shoot, and
+# measure-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
 #
@@ -31,13 +31,13 @@
 #
 # A run measures when budget.sh's budget_run_measures says so, by its name: one of the measurements
 # bundle-run.sh names, not drawn in software, which budget.sh's gate asks (budget_run_wait,
-# budget_run_verdict). The void rule holds such a run (the harness's, D-I3IQ65MTM54VNXKW): it waits
+# budget_run_verdict). The void rule holds such a run (the harness's, D-V5L3RY3OGNJDL3DT): it waits
 # for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
 # processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a
 # measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor
 # ran. That verdict comes before anything fails the run, its client's failure and its
 # frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
-# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-close
+# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-grounded
 # or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
 # the machine left refused fails nothing there.
 
@@ -134,6 +134,23 @@ frames_shoot() {
 # Ticks the watched player asks for: more than any run lasts, as it is stopped, not ended.
 frames_watched_ticks=1000000
 
+# frames_seat <log> <guard seconds> <content> [client arguments...]: a headless player for frames_shoot's client
+# to watch, playing as the arguments say (--pitch, --hold, --pace), who has joined once this returns, so that
+# the next takes the next seat. It asks for the watched player's ticks, and is stopped when the script exits.
+frames_seated=""
+frames_seat() {
+    player_join "$@" --ticks "$frames_watched_ticks"
+    frames_seated="$frames_seated $player_pid"
+}
+
+# frames_seats_held: fails, saying why, unless every player frames_seat seated is still playing: one who left
+# before the last shot is missing from it.
+frames_seats_held() {
+    for frames_seated_pid in $frames_seated; do
+        kill -0 "$frames_seated_pid" 2> /dev/null || frames_fail "a seated player left before the shots were taken"
+    done
+}
+
 # frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
 # each while its session was held: the actors are placed by the session's pump, which a shot after the
 # session ended would not show.
@@ -166,7 +183,7 @@ frames_run() {
     [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
     server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$frames_sessions"
     if [ "${frames_watched:-0}" = 1 ]; then
-        player_join "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content" --ticks "$frames_watched_ticks"
+        frames_seat "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content"
         frames_watched_pid=$player_pid
     fi
 

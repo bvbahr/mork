@@ -205,7 +205,7 @@ stop_on_exit() {
 # has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
 # and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
 server_start() {
-    server_log_fresh "$1"
+    log_fresh "$1"
     server_start_data=$(server_data "$1")
     server_start_content=$(content_dir "${3:-base}")
     server_start_sessions=${4:-1}
@@ -259,6 +259,7 @@ player_join() {
     player_join_content=$3
     shift 3
     rm -rf -- "$player_join_folder"
+    log_fresh "$player_join_log"
     timeout "$player_join_guard" "$(client_binary linux)" --content "$player_join_content" \
         --player "$player_join_folder" "$@" "$address" > "$player_join_log" 2>&1 &
     player_pid=$!
@@ -273,10 +274,11 @@ player_join() {
     exit 1
 }
 
-# server_log_fresh <log>: empties the log a server is about to be started on. The background server
-# truncates it only once it runs, so until then a log left by an earlier run would name that run's
-# address, and a log removed instead would not be there to read.
-server_log_fresh() {
+# log_fresh <log>: empties the log a server or a player is about to be started on, before it starts.
+# The background process truncates it only once it runs, so until then a log left by an earlier run
+# would name that run's address or say that run's player joined, and a log removed instead would not
+# be there to read.
+log_fresh() {
     : > "$1"
 }
 
