@@ -80,7 +80,11 @@ residual at p99 (perf, below).
     branch (229 to 1944 ms). launch-to-init marks init's entry, before `sg_setup`, terrain's and actors'
     shaders, so it says nothing of where the swing lies; it could include shader creation. A
     `launch-to-init-end` mark (init's end; frames.sh requires it) now splits the client's start from its
-    first frame; measuring the GPU's wake apart is B-PYQWHCN7EXOY4HQR's.
+    first frame; measuring the GPU's wake apart is B-PYQWHCN7EXOY4HQR's. Its first run, M1 on 3c498b94
+    (valid, 2.2 % other CPU): launch-to-init 180 ms, content 18 + 11 ms, launch-to-init-end 3805 ms,
+    first frame 3814 ms (past its 3 s), playable 4.96 s; terrain p99 6.3 ms, GPU 8.7–8.8 ms. The swing
+    lay within init, between its entry and its end (graphics setup, world and actors' shaders), not in the
+    first frame; one run, which of those init steps is not split.
 - Perf, the standing frame run (`mise run deploy U-5RFBKF3TATFB4GUA frame`) on the reference machine,
   rob1 while britkab2 is under maintenance (D-XOGMLIGS5HT6DYH4), powersave, run one after another. Every
   run listed was valid (other processes 1.2–4.2 % of the CPU, at most 7 %); one more, Y1, was void (13.4 %)
