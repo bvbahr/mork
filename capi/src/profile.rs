@@ -95,7 +95,9 @@ fn build_id() -> &'static str {
     std::str::from_utf8(&BUILD_ID[..end]).unwrap_or("unknown")
 }
 
-/// Where the player's profiles go, and how many of them are kept there.
+/// Where the player's profiles go, and how many of them are kept there. The default is nowhere, which
+/// a core shut down holds.
+#[derive(Default)]
 pub struct Profiles {
     folder: PathBuf,
     kept: u32,

@@ -832,6 +832,8 @@ impl CoreApi {
         self.link = None;
         self.pins = None;
         self.cache = None;
+        // The folder's path is on the heap; the default holds none.
+        self.profiles = Profiles::default();
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as

@@ -525,12 +525,17 @@ pub mod tests {
 
     #[test]
     fn the_client_prints_its_gpu_line_in_the_one_format_the_stamp_reads() {
+        // The line is `gpu ` and the description each backend writes, which starts `vendor `.
         let gpu = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/src/gpu.c")).unwrap();
-        let prints: Vec<&str> = gpu.lines().map(str::trim_start).filter(|line| line.starts_with("printf(")).collect();
-        assert_ne!(prints.len(), 0);
+        let starting = |call: &str| -> Vec<&str> {
+            gpu.lines().map(str::trim_start).filter(|line| line.starts_with(call)).collect()
+        };
+        assert_eq!(starting("printf("), ["printf(\"gpu %s\\n\", description);"], "gpu.c prints its 'gpu' line alone");
+        let descriptions = starting("snprintf(out, ");
+        assert_ne!(descriptions.len(), 0);
         assert!(
-            prints.iter().all(|line| line.starts_with("printf(\"gpu vendor ")),
-            "client/src/gpu.c prints something besides its 'gpu vendor' line"
+            descriptions.iter().all(|line| line.starts_with("snprintf(out, capacity, \"vendor ")),
+            "a backend describes its GPU other than by its vendor first"
         );
     }
 
