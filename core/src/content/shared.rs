@@ -26,7 +26,7 @@ pub const MAX_SHARED_CONTENT_BYTES: usize = 256 * 1024;
 const LENGTH_BYTES: usize = size_of::<u32>();
 
 /// The shared files, in the payload's order.
-const FILES: [&str; 6] = [
+pub(super) const FILES: [&str; 6] = [
     BlocksContent::FILE,
     WorldgenContent::FILE,
     ActorsContent::FILE,
