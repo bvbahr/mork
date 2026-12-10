@@ -605,6 +605,18 @@ impl ScriptedClient {
         heights.into_iter().flatten().collect()
     }
 
+    /// What the player's own figure is composed from after a frame of the actors, seen from outside.
+    pub fn own_input(&mut self) -> ActorInput {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let view = actors.view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        let handles = unsafe { std::slice::from_raw_parts(view.handles, view.rows as usize) };
+        let row = handles.iter().position(|handle| Some(*handle) == actors.own()).expect("the own actor is drawn");
+        actors.input_at(row).expect("a drawn row")
+    }
+
     /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.
     pub fn others_inputs(&mut self) -> Vec<ActorInput> {
         self.others_inputs_told().0

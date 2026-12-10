@@ -1072,7 +1072,7 @@ impl CoreApi {
         self.input_seq = seq;
         // The player's own build plays as it is asked for, not when the server's word on it comes back.
         if let Some(build) = build {
-            self.actors.start_own_action(build.kind());
+            self.actors.start_own_action(build.kind(), seq, tick);
         }
         Ok(seq)
     }
@@ -1424,7 +1424,7 @@ impl CoreApi {
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
-                self.actors.on_frame(count);
+                self.actors.on_frame(header, count);
                 if let Some(replica) = &mut self.replica {
                     replica.light_frame(count);
                 }

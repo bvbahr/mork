@@ -1,12 +1,9 @@
 //! The player doll seen from its own eyes: over the pitch range, the gaits, the lower body's turn, a jump and the
 //! strikes, every face the first-person collapse leaves drawn stays farther from the eye than
 //! `FIRST_PERSON_CLEARANCE_METRES`, which view content's near plane is held inside at load, so no part of the body is
-//! cut open by it; the posed eye stays on the camera's vertical, and the soles on the ground.
-//!
-//! A strike aimed up past `STRIKES_CLEAR_UP_TO_DEGREES` brings the striking arm across the eye, which no near plane
-//! clears: those frames are swept and their nearest reported, not held to the clearance, until the owner settles
-//! how a strike aimed steeply up is seen from the eyes (capping its upward aim in content, say). Where they start is
-//! pinned: the next pitch swept fails the clearance.
+//! cut open by it; the posed eye stays on the camera's vertical, and the soles on the ground. A strike follows the look
+//! up only as far as its content's `action.aim.up_limit_degrees`, which keeps the striking arm out of the eye at every
+//! steeper look, so the strikes are held to the clearance over the whole range.
 
 mod fixtures;
 
@@ -58,9 +55,6 @@ const PITCH_STEP_DEGREES: i32 = 5;
 const ANCHOR_TOLERANCE: f32 = 1e-4;
 /// How far the grounded body's lowest point may lie from the ground, in metres: the ground fit's slack.
 const SOLE_TOLERANCE: f32 = 0.03;
-/// The steepest upward look, in degrees, at which a strike is held to the clearance: the steepest swept at which
-/// it clears, so that a strike which comes nearer, or clears more steeply, fails the sweep until this moves.
-const STRIKES_CLEAR_UP_TO_DEGREES: i32 = 25;
 
 /// A way the player moves while it looks: its velocity in the frame of its facing (x left, z ahead), and
 /// whether it stands on the ground.
@@ -93,8 +87,8 @@ struct Seen {
     lowest: f32,
 }
 
-/// How far from the eye a face is measured exactly, in metres: well past the clearance and the strikes' pinned
-/// distance, so a face whose bounds lie farther cannot change what the sweep asserts.
+/// How far from the eye a face is measured exactly, in metres: well past the clearance, so a face whose bounds lie
+/// farther cannot change what the sweep asserts.
 const NEAR_MARGIN: f32 = 0.25;
 
 /// How far the origin lies from triangle `abc`, at its nearest point (Ericson, Real-Time Collision Detection, 5.1.5).
@@ -360,7 +354,6 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
 
     let mut nearest = (f32::MAX, String::new());
     let mut checked = 0_u32;
-    let mut steep = (f32::MAX, String::new());
     // The nearest a strike comes, at each pitch swept.
     let mut strikes: Vec<(i32, f32)> = Vec::new();
     for pitch_degrees in (-90..=90).step_by(PITCH_STEP_DEGREES as usize) {
@@ -383,7 +376,7 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
                 if let Some(strike) = strike {
                     let (build, span) = spans[strike];
                     table.pump(&rigs, 0.5, camera, first_person).expect("pumped");
-                    table.set_action(handle, Some(Action { kind: build, seconds: 0.0 })).expect("a live actor");
+                    table.set_action(handle, Some(Action::playing(build, 0.0))).expect("a live actor");
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let through = (span / f64::from(FRAME)).ceil() as usize + 2;
                     frames = through;
@@ -403,11 +396,9 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
                         let at_pitch = &mut strikes.last_mut().expect("pushed").1;
                         *at_pitch = at_pitch.min(seen.nearest);
                     }
-                    let held = strike.is_none() || pitch_degrees <= STRIKES_CLEAR_UP_TO_DEGREES;
-                    let worst = if held { &mut nearest } else { &mut steep };
-                    if seen.nearest < worst.0 {
+                    if seen.nearest < nearest.0 {
                         let build = strike.map(|strike| spans[strike].0);
-                        *worst = (
+                        nearest = (
                             seen.nearest,
                             format!("{} at {pitch_degrees} degrees, strike {build:?}, frame {frame}", gait.name),
                         );
@@ -425,7 +416,6 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
         }
     }
     println!("{checked} frames; nearest drawn face {} m: {}", nearest.0, nearest.1);
-    println!("a strike aimed more steeply up comes as near as {} m: {}", steep.0, steep.1);
     for (pitch_degrees, metres) in &strikes {
         println!("strikes at {pitch_degrees} degrees: nearest {metres} m");
     }
@@ -435,21 +425,5 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
         "a face the collapse leaves drawn comes {} m from the eye, inside {FIRST_PERSON_CLEARANCE_METRES} m: {}",
         nearest.0,
         nearest.1
-    );
-    strikes_start_failing_past_the_held_ones(&strikes);
-}
-
-/// The exempt strikes are pinned where they start: the next pitch swept above the held ones comes inside the
-/// clearance, so the exemption is no wider than the strike needs. `strikes` holds the nearest a strike comes at
-/// each pitch swept, in degrees.
-fn strikes_start_failing_past_the_held_ones(strikes: &[(i32, f32)]) {
-    let (_, first_exempt) = strikes
-        .iter()
-        .find(|(pitch_degrees, _)| *pitch_degrees > STRIKES_CLEAR_UP_TO_DEGREES)
-        .expect("a pitch above the held strikes is swept");
-    assert!(
-        *first_exempt <= FIRST_PERSON_CLEARANCE_METRES,
-        "a strike {PITCH_STEP_DEGREES} degrees steeper than STRIKES_CLEAR_UP_TO_DEGREES clears the eye by \
-         {first_exempt} m: hold it to the clearance by raising STRIKES_CLEAR_UP_TO_DEGREES"
     );
 }

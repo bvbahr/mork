@@ -2,7 +2,9 @@
 //! strafes, backs away and looks up and down against a real server, and the watcher's core derives the
 //! walker's doll from the snapshots it hears, as the C client draws it; standing, the walker is drawn with its
 //! soles on the floor the server stands it on, as tall as the box it moves as. A builder places and breaks
-//! before two watchers, who each see its strike start on the tick its edit lands, alike. Its own binary, because every
+//! before two watchers, who each see its strike start on the tick its edit lands, alike; a break the rules deny,
+//! which the watchers never see, the builder's own strike plays from the click and cuts short as the server's word
+//! comes back, while its builds that took effect play on. Its own binary, because every
 //! scenario here runs on the test set with its player drawn as the doll (content/sets/test-doll.jsonnet), and a
 //! process runs on one content set.
 
@@ -13,7 +15,7 @@ use std::f64::consts::{PI, TAU};
 use mork_core::actors::compose::{Action, CommonInput, DollInput, FigureInput};
 use mork_core::actors::motion::Support;
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, BuildKind};
+use mork_core::build::{Build, BuildKind, Denied};
 use mork_core::movement::{MAX_PITCH, MoveInput, pitch_radians};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
@@ -65,7 +67,7 @@ fn strike_seen(watcher: &mut ScriptedClient, builder: u32) -> Option<(BuildKind,
     let (inputs, told) = watcher.others_inputs_told();
     let input = inputs.iter().find(|input| input.common.id == Some(builder)).expect("the builder is in view");
     let FigureInput::Doll(doll) = &input.figure else { panic!("the builder is drawn as the doll") };
-    let Action { kind, seconds } = doll.action?;
+    let Action { kind, seconds, .. } = doll.action?;
     let age = (seconds - f64::from(FRAME_SECONDS)) * f64::from(TICK_HZ);
     assert!((age - age.round()).abs() < 1e-6, "a whole age of ticks, played on a frame: {seconds} s");
     // A whole number of ticks, as the snapshot told it.
@@ -102,6 +104,14 @@ fn strike(
     }
     builder.pump_until("the build's input to be applied", |view| view.player.applied_seq >= seq);
     (seen, builder.view().player.applied_tick)
+}
+
+/// What the builder's own doll plays of its build.
+fn own_strike(builder: &mut ScriptedClient) -> Option<Action> {
+    match builder.own_input().figure {
+        FigureInput::Doll(doll) => doll.action,
+        FigureInput::Mob(_) => panic!("the builder is drawn as the doll"),
+    }
 }
 
 #[test]
@@ -143,6 +153,8 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
             assert!(!seen.is_empty(), "each watcher sees the {kind:?}");
             assert!(seen.iter().all(|&strike| strike == (kind, applied)), "from the edit's tick: {seen:?}");
         }
+        let own = own_strike(&mut builder).expect("the builder's own strike plays from its click");
+        assert_eq!((own.kind, own.cut), (kind, None), "a build that took effect plays on");
         let edited = server.chunk_state(build.at().chunk());
         wait_for(
             "the builder to hold its edit",
@@ -153,8 +165,22 @@ fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_ali
             |held| held.as_ref() == Some(&edited),
         );
     }
+    // The voxel is broken now, so breaking it again is denied: the builder swings at the click, and cuts the swing
+    // short once the server says the input applied with no build, as its watchers see none.
+    let seq = builder.build(breaking);
+    assert_eq!(own_strike(&mut builder).map(|own| own.cut), Some(None), "it swings at the click");
+    builder.pump_until("the denied build's input to be applied", |view| view.player.applied_seq >= seq);
+    let own = own_strike(&mut builder).expect("still fading out");
+    assert_eq!(own.kind, BuildKind::Break);
+    assert!(own.cut.is_some(), "the denied swing is cut short: {own:?}");
+    let applied = builder.view().player.applied_tick;
+    for watcher in watchers {
+        watcher.pump_until("the watcher to hear the denial's tick", |view| view.player.tick > applied);
+        assert_eq!(strike_seen(watcher, builder.view().player_actor), None, "no watcher sees the denied break");
+    }
     let stats = server.stats();
     assert_eq!((stats.breaks_applied, stats.placings_applied), (1, 1), "the two builds were applied");
+    assert_eq!(stats.denied_for(Denied::Empty), 1, "the third was denied");
     server.stop();
 }
 
