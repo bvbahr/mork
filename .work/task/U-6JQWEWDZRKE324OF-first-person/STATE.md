@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -33,7 +34,7 @@ echo, so its strike runs from the click. The own row's feet are the server's; th
 
 
 ## Next
-CI on the branch (the lead pushes); then the owner's calls in Harvest
+Held for the owner's five calls on drive-calls/2026-12-10-first-person (dert shelf: strike-up, feet-pitch, mob-kind-own, refused-swing, eyes-option); merged to main as e23a2c42 and harvested, so on the answers: apply any that change code as a follow-up task, then close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,6 +43,7 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
 - a first-person eye on a gone actor is ActorError::StaleHandle (core/tests/actor_table.rs handles_are_generational_and_the_table_is_fixed)
 - scripts/first-person.sh (in bundle-run and CI's Scenarios) draws the windowed client in software from the own eyes with --eyes PATH while the session holds: ahead (no body), down at -0.2 turns (both feet), walking at -0.22 forward (a stepping leg and the belly), digging and placing (the striking arm, shot 150-250 ms after a scripted build); shots http://10.11.1.15:8765/_/s/2iwyjgc4wu
 - mise run test at c65cab9e: 638 of 641 passed; mork-content::dolls' two cases lacked first_person in their dolls fixture (fixed, 2/2 pass), and mork-server::world a_join_among_seven_idle_players_misses_no_tick aborted under the host's load (the view distance did not open in time) and passes alone (6.9 s)
+- Merged to main as e23a2c42 after CI 48501788595 (linux and windows green, non-drawn steps 94 of 105 s) and the full suite on 21ad2711 (655 passed). Review (fallback reviewer, pi timing out): no Must; five findings fixed in 4a2ef92c and 47c99316.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,13 +52,13 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the near plane's corner stays inside the own body's first-person clearance (`FIRST_PERSON_CLEARANCE_METRES`, 0.1 m), checked at view content's load; base `near_m` 0.05 (text: scratchpad U-6JQWEWDZRKE324OF/decision-near-corner.md)
-- [ ] decision: the own actor's strike runs from the click (`State::send_input` hands the build to the core); the server's echo of the own last build is never played, so a denied build still swings
-- [ ] backlog: a mod doll's first-person clearance is proven only for the base doll, by test; a doll whose unhidden body comes nearer the eye than `FIRST_PERSON_CLEARANCE_METRES` loads unchallenged
-- [ ] backlog: hiding the own head belongs to the eye pass only, once slice 10's flashlight casts shadows from a light inside the head (DESIGN §4)
-- [ ] backlog: a strike aimed steeply up crosses the eye (0.0014 m at 85 degrees, inside the clearance from 30 degrees up); how it is seen from the eyes is the owner's call
-- [ ] backlog: the windowed client's `--eyes PATH` shot is timed by the window's clock (150-250 ms after a scripted build); the headless client could draw the own body from its eyes instead, deterministic by tick, once it draws actors
-- [ ] perf: core/tests/first_person.rs runs 52688 pumps in about 5 s on deb15 under load 5 (opt-level 2): faces are measured exactly only within 0.25 m of the eye, culled by bounding spheres of each bone and of patches of 32 of its faces; without the cull the face measure took 28-30 s
+- [x] decision (D-AU2CCJZVZMBZ6TH4): the near plane's corner stays inside the own body's first-person clearance (`FIRST_PERSON_CLEARANCE_METRES`, 0.1 m), checked at view content's load; base `near_m` 0.05 (text: scratchpad U-6JQWEWDZRKE324OF/decision-near-corner.md)
+- [x] decision (D-XBNNKJR7UBBUIRZK): the own actor's strike runs from the click (`State::send_input` hands the build to the core); the server's echo of the own last build is never played, so a denied build still swings
+- [x] backlog (B-SZ7D6AW2VY3772TZ): a mod doll's first-person clearance is proven only for the base doll, by test; a doll whose unhidden body comes nearer the eye than `FIRST_PERSON_CLEARANCE_METRES` loads unchallenged
+- [x] backlog (B-23DMWYSY44BVBNMA): hiding the own head belongs to the eye pass only, once slice 10's flashlight casts shadows from a light inside the head (DESIGN §4)
+- [x] backlog (owner's call, sheet drive-calls/2026-12-10-first-person, strike-up): a strike aimed steeply up crosses the eye (0.0014 m at 85 degrees, inside the clearance from 30 degrees up); how it is seen from the eyes is the owner's call
+- [x] backlog (B-4MBROETX27KVWG7W): the windowed client's `--eyes PATH` shot is timed by the window's clock (150-250 ms after a scripted build); the headless client could draw the own body from its eyes instead, deterministic by tick, once it draws actors
+- [x] perf (recorded in D-AU2CCJZVZMBZ6TH4's test ref; no record of its own): core/tests/first_person.rs runs 52688 pumps in about 5 s on deb15 under load 5 (opt-level 2): faces are measured exactly only within 0.25 m of the eye, culled by bounding spheres of each bone and of patches of 32 of its faces; without the cull the face measure took 28-30 s
 
 ## Log
 - 2026-12-10 initialized
