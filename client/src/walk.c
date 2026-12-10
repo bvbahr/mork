@@ -85,7 +85,8 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
         walk->building = false;
         return true;
     }
-    if (walk->script_waits && view->player.grounded != 0) {
+    bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;
+    if (walk->script_waits && stepped && view->player.grounded != 0) {
         for (int key = 0; key < WALK_KEYS; key++) {
             walk->held[key] = (walk->scripted_keys & (1u << key)) != 0;
         }
@@ -117,5 +118,8 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
         return false;
     }
     walk->sent_for = tick;
+    if (walk->first_seq == 0) {
+        walk->first_seq = seq;
+    }
     return true;
 }

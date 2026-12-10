@@ -2,8 +2,8 @@
 # The standing UI scenario: the windowed client held on the screen of a join the server declines,
 # which it shows for the whole run, `ui-screen.sh [frames]`. It reports, under the run's stamp, the
 # UI's cost on the main thread and the script's on its own, with the screen up, which the UI's
-# budget is judged on (D-CBCY4M2MH23FPM7A). The server's asset packs differ from the client's, so
-# it declines every join (D-4YGMDV6C6WHJW46H); the client presses quit once the screen has been up
+# budget is judged on (D-CBCY4M2MH23FPM7A). The server's content wants an asset pack the client
+# lacks, so the client declines every join at its content stage; the client presses quit once the screen has been up
 # for the frames asked. The player is new to the server, so the screen that asks whether to trust
 # its key is up as long before it. When it measures, as budget.sh's budget_run_measures says by its
 # name, it waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's
@@ -56,7 +56,7 @@ budget_run_verdict ui-screen "$stamp" "" "$render_path"
 
 [ "$status" -eq 0 ] || fail "the client ended with status $status"
 [ "$server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
-grep -q '^declined: ' "$log" || fail "the server did not decline the join"
+grep -q '^declined: ' "$log" || fail "the join was not declined"
 grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 old_ifs=$IFS
 IFS='

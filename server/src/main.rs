@@ -8,7 +8,7 @@
 //! The data folder holds what the server keeps across its runs: its key, made on the first run,
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
-//! Prints what it is (its key, build, asset packs and block) as it starts, `listening ADDR` once it
+//! Prints what it is (its key, build, content and block) as it starts, `listening ADDR` once it
 //! accepts, its log as it runs (`ServerOptions::log`), and its counters when it stops: on Ctrl-C,
 //! or after `--sessions` sessions have ended.
 
@@ -62,7 +62,8 @@ fn reject_unknown(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn options(args: &[String]) -> Result<ServerOptions, String> {
+/// The server's options, and the shared content it sends a client that asks for it.
+fn options(args: &[String]) -> Result<(ServerOptions, SharedContent), String> {
     reject_unknown(args)?;
     let folder = option::<PathBuf>(args, "--content")?.unwrap_or_else(|| PathBuf::from(DEFAULT_CONTENT));
     let shared = SharedContent::load(&folder).map_err(|error| error.to_string())?;
@@ -76,7 +77,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         Some(seed) => seed,
         None => environment_seed()?.unwrap_or_else(random_seed),
     };
-    Ok(ServerOptions {
+    let options = ServerOptions {
         listen,
         content,
         blocks: shared.table(),
@@ -89,7 +90,8 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         secret_seed,
         announcement: MorkAnnouncement::of_this_build(&shared),
         log: |line| println!("{line}"),
-    })
+    };
+    Ok((options, shared))
 }
 
 /// The server's key from its data folder, made there on the first run.
@@ -114,7 +116,7 @@ fn random_seed() -> u64 {
 fn main() -> ExitCode {
     mork_core::panic_hook::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = match options(&args) {
+    let (options, shared) = match options(&args) {
         Ok(options) => options,
         Err(why) => {
             eprintln!("mork-server: {why}");
@@ -131,12 +133,13 @@ fn main() -> ExitCode {
     let announcement = options.announcement;
     println!("key {}", key.fingerprint());
     println!(
-        "build {} asset packs {}",
+        "build {} content {:#018x} ({} bytes)",
         announcement.build().unwrap_or("unreadable"),
-        announcement.asset_pack_names().collect::<Vec<_>>().join(",")
+        announcement.content.full,
+        shared.payload().len()
     );
-    println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit));
-    let server = match Server::start(options, &key) {
+    println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
+    let server = match Server::start(options, shared.payload(), &key) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot start on {}: {error}", options.listen);

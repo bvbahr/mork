@@ -14,6 +14,13 @@
 /* Room for a path in the player's folder, wherever --player puts it. */
 constexpr int VISIT_PATH_BYTES = 1024;
 
+/* Has the client hold the content `identity` in place of what it holds, and prepare what depends on
+   content alone, for a join's content stage: true once it does. False when it cannot, with the
+   load's reason to decline the join in `decline` (MorkDecline_None for none) and its words, for the
+   client's log, in `why`. `context` is the one visit_init was given. */
+typedef bool (*VisitHold)(void *context, MorkContentIdentity identity, MorkDecline *decline, char *why,
+                          size_t why_bytes);
+
 typedef enum {
     VISIT_CONNECT,
     VISIT_JOIN,
@@ -39,6 +46,9 @@ typedef struct Visit {
     /* Whether a server new to the player waits for the player's answer (visit_trust), or is
        trusted on first use without a question, as a client nobody watches must. */
     bool asks_trust;
+    /* How the client holds the content a server announces when it holds other content. */
+    VisitHold hold;
+    void *hold_context;
     /* The chunk the visit looks from. */
     int32_t centre[3];
     uint64_t deadline_ms;
@@ -65,8 +75,17 @@ typedef struct Visit {
     bool ok;
     /* Whether the server let the client in; until it does, a visit that ended may be retried. */
     bool joined;
-    /* Why the server turned the join away; MorkDecline_None when it did not. */
+    /* Why the join was turned away, by the server or by the client for the server's content;
+       MorkDecline_None when it was not. */
     MorkDecline decline;
+    /* Whether it was the client that declined, as the server's content could not be held here. */
+    bool client_declined;
+    /* Whether the content stage was met and its content held or found unholdable, and the decline
+       its load gave then: the answer is said again while the core's queue is full, never loaded
+       again. */
+    bool content_staged;
+    bool content_unheld;
+    MorkDecline content_decline;
     /* The server's key while the player is asked about it, or why it was not trusted; its verdict
        is MorkTrustVerdict_None otherwise. */
     MorkTrust trust;
@@ -86,7 +105,7 @@ typedef struct Visit {
    and fails once that limit, and the time the ticks it listens to take, have passed since it
    began; the time the player takes to answer whether they trust the server is not counted. */
 void visit_init(Visit *visit, MorkCore *core, const char *address, uint64_t ticks_wanted,
-                const MorkSettings *settings, bool asks_trust);
+                const MorkSettings *settings, bool asks_trust, VisitHold hold, void *hold_context);
 void visit_step(Visit *visit);
 /* The player's answer to whether they trust the server's key: the join goes on, or ends refused.
    Nothing unless the visit is at VISIT_TRUST. */

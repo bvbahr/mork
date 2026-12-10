@@ -1,5 +1,4 @@
-use super::AssetsContent;
-use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS};
+use super::{ASSET_PACK_NAME_BYTES, AssetsContent, MAX_ASSET_PACKS};
 use crate::content::{Content, SharedFile, between, is_plain, validate_sha256};
 
 impl Content for AssetsContent {
@@ -9,8 +8,7 @@ impl Content for AssetsContent {
     fn validate(&self) -> Result<(), String> {
         validate_release(&self.release)?;
         validate_sha256("manifest", &self.manifest)?;
-        // No more than an announcement carries.
-        between("asset_packs", self.asset_packs.len(), 0, MORK_MAX_ASSET_PACKS)?;
+        between("asset_packs", self.asset_packs.len(), 0, MAX_ASSET_PACKS)?;
         self.asset_packs.iter().try_for_each(|(name, digest)| {
             validate_asset_pack_name(name)?;
             validate_sha256(&format!("asset pack {name}"), digest)
@@ -29,12 +27,11 @@ pub fn validate_release(release: &str) -> Result<(), String> {
     }
 }
 
-/// Fails with the reason when `name` is not an asset pack's name an announcement carries: printable
-/// ASCII that fits its field with the NUL.
+/// Fails with the reason when `name` is not an asset pack's name: printable ASCII that fits
+/// `ASSET_PACK_NAME_BYTES` with a NUL.
 pub(super) fn validate_asset_pack_name(name: &str) -> Result<(), String> {
-    if name.is_empty() || name.len() >= MORK_ASSET_PACK_NAME_BYTES || !name.bytes().all(|byte| byte.is_ascii_graphic())
-    {
-        return Err(format!("asset pack {name:?} is not 1..{MORK_ASSET_PACK_NAME_BYTES} printable ASCII characters"));
+    if name.is_empty() || name.len() >= ASSET_PACK_NAME_BYTES || !name.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(format!("asset pack {name:?} is not 1..{ASSET_PACK_NAME_BYTES} printable ASCII characters"));
     }
     Ok(())
 }

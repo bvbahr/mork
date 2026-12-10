@@ -75,6 +75,7 @@ mark content-footprint:
 mark content-load:
 mark launch-to-init-end:
 mark launch-to-first-frame:
+mark connect-to-joined:
 mark connect-to-first-chunk:
 mark connect-to-near-meshed:
 mark connect-to-playable:

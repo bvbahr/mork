@@ -7,7 +7,9 @@
 local overlay = import '../lib/overlay.libsonnet';
 
 overlay.change(import 'glow.jsonnet', {
-  'server.json': { players: { spawn_x: 108, spawn_z: -77, spawn_height_m: 0 } },
+  // Since main's spawn-standing a player stands on its column's highest solid voxel, the rock over the hollow,
+  // so the set no longer reaches the hollow: it shot it before that merge, and needs a way in to shoot it again.
+  'server.json': { players: { spawn_x: 108, spawn_z: -77 } },
   'view.json': {
     camera: {
       viewpoints: [

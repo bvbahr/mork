@@ -31,6 +31,16 @@ pub const MIN_JOIN_PATIENCE_MS: u32 = 1000;
 /// since given up on it.
 pub const MAX_JOIN_PATIENCE_MS: u32 = 60_000;
 
+/// The patience bounds a connection twice: from its arrival through its hello and the
+/// announcement's send, a round trip and a send, and then its content stage, from the announcement
+/// to its join or decline, a fetch of the content and a load of it. A second is about the least
+/// that leaves room for the stage on a fast link, and so for the hello.
+pub const MIN_CONTENT_PATIENCE_MS: u32 = 1000;
+
+/// Two minutes takes the largest content (`MAX_SHARED_CONTENT_BYTES`) over a slow link and a slow
+/// load; a client longer about it holds its place among the joins in flight past any use.
+pub const MAX_CONTENT_PATIENCE_MS: u32 = 120_000;
+
 /// A day of play: a longer threshold would let a stranger replace a player who has made the
 /// server their own.
 pub const MAX_KEEP_CHARACTER_AFTER_S: u32 = 86_400;
@@ -179,6 +189,13 @@ pub struct ServerCapacityContent {
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
+    /// Connections that may be joining at once, each holding its place from its arrival until it
+    /// is admitted, declined or given up, and each of which may ask for the content; the server
+    /// accepts no further connection until a place is free, so a connect meanwhile waits, and may
+    /// time out. A stalled connection holds its place for at most `content_patience_ms` twice (to
+    /// the announcement, then to its join or decline), `join_patience_ms` for its seat, and a
+    /// decline's send (D-KYR4DJWGXA6T6D4N).
+    pub joins_in_flight: u32,
     /// Chunk asks one client may have sent that the sim has not yet taken, and inputs likewise,
     /// each in a ring of its own; past it the stream they came on is not read, so that the client
     /// alone waits.
@@ -216,15 +233,13 @@ pub struct ServerPlayersContent {
     /// How many ticks a player's last input stays its intent without a new one, before it stands: a
     /// client that fell silent must not walk on forever.
     pub stale_after_ticks: u32,
-    /// The voxel column the player of the first seat appears above.
+    /// The voxel column a new player of the first seat stands in, on its highest solid voxel.
     pub spawn_x: i32,
     pub spawn_z: i32,
     /// How many voxels along x each seat's column is from the one before, so that players who
     /// join together do not stand in one another; 0 puts every seat in one column, which a
     /// scenario wanting them to end in one place asks for.
     pub spawn_spacing_voxels: i32,
-    /// How far above that column's terrain surface, in metres, so that the player lands.
-    pub spawn_height_m: u32,
     /// How long a character must have been played to be kept for good. Until then a player new to
     /// a full table may take its place, so that keys made to join once cannot fill the table and
     /// lock every new player out: filling it for good takes this long a stay for every character.
@@ -258,6 +273,12 @@ pub struct ServerContent {
     /// join is declined as one to a full server, so that a sim that cannot answer, or a takeover
     /// that does not end, holds no gate and no client for longer.
     pub join_patience_ms: u32,
+    /// How long a client may take over the join's content stage, from the announcement to its join
+    /// or decline: a fetch of the content and a load of it. Past it the connection is ended, so
+    /// that a client that never joins frees its place among `capacity.joins_in_flight`. It bounds
+    /// a connection's hello and the announcement's send too, from its arrival: one that says
+    /// nothing, or takes no bytes, frees its place as well.
+    pub content_patience_ms: u32,
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
     pub players: ServerPlayersContent,
@@ -272,9 +293,11 @@ impl Content for ServerContent {
         within("threads", self.threads, MAX_THREADS)?;
         between("idle_timeout_ms", self.idle_timeout_ms, MIN_IDLE_TIMEOUT_MS, MAX_IDLE_TIMEOUT_MS)?;
         between("join_patience_ms", self.join_patience_ms, MIN_JOIN_PATIENCE_MS, MAX_JOIN_PATIENCE_MS)?;
+        between("content_patience_ms", self.content_patience_ms, MIN_CONTENT_PATIENCE_MS, MAX_CONTENT_PATIENCE_MS)?;
         let capacity = &self.capacity;
         within("capacity.players", capacity.players, MAX_PLAYERS)?;
         within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
+        within("capacity.joins_in_flight", capacity.joins_in_flight, MAX_PLAYERS)?;
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
@@ -319,7 +342,6 @@ impl Content for ServerContent {
         let players = &self.players;
         within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
         within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
-        between("players.spawn_height_m", players.spawn_height_m, 0, WORLD_HEIGHT_METRES)?;
         between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
         let last_x =
             i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
@@ -351,15 +373,15 @@ mod tests {
         )
     }
 
-    const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "input_ring": 8, "outbox": 8,
+    const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "joins_in_flight": 2, "input_ring": 8, "outbox": 8,
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
         "actors": 4, "characters": 4}"#;
 
-    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "spawn_height_m": 4, "keep_character_after_s": 600}"#;
+    const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "keep_character_after_s": 600}"#;
 
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, {capacity}, {world}, {PLAYERS}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, "content_patience_ms": 30000, {capacity}, {world}, {PLAYERS}}}"#
         ))
     }
 
@@ -382,6 +404,8 @@ mod tests {
         };
         assert!(checked("players", MAX_PLAYERS) && !checked("players", 0) && !checked("players", MAX_PLAYERS + 1));
         assert!(checked("pending_joins", 1) && !checked("pending_joins", 0));
+        assert!(checked("joins_in_flight", 1) && !checked("joins_in_flight", 0));
+        assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
         assert!(checked("outbox", 4) && !checked("outbox", 3), "a tick sends three datagrams and an edit one");
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
@@ -487,7 +511,7 @@ mod tests {
     fn a_join_waits_a_bounded_while() {
         let parses = |patience_ms: u32| {
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, "content_patience_ms": 30000, {CAPACITY}, {}, {PLAYERS}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -497,12 +521,25 @@ mod tests {
     }
 
     #[test]
+    fn a_content_stage_waits_a_bounded_while() {
+        let parses = |patience_ms: u32| {
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
+                world(1, 1, 1, 1)
+            );
+            ServerContent::parse(&json).is_ok()
+        };
+        assert!(parses(MIN_CONTENT_PATIENCE_MS) && parses(MAX_CONTENT_PATIENCE_MS));
+        assert!(!parses(MIN_CONTENT_PATIENCE_MS - 1) && !parses(MAX_CONTENT_PATIENCE_MS + 1));
+    }
+
+    #[test]
     fn a_character_is_kept_for_good_after_at_most_a_day_of_play() {
         let keeping = |seconds: u32| {
             let players =
                 PLAYERS.replace(r#""keep_character_after_s": 600"#, &format!(r#""keep_character_after_s": {seconds}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -517,7 +554,7 @@ mod tests {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).map(drop)

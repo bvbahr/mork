@@ -45,6 +45,9 @@ local FORGOTTEN = "You trust no key at this address now. When you try again, the
 local KNOWN_SERVERS_UNUSABLE = "The game could not read or write the file of the servers you trust, so it "
     .. "cannot tell this server from one posing as it."
 local KNOWN_SERVERS_ADVICE = "Repair the file, or remove it to trust each server afresh, then try again:"
+-- The game's cache, where it keeps each server's content, is out of reach: the join cannot go on.
+local CACHE_UNUSABLE = "The game could not use its cache folder to keep this server's content. Its "
+    .. "output says which folder or file, and why; free some space or fix its permissions, then try again."
 -- The game did not start: it says why in the content's words, which say what the player can do.
 local NOT_STARTED = "The game did not start"
 local PLAYER_FOLDER = "Your folder, which keeps your key and the servers you trust:"
@@ -136,6 +139,8 @@ local function ui(vm: ViewModel): types.Screen
         return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then
         return ended({server, text(KNOWN_SERVERS_UNUSABLE), text(KNOWN_SERVERS_ADVICE), text(vm.knownServers or "")})
+    elseif vm.stage == "cache-unusable" then
+        return ended({server, text(CACHE_UNUSABLE)})
     end
     return false
 end

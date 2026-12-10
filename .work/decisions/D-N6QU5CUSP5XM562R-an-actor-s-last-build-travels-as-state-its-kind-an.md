@@ -22,3 +22,4 @@ State converges where events can be lost: the age lets every client derive the s
 
 ## Consequences
 No action clip may outlast the age the record can tell at the fastest tick rate the build allows, or it would be cut off mid-play; a doll whose clip does is refused at load rather than cut. The record grew by 3 bytes, and the bandwidth this costs is measured in task/action's evidence.
+The own actor is the exception on its own client: its strike plays from the click and the echo of its last build is not played (D-XBNNKJR7UBBUIRZK), so "the same moment" holds there only for other actors' strikes.

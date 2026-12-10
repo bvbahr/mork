@@ -73,6 +73,8 @@ static const char *state_name(MorkConnState state)
         return "forgetting";
     case MorkConnState_Forgotten:
         return "forgotten";
+    case MorkConnState_AwaitingContent:
+        return "awaiting content";
     }
     return "unknown";
 }
@@ -94,6 +96,8 @@ static struct {
     bool in_eyes;
     Camera camera;
     ActorsScene actors;
+    /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
+    const char *assets_dir;
     Walk walk;
     Dig dig;
     bool content_failed;
@@ -128,6 +132,22 @@ static bool open_world(void)
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
         && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content)
         && carried_init(&app.carried);
+}
+
+/* The visit's content stage: holds the server's content in place of the client's, with the same
+   asset folder, and colours the world and kinds the crowd by it. */
+static bool hold_content(void *context, MorkContentIdentity identity, MorkDecline *decline, char *why,
+                         size_t why_bytes)
+{
+    (void)context;
+    if (!host_hold_content(&app.host, &app.options, app.assets_dir, identity, decline, why, why_bytes)) {
+        return false;
+    }
+    if (app.world) {
+        terrain_recolour(&app.terrain, &app.settings.view, app.host.content);
+    }
+    actors_scene_rekind(&app.actors, app.host.content->actor_kind);
+    return true;
 }
 
 static void init(void)
@@ -168,6 +188,7 @@ static void init(void)
         sapp_quit();
         return;
     }
+    app.assets_dir = assets_dir;
     if (assets_dir == nullptr) {
         crowd = 0;
         remotes = 0;
@@ -197,7 +218,7 @@ static void init(void)
     /* The session's table holds the crowd and the players, this one among them. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
-               &app.settings, true);
+               &app.settings, true, hold_content, nullptr);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
        actors' pipelines and shaders. The rest, to the first frame, is that frame's. */
     report_launch_mark("launch-to-init-end");

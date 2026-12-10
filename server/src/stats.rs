@@ -60,7 +60,8 @@ pub struct ServerStats {
     /// Sessions the client ended with a goodbye.
     pub sessions_ended_clean: u64,
     /// Joins declined, by the server at the hello or for want of a seat or by the client on the
-    /// announcement, counted by reason (`Decline::index`). No seat was taken by any of them.
+    /// announcement or in the content stage, counted by reason (`Decline::index`). No seat was taken
+    /// by any of them.
     pub sessions_declined: [u64; REASONS],
     /// Seats taken now, until the sim has freed each one a client has left.
     pub seats_taken: u64,
@@ -70,6 +71,10 @@ pub struct ServerStats {
     pub sessions_replaced: u64,
     /// Characters a player new to a full table took the place of.
     pub characters_replaced: u64,
+    /// The shared content sent to clients that asked for it (`ContentWant`), and the bytes of its
+    /// messages.
+    pub content_sent: u64,
+    pub content_bytes_sent: u64,
     /// Answers sent on control streams, chunk and column states and refusals alike, and their bytes.
     pub chunks_served: u64,
     pub chunk_bytes_served: u64,
@@ -180,6 +185,8 @@ pub(crate) struct Counters {
     sessions_ended_lost: AtomicU64,
     sessions_replaced: AtomicU64,
     characters_replaced: AtomicU64,
+    content_sent: AtomicU64,
+    content_bytes_sent: AtomicU64,
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
@@ -225,6 +232,8 @@ impl Default for Counters {
             sessions_ended_lost: AtomicU64::default(),
             sessions_replaced: AtomicU64::default(),
             characters_replaced: AtomicU64::default(),
+            content_sent: AtomicU64::default(),
+            content_bytes_sent: AtomicU64::default(),
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
@@ -315,6 +324,11 @@ impl Counters {
         self.characters_replaced.fetch_add(1, Relaxed);
     }
 
+    pub(crate) fn content_sent(&self, bytes: u64) {
+        self.content_sent.fetch_add(1, Relaxed);
+        self.content_bytes_sent.fetch_add(bytes, Relaxed);
+    }
+
     pub(crate) fn chunk_served(&self, bytes: u64) {
         self.chunks_served.fetch_add(1, Relaxed);
         self.chunk_bytes_served.fetch_add(bytes, Relaxed);
@@ -403,6 +417,8 @@ impl Counters {
             sessions_ended_lost: self.sessions_ended_lost.load(Relaxed),
             sessions_replaced: self.sessions_replaced.load(Relaxed),
             characters_replaced: self.characters_replaced.load(Relaxed),
+            content_sent: self.content_sent.load(Relaxed),
+            content_bytes_sent: self.content_bytes_sent.load(Relaxed),
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
@@ -454,16 +470,16 @@ impl std::fmt::Display for ServerStats {
         let by = |reason: Decline| self.sessions_declined[reason.index()];
         writeln!(
             f,
-            "declined by reason: protocol {} worldgen {} structural {} content {} server full {} asset pack missing {} \
-             content unusable {}",
+            "declined by reason: protocol {} worldgen {} server full {} asset pack missing {} content unusable {} \
+             content mismatch {}",
             by(Decline::ProtocolDigest),
             by(Decline::WorldgenVersion),
-            by(Decline::StructuralContent),
-            by(Decline::FullContent),
             by(Decline::ServerFull),
             by(Decline::AssetPackMissing),
-            by(Decline::ContentUnusable)
+            by(Decline::ContentUnusable),
+            by(Decline::ContentMismatch)
         )?;
+        writeln!(f, "content: sent {} ({} bytes)", self.content_sent, self.content_bytes_sent)?;
         writeln!(
             f,
             "world: chunks served {} ({} bytes), answers dropped {}, edits applied {} ({} chunks generated on the tick), \

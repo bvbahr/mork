@@ -73,6 +73,8 @@ prepare "unpack assets" assets_unpack
 # The harness, which the steps call through env.sh's `harness`, built here under the builds' hold. The
 # lock queries above may have built it before that hold, as env.sh's `harness` says.
 prepare "build harness" cargo build --quiet -p mork-harness
+# Built, so every later call runs it without asking cargo again (env.sh's `harness`).
+export MORK_HARNESS=$cargo_dir/debug/mork-harness
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan

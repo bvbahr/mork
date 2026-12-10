@@ -25,6 +25,9 @@ typedef enum : uint8_t {
     UI_STAGE_FORGOTTEN,  /* the player forgot that key: the next join asks them afresh */
     /* the player's `known_servers` file could not be read or written, so no server could be judged */
     UI_STAGE_KNOWN_SERVERS_UNUSABLE,
+    /* the client's content cache could not be written or read during the join; its output says which
+       folder or file, and the system's error */
+    UI_STAGE_CACHE_UNUSABLE,
     UI_STAGE_NOT_STARTED, /* the game did not start, for `start_failure` */
 } UiStage;
 
@@ -59,7 +62,7 @@ typedef struct UiViewModel {
 
 /* The names a script reads them by. */
 extern const char *const UI_STAGE_NAMES[UI_STAGES];
-/* By decline code; nullptr for MorkDecline_None. */
+/* By decline code; nullptr for MorkDecline_None and for the codes no decline has any longer. */
 extern const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS];
 /* By start failure code; nullptr for MorkStartFailure_None. */
 extern const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS];

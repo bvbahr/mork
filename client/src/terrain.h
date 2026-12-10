@@ -69,6 +69,8 @@ bool terrain_supported(void);
    `content`'s blocks. False, after saying why on stderr, when the GPU cannot hold them or refuses. */
 bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view,
                   const MorkContent *content);
+/* Colours the world in `content`'s blocks from now on, as once the client holds a server's content. */
+void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content);
 void terrain_shutdown(TerrainRenderer *renderer);
 
 /* Among the frame's uploads (gpu.h), outside any pass, while a session is held: copies the pages

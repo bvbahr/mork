@@ -80,22 +80,6 @@ fn a_server_of_another_worldgen_version_is_declined_with_its_reason() {
 }
 
 #[test]
-fn a_server_of_other_structural_content_is_declined_with_its_reason() {
-    let ours = content_announcement().content.structural;
-    let detail = format!("the content's structural identity: client {}, server {}", hex(ours), hex(ours + 1));
-    let (decline, _) = declined_for_server_skew(|server| server.content.structural += 1, &detail);
-    assert_eq!(decline, MorkDecline::StructuralContent);
-}
-
-#[test]
-fn a_server_of_other_values_is_declined_with_its_reason() {
-    let ours = content_announcement().content.full;
-    let detail = format!("the content's full digest: client {}, server {}", hex(ours), hex(ours + 1));
-    let (decline, _) = declined_for_server_skew(|server| server.content.full += 1, &detail);
-    assert_eq!(decline, MorkDecline::FullContent);
-}
-
-#[test]
 fn a_server_of_another_build_is_joined_all_the_same() {
     let mut announced = content_announcement();
     announced.build_id = [b'f'; BUILD_ID.len()];

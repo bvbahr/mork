@@ -7,9 +7,7 @@ owner:
 created: 2026-12-10
 success_criteria:
   - the C API feeds each actors frame to the light slots (bodies from the habitus, eyes, item lights only through ItemsContent::wielded_light) and exposes mork_core_light_slots, mork_core_light_slots_taken, MorkLightSlots and each actor row's actor light, read back by a C API test with their bounds
-  - the client mirrors the slots to the GPU through a staging buffer, copying changed slots only, and its terrain and actor shaders combine carried lights with the sky and block light channel by channel; the CPU never-darker test over fine and coarse faces and actors' bodies passes; by day a glowstick adds light only where brighter than the sky; actors in a cave are as dark as the cave
-  - no heap across steady pumps while carriers move, nor across a load, a release and the workers' completions
-  - shots by night with and without the glowstick, an actor in the cave among them, linked through dert; PLAN §3's perf line measured on the reference machine; CI green on both jobs
+  - no heap in the per-frame feed; mise run check and the full suite pass; CI green on both jobs, the non-drawn steps within their budget
 ---
 
 # task/glow-draw
@@ -31,12 +29,11 @@ Out: the GPU never-darker check (task 5); cone lights (tasks 4 and 6); the night
 
 
 ## Next
-Proposed split, for the lead: this unit stops at criterion 1, done. Criteria 2 to 4 are a second pass of their own: a core change (a coarse face's level in quad word 1's free bits 24 to 31, so the shader can light a coarse face from the cell its level spans), the GPU mirror and both shaders, the CPU never-darker test, the no-heap test, shots, and the reference machine's runs interleaved with main. They would go to a new unit, say task/glow-shade, from this branch once merged; criterion 1 here is whole and drawn by nothing yet, so merging it changes no picture. Until then, step 2 starts from `client/src/terrain.c` (storage buffers at bindings 0 to 2, `v_seen` camera-relative; the world voxel is `v_seen` plus `eye_offset` over `eye_chunk`, so no varying is added) and `client/src/actors_render.c` (`lit()` draws at the sky's level; each row's `MorkActorsView::lights` replaces that).
-The owner's four calls apply when answered: a second option of own-light-lag (the own light from the predicted position) changes `CoreApi::light_actor`, of slotless-default `MorkActorLight::slotless`; box-size and slot-memory change the core half's constants, not this unit's code.
+ci-margin merged (2168117e); main merged in at c808c761 (c_api imports and support's helpers kept from both sides; all tests build, check 36 s). Next: CI on the merge, then merge to main and file the harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- From task/glow (merged 716e4523): a light job costs about 0.8 ms of worker CPU with a carried light and 0.5 ms without (deb15 under load, release; the light_job_cost test), and a slot is relit whenever its carrier crosses a voxel; this unit's perf line measures it on rob1 with carriers walking as the held volume streams, against the workers' share of the frame.
+- The light jobs' cost carried from task/glow is task/glow-shade's (U-YDHYHDBS33R24GMJ) to measure, with the drawing.
 
 - Step 1, the C API: `capi/src/lights.rs` (`MorkLightSlots`, `MORK_LIGHT_SLOTS`, the grid's and pooled copies' layout as header constants, each held to the core's by a const assert); `mork_core_light_slots` and `mork_core_light_slots_taken` (ffi.rs); `CoreApi::light_actor` feeds each actor of a frame to the slots (`LitActor::of`: body and eye from the kind's habitus where the server says it stands, the light from `WieldedLights`, an actor of a kind unknown or at the world's edge told of as unlit); `MorkActorsView::lights` per row, set before each actors' pump from the slots (`Remotes::light`); the timing `light-job` (code 19) from the workers' lighting histogram. Tests: c_api `the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds` (null core, no session, a session with no actors: empty slots, a change not made refused, a session ending); night `every_client_sees_the_glowstick_wielded` in full (the watcher's two live slots, each a player's, at the glowstick's level and colour, full at the grid's centre and nowhere brighter, the carrier's grid centred on its eye voxel, `changed` and its acknowledgement, both figures' rows lit within the levels); replica `an_actor_is_lit_over_the_voxels_its_habitus_spans`; items: the frozen table agrees with `wielded_light` for every byte; timings and the harness's name list updated. 72 targeted tests pass.
 
