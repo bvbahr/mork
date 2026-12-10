@@ -6,8 +6,8 @@ owner:
   - claude
 created: 2026-12-10
 success_criteria:
-  - 'every decline reason logs on both sides (server and client) what differed: the two digests or versions, and where known the content file, value or pack; the player''s on-screen text stays the plain one (D-WKXBE4UQWRSC7MZS)'
-  - a test per reason reads the detail from both logs
+  - 'every reason a join is declined for on main logs on both sides (server and client) what differed: the two digests or versions, and where known the content file, value or pack; the player''s on-screen text stays the plain one (D-WKXBE4UQWRSC7MZS); asset_pack_missing and content_unusable, which only cache task 5 sends, gain their detail there'
+  - 'per reason, tests read the detail from both logs: across both real binaries where the reason can be produced between them (full_content, server_full); otherwise the server''s log against the client''s view in the Rust scenarios plus the client''s logging in its unit test (protocol_digest, worldgen_version, structural_content, which need another build or schema)'
   - CI green on both jobs on the branch merged with main
 ---
 
@@ -123,3 +123,4 @@ Per reason (`server/tests/scenarios/handshake.rs` unless named):
 - 2026-12-10 the detail on the wire and in both logs, every reason; ALPN to mork/handshake3
 - 2026-12-10 CI green on both jobs (run 48448696175)
 - 2026-12-10 pi: fix first; the detail kept off screen (visit_log), the client's log read per reason
+- 2026-12-10 lead: criteria restated to the coverage pi verified (real binaries where producible, composed otherwise) and the two reasons task 5 sends deferred to it; pi verify: no code defect
