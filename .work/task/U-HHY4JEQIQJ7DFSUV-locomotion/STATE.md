@@ -1,11 +1,10 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
   - claude
 created: 2026-12-08
-awaiting: owner
 success_criteria:
   - 'slice/avatar PLAN.md step 3''s done-when criteria hold: two replicas fed the same snapshot stream derive identical states per tick; a scenario takes a scripted player through idle, walk, run and jump; shots from a second client'
   - CI green on the branch
@@ -25,7 +24,7 @@ One table, one motion input; clip selection is dolls.json; work is in mork.
 
 
 ## Next
-Awaiting the owner: the gaits and the jump close-up on the sheet drive-calls/2026-12-10-locomotion/2026-12-10-locomotion.ask.json (dert shelf). Merged at b4b992f3 (CI 48480478195 green); on accept, harvest and close.
+Closing: the owner accepted the gaits (locomotion sheet).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,15 +53,15 @@ Awaiting the owner: the gaits and the jump close-up on the sheet drive-calls/202
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: source-independent motion is fixed-size and allocation-free; actor-table allocation test passes. Per-frame travel uses stored velocity instead of facing trigonometry; horizontal speed uses hypot. No judged CPU/GPU timings claimed for this increment. Remaining gait/turn/airborne layers and eight-player measurement stay open under this task and slice step 7.
-- [ ] perf: gait selection is a slice search and uses existing scratch poses, with no new per-frame allocation or table. Interior speed blends add sampling/slerp work; endpoint gaits avoid the second sample. No timings claimed; allocation tests run in CI and the slice's eight-player measurements on the reference machine remain required (formal deploy was then blocked by localhost SSH authentication; it now ships to the reference machine over ssh, MORK_DEPLOY_HOST).
+- [x] perf: source-independent motion is fixed-size and allocation-free; actor-table allocation test passes. Per-frame travel uses stored velocity instead of facing trigonometry; horizontal speed uses hypot. No judged CPU/GPU timings claimed for this increment. Remaining gait/turn/airborne layers and eight-player measurement stay open under this task and slice step 7.
+- [x] perf: gait selection is a slice search and uses existing scratch poses, with no new per-frame allocation or table. Interior speed blends add sampling/slerp work; endpoint gaits avoid the second sample. No timings claimed; allocation tests run in CI and the slice's eight-player measurements on the reference machine remain required (formal deploy was then blocked by localhost SSH authentication; it now ships to the reference machine over ssh, MORK_DEPLOY_HOST).
 - [x] backlog: a shot script where a scripted walker (the scenario's inputs) drives a player while a windowed client watches it and shoots viewpoints: the second-client visual evidence for this step and for slice step 7 → a note on B-CIRWSNYZCCMJIJB7
-- [ ] perf: a doll in the air samples one more clip and blends once more (one slerp pass per bone); the lower-body turn is two matrix products per doll. No per-frame allocation; no timings claimed. Measure with the slice's eight-player run on the reference machine.
-- [ ] perf: the headless client's walk adds a clock read and one walk_step per loop, the keys set once; no allocation. walkers is evidence drawn in software, not a measurement; it judges no frames.
-- [ ] backlog: a player holding forward, jump and a turn at 0.3 pace drifted out of its walk circle and off the roof in the first walkers run, though the circle's arithmetic keeps it within 0.7 m; unexplained (air control, or re-jump on landing). walkers now jumps in place.
-- [ ] backlog: note on B-O3PMNQODPBSEHZOK that scripts/walkers.sh has the same gap
-- [ ] decision: walkers seats one player per way of moving, each holding its keys throughout, rather than one walker through a schedule: the watcher's flight cannot be synced to one walker's clock, and a held state is in frame whenever its viewpoint comes up.
-- [ ] decision: the lower-body turn checks its limit once, at load, against the counter bone's twist, so locomotion adds no runtime joint-limit layer to layers.rs; a joint's order is the joint's own (`rig::Joint::pronates`, task/twist-order), which the load check, reading only the twist limit, does not need.
+- [x] perf: a doll in the air samples one more clip and blends once more (one slerp pass per bone); the lower-body turn is two matrix products per doll. No per-frame allocation; no timings claimed. Measure with the slice's eight-player run on the reference machine.
+- [x] perf: the headless client's walk adds a clock read and one walk_step per loop, the keys set once; no allocation. walkers is evidence drawn in software, not a measurement; it judges no frames.
+- [x] backlog: a player holding forward, jump and a turn at 0.3 pace drifted out of its walk circle and off the roof in the first walkers run, though the circle's arithmetic keeps it within 0.7 m; unexplained (air control, or re-jump on landing). walkers now jumps in place. → B-Q7KZNSBCOJBT2UC4
+- [x] backlog: note on B-O3PMNQODPBSEHZOK that scripts/walkers.sh has the same gap → noted
+- [x] decision: walkers seats one player per way of moving, each holding its keys throughout, rather than one walker through a schedule: the watcher's flight cannot be synced to one walker's clock, and a held state is in frame whenever its viewpoint comes up. → D-CASPI7AZT5UZOQAZ
+- [x] decision: the lower-body turn checks its limit once, at load, against the counter bone's twist, so locomotion adds no runtime joint-limit layer to layers.rs; a joint's order is the joint's own (`rig::Joint::pronates`, task/twist-order), which the load check, reading only the twist limit, does not need. → D-BXH45IVQZNR5GFQX
 
 ## Log
 - 2026-12-08 initialized
@@ -75,3 +74,5 @@ Awaiting the owner: the gaits and the jump close-up on the sheet drive-calls/202
 - 2026-12-10 review fixes: player_join empties its log before its player starts (log_fresh), with a regression test in client-test.sh; evidence linked through dert
 - 2026-12-10 merged main (task/content-cache, task/day); CI 48475235607 green at f742ed90, its shots linked
 - 2026-12-10 budget_run_measures reads bundle-run.sh's lists whole (budget_run_listed): grep -q closed the pipe on the longer list after the merge, and pipefail failed the stand-in deploy in measure-test 1 time in 8
+- 2026-12-10 owner, locomotion sheet: gaits = accept (the interim poses; feel is judged in play later, avatar task 7), jump-shot = leave (the row shows the doll in the air); harvested and closed
+- 2026-12-10 phase execute → finalize

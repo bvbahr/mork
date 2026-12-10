@@ -15,3 +15,4 @@ display_needed is the one check every drawn run makes first (env.sh, D-NBONQOCRU
 - scripts/measure-test.sh: a bundled frame and shot with a lock and no display exit 2 without waiting; pitch with neither option exits 2 and starts no server.
 - env.sh's display_needed comment says "the evidence a frame run draws"; pitch is not a frame run, so reword it.
 - pitch.sh keeps no stamp, so it never reaches budget_run_verdict and the harness's renderer check (tools/harness/src/verdict.rs#run_verdict): on a MORK_DISPLAY whose GL is a software renderer it passes where doll-close is refused (task/renderer-check). When pitch gains display_needed, it also reaches the renderer check, through the gate rather than by a call of its own.
+- scripts/walkers.sh has the same gap (task/locomotion, U-HHY4JEQIQJ7DFSUV).
