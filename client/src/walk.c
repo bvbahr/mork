@@ -43,6 +43,11 @@ void walk_pitch(Walk *walk, float turns)
     walk->pitch_turns = fminf(fmaxf(turns, -WALK_PITCH_LIMIT_TURNS), WALK_PITCH_LIMIT_TURNS);
 }
 
+float walk_yaw_radians(const Walk *walk)
+{
+    return walk->turns * RADIANS_PER_TURN;
+}
+
 float walk_pitch_radians(const Walk *walk)
 {
     return walk->pitch_turns * RADIANS_PER_TURN;

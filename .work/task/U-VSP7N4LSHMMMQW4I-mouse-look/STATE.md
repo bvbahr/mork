@@ -24,6 +24,8 @@ Out: binding the free key in content (it sits beside the walking keys, which B-V
 ## Context & constraints
 - Escape is free: the UI takes events only while a screen with buttons is up (`ui_window_event`), and binds no key. slice/perf-hud takes F3 and F9 on its branch.
 - sokol keeps a lock asked for across a focus loss and takes it again on the focus's return; the client asks for none on focus loss, so the pointer comes back only with a click.
+- The eye faces the walk's own facing (`walk_yaw_radians`), not the server's echo: the server sets the player's facing to the input's (`core/src/movement.rs`), so the two agree but for the echo's tick and round trip, which a mouse would show as a lagging, stepped yaw beside an immediate pitch. The server stays authoritative for the actor others see.
+- Known limits: a platform that refuses the pointer (another program's grab, a session that allows none) leaves the cursor shown, and every click asks again instead of breaking or placing; the window says so once on stderr (`watch_pointer`). On X11 without XInput2 sokol hides the pointer and reports no movement. On X11, sokol's raw motion (`_sapp_x11_on_genericevent`, the pin and upstream master alike) keeps the last dx/dy and sends a move for any raw event, so a scroll while held is expected to repeat the last movement's turn: read, not reproduced.
 
 ### Origin
 Promoted from backlog: B-LUQI7LBVWEMFIXB5 Mouse look with pointer lock in the window client
@@ -40,7 +42,8 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Pointer lock (criterion 1): `pointer_event` and `free_pointer_for_ui` (`client/src/window_main.c`), only under `for_play()`; a click while the pointer is free takes it and returns before `dig_event`, so it neither breaks nor places. Not exercised in a window here (no input injector on the build host); the owner's play on the demo is the check.
+- Pointer lock (criterion 1): `pointer_event`, `free_pointer_for_ui` and `watch_pointer` (`client/src/window_main.c`), each only under `for_play()`; a click while the pointer is free takes it and returns before `dig_event`, so it neither breaks nor places. Not exercised in a window here (no input injector on the build host); the owner's play is the check, covering: the locking click breaks nothing, Escape frees, alt-tab away and back leaves it free, a screen with buttons frees it, a scroll while held (the X11 limit above), and Windows.
+- pi review (findings in the lead's scratchpad, review-ml/findings.md): S1 the eye's yaw is the walk's own; S2 read in the pinned sokol and upstream master, no patch route (sokol is fetched clean by commit, `scripts/deps.sh`), so Harvest; S3 `watch_pointer` and the limit above; S4 the play list above; N1 gated; N6 wrapped; N2-N5 Harvest.
 - Content (criterion 2): `controls.mouse` in `content/local/client.libsonnet`, bounded at load by `MIN_MOUSE_FULL_TURN_COUNTS`..`MAX_MOUSE_FULL_TURN_COUNTS` (`core/src/content/client.rs`, test `a_mouse_turns_the_player_once_around_within_its_bounds_of_counts`); crosses as `MorkMouseSettings`, the flag a byte (`capi/src/settings.rs`, test `a_mouse_turns_a_full_turn_over_its_counts_and_its_flag_crosses_as_a_byte`).
 - Same path, no allocation, test (criterion 3): the mouse's `Turn` and the turn keys' are spent together by `walk_step`'s one `spend_turn`; the frame's turn is a value in `app`, no allocation. unit-test's `mouse_checks` (37 checks, 0 failed); a negative control flipping the pitch's sign fails 3 of them.
 - check 0 (23 s of 60 s); suite 0 (77 s of 120 s, unmeasured), on the seam commit. On the first commit the suite failed twice on `a_join_with_a_fetch_leaves_no_net_heap_on_the_client` alone under load (avg 8-10) and passed the third time; alone it failed 1 of 5 then passed 12 of 12 as the load fell, as main passed 8 of 8.
@@ -54,6 +57,10 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] backlog: B-VXMLRC5DXCKQLQL7 gains the free-pointer key (`FREE_POINTER_KEY`, Escape, window_main.c) among the keys to move to content; key_code names no Escape yet
+- [ ] backlog: on X11 a scroll while the pointer is held repeats the last mouse movement's turn: sokol's `_sapp_x11_on_genericevent` (pin 53d67d8a and master) neither zeroes dx/dy nor skips raw events without valuators 0 and 1; fix upstream and bump the pin, or carry a patch once deps.sh can (confirm in play first)
+- [ ] backlog: keys held when the window loses focus stay held, as no key-up comes; pointer lock makes alt-tab mid-walk likelier (review N3)
+- [ ] backlog: Escape is taken even while the pointer is free, so whoever gives it a second meaning moves the pointer's use of it (review N2); belongs with B-VXMLRC5DXCKQLQL7's key table
+- [ ] backlog: `full_turn_counts` is in raw device counts, which differ between a mouse and an X11 touchpad, and Windows under Remote Desktop reports absolute raw positions sokol marks untested (review N4, N5); a note for whoever tunes the mouse per device
 - [ ] perf: the mouse adds a few multiplies and adds per move event and one flag call per frame, no allocation and no frame work to measure; no gap
 
 ## Log
@@ -61,3 +68,4 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 pointer lock, the mouse's turn by content and its test on task/mouse-look
 - 2026-12-10 the mouse asks for a turn the walk spends, the seam for modal control (owner's design input, B-VQSGKBTRW4UB5PSD)
+- 2026-12-10 pi review's fixes: the eye faces the walk's own facing, a refused pointer is said once, the limits recorded

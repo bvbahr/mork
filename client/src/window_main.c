@@ -104,6 +104,13 @@ static struct {
     Walk walk;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
     Turn asked_turn;
+    /* Whether the pointer was asked for and is not held yet, since which frame, and whether its
+       refusal was said (watch_pointer). */
+    struct {
+        bool asked;
+        uint64_t asked_at;
+        bool refusal_said;
+    } pointer;
     Dig dig;
     bool content_failed;
     bool world_failed;
@@ -313,7 +320,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
             fflush(stdout);
         }
         const MorkHabitus *habitus = &app.host.content->habitus.habitus[app.host.content->habitus.player];
-        return camera_on_player(&app.camera, &view->player, habitus->eye_height,
+        return camera_on_player(&app.camera, &view->player, habitus->eye_height, walk_yaw_radians(&app.walk),
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
@@ -345,7 +352,7 @@ static bool update_actors(const MorkView *view)
                                        app.settings.visit_centre[2] } };
     bool in_eyes = app.world && sees_from_eyes() && view->player.tick > 0;
     MorkFirstPersonEye eye = { .position = app.camera.eye,
-                               .yaw = view->player.heading_radians,
+                               .yaw = walk_yaw_radians(&app.walk),
                                .pitch = walk_pitch_radians(&app.walk) };
     return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye,
                                in_eyes ? &eye : nullptr);
@@ -379,11 +386,30 @@ static void walk_event(const sapp_event *event)
    (B-VXMLRC5DXCKQLQL7). */
 constexpr sapp_keycode FREE_POINTER_KEY = SAPP_KEYCODE_ESCAPE;
 
+/* Frames a pointer asked for may take to be held: sokol takes it at the end of the frame it was asked
+   for in, and retries each frame after while the platform refuses it. */
+constexpr uint64_t POINTER_HOLD_FRAMES = 30;
+
+/* Asks for the pointer for the world, and watches that the window comes to hold it (watch_pointer). */
+static void take_pointer(void)
+{
+    sapp_lock_mouse(true);
+    app.pointer.asked = true;
+    app.pointer.asked_at = app.frames;
+}
+
+static void free_pointer(void)
+{
+    sapp_lock_mouse(false);
+    app.pointer.asked = false;
+}
+
 /* The pointer in a run for play. A click takes it for the world, and does nothing else, so that the
    click that takes it breaks nothing; held, it is hidden and its movement asks for a turn, which
-   the frame hands the walk with its turn keys' (play_step), until the free key frees it or the window's focus goes elsewhere, which frees
-   it for good rather than until the focus comes back; a screen with buttons frees it too
-   (free_pointer_for_ui). True when the event was the pointer's alone. */
+   the frame hands the walk with its turn keys' (play_step), until the free key frees it or the
+   window's focus goes elsewhere, which frees it for good rather than until the focus comes back; a
+   screen with buttons frees it too (free_pointer_for_ui). The free key is taken whether or not the
+   pointer is held. True when the event was the pointer's alone. */
 static bool pointer_event(const sapp_event *event)
 {
     if (!for_play()) {
@@ -394,7 +420,7 @@ static bool pointer_event(const sapp_event *event)
         if (sapp_mouse_locked()) {
             return false;
         }
-        sapp_lock_mouse(true);
+        take_pointer();
         return true;
     case SAPP_EVENTTYPE_MOUSE_MOVE:
         if (sapp_mouse_locked()) {
@@ -406,22 +432,45 @@ static bool pointer_event(const sapp_event *event)
         if (event->key_code != FREE_POINTER_KEY) {
             return false;
         }
-        sapp_lock_mouse(false);
+        free_pointer();
         return true;
     case SAPP_EVENTTYPE_UNFOCUSED:
-        sapp_lock_mouse(false);
+        free_pointer();
         return true;
     default:
         return false;
     }
 }
 
-/* A screen with buttons takes the pointer back from the world: the player needs it to press them,
-   and the clicks go to the screen, so none takes it again while it is up. */
+/* A screen with buttons takes the pointer back from the world in a run for play: the player needs it
+   to press them, and the clicks go to the screen, so none takes it again while it is up. */
 static void free_pointer_for_ui(void)
 {
-    if (app.ui.rendered.interactive) {
-        sapp_lock_mouse(false);
+    if (for_play() && app.ui.rendered.interactive) {
+        free_pointer();
+    }
+}
+
+/* Says once on stderr when a pointer asked for is still not held `POINTER_HOLD_FRAMES` later: the
+   platform refused it (another program holds the pointer, or the session lets none take it), so
+   the mouse turns nothing and each click asks for it again rather than breaking or placing. */
+static void watch_pointer(void)
+{
+    if (!app.pointer.asked) {
+        return;
+    }
+    if (sapp_mouse_locked()) {
+        app.pointer.asked = false;
+        return;
+    }
+    if (app.frames - app.pointer.asked_at < POINTER_HOLD_FRAMES) {
+        return;
+    }
+    app.pointer.asked = false;
+    if (!app.pointer.refusal_said) {
+        app.pointer.refusal_said = true;
+        fprintf(stderr, "pointer: asked for %" PRIu64 " frames ago and not held: the mouse turns nothing, and each click"
+                        " asks for it again\n", POINTER_HOLD_FRAMES);
     }
 }
 
@@ -795,6 +844,7 @@ static void frame(void)
     }
     act(ui_window_update(&app.ui, core, &app.visit));
     free_pointer_for_ui();
+    watch_pointer();
 
     GpuTimes gpu = {};
     if (gpu_timer_begin(&gpu)) {

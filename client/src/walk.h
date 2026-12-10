@@ -75,6 +75,10 @@ void walk_pace(Walk *walk, float share);
 /* Sets the pitch to `turns` above level, held within `WALK_PITCH_LIMIT_TURNS`. */
 void walk_pitch(Walk *walk, float turns);
 
+/* The way the player faces, in radians from +z toward +x: what the next input tells the server,
+   which sets the player's facing to it. */
+float walk_yaw_radians(const Walk *walk);
+
 /* How far above level the player looks, in radians. */
 float walk_pitch_radians(const Walk *walk);
 
@@ -94,12 +98,12 @@ void walk_build(Walk *walk, const MorkBuild *build);
    world is aimed at. */
 void walk_hand(Walk *walk, uint8_t slot);
 
-/* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held over
-   `dt` seconds, and tells the server what the player wants for the tick after the last one heard, if it has not been told that yet. Nothing until the server has
-   said where the player is. A choice of hand past the kit of `content`, the joined world's, is
-   dropped, said on stderr: a key, a script or a choice made before the join named a slot this world's
-   kit does not have, and the hand stays as it was. False, after saying why on stderr, when the core gives an
-   error. */
+/* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held
+   over `dt` seconds, and tells the server what the player wants for the tick after the last one
+   heard, if it has not been told that yet. Nothing until the server has said where the player is. A
+   choice of hand past the kit of `content`, the joined world's, is dropped, said on stderr: a key, a
+   script or a choice made before the join named a slot this world's kit does not have, and the hand
+   stays as it was. False, after saying why on stderr, when the core gives an error. */
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt);
 
 #endif
