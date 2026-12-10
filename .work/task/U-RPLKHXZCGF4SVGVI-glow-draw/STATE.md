@@ -29,7 +29,7 @@ Out: the GPU never-darker check (task 5); cone lights (tasks 4 and 6); the night
 
 
 ## Next
-Split accepted by the lead: this unit is the C API (criterion 1, reviewed: merge); the drawing is task/glow-shade U-YDHYHDBS33R24GMJ. Its CI ran 106 of 105 s on the non-drawn steps; it merges once task/ci-margin lands and a rerun fits.
+ci-margin merged (2168117e); main merged in at c808c761 (c_api imports and support's helpers kept from both sides; all tests build, check 36 s). Next: CI on the merge, then merge to main and file the harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
