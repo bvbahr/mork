@@ -12,7 +12,7 @@ local ids = import '../packs.libsonnet';
     // They mix every kind; a scenario of one kind names it here.
     "actor_kind": null,
     "remote_actors": 16,
-    "remote_easing": { "blend_per_s": 12, "carry_ms": 250 },
+    "remote_easing": { "blend_per_s": 12, "carry_ms": 250, "step_ms": 200 },
     "mesh_pages_per_column": [72, 21, 13]
   },
   "controls": { "full_turn_ms": 2850, "place_block": ids.buildingBlocks + ":brick" },

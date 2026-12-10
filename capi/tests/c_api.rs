@@ -119,7 +119,7 @@ fn config() -> MorkConfig {
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
         cache_dir: idle_cache().as_ptr(),
-        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
+        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
         pump: client.pump,
         content_cache_entries: client.content_cache_entries,
     }

@@ -133,7 +133,8 @@ void camera_facing(const MorkPlayer *player, float pitch, float out[3])
 
 bool camera_on_player(Camera *camera, const MorkPlayer *player, float eye_height, float pitch)
 {
-    if (mork_position_moved(&player->position, 0.0f, eye_height, 0.0f, &camera->eye) != MorkResult_Ok) {
+    float above_feet = eye_height - player->step_lag;
+    if (mork_position_moved(&player->position, 0.0f, above_feet, 0.0f, &camera->eye) != MorkResult_Ok) {
         return false;
     }
     camera_facing(player, pitch, camera->forward);

@@ -498,6 +498,9 @@ pub struct MorkPlayer {
     /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
     pub position: MorkPosition,
+    /// Metres the player, seen from its eyes, is drawn below `position` while it rises up a step the server lifted
+    /// it up at once: the camera's eye is lowered by as much, as its own body is. 0 when it stands where told.
+    pub step_lag: f32,
     /// Metres a second.
     pub velocity: [f32; 3],
     /// 1 when the player stood on something at the end of the last step, else 0.
@@ -1348,6 +1351,8 @@ impl CoreApi {
             self.apply(event);
         }
         self.finish_session();
+        // The lag the actors' next pump draws the own body by, so the eye placed before it is lowered alike.
+        self.view.player.step_lag = self.actors.own_step_lag();
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
             self.view.world = replica.stats();

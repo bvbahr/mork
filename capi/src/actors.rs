@@ -419,11 +419,13 @@ impl Actors {
         if spec.actors == 0 {
             return;
         }
-        let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
-        let (Ok((offset, _)), Some(rigs)) = (self.session_layout(spec, announcement), rigs) else {
-            unreachable!("`check_session` accepted the spec, which needs the rigs");
+        let held = self.content.as_ref();
+        let (Ok((offset, _)), Some(rigs), Some(content)) =
+            (self.session_layout(spec, announcement), held.and_then(|held| held.rigs.as_ref()), held)
+        else {
+            unreachable!("`check_session` accepted the spec, which needs the content and its rigs");
         };
-        self.remotes = Some(Remotes::new(spec.actors as usize, self.easing, tick_hz));
+        self.remotes = Some(Remotes::new(spec.actors as usize, self.easing, &content.content.habitus, tick_hz));
         // SAFETY: from the caller; `offset` is inside the block, at the block alignment, and the
         // world's part ends before it.
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
@@ -519,6 +521,12 @@ impl Actors {
         if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
             remotes.start_own_action(table, kind, seq, tick);
         }
+    }
+
+    /// Metres the player's own actor, seen from its eyes, and the eye with it, lag below where the server has it as
+    /// it rises up a step (`Remotes::own_step_lag`); 0 with no table to show it in.
+    pub fn own_step_lag(&self) -> f32 {
+        self.remotes.as_ref().map_or(0.0, Remotes::own_step_lag)
     }
 
     /// Draws each actor the server told of by the light its body stands in (`Remotes::light`).
