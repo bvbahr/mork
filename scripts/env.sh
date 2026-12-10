@@ -196,13 +196,27 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 # that prints nothing too, so that a result always stands alone. Line by line as it comes.
 libtest_lines() { sed -u 's/^\(test [^ ]* \.\.\.\) \(.\)/\1\n\2/'; }
 
-# stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so; the
-# one owner of the script's EXIT trap among the helpers here.
+# stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so;
+# remove_on_exit <folder>: the folder is removed then, after the processes are stopped, by the shell
+# that named it, not by a subshell that inherits the list. The two are the one owner of the script's
+# EXIT trap among the helpers here, so a script that uses either, or a helper that does (server_start,
+# player_join), sets no EXIT trap of its own.
 stopped_on_exit=""
+removed_on_exit=()
+removing_shell=""
+on_exit() {
+    # shellcheck disable=SC2086 # the list is words
+    kill $stopped_on_exit 2> /dev/null || true
+    [ "$BASHPID" != "$removing_shell" ] || rm -rf -- "${removed_on_exit[@]}"
+}
 stop_on_exit() {
     stopped_on_exit="$stopped_on_exit $1"
-    # shellcheck disable=SC2086 # the list is words
-    trap 'kill $stopped_on_exit 2> /dev/null || true' EXIT
+    trap on_exit EXIT
+}
+remove_on_exit() {
+    removed_on_exit+=("$1")
+    removing_shell=$BASHPID
+    trap on_exit EXIT
 }
 
 # server_start <log> [seconds [set [sessions]]]: starts the Linux server on a free local port, logging

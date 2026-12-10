@@ -29,7 +29,8 @@ shopt -s inherit_errexit
 # touches is cargo's tree, which cargo locks itself.
 mkdir -p "$run_dir"
 work=$(mktemp -d "$run_dir/measure-test.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+# env.sh's, as the script's EXIT trap is, so a helper that stops a process at exit keeps the removal.
+remove_on_exit "$work"
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
