@@ -34,7 +34,7 @@ Start from nextest's per-test times in a recent CI log (`gh run view <id> --log`
 
 
 ## Next
-Two consecutive CI runs of the branch as merged with content-fetch, its fetched-once scenario on the short view distance; recorded below.
+Held for the owner: the criteria are met again on the branch as merged with content-fetch (77 and 76 s on two consecutive CI runs of the final code); the open cuts (the dig builders' building, the leave-and-join's warm-ups) were not needed. Not merged.
 
 ## Evidence
 
@@ -70,6 +70,7 @@ The build host was loaded throughout (load average 7-25 on 8 cores), so its whol
 | 48510828444 | 2f1bc656 | 3 | 71 | 1 | 5 | 1 | 6 | 2 | 0 | 89 |
 | 48514568752 | a3af15a9 (main and content-fetch merged; review fixes) | 2 | 60 | 0 | 10 | 1 | 10 | 2 | 1 | 86 |
 | 48517385611 | 6deb5774 (fetched once on the short view distance) | 2 | 61 | 1 | 5 | 0 | 5 | 2 | 1 | 77 |
+| 48520154838 | 0a2ca485 (the same code) | 2 | 59 | 0 | 6 | 1 | 5 | 2 | 1 | 76 |
 
 48514568752 carried content-fetch's scenario as it came (5 s a client step); the two view-distance tests both ran short (11.1 s each) that time, so its 86 s is the low end of that line, which led to the fetched-once cut above.
 
@@ -89,6 +90,8 @@ nextest on CI names a test's time only past its 10 s slow mark, so a cut test th
 The second run's 7 s more Rust step is the two untouched view-distance tests, 16 s slower between them than in the first: those two, which open the client's default view distance and are held by B-LCRKFUSRH743OFQ5's bounds, now decide whether a run lands at 80 or 90.
 
 The build host's whole suite, main (314a4c6b's tests and scripts) then the branch, back to back at load 5-9: 119 s then 96 s of its 120, both passing; the non-drawn steps 65 then 55 s (Rust tests 41 then 39, glue 4 then 2, client linux 8 then 5, client asan 7 then 5).
+
+After the review and both merges (6deb5774, 0a2ca485), the full suite four times at load 12-25 from other worktrees: the Rust tests failed only world wall-clock tests, every one passing alone (load 9-17): at load 12-13 twice only the join among seven, 701 of 702; at load 20-25 the six of eight walking, eight builders, eight opening view distances, the join among seven, the lossy edits ("the sim waited for loads") and the lossy roof ("the roof darkens the surface", backlog below). The steps after the Rust tests, which the suite skips once one fails, then ran one by one, all passing: doc tests, client linux 5.5 s, unit, ui analyze, ui linux, the three window steps, client asan 5.2 s, unit asan, ui asan.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -110,3 +113,4 @@ The build host's whole suite, main (314a4c6b's tests and scripts) then the branc
 - 2026-12-10 read four CI runs and profiled the suite on the build host; cut the tick-paced reads and laying, the harness's cargo runs and the client test's serial waits
 - 2026-12-10 two CI runs of the branch, 79 and 89 s; the build host's suite 119 s on main, 96 s on the branch; held for the owner
 - 2026-12-10 review: the clean roof asserts a delta for every edit and no refetch; main merged twice (the lead's d0010e71, then content-fetch)
+- 2026-12-10 content-fetch's fetched-once scenario on the short view distance; CI 86, 77, 76 s; held for the owner
