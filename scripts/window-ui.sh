@@ -31,7 +31,7 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 # server_pid and address.
 serve() {
     server_log=$run_dir/window-ui-$1-server.log
-    server_log_fresh "$server_log"
+    log_fresh "$server_log"
     sessions=$2 listen=$3 data=$(server_data "$server_log") content=$(content_dir "${4:-base}")
     timeout 60 "$(server_binary linux)" --listen "$listen" --sessions "$sessions" --data "$data" \
         --content "$content" > "$server_log" 2>&1 &
