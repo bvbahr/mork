@@ -22,3 +22,4 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 - 2026-12-10: the owner's call asked on drive-calls/2026-12-10-world-bounds (dert shelf): judge the wall-clock bounds only on a measured run, give headroom, or move the tests out of the suite.
 - From task/ci-margin: the join among seven idle players and the view distance walked spread 10-20 s each on CI's runner; their spread, not the suite's mean, now decides where the non-drawn steps land.
 - 2026-12-10: a_join_among_seven_idle_players_misses_no_tick aborted on CI's linux runner (run 48534583008, task/prune-keyless, a scripts-only change), the first CI flake of it seen since ci-margin; rerun.
+- 2026-12-10: again on main's CI (run 48538913471 at 7622c6e0, linux; SIGABRT at 25.3 s, the test's guard): two aborts in the last three CI runs that ran it; rerun. The world-bounds call would end the reruns.
