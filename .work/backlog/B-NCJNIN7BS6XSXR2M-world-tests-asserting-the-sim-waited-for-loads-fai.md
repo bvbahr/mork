@@ -9,3 +9,4 @@ A local suite cannot pass while other coders run theirs: mork-server's world tes
 
 ## Notes
 Seen by task/hud-look, task/action and task/locomotion on deb15 (2026-12-10); the eight-walking, join-among-seven and eight-opening tests most often; assertions in server/tests/support/mod.rs. Options: judge those tests' timing only on a measured run (as the suite's own time is), or wait for a quiet host as the measured gate does. CI's runners are quiet enough.
+- 2026-12-10: main with task/action merged, load about 7: a_join_among_seven_idle_players_misses_no_tick aborted (the view distance did not open, 22.8 s in the suite), passed alone 3 of 3 in 9.4 s.

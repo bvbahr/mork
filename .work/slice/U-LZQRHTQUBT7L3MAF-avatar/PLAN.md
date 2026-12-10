@@ -13,11 +13,11 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
   takes a scripted player through idle, walk, run, jump; shots from a second client.
 - [x] 4 pitch: delivered and closed (merged 3cb9992a, CI 48201832829). `pitch` in `MoveInput` and `ActorState`; the pitch layer. *Done when:* another client's doll bends to a
   scripted player's pitch; shots.
-- [ ] 5 action: the server's build state, the wire record, the protocol bump, the action layer. *Done when:* a second
+- [x] 5 action: merged f828c217 (CI 48484090323); the owner judges the strike (drive-calls/2026-12-10-action). The server's build state, the wire record, the protocol bump, the action layer. *Done when:* a second
   and a third client see break and place on the tick the edit lands, alike; 8-player bandwidth measured; shots.
 - [ ] 6 first-person: own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
   *Done when:* the sweep passes; shots ahead, down at the legs, walking, digging, placing.
-- [ ] 7 measure: the frame scenario with 8 animated players on the reference machine (actors CPU and GPU, own-body fill); perf line; the
+- [ ] 7 measure: the frame scenario with 8 animated players on the reference machine (actors CPU and GPU, own-body fill; eight builders striking in view, from task/action); perf line; the
   owner judges shots and feel.
 
 ## Verification

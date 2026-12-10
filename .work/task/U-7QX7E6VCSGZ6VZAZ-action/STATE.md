@@ -1,6 +1,7 @@
 ---
 phase: execute
 parent: U-LZQRHTQUBT7L3MAF
+awaiting: owner
 owner:
   - BR
   - claude
@@ -35,8 +36,7 @@ digest is derived from source (D-4Y4EBIKXBMFBDA77); the ALPN stays.
 
 
 ## Next
-CI on the branch, owed (the lead pushes; pushing is blocked from this host); then review, and the owner's judgement of
-the strike in play and in the shots.
+Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet drive-calls/2026-12-10-action/2026-12-10-action.ask.json (dert shelf). Merged to main f828c217; then apply the answers (content/packs/mork.body.libsonnet for a rework) and close.
 
 ## Evidence
 - Two watchers see a place and a break start on the tick the edit lands, and alike:
@@ -69,12 +69,13 @@ the strike in play and in the shots.
   the interior fails it, checked by mutation); the table's action:
   `core/tests/actor_table.rs` `a_dolls_build_plays_on_from_where_it_was_set_and_ends_with_its_clip`; the client's
   derivation: `capi/src/remotes/tests.rs`.
+- Merged to main f828c217: CI 48484090323 green on f2bcc672 (both jobs); the full suite on the merged tree 636 of 637, the one a_join_among_seven_idle_players_misses_no_tick passing alone 3 of 3 (B-NCJNIN7BS6XSXR2M). Decisions D-N6QU5CUSP5XM562R and D-I6VP3EWLJR2UUE7C recorded on main.
 
 ## Harvest
-- [ ] decision: a consequence of D-X64KZJS6PXJEYSZI: an actor's last build travels as state, its kind and its age in
+- [x] decision (D-N6QU5CUSP5XM562R): a consequence of D-X64KZJS6PXJEYSZI: an actor's last build travels as state, its kind and its age in
   ticks, a u16 saturating at 65535, which plays nothing; no clip is cut: a doll whose action clip outlasts the age told
   at MAX_TICK_HZ (65.535 s at 1000 Hz) is refused at load
-- [ ] decision (slice/avatar DESIGN): the bone a strike aims with is content per role (`action.aim.breaking/placing`),
+- [x] decision (D-I6VP3EWLJR2UUE7C): the bone a strike aims with is content per role (`action.aim.breaking/placing`),
   as the jab strikes with the left arm; the layer's bone and its fade are content too
 - [ ] process: owner judges in play the 90 ms fade in and out of the jab (content/packs/mork.body.libsonnet)
 - perf: a striking doll costs one more clip sample and a slerp over the ~30 bones below the spine, and the actor record
@@ -82,7 +83,7 @@ the strike in play and in the shots.
   measured there with the 2 B record: 137 kbit/s standing, 174 building, to the busiest of eight in view (about 139
   and 176 with the third byte, by arithmetic); gap: the pose cost of a striking doll is not timed (the frame runs pose
   no striking doll)
-- [ ] backlog: perf: time the posing of striking dolls on the client, eight builders striking in view, on the
+- [x] backlog (folded into slice/avatar PLAN step 7): perf: time the posing of striking dolls on the client, eight builders striking in view, on the
   reference machine (fold into slice/avatar's planned eight-animated-player measurement)
 - [ ] process: owner judges the strike in the shots: a builder looking down at -0.1 turns bends its head and spine
   forward over the jab, and the far builder's arm passes into the block it placed
