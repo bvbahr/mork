@@ -67,3 +67,4 @@ Run the full suite and the walkers, action and pitch scripts in software; push f
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 a new player stands on its spawn column's highest solid voxel over the box it covers, found in the store and the seed at the join (ChunkStore::topmost_below, movement::stand); spawn_height_m gone
 - 2026-12-10 the suite failed 12 tests: the test world floats a rock a few voxels across over the origin, which seat 0 (and seats 4 and 6 at 32 apart) now stood on and walked off; the test set's spawn row moves to z 9, where no rock floats over any seat's ground at the tests' spacings
+- 2026-12-10 the scenarios that need held ground wait for the player to step (ScriptedClient::stepping, an input stamped inside the lead, not late on a busy host); the ledge walk levels its ground (support::level), as the test world is nowhere flat for long

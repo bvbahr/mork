@@ -385,7 +385,8 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     edit_window(&server);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
+    // Its builds wait, as its steps do, until the chunks around it are held.
+    client.stepping();
     // Something to break straight below the player's eyes, whatever the terrain has there.
     let [x, y, z] = client.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move").voxel();
     let under = VoxelPos::new(x, y, z);

@@ -54,15 +54,6 @@ fn hold(client: &mut ScriptedClient, input: MoveInput, ticks: u64) {
     }
 }
 
-/// The player once it steps: a player stands from the first word of it, and steps once the chunks
-/// around it are held, which an input applied says.
-fn stepping(client: &mut ScriptedClient) -> MorkPlayer {
-    client.pump_until("the first word of the player", |view| view.player.tick > 0);
-    let still = client.walk(STILL);
-    client.pump_until("the player to step", |view| view.player.applied_seq >= still);
-    client.player()
-}
-
 #[test]
 fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let server = start_server(TICK_HZ, None);
@@ -73,7 +64,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
         client.player()
     };
     assert!(spawned.grounded != 0, "a player stands from the first word of it");
-    let start = stepping(&mut client);
+    let start = client.stepping();
     assert_eq!(metres(&start.position), metres(&spawned.position), "the player moved from where it spawned");
     assert!(start.grounded != 0 && start.velocity[1] == 0.0, "a player on the ground has no vertical speed");
 
@@ -109,12 +100,23 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
     const WALKING_TICKS: u64 = 45;
     let server = start_server(TICK_HZ, None);
     let mut client = join(&server);
-    let start = stepping(&mut client);
+    let start = client.stepping();
 
     // One voxel, half a metre, which is under the content's step height: a slab from its face on,
-    // at the layer the player's feet are in.
+    // at the layer the player's feet are in, over ground made flat where the player stands, so that
+    // the step up is the slab's alone.
     let [vx, vy, vz] = voxel_of(&start.position);
     let face = vz + 8;
+    // A player is a few voxels tall.
+    #[allow(clippy::cast_possible_truncation)]
+    let headroom = (f64::from(support::player_habitus().height) / voxel()).ceil() as i32 + 2;
+    support::level(
+        &server,
+        vx - LEDGE_SIDE - 1..=vx + LEDGE_SIDE + 1,
+        vz - 1..=face + LEDGE_DEPTH + 1,
+        vy - 1,
+        headroom,
+    );
     let ledge: Vec<VoxelPos> = (vx - LEDGE_SIDE..=vx + LEDGE_SIDE)
         .flat_map(|x| (face..face + LEDGE_DEPTH).map(move |z| VoxelPos::new(x, vy, z)))
         .collect();
@@ -146,7 +148,7 @@ fn an_input_that_comes_late_is_applied_at_the_next_tick_and_one_too_far_ahead_is
     let welcome = client.view().player_actor;
     let lead = u64::from(client.view().input_lead_ticks);
     assert!(lead > 0 && welcome < 16, "the welcome says which actor is the player's and how far ahead inputs may go");
-    stepping(&mut client);
+    client.stepping();
 
     let heard = client.view().last_server_tick;
     let late = client.send_input(1, FORWARD);
@@ -189,8 +191,8 @@ fn two_clients_see_each_other_move_and_leave() {
         client.load_actors();
         client.begin_world(&SPEC);
     }
-    stepping(&mut walker);
-    stepping(&mut watcher);
+    walker.stepping();
+    watcher.stepping();
     assert_ne!(walker.view().player_actor, watcher.view().player_actor, "two players are one actor");
     let seen = wait_for(
         "each to see the other",
@@ -244,7 +246,7 @@ fn the_same_inputs_take_every_seat_to_the_same_place() {
     });
     let mut clients: Vec<ScriptedClient> = (0..WALKERS).map(|_| join(&server)).collect();
     for client in &mut clients {
-        stepping(client);
+        client.stepping();
     }
     let start = metres(&clients[0].player().position)[2];
     // Stamped by one schedule, so that no seat's input is earlier or later than another's.

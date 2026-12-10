@@ -34,11 +34,12 @@ use mork_core::net::trust::{Credential, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
-use mork_core::world::block::MorkBlockId;
+use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::codec::chunk_hash;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
+use mork_core::world::worldgen::block_at;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
@@ -344,6 +345,19 @@ impl ScriptedClient {
     pub fn walk(&mut self, input: MoveInput) -> u32 {
         let tick = self.view().clock_tick + 1;
         self.send_input(tick, input)
+    }
+
+    /// The player once the sim steps it: a new player stands from the first word of it and steps
+    /// once the chunks around it are held, which an input applied says. The input stands still and
+    /// is stamped a few ticks past the last heard, inside the lead, so that it is not late on a busy
+    /// machine.
+    pub fn stepping(&mut self) -> MorkPlayer {
+        const AHEAD_TICKS: u64 = 4;
+        self.pump_until("the first word of the player", |view| view.player.tick > 0);
+        let tick = self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks));
+        let still = self.send_input(tick, MoveInput::default());
+        self.pump_until("the player to step", |view| view.player.applied_seq >= still);
+        self.player()
     }
 
     /// `walk`, unless an input for the next tick has been sent already.
@@ -787,6 +801,30 @@ pub fn fill(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
             });
         }
     });
+}
+
+/// Makes the ground of the voxel columns `xs` by `zs` flat at `floor` on `server`, whose world no
+/// edit has touched there: solid at `floor` and clear for `headroom` voxels above it. The scenarios'
+/// world is nowhere flat for long, and a walk that a slope or a rock ahead changes is not the one
+/// a scenario means; only the voxels the terrain has otherwise are edited.
+pub fn level(
+    server: &Server,
+    xs: std::ops::RangeInclusive<i32>,
+    zs: std::ops::RangeInclusive<i32>,
+    floor: i32,
+    headroom: i32,
+) {
+    let (shared, seed) = (shared(), server_content().world.terrain_seed);
+    let (worldgen, table) = (shared.worldgen(), shared.table());
+    let solid = |at: VoxelPos| table.solid(block_at(&worldgen, seed, at));
+    let columns = || xs.clone().flat_map(|x| zs.clone().map(move |z| (x, z)));
+    let ground: Vec<VoxelPos> = columns().map(|(x, z)| VoxelPos::new(x, floor, z)).filter(|&at| !solid(at)).collect();
+    let above: Vec<VoxelPos> = columns()
+        .flat_map(|(x, z)| (floor + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
+        .filter(|&at| solid(at))
+        .collect();
+    fill(server, &ground, rock());
+    fill(server, &above, AIR);
 }
 
 /// The tick budget's p99 (D-CBCY4M2MH23FPM7A) for a server ticking at `tick_hz`. The budget is for
