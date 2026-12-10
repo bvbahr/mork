@@ -600,6 +600,42 @@ pub mod tests {
         assert_eq!(logs.load.len(), 1);
     }
 
+    /// The players line of the trial's first rung on the reference machine (2026-12-10), as world-test
+    /// printed it.
+    const REFERENCE_PLAYERS: &str = "players: 1 seated, 1 of 1 at their places when the window opened and 1 at \
+        the fewest in it, the farthest 0 m from the centre; the last joiner's view distance drawn 5.28s after its join \
+        began; window 20s of 600 ticks: tick busy [thread cpu] p50 53..53 p95 66..66 p99 73..73 max 95 mean 51 us, \
+        600 counted, [wall] p50 61..61 p95 75..75 p99 83..83 max 104 mean 59 us, 600 counted; lateness p50 164..165 \
+        p95 272..275 p99 288..291 max 379 mean 180 us, 600 counted; steady 79 kbit/s to the busiest; 0 ticks missed, \
+        0 loads waited for; inputs late 0, refused 0; the process's CPU 1480 ms, of which the sim thread's ticks 30 ms \
+        and the rest the scripted clients' and the server's other threads";
+
+    /// A players rung's log as world.sh writes it: libtest's own lines around the scenario's, each line
+    /// the scenario printed at the start of its own (scripts/env.sh `libtest_lines`, which
+    /// scripts/measure-test.sh proves on the same output).
+    #[test]
+    fn a_players_rung_reads_from_the_log_world_sh_writes() {
+        let log = format!(
+            "\nrunning 1 test\ntest players_limit ...\n{REFERENCE_PLAYERS}\ntrial: holds\nok\n\n\
+             test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 25.40s\n\n"
+        );
+        let logs = Logs::read(&log).unwrap();
+        assert_eq!(
+            logs.scenario,
+            Some(Scenario { tick_p99: 73, steady_kbit: 79, missed_ticks: 0, load_overruns: 0 }),
+            "the figures the scenario judges"
+        );
+        assert_eq!(logs.join_us, Some(5_280_000));
+        assert_eq!(logs.verdict.as_deref(), Some("holds"));
+        let plan = plan();
+        let server = &plan.trial(crate::trial::plan::Kind::Players).unwrap().limits[0];
+        assert_eq!(judge(server, &plan, &logs).map(|(verdict, _)| verdict), Ok(Verdict::Holds));
+        // libtest's announcement left unended, as the binary prints it, hides the line from a reader
+        // of line starts: the log is world.sh's to make well formed, not the reader's to search.
+        let unended = log.replace("test players_limit ...\n", "test players_limit ... ");
+        assert_eq!(Logs::read(&unended).unwrap().scenario, None);
+    }
+
     #[test]
     fn a_kpi_is_one_the_client_prints_and_reads_its_upper_bound() {
         let mut logs = Logs::read(&client_log(12_500, 1, "unknown")).unwrap();

@@ -5,8 +5,9 @@
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
-# drawn run hands the gate its render path; and that the measurement lock the harness takes on the
-# script's descriptor stays the script's (budget_wait_quiet), that a run that measures does not wait
+# drawn run hands the gate its render path; that a world run's log puts each line its scenarios
+# print at the start of its own line (libtest_lines); and that the measurement lock the harness takes
+# on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures does not wait
 # again once it holds the lock (budget_run_wait), while one that measures nothing takes it without
 # the wait (budget_lock_exclusive); that the gate hands the harness
 # bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
@@ -179,6 +180,21 @@ frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$w
     "$work/frames-held.log" 0 "doll-close drew with a software renderer on X display :0" doll-close
 frames_judged 0 "an evidence frame run drawn by llvmpipe off any display" "$work/llvmpipe.stamp" \
     "$work/frames-held.log" 0 "window: 1200 frames" doll-close ""
+
+# A world run's log (libtest_lines): libtest's announcement of a test is ended where the scenario's
+# first line follows it on the same line, as the players trial's first rung on the reference machine
+# printed it (its figures cut short here; tools/harness/src/trial/logs.rs reads the whole line from the
+# log this makes), and where a test's result follows it, so that the result stands alone; libtest's
+# other lines are left as they are.
+players_said='players: 1 seated, 1 of 1 at their places when the window opened; steady 79 kbit/s to the busiest'
+printf '%s\n' "" "running 2 tests" "test players_limit ... $players_said" "trial: holds" "ok" \
+    "test quiet ... ok" "" "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out" \
+    | libtest_lines > "$work/world.log"
+printf '%s\n' "" "running 2 tests" "test players_limit ..." "$players_said" "trial: holds" "ok" \
+    "test quiet ..." "ok" "" "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out" \
+    > "$work/world-wanted.log"
+cmp -s "$work/world.log" "$work/world-wanted.log" \
+    || { echo "measure-test: libtest_lines did not end libtest's announcements:" >&2; diff "$work/world-wanted.log" "$work/world.log" >&2 || true; failed=1; }
 
 # Each drawn run hands the gate its render path, by which the gate checks what drew: the frame runs,
 # ui-screen and the shot.

@@ -32,7 +32,9 @@ export MORK_CONTENT
 
 log=$run_dir/world.log
 status=0
-"$(variant_dir linux)/world-test" --nocapture --test-threads 1 "$@" > "$log" 2>&1 || status=$?
+# Each line a scenario prints starts its own line in the log (libtest_lines); pipefail keeps the
+# binary's failure as the status.
+"$(variant_dir linux)/world-test" --nocapture --test-threads 1 "$@" 2>&1 | libtest_lines > "$log" || status=$?
 # The log goes out first, so that a failed scenario shows even when the stamp cannot end. The
 # numbers are reported with the stamp, which is ended for the verdict whatever the machine did
 # meanwhile: a governor or power line that changed voids the run, rather than failing it.
