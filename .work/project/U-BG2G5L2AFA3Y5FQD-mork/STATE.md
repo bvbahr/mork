@@ -43,6 +43,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - task/ci-margin (U-G4R6FGL2KAJZFM7K, from B-CL5LKDCO7HXV6JC7): CI's non-drawn steps cut from 94-108 s to 76-77 s of 105, no assertion weakened (L-UFLJ4CIJEFEELKTO); merged 2168117e.
+- task/glue-folder (U-3HS6YEHTWSZJPBCL, from B-3IAUGL2CP436LRAN): two measurement-glue runs of one checkout no longer clash, and no stray harness build outside the build folder (L-OWVC7D42TOTTMAQK); merged 92b90761.
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -296,3 +297,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: main green at be75a489 (CI 48519950779, non-drawn steps 96 of 105 s): review 28's fixes and model-identity's hand-resolved merge
 - 2026-12-10 drive: task/ci-margin merged (2168117e) and closed; merge 2 of 3 since the review at a43f9a41
 - 2026-12-10 drive: glow-shade's crowd perf over budget (7 carriers: terrain p99 22.3 ms of 7); coder resumed on the light loop's cut per PLAN §3
+- 2026-12-10 drive: task/glue-folder merged (92b90761) and closed; merge 3 of 3 since the review at a43f9a41: overarching review due

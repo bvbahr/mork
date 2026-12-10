@@ -78,6 +78,7 @@ Ready for review and CI on both jobs (the lead's, after push); then merge, and t
   passing rerun alone; the glue passed in both (7 s, 9 s). The third, at load 6 to 14, passed every step: rust
   tests 702 passed, glue 4 s, the suite 141 s, time not judged (not a measured run).
 - CI on both jobs: the lead's, after push.
+- Merged to main as 92b90761; the conflict with ci-margin's MORK_HARNESS choice resolved by giving its cargo fallback the build's target folder; the glue passed and check took 30 s on the merge. CI 48521555695 green on the branch (96 of 105 s).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -86,15 +87,15 @@ Ready for review and CI on both jobs (the lead's, after push); then merge, and t
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: cargo caches a failed rustc probe in the target folder's .rustc_info.json: a cargo started in a
+- [x] learning (L-OWVC7D42TOTTMAQK): cargo caches a failed rustc probe in the target folder's .rustc_info.json: a cargo started in a
   folder another process removed leaves "Current directory is invalid" there, and every later cargo of that
   target folder fails silently under --quiet until the folder goes
-- [ ] backlog: the old glue left a stray `target/` (about 102 MB) in every checkout that ran it, outside
+- [x] backlog (B-HLJIO4XNRWQVLJJX, needs owner): the old glue left a stray `target/` (about 102 MB) in every checkout that ran it, outside
   MORK_BUILD, which prune-builds cannot see; remove them once this merges (`rm -rf <checkout>/target` in the main
   checkout and each worktree), and old build folders keep an orphan `run/measure-test/` (small, harmless)
-- [ ] process: a script that runs a stand-in under bundle-run.sh inherits its `unset CARGO_TARGET_DIR`; any
+- [x] process (in L-OWVC7D42TOTTMAQK and measure-test.sh's comment): a script that runs a stand-in under bundle-run.sh inherits its `unset CARGO_TARGET_DIR`; any
   `cargo run` stand-in names its target folder
-- [ ] perf: the glue's time on the suite unchanged (median 4.70 s against 4.67 s alternated); a checkout's first
+- [x] perf (no game surface): the glue's time on the suite unchanged (median 4.70 s against 4.67 s alternated); a checkout's first
   glue run no longer builds a second harness (about 5 s and 102 MB once per checkout); no gap left
 
 ## Log
