@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -69,3 +69,4 @@ The suite on the fixes; the lead's review and merge; a fresh CI run
 - 2026-12-10 Suite at 50eed167 (load 7 to 21): rust tests 662 of 663, a_join_among_seven_idle_players_misses_no_tick aborting, which passed alone (16 s); the steps after it run by hand all pass (doc tests 2 s, client linux 7, unit linux 0, ui analyze 0, ui linux 1, client asan 7, unit asan 0, ui asan 2); the suite but its drawn steps about 90 s (glue 10, prune 1, rust tests 60, the rest 19), CI's budget 105
 - 2026-12-10 Criterion 4 restated to the lead's ruling on the A/B (accepted: within the benchmark's layout swing); review of 50eed167 fixed (a full frame's newcomer, levels past MAX_LIGHT, a job's tenancy, MAX_BODY_VOXELS derived, the allocator in lib.rs); the light job's cost measured on deb15
 - 2026-12-10 Suite at 76fde0b9 (load 14 to 21): rust tests 664 of 665, a_join_among_seven_idle_players_misses_no_tick aborting, which passed alone (11 s); the steps after it run by hand all pass (doc tests 3 s, client linux 9, unit linux 0, ui analyze 0, ui linux 2, client asan 9, unit asan 0, ui asan 5); the suite but its drawn steps about 80 s (glue 4, prune 1, rust tests 47, the rest 28), CI's budget 105
+- 2026-12-10 phase execute → finalize
