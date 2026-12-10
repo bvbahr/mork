@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -61,3 +61,4 @@ CI on the branch: the push to the gh remote was refused here (ssh publickey deni
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 deploy.sh keeps the fetch's status and requires the provenance; measure-test.sh runs deploy.sh against a stand-in target (whole, cut, lost)
 - 2026-12-10 suite passes; push to gh refused (publickey), CI left to the lead
+- 2026-12-10 phase execute → finalize
