@@ -26,9 +26,9 @@ mork must hold its frame, tick and bandwidth budgets on modest hardware for its 
 - Asking each unit at finalize costs a line. Finding the same debt by profiling a finished game costs a rewrite.
 - A gap stated only in a deleted STATE.md is a gap forgotten. A backlog item or a decision is where the next reader looks.
 - Gaps judged in aggregate show trends, such as several small costs on one path, that no single unit sees.
-- "Gap" means a miss against a stated budget. Until the game's budgets are recorded (on the reference machine, D-I3IQ65MTM54VNXKW), a gap is stated against the measured numbers and the hardware they came from.
+- "Gap" means a miss against a stated budget. Until the game's budgets are recorded (D-CBCY4M2MH23FPM7A, on the reference machine, D-RU5OXNOXJ2EKDEIZ), a gap is stated against the measured numbers and the hardware they came from.
 
 ## Consequences
 - dev-proc cannot yet enforce the line: close only checks that harvest items are ticked. Until it can, AGENTS.md states the rule and reviewers check it.
 - The open spikes follow the rule at their finalize.
-- Game budgets (client frame, server tick, memory, bandwidth per player, startup) are recorded on the reference machine (D-I3IQ65MTM54VNXKW), as the floor hardware.
+- Game budgets (client frame, server tick, memory, bandwidth per player, startup) are recorded on the reference machine (D-RU5OXNOXJ2EKDEIZ), as the floor hardware.

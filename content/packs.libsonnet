@@ -8,5 +8,6 @@
   deadvoxSiteGeneration: 'mork.deadvox.site-generation',
   body: 'mork.body',
   bestiary: 'mork.bestiary',
+  dayCycle: 'mork.day-cycle',
   test: 'mork.test',
 }

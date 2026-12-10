@@ -7,6 +7,7 @@ pub mod actors;
 mod ffi;
 mod remotes;
 pub mod settings;
+pub mod sky;
 pub mod state;
 pub mod timings;
 

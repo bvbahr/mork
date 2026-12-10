@@ -32,6 +32,7 @@ const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
     [MorkStartFailure_NoMemory] = "no-memory",
     [MorkStartFailure_ConfigError] = "config-error",
     [MorkStartFailure_CoreNotStarted] = "core-not-started",
+    [MorkStartFailure_CacheUnusable] = "cache-unusable",
 };
 
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b)

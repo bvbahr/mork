@@ -41,7 +41,7 @@ The slices and their order are in PLAN.md.
 
 ## Context & constraints
 - The founding spikes settled the stack, chunk size, light, actor posing and the UI approach; their code is deleted (D-D2ZAXHAV2YK3ZHCX); git keeps it.
-- The reference machine (D-I3IQ65MTM54VNXKW), named in AGENTS.md's Drive; agents measure there without the owner.
+- The reference machine (D-RU5OXNOXJ2EKDEIZ), named in AGENTS.md's Drive; agents measure there without the owner.
 - The test suite stays under 120 s (D-4DCUEZRCVRYPM5K4); headless scenario tests against the server grow with every slice, rather than arriving at the end.
 - Every slice accounts for its performance (D-N7G7P7MV55V2NHX2) against the budgets once they exist.
 

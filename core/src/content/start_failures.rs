@@ -16,12 +16,14 @@ pub enum StartFailure {
     ConfigError = 3,
     /// The core did not start, for any other reason.
     CoreNotStarted = 4,
+    /// The content cache cannot be written in its folder: no room, no permission (`content::cache`).
+    CacheUnusable = 5,
 }
 
 impl StartFailure {
     /// Every failure, a function and not a constant because the C header would export the constant.
-    pub const fn all() -> [Self; 4] {
-        [Self::KeyUnusable, Self::NoMemory, Self::ConfigError, Self::CoreNotStarted]
+    pub const fn all() -> [Self; 5] {
+        [Self::KeyUnusable, Self::NoMemory, Self::ConfigError, Self::CoreNotStarted, Self::CacheUnusable]
     }
 }
 
@@ -35,6 +37,7 @@ pub struct StartFailureContent {
     pub no_memory: String,
     pub config_error: String,
     pub core_not_started: String,
+    pub cache_unusable: String,
 }
 
 impl StartFailureContent {
@@ -51,6 +54,7 @@ impl StartFailureContent {
             StartFailure::NoMemory => named_text!(self, no_memory),
             StartFailure::ConfigError => named_text!(self, config_error),
             StartFailure::CoreNotStarted => named_text!(self, core_not_started),
+            StartFailure::CacheUnusable => named_text!(self, cache_unusable),
         }
     }
 }
@@ -78,14 +82,15 @@ mod tests {
             key_unusable: "x".to_owned(),
             no_memory: "x".to_owned(),
             config_error: "x".to_owned(),
-            core_not_started: text.to_owned(),
+            core_not_started: "x".to_owned(),
+            cache_unusable: text.to_owned(),
         };
         assert!(said("Das Spiel startete nicht: 古い").validate().is_ok());
-        assert!(said("").validate().is_err_and(|why| why.starts_with("the text for core_not_started ")));
+        assert!(said("").validate().is_err_and(|why| why.starts_with("the text for cache_unusable ")));
         assert!(said("two\nlines").validate().is_err());
         assert!(said(&"ä".repeat(128)).validate().is_err());
         let named: Vec<_> = StartFailure::all().into_iter().map(|failure| said("y").named_text(failure).0).collect();
-        assert_eq!(named, ["key_unusable", "no_memory", "config_error", "core_not_started"]);
+        assert_eq!(named, ["key_unusable", "no_memory", "config_error", "core_not_started", "cache_unusable"]);
         let keyed: serde_json::Map<String, serde_json::Value> =
             named.into_iter().map(|field| (field.to_owned(), "x".into())).collect();
         let parsed = StartFailureContent::parse(&serde_json::Value::Object(keyed).to_string());
