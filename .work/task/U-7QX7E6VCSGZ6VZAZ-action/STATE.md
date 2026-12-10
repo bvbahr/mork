@@ -34,8 +34,7 @@ digest is derived from source (D-4Y4EBIKXBMFBDA77); the ALPN stays.
 
 
 ## Next
-The 8-player bandwidth on the reference machine (`mise run deploy U-7QX7E6VCSGZ6VZAZ world --ignored --exact
-dig::eight_players_building_in_view`), not yet run; CI on the branch, owed (the lead pushes); the owner's judgement of
+CI on the branch, owed (the lead pushes; pushing is blocked from this host); then review, and the owner's judgement of
 the strike in play and in the shots.
 
 ## Evidence
@@ -47,10 +46,13 @@ the strike in play and in the shots.
   which the headless client now plays) drawn in software on the build host: two builders mid-strike beside one
   standing by, in `$MORK_BUILD/3ce911607d96/run/action-viewpoints/{quarter,quarter-later,profile,profile-later}.png`;
   the scenario is in CI's Scenarios step, whose `shots-linux` artifact will carry them.
-- 8-player bandwidth, unmeasured (debug build, loaded build host), `server/tests/world.rs`
-  `dig::eight_players_building_in_view`: eight players 2 m apart, all in one another's interest: standing 137 kbit/s
-  to the busiest; building (a build each every 4 ticks, 278 breaks and 280 placings applied in 10 s) 172 kbit/s; 0
-  missed ticks. The last build's 2 B an actor is 8 x 2 B x 30 Hz = 3.8 kbit/s of that to each player.
+- 8-player bandwidth, measured on the reference machine at 9e9f145b (`mise run deploy U-7QX7E6VCSGZ6VZAZ world
+  --ignored --exact dig::eight_players_building_in_view`, exit 0, others 0.7 % of the CPU, governor powersave;
+  logs `$MORK_BUILD/3ce911607d96/deploy/U-7QX7E6VCSGZ6VZAZ-9e9f145b18/world`): eight players 2 m apart, all in one
+  another's interest, at 30 Hz: standing 137 kbit/s to the busiest; building, a build each every 4 ticks (562 sent,
+  278 breaks and 281 placings applied in 10 s), 174 kbit/s; tick busy p99 416..419 us thread CPU; 0 missed ticks.
+  Both within the steady (256) and burst (8000 kbit/s) limits. The last build's 2 B an actor is 8 x 2 B x 30 Hz =
+  3.8 kbit/s of it.
 - Only a build that changed the world is told: `server/src/sim.rs` `two_players_building_on_one_voxel_at_one_tick_change_it_once`.
 - The strike over the walk, its fades and its aim: `core/tests/doll_gaits.rs`
   `a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_look`; the table's action:
@@ -66,8 +68,8 @@ the strike in play and in the shots.
 - [ ] process: owner judges in play the 90 ms fade in and out of the jab (content/packs/mork.body.libsonnet)
 - perf: a striking doll costs one more clip sample and a slerp over the ~30 bones below the spine, and the actor record
   grows 2 B (34 B), 3.8 kbit/s a player with eight in view at 30 Hz; the 8-player rate on the reference machine is
-  the measurement `dig::eight_players_building_in_view` (world run), still to be taken there; the pose cost of a
-  striking doll is not timed separately (the frame runs' actors-pump covers it)
+  measured there: 137 kbit/s standing, 174 building, to the busiest of eight in view; the pose cost of a striking doll
+  is not timed separately (the frame runs' actors-pump covers it)
 - [ ] process: owner judges the strike in the shots: a builder looking down at -0.1 turns bends its head and spine
   forward over the jab, and the far builder's arm passes into the block it placed
 
@@ -76,3 +78,4 @@ the strike in play and in the shots.
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the last build on the server and the wire, the client's action and the doll's action layer
 - 2026-12-10 shots (scripts/action.sh, the headless client builds), the 8-player in-view bandwidth scenario
+- 2026-12-10 the 8-player bandwidth measured on the reference machine
