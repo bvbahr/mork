@@ -13,8 +13,8 @@ Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset
 - [x] 1. one-load
 - [x] 2. asset-packs
 - [x] 3. content-block
-- [ ] 4. content-cache (per-server layout)
-- [ ] 5. content-fetch (own-install: a missing asset pack declines; starts from main once task/decline-detail, U-AOFUG2QT6VNTECGN, is merged, whose mechanism logs its failures' detail)
+- [x] 4. content-cache (per-server layout): merged at 694ac49c (CI 48464133393)
+- [x] 5. content-fetch (own-install: a missing asset pack declines; started from main once task/decline-detail, U-AOFUG2QT6VNTECGN, was merged, whose mechanism logs its failures' detail): merged at 98427bad (CI 48511617673); held for the owner's hello-patience on drive-calls/2026-12-10-spawn-fetch (D-KYR4DJWGXA6T6D4N)
 - [ ] Slice close: evidence per criterion, the perf lines, the amendments harvested
 
 ## Children
