@@ -19,7 +19,7 @@ The server takes a joins-in-flight permit when a connection arrives, before esta
 `content_patience_ms` runs from the connection's arrival through establishment, the hello and the announcement's send. The content stage keeps its own patience from the announcement, the payload's send within it. A decline's send is bounded by its own short patience and, at the hello, by the join's, whichever ends first.
 
 ## Why
-A hello is one round trip, so a separate hello patience would be a knob nobody sets apart from the content's. Taking the permit after the hello instead would leave a phase before the gate holding a connection with no limit. Proposed until the owner answers hello-patience on drive-calls/2026-12-10-spawn-fetch.
+A hello is one round trip, so a separate hello patience would be a knob nobody sets apart from the content's. Taking the permit after the hello instead would leave a phase before the gate holding a connection with no limit. The owner chose one setting (drive-calls/2026-12-10-spawn-fetch, hello-patience: one-setting): the join's patience covers a silent connection, and no new setting is added.
 
 ## Consequences
 - A stalled connection holds its place among the joins in flight from its arrival until its join is answered: for at most two content patiences (to the announcement, then to its join or decline), the seat's own patience (`join_patience_ms`) and a decline's send, each within its bound; no new setting exists (`core/src/content/server.rs#ServerCapacityContent`).

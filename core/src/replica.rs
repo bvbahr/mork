@@ -2959,7 +2959,8 @@ mod tests {
     /// What the client draws of a crowd of one colour three voxels apart, as `crowd` spreads them, once
     /// all are published (slice/night DESIGN part 3, "Merging"): each light is drawn once, alone or in
     /// the one merged grid that holds it, and a merged grid is the brightest of its lights' grids voxel
-    /// by voxel and their pooled copies, so that the picture is the one the lights drawn apart make.
+    /// by voxel and their pooled copies: at each voxel what the lights drawn apart give, though not
+    /// what a face interpolates between voxels, which B-63OB62Q6TRLYZ7JJ's test is to sample.
     /// A grid holds at most five of the row's lights, whose lit voxels span 12 + 15 of its 29, and so
     /// `grids`, when said, is how many are drawn: the row in slot order is drawn as six of five and
     /// the last alone.

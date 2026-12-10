@@ -331,9 +331,13 @@ drawn as one, merged on the CPU, so the GPU shades fewer grids where carriers cr
   less half the spare voxels on each axis, rounded down), in the shared colour, at the brightest level of its lights.
   Its grid is, voxel by voxel, the brightest of the lights' grids, each shifted from its own corner to the merged
   one, and its pooled copies are pooled from that grid as a job pools its own. Within one colour
-  the picture already takes the brightest of the lights' levels at each voxel, so the merged grid draws exactly the
-  picture its lights drawn apart draw: nothing darker, nothing brighter, and a light that overlaps none is drawn as
-  before.
+  the picture already takes the brightest of the lights' levels at each voxel, so at every voxel, and on a coarse
+  face, which only takes maxima, the merged grid draws what its lights drawn apart draw. A fine face also
+  interpolates between voxels, and the brightest taken before interpolating is never below the brightest of the
+  lights interpolated apart: the merged picture is never darker, and can be slightly brighter between voxels where two
+  lights overlap. A light that overlaps none is drawn as before. Whether that brightening is acceptable is the
+  owner's call (drive-calls/2026-12-10-review-31, merge-brighter); a test sampling a merged grid against its lights
+  apart is B-63OB62Q6TRLYZ7JJ.
 - **When**: at the end of each pump that published or withdrew a light, on the API thread, into a third buffer of the
   lead's slot (`session::MERGED_BUFFER`) that no job writes. A lead is merged again when its lights changed, or any of
   them was published anew; a slot whose drawing changed is marked changed for the client. The C API's slots are the
@@ -642,8 +646,9 @@ the GPU check once it lands.
 ## Risks & open questions
 
 - **The light loop's GPU cost.** Each fragment tests every light slot whose box meets the view. Two players cost
-  little; the bound is `MAX_ACTORS`. Measured in task 3 with the most lights a test set can carry; if it shows,
-  slots are binned by screen tile in the core.
+  little; the bound is `MAX_ACTORS`. Measured in task 3: seven carriers in view were over the budgets, and lights
+  that overlap are now merged on the CPU (D-DM4OXZNMGQ7R2LQA, "Merging" above), which put seven at the budget line
+  rather than inside it. Making a grid that covers the view cheaper on the GPU is still open, B-WW25B7AYDF52GNDP.
 - **Publication latency.** A grid is a worker job behind the mesh jobs; while a join streams chunks it may wait
   longer. Task 3 measures it with carriers walking while the held volume streams; whether a pump or two reads as lag
   is the owner's eye in play.
