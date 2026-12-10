@@ -15,10 +15,10 @@ refs:
 Mouse look turned the eye through the server's echo of the facing, so every turn lagged a round trip and the view stepped (task/mouse-look, U-VSP7N4LSHMMMQW4I; overarching review 33, finding 1). The owner played it on the demo and judged the feel good (drive-calls/2026-12-10-mouse-look, dert shelf).
 
 ## Decision
-The eye, the own body and the aim face the walk's local facing, which takes the server's facing once, at the join. The server stays the authority: it sets the facing from the input it receives. A server that sets the facing itself, a teleport or a respawn, must have the walk take it again; B-W4TQ5CVEYA62KRNH and B-WCS5BNFSZN6HY5B6 carry that.
+The eye, the own body and the aim face the walk's local facing, which takes the server's facing once, at the join. The server stays the authority: it sets the facing from the input it receives.
 
 ## Why
-TODO: why this option beat the alternatives, naming the alternatives.
+The echoed facing lags a round trip on every turn, which a mouse makes plain. Blending toward the echo would still lag and smear. Full client prediction with reconciliation is the general answer, but it is its own work (B-WCS5BNFSZN6HY5B6). The facing is the one thing the player sets alone, so a local facing costs nothing in authority. Without the seed at the join, a rejoin would reset where the player faced.
 
 ## Consequences
-TODO: what this makes easier, harder, or forbidden from now on.
+Any path where the server sets the facing itself must have the walk take it again: a teleport, a respawn, or prediction's corrections (B-W4TQ5CVEYA62KRNH, B-WCS5BNFSZN6HY5B6). Otherwise the eye and the server disagree until the next turn. A third-person camera turns from the same facing.

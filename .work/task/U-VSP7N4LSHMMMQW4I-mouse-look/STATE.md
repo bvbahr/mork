@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -78,3 +78,4 @@ Held for the owner's play on main (f8c91a09): feel, pointer cases, lock on click
 - 2026-12-10 merged f8c91a09 (check + suite green on the merge); harvest recorded: B-64ZSMWMD5FLKFPLA, B-GNGCRCL62SKUF27Q, B-C6LMKZAYII7TLV4Q, a note on B-VXMLRC5DXCKQLQL7
 - 2026-12-10 overarching review 33: reparented from slice/avatar (U-LZQRHTQUBT7L3MAF), whose scope leaves mouse look out, to milestone/shared-world; the eye's facing gains a decision line in Harvest; the pi outputs kept beside the unit
 - 2026-12-10 owner: mouse look good, pointer all fine, first-click lock kept
+- 2026-12-10 phase execute → finalize
