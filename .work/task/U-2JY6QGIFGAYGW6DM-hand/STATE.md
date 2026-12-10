@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - Input carries hand (a kit slot); the server applies it at the tick boundary; an empty slot empties the hand; the actor's wielded follows and every client sees it (a hand change seen by the other client)
   - a hand past kit_slots is refused by the C API (MorkResult_BadArgument) and, from a raw peer, ends the session as a malformed input with the field, value, bound and peer in the server log (a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log)
@@ -42,6 +41,7 @@ Held for the owner: choosing a slot in play and the second light's look, on the 
 - review fixes, keys: unit-test kit_keys_checks (a key past the joined kit, the code 0 and an unbound key choose nothing; 29 checks, 0 failed); client-test.sh hand-past-the-kit (--hand 8 against the base kit of 4: the client logs 'walk: slot 8 is past this world's kit of 4 slots: the hand stays' and reports OK, the server counts the session clean)
 - review fixes, server: pilot.rs a_refused_input_chooses_no_hand_as_it_makes_no_build (no room and too far: the choice is not kept); the sim asserts a seat holds its actor and character together instead of dropping a hand; protocol encode and keys.rs state why a hand never overflows and what guards the key codes
 - after the review fixes: mise run check passes; mise run test passes (726 tests, 726 passed, 5 skipped; unit-test 29 checks 0 failed; client-test hand-past-the-kit ok; 72 s of 120 s); CI run 48598444534 on cb3d9c84: linux success, windows success
+- owner, eyeball-hand sheet (2026-12-10): choose-hand ok, second-light-look ok, played on the demo at main d75e88cb
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,14 +50,14 @@ Held for the owner: choosing a slot in play and the second light's look, on the 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: an input carries a hand choice (an Option, one byte: 0 none, else the slot plus one), sent only when the player chooses, not the absolute slot every input: the hand stays the server's, kept across sessions with no client needing to know it, and a later server-side change of hand (an item used up, a script) never fights a client's stale idea of it
-- [ ] decision: a hand past the kit is judged in the session's input reader (server/src/session.rs#carry_inputs), not in the sim: a breach only content tells from a well-formed input, logged with field, value, bound and peer as declines are, so the sim takes only slots there are (server/src/characters.rs#Kits asserts it)
-- [ ] decision: content names keys through a table of names whose code is sokol's (core/src/content/keys.rs#key_code: digits and capital letters, the code the character typed), the generic mechanism B-VXMLRC5DXCKQLQL7 can grow for the walking keys
-- [ ] learning: the capi and server test binaries run one core per process; plain cargo test runs them on threads, and the first panic cascades into AlreadyLive in every later test, so run them through cargo nextest as scripts/test.sh does
-- [ ] backlog: the client's manual should name the kit slot keys (controls.kit_slot_keys, 1 to 9 by default); until a kit UI exists a change of hand shows only in the light carried
-- [ ] perf: the encoded input message (tag and body) grows by one byte, 41 to 42 bytes; the server adds one bound check an input; the pilot's queued input (net::server::Input) gains an Option<u8>
-- [ ] decision: the client binds slot keys up to MAX_KIT_SLOTS, not the kit's slots, with no content read at the key (client/src/kit_keys.c#kit_key_slot), and drops a choice past the joined kit at send (client/src/walk.c#walk_step; review 32, finding 1): client.json is the client's own and the kit is each world's, known only at the join, so a choice past it is the player's stale idea, never a reason to end the run
-- [ ] decision: a refused input's hand is dropped with it, as its build is (server/src/pilot.rs): the client hears the refusal by refused_seq and choosing again is the player's; keeping a choice until an input carrying it is accepted would need the client to track acknowledgements for the hand alone
+- [x] (D-TKTNTXRXZDPJEZTA) decision: an input carries a hand choice (an Option, one byte: 0 none, else the slot plus one), sent only when the player chooses, not the absolute slot every input: the hand stays the server's, kept across sessions with no client needing to know it, and a later server-side change of hand (an item used up, a script) never fights a client's stale idea of it
+- [x] (D-TKTNTXRXZDPJEZTA) decision: a hand past the kit is judged in the session's input reader (server/src/session.rs#carry_inputs), not in the sim: a breach only content tells from a well-formed input, logged with field, value, bound and peer as declines are, so the sim takes only slots there are (server/src/characters.rs#Kits asserts it)
+- [x] (D-UHPSJ722ZYLIDYK3) decision: content names keys through a table of names whose code is sokol's (core/src/content/keys.rs#key_code: digits and capital letters, the code the character typed), the generic mechanism B-VXMLRC5DXCKQLQL7 can grow for the walking keys
+- [x] (dropped: D-LBWFFPODJ6TRMWGB holds it) learning: the capi and server test binaries run one core per process; plain cargo test runs them on threads, and the first panic cascades into AlreadyLive in every later test, so run them through cargo nextest as scripts/test.sh does
+- [x] (done: the shelf's demo/client-manual.md, "Choosing what you hold") backlog: the client's manual should name the kit slot keys (controls.kit_slot_keys, 1 to 9 by default); until a kit UI exists a change of hand shows only in the light carried
+- [x] (in D-TKTNTXRXZDPJEZTA's Consequences) perf: the encoded input message (tag and body) grows by one byte, 41 to 42 bytes; the server adds one bound check an input; the pilot's queued input (net::server::Input) gains an Option<u8>
+- [x] (D-UHPSJ722ZYLIDYK3) decision: the client binds slot keys up to MAX_KIT_SLOTS, not the kit's slots, with no content read at the key (client/src/kit_keys.c#kit_key_slot), and drops a choice past the joined kit at send (client/src/walk.c#walk_step; review 32, finding 1): client.json is the client's own and the kit is each world's, known only at the join, so a choice past it is the player's stale idea, never a reason to end the run
+- [x] (D-TKTNTXRXZDPJEZTA) decision: a refused input's hand is dropped with it, as its build is (server/src/pilot.rs): the client hears the refusal by refused_seq and choosing again is the player's; keeping a choice until an input carrying it is accepted would need the client to track acknowledgements for the hand alone
 
 ## Log
 - 2026-12-10 initialized
