@@ -16,8 +16,8 @@ slow-timeout = { period = "10s", terminate-after = 12 }
 
 # The suite's run (scripts/test.sh): the default, and each test's time written for `harness
 # suite-times`, so that the suite's growth shows at every merge against main (D-XZPKTZAKR3B25SHE).
-# Kept to the suite, which names where nextest keeps it, as a store under the checkout would sit in
-# its tree: nextest places the file at suite/junit.xml in that store.
+# nextest writes it to suite/junit.xml in its store, which is in the checkout unless a tool config
+# names another place; test.sh names its run folder, so a hand run of the default profile writes none.
 [profile.suite.junit]
 path = "junit.xml"
 

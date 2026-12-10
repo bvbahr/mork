@@ -142,12 +142,17 @@ junit=$nextest_store/suite/junit.xml
 rm -f "$junit"
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 harness stamp begin "$run_dir/rust-tests.stamp" test $$
-step "rust tests" cargo nextest run --workspace --cargo-quiet --profile suite --tool-config-file "mork:$nextest_config"
+# The tests' times are shown after them, of a failed run too, when the slowest matter most;
+# scripts/suite-times.sh shows them against main's CI runs, as CI's job summary does at every merge.
+rust_tests() {
+    local status=0
+    cargo nextest run --workspace --cargo-quiet --profile suite --tool-config-file "mork:$nextest_config" || status=$?
+    [ ! -s "$junit" ] || harness suite-times "$junit"
+    return "$status"
+}
+step "rust tests" rust_tests
 # Ended as the suite's is: a governor or power line that changed is recorded, and fails nothing here.
 harness stamp-end "$run_dir/rust-tests.stamp" $$ 0 || exit $?
-# The tests' times, shown and not counted; scripts/suite-times.sh shows them against main's CI runs,
-# which CI's job summary does at every merge.
-harness suite-times "$junit"
 # nextest runs no doc tests; these are the code that must not compile (`content::Content`'s).
 step "rust doc tests" cargo test --doc --workspace --quiet
 step "client linux" scripts/client-test.sh linux

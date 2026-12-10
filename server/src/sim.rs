@@ -1127,9 +1127,9 @@ mod tests {
         assert_eq!(early_stats.load_overruns, 0); // wall: count
         // Ticks run back to back, and a load is due 8 ticks after it is sent; the builder's sleep never
         // wakes early, so each load takes it at least 3 ms, and load on the host slows its build as
-        // much as the ticks. The margin is the ticks': a tick of this walk took 8 µs at the median
-        // and 30 µs at most (deb15, 2026-12-10), so none would be late only if the ticking thread
-        // alone were slowed a hundredfold, to over 3 ms a tick for the whole walk.
+        // much as the ticks. The margin is the ticks': a tick of this one player's walk costs a small
+        // fraction of the sleep, so none would be late only if the ticking thread alone were slowed
+        // to over 3 ms a tick for the whole walk.
         // wall: guard
         assert!(late_stats.load_overruns > 0, "the slow threads fell behind the ticks, which waited for them");
         assert_eq!(late_stats.steps_stalled, early_stats.steps_stalled);

@@ -36,7 +36,7 @@ fn entries(ledger: &str) -> Result<Vec<Entry<'_>>, String> {
         } else if !line.is_empty() && !line.starts_with('#') {
             let (key, reason) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
             if reason.trim().is_empty() && !unjudged {
-                return Err(format!("line {number}: {key} gives no reason why no phase of a shared scenario holds it"));
+                return Err(format!("line {number}: {key} gives no reason why no shared scenario holds it"));
             }
             if !seen.insert(key) {
                 return Err(format!("line {number}: {key} is listed twice"));
@@ -48,13 +48,15 @@ fn entries(ledger: &str) -> Result<Vec<Entry<'_>>, String> {
 }
 
 /// The tests a `cargo nextest list --message-format json` listed as its filter's, each as the ledger
-/// keys it: its binary's name and its path.
+/// keys it: its binary's crate name, which is the binary's name with `_` for `-`, as the test reads it
+/// from `CARGO_CRATE_NAME`, and its path.
 fn listed_tests(list: &Value) -> Result<BTreeSet<String>, String> {
     let suites =
         list.get("rust-suites").and_then(Value::as_object).ok_or("the list is not nextest's: it has no rust-suites")?;
     let mut tests = BTreeSet::new();
     for suite in suites.values().filter(|suite| suite.get("status").and_then(Value::as_str) == Some("listed")) {
         let binary = suite.get("binary-name").and_then(Value::as_str).ok_or("a suite of the list names no binary")?;
+        let binary = binary.replace('-', "_");
         let cases = suite.get("testcases").and_then(Value::as_object).ok_or("a suite of the list has no testcases")?;
         for (path, case) in cases {
             if case.pointer("/filter-match/status").and_then(Value::as_str) == Some("matches") {
@@ -92,6 +94,8 @@ mod tests {
             "mesh_job::bench": {"filter-match": {"status": "mismatch"}}}},
         "mork-server::doll": {"binary-name": "doll", "status": "listed", "testcases": {
             "a_watcher": {"filter-match": {"status": "matches"}}}},
+        "mork-server::two-words": {"binary-name": "two-words", "status": "listed", "testcases": {
+            "a": {"filter-match": {"status": "matches"}}}},
         "mork-core": {"binary-name": "mork_core", "status": "skipped", "testcases": {}}}}"#;
 
     fn checked(ledger: &str) -> Result<String, String> {
@@ -117,7 +121,7 @@ mod tests {
             checked("## before 2026-12-10, not judged\nworld::dig::eight\n## since\ndoll::a_watcher\n").unwrap_err();
         assert_eq!(
             said,
-            "ledger: servers.txt: line 4: doll::a_watcher gives no reason why no phase of a shared scenario holds it"
+            "ledger: servers.txt: line 4: doll::a_watcher gives no reason why no shared scenario holds it"
         );
         assert!(checked("doll::a_watcher\n").is_err(), "a line before any heading is not the seed's");
     }
@@ -137,6 +141,7 @@ mod tests {
             "ledger: servers.txt: it names tests there are not, to remove from it: world::gone, world::mesh_job::bench"
         );
         assert!(checked("## since\nworld::dig::eight one\n").is_ok());
+        assert!(checked("## since\ntwo_words::a one\n").is_ok(), "keyed by the crate's name, as the test reads it");
         let mut out = Vec::new();
         assert!(check("servers.txt", "", "{}", &mut out).is_err(), "a list that is not nextest's");
     }

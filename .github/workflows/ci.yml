@@ -105,9 +105,14 @@ jobs:
           path: ${{ env.RUN_DIR }}/nextest/suite/junit.xml
           if-no-files-found: warn
           retention-days: 30
+      # Shown, not gated: a failure here is marked on the step and fails neither the job nor the
+      # steps after it. The summary goes to the log too, which `gh run view --log` reads, as no API
+      # gives a job's summary; `shell: bash` adds pipefail, so the script's failure passes tee.
       - name: Test times against main
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        run: mise exec -- scripts/suite-times.sh "$RUN_DIR/nextest/suite/junit.xml" >> "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
+        shell: bash
+        run: mise exec -- scripts/suite-times.sh "$RUN_DIR/nextest/suite/junit.xml" | tee -a "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Pinned assets

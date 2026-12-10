@@ -119,7 +119,12 @@ impl Main {
 
 /// A row's figure against main's: the change, or what main lacks.
 fn change(now: f64, main: Option<f64>) -> String {
-    main.map_or_else(|| "new".to_owned(), |main| format!("{:+.1}", now - main))
+    main.map_or_else(|| "new".to_owned(), |main| seconds_change(now - main))
+}
+
+/// A change in seconds to a tenth, signed; one that rounds to nothing reads +0.0, not -0.0.
+fn seconds_change(change: f64) -> String {
+    format!("{:+.1}", (change * 10.0).round() / 10.0 + 0.0)
 }
 
 /// Writes the summary of `run` against `main`'s runs, newest first, as Markdown, which reads on a
@@ -131,7 +136,7 @@ fn summary(run: &Times, main: &Main, out: &mut dyn Write) -> Done {
         writeln!(
             out,
             "Against main: its newest run for the tests' count and the tests added and removed, the median of its \
-             last {} for times.\n",
+             last {} for times. A branch behind main shows main's newer tests as removed.\n",
             main.0.len()
         )?;
         writeln!(out, "| | this run | main | change |\n|---|---|---|---|")?;
@@ -139,7 +144,7 @@ fn summary(run: &Times, main: &Main, out: &mut dyn Write) -> Done {
         let count_change = run.len() as f64 - newest.len() as f64;
         writeln!(out, "| tests | {} | {} | {count_change:+} |", run.len(), newest.len())?;
         let main_total = main.total().unwrap_or_default();
-        writeln!(out, "| test-seconds | {total:.1} | {main_total:.1} | {:+.1} |\n", total - main_total)?;
+        writeln!(out, "| test-seconds | {total:.1} | {main_total:.1} | {} |\n", seconds_change(total - main_total))?;
     } else {
         writeln!(out, "No run of main to hold this one against.\n")?;
         writeln!(out, "{} tests, {total:.1} test-seconds.\n", run.len())?;
@@ -245,6 +250,13 @@ mod tests {
         assert_eq!(median(vec![]), None);
         assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
         assert_eq!(median(vec![4.0, 1.0, 3.0, 2.0]), Some(2.5));
+    }
+
+    #[test]
+    fn a_change_that_rounds_to_nothing_has_no_sign_of_its_own() {
+        assert_eq!(seconds_change(-0.04), "+0.0");
+        assert_eq!(seconds_change(-0.06), "-0.1");
+        assert_eq!(seconds_change(1.25), "+1.3");
     }
 
     #[test]
