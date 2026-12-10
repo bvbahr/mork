@@ -2937,8 +2937,9 @@ mod tests {
     /// all are published (slice/night DESIGN part 3, "Merging"): each light is drawn once, alone or in
     /// the one merged grid that holds it, and a merged grid is the brightest of its lights' grids voxel
     /// by voxel and their pooled copies, so that the picture is the one the lights drawn apart make.
-    /// Each grid holds at most the lights whose eyes are two either side of its own along the row, and
-    /// so `grids` of them, when said, is how many are drawn: the row in slot order is drawn as 7.
+    /// A grid holds at most five of the row's lights, whose lit voxels span 12 + 15 of its 29, and so
+    /// `grids`, when said, is how many are drawn: the row in slot order is drawn as six of five and
+    /// the last alone.
     #[allow(unsafe_code)]
     fn drawn_merged(replica: &Replica, grids: Option<usize>) {
         use crate::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, grid_index, pool};

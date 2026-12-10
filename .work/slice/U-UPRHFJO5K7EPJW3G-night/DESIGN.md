@@ -312,18 +312,22 @@ brightest channel is never below the brightest source drawn alone.
 
 **Merging: fewer lights for the GPU** (the owner's crowd call, crowd-fix = merge-on-cpu). Lights that overlap are
 drawn as one, merged on the CPU, so the GPU shades fewer grids where carriers crowd. The rule
-(`core/src/replica/lights.rs#fits`, `#merge_lights`):
+(`core/src/replica/lights.rs#Lit`, `#merge_lights`):
 
-- **What overlaps**: two carried lights of exactly one colour, where every voxel the second lights fits the first's
-  grid. A light of level `L` lights the voxels within `L - 1` of its eye on each axis and its eye is its grid's
-  centre, so it fits when, on each axis, the distance between the two eyes plus `L - 1` is at most `CARRIED_REACH`:
-  two glowsticks (level 8) merge with their eyes up to 7 voxels apart on every axis. Lights of other colours are never
-  merged, since the picture's brightest channel of two colours is not one colour's; a dark light is left alone.
-- **Which lead**: each round, the light that holds the most of the lights not yet merged leads them, the lowest slot
-  of those holding as many, until none holds another. It is deterministic and greedy, not the fewest grids possible.
-- **Position and intensity**: the merged light is the lead's: its corner, the shared colour, and the brightest level
-  of its lights. Its grid is, voxel by voxel, the brightest of the lights' grids, each shifted by the distance from
-  its corner to the lead's, and its pooled copies are pooled from that grid as a job pools its own. Within one colour
+- **What overlaps**: carried lights of exactly one colour whose lit voxels together fit one grid. A light of level
+  `L` lights the voxels within `L - 1` of its eye on each axis (its grid's centre), a box `2L - 1` across; lights
+  overlap when the box holding all of theirs is at most `CARRIED_GRID_SIDE` (29) on every axis: glowsticks (level
+  8, 15 across) merge while their eyes are within 14 voxels of each other on every axis. Lights of other colours are
+  never merged, since the picture's brightest channel of two colours is not one colour's; a dark light is left
+  alone.
+- **Which merge**: a group grows from each light by the nearest light left (by the largest axis of the eyes'
+  distance, then the first slot) whose lit box still fits with the group's, each tried once; the largest group is
+  merged, the first slot's on a tie, and the rest are grouped again until no group holds two. Deterministic and
+  greedy, not the fewest grids possible; the group's first light leads it and its slot holds the merged grid.
+- **Position and intensity**: the merged grid is centred on the box its lights light (its lowest corner the box's,
+  less half the spare voxels on each axis, rounded down), in the shared colour, at the brightest level of its lights.
+  Its grid is, voxel by voxel, the brightest of the lights' grids, each shifted from its own corner to the merged
+  one, and its pooled copies are pooled from that grid as a job pools its own. Within one colour
   the picture already takes the brightest of the lights' levels at each voxel, so the merged grid draws exactly the
   picture its lights drawn apart draw: nothing darker, nothing brighter, and a light that overlaps none is drawn as
   before.
