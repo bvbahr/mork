@@ -128,10 +128,10 @@ static const char *const TERRAIN_VS =
    lit it from. A point on the edge between two squares of a face, as where a floor meets a wall,
    takes the voxels in front of both, so rounding never lights it from the wrong one alone; on a
    face of every voxel those are among the blend's four, so a light costs four reads of its grid.
-   A light whose lit voxels are all farther from the face than its reads reach, by their box or by
-   their distance from the grid's centre along the axes, is passed over without a read. The
-   rules are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line
-   and the picture to the sim. Where a carried light reaches, the hue is gathered over every source
+   A light is passed over without a read where the face lies farther from its grid's centre voxel,
+   counted along the axes, than its farthest lit voxel does by more than the reads reach. The rules
+   are copied in core/src/world/mesh.rs's tests, which hold them to this source line by line and
+   the picture to the sim. Where a carried light reaches, the hue is gathered over every source
    (`carried_tint`); by day under white sky light that leaves the picture as it was wherever the
    carried light is dimmer than the sky, and adds it where it is brighter. The world voxel is
    rebuilt from `v_seen` and the camera's offset, and the quad's step rides in `v_block`'s high bits,
@@ -314,10 +314,12 @@ static sg_pipeline make_pipeline(void)
         },
         .label = "terrain shader",
     });
+    /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
+       one depth, and its own faces never overlap at one. */
     return sg_make_pipeline(&(sg_pipeline_desc){
         .shader = shader,
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
-        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = 1,
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .cull_mode = SG_CULLMODE_BACK,
@@ -391,10 +393,12 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
     renderer->changed = malloc(list_bytes);
     renderer->drawn_runs = malloc(drawn_bytes);
     renderer->live_pages = malloc(list_bytes);
+    renderer->seen_pages = malloc((size_t)page_count * sizeof *renderer->seen_pages);
+    renderer->seen_order = malloc(list_bytes);
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
     renderer->page_headers = malloc(header_bytes);
     if (renderer->changed == nullptr || renderer->drawn_runs == nullptr || renderer->live_pages == nullptr
-        || renderer->page_headers == nullptr) {
+        || renderer->seen_pages == nullptr || renderer->seen_order == nullptr || renderer->page_headers == nullptr) {
         fprintf(stderr, "terrain: no memory for the lists of pages and their headers\n");
         return false;
     }
@@ -429,6 +433,8 @@ void terrain_shutdown(TerrainRenderer *renderer)
     free(renderer->changed);
     free(renderer->drawn_runs);
     free(renderer->live_pages);
+    free(renderer->seen_pages);
+    free(renderer->seen_order);
     free(renderer->page_headers);
     memset(renderer, 0, sizeof *renderer);
 }
@@ -480,25 +486,48 @@ static uint32_t facing_eye(const float low[3], const float high[3])
 }
 
 /* Lists in `renderer->drawn_runs` the runs of the live pages whose chunk `camera` may see and that
-   hold a face that may point at it; returns how many. */
+   hold a face that may point at it, nearest ring of chunks first, so that the depth test hides a
+   face behind a nearer one before its fragments are shaded; returns how many. A count of each ring
+   orders them in two passes, which a comparison sort of thousands of pages each frame would not. */
 static uint32_t list_seen(TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
     Frustum frustum;
     camera_frustum(camera, aspect, &frustum);
-    uint32_t count = 0;
+    /* How many pages lie in the rings nearer than each, then where the next of each ring goes. */
+    uint32_t starts[TERRAIN_RINGS + 1] = { 0 };
+    uint32_t seen = 0;
     for (uint32_t at = 0; at < renderer->live_count; at++) {
         uint32_t page = renderer->live_pages[at];
         const int32_t *header = &renderer->page_headers[(size_t)page * HEADER_INTS];
         float low[3], high[3];
+        uint32_t ring = 0;
         for (int axis = 0; axis < 3; axis++) {
-            low[axis] = (float)(header[axis] - camera->eye.chunk[axis]) * (float)MORK_CHUNK_EDGE_METRES
-                      - camera->eye.offset[axis];
+            int32_t chunks = header[axis] - camera->eye.chunk[axis];
+            low[axis] = (float)chunks * (float)MORK_CHUNK_EDGE_METRES - camera->eye.offset[axis];
             high[axis] = low[axis] + (float)MORK_CHUNK_EDGE_METRES;
+            uint32_t across = (uint32_t)(chunks < 0 ? -chunks : chunks);
+            ring = across > ring ? across : ring;
         }
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
         }
-        uint32_t facing = facing_eye(low, high);
+        /* The last ring catches every page past it (TERRAIN_RINGS). */
+        ring = ring < TERRAIN_RINGS ? ring : TERRAIN_RINGS - 1;
+        starts[ring + 1]++;
+        renderer->seen_pages[seen++] =
+            (TerrainSeenPage){ .page = page, .ring = ring, .facing = facing_eye(low, high) };
+    }
+    for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
+        starts[ring + 1] += starts[ring];
+    }
+    for (uint32_t at = 0; at < seen; at++) {
+        renderer->seen_order[starts[renderer->seen_pages[at].ring]++] = at;
+    }
+    uint32_t count = 0;
+    for (uint32_t at = 0; at < seen; at++) {
+        const TerrainSeenPage *seen_page = &renderer->seen_pages[renderer->seen_order[at]];
+        uint32_t page = seen_page->page, facing = seen_page->facing;
+        const int32_t *header = &renderer->page_headers[(size_t)page * HEADER_INTS];
         uint32_t facings = (uint32_t)header[3] >> MORK_PAGE_COUNT_BITS;
         for (uint32_t run = 0; run < PAGE_RUNS; run++) {
             if ((facings >> (run * MORK_FACES) & FACINGS_MASK & facing) != 0) {
