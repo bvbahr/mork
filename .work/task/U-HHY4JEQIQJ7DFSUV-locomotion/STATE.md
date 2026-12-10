@@ -72,3 +72,4 @@ Shots from a second client on task/locomotion-shots: scripts/walkers.sh, drawn i
 - 2026-12-10 shots from a second client: scripts/walkers.sh, held keys for the headless client; doll-close retired
 - 2026-12-10 review fixes: player_join empties its log before its player starts (log_fresh), with a regression test in client-test.sh; evidence linked through dert
 - 2026-12-10 merged main (task/content-cache, task/day); CI 48475235607 green at f742ed90, its shots linked
+- 2026-12-10 budget_run_measures reads bundle-run.sh's lists whole (budget_run_listed): grep -q closed the pipe on the longer list after the merge, and pipefail failed the stand-in deploy in measure-test 1 time in 8

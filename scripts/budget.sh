@@ -88,11 +88,18 @@ budget_wait_quiet() {
 # doll-grounded among them, is neither waited for nor judged: its failure is its own, and it is never
 # void. A name that is not one of bundle-run.sh's runs ends the caller (exit 2).
 budget_run_measures() {
-    "${here:?budget_run_measures needs env.sh}/scripts/bundle-run.sh" --list | grep -qxF -- "$1" \
+    budget_run_listed --list "$1" \
         || { echo "budget_run_measures: '$1' is not one of bundle-run.sh's runs" >&2; exit 2; }
-    "$here/scripts/bundle-run.sh" --measurements | grep -qxF -- "$1" || return 1
+    budget_run_listed --measurements "$1" || return 1
     [ -z "${MORK_DISPLAY:-}" ] && [ "${MORK_SOFTWARE_RENDER:-}" = 1 ] || return 0
-    ! "$here/scripts/bundle-run.sh" --drawn | grep -qxF -- "$1"
+    ! budget_run_listed --drawn "$1"
+}
+
+# budget_run_listed <bundle-run.sh's list option> <run>: whether bundle-run.sh's list of that option
+# names the run. grep reads the whole list, not -q: one that stops at its match closes the pipe while
+# bundle-run.sh may still be printing, which pipefail would take for the list's failure.
+budget_run_listed() {
+    "${here:?budget_run_listed needs env.sh}/scripts/bundle-run.sh" "$1" | grep -xF -- "$2" > /dev/null
 }
 
 # The gate, the one way a run of bundle-run.sh's waits and is judged (D-I3IQ65MTM54VNXKW), which the
