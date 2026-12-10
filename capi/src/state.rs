@@ -40,6 +40,7 @@ use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, MorkContent};
 use crate::remotes::Easing;
+use crate::sky::{Clock, MorkSky};
 use crate::timings::{MorkTiming, Timings};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
@@ -488,6 +489,12 @@ pub struct MorkView {
     /// Tick datagrams received this session, and the highest tick number among them.
     pub ticks_received: u64,
     pub last_server_tick: u64,
+    /// The client's now: the newest server tick heard, of the welcome, a `Tick` or an actors frame
+    /// (`sky::Clock`); what inputs are stamped after and the sky is of. 0 before a welcome.
+    pub clock_tick: u64,
+    /// The sky of `clock_tick`, exactly; before a welcome, the one a new world of the held content
+    /// starts under, and all zero while none is held.
+    pub sky: MorkSky,
     /// The terrain seed from the server's welcome; 0 before.
     pub terrain_seed: u64,
     /// The actor the player is among those the server tells of, and how many ticks past the
@@ -545,6 +552,10 @@ pub struct CoreApi {
     /// The tick of the actors frame being heard, which the player's state is as of once the
     /// frame's own actor has come too.
     frame_tick: u64,
+    /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
+    /// tick 0, from its welcome: with the content's day, the sky.
+    clock: Clock,
+    game_time_at_start_ms: u64,
     timings: &'static Timings,
     pump: MorkPumpLimits,
     /// The player's known servers, until shutdown releases them with the rest of the heap.
@@ -648,6 +659,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             frame_tick: 0,
+            clock: Clock::default(),
+            game_time_at_start_ms: 0,
             timings,
             pump: config.pump,
             pins: Some(pins.clone()),
@@ -978,6 +991,13 @@ impl CoreApi {
         }
     }
 
+    /// Drops every `Tick` datagram from now on, or no more of them, as if each were lost: how a
+    /// scripted client loses them alone, which the C API does not offer.
+    #[cfg(feature = "test-inputs")]
+    pub fn ignore_ticks(&self, ignore: bool) {
+        self.shared.ignore_ticks(ignore);
+    }
+
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
@@ -1029,7 +1049,7 @@ impl CoreApi {
         if !self.shared.send_command(Command::Connect { address, local: &content.identity }) {
             return MorkResult::QueueFull;
         }
-        self.view = MorkView { state: MorkConnState::Connecting, ..MorkView::idle(self.view.pumps) };
+        self.start_view(MorkConnState::Connecting);
         MorkResult::Ok
     }
 
@@ -1083,7 +1103,7 @@ impl CoreApi {
             return MorkResult::QueueFull;
         }
         // The session before is over: its server, decline and key are no longer the view's.
-        self.view = MorkView { state: MorkConnState::Forgetting, ..MorkView::idle(self.view.pumps) };
+        self.start_view(MorkConnState::Forgetting);
         MorkResult::Ok
     }
 
@@ -1134,15 +1154,36 @@ impl CoreApi {
         }
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
+        self.clock.hear(self.view.last_server_tick);
+        self.view.clock_tick = self.clock.tick();
+        self.view.sky = self.sky();
         if let Some(link) = &self.link {
             self.view.link = link.snapshot();
         }
     }
 
+    /// The sky of the clock's tick, once a server has welcomed the client; the start of the held
+    /// content's day before; nothing while no content is held.
+    fn sky(&self) -> MorkSky {
+        match (self.actors.day(), self.view.server_tick_hz) {
+            (None, _) => MorkSky::default(),
+            (Some(day), 0) => MorkSky::at_start(day),
+            (Some(day), tick_hz) => MorkSky::at(day, self.game_time_at_start_ms, tick_hz, self.view.clock_tick),
+        }
+    }
+
+    /// Shows `state` with nothing of the session before: its server, decline, key and clock.
+    fn start_view(&mut self, state: MorkConnState) {
+        self.view = MorkView { state, ..MorkView::idle(self.view.pumps) };
+        self.clock = Clock::default();
+    }
+
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks } => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms } => {
                 self.view.server_tick_hz = tick_hz;
+                self.clock = Clock::welcomed(tick);
+                self.game_time_at_start_ms = game_time_at_start_ms;
                 self.view.join_tick = tick;
                 self.view.terrain_seed = terrain_seed;
                 self.view.player_actor = u32::from(actor);
@@ -1171,6 +1212,7 @@ impl CoreApi {
             }
             Event::ActorsFrame { header, count } => {
                 self.frame_tick = header.tick;
+                self.clock.hear(header.tick);
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
@@ -1213,6 +1255,8 @@ impl MorkView {
             join_tick: 0,
             ticks_received: 0,
             last_server_tick: 0,
+            clock_tick: 0,
+            sky: MorkSky::default(),
             terrain_seed: 0,
             player_actor: 0,
             input_lead_ticks: 0,

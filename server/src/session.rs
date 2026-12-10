@@ -99,9 +99,15 @@ async fn seat_asked(player: Fingerprint, shared: &Shared) -> Option<Outcome> {
 
 /// Welcomes the client to its seat, then carries its two streams until it leaves.
 async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, actor: u16) -> SessionEnd {
-    let content = &shared.options.content;
-    let welcome =
-        session.welcome(content.tick_hz, tick, content.world.terrain_seed, actor, content.players.input_lead_ticks);
+    let (options, content) = (&shared.options, &shared.options.content);
+    let welcome = session.welcome(
+        content.tick_hz,
+        tick,
+        content.world.terrain_seed,
+        actor,
+        content.players.input_lead_ticks,
+        options.game_time_at_start_ms,
+    );
     if welcome.await.is_err() {
         return SessionEnd::Lost;
     }

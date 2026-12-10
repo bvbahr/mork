@@ -81,6 +81,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         blocks: shared.table(),
         worldgen: shared.worldgen(),
         habitus_table: shared.actors().habitus_table(),
+        game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,
