@@ -41,6 +41,41 @@ static void exclude_the_rest(ImWchar excluded[static 2 * (UI_GLYPH_RANGES + 1) +
     excluded[n] = 0;
 }
 
+static ImVec4 style_colour(const float colour[4])
+{
+    return (ImVec4){ colour[0], colour[1], colour[2], colour[3] };
+}
+
+/* The look's alone: the backing's colour is each line of the window's own text's too, at its own
+   opacity (screen_text.h). */
+void ui_render_style(const MorkUiLook *look)
+{
+    ImGuiStyle *style = igGetStyle();
+    ImVec4 *colours = style->Colors;
+    const MorkWindowColours *parts = &look->window_colours;
+    colours[ImGuiCol_WindowBg] = style_colour(look->window_backing);
+    colours[ImGuiCol_Text] = style_colour(parts->text);
+    colours[ImGuiCol_Border] = style_colour(parts->border);
+    colours[ImGuiCol_Separator] = style_colour(parts->separator);
+    colours[ImGuiCol_TitleBg] = style_colour(parts->title_bar);
+    colours[ImGuiCol_TitleBgActive] = style_colour(parts->title_bar_focused);
+    colours[ImGuiCol_Button] = style_colour(parts->button);
+    colours[ImGuiCol_ButtonHovered] = style_colour(parts->button_hovered);
+    colours[ImGuiCol_ButtonActive] = style_colour(parts->button_pressed);
+    colours[ImGuiCol_ResizeGrip] = style_colour(parts->resize_grip);
+    colours[ImGuiCol_ResizeGripHovered] = style_colour(parts->resize_grip_hovered);
+    colours[ImGuiCol_ResizeGripActive] = style_colour(parts->resize_grip_pressed);
+    /* Dear ImGui draws a window's edge in its separator's hovered and held colours while the edge
+       resizes it; a separator node is never dragged, so these are the edge's alone. */
+    colours[ImGuiCol_SeparatorHovered] = style_colour(parts->resize_edge_hovered);
+    colours[ImGuiCol_SeparatorActive] = style_colour(parts->resize_edge_pressed);
+    colours[ImGuiCol_ScrollbarBg] = style_colour(parts->scrollbar);
+    colours[ImGuiCol_ScrollbarGrab] = style_colour(parts->scrollbar_grab);
+    colours[ImGuiCol_ScrollbarGrabHovered] = style_colour(parts->scrollbar_grab_hovered);
+    colours[ImGuiCol_ScrollbarGrabActive] = style_colour(parts->scrollbar_grab_pressed);
+    style->DisabledAlpha = look->disabled_opacity;
+}
+
 bool ui_render_configure(const MorkUiLook *look)
 {
     ImGuiIO *io = igGetIO();
@@ -68,10 +103,7 @@ bool ui_render_configure(const MorkUiLook *look)
         return false;
     }
     io->FontDefault = font;
-    /* The windows' backing; each line of the window's own text has the same colour at its own
-       opacity (screen_text.h). */
-    const float *backing = look->window_backing;
-    igGetStyle()->Colors[ImGuiCol_WindowBg] = (ImVec4){ backing[0], backing[1], backing[2], backing[3] };
+    ui_render_style(look);
     /* Every glyph is baked now, at the one size and density the text is drawn at (the window is not
        high-DPI, so its density is 1), so the atlas is whole before the first frame and never grows
        in play, whatever a script writes: a codepoint outside the set marks the glyph index, which

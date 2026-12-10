@@ -61,18 +61,21 @@ pub struct UiContent {
 /// The longest any length of the UI's look may be: past it a margin or a gap is off the screen.
 pub const MAX_UI_LOOK_PX: u32 = 4096;
 
-/// A backing's opacity when nothing behind it shows through.
-pub const OPAQUE_UI_BACKING_PERCENT: u32 = 100;
+/// An opacity of the look when nothing behind shows through.
+pub const OPAQUE_UI_PERCENT: u32 = 100;
 
-/// How the client draws text, and what it draws around whatever the script draws, in pixels: the
-/// height of every text the client draws, the UI's and the window's alike, in its one font; the
-/// backing of the UI's windows and of each line of the window's own text, one colour (sRGB) at an
-/// opacity for each, as a window hides what is behind it and a line as little of the world as it
-/// can; where a window the script did not place opens, and how far
-/// each next one steps from it; the script's error, its margin from the screen's bottom left
-/// corner, the width it wraps at, and its colour (sRGB); and the height of a space node that names
-/// none.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+/// The look of the HUD and the UI's windows, the whole of it (D-3UEHKHOBQGEXZVHF): the client's
+/// drawing holds no colour, mark or opacity of its own. Lengths are in pixels, colours sRGB.
+///
+/// The height of every text the client draws, the UI's and the window's alike, in its one font; the
+/// backing of the UI's windows and of each line of the window's own text, one colour at an opacity
+/// for each, as a window hides what is behind it and a line as little of the world as it can; where
+/// a window the script did not place opens, and how far each next one steps from it; the script's
+/// error, its margin from the screen's bottom left corner, the width it wraps at, and its colour;
+/// the height of a space node that names none; the colour of the window's own lines, and of the
+/// line that says how the visit ended; the crosshair; and the colours of a window's other parts, and
+/// the opacity a window or a button that cannot be pressed is drawn at.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UiLookContent {
     pub text_px: u32,
@@ -85,18 +88,120 @@ pub struct UiLookContent {
     pub error_wrap_px: u32,
     pub error_colour: [u8; 3],
     pub space_px: u32,
+    pub line_colour: [u8; 3],
+    pub visit_complete_colour: [u8; 3],
+    pub visit_failed_colour: [u8; 3],
+    pub crosshair: CrosshairContent,
+    pub window_colours: WindowColoursContent,
+    pub disabled_opacity_percent: u32,
+}
+
+/// The longest crosshair glyph, with its NUL: a mark of a few characters, never a line of text.
+pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
+
+/// The mark at the middle of the screen, where the player's eyes aim, while the player plays:
+/// whether it is drawn, the text it is drawn as in the client's font, with no backing, and its
+/// colour while a block is in reach and while none is.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CrosshairContent {
+    pub shown: bool,
+    pub glyph: String,
+    pub aimed: [u8; 3],
+    pub unaimed: [u8; 3],
+}
+
+impl CrosshairContent {
+    fn validate(&self) -> Result<(), String> {
+        // A crosshair that is not drawn says so by `shown`, never by a glyph that draws nothing.
+        let drawn = self.glyph.chars().any(|c| !c.is_whitespace());
+        if !drawn || self.glyph.len() >= MORK_CROSSHAIR_GLYPH_BYTES || self.glyph.chars().any(char::is_control) {
+            return Err(format!(
+                "glyph {:?} is not 1..{MORK_CROSSHAIR_GLYPH_BYTES} bytes of text without control characters that \
+                 draws something",
+                self.glyph
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A colour and how much of it covers what is behind it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UiColourContent {
+    pub colour: [u8; 3],
+    pub opacity_percent: u32,
+}
+
+/// The colours of the parts of a UI window besides its backing: its text; its border and the line a
+/// separator node draws; its title bar, and that of the window the player last used; a button at
+/// rest, under the pointer and held down; the grip that resizes a window the script sized, likewise;
+/// the edge of such a window, which resizes it too, under the pointer and held down (at rest it is
+/// the border); and the scrollbar of a sized window whose contents overflow it, its track and its grip at rest,
+/// under the pointer and held down.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WindowColoursContent {
+    pub text: UiColourContent,
+    pub border: UiColourContent,
+    pub separator: UiColourContent,
+    pub title_bar: UiColourContent,
+    pub title_bar_focused: UiColourContent,
+    pub button: UiColourContent,
+    pub button_hovered: UiColourContent,
+    pub button_pressed: UiColourContent,
+    pub resize_grip: UiColourContent,
+    pub resize_grip_hovered: UiColourContent,
+    pub resize_grip_pressed: UiColourContent,
+    pub resize_edge_hovered: UiColourContent,
+    pub resize_edge_pressed: UiColourContent,
+    pub scrollbar: UiColourContent,
+    pub scrollbar_grab: UiColourContent,
+    pub scrollbar_grab_hovered: UiColourContent,
+    pub scrollbar_grab_pressed: UiColourContent,
+}
+
+impl WindowColoursContent {
+    /// Each part's name, as its key in the file, and its colour.
+    pub fn named(&self) -> [(&'static str, UiColourContent); 17] {
+        [
+            ("text", self.text),
+            ("border", self.border),
+            ("separator", self.separator),
+            ("title_bar", self.title_bar),
+            ("title_bar_focused", self.title_bar_focused),
+            ("button", self.button),
+            ("button_hovered", self.button_hovered),
+            ("button_pressed", self.button_pressed),
+            ("resize_grip", self.resize_grip),
+            ("resize_grip_hovered", self.resize_grip_hovered),
+            ("resize_grip_pressed", self.resize_grip_pressed),
+            ("resize_edge_hovered", self.resize_edge_hovered),
+            ("resize_edge_pressed", self.resize_edge_pressed),
+            ("scrollbar", self.scrollbar),
+            ("scrollbar_grab", self.scrollbar_grab),
+            ("scrollbar_grab_hovered", self.scrollbar_grab_hovered),
+            ("scrollbar_grab_pressed", self.scrollbar_grab_pressed),
+        ]
+    }
 }
 
 impl UiLookContent {
     fn validate(&self) -> Result<(), String> {
         between("text_px", self.text_px, MIN_UI_TEXT_PX, MAX_UI_TEXT_PX)?;
-        between("window_backing_opacity_percent", self.window_backing_opacity_percent, 0, OPAQUE_UI_BACKING_PERCENT)?;
-        between("line_backing_opacity_percent", self.line_backing_opacity_percent, 0, OPAQUE_UI_BACKING_PERCENT)?;
+        between("window_backing_opacity_percent", self.window_backing_opacity_percent, 0, OPAQUE_UI_PERCENT)?;
+        between("line_backing_opacity_percent", self.line_backing_opacity_percent, 0, OPAQUE_UI_PERCENT)?;
         between("first_window_px", self.first_window_px, 0, MAX_UI_LOOK_PX)?;
         between("window_cascade_px", self.window_cascade_px, 0, MAX_UI_LOOK_PX)?;
         between("error_margin_px", self.error_margin_px, 0, MAX_UI_LOOK_PX)?;
         within("error_wrap_px", self.error_wrap_px, MAX_UI_LOOK_PX)?;
-        between("space_px", self.space_px, 0, MAX_UI_LOOK_PX)
+        between("space_px", self.space_px, 0, MAX_UI_LOOK_PX)?;
+        self.crosshair.validate().map_err(|why| format!("crosshair.{why}"))?;
+        for (name, part) in self.window_colours.named() {
+            between(&format!("window_colours.{name}.opacity_percent"), part.opacity_percent, 0, OPAQUE_UI_PERCENT)?;
+        }
+        between("disabled_opacity_percent", self.disabled_opacity_percent, 0, OPAQUE_UI_PERCENT)
     }
 }
 
@@ -196,20 +301,52 @@ mod tests {
         assert_eq!(sized(past), Err(format!("look.text_px {past} is outside {MIN_UI_TEXT_PX}..={MAX_UI_TEXT_PX}")));
     }
 
-    #[test]
-    fn a_backing_s_opacity_is_a_percentage() {
+    /// The base UI content with `change` made to its JSON, parsed.
+    fn changed(change: impl FnOnce(&mut serde_json::Value)) -> Result<UiContent, String> {
         let base = std::fs::read_to_string(base().join(UiContent::FILE)).expect("the base UI content");
-        for key in ["window_backing_opacity_percent", "line_backing_opacity_percent"] {
-            let backed = |percent: u32| {
-                let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
-                values["look"][key] = percent.into();
-                UiContent::parse(&values.to_string())
+        let mut values: serde_json::Value = serde_json::from_str(&base).expect("the file is JSON");
+        change(&mut values);
+        UiContent::parse(&values.to_string())
+    }
+
+    #[test]
+    fn every_opacity_of_the_look_is_a_percentage() {
+        let parts =
+            changed(|_| {}).expect("the base UI content parses").look.window_colours.named().map(|(name, _)| name);
+        let keys = ["window_backing_opacity_percent", "line_backing_opacity_percent", "disabled_opacity_percent"]
+            .map(|key| vec![key.to_owned()])
+            .into_iter()
+            .chain(parts.map(|part| vec!["window_colours".to_owned(), part.to_owned(), "opacity_percent".to_owned()]));
+        for key in keys {
+            let opaque = |percent: u32| {
+                changed(|values| {
+                    let field = key.iter().fold(&mut values["look"], |at, step| &mut at[step.as_str()]);
+                    *field = percent.into();
+                })
             };
-            assert!(backed(0).is_ok());
-            assert!(backed(OPAQUE_UI_BACKING_PERCENT).is_ok());
-            let past = OPAQUE_UI_BACKING_PERCENT + 1;
-            assert_eq!(backed(past), Err(format!("look.{key} {past} is outside 0..={OPAQUE_UI_BACKING_PERCENT}")));
+            assert!(opaque(0).is_ok());
+            assert!(opaque(OPAQUE_UI_PERCENT).is_ok());
+            let past = OPAQUE_UI_PERCENT + 1;
+            let name = key.join(".");
+            assert_eq!(opaque(past), Err(format!("look.{name} {past} is outside 0..={OPAQUE_UI_PERCENT}")));
         }
+    }
+
+    #[test]
+    fn a_crosshair_glyph_is_a_short_mark_that_draws_something() {
+        let glyph = |glyph: &str| changed(|values| values["look"]["crosshair"]["glyph"] = glyph.into());
+        assert!(glyph("+").is_ok());
+        assert!(glyph("[ ]").is_ok());
+        assert!(glyph("·").is_ok());
+        assert!(glyph(&"+".repeat(MORK_CROSSHAIR_GLYPH_BYTES - 1)).is_ok());
+        assert!(
+            glyph(&"+".repeat(MORK_CROSSHAIR_GLYPH_BYTES)).is_err_and(|why| why.starts_with("look.crosshair.glyph"))
+        );
+        assert!(glyph("").is_err());
+        assert!(glyph("  ").is_err(), "a crosshair that is not drawn says so by `shown`");
+        assert!(glyph("+\n").is_err());
+        let hidden = changed(|values| values["look"]["crosshair"]["shown"] = false.into());
+        assert!(hidden.is_ok_and(|ui| !ui.look.crosshair.shown));
     }
 
     #[test]
