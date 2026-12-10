@@ -51,8 +51,11 @@ use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::{Scratch, thread_live_bytes};
 
-/// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
-pub const STEP_LIMIT: Duration = Duration::from_secs(20);
+/// Longest any scenario step may take; a step that needs more is a hang, not a slow link. It is a
+/// hang guard, far above any step's time on a loaded host or a shared runner, never a bound on how
+/// fast a step is (slice/test-shape, which replaces it with the suite's one hang guard; at 20 s it
+/// was twice the join among seven's 10 to 11 s on CI and aborted it).
+pub const STEP_LIMIT: Duration = Duration::from_secs(60);
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Where this process's scenarios keep their crash log. The hook aborts the process after writing
