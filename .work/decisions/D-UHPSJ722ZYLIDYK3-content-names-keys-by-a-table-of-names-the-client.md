@@ -6,6 +6,7 @@ read_if:
   - you change how kit slot keys are bound or judged
 refs:
   - core/src/content/keys.rs#key_code
+  - core/src/content/keys.rs#HELD_KEYS
   - client/src/kit_keys.c#kit_key_slot
   - client/src/walk.c#walk_step
 ---
@@ -24,4 +25,4 @@ task/hand put the kit slot keys in the client's content (controls.kit_slot_keys)
 - Reading the joined content at the key crashed the client before a join (overarching review 32, finding 1); one judge at send keeps the bound in one place.
 
 ## Consequences
-- The table names only digits and capital letters today; function keys and a clash check against the fixed walking keys are B-VXMLRC5DXCKQLQL7's.
+- Content refuses a key bound twice or one the client still holds for itself (the walk's and the pointer's); moving those into content is B-VXMLRC5DXCKQLQL7's.

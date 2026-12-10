@@ -10,6 +10,9 @@ refs:
   - test-support/src/wall.rs#HANG_GUARD
   - test-support/src/wall.rs#Wall
   - test-support/src/wall.rs#Kbit
+  - core/src/net/client.rs#load_fetched
+  - server/tests/servers.txt
+  - scripts/suite-times.sh
   - scripts/check.sh
   - tools/harness/trials.json
   - .config/nextest.toml
