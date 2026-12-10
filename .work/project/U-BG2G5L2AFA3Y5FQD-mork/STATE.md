@@ -275,3 +275,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: overarching review 25 (694ac49c..7f13c00d, pi): five findings, all fixed directly; report beside shared-world (review-overarching-2026-12-10c.md); merge 0 of 3 since the review at 7f13c00d
 - 2026-12-10 drive: merged task/budget-labels (4b9f75ec, CI 48477458438 green, suite green on the merged tree), harvested and closed; B-QBEDHTUZT6FDNUK2 done; merge 1 of 3 since the review at 63594f01
 - 2026-12-10 drive: merged task/hud-look (f548f3bc, CI 48481531231 green, pi verified), D-3UEHKHOBQGEXZVHF recorded, harvested and closed; merge 2 of 3 since the review at 63594f01
+- 2026-12-10 drive: opened task/first-person (U-6JQWEWDZRKE324OF, avatar step 6) from task/action's tip; a coder started
