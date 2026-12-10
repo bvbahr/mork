@@ -70,6 +70,10 @@ C, and the line is recomputed every frame.
   `profiles/profile-1796923966-299.txt` in the player's folder and logged its path; the scenario run wrote none. Its
   245 rows' frame CPU sum to 724140 us over 245 counted, the summary's `mean 2955 us, 245 counted`.
 - Task 1, the line on screen: [the debug text's frames line](http://10.11.1.21:8765/_/s/c3irrgul7q), software render.
+- Task 1, check and suite green at 035fdfce (740 tests); CI run 48609678318 green on linux and windows at eba15fae.
+  Run 48607515243 at 035fdfce failed on linux on the known flake B-NX7QXJ3SLDLTOPVP and
+  `eight_players_opening_their_view_distances_at_once_keep_the_tick_rate` (the sim waited for loads), both server
+  timing on the runner; both passed locally and on the rerun.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
