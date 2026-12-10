@@ -79,6 +79,9 @@ pub struct MorkContent {
     pub habitus: MorkHabitusTable,
     /// The block the player places.
     pub place_block: MorkBlockId,
+    /// How many slots a character's kit has, from 1 to `MORK_MAX_KIT_SLOTS`: the hands an input may
+    /// choose are the slots below it.
+    pub kit_slots: u8,
     /// The number of the kind every one of the client's own actors is, or `MORK_ACTOR_KIND_MIXED`.
     pub actor_kind: u32,
 }
@@ -98,6 +101,7 @@ impl MorkContent {
             worldgen: shared.worldgen(),
             habitus: shared.actors().habitus_table(),
             place_block: references.place_block,
+            kit_slots: shared.items().kit_slots,
             actor_kind: references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from),
         }
     }

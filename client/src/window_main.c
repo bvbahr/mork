@@ -215,6 +215,9 @@ static void init(void)
     }
     walk_pace(&app.walk, app.options.pace);
     walk_script(&app.walk, app.options.held_keys);
+    if (app.options.hand_given) {
+        walk_hand(&app.walk, app.options.hand);
+    }
     /* The session's table holds the crowd and the players, this one among them. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
@@ -363,6 +366,23 @@ static void walk_event(const sapp_event *event)
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if (KEYS[i].code == event->key_code) {
             walk_key(&app.walk, KEYS[i].key, down);
+        }
+    }
+}
+
+/* The settings' key codes are sokol's, which the core names keys by (`content::key_code`). */
+static_assert(SAPP_KEYCODE_0 == '0' && SAPP_KEYCODE_9 == '9' && SAPP_KEYCODE_A == 'A' && SAPP_KEYCODE_Z == 'Z',
+              "a digit's and a letter's key code is the character it types");
+
+/* A kit slot's key takes the slot into the hand, if the kit of the world played has the slot. */
+static void hand_event(const sapp_event *event)
+{
+    if (event->type != SAPP_EVENTTYPE_KEY_DOWN || event->key_repeat) {
+        return;
+    }
+    for (uint8_t slot = 0; slot < app.host.content->kit_slots; slot++) {
+        if (app.settings.kit_slot_keys[slot] == (uint32_t)event->key_code) {
+            walk_hand(&app.walk, slot);
         }
     }
 }
@@ -598,6 +618,7 @@ static void event(const sapp_event *event)
         return;
     }
     walk_event(event);
+    hand_event(event);
     dig_event(event);
 }
 

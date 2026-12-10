@@ -16,7 +16,7 @@ const TICK_HZ: u32 = 30;
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn input(seq: u32, tick: u64) -> Message {
-    Message::Input { seq, tick, input: MoveInput::default(), build: None }
+    Message::Input { seq, tick, input: MoveInput::default(), hand: None, build: None }
 }
 
 /// Joins a server beside a stranger, misbehaves on the input stream as `misbehave` says, and

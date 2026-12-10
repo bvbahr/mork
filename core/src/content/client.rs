@@ -1,8 +1,9 @@
 use serde::Deserialize;
 
 use super::{
-    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, LocalFile, MAX_THREADS, ServerWorldContent,
-    SharedContent, at_least, between, chunks_in_reach, columns_lighting, reach_chunks, validate_entry_key, within,
+    ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
+    MAX_THREADS, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting, key_code,
+    reach_chunks, validate_entry_key, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
@@ -241,6 +242,35 @@ pub struct ControlsContent {
     pub full_turn_ms: u32,
     /// The block the player places, by its key among the world's (`ClientContent::place_block`).
     pub place_block: String,
+    /// The key that takes each slot of the kit into the hand, by name (`key_code`), slot by slot from
+    /// the first: at most `MAX_KIT_SLOTS` and no key twice. A slot past them, or past the kit of the
+    /// world played, no key chooses.
+    pub kit_slot_keys: Vec<String>,
+}
+
+impl ControlsContent {
+    /// Each slot's key code, 0 for a slot no key chooses.
+    pub fn kit_slot_key_codes(&self) -> [u32; MAX_KIT_SLOTS] {
+        let mut codes = [0; MAX_KIT_SLOTS];
+        for (code, name) in codes.iter_mut().zip(&self.kit_slot_keys) {
+            *code = key_code(name).expect("the content check named only keys");
+        }
+        codes
+    }
+
+    fn validate_kit_slot_keys(&self) -> Result<(), String> {
+        let keys = &self.kit_slot_keys;
+        between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
+        for (slot, name) in keys.iter().enumerate() {
+            if key_code(name).is_none() {
+                return Err(format!("controls.kit_slot_keys[{slot}] {name:?} is no key: a key is {KEY_NAMES}"));
+            }
+            if keys[..slot].contains(name) {
+                return Err(format!("controls.kit_slot_keys[{slot}] {name:?} chooses an earlier slot already"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The quickest and the slowest a full turn may take, in milliseconds.
@@ -356,6 +386,7 @@ impl Content for ClientContent {
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
+        self.controls.validate_kit_slot_keys()?;
         if let Some(kind) = &self.world.actor_kind {
             validate_entry_key("world.actor_kind", kind)?;
         }
@@ -435,7 +466,7 @@ mod tests {
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
-                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
+                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"]}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
                 "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
@@ -489,6 +520,26 @@ mod tests {
         assert!(placing("t:mist").is_err(), "nothing rests against what is not solid");
         assert!(placing("t:gold").is_err(), "the world has no gold");
         assert!(placing("air").is_err(), "placing air would place nothing");
+    }
+
+    #[test]
+    fn the_kit_slot_keys_are_keys_each_chosen_once_and_no_more_than_a_kit_has_slots() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let keyed = |keys: &[&str]| {
+            let kit_slot_keys = keys.iter().map(|&key| key.to_owned()).collect();
+            let content =
+                ClientContent { controls: ControlsContent { kit_slot_keys, ..base.controls.clone() }, ..base.clone() };
+            content.validate().map(|()| content.controls.kit_slot_key_codes())
+        };
+        assert_eq!(keyed(&["1", "Q"]), Ok([49, 81, 0, 0, 0, 0, 0, 0, 0]), "the slots past the keys have none");
+        assert_eq!(keyed(&[]), Ok([0; MAX_KIT_SLOTS]), "a client may choose no slot by key");
+        let named = |keys: &[&str]| keyed(keys).expect_err("refused");
+        assert_eq!(named(&["1", "F1"]), format!("controls.kit_slot_keys[1] \"F1\" is no key: a key is {KEY_NAMES}"));
+        assert_eq!(named(&["1", "2", "1"]), "controls.kit_slot_keys[2] \"1\" chooses an earlier slot already");
+        assert_eq!(
+            named(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
+            format!("the keys of controls.kit_slot_keys 10 is outside 0..={MAX_KIT_SLOTS}")
+        );
     }
 
     #[test]

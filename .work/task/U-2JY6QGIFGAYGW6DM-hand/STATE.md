@@ -1,0 +1,56 @@
+---
+phase: execute
+parent: U-UPRHFJO5K7EPJW3G
+owner:
+  - BR
+  - claude
+created: 2026-12-10
+success_criteria:
+  - Input carries hand (a kit slot); the server applies it at the tick boundary; an empty slot empties the hand; the actor's wielded follows and every client sees it (a hand change seen by the other client)
+  - a hand past kit_slots is refused by the C API (MorkResult_BadArgument) and, from a raw peer, ends the session as a malformed input with the field, value, bound and peer in the server log (a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log)
+  - client.json controls bind a key to each slot and the client sends the chosen slot; a test content set holds two glowsticks of different levels until task 6 adds the flashlight
+  - 'night.rs: a_hand_of_an_empty_slot_empties_the_hand, the hand-change test, and the reconnect test keeps a changed hand; mise run check and mise run test pass; CI green on linux and windows'
+  - 'perf: the encoded input message size before and after stated'
+---
+
+# task/hand
+
+## Purpose
+A player chooses which kit slot it wields (night PLAN step 4, DESIGN Part 4 'Choosing the hand'): the input carries the slot, the server applies it at the tick boundary, and every client sees the wielded item and its light follow.
+
+## Scope
+In: the input's hand, the server's check and application of it, the C API and the C client's keys and `--hand`,
+the test pack's kit of two lights, the glow-hand shot.
+Out: items moving between slots, the flashlight and the spawn kit's second item (task 6), the walking keys in
+content (B-VXMLRC5DXCKQLQL7), a UI showing the kit.
+
+## Context & constraints
+The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and outlive sessions; the actor's
+`wielded` is on the wire already and the carried light follows it (task 3).
+
+
+## Next
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- night.rs (10/10 pass): a_hand_of_an_empty_slot_empties_the_hand, a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log (Violation close, the logged line asserted whole, the loss counted), every_client_sees_a_change_of_hand (the carrier's own view, the watcher's figure and the watcher's light slot at the candle's level), a_character_taken_up_again_keeps_its_kit_and_hand (the hand chosen in the first session); pilot.rs a_hand_is_chosen_once_at_the_tick_its_input_applies and inputs_that_fold_or_apply_together_keep_the_last_hand_any_of_them_chose; characters.rs a_character_wields_what_the_slot_it_takes_holds_and_an_empty_slot_empties_its_hand; protocol.rs an_input_s_hand_is_the_byte_before_its_build_and_any_byte_decodes and the re-pinned wire; client.rs the_kit_slot_keys_are_keys_each_chosen_once_and_no_more_than_a_kit_has_slots; c_api.rs a_build_and_an_aim_are_checked_as_they_come_from_c (BadArgument at kit_slots and 255, Ok at the last slot)
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+- [ ] decision: an input carries a hand choice (an Option, one byte: 0 none, else the slot plus one), sent only when the player chooses, not the absolute slot every input: the hand stays the server's, kept across sessions with no client needing to know it, and a later server-side change of hand (an item used up, a script) never fights a client's stale idea of it
+- [ ] decision: a hand past the kit is judged in the session's input reader (server/src/session.rs#carry_inputs), not in the sim: a breach only content tells from a well-formed input, logged with field, value, bound and peer as declines are, so the sim takes only slots there are (server/src/characters.rs#Kits asserts it)
+- [ ] decision: content names keys through a table of names whose code is sokol's (core/src/content/keys.rs#key_code: digits and capital letters, the code the character typed), the generic mechanism B-VXMLRC5DXCKQLQL7 can grow for the walking keys
+- [ ] learning: the capi and server test binaries run one core per process; plain cargo test runs them on threads, and the first panic cascades into AlreadyLive in every later test, so run them through cargo nextest as scripts/test.sh does
+- [ ] backlog: the client's manual should name the kit slot keys (controls.kit_slot_keys, 1 to 9 by default); until a kit UI exists a change of hand shows only in the light carried
+- [ ] perf: the encoded input message (tag and body) grows by one byte, 41 to 42 bytes; the server adds one bound check an input; the pilot's queued input (net::server::Input) gains an Option<u8>
+
+## Log
+- 2026-12-10 initialized
+- 2026-12-10 phase initialize → execute

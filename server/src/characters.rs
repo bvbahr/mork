@@ -99,6 +99,11 @@ impl Kits {
         self.items[id * self.slots..][..self.slots].copy_from_slice(spawn.items());
         self.wielded[id] = 0;
     }
+
+    fn wield(&mut self, id: CharacterId, slot: u8) {
+        assert!(usize::from(slot) < self.slots, "slot {slot} is past the kit's {} slots", self.slots);
+        self.wielded[id] = slot;
+    }
 }
 
 pub(crate) struct Characters {
@@ -177,6 +182,12 @@ impl Characters {
         self.kits.get(id)
     }
 
+    /// The character takes its kit's `slot` into the hand, whatever the slot holds: an empty one
+    /// empties the hand. The slot is one of the kit's, which the session judged as the input came.
+    pub(crate) fn wield(&mut self, id: CharacterId, slot: u8) {
+        self.kits.wield(id, slot);
+    }
+
     /// The seat that plays the character, while one does.
     pub(crate) fn seat(&self, id: CharacterId) -> Option<usize> {
         self.seats[id].map(|seated| seated.seat)
@@ -223,14 +234,14 @@ mod tests {
         Characters::new(capacity, KEEP_AFTER, spawn_kit())
     }
 
-    /// Gives the character a kit of its own, unlike the spawn kit, and wields its last slot, as play
-    /// will once a hand can change.
+    /// Gives the character a kit of its own, unlike the spawn kit, as play will once items can move,
+    /// and wields its last slot.
     fn change_kit(table: &mut Characters, id: CharacterId) {
         let slots = table.kits.slots;
         for (slot, item) in table.kits.items[id * slots..][..slots].iter_mut().enumerate() {
             *item = u8::try_from(slot).expect("few") + 7;
         }
-        table.kits.wielded[id] = u8::try_from(slots - 1).expect("few");
+        table.wield(id, u8::try_from(slots - 1).expect("few"));
         assert_ne!(table.kit(id), Kit { items: spawn_kit().items(), wielded_slot: 0 });
     }
 
@@ -296,6 +307,20 @@ mod tests {
         let id = added(table.create(player(1), &at(0)));
         assert_eq!(table.kit(id), Kit { items: spawn.items(), wielded_slot: 0 });
         assert_eq!(table.kit(id).wielded(), spawn.items()[0]);
+    }
+
+    #[test]
+    fn a_character_wields_what_the_slot_it_takes_holds_and_an_empty_slot_empties_its_hand() {
+        let spawn = spawn_kit();
+        let empty = spawn.items().iter().position(|&item| item == 0).expect("the test content's kit has an empty slot");
+        let mut table = new_table(1);
+        let id = added(table.create(player(1), &at(0)));
+        for (slot, &item) in spawn.items().iter().enumerate() {
+            table.wield(id, u8::try_from(slot).expect("few"));
+            assert_eq!(table.kit(id).wielded(), item, "slot {slot}");
+        }
+        table.wield(id, u8::try_from(empty).expect("few"));
+        assert_eq!(table.kit(id).wielded(), 0);
     }
 
     #[test]

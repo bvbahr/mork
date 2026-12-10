@@ -675,9 +675,9 @@ impl Sim {
         shared.stats.followed(followed(|client| client.len), followed(|client| client.column_len));
     }
 
-    /// Applies the inputs due at this tick to the client's player, which builds what they say and
-    /// steps, where the chunks around it are held: an actor does not move through what the sim
-    /// cannot see, nor build on it.
+    /// Applies the inputs due at this tick to the client's player, which takes the hand they choose,
+    /// builds what they say and steps, where the chunks around it are held: an actor does not move
+    /// through what the sim cannot see, nor build on it.
     fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
@@ -692,6 +692,10 @@ impl Sim {
             return;
         }
         let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
+        let wielded = client.character.zip(due.hand).map(|(character, slot)| {
+            self.characters.wield(character, slot);
+            self.characters.kit(character).wielded()
+        });
         // Judged from where the actors frame tells the actor stands as the tick the input applies
         // at begins, which is where its client aimed from when the input came in time and the
         // frame of the tick it heard last reached it; a late input, or a lost frame, aims from
@@ -703,6 +707,9 @@ impl Sim {
         let stepped = step(habitus, self.step_seconds, &state, due.intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
+            if let Some(wielded) = wielded {
+                actor.wielded = wielded;
+            }
             if let Some(build) = built {
                 actor.last_build = Some(Built { kind: build.kind(), tick });
             }
@@ -1084,6 +1091,7 @@ mod tests {
                     seq: u32::try_from(tick).expect("few"),
                     tick: stamp,
                     input,
+                    hand: None,
                     build: None
                 }));
                 sim.run_tick(&shared, tick);
@@ -1155,7 +1163,7 @@ mod tests {
             let (tick, lanes) = (self.tick, &self.shared.lanes[..self.actors.len()]);
             for lane in lanes {
                 let seq = u32::try_from(tick).expect("few");
-                assert!(lane.inputs.push(Input { seq, tick, input: MoveInput::default(), build }));
+                assert!(lane.inputs.push(Input { seq, tick, input: MoveInput::default(), hand: None, build }));
             }
             self.sim.run_tick(&self.shared, tick);
             for lane in lanes {

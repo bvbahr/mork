@@ -1019,11 +1019,13 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         // SAFETY: the handle is null or live; the pointers are null or references.
         (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
     };
-    let send_pitched = |pitch: i16, jump: u8, build: *const MorkBuild| {
+    let send_input = |pitch: i16, jump: u8, hand: *const u8, build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, build, &raw mut seq) }, seq)
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, hand, build, &raw mut seq) }, seq)
     };
+    let send_pitched = |pitch: i16, jump: u8, build: *const MorkBuild| send_input(pitch, jump, null(), build);
+    let send_choosing = |slot: u8| send_input(0, 0, &raw const slot, null());
     let send_jumping = |jump: u8, build: *const MorkBuild| send_pitched(0, jump, build);
     let send = |build: *const MorkBuild| send_jumping(0, build);
     assert_eq!(aim(null_mut(), ahead.as_ptr()), (MorkResult::BadArgument, untouched));
@@ -1056,6 +1058,11 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
     }
     assert_eq!(send_jumping(2, null()), (MorkResult::BadArgument, 0), "a jump is 1 or 0");
+    // SAFETY: as above.
+    let slots = unsafe { &*mork_core_content(core) }.kit_slots;
+    for past in [slots, u8::MAX] {
+        assert_eq!(send_choosing(past), (MorkResult::BadArgument, 0), "a hand past the kit's slots");
+    }
     for past in [MORK_MAX_PITCH + 1, -MORK_MAX_PITCH - 1, i16::MIN] {
         assert_eq!(send_pitched(past, 0, null()), (MorkResult::BadArgument, 0), "a pitch past straight up or down");
     }
@@ -1065,8 +1072,9 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(send(&raw const breaking), (MorkResult::Ok, 3), "a break reads no block");
     assert_eq!(send_pitched(MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 4), "straight up");
     assert_eq!(send_pitched(-MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 5), "straight down");
+    assert_eq!(send_choosing(slots - 1), (MorkResult::Ok, 6), "the kit's last slot");
     // SAFETY: the handle is live; the pointers are references but for the null `seq`.
-    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, null(), null_mut()) };
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, null(), null(), null_mut()) };
     assert_eq!(no_seq, MorkResult::BadArgument);
 
     // SAFETY: the handle is live.
