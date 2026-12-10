@@ -259,3 +259,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: opened task/deploy-fetch from B-R4W7IBJCD3XA3DDJ (a defect on main: deploy passes on incomplete logs), the third slot
 - 2026-12-10 drive: opened task/trial-rungs under slice/limits (players trial's read, view trial's first rung); task/locomotion-shots coded, CI blocked on GitHub access
 - 2026-12-10 drive: merged and closed task/deploy-fetch (deploy fails when the logs do not come back whole; CI 48470122288 green, pi clean); merge 3 of 3 since the review at aee37c17, the overarching review is due
+- 2026-12-10 drive: overarching review 24 (aee37c17..cc649a0d): report beside shared-world; limits' queue question fixed, task/measure-contract opened, the budgets' GPU and the light-frame gate on the owner's sheet drive-calls/2026-12-10-review-24.ask.json; merge 0 of 3 since the review at cc649a0d
