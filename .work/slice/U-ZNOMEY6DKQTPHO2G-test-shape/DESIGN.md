@@ -1,6 +1,6 @@
 # Design
 
-Pass 2. Pass 1 (5bb914d8) was reviewed in review-design-1.md: 4 Must, 14 Should, 7 Nit. Each finding is answered where it lands, marked like "(R1-1)", and the table at the end lists them all.
+Pass 4. Pass 1 (5bb914d8) was reviewed in review-design-1.md: 4 Must, 14 Should, 7 Nit; pass 2 answered it. Pass 2 was reviewed in review-design-2.md; pass 3 answered it. Each finding is answered where it lands, marked like "(R1-1)", and the tables at the end list them all. Pass 4 folds in an independent check of the owner sheet's recommendations; its changes are marked "(C4)" and listed in "Pass 4" at the end.
 
 ## Problem
 
@@ -36,19 +36,24 @@ The owner's concern (chat, 2026-12-10) is that a rule alone won't hold, because 
 
 ## Approach
 
-1. **The suite asserts only host-independent things:**
+1. **The suite asserts what does not depend on the host's speed, and names its exceptions:**
    - counts read after an event the code emits;
    - outcomes in simulated time;
-   - thread CPU time held to coarse limits set from measured figures;
-   - rate ceilings over a whole phase, the one wall bound kept, and only with the owner's agreement (owner question 7).
+   - lower bounds on a timer the code owns, which load only makes safer (a patience, the pacer's spacing; marked `guard`).
 
-   Every other wall read is either a hang guard or a printed figure. Durations that helpers return, and the product's own wall statistics, are a type that can't be compared, so the compiler refuses an assertion on them, and a check refuses raw clock reads in every test (R1-6, R2-4).
+   Every other wall read is either a hang guard or a printed figure. Some kept checks are not host-independent, and the design says so rather than calling them deterministic (C4). They are empirical margins, kept because they have not flaked, and each moves to **M** if it does:
+   - **thread CPU against coarse debug limits** (owner question 4): CPU time still depends on the host's speed, SMT and frequency; the limits are generous guards, not portable guarantees;
+   - **the pushed-back client's input margin** of 14 ticks (world.rs row): a loopback delay past it fails the test;
+   - **proxies that may still flake**: `stalled_walking` and the build accounting's denial set;
+   - **CI's time gates**, the 105 s hold and crowd's and viewer's targets, which are CI's runner time by nature; they sit in CI's summary, not in a test's assertion.
+
+   With owner question 7's recommended answer, no rate ceiling stays in the suite (C4); its other option keeps whole-phase ceilings as one more named empirical exception. Durations that helpers return, and the product's own wall statistics, are a type that can't be compared, so the compiler refuses an assertion on them, and a check refuses raw clock reads in every test (R1-6, R2-4).
 2. **Performance is judged in measured scenarios on the reference machine.** `world` (the server, headless players and one full-view viewer) and `frame` (the drawn client) are run by one command, judged against the budgets, recorded, and compared with a rolling baseline. They run once a day on main's head and on demand, capped, not per merge (R2-7). A regression is bisected over the commits in its range and owned by a performance backlog item (R1-4).
 3. **The suite shares setup.** `support::world` is the eight-player setup, written once, behind two suite tests (`world::crowd`, `world::viewer`) and the measured scenario. A feature adds a phase or a step, which gives it a check and a figure from the same lines. Each phase reports its own seconds, and the two tests hold a time target on CI, so the runaway can't move into one long test (R2-2).
 4. **Growth is held mechanically.**
    - A ledger, compiled into the tests, lists every test that starts a server or a scripted client, and support's start functions refuse a test missing from it. A new one shows in the merge diff with its reason (R1-13, R2-3).
    - Each merge also shows the slowest tests, the phases' times and the tests added and removed.
-   - CI keeps its 105 s hold as the per-merge tripwire on time (R1-12).
+   - CI keeps its 105 s hold as the aggregate gate on the non-drawn suite's time; crowd's and viewer's targets gate those two tests alone (R1-12, C4).
 
 ## The rule for wall time in test code
 
@@ -70,26 +75,31 @@ The owner's concern (chat, 2026-12-10) is that a rule alone won't hold, because 
 
   | Marker | What it marks |
   |---|---|
-  | `guard` | a wait limit, or a lower bound on a timer the code owns (a timer never fires early) |
+  | `guard` | a wait limit, or a lower bound on a timer the code owns (a timer never fires early; the pacer never sends an answer before its spacing allows) |
   | `pace` | a sleep that only spaces frames or ticks and decides no outcome |
-  | `ceiling` | an upper bound on a rate over a whole phase (see below) |
+  | `ceiling` | only if owner question 7 keeps whole-phase ceilings (its option keep-phase): an upper bound on a rate over a whole phase (see below) |
   | `synthetic` | an `Instant::now()` used only as the origin of synthetic instants |
 
   Until steps 4 and 5 remove them, the known outcome-deciding windows are listed in `.config/wall-windows.txt`, which the check accepts. Criterion 2 includes that list being empty (R1-15).
 
-### When a rate ceiling stays in the suite (R1-5, R2-5)
+### Rate ceilings leave the suite; a lower bound checks the pacer (R1-5, R2-5, C4)
 
-Pass 2 said load can only lower a paced rate. That holds over a long span, not over 20 ms:
-- The pacer forgets quiet time only when nothing waits: `pacer.rest` is called under `if !paying` (server/src/session.rs:293-297). A session task starved while answers wait comes back with `due` in the past and sends back to back until it has caught up.
-- quinn's driver can flush in one go what paced writes left in its send buffers.
-- The burst peak is sampled on 20 ms windows (world.rs:55 `SAMPLE_EVERY`) against 8,000 kbit/s (world.rs:52). A 100 ms stall and its catch-up can put several windows' bytes into one.
+Pass 3 kept the stream-rate ceilings in the suite, judged over a whole phase, on the claim that over a phase load can only lower the rate. The check of the sheet (C4) showed that claim does not follow from the code, and pass 3's account of a catch-up was wrong too:
+- **No catch-up burst from the pacer.** `charge` sets `due = due.max(now) + time` (server/src/pacer.rs:47-49), so a session task starved while answers wait does not bank the idle time; its unit test checks exactly that (pacer.rs:92-95). Pass 3's "sends back to back until it has caught up" is withdrawn.
+- **But bytes over a phase are not bounded by rate × elapsed.** An answer is charged after it is sent, at its size, so a finite interval can hold an answer whose charged time runs past the interval's end (pacer.rs:46-49). An answer due within the timer's grain goes at once (pacer.rs:34-39). `observe` trues the charges up against the wire later, and can pull `due` back while the wire lags the charge (pacer.rs:52-65). The tick datagrams go out before the pacer is consulted (server/src/session.rs:287-291) and are paid for only when `observe` trues up, or forgotten by `rest` when nothing waited (:293-297). And a phase boundary drains nothing: bytes charged before a phase starts can reach the wire inside it, as quinn's driver flushes its send buffers when it runs.
+- The existing low-rate test already allows for whole-answer overshoot with 50 % headroom on its windows (server/tests/world.rs:519-523).
 
-No burst failure is recorded, so this is a risk, not an observed flake. But it is a host dependence, so:
-- **In the suite**, a ceiling is judged over a whole phase: the bytes the phase sent over its elapsed time, against the steady or burst rate. A catch-up only returns bytes that a stall held back, so over the phase it can't raise the total, and the rate can only fall with load: the pacer owes no more than its rate times the elapsed time (pacer.rs:147 for the idle case), and a missed tick sends nothing (stats.rs:128). These stay **K**, marked `// wall: ceiling`. They are the integration check that answers go through the pacer at all.
-- **The 20 ms peak** is a `world` figure in measure mode (**M**), where it is judged on the reference machine.
+So a whole-phase ceiling is an empirical bound with residual host sensitivity, not an invariant. The recommended answer to owner question 7 (option pacer-check) is:
+- **In the suite, a check that answers go through the pacer, in the direction load only makes safer.** `a_low_stream_rate_holds_…` asserts that its stream took at least as long as the pacer's spacing allows: elapsed ≥ (bytes of answers served − allowance) × 8 / the stream rate. Load only lengthens the stream, so this is a lower bound on a timer the code owns, **K** `guard`, like cache.rs:406's patience. An answer path that bypasses the pacer finishes the stream far sooner and fails it. The allowance comes from the arithmetic above: the last answer (charged after it is sent), the timer's grain, and the bytes the wire had yet to carry when `observe` last pulled `due` back. Step 4a derives it from pacer.rs and states it in the test.
+- **The pacer's arithmetic** stays held by its unit tests on synthetic instants (pacer.rs:83-167), **K** `synthetic`.
+- **Every wire-rate ceiling is a `world` figure (M)**, judged on the reference machine: the whole-phase steady and burst rates, the 20 ms burst peak (world.rs:55 `SAMPLE_EVERY` against 8,000 kbit/s, world.rs:52) and the low-rate stream's 500 ms windows. The six suite rows that held a whole-phase ceiling print it with `report` instead.
 - Pass 1's `kbit_over_ticks` proxy stays dropped: dividing by ticks run would raise the rate on a host that misses ticks.
 
-That still leaves wall time in the suite, which the owner's direction and criterion 2 ("rg finds no wall-clock assertion left in the suite outside its process guards") exclude. So it is owner question 7, recommended kept, with criterion 2 reworded to name it. If the owner says no, these rows become **M** `world` and the suite keeps no rate check; the pacer's own unit tests then hold its arithmetic.
+With that answer, criteria 1 and 2 need no rate exception; they are reworded only to name the `guard` lower bounds they already meant (owner question 7).
+
+The other options:
+- **keep-phase**: keep an empirical whole-phase ceiling, marked `ceiling`. It then has to state the interval's boundaries (from the first answer charged in the phase to the last byte read, not a wall phase), allowances for data outstanding at the phase's start, one answer's size, the timer's grain and the tick traffic, and it accepts residual host sensitivity; criteria 1 and 2 are reworded to name it as an exception.
+- **move-all**: every ceiling goes to `world` and the suite keeps no integration check of the pacer; its unit tests hold its arithmetic alone.
 
 A **floor** on a rate is the opposite case, because load breaks it. link.rs:62's rate line is **R**: link.rs:55-57 already hold the link's bytes per tick between the tick payload and `TICK_WIRE_BYTES_LIMIT`, so a per-tick proxy would duplicate them (R2-14).
 
@@ -121,7 +131,7 @@ Fates:
 - **P**: a host-independent proxy in the suite (named in the row).
 - **M**: a figure in a named measured scenario, judged on the reference machine.
 - **R**: removed (with the reason).
-- **K**: kept as it is, because it is already host-independent: thread CPU, a count read after an event, or a bound that load can only make safer.
+- **K**: kept as it is: a count read after an event, or a bound that load can only make safer; or one of Approach 1's named empirical exceptions (coarse thread-CPU limits, the input margin, a proxy that may flake), kept until it flakes (C4).
 - **G**: a hang guard, at `HANG_GUARD` or already far above normal.
 
 `assert_tick_budget` (support/mod.rs:1089) is split. "Tick split" in the rows means:
@@ -154,23 +164,23 @@ The last column says what happens to each test: **merged** into a `world` test (
 
 | Test | Assertion | What it protects | Fate | Test |
 |---|---|---|---|---|
-| `clients_agree_on_every_chunk_after_edits_on_a_clean_link`, `…_lossy_link` (`Scenario::finish`, :230) | tick budget; `generation_work.count == jobs`; `work_p99 <= GENERATION_WORK_P99_LIMIT` (thread CPU); `peak_kbit <= BURST` on 20 ms windows; `steady <= STEADY` over 1 s | edits reach every client, and their costs | tick split; count **K**; work p99 **K** debug at `max(today, 3 × worst)`: today 100 ms, worst p99 in the logs 224 µs, so it stays 100 ms; release **M** `world` (build); the 20 ms peak **M** `world`, steady and burst over the whole run **K** `ceiling` (R2-5) | kept |
+| `clients_agree_on_every_chunk_after_edits_on_a_clean_link`, `…_lossy_link` (`Scenario::finish`, :230) | tick budget; `generation_work.count == jobs`; `work_p99 <= GENERATION_WORK_P99_LIMIT` (thread CPU); `peak_kbit <= BURST` on 20 ms windows; `steady <= STEADY` over 1 s | edits reach every client, and their costs | tick split; count **K**; work p99 **K** debug at `max(today, 3 × worst)`: today 100 ms, worst p99 in the logs 224 µs, so it stays 100 ms; release **M** `world` (build); the 20 ms peak **M** `world`, steady and burst over the whole run `report` and **M** `world` (R2-5, C4) | kept |
 | `a_client_that_asks_faster_…`, `a_pushed_back_client_is_served_…`, `edited_chunks_are_served_through_fewer_buffers_…`, `a_client_that_leaves_while_pushed_back_frees_its_seat` | counts; waits | pushback | **K**; **G** | kept (capacities differ from `world`'s) |
 | `a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply` (:375-415) | `inputs_late == 0` with inputs 4 ticks ahead; `inputs_refused == 0` | inputs don't queue behind chunk answers | **K** with a margin (R1-2): stamp at `lead − 1`, with the lead read from the welcome (`view().input_lead_ticks`, 15 in content/local/server.libsonnet:37, as walk.rs:155 reads it), which is 14 ticks, about 470 ms. Both counts stay 0. This is a margin, not host independence: a loopback delay past 14 ticks is the starvation the test exists to catch. | kept |
 | `a_full_outbox_drops_datagrams_…` | waits | digests repair | **G** | kept |
 | `leaving_while_answers_wait_for_inbox_buffers_leaks_none` (:474) | a 150 ms sleep so the inbox fills | race setup | **P**: pump until the server's `want_pushbacks` rises, or the counter of answers waiting on inbox buffers if that is the one that moves (step 4c names it) | kept |
-| `a_low_stream_rate_holds_…` (:510, :520) | peak ≤ 1.5 × 300 kbit/s on 500 ms wall windows; `elapsed > 2 × WINDOW` | the content's stream rate | peak over the whole stream against 1.5 × 300 kbit/s **K** `ceiling`, the 500 ms windows' peak **M** `world` (R1-5, R2-5); `elapsed` is a lower bound that load only lengthens, so **K** `guard` | kept |
+| `a_low_stream_rate_holds_…` (:510, :520) | peak ≤ 1.5 × 300 kbit/s on 500 ms wall windows; `elapsed > 2 × WINDOW` | the content's stream rate | the peak, over the whole stream and on 500 ms windows, `report` and **M** `world` (R1-5, R2-5, C4); the suite's pacer check is a lower bound: the stream took at least (bytes served − allowance) × 8 / 300 kbit/s, which load only lengthens, **K** `guard` ("Rate ceilings leave the suite"); `elapsed > 2 × WINDOW` likewise **K** `guard` | kept |
 | `a_client_past_its_limit_is_refused_…` | counts | per-client limit | **K** | kept |
 | `an_edit_costs_the_tick_no_more_than_its_share_of_the_budget` (:585, :601) | (busy_cpu delta − idle mean × ticks) / 64 ≤ limit / desk rate; a 2 s sleep for idle ticks | per-edit cost | **K** thread CPU at `max(today, 3 × worst)`: today 1.39 ms against 0.52 ms measured, so 1.56 ms, a little looser (D-RST3TMLDWCF77PJZ, R1-10, R2-6); the sleep becomes **P**: 60 idle ticks counted; release **M** `world` (desk) | kept |
 | `a_tick_full_of_edits_to_fresh_chunks_holds_the_budget` (:635) | tick budget | the desk's cap of 24 (D-6SOY4R5SXJMLFWWL) | tick split; release **M** `world` (desk), where B-5MJ655G37MPYXPNP's figure lives | kept |
-| `roof::a_roof_above_…_lights_it_again`, `roof::the_roof_is_known_on_a_lossy_link_by_its_digests` (:690, :804-815) | settled = 40 unchanged frames of 5 ms; `roof_bytes × 8 / took` ≤ burst; steady ≤ 256 over 1 s; tick budget; `column_refetches == 0`, `column_edits_applied == edits_applied` | light under a roof above the followed volume (27 chunks), which is never sent | settle **P**: settled when `column_edits_applied == edits_applied` and the client's applied light version equals the server's; `roof_bytes × 8 / took` is already over the whole roof, **K** `ceiling`; steady over the phase **K** `ceiling`; tick split; counts **K** | kept. At 128 m the roof would be inside the view and the property gone (R1-9). |
-| `eight_walking_players_hold_the_tick_budget_and_the_steady_rate` (:845-906) | a 10 s wall walk; `mean_walked >= 12 m`; tick budget; steady ≤ 256; `inputs_refused == 0`; `stalled_walking == 0` | walking into ground that wasn't held, at scale | walk span **P**: 300 ticks counted, the same span in simulated time, with walkers starting at a chunk edge. Mean metres over the ticks walked ≥ the test's own ratio, 12 m in 300 ticks, not a speed per input (R1-8). Steady over the 300 ticks' elapsed time **K** `ceiling` (R2-5); `inputs_refused` and `stalled_walking` **K** (the sim waits for loads, D-EPAZAW7B2F6GAWUE, so stalls follow ticks; if it flakes it moves to **M**). Tick split. | merged → `world::crowd` (walk) |
+| `roof::a_roof_above_…_lights_it_again`, `roof::the_roof_is_known_on_a_lossy_link_by_its_digests` (:690, :804-815) | settled = 40 unchanged frames of 5 ms; `roof_bytes × 8 / took` ≤ burst; steady ≤ 256 over 1 s; tick budget; `column_refetches == 0`, `column_edits_applied == edits_applied` | light under a roof above the followed volume (27 chunks), which is never sent | settle **P**: settled when `column_edits_applied == edits_applied` and the client's applied light version equals the server's; `roof_bytes × 8 / took` over the whole roof and the steady rate over the phase `report` and **M** `world` (C4); tick split; counts **K** | kept. At 128 m the roof would be inside the view and the property gone (R1-9). |
+| `eight_walking_players_hold_the_tick_budget_and_the_steady_rate` (:845-906) | a 10 s wall walk; `mean_walked >= 12 m`; tick budget; steady ≤ 256; `inputs_refused == 0`; `stalled_walking == 0` | walking into ground that wasn't held, at scale | walk span **P**: 300 ticks counted, the same span in simulated time, with walkers starting at a chunk edge. Mean metres over the ticks walked ≥ the test's own ratio, 12 m in 300 ticks, not a speed per input (R1-8). Steady over the 300 ticks' elapsed time `report` and **M** `world` (R2-5, C4); `inputs_refused` and `stalled_walking` **K**, a named empirical exception (the sim waits for loads, D-EPAZAW7B2F6GAWUE, so stalls should follow ticks; if it flakes it moves to **M**). Tick split. | merged → `world::crowd` (walk) |
 | `eight_players_opening_their_view_distances_at_once_keep_the_tick_rate` (:914) | waits; tick budget | eight views opening at once, at 40 × 24 | **G**; tick split | merged → `world::crowd` (open) |
 | `a_join_among_seven_idle_players_misses_no_tick` (:961-1012) | `join_and_open` waits (the CI abort); tick budget | a join doesn't stall the others | **G**; tick split. Review 5's rename request is settled: the phase is named for what it holds. | merged → `world::crowd` (join) |
 | `eight_players_join_within_the_budget_as_strangers_and_as_known_players` (:1550) | slowest join ≤ `JOIN_LIMIT` 5 s (wall); `sessions_started == 16` | join to playable | join time **M** `world` (the viewer's join, one client, as D-CBCY4M2MH23FPM7A states it); `sessions_started` **K**; waits **G** | merged → `world::crowd` (join) |
-| `dig::eight_players_building_at_every_tick_hold_the_tick_budget` (:1720-1768) | 8 s wall; `applied × 4 >= sent × 3`; tick budget; busiest ≤ burst | building at scale | span **P**: 240 ticks; **P** the accounting identity, applied + denied + unstored + stalled == sent, with every denial reason in an allowed set and no count fixed per reason (L-IR7E26O44WORR6HL: Unseen spreads from 31 to 158; R1-8); busiest window **M** `world`, the build phase's bytes over its elapsed time **K** `ceiling` (R2-5); tick split | merged → `world::crowd` (build, players gathered first; R1-9) |
+| `dig::eight_players_building_at_every_tick_hold_the_tick_budget` (:1720-1768) | 8 s wall; `applied × 4 >= sent × 3`; tick budget; busiest ≤ burst | building at scale | span **P**: 240 ticks; **P** the accounting identity, applied + denied + unstored + stalled == sent, with every denial reason in an allowed set and no count fixed per reason (L-IR7E26O44WORR6HL: Unseen spreads from 31 to 158; R1-8); busiest window **M** `world`, the build phase's bytes over its elapsed time `report` and **M** `world` (R2-5, C4); tick split | merged → `world::crowd` (build, players gathered first; R1-9) |
 | `dig::clients_agree_…_dig_and_build`, `…_on_a_lossy_link` (:1687) | waits; tick budget | edit consistency | **G**; tick split | kept. They fold into `world::crowd` (build) with the link as a parameter only if that phase holds every assertion they hold; step 5 decides and says which. |
-| `the_client_view_distance_walked_in_a_straight_line_holds_the_budgets` (:1350-1451) | pump count; pump p99 (thread CPU); `out_of_pages == 0`; tick budget; `peak_kbit` on 20 ms windows; `chunks_wanted <= resident`, `chunks_let_go > 0`; waits; printed filled/near seconds, slowest look, input latency | the client's streaming over a six-chunk walk at the full view distance | counts **K**; pump p99 **R** in debug (a scheduled-late thread pumps more each call, so its CPU follows scheduling; R1-10), release **M** `world` (viewer); the 20 ms peak **M** `world`, the walk's bytes over its elapsed time **K** `ceiling` (R2-5); tick split; waits **G**; prints `report` → **M** | merged → `world::viewer`, with the same six-chunk `look_from` walk and every assertion (R1-8) |
+| `the_client_view_distance_walked_in_a_straight_line_holds_the_budgets` (:1350-1451) | pump count; pump p99 (thread CPU); `out_of_pages == 0`; tick budget; `peak_kbit` on 20 ms windows; `chunks_wanted <= resident`, `chunks_let_go > 0`; waits; printed filled/near seconds, slowest look, input latency | the client's streaming over a six-chunk walk at the full view distance | counts **K**; pump p99 **R** in debug (a scheduled-late thread pumps more each call, so its CPU follows scheduling; R1-10), release **M** `world` (viewer); the 20 ms peak **M** `world`, the walk's bytes over its elapsed time `report` and **M** `world` (R2-5, C4); tick split; waits **G**; prints `report` → **M** | merged → `world::viewer`, with the same six-chunk `look_from` walk and every assertion (R1-8) |
 | `drawn::an_edit_is_drawn_within_a_few_frames_of_its_arrival` (:1290) | `REMESH_FRAMES_LIMIT` 4, release only; `SETTLE_FRAMES` 600 | remesh latency in frames | debug **K** (frame-count guard); the 4 frames **M** `world` (viewer) | merged → `world::viewer` (edit drawn) |
 | `players_limit` (ignored, :1031) | prints a verdict | the players trial's rung: N players on one circle, all seeing all | unchanged; slice/limits owns it (R1-17) | kept |
 | `players_trial::a_rung_breaks_on_its_budgets_…` | pure | the verdict | **K** | kept |
@@ -235,7 +245,7 @@ The inventory has 67 rows.
 |---|---|---|
 | **M**, a figure in a measured scenario | 20 | 5 of them only through the tick split |
 | **P**, a proxy in the suite | 11 | |
-| **K**, kept, already host-independent | 32 | 5 only through the tick split; 6 rows hold a rate `ceiling` over a phase |
+| **K**, kept, already host-independent or a named empirical exception (Approach 1) | 32 | 5 only through the tick split. Pass 3's 6 rows with a whole-phase rate `ceiling` keep their mark for their other checks; the ceilings themselves are now **M** (C4), and the low-rate stream's row gains the pacer's lower bound |
 | **G**, a hang guard | 20 | |
 | **R**, removed | 7 | the network floor's assertion, `serving_content`'s floors, `settled`, link's lateness and rate lines, walk.rs's 5 s, the pump's debug p99 |
 
@@ -264,7 +274,7 @@ Rules for the code:
 - **Phases return checks instead of asserting.** Each test asserts once at its end and names every failed check by phase. A phase whose precondition failed is skipped and named. One failed check no longer hides the rest. A panic still ends the process, though (D-LBWFFPODJ6TRMWGB: the panic hook aborts): a wait that reaches `HANG_GUARD`, an `expect`, or a panic in the code under test. So a phase that hangs still hides every later phase, and the guard's message names the phase it was in (R2-15).
 - **Parameters.** The link conditions and the capacities are parameters of `support::world`, so a lossy or pushed-back variant is the same scenario, not a reason for a new one.
 - **Time per phase** (R2-2). Each phase `report`s `phase.<name>.seconds`, and `suite-times` prints crowd's and viewer's phases at every merge. A phase that grows shows by name.
-- **Time targets, gated.** Step 5's prototype runs on CI, and each of the two tests gets a target from it: 1.5 × the median of main's last 5 CI runs once 5 exist, the prototype's own time × 1.5 until then. `suite-times` fails CI's summary step when either test is over its target. It is the one time gate on a single test, and it exists because these two are where features accrete.
+- **Time targets, pinned and gated** (C4). Step 5's prototype runs on CI, and each of the two tests gets a target from it, 1.5 × the prototype's time, written as a number in a tracked file that `suite-times` reads (step 5 names it). The target moves only in a reviewed commit that gives the reason, never by drift (PILLARS.md, Zero drift). `suite-times` fails CI's summary step when either test is over its pinned target. Pass 3 tied the target to 1.5 × the median of main's last 5 runs; that ratchets: each merge that adds under half the time lifts the median, and the limit with it, so it caught sudden growth and never the slow runaway the split rule is for. The rolling median stays as a shown line, a test over 1.2 × its median of 5 is named in the summary, but it gates nothing. It is the one time gate on a single test, and it exists because these two are where features accrete.
 - **The split rule.** A phase that would take its test past its target doesn't go in. It goes into a sibling test, `world::<name>`, that runs the same `support::world` setup with another parameter set, and that sibling is a ledger line with its reason ("crowd is at its target"). The setup stays one; only the serial chain is cut.
 - **Release bounds until step 6** (R2-9). `world::crowd` and `world::viewer` carry the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`: the 8 ms tick p99, the four remesh frames, the pump's release p99 and `JOIN_LIMIT`. They hold when `world` is deployed, as they do today, and step 6 removes them once `scenarios judge` holds the same budgets.
 - **Today's times** of the tests these two replace, on CI run 48545518480:
@@ -330,22 +340,28 @@ Adding an entry is a line in the merge diff that the reviewer sees, and removing
   - It waits for a quiet machine without the lock, then takes `MORK_DEPLOY_LOCK` exclusively for the whole run.
   - Each script finds itself measured and doesn't wait again, as a trial's rungs don't.
   - A void part makes the run void (exit 3) (D-V5L3RY3OGNJDL3DT).
-- **Judging.** `harness scenarios judge <run folder>` reads the `figure` lines and the frame runs' figures (logs.rs already parses those), judges them against trials.json's `budgets`, and writes `report.json` and `report.md`. Over budget fails the run.
-- **Recording.** After `harness logs-hold`, `harness scenarios record` adds the report, keyed by the stamp's machine, the code identity (D-RD4M4XKIL3AKTVZI) and the commit, to the results store (owner question 1). A deploy's own folder is overwritten by the next run of the same name (L-F6CYOPBOJF6EGS23), so it can't be the store.
+- **Judging.** `harness scenarios judge <run folder>` reads the `figure` lines and the frame runs' figures (logs.rs already parses those), judges them against trials.json's `budgets`, and writes `report.json` and `report.md`. It judges only a valid run: void comes first (D-V5L3RY3OGNJDL3DT), and a void run is neither pass nor fail and is run again. A valid run over budget is **failed at once**, and recorded as failed (C4). Budgets are absolute: `load_overruns` and `missed_ticks` above 0 are a breach (D-CBCY4M2MH23FPM7A: none allowed), whatever the comparison below allows.
+- **Recording.** After `harness logs-hold`, `harness scenarios record` adds the report, keyed by the stamp's machine, the code identity (D-RD4M4XKIL3AKTVZI) and the commit, to the results store (owner question 1). Each run gets its own immutable entry, a run id with its report, stamp and logs, never overwritten by a later run (C4). A deploy's own folder is overwritten by the next run of the same name (L-F6CYOPBOJF6EGS23), so it can't be the store. Void runs are recorded too, as void, so the store shows what the machine was spent on, and never enter a baseline.
 - **Comparing** (R1-11, R2-8). `harness scenarios compare` judges each figure against two references on the same machine and parameters:
   - **the baseline**: the median of the last 5 valid runs (the anchor alone until 5 exist);
   - **the anchor**: a run pinned by the lead or the owner, which moves only by their choice, so creep can't become the new normal.
 
-  A figure is **flagged** when it is worse than either reference by more than a fixed share: 10 % for times, 5 % for bytes and memory. Counts that are 0 when healthy (`load_overruns`, `missed_ticks`) get an absolute allowance instead, 1 over the reference, since 5 % of 0 is 0. Pass 2's median-absolute-deviation term is cut: on 5 runs it is 0 whenever three values are equal, which is the usual case for counts and bucketed percentiles. Join to playable is printed, not flagged (one sample).
-- **Confirming before acting.** A flagged figure is a regression only if a second run on the same commit flags it too. The lead runs that rerun before filing or bisecting, so one noisy run costs one run, not a bisect. A breach of budget is confirmed the same way before it fails the record. A figure is filed once, and stays one item while it is flagged against the same anchor.
+  A figure is **flagged** when it is worse than either reference by more than a fixed share: 10 % for times, 5 % for bytes and memory. Counts that are 0 when healthy (`load_overruns`, `missed_ticks`) get an absolute allowance instead, 1 over the reference, since 5 % of 0 is 0. That allowance is for the relative comparison only, never for the budget: one missed tick is no regression flag, and still a budget breach (C4). Pass 2's median-absolute-deviation term is cut: on 5 runs it is 0 whenever three values are equal, which is the usual case for counts and bucketed percentiles. Join to playable is printed, not flagged (one sample).
+- **Confirming before acting** (C4). The raw run verdict and the confirmed incident are kept apart:
+  - **Only valid runs count.** A void rerun neither confirms nor clears a flag or a breach; it is run again (D-V5L3RY3OGNJDL3DT).
+  - **A budget breach** in a valid run stays recorded as a failed run at once; it is never shown as passing while it waits. The confirming run, a second valid run on the same commit, decides only escalation: a backlog item, and a bisect when the range holds several commits.
+  - **A relative regression** (a flag, not over budget) is repeated on the same commit, and filed if the repeat flags it too. One noisy run costs one run, not a bisect.
+  - **Frozen references.** The first run records which runs made its baseline and which its anchor; the confirming run is compared with those same references. Recording the first run never moves the baseline it is confirmed against. A run still unconfirmed enters no baseline.
+  - A figure is filed once, and stays one item while it is flagged against the same anchor.
 - **When** (R1-4, R2-7). Not per merge, and not "whenever the lock is free":
-  - **Daily.** One run a day on main's head, started by a systemd user timer on the build host (`mork-scenarios.timer`, early morning), so it needs no drive session. It skips the day when no first-parent commit since the last recorded run touches runtime code (core, server, capi, client, content).
-  - **On demand.** A unit that claims a performance effect runs it on its own branch before finalize; the lead runs it after a merge it judges risky.
-  - **A cap.** At most 4 runs a day on the reference machine, confirming reruns and bisect midpoints included. Past the cap, the work waits for the next day. Each run is a release bundle build on the build host, a quiet-wait of up to an hour, and about 4 minutes or more on the reference machine, which other projects, slice/limits' trials and units' deploys share (D-4DCUEZRCVRYPM5K4, Why). The cadence and the cap are owner question 6.
+  - **Daily.** One run a day on main's head, started by a systemd user timer on the build host (`mork-scenarios.timer`, early morning), so it needs no drive session. It skips the day only when every first-parent commit since the last recorded run touches nothing a measurement can see (C4). The test is by exclusion, so nothing that matters is missed by a list: a commit counts unless every path it changes is records or docs (`.work/`, `*.md` outside `content/`, `.claude/`, `.githooks/`, `.github/`). Everything else counts: the runtime sources (core, server, capi, client, content, test-support), the root `Cargo.toml` and `Cargo.lock`, the build's config and scripts (`mise.toml`, scripts/build.sh and the zig and bundle scripts; D-RST3TMLDWCF77PJZ shows a build profile alone moves the figures), the asset pins (`assets/skelly-release.json`), and the measured scripts and harness themselves (scripts/world.sh, frame*.sh, ui-screen.sh, scenarios.sh, tools/harness).
+  - **On demand.** A unit that claims a performance effect evidences it before finalize; the lead runs `scenarios` after a merge it judges risky.
+  - **A cap.** At most 4 runs a day of `scenarios` or `scenario-world` on the reference machine, the scheduled run, units' claims, confirming reruns and bisect midpoints included. It covers these scenario runs only; trials and other deploys are not counted. A void attempt counts once it has held the reference machine's lock (it spent the machine); one that voided in its quiet-wait without the lock does not. Past the cap, the work waits for the next day. Each run is a release bundle build on the build host, a quiet-wait of up to an hour, and about 4 minutes or more on the reference machine, which other projects, slice/limits' trials and units' deploys share (D-4DCUEZRCVRYPM5K4, Why). The cadence and the cap are owner question 6; 4 is a resource choice, not a measured optimum.
+  - **What the cap costs** (C4). Four runs are not four investigations: a scheduled run and its confirmation take half a day's allowance. A day's range of about 27 merges takes about five bisect midpoints (log₂ 27), before any midpoint is repeated, so attribution can span two or three days. And a unit whose finalize waits on its own measured run can wait a day when the cap is spent. The lead orders a day's runs: units' claims first (they block finalize), then confirmations, then bisect midpoints.
   - The rate is why: this checkout's main has 179 first-parent commits since 2026-12-09, and review 2 counts 27 merges on 2026-12-10 alone.
 - **A regression or breach in a range of several commits** is bisected afterwards, within the cap. Deploy has taken the target's lock since 1d6fee58 (2026-12-09), so every later commit can be bundled and measured (L-FXJDTYU3CTE6LPPL rules out only earlier ones). The lead bundles the range's midpoints and measures them, and the commit found is named.
 - **Ownership.** The merged unit is usually closed by the time a run reports. So the lead files one backlog item, marked as performance work, per confirmed regression or breach, naming the commit or the range and the figure. That is where the answer lands, and D-N7G7P7MV55V2NHX2 is amended to say so.
-  - A unit that claims a performance effect measures it itself before finalize, with `mise run deploy <unit> scenarios` on its branch, which is how its `perf:` line is evidenced.
+  - A unit that claims a performance effect measures it itself before finalize, with the smallest existing measured run that answers its claim (AGENTS.md, pull rule; C4): `scenario-world` for a server-side claim, one of the frame runs or a trial for a drawn or trial-shaped one, and the full drawn `scenarios` only when the claim spans both. That run is how its `perf:` line is evidenced.
   - What is measured and what is not needs no bookkeeping: the results store's last recorded commit against main's head says it (cut from pass 2: the drive log's measured and pending marks).
 - **Cost.** The measure spans give 1,000 ticks a phase, so `scenario::world` takes about 4 minutes and the frame runs a few more. That is an estimate, to be measured in step 6 and recorded.
 
@@ -353,22 +369,22 @@ Adding an entry is a line in the merge diff that the reviewer sees, and removing
 
 - **Per-test times.** nextest writes JUnit (`[profile.default.junit]`). `harness suite-times <junit> [--against <junit>…]` prints:
   - the test count and its change against main;
-  - total test-seconds against the median of main's last 5 CI runs, not one run (R1-12). Kept although review 2 offered it as a cut: the crowd and viewer gate needs main's last 5 junit files anyway, so this line costs nothing more, and it is shown, not gated;
-  - `world::crowd`'s and `world::viewer`'s phases with their seconds, and each test against its target (the one gate here, R2-2);
+  - total test-seconds against the median of main's last 5 CI runs, not one run (R1-12). Kept although review 2 offered it as a cut: crowd's and viewer's median lines need main's last 5 junit files anyway, so this line costs nothing more, and it is shown, not gated;
+  - `world::crowd`'s and `world::viewer`'s phases with their seconds, each test against its pinned target (the one gate here, R2-2, C4), and each against 1.2 × its median of 5 (shown, not gated);
   - the 10 slowest tests with their change;
   - the tests added and removed, by name, with times;
   - any test over 5 s, listed by name.
 - **Where it shows.** CI's linux job uploads its junit and downloads main's last 5 (`gh run download`, reading CI only), and writes the comparison to the job summary. The lead reads it on the dispatched run before each merge. Nothing is copied into the drive log: the job summary keeps it (R2-19). test.sh prints the same locally.
 - **What is a gate and what is shown.**
   - Deterministic gates at every merge: the ledger, and the wall check.
-  - Time gates: CI's 105 s hold, kept, and crowd's and viewer's targets.
+  - Time gates: CI's 105 s hold on the non-drawn suite as a whole, kept, and crowd's and viewer's pinned targets on those two tests.
   - Shown, not gated: test-seconds and the slowest tests, because they are noisy.
 - **The rule** (AGENTS.md, a new section "Adding a test"):
   1. Unit tests in the module first.
   2. Behaviour that needs a server is a phase in `support::world`, or in a sibling `world::*` test when its test is at its target; drawing goes in `frame`'s visit.
   3. A new server-starting test goes in the ledger with why no phase holds it.
-  4. No assertion on wall time, except a rate ceiling over a whole phase. Performance is a figure.
-  5. A unit's performance claim is evidenced by its own `scenarios` run.
+  4. No assertion on wall time, except a hang guard or a lower bound on a timer the code owns (marked `guard`). Performance is a figure.
+  5. A unit's performance claim is evidenced by the smallest existing measured run that answers it (`scenario-world`, a frame run, a trial, or `scenarios`).
 - **Review.**
   - The unit review's brief carries `suite-times` and the ledger's diff, and asks whether each new entry's reason holds.
   - A fifth overarching review item reads the CI job summaries of the merges since the last review and the results store's last recorded commit: ledger entries added against phases added, crowd's and viewer's phase times, tests over 5 s, and how far main's head is past the last measured run.
@@ -377,7 +393,7 @@ Adding an entry is a line in the merge diff that the reviewer sees, and removing
 
 The linux job stays: check (which now includes the wall check), `mise run test` (MORK_CI=1), pinned assets, the Scenarios step. So does the windows cross-build. What changes:
 - **Added:** junit upload, the `suite-times` summary with crowd's and viewer's targets gated, and the ledger enforced by the tests themselves.
-- **Kept:** the 105 s hold on the undrawn steps, as the per-merge tripwire (owner question 2). It sits at 77 to 80 of 105 s today. This slice's merges should lower it.
+- **Kept:** the 105 s hold on the undrawn steps, as the aggregate gate on the non-drawn suite's time at every merge (owner question 2); crowd's and viewer's targets gate single tests beside it. It sat at 77 to 80 of 105 s in the three CI runs this design read (48545518480, 48542600823, 48535547901). This slice's merges should lower it.
 - **Kept:** the 120 s for the whole suite, judged on the build host's measured run (task/suite-stamp).
 - **Kept:** nextest's `terminate-after`, and the jobs' `timeout-minutes` (linux 24, windows 9).
 
@@ -408,28 +424,30 @@ Every ref above resolves on main today, so step 1 can record it and `check` pass
 - step 5: `server/tests/support/world.rs`;
 - step 6: `scripts/scenarios.sh` and `tools/harness/src/scenarios.rs`.
 
-Title: **The suite asserts only what holds on any host; performance is judged in shared scenarios on the reference machine; a feature extends a scenario before it adds a test**
+Title: **The suite asserts no host's speed, past a few named margins; performance is judged in shared scenarios on the reference machine; a feature extends a scenario before it adds a test** (C4: pass 3's "only what holds on any host" claimed more than the kept checks hold)
 
 > ## Context
 > The suite did three jobs: the correctness gate, a performance gate through wall-clock bounds, and each unit's proof by a new test. The bounds failed on the shared build host (3 to 7 failures a suite at load 11 to 34) and on CI (the join among seven, three aborts in five runs; a heap total read at a moment), while a pass proved nothing about the reference machine (D-RU5OXNOXJ2EKDEIZ). A test per unit grew test code by 19 k lines in ten days (owner, 2026-12-10).
 >
 > ## Decision
-> - The suite asserts counts read after an event the code emits, outcomes in simulated time, thread CPU against limits no tighter than measured figures allow, and rate ceilings over a whole phase. Other wall readings are hang guards or printed figures.
-> - Performance is judged on the reference machine in shared scenarios whose setup the suite's own tests share, recorded with their stamp (D-RD4M4XKIL3AKTVZI) and compared with a rolling baseline and a pinned anchor.
-> - A feature extends a shared scenario before it adds a test; a test that starts a server says why no scenario holds it. The shared tests hold a time target, and a phase that would pass it goes into a sibling on the same setup.
+> - The suite asserts counts read after an event the code emits, outcomes in simulated time, and lower bounds on timers the code owns, which load only makes safer. Other wall readings are hang guards or printed figures.
+> - A few kept checks are empirical margins, not host-independent, and are named as such: thread CPU against coarse debug limits no tighter than measured figures allow, the pushed-back client's input margin, and the proxies that may flake (`stalled_walking`, the build accounting's denial set). One that flakes moves to a measured figure; it gains no slack.
+> - Performance is judged on the reference machine in measured scenarios, recorded with their stamp (D-RD4M4XKIL3AKTVZI) and compared with a rolling baseline and a pinned anchor. `world` shares its setup with the suite's `world::*` tests; `frame`'s correctness checks stay separate code (the suite's drawn steps and CI's Scenarios step).
+> - A feature extends a shared scenario before it adds a test; a test that starts a server says why no scenario holds it. The shared tests hold a pinned time target, changed only in review with its reason, and a phase that would pass it goes into a sibling on the same setup.
 >
 > ## Why
-> A bound that measures the scheduler fails on load the test does not own and teaches reruns (L-2F3F3OPZ7SQ2PKS6). One setup in two modes makes extending the measured path cheaper than writing a test, so the easy thing is the right thing. A rolling baseline with an anchor catches what a budget's headroom and creep both hide.
+> A bound that measures the scheduler fails on load the test does not own and teaches reruns (L-2F3F3OPZ7SQ2PKS6). One setup in two modes makes extending the measured path cheaper than writing a test, so the easy thing is the right thing. A rolling baseline with an anchor catches what a budget's headroom and creep both hide; a pinned target, not a rolling one, keeps a test's time from drifting up merge by merge (PILLARS.md, Zero drift).
 >
 > ## Consequences
-> - Budget breaches mostly show after the merge, in a daily run on main, and are owned by a performance backlog item once a rerun confirms them, bisected over the range when it holds several commits.
+> - Most budget breaches show after the merge, in a daily run on main. A valid run over budget is recorded failed at once; a second valid run on the same commit, against the same references, confirms it before a performance backlog item owns it and a bisect runs over the range when it holds several commits. Void runs confirm and clear nothing.
+> - The network runtime's heap growth is measured evidence, compared run to run, not a merge-time assertion.
 > - The release limits leave the debug suite.
 > - The network runtime's heap totals are figures, not assertions, because no event orders quinn's frees; a free the code orders is asserted on the thread that does it.
 > - The trials stay slice/limits' own.
 > - How to add a test is AGENTS.md's.
 
 Amends five records (the lead edits these on main, with the decision):
-- **D-4DCUEZRCVRYPM5K4.** Its Consequences gain: the suite's growth shows at every merge against main, with the ledger, and the 105 s hold stays as the tripwire (or goes, per owner question 2). Its 120 s on the build host is unchanged.
+- **D-4DCUEZRCVRYPM5K4.** Its Consequences gain: the suite's growth shows at every merge against main, with the ledger; the 105 s hold stays as the aggregate gate on the non-drawn suite's time (or goes, per owner question 2), and crowd's and viewer's pinned targets gate those two tests. Its 120 s on the build host is unchanged.
 - **D-CBCY4M2MH23FPM7A.**
   - Decision: "measured … by the standing frame scenario and the bench" becomes "by the standing frame scenario and the world scenario".
   - Consequences: `load_overruns` and `missed_ticks` are `world` figures, not suite assertions, and B-LCRKFUSRH743OFQ5's "the cost" sentence goes.
@@ -437,7 +455,7 @@ Amends five records (the lead edits these on main, with the decision):
 - **D-RST3TMLDWCF77PJZ.**
   - Why: the tests no longer measure the game's timing. Optimising the packages under test keeps the suite fast, and its coarse CPU limits lean on it.
   - Consequences: the release-only bounds are held in the measured `world` scenario, not "the release world run".
-- **D-N7G7P7MV55V2NHX2.** A breach or regression found after a unit closed, and confirmed by a rerun, is a performance backlog item the lead files, naming the commit or range. A unit claiming a performance effect evidences it with its own measured run.
+- **D-N7G7P7MV55V2NHX2.** A breach or regression found after a unit closed, and confirmed by a second valid run on the same commit against the same references, is a performance backlog item the lead files, naming the commit or range; the breach's first run stays recorded as failed meanwhile. A unit claiming a performance effect evidences it with the smallest existing measured run that answers it (AGENTS.md).
 - **D-NQZOY45L24TQMRQ7** (R2-11). Its Decision says "The counting-allocator test asserts … no net growth on the network runtime". It becomes: the sim and generation threads are held to no allocation, the seat reuse to none, the fetch stage's free is asserted on the thread that does it, and the network runtime's live bytes are a `world` figure compared run to run, because no event orders quinn's frees (a join's endpoint alone holds a receive buffer of 3,014,656 bytes with GRO, 47,104 without).
 
 It supersedes nothing and touches no cornerstone. It leans on D-276Z5EFVMZJ73CIW (per-build determinism) for the simulated-time proxies, and keeps D-PSG42SGCEEZ762OS's allocation tests. D-PSG42SGCEEZ762OS allows third-party allocation as "a named, measured exception", and a `world` figure is that measurement, so the chain through D-NQZOY45L24TQMRQ7's amendment reads true.
@@ -449,6 +467,7 @@ Kept as it is.
 - **This slice removes** the tests whose wall bounds fail or void its runs.
 - **Its open step stays the owner's:** `drive-calls/deb15-powersave.sh`, then a judged run.
 - **The one overlap:** `suite-times` prints beside its verdict in test.sh.
+- **What this means for closing this slice** (C4). A judged run counts only with the build host's governor at powersave (D-4DCUEZRCVRYPM5K4), so any quiet timing evidence, suite-stamp's or this slice's own, waits on that owner step. And a suite-stamp run taken before this slice's last merge says nothing about the changed suite. So under owner question 5's recommended answer the slice closes on its loaded correctness runs with the 120 s judgement still pending, owned by suite-stamp's first judged run of main after this slice's merges, and the slice's close says so. A breach found then is handled by D-4DCUEZRCVRYPM5K4's rule: tests made cheaper or moved, not the budget raised. The other answers hold the slice open until a judged run of the final suite exists.
 
 ## slice/limits (U-X5SCOV2KF2G6VDXU)
 
@@ -468,53 +487,60 @@ Not reached into (R1-15, R1-17):
 - **Out-of-process headless players in measure mode.** This removes the in-process allocator and runtime sharing, but not the CPU sharing, and it costs a new client mode. The viewer-plus-light-crowd shape gets most of the benefit.
 - **A measured run per merge.** That was pass 1. It is out at this drive's rate (R1-4).
 - **Comparing with the previous run only.** That lets a 10 % slide a merge pass forever (R1-11).
-- **Dropping CI's 105 s hold.** This leaves nothing per merge on time between rare judged runs (R1-12).
+- **Dropping CI's 105 s hold.** This leaves nothing per merge on the suite's aggregate time between rare judged runs; crowd's and viewer's targets hold only those two tests (R1-12, C4).
+- **A rolling target for crowd and viewer** (pass 3). It ratchets up with every merge that adds under half the time, so it misses the slow runaway (C4). A pinned target with the rolling median shown beside it replaces it.
+- **Whole-phase rate ceilings as an invariant** (pass 3). The pacer charges after it sends, lets a grain's answers go at once, trues up later, and a phase drains nothing, so bytes over a phase are not bounded by rate × elapsed (C4). Kept only as owner question 7's option keep-phase, as an empirical bound.
 
 ## Risks
 
-- **A proxy is less deterministic than it looks.** This applies to `stalled_walking`, the build accounting's denial set and the input margin. If one flakes, it moves to **M**; it doesn't gain slack.
+- **A proxy is less deterministic than it looks.** This applies to `stalled_walking`, the build accounting's denial set and the input margin, and the coarse debug CPU limits are host-dependent by nature; Approach 1 names them as empirical exceptions. If one flakes, it moves to **M**; it doesn't gain slack.
+- **The pacer's lower bound has the wrong allowance.** Too small and a correct pacer fails it (one late `observe` pulled `due` back further than allowed); too large and a bypass could pass. Step 4a derives it from pacer.rs, and an unpaced stream finishes orders of magnitude sooner, so the margin between the two is wide.
 - **`load_fetched` drifts from the stage.** If a later change puts an `.await` inside the section or frees the scratch elsewhere, the thread test no longer covers the join. The function's doc says it must stay synchronous, and the stage calls it as its only body between reading the frame and returning.
-- **CI's runner times are noisy for the crowd and viewer gate.** 1.5 × main's median of 5 leaves room for it; if it flakes, the factor rises, it doesn't become a rerun.
+- **CI's runner times are noisy for the crowd and viewer gate.** The pinned target at 1.5 × the prototype's time leaves room for it; if it flakes, the target is raised in a reviewed commit with the reason, and it doesn't become a rerun.
+- **The cap delays attribution and finalize.** A day's bisect takes about five midpoints, so attribution can take two or three days, and a unit's own measured run can wait a day. The lead orders units' claims first; if the delay bites, the owner raises the cap (question 6).
 - **`DECLINE_PATIENCE` fires on a starved runner.** It is a constant in core, so it moves to the content if it does.
 - **The daily run is skipped** (the lock busy past the quiet-wait, or the cap reached). The next day's run covers the range, and the overarching review sees how far main's head is past the last recorded run.
 - **Budgets go unguarded between steps.** `world::crowd` and `world::viewer` carry the release-only asserts until step 6 judges the same budgets, so they hold whenever `world` is deployed, as today (R2-9).
 
 ## Open questions for the owner
 
-Recommended option first, each with its reason.
+Recommended option first, each with its reason. The sheet (drive-calls/2026-12-10-test-shape) asks these seven and, first, whether to accept the draft decision as pass 4 corrected it, with these answers folded in: criteria 1, 2 and 5 are reworded to match the answers to questions 5 and 7 (C4).
 
 1. **Where the scenario results live.**
-   - (a, recommended) A `scenarios/` folder in the dert shelf (LAN Gitea, already pushed and kept in sync). It is private, needs no exception to the push rule, and keeps the machine's name out of the public repo (D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK).
+   - (a, recommended) A `scenarios/` folder in the dert shelf (LAN Gitea, already pushed and kept in sync). It is private, needs no exception to the push rule, and keeps the machine's name out of the public repo (D-RU5OXNOXJ2EKDEIZ, D-ZPKOLVF6FK4D3ZIK). Each run is its own immutable entry with its report, stamp and logs, never an overwritten latest report (C4).
    - (b) An orphan `results` branch on origin. It is closer to the code, but shares no history with it, and needs an exception to the both-remotes push rule (R1-23).
 2. **CI's 105 s hold.**
-   - (a, recommended) Keep it as the per-merge tripwire. With the ledger it is the only thing holding time between the rare judged runs, and it sits at 77 to 80 s, so it hasn't failed green runs since task/ci-margin.
-   - (b) Drop it, and rely on the ledger and the summary.
-3. **What a regression does.**
-   - (a, recommended) A flagged figure is rerun on the same commit; if it holds, the lead files a performance backlog item. Only a confirmed budget breach fails the run. A threshold that fails runs on a shared machine brings the reruns back.
-   - (b) A regression fails the run.
-4. **The debug thread-CPU limits** (R2-6).
-   - (a, recommended) Keep the tick's, generation's and the per-edit share, each at `max(today, 3 × worst)`, per call site; drop the pump's, whose work per call follows scheduling. With today's figures that changes almost nothing:
+   - (a, recommended) Keep it as the aggregate gate on the non-drawn suite's time at every merge; crowd's and viewer's pinned targets gate those two tests alone (C4). It sat at 77 to 80 s in the three CI runs this design read (48545518480, 48542600823, 48535547901).
+   - (b) Drop it, and rely on the ledger, the summary and the two tests' targets.
+3. **What a regression does** (C4).
+   - (a, recommended) Only valid runs count; a void rerun confirms and clears nothing. A **budget breach** in a valid run is recorded failed at once; a second valid run on the same commit confirms it before a backlog item and a bisect. A **relative regression** is flagged, repeated on the same commit against the same frozen references, and filed if the repeat flags it too. The count allowance of 1 is for the comparison only: one missed tick is still a breach. A threshold that fails runs on a shared machine on one noisy reading brings the reruns back.
+   - (b, new) A confirmed relative regression fails the run as a breach does: flagged, repeated against the same references, and recorded failed if the repeat flags it too. Stricter, at the cost of a rerun per flag before any record changes.
+   - (c) Any flagged regression fails the run at once, unconfirmed.
+4. **The debug thread-CPU limits** (R2-6, C4).
+   - (a, recommended) Keep the tick's, generation's and the per-edit share, each at `max(today, 3 × worst)`, per call site; drop the pump's, whose work per call follows scheduling. These are coarse empirical guards against gross regressions, not portable performance guarantees: thread CPU still follows the host's speed, and "never flaked" is not proof of host independence. They are provisional until step 4a's figures from deb15 under load are in; a loaded figure past a third of a limit raises that limit by the same rule. With today's figures that changes almost nothing:
 
-     | Limit | Today | Worst debug p99 recorded | 3 × worst | Result |
+     | Limit | Today | Worst recorded statistic | 3 × it | Result |
      |---|---|---|---|---|
-     | tick busy, thread CPU | 33.3 ms (the tick period, support/mod.rs:1050-1052) | 424 µs | 1.3 ms | 33.3 ms |
-     | generation work, thread CPU | 100 ms | 224 µs | 0.67 ms | 100 ms |
-     | per-edit share (desk) | 1.39 ms | 0.52 ms | 1.56 ms | 1.56 ms |
-     | pump, thread CPU | 16.7 ms | 1,184 µs | 3.6 ms | dropped |
+     | tick busy, thread CPU | 33.3 ms (the tick period, support/mod.rs:1050-1052) | 424 µs, p99 of a tick's thread CPU, debug | 1.3 ms | 33.3 ms |
+     | generation work, thread CPU | 100 ms | 224 µs, p99 of a job's thread CPU, debug | 0.67 ms | 100 ms |
+     | per-edit share (desk) | 1.39 ms | 0.52 ms, the mean per edit over a batch of 64 (tick thread CPU above idle; world.rs:582-613), optimised packages, as D-RST3TMLDWCF77PJZ records it | 1.56 ms | 1.56 ms |
+     | pump, thread CPU | 16.7 ms | 1,184 µs, p99 of a pump call's thread CPU, debug | 3.6 ms | dropped |
 
-     Worst figures: rg over CI runs 48535547901, 48542600823 and 48545518480 and the baseline suite run on the build host; step 4a adds deb15 under load. Plain 3 × worst would tighten the tick 25-fold and bring back sensitivity to SMT, frequency and steal.
-   - (b) Drop them all, so the suite holds no time.
-5. **Rewording criterion 5** (the lead edits it on main).
-   - (a, recommended) "Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the suite's 120 s is judged by task/suite-stamp's measured run." A loaded run is not expected to fit 120 s (D-4DCUEZRCVRYPM5K4), so asking it to contradicts the decision (R1-15).
-   - (b) Keep it, and judge a quiet, locked run of this slice's own.
+     Sources: the p99s by rg over CI runs 48535547901, 48542600823 and 48545518480 and the baseline suite run on the build host; the per-edit mean from D-RST3TMLDWCF77PJZ. Plain 3 × the statistic would tighten the tick 25-fold and bring back sensitivity to SMT, frequency and steal.
+   - (b) Drop these debug CPU limits. The suite's other timing checks (hang guards, the `guard` lower bounds, CI's time gates) remain.
+5. **Rewording criterion 5** (the lead edits it on main; C4).
+   - (a, recommended) "Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the final suite's 120 s is judged by task/suite-stamp's first measured run of main after this slice's merges." The loaded runs test robustness, not the time budget; D-4DCUEZRCVRYPM5K4 judges 120 s only on a quiet, locked, stamped run. Disclosed: the slice can close with that timing judgement still pending ("task/suite-stamp" above).
+   - (b, new) The same wording, but the slice stays open until that suite-stamp run exists. It waits on the owner's deb15-powersave step.
+   - (c) Loaded correctness runs, plus a quiet, locked, measured run of the final suite owned by this slice. This changes the criterion too (no loaded run is asked to fit 120 s), and it also waits on the powersave step.
 
-6. **The measured run's cadence** (R2-7). It spends the shared reference machine.
-   - (a, recommended) One scheduled run a day on main's head by a timer on the build host, skipped when no runtime commit landed, plus on demand (a unit's performance claim, a risky merge), capped at 4 runs a day with confirming reruns and bisect midpoints counted. Each run is a release bundle build, a quiet-wait of up to an hour and about 4 minutes or more on the reference machine. At 27 merges a day, per merge or "whenever free" would hold it most of the day.
+6. **The measured run's cadence** (R2-7, C4). It spends the shared reference machine.
+   - (a, recommended) One scheduled run a day on main's head by a timer on the build host, plus on demand (a unit's performance claim, a risky merge), capped at 4 runs a day of `scenarios` or `scenario-world`, with units' claims, confirming reruns and bisect midpoints counted, and void attempts counted once they held the reference machine's lock. The day is skipped only when every commit since the last recorded run touched records or docs alone; sources, root `Cargo.toml`, `Cargo.lock`, build config and asset pins all count. A unit's narrow claim uses the smallest existing measured run that answers it (`scenario-world`, a frame run, a trial). Costs: a scheduled run and its confirmation take half the day's allowance; bisecting a day's 27 merges takes about five midpoints, so attribution can span two or three days; a unit's finalize can wait a day for its run. Four is a resource choice, not a measured optimum. At 27 merges a day, per merge or "whenever free" would hold the machine most of the day.
    - (b) Only on demand.
    - (c) More often, with a higher cap.
-7. **Rate ceilings as the one wall bound in the suite** (R2-5).
-   - (a, recommended) Keep them, judged over a whole phase (bytes over the phase's elapsed time, against the steady or burst rate), and move the 20 ms peaks to `world`. Six rows hold one. Over a phase, a stall's catch-up can't raise the total past the rate times the elapsed time, so load only lowers the figure, and they are the suite's only check that answers go through the pacer. Criterion 2 is reworded (the lead edits it on main): "rg finds no wall-clock assertion left in the suite outside its process guards and its whole-phase rate ceilings".
-   - (b) Move them all to `world`, keep criterion 2 as it is, and let the pacer's unit tests hold its arithmetic alone.
+7. **The stream-rate ceilings** (R2-5, C4). Pass 3 recommended keeping them over a whole phase as an invariant; the code does not support that ("Rate ceilings leave the suite").
+   - (a, recommended, new) A pacer check in the suite: the low-rate stream asserts it took at least as long as the pacer's spacing allows, a lower bound that load only lengthens (**K** `guard`), with the pacer's arithmetic held by its synthetic-time unit tests. Every wire-rate ceiling, whole-phase and peak, is a `world` figure. Criteria 1 and 2 are reworded only to name what they already meant: criterion 1's "(no wall-clock bound)" becomes "(no wall-clock bound but hang guards and lower bounds on timers the code owns)", and criterion 2's end becomes "rg finds no wall-clock assertion left in the suite outside its hang guards and its lower bounds on timers the code owns". cache.rs:406's patience was such a bound already.
+   - (b) Keep an empirical whole-phase ceiling in the suite, with its interval's boundaries and allowances for data outstanding at the start, one answer's size, the timer's grain and the tick traffic stated, and its residual host sensitivity accepted. Criteria 1 and 2 are reworded to name it as an exception.
+   - (c) Move them all to `world`, keep criterion 2 as it is, and let the pacer's unit tests hold its arithmetic alone, with no integration check that answers go through it.
 
 ## Review 1: where each finding is answered
 
@@ -524,7 +550,7 @@ Recommended option first, each with its reason.
 | R1-2 Must: inputs 30 ticks ahead refused | Stamp at `lead − 1` read from the welcome; a margin, said so | Inventory, world.rs, `a_pushed_back_client_s_inputs_…` |
 | R1-3 Must: allocation proxies unbuildable | Pass 2's size-keyed count is replaced in pass 3 (R2-1): the fetch stage's free asserted on its own thread; network byte totals become figures | "How a count stays deterministic"; allocation rows |
 | R1-4 Must: per-merge run unworkable | A daily run on main's head and on demand, capped (pass 3, R2-7), runtime commits only; bisect over the range; a perf backlog item owns it; D-N7G7 amended | The measured run, When and Ownership; Draft decision, Amends |
-| R1-5 bounds misfiled | Rate ceilings **K** `ceiling` (over a whole phase since pass 3, R2-5); `kbit_over_ticks` dropped; link's rate line removed in pass 3 (R2-14) | "When a rate ceiling stays" |
+| R1-5 bounds misfiled | Rate ceilings **M** `world` since pass 4 (pass 3 kept them **K** over a whole phase; C4), with the pacer's lower bound **K** `guard` in the suite; `kbit_over_ticks` dropped; link's rate line removed in pass 3 (R2-14) | "Rate ceilings leave the suite" |
 | R1-6 leaky check | `Wall` newtype; scoped `rg`; tokio and C patterns; `synthetic` marker | The rule for wall time |
 | R1-7 missing rows | STOP_WAIT_MS, prune-builds-test, leave-and-join, product timers, residency.rs:472, link `ended.age` | Inventory (rows and the product timers table) |
 | R1-8 lost coverage | Walk 300 ticks from chunk edges, ratio kept; build accounting with an allowed set; the viewer keeps the six-chunk walk and all assertions | world.rs rows; `world::viewer` |
@@ -545,10 +571,10 @@ Recommended option first, each with its reason.
 | Finding | Resolution | Where |
 |---|---|---|
 | R2-1 Must: no size threshold works (a join's endpoint buffer is 3,014,656 bytes with GRO, 47,104 without) | Size-keyed count dropped. The fetch stage's parse, verify, place and free run with no `.await` (client.rs:326-347), so on one thread: moved into `load_fetched` and held by the thread's own live bytes (**K**). Both network-heap tests' byte bounds become `report` lines and `world` figures. The learning names the endpoint buffer as 48548226154's cause | "How a count stays deterministic"; allocation rows; PLAN 4b; Harvest |
-| R2-2 phases unbounded | `phase.<name>.seconds` per phase; crowd and viewer gated at 1.5 × main's median of 5 on CI; the split rule into a sibling `world::*` test with a ledger line | `support::world` rules; Growth visibility |
+| R2-2 phases unbounded | `phase.<name>.seconds` per phase; crowd and viewer gated on CI, at a pinned target since pass 4 (C4), the median of 5 shown; the split rule into a sibling `world::*` test with a ledger line | `support::world` rules; Growth visibility |
 | R2-3 ledger breaks the bundle; seed busywork | `include_str!`; keys `<CARGO_CRATE_NAME>::<test path>`; seed grandfathered without reasons; ignored tests included | The ledger |
 | R2-4 product wall stats leak | `busy_wall`, `lateness`, `uptime`, `.age`, `kbit_per_s` in the check's patterns; every src `*.rs` from its `#[cfg(test)]` line | The rule for wall time |
-| R2-5 ceilings at 20 ms; criterion 2 | Ceilings over a whole phase **K**; 20 ms and 500 ms peaks **M** `world`; owner question 7 with criterion 2's rewording | "When a rate ceiling stays"; world.rs rows; question 7 |
+| R2-5 ceilings at 20 ms; criterion 2 | Pass 3: ceilings over a whole phase **K**; pass 4 moved them to **M** with a pacer lower bound in the suite (C4); 20 ms and 500 ms peaks **M** `world`; owner question 7 with criterion 2's rewording | "When a rate ceiling stays"; world.rs rows; question 7 |
 | R2-6 CPU limits 25 times tighter | `max(today, 3 × worst)` per call site; the numbers in question 4 | Tick split; rows; question 4 |
 | R2-7 cadence | A daily systemd user timer on the build host, on demand, a cap of 4 a day; owner question 6 | The measured run, When; question 6 |
 | R2-8 MAD on 5 | MAD cut; fixed shares; absolute allowance for zero counts; a confirming rerun before filing or bisecting; filed once | The measured run, Comparing |
@@ -564,4 +590,22 @@ Recommended option first, each with its reason.
 | R2-18 join is one sample | Judged against budget, printed, not flagged | Measure mode; Comparing |
 | R2-19 drive-log copies | Cut; the review reads the CI summaries | Growth visibility |
 
-**Cuts taken** (review 2, Over-engineering): the MAD term; "whenever the lock is free"; the drive log's per-merge growth lines and measured/pending marks; the bulk ledger reasons; the size-keyed counter. **Kept**: test-seconds against main's median of 5, because the crowd and viewer gate needs those 5 junit files anyway and the line is shown, not gated; and, as the review advised, `Wall`, the ledger, the wall check with its allowlist, the crowd/viewer split and `scenarios judge|record` with an anchor.
+**Cuts taken** (review 2, Over-engineering): the MAD term; "whenever the lock is free"; the drive log's per-merge growth lines and measured/pending marks; the bulk ledger reasons; the size-keyed counter. **Kept**: test-seconds against main's median of 5, because crowd's and viewer's median lines need those 5 junit files anyway and the line is shown, not gated; and, as the review advised, `Wall`, the ledger, the wall check with its allowlist, the crowd/viewer split and `scenarios judge|record` with an anchor.
+
+## Pass 4
+
+Pass 4 answers an independent, read-only check of the owner sheet's recommendations (2026-12-10, drive-calls/2026-12-10-test-shape; the check's verdict file, test-shape.verdict.md, was scratch). It agreed with 1 recommendation, agreed with changes to 6 and disagreed with 1. Each point was verified against the code and records it cites before it was taken; all held, and none was rejected. Marked "(C4)" where it lands.
+
+| Check point | What changed | Where |
+|---|---|---|
+| decision: "holds on any host" overstated | Approach 1 and the draft decision name the empirical exceptions (coarse CPU limits, the input margin, the proxies that may flake, CI's time gates); the title no longer claims "only what holds on any host"; **K**'s definition says so | Approach; Inventory, fates; Draft decision |
+| decision: shared-test target drifts | The crowd and viewer targets are pinned, changed only in review with a reason; the rolling median is shown, not gating | `support::world` rules; Growth visibility; Risks; Alternatives |
+| decision: "scenarios share the suite's setup" | Qualified: `world` shares it; `frame`'s correctness checks stay separate code | Draft decision |
+| decision: acceptance and criteria | The decision question is accepted with the other answers folded in; criteria 1, 2 and 5 reworded per questions 5 and 7; heap growth as measured evidence and post-merge breach detection disclosed | Open questions; Draft decision, Consequences |
+| results-store: agree | Each run an immutable entry with report, stamp and logs; void runs recorded as void | The measured run, Recording; question 1 |
+| ci-105: framing | "The only thing holding time" replaced by "the aggregate non-drawn suite-time gate; the shared-test targets constrain single tests"; the reliability claim bounded to the three runs read | Approach; CI; Draft decision, Amends; question 2 |
+| regression: void, breach, references | Void confirms and clears nothing; a valid breach is recorded failed at once and confirmed only for escalation; the count allowance is for comparison, never the budget; references frozen for the confirming run; option "a confirmed relative regression fails" added | The measured run, Judging, Comparing, Confirming; D-N7G7 amendment; question 3 |
+| cpu-limits: labels | Each statistic labelled (three p99s and one batch mean from D-RST3TMLDWCF77PJZ); the limits are provisional coarse guards pending step 4a's loaded figures; option b renamed "drop these debug CPU limits" | Question 4 |
+| criterion-5: options | Option b relabelled (it changes the criterion too); option "stay open for suite-stamp's run" added; the slice's close with the timing pending disclosed, and the dependency on the owner's powersave step named | task/suite-stamp; question 5 |
+| cadence: cap, skip, smallest run | The cap names what it covers and how void attempts count; its cost to bisects (about five midpoints a day's range) and to finalize stated; the skip rule is by exclusion, so `Cargo.toml`, `Cargo.lock`, build config and asset pins count; a narrow claim uses the smallest existing measured run (AGENTS.md) | The measured run, When and Ownership; Growth visibility, the rule; Risks; question 6 |
+| rate-ceilings: disagree | Pass 3's invariant withdrawn, and its catch-up account corrected (`charge` uses `due.max(now)`); the recommendation is now a pacer lower bound in the suite (**K** `guard`) with every wire-rate ceiling a `world` figure; the empirical whole-phase ceiling stays as an option with its conditions | "Rate ceilings leave the suite"; world.rs rows; Counts; question 7 |

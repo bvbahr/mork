@@ -69,7 +69,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-shape (http://10.11.1.15:8765/_/s/upuwuo636b), design reviewed twice. On accept: the lead records the decision and the five amendments on main and rewords criteria 2 and 5 per the answers; then PLAN's steps from step 1, and a fresh review of the implementation.
+Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-shape (http://10.11.1.15:8765/_/s/upuwuo636b), design reviewed twice and its recommendations checked once (pass 4). On accept: the lead records the decision and the five amendments on main and rewords criteria 2 and 5 per the answers; then PLAN's steps from step 1, and a fresh review of the implementation.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -87,14 +87,14 @@ Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: once the owner accepts it, the lead records DESIGN.md's draft decision on main, as structural ("The suite asserts only what holds on any host; …").
-- [ ] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: growth shows at every merge, with the ledger; the 105 s hold stays as the tripwire, or goes, per owner question 2.
+- [ ] decision: once the owner accepts it, the lead records DESIGN.md's draft decision on main, as structural ("The suite asserts no host's speed, past a few named margins; …").
+- [ ] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: growth shows at every merge, with the ledger; the 105 s hold stays as the aggregate non-drawn suite-time gate, or goes, per owner question 2; crowd's and viewer's pinned targets gate those two tests.
 - [ ] decision: record the draft decision at step 1 with only the refs that resolve on main today (DESIGN.md, Draft decision); each step adds its own refs.
 - [ ] decision: amend D-CBCY4M2MH23FPM7A. In its Decision, "the standing frame scenario and the bench" becomes "… and the world scenario", and "A counting-allocator test holds steady play to no heap growth" becomes the sim and generation threads held to no allocation, with the network runtime's live bytes a `world` figure. In its Consequences, `load_overruns` and `missed_ticks` are `world` figures, not suite assertions.
 - [ ] decision: amend D-NQZOY45L24TQMRQ7's Decision: sim and generation held to no allocation, seat reuse to none, the fetch stage's free asserted on its own thread, and the network runtime's live bytes a `world` figure, because no event orders quinn's frees.
 - [ ] decision: amend D-RST3TMLDWCF77PJZ's Why and Consequences: the tests no longer measure the game's timing; the release-only bounds are held in the measured `world` scenario.
-- [ ] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed is a performance backlog item the lead files, naming the commit or range.
-- [ ] decision: on the owner's answers to questions 5 and 7, reword criteria 5 and 2 on main as DESIGN.md proposes.
+- [ ] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed, and confirmed by a second valid run against the same references, is a performance backlog item the lead files, naming the commit or range; a unit's claim uses the smallest existing measured run that answers it.
+- [ ] decision: on the owner's answers to questions 5 and 7, reword criteria 1, 2 and 5 on main as DESIGN.md proposes.
 - [ ] learning: a hang guard set at about 2× normal acts as a wall bound. `STEP_LIMIT` (20 s) against a 10 to 11 s CI test aborted CI run 48538913471. Set guards from the slowest run seen, several times over.
 - [ ] learning: a count is host-independent only when it is read after an event the code emits after the free, on the thread that frees or ordered after it. A shared group's byte total is not, because the counting allocator charges a free to the freeing thread and quinn frees connection state in its driver after a drain timer, with no hook. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed. Nor can a size threshold pick out a payload: each join opens a quinn endpoint whose receive buffer is one block of 1,472 × 64 GRO segments × 32 = 3,014,656 bytes when the kernel accepts `UDP_GRO`, 47,104 without, against a test payload of about 24 KB. That block, still live when the fetched join was read, is the cause of CI run 48548226154 (fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]). Assert a free where the code orders it: a section with no `.await` runs on one thread, so that thread's own live bytes hold it.
 - [ ] backlog: the lead's item on the no-net-heap-after-fetch failure (coordinator, 2026-12-10) is answered by DESIGN.md's allocation.rs:480 row and closes with PLAN step 4b.
@@ -113,3 +113,4 @@ Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-
 - 2026-12-10 round 1: DESIGN.md and PLAN.md written; the inventory covers settle windows and moment reads after the coordinator's report of CI run 48548226154
 - 2026-12-10 design review 1 (review-design-1.md): 4 Must, 14 Should, 7 Nit; design pass 2 answers each
 - 2026-12-10 design review 2 (review-design-2.md): 1 Must, 11 Should, 7 Nit; design pass 3 answers each: the size-keyed count is replaced by a thread test of the fetch stage's free, phases are timed and gated, the ledger is compiled in and grandfathered, MAD is cut
+- 2026-12-10 design pass 4: an independent check of the owner sheet's recommendations (1 agree, 6 with changes, 1 disagree), each point verified against the code: rate ceilings leave the suite for a pacer lower bound (pacer.rs charges after sending, so no whole-phase invariant), crowd and viewer targets pinned, breaches recorded failed at once with frozen references, the cadence's skip rule by exclusion and its costs stated, the CPU limits labelled as provisional coarse guards, the "any host" exceptions named; the sheet rewritten to match

@@ -15,7 +15,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 ## Steps
 
 - [ ] **1. The decision.**
-  - Work: a second review if the lead wants one; then the owner's acceptance and answers on one sheet; then the lead records the decision, with only the refs that resolve today (DESIGN, Draft decision), and its five amendments on main, rewords criteria 2 and 5 per owner questions 7 and 5, and adds the line to slice/limits' STATE.
+  - Work: a second review if the lead wants one; then the owner's acceptance and answers on one sheet; then the lead records the decision, with only the refs that resolve today (DESIGN, Draft decision), and its five amendments on main, rewords criteria 1, 2 and 5 per owner questions 7 and 5 (DESIGN, Open questions; C4), and adds the line to slice/limits' STATE.
 - [ ] **2. Guards and the wall check.**
   - Work:
     - `STEP_LIMIT` renamed `HANG_GUARD`, its panic giving the phase, the progress and the time since it last changed; `pump_until_with(progress, done)` beside the predicate-only form, used by the long waits (meshing, joining, walking). The step first counts the call sites it moves and writes the count here.
@@ -36,9 +36,9 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
   - Why it comes this early: from here on, three parallel agents' new tests show at merge, and steps 4 and 5 can show their own effect.
 - [ ] **4a. Tick split, rates and CPU limits.**
   - Work:
-    - The debug CPU figures recorded from CI and deb15-under-load logs, and each limit set per call site at `max(today, 3 × worst)` (per owner question 4: in effect the tick and generation limits stay, the desk's share goes from 1.39 to about 1.56 ms); the pump's debug limit dropped.
+    - The debug CPU figures recorded from CI and deb15-under-load logs, each labelled with its statistic (p99 or batch mean), and each limit set per call site at `max(today, 3 × worst)` (per owner question 4: in effect the tick and generation limits stay, the desk's share goes from 1.39 to about 1.56 ms, unless the loaded figures raise one); the pump's debug limit dropped. The limits' doc calls them coarse empirical guards, not portable guarantees (C4).
     - `assert_tick_budget` split. The wall half is kept as an assertion under `cfg!(not(debug_assertions))` until step 6, so release runs of `world` keep it when it is deployed.
-    - The rate ceilings judged over a whole phase and marked `ceiling`; the 20 ms and 500 ms peaks printed with `report` (per owner question 7); link.rs:62's rate line removed, since link.rs:55-57 hold the bytes per tick.
+    - Per owner question 7 (recommended, pacer-check; C4): the low-rate stream's lower bound, elapsed ≥ (bytes served − allowance) × 8 / rate, marked `guard`, with the allowance derived from pacer.rs and stated in the test, and shown to fail with the pacer bypassed; every wire-rate ceiling, whole-phase and peak (20 ms, 500 ms), printed with `report`. If the owner picks keep-phase instead, the ceilings are judged over a stated interval with the allowances DESIGN names, marked `ceiling`. link.rs:62's rate line removed, since link.rs:55-57 hold the bytes per tick.
     - The pushed-back inputs stamped at `lead − 1`.
     - The edit-cost test's idle ticks counted; the roof's settle on counters.
 - [ ] **4b. Allocation.**
@@ -54,10 +54,10 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
   - Done when: they leave the allowlist.
 - [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**
   - Work:
-    - First, a prototype of the two tests run on CI. Their time target is set from that run (1.5 × its time, then 1.5 × main's median of 5 once 5 runs exist) and written here.
+    - First, a prototype of the two tests run on CI. Their time target is set from that run, 1.5 × its time, pinned in a tracked file `suite-times` reads and written here; it moves only in a reviewed commit with its reason (C4). The median of main's last 5 runs is shown beside it, not gated.
     - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
     - `scenario::world` (ignored) printing every figure DESIGN lists.
-    - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its target.
+    - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its pinned target.
     - The `world` nextest override; the priority-10 override revisited.
     - The allowlist emptied.
     - The decision gains the ref `server/tests/support/world.rs`.
@@ -69,16 +69,16 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 - [ ] **6. The measured run.**
   - Work:
     - `scenarios` in bundle-run.sh and scripts/scenarios.sh, listed as drawn and measured; `scenario-world`, `world` alone, undrawn.
-    - `harness scenarios judge|record|compare` with the baseline, the anchor, the fixed shares and the zero counts' allowance.
-    - The results store (owner question 1).
+    - `harness scenarios judge|record|compare` with the baseline, the anchor, the fixed shares and the zero counts' allowance (C4): `judge` runs only on a valid run (void first); a valid run over budget is recorded failed at once, `load_overruns` or `missed_ticks` above 0 included; `compare` records the run ids of the references it used, and a confirming run is compared with those same ids; an unconfirmed run enters no baseline.
+    - The results store (owner question 1), one immutable entry per run with its report, stamp and logs; void runs recorded as void.
     - The server's budgets added to trials.json's `budgets`, as agreed with slice/limits.
     - bench leaving the run lists.
     - The release-only wall assertions kept in 4a and 5 deleted, in the same merge that makes `judge` hold their budgets.
-    - The daily run: a systemd user timer on the build host (`mork-scenarios.timer`) that skips a day with no runtime commit, the cap of 4 a day, and the confirming rerun before filing, written into AGENTS.md's Drive (per owner question 6).
+    - The daily run: a systemd user timer on the build host (`mork-scenarios.timer`) that skips a day only when every commit since the last recorded run changed records or docs alone (DESIGN's exclusion list; `Cargo.toml`, `Cargo.lock`, build config and asset pins count), the cap of 4 scenario runs a day with void attempts that held the lock counted, the order of a day's runs (units' claims, confirmations, bisect midpoints), and the confirming rerun before filing, written into AGENTS.md's Drive (per owner question 6; C4). AGENTS.md's "Adding a test" says a unit's claim uses the smallest existing measured run that answers it.
     - The decision gains the refs `scripts/scenarios.sh` and `tools/harness/src/scenarios.rs`.
   - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded; the timer's first run is in Evidence.
 - [ ] **7. Close-out.**
-  - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it; `dev-proc check` passing with the decision's full set of refs.
+  - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it (recommended: judged by task/suite-stamp's first measured run of main after this slice's merges, and the close says the judgement is still pending if that run does not exist yet; the other answers keep the slice open until a judged run of the final suite exists, which waits on the owner's powersave step; C4); `dev-proc check` passing with the decision's full set of refs.
 
 ## Risk to the suite budget, and how main stays green
 
@@ -102,8 +102,8 @@ Main stays green because each step merges only on a green dispatched CI run. Ste
 
 | Criterion | Shown by |
 |---|---|
-| 1 | The decision recorded on main after the owner's acceptance (step 1) |
-| 2 | DESIGN.md's inventory; the wall check passing with `.config/wall-windows.txt` empty (steps 2, 4 and 5) |
+| 1 | The decision recorded on main after the owner's acceptance, the criterion reworded per owner question 7 (step 1) |
+| 2 | DESIGN.md's inventory; the wall check passing with `.config/wall-windows.txt` empty (steps 2, 4 and 5); as owner question 7 rewords it |
 | 3 | Two judged, recorded and compared `scenarios` runs in Evidence (step 6) |
 | 4 | A CI job summary with the slowest tests and the change against main; the ledger; AGENTS.md's rule and the review item (step 3); crowd's and viewer's phases and targets (step 5) |
 | 5 | As owner question 5 rewords it (step 7) |
