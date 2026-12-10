@@ -460,11 +460,13 @@ impl ScriptedClient {
     }
 
     /// A frame of the C client's (`client/src/window_main.c`) as the slots see it: a pump, a frame
-    /// of the actors, and the light slots read and taken as their mirror copies them. The slots as
+    /// of the actors and their view read, and the light slots read and taken as their mirror copies them. The slots as
     /// read, borrowed until the next pump.
     pub fn light_frame(&mut self) -> MorkLightSlots {
         let at = self.player().position;
         assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        // The actors' view, which the client reads every frame to draw them.
+        std::hint::black_box(self.core().actors().expect("the core runs").view().expect("a session holds actors"));
         let slots = self.core().light_slots().expect("a session's world is held");
         assert_eq!(self.core().light_slots_taken(slots.sequence), MorkResult::Ok);
         slots

@@ -280,7 +280,11 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
     // The chunk the carrier stands in, loaded into its box and let go.
     let [x, y, z] = carrier.player().position.chunk;
     let below = ChunkPos::new(x, y, z);
+    // The stream's asks are counted too: a client makes them in its frames as it moves.
+    let mut streamed = 0;
+    let before = thread_allocations();
     watcher.want(below);
+    streamed += thread_allocations() - before;
     let mut relit = false;
     for _ in 0..FRAMES_WITHIN {
         relit = frame(&mut watcher).sequence > walked && watcher.held(below).is_some();
@@ -289,7 +293,9 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
         }
     }
     assert!(relit, "the chunk was held and the light relit with it");
+    let before = thread_allocations();
     watcher.unwant(below);
+    streamed += thread_allocations() - before;
     for _ in 0..20 {
         frame(&mut watcher);
     }
@@ -297,7 +303,7 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
     // The session's release, the carrier still lit.
     let before = thread_allocations();
     leave(&mut watcher);
-    allocations += thread_allocations() - before;
+    allocations += thread_allocations() - before + streamed;
     println!("a watcher's frames: {walked} publications after {published}, {allocations} allocations");
     assert_eq!(allocations, 0, "the watcher's frames allocated");
     // The control: one allocation here is counted as one.

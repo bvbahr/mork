@@ -5,6 +5,12 @@
 
 static_assert(MORK_CARRIED_LIGHT_BYTES % 4 == 0, "a slot is a whole number of the shaders' words");
 static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
+static_assert(MORK_COARSE_LEVELS == 2, "CARRIED_GLSL's POOLED_SIDES and POOLED_AT hold a copy for each coarse step");
+static_assert(MORK_POOLED_EDGE_1 == 2 && MORK_POOLED_EDGE_2 == 4,
+              "a step's cells are 1 << step voxels, as terrain's `>> coarse` takes them");
+static_assert(MORK_CHUNK_EDGE_VOXELS % MORK_POOLED_EDGE_2 == 0,
+              "cells start at every chunk's corner, so shifting voxels counted from the camera's chunk floors as the "
+              "world's do");
 
 constexpr size_t SLOT_BYTES = MORK_CARRIED_LIGHT_BYTES;
 constexpr size_t GRIDS_BYTES = (size_t)MORK_LIGHT_SLOTS * SLOT_BYTES;

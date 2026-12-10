@@ -326,7 +326,9 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
         .src.data = { view->placements, (size_t)view->rows * sizeof(MorkPlacement) },
         .dst.buffer = renderer->placements,
     });
-    /* The table the view comes from was made for the renderer's capacity, so its rows fit. */
+    /* The table the view comes from was made for the renderer's capacity, so its rows fit. The two
+       levels go up as floats, a row at a time: sokol has no vertex format of two unsigned bytes, and
+       eight bytes a row for the few hundred actors in view costs nothing worth a packed format. */
     for (uint32_t row = 0; row < view->rows; row++) {
         renderer->light_levels[row] = (ActorLightLevels){ (float)view->lights[row].sky, (float)view->lights[row].block };
     }
