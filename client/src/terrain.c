@@ -394,10 +394,11 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
     renderer->drawn_runs = malloc(drawn_bytes);
     renderer->live_pages = malloc(list_bytes);
     renderer->seen_pages = malloc((size_t)page_count * sizeof *renderer->seen_pages);
+    renderer->seen_order = malloc(list_bytes);
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
     renderer->page_headers = malloc(header_bytes);
     if (renderer->changed == nullptr || renderer->drawn_runs == nullptr || renderer->live_pages == nullptr
-        || renderer->seen_pages == nullptr || renderer->page_headers == nullptr) {
+        || renderer->seen_pages == nullptr || renderer->seen_order == nullptr || renderer->page_headers == nullptr) {
         fprintf(stderr, "terrain: no memory for the lists of pages and their headers\n");
         return false;
     }
@@ -433,6 +434,7 @@ void terrain_shutdown(TerrainRenderer *renderer)
     free(renderer->drawn_runs);
     free(renderer->live_pages);
     free(renderer->seen_pages);
+    free(renderer->seen_order);
     free(renderer->page_headers);
     memset(renderer, 0, sizeof *renderer);
 }
@@ -483,41 +485,46 @@ static uint32_t facing_eye(const float low[3], const float high[3])
     return facings;
 }
 
-static int compare_seen(const void *a, const void *b)
-{
-    float x = ((const TerrainSeenPage *)a)->distance, y = ((const TerrainSeenPage *)b)->distance;
-    return (x > y) - (x < y);
-}
-
 /* Lists in `renderer->drawn_runs` the runs of the live pages whose chunk `camera` may see and that
-   hold a face that may point at it, nearest page first, so that the depth test hides a face behind
-   a nearer one before its fragments are shaded; returns how many. */
+   hold a face that may point at it, nearest ring of chunks first, so that the depth test hides a
+   face behind a nearer one before its fragments are shaded; returns how many. A count of each ring
+   orders them in two passes, which a comparison sort of thousands of pages each frame would not. */
 static uint32_t list_seen(TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
     Frustum frustum;
     camera_frustum(camera, aspect, &frustum);
+    /* How many pages lie in the rings nearer than each, then where the next of each ring goes. */
+    uint32_t starts[TERRAIN_RINGS + 1] = { 0 };
     uint32_t seen = 0;
     for (uint32_t at = 0; at < renderer->live_count; at++) {
         uint32_t page = renderer->live_pages[at];
         const int32_t *header = &renderer->page_headers[(size_t)page * HEADER_INTS];
-        float low[3], high[3], distance = 0;
+        float low[3], high[3];
+        uint32_t ring = 0;
         for (int axis = 0; axis < 3; axis++) {
-            low[axis] = (float)(header[axis] - camera->eye.chunk[axis]) * (float)MORK_CHUNK_EDGE_METRES
-                      - camera->eye.offset[axis];
+            int32_t chunks = header[axis] - camera->eye.chunk[axis];
+            low[axis] = (float)chunks * (float)MORK_CHUNK_EDGE_METRES - camera->eye.offset[axis];
             high[axis] = low[axis] + (float)MORK_CHUNK_EDGE_METRES;
-            float middle = (low[axis] + high[axis]) / 2;
-            distance += middle * middle;
+            uint32_t across = (uint32_t)(chunks < 0 ? -chunks : chunks);
+            ring = across > ring ? across : ring;
         }
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
         }
-        renderer->seen_pages[seen++] =
-            (TerrainSeenPage){ .distance = distance, .page = page, .facing = facing_eye(low, high) };
+        ring = ring < TERRAIN_RINGS ? ring : TERRAIN_RINGS - 1;
+        starts[ring + 1]++;
+        renderer->seen_pages[seen++] = (TerrainSeenPage){ .page = page, .ring = ring, .facing = facing_eye(low, high) };
     }
-    qsort(renderer->seen_pages, seen, sizeof *renderer->seen_pages, compare_seen);
+    for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
+        starts[ring + 1] += starts[ring];
+    }
+    for (uint32_t at = 0; at < seen; at++) {
+        renderer->seen_order[starts[renderer->seen_pages[at].ring]++] = at;
+    }
     uint32_t count = 0;
     for (uint32_t at = 0; at < seen; at++) {
-        uint32_t page = renderer->seen_pages[at].page, facing = renderer->seen_pages[at].facing;
+        const TerrainSeenPage *seen_page = &renderer->seen_pages[renderer->seen_order[at]];
+        uint32_t page = seen_page->page, facing = seen_page->facing;
         const int32_t *header = &renderer->page_headers[(size_t)page * HEADER_INTS];
         uint32_t facings = (uint32_t)header[3] >> MORK_PAGE_COUNT_BITS;
         for (uint32_t run = 0; run < PAGE_RUNS; run++) {

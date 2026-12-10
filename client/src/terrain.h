@@ -33,11 +33,17 @@ typedef struct TerrainLight {
     float colours[MORK_BLOCK_KINDS][4];
 } TerrainLight;
 
-/* A page the camera may see: the square of the distance from the camera to its chunk's middle, and
-   the facings of the faces in its chunk that may point at the camera. */
+/* How many rings of chunks around the camera's own culling orders the pages by: ring n holds the
+   chunks n chunks from the camera's along the axis they are farthest along. The far plane is the
+   fog's end, which lies within the world's height of 1024 m, 128 chunks, so every page drawn lies in
+   one of these. */
+enum { TERRAIN_RINGS = 129 };
+
+/* A page the camera may see: its ring, and the facings of the faces in its chunk that may point at
+   the camera. */
 typedef struct TerrainSeenPage {
-    float distance;
     uint32_t page;
+    uint32_t ring;
     uint32_t facing;
 } TerrainSeenPage;
 
@@ -59,9 +65,10 @@ typedef struct TerrainRenderer {
     uint32_t *live_pages;
     uint32_t live_count;
     int32_t *page_headers;
-    /* The pages the camera may see, as last culled, with how far each is from it, which culling
-       sorts them by. */
+    /* The pages the camera may see, as last culled, in the live list's order, and their places in
+       that list in order of ring, nearest first. */
     TerrainSeenPage *seen_pages;
+    uint32_t *seen_order;
     /* The runs drawn, as last culled, each a page's number times its runs plus the run's, how many,
        and for which camera and picture. */
     uint32_t *drawn_runs;
