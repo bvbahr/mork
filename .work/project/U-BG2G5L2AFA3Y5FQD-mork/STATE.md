@@ -303,3 +303,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: main green at 705b81b2 (CI 48525266803, both jobs, non-drawn steps 78 of 105 s): ci-margin, glue-folder and glow-draw merged
 - 2026-12-10 drive: review 29's fixes merged (1e68ddb6; not counted as a merge); main's CI next
 - 2026-12-10 drive: glow-shade's crowd still over budget after the cheap cut and binning (7 carriers: GPU 18-19 ms of 14); the fix (merge on CPU, cap, or accept) asked on drive-calls/2026-12-10-glow-crowd.ask.json, with the stray target/ folders and the demo branch; coder on the unblocked rest
+- 2026-12-10 drive: main green at 83ddd762 (CI 48532762613, both jobs, 79 of 105 s) with review 29's fixes; limits' actors trial on the reference machine in, the slice held for the owner's machine (bundle built); prune-keyless on CI
