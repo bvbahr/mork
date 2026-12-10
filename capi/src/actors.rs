@@ -22,9 +22,12 @@ use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::stamp::Stamp;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, ClientReferences, Local, MorkHabitusTable, SharedContent};
+use mork_core::content::{
+    CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable, SharedContent,
+};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
+use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::ActorWire;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
@@ -131,34 +134,54 @@ impl From<LoadError> for ContentFailure {
     }
 }
 
-/// The content as read for placing: the shared content, the client's references in it, the most
-/// its block may take, and the kinds' files when an asset folder is given.
+/// Where a content load reads from, the one way it does (slice/cache, DESIGN part 4, "Loaded one
+/// way"): the shared content `identity` from the content cache, under `install` or under `server`'s
+/// fingerprint and no other server's, and the client's own files, `client.json` among them, from
+/// `content_dir`, its own folder, and never from the cache.
+pub struct ContentSource<'a> {
+    pub cache: &'a ContentCache,
+    pub identity: MorkContentIdentity,
+    pub server: Option<Fingerprint>,
+    pub content_dir: &'a Path,
+}
+
+/// The content as read for placing: the shared content and the cache entry it came from, the
+/// client's references in it, the most its block may take, and the kinds' files when an asset
+/// folder is given.
 struct ContentFiles {
     shared: SharedContent,
+    origin: ContentOrigin,
     references: ClientReferences,
     budget_bytes: usize,
     kinds: Option<Vec<KindFiles>>,
 }
 
 impl ContentFiles {
-    /// Reads the content in `content_dir`, the client's own folder, which holds its `client.json`
-    /// too, and the kinds' files under `assets_dir`, if one is given.
-    fn read(content_dir: &Path, assets_dir: Option<&Path>) -> Result<Self, ContentFailure> {
-        let shared = SharedContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
+    /// Reads the content `source` names, and the kinds' files under `assets_dir`, if one is given.
+    /// An entry missing, or no longer its key, is the client's own failure, no reason to decline a
+    /// join (DESIGN part 3's table).
+    fn read(
+        source: &ContentSource<'_>,
+        assets_dir: Option<&Path>,
+        notes: &mut CacheNotes,
+    ) -> Result<Self, ContentFailure> {
+        let (shared, origin) =
+            source.cache.load(source.identity, source.server, notes).map_err(|why| ContentFailure::broken(&why))?;
+        let content_dir = source.content_dir;
         let client = ClientContent::load(content_dir).map_err(|why| ContentFailure::broken(&why))?;
         let references = client
             .resolve(&shared)
             .map_err(|why| ContentFailure::unusable(format!("{}: {why}", content_dir.display())))?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
         let budget_bytes = usize::try_from(client.content_block_budget_kib).expect("a u32 is a usize") * 1024;
-        Ok(Self { shared, references, budget_bytes, kinds })
+        Ok(Self { shared, origin, references, budget_bytes, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the kinds.
     fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
         let content = arena.place(MorkContent::of(&self.shared, self.references))?;
         let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds)).transpose()?;
-        Ok(Held { content, rigs })
+        Ok(Held { content, rigs, origin: self.origin })
     }
 
     /// Fails unless a block of `bytes` is within the client's budget for it.
@@ -188,8 +211,12 @@ fn kind_files(shared: &SharedContent, assets_dir: &Path) -> Result<Vec<KindFiles
 
 /// The bytes the content block must have for the content and assets as they are now; with no
 /// asset folder, for the content without its kinds.
-pub fn content_footprint(content_dir: &Path, assets_dir: Option<&Path>) -> Result<usize, ContentFailure> {
-    let files = ContentFiles::read(content_dir, assets_dir)?;
+pub fn content_footprint(
+    source: &ContentSource<'_>,
+    assets_dir: Option<&Path>,
+    notes: &mut CacheNotes,
+) -> Result<usize, ContentFailure> {
+    let files = ContentFiles::read(source, assets_dir, notes)?;
     let bytes = Arena::measure(|arena| files.place(arena).map(drop))?;
     files.hold_to_budget(bytes)?;
     Ok(bytes)
@@ -210,6 +237,11 @@ impl From<ActorError> for MorkResult {
 struct Held<'a> {
     content: &'a MorkContent,
     rigs: Option<Rigs<'a>>,
+    /// The cache entry it was loaded from, `install` or a server's: held content serves a join
+    /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
+    /// is kept apart").
+    #[expect(dead_code, reason = "the join's content stage, slice/cache's task 5, reads it")]
+    origin: ContentOrigin,
 }
 
 /// The held content and the actors of a core: the content once loaded, and the table while a
@@ -245,13 +277,14 @@ impl Actors {
         &mut self,
         block: *mut u8,
         len: usize,
-        content_dir: &Path,
+        source: &ContentSource<'_>,
         assets_dir: Option<&Path>,
+        notes: &mut CacheNotes,
     ) -> Result<(), ContentFailure> {
         if self.content.is_some() {
             return Err(ContentFailure::of(MorkResult::BadState, MorkDecline::None, "content is already loaded"));
         }
-        let files = ContentFiles::read(content_dir, assets_dir)?;
+        let files = ContentFiles::read(source, assets_dir, notes)?;
         // SAFETY: from the caller; the block outlives what is placed in it, which is dropped before
         // it is given back.
         let arena = unsafe { Arena::fill(block, len) }.ok_or_else(|| {

@@ -146,7 +146,14 @@ static void init(void)
     uint32_t remotes = app.settings.remote_actors;
     const char *assets_dir = nullptr;
     if (!actors_scene_assets(&app.options, crowd + remotes > 0, app.world, &assets_dir)
-        || !host_load_content(&app.host, &app.options, assets_dir)) {
+        || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
+        if (failure.kind != MorkStartFailure_None) {
+            /* A cache that cannot be written is the player's to mend: the core is closed, so the
+               window says why it did not start, as for a failure of host_open. */
+            host_close(&app.host);
+            ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
+            return;
+        }
         app.content_failed = true;
         sapp_quit();
         return;

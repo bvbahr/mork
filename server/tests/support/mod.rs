@@ -26,7 +26,7 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::MORK_FLOATS_PER_BONE;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
-use mork_core::content::{ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
+use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
@@ -153,6 +153,8 @@ impl Player {
 
 pub struct ScriptedClient {
     player: Player,
+    /// The client's content cache, its own, so that no two tests' clients share one.
+    cache: Scratch,
     core: NonNull<MorkCore>,
     block: Lent,
     session_block: Option<Lent>,
@@ -211,6 +213,9 @@ impl ScriptedClient {
         panic_hook::set_crash_log(crash_log_path());
         let client = ClientContent::load(&content_folder()).expect("the client content loads");
         let folder = player.folder();
+        let cache = Scratch::new("scenario-cache");
+        let cache_dir =
+            CString::new(cache.path().to_str().expect("a temporary folder's path is text")).expect("no NUL in a path");
         let config = MorkConfig {
             api_digest: MORK_API_DIGEST,
             net_threads: 1,
@@ -222,16 +227,19 @@ impl ScriptedClient {
             link_seed: link.map_or(0, |link| link.seed),
             crash_log_path: std::ptr::null(),
             player_dir: folder.as_ptr(),
+            cache_dir: cache_dir.as_ptr(),
             remote_easing: client.world.remote_easing,
             pump: client.pump,
+            content_cache_entries: client.content_cache_entries,
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says and outlives the core;
-        // `Drop` shuts the core down before freeing it. The config's one string outlives the call.
+        // `Drop` shuts the core down before freeing it. The config's strings outlive the call.
         let core = unsafe { state::init(block.at.as_ptr(), block.layout.size(), &config) }.expect("the core starts");
         Self {
             player: player.clone(),
+            cache,
             core,
             block,
             session_block: None,
@@ -242,15 +250,28 @@ impl ScriptedClient {
         }
     }
 
-    /// Loads the content the scenarios run on into a content block, with its kinds from `assets`
-    /// when given.
+    /// Seeds the client's cache with the content the scenarios run on, and loads it from there into a
+    /// content block, with its kinds from `assets` when given, as the C client does at start.
     fn load_content(&mut self, assets: Option<&Path>) {
-        let footprint = CoreApi::content_footprint(&content_folder(), assets).expect("the content is usable");
+        let content = content_folder();
+        let identity = self.core().seed_content(&content, &mut Untidy::default()).expect("the content is seeded");
+        let footprint = self
+            .core()
+            .content_footprint(identity, &content, assets, &mut Untidy::default())
+            .expect("the content is usable");
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it or is shut down.
-        let loaded =
-            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), assets) };
+        let loaded = unsafe {
+            self.core().load_content(
+                lent.at.as_ptr(),
+                lent.layout.size(),
+                identity,
+                &content,
+                assets,
+                &mut Untidy::default(),
+            )
+        };
         loaded.expect("the content loads");
         self.content_block = Some(lent);
     }
@@ -279,21 +300,36 @@ impl ScriptedClient {
         self.load_content(Some(&mork_test_support::assets::unpacked(STAMP_FILE)));
     }
 
-    /// The bytes this thread's heap holds after each of the content calls, a footprint, a fill
-    /// and a release, less what it held before it, each measured alone: the block is lent before
-    /// the fill's measure and freed after the release's. The core must hold no content, and holds
-    /// none after.
-    pub fn content_calls_heap(&mut self, assets: Option<&Path>) -> [(&'static str, i64); 3] {
+    /// The bytes this thread's heap holds after each of the content calls, a seed, a footprint, a
+    /// fill and a release, less what it held before it, each measured alone: the block is lent
+    /// before the fill's measure and freed after the release's. The core must hold no content, and
+    /// holds none after.
+    pub fn content_calls_heap(&mut self, assets: Option<&Path>) -> [(&'static str, i64); 4] {
         assert!(self.content_block.is_none(), "the core holds no content");
+        let content = content_folder();
         let before = thread_live_bytes();
-        let footprint = CoreApi::content_footprint(&content_folder(), assets).expect("the content is usable");
+        let identity = self.core().seed_content(&content, &mut Untidy::default()).expect("the content is seeded");
+        let seeded = thread_live_bytes() - before;
+        let before = thread_live_bytes();
+        let footprint = self
+            .core()
+            .content_footprint(identity, &content, assets, &mut Untidy::default())
+            .expect("the content is usable");
         let measured = thread_live_bytes() - before;
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         let before = thread_live_bytes();
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
         // the core has released it.
-        let loaded =
-            unsafe { self.core().load_content(lent.at.as_ptr(), lent.layout.size(), &content_folder(), assets) };
+        let loaded = unsafe {
+            self.core().load_content(
+                lent.at.as_ptr(),
+                lent.layout.size(),
+                identity,
+                &content,
+                assets,
+                &mut Untidy::default(),
+            )
+        };
         let filled = thread_live_bytes() - before;
         loaded.expect("the content loads");
         let before = thread_live_bytes();
@@ -301,7 +337,7 @@ impl ScriptedClient {
         let let_go = thread_live_bytes() - before;
         assert_eq!(released, MorkResult::Ok, "no session is open");
         drop(lent);
-        [("footprint", measured), ("fill", filled), ("release", let_go)]
+        [("seed", seeded), ("footprint", measured), ("fill", filled), ("release", let_go)]
     }
 
     /// Tells the server what the player wants for the tick after the last one heard; its sequence number.
@@ -644,6 +680,32 @@ impl ScriptedClient {
             }
             assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {what}");
             std::thread::sleep(PUMP_INTERVAL);
+        }
+    }
+}
+
+/// The notes of a scenario's cache, its client's own and tidied by it alone, which never has a file it
+/// could not tidy: checked when they are dropped, at the end of the call's statement.
+#[derive(Default)]
+struct Untidy(CacheNotes);
+
+impl std::ops::Deref for Untidy {
+    type Target = CacheNotes;
+    fn deref(&self) -> &CacheNotes {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Untidy {
+    fn deref_mut(&mut self) -> &mut CacheNotes {
+        &mut self.0
+    }
+}
+
+impl Drop for Untidy {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(self.0.is_empty(), "the client's cache noted {}", self.0);
         }
     }
 }

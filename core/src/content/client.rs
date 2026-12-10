@@ -29,6 +29,14 @@ pub const MAX_SLOTS: u32 = 1 << 16;
 /// machine (D-CBCY4M2MH23FPM7A), past which no block could be lent.
 pub const MAX_CONTENT_BLOCK_BUDGET_KIB: u32 = 2 * 1024 * 1024;
 
+/// The fewest entries the content cache keeps: room for the client's own content and those of a few
+/// servers.
+pub const MIN_CONTENT_CACHE_ENTRIES: u32 = 4;
+
+/// The most entries the content cache keeps: a bound of the mechanism, which a pruning scan holds in
+/// its heap (`content::cache`), each entry at most `MAX_SHARED_CONTENT_BYTES` on disk.
+pub const MAX_CONTENT_CACHE_ENTRIES: u32 = 4096;
+
 /// The most actors a client draws at once. The actor budget is set for a horde of 300
 /// (D-CBCY4M2MH23FPM7A); this leaves content room to try far past it.
 pub const MAX_DRAWN_ACTORS: u32 = 4096;
@@ -294,6 +302,9 @@ pub struct ClientContent {
     /// client cannot run. A server's content may name more and larger kinds than the client's own,
     /// so it leaves room past the block of the client's own content.
     pub content_block_budget_kib: u32,
+    /// The most entries the content cache keeps, of every owner together (`content::cache`): the
+    /// least recently loaded go first.
+    pub content_cache_entries: u32,
 }
 
 impl Content for ClientContent {
@@ -304,6 +315,12 @@ impl Content for ClientContent {
         within("net_threads", self.net_threads, MAX_THREADS)?;
         within("worker_threads", self.worker_threads, MAX_WORKER_THREADS)?;
         within("content_block_budget_kib", self.content_block_budget_kib, MAX_CONTENT_BLOCK_BUDGET_KIB)?;
+        between(
+            "content_cache_entries",
+            self.content_cache_entries,
+            MIN_CONTENT_CACHE_ENTRIES,
+            MAX_CONTENT_CACHE_ENTRIES,
+        )?;
         let view_distance = self.world.view_distance;
         view_distance.extent().validate().map_err(|why| format!("world.view_distance.{why}"))?;
         if !view_distance.coarse_beyond_m.is_sorted() {
@@ -411,7 +428,7 @@ mod tests {
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
-                "content_block_budget_kib": 1024}}"#
+                "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
         ))
     }
 
@@ -535,5 +552,17 @@ mod tests {
         assert!(MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP, ..base }.validate().is_ok());
         assert!(MorkPumpLimits { held_changes: MAX_HELD_CHANGES_PER_PUMP + 1, ..base }.validate().is_err());
         assert!(MorkPumpLimits { events: MAX_PUMP_WORK + 1, ..base }.validate().is_err());
+    }
+
+    #[test]
+    fn the_content_cache_keeps_from_4_entries_to_its_bound() {
+        let entries = |content_cache_entries: u32| {
+            let content = client_with(1280, "[0, 1, 0]", (8, 8), 8).expect("a client");
+            ClientContent { content_cache_entries, ..content }.validate()
+        };
+        assert!(entries(MIN_CONTENT_CACHE_ENTRIES).is_ok() && entries(MAX_CONTENT_CACHE_ENTRIES).is_ok());
+        let few = entries(MIN_CONTENT_CACHE_ENTRIES - 1).expect_err("fewer than the floor");
+        assert!(few.contains("content_cache_entries 3 is outside 4..=4096"), "{few}");
+        assert!(entries(MAX_CONTENT_CACHE_ENTRIES + 1).is_err());
     }
 }
