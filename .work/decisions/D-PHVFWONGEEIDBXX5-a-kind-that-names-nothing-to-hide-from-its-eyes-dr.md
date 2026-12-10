@@ -21,4 +21,4 @@ An own actor of a kind whose content names no first-person hides draws no part o
 The owner (first-person sheet, mob-kind-own = hide-own, 2026-12-10): a body drawn around the eye blocks the view; hiding it makes such a kind playable from its eyes at once, where a hides list per kind would be content work for every kind.
 
 ## Consequences
-The test today is the figure's kind (a mob) rather than the list's emptiness, so a doll kind with an empty hides list would still be drawn whole; a kind that wants part of its body seen from its eyes names a hides list.
+The test is the figure's kind, which matches the content that loads: a doll's hides list is validated non-empty and must hold the eye's bone (`core/src/content/dolls/validate.rs#FirstPersonContent::validate`, `core/src/actors/doll.rs#read_first_person`), and a mob has none and is left out of its own first-person view (`core/src/actors/table.rs#pump`). A kind that wants part of its body seen from its eyes is a doll with a hides list; a future figure type must define its own first-person treatment.
