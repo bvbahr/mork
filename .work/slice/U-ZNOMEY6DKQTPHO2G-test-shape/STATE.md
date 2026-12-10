@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - 'A structural decision, planned, designed and reviewed before any code changes, and accepted by the owner, says: what the correctness suite may assert (no wall-clock bound), where and how performance is judged (shared scenarios measured on the reference machine, recorded per D-RD4M4XKIL3AKTVZI and compared run to run), and the rule for adding a test (extend a shared scenario first; a new one names why it could not)'
   - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its process guards'
@@ -68,11 +69,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Round 1 (decision), design pass 3 written (DESIGN.md, PLAN.md). It answers review-design-2.md's 19 findings (1 Must, 11 Should, 7 Nit) and takes its cuts; DESIGN's last two tables map each finding of both reviews to where it is answered. Review 2's verdict was "another pass, a short one … after that, it is ready for the owner". Next:
-1. The lead's check of pass 3, or a short third review if the lead wants one.
-2. The owner's sheet: accept the draft decision, and answer the seven questions (results store, CI's 105 s, regression rule, debug CPU limits, criterion 5's rewording, the measured run's cadence, rate ceilings with criterion 2's rewording).
-
-No code until then. Round 2 follows PLAN.md steps 2 to 7. fix/step-limit (40fd45d2) already set `STEP_LIMIT` to 60 s ahead of step 2.
+Held for the owner: the decision and seven calls on drive-calls/2026-12-10-test-shape (http://10.11.1.15:8765/_/s/upuwuo636b), design reviewed twice. On accept: the lead records the decision and the five amendments on main and rewords criteria 2 and 5 per the answers; then PLAN's steps from step 1, and a fresh review of the implementation.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
