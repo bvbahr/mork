@@ -37,6 +37,7 @@ Step 3: the C API (item lights in the client's content, the light frame fed from
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: world::light tests a_carried_light_lights_as_a_lamp_of_its_level_at_its_eye (levels 14, 8, 1 against a lamp-lit LightVolume), a_wall_stops_a_carried_light_and_an_eye_in_rock_lights_nothing, each_pooled_copy_holds_the_brightest_of_its_cells, an_actor_is_lit_by_the_brightest_light_over_its_body pass; all 53 core world tests pass
 - Criterion 2 (core): replica tests a_carried_light_is_published_whole_and_follows_its_carrier (publication whole, buffer flip, put away at once, pins given back), a_block_placed_beside_a_carried_light_casts_its_shadow (wall placed), a_light_job_done_late_is_published_only_for_the_actor_it_was_for (late completion, actor replaced and gone, every one of LIGHT_SLOTS actors lit, release with jobs under way); session footprint test counts the light slots; core lib 312 pass
+- Lead's review of task/kit: wielded is unchecked on the wire; ItemsContent::wielded_light takes a number past the kinds held as an empty hand, never indexing out of range (items test a_wielded_number_past_the_kinds_held_lights_as_an_empty_hand: 0, unlit, 3, 200, 255 give none); step 3 must look item lights up only through it
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,3 +55,4 @@ Step 3: the C API (item lights in the client's content, the light frame fed from
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 Step 1: generic Flood, ActorBox with the carried grid, pooled copies and actor light, and their tests
 - 2026-12-10 Step 2: LIGHT_SLOTS slots in the session block, Task::Light jobs, publication on the API thread, slot tests
+- 2026-12-10 Suite at 72412b54: rust tests 653/658 and 655/658 under load 22-25, every failure a server world timing test that passes alone; client and unit steps linux and asan pass; wielded_light bounds the item lookup

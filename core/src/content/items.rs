@@ -62,6 +62,14 @@ impl ItemsContent {
         let at = self.kinds.keys().position(|kind| kind == key)?;
         Some(u8::try_from(at + 1).expect("an item number is at most MORK_MAX_ITEM_KINDS"))
     }
+
+    /// The light of the item numbered `wielded`, as an actor record tells it: `None` for an empty
+    /// hand, an item without light, and a number past the kinds held, which the wire lets through
+    /// unchecked (any byte decodes) and is taken as an empty hand.
+    pub fn wielded_light(&self, wielded: u8) -> Option<LightContent> {
+        let rank = usize::from(wielded).checked_sub(1)?;
+        self.kinds.values().nth(rank)?.light
+    }
 }
 
 impl Structural for ItemsContent {
