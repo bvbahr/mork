@@ -33,7 +33,7 @@ use support::{
 /// binary's allocator, every test's. What the world's tests time on the server and in the pump
 /// allocates nothing (D-PSG42SGCEEZ762OS), so the count adds nothing to the tick and pump figures.
 /// It does cost what allocates: a handful of relaxed atomics and two thread-local writes on each
-/// allocation and free, on the clients' and the network's threads among others, which
+/// allocation and one on each free, on the clients' and the network's threads among others, which
 /// `players_limit`'s `process_cpu` takes in with the rest of the process. That trial's CPU figure
 /// is read under this allocator, not the system's alone (`heap::bench` gives the difference per
 /// call).

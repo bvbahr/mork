@@ -42,9 +42,9 @@ const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.
 const DENIED_AMONG_OTHERS: [Denied; 6] =
     [Denied::OutOfReach, Denied::Empty, Denied::Taken, Denied::Occupied, Denied::Floating, Denied::Unseen];
 /// How far the walkers go on average into ground no one held, over the suite's span or a longer one.
-/// A wall of the terrain stops a walker for good, so the distance does not grow with the ticks
-/// walked: over the measured run's 1000 ticks they went 25.8 m, not three times the suite's 300
-/// ticks' share. A floor of the span walked, not a speed of an input.
+/// A wall of the terrain stops a walker for good, so the distance grows far less than the ticks
+/// walked: over the measured run's 1000 ticks they went 25.8 to 26.6 m, against 23.3 m over the
+/// suite's 300. A floor of the span walked, not a speed of an input.
 const LEAST_MEAN_WALKED_M: f32 = 12.0;
 /// Rounds of 2 ms the crowd's burst is read over: 20 ms at the least.
 const PEAK_ROUNDS: u32 = 10;
@@ -534,7 +534,9 @@ impl Viewer {
         }
         report("viewer.session.bytes", client.session_bytes(), "bytes");
         report("viewer.session.tables_bytes", Tables::bytes(&spec).expect("the spec is accepted"), "bytes");
-        println!("viewer join: pump {}", client.pump_timing());
+        let pump = client.pump_timing();
+        report("viewer.join.pump.p99_high", pump.p99_high_us, "us");
+        println!("viewer join: pump {pump}");
     }
 
     /// The view distance walked in a straight line, `WALKED_CHUNKS` chunks of `FRAMES_PER_CHUNK`
