@@ -9,6 +9,7 @@ read_if:
 refs:
   - test-support/src/wall.rs#HANG_GUARD
   - test-support/src/wall.rs#Wall
+  - test-support/src/wall.rs#Kbit
   - scripts/check.sh
   - tools/harness/trials.json
   - .config/nextest.toml
