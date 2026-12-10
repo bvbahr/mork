@@ -1,5 +1,5 @@
 //! A rung run's figures, read from the lines its run already prints (the limits slice's DESIGN.md,
-//! KPIs): the client's `timing` lines (client/src/report.c), its `window:` line (client/src/measure.h),
+//! KPIs): the client's `timing` lines (timing.rs), its `window:` line (client/src/measure.h),
 //! its join mark and `queue:` line, the server's `tick busy` line (server/src/stats.rs), and the
 //! players scenario's `players:` and `trial:` lines (server/tests/world.rs).
 //! And the verdict on a ran rung against the budgets, on each limit the trial reports.
@@ -11,43 +11,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::timing::{TIMINGS, Timing, broken, summary, timing};
 use crate::trial::plan::{Judged, Limit, Plan, Unit};
-
-/// The timings the client prints, by the names the core gives them (capi/src/timings.rs `name`); a
-/// budget on any other is refused (plan.rs), so a misspelt one never reads as a figure not given.
-pub const TIMINGS: [&str; 20] = [
-    "pump",
-    "worker-job",
-    "worker-latency",
-    "frame",
-    "frame-interval",
-    "visit",
-    "draw",
-    "gpu",
-    "actors-pump",
-    "actors-script",
-    "gpu-actors",
-    "gpu-upload",
-    "gpu-terrain",
-    "mesh-job",
-    "terrain-upload",
-    "ui",
-    "ui-script",
-    "column-job",
-    "edit-shown",
-    "light-job",
-];
-
-/// A timing's summary: each percentile as the bounds of its bucket, in microseconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Timing {
-    pub p50: [u64; 2],
-    pub p95: [u64; 2],
-    pub p99: [u64; 2],
-    pub max: u64,
-    pub mean: u64,
-    pub counted: u64,
-}
 
 /// What the `window:` line says, of what is judged or reported.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -116,40 +81,6 @@ pub struct Logs {
     pub load: Vec<String>,
 }
 
-/// `p50 12..13` and its like: the bounds after the word.
-fn bounds(words: &[&str], word: &str) -> Option<[u64; 2]> {
-    let at = words.iter().position(|said| *said == word)?;
-    let (low, high) = words.get(at + 1)?.split_once("..")?;
-    Some([low.parse().ok()?, high.parse().ok()?])
-}
-
-fn after(words: &[&str], word: &str) -> Option<u64> {
-    let at = words.iter().position(|said| *said == word)?;
-    words.get(at + 1)?.parse().ok()
-}
-
-/// A summary as the core prints one: `p50 <l>..<h> p95 <l>..<h> p99 <l>..<h> max <n> mean <n> us, <n>
-/// counted`, and nothing after.
-fn summary(text: &str) -> Option<Timing> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    (words.len() == 13 && words[12] == "counted").then_some(())?;
-    Some(Timing {
-        p50: bounds(&words, "p50")?,
-        p95: bounds(&words, "p95")?,
-        p99: bounds(&words, "p99")?,
-        max: after(&words, "max")?,
-        mean: after(&words, "mean")?,
-        counted: words[11].parse().ok()?,
-    })
-}
-
-/// `timing <name> [<clock>]: <summary>`.
-fn timing(line: &str) -> Option<(String, Timing)> {
-    let (name, rest) = line.strip_prefix("timing ")?.split_once(" [")?;
-    let (_, figures) = rest.split_once("]: ")?;
-    Some((name.to_owned(), summary(figures)?))
-}
-
 /// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; resident <bytes> bytes; gpu
 /// memory <bytes> bytes|unknown; view ...`.
 fn window(line: &str) -> Option<Window> {
@@ -199,12 +130,14 @@ fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
     let before = |word: &str| -> Option<u64> {
         words.get(words.iter().position(|said| *said == word)?.checked_sub(1)?)?.parse().ok()
     };
+    let after =
+        |word: &str| -> Option<u64> { words.get(words.iter().position(|said| *said == word)? + 1)?.parse().ok() };
     let drawn = words.iter().position(|said| *said == "drawn")?;
     let join = duration_us(words.get(drawn + 1)?)?;
     Some((
         Scenario {
             tick_p99: tick.p99[1],
-            steady_kbit: after(&words, "steady")?,
+            steady_kbit: after("steady")?,
             missed_ticks: before("ticks")?,
             load_overruns: before("loads")?,
         },
@@ -230,11 +163,10 @@ impl Logs {
     /// does not read as that kind.
     pub fn read(text: &str) -> Result<Self, String> {
         let mut logs = Self::default();
-        let broken = |line: &str| format!("the line '{line}' does not read as its kind");
         for line in text.lines() {
             if line.starts_with("timing ") {
-                let (name, figures) = timing(line).ok_or_else(|| broken(line))?;
-                logs.timings.insert(name, figures);
+                let (name, _, figures) = timing(line).ok_or_else(|| broken(line))?;
+                logs.timings.insert(name.to_owned(), figures);
             } else if line.starts_with("window: ") {
                 if !line.starts_with("window: none") {
                     logs.window = Some(window(line).ok_or_else(|| broken(line))?);
@@ -494,19 +426,6 @@ pub mod tests {
              timing terrain-upload [thread cpu]: p50 100..110 p95 200..210 p99 300..310 max 3100 mean 120 us, 1500 counted\n\
              untimed gpu frames: 10 of 1500\n"
         )
-    }
-
-    /// The timings are the ones the core names, read from its own list, so a timing added or renamed
-    /// there is one here too.
-    #[test]
-    fn the_timings_known_are_the_ones_the_core_names() {
-        let source =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../capi/src/timings.rs")).unwrap();
-        let body = &source[source.find("pub const fn name(self)").unwrap()..];
-        let body = &body[..body.find("\n    }\n").unwrap()];
-        let named: Vec<&str> =
-            body.lines().filter_map(|line| line.split_once("=> \"")?.1.strip_suffix("\",")).collect();
-        assert_eq!(named, TIMINGS);
     }
 
     #[test]

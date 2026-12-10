@@ -55,9 +55,9 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Criterion 3's rounds are taken (Evidence): `frame`, `gpu` and `ui` hold within the spread, and `draw` moves by
-some 45 us at p99 with the figures shown, beyond it; whether that small cost meets the criterion is the lead's call.
-Then PLAN.md's task 5, the harness reads a profile.
+Task 5 is in code (`harness profile`, the suite's play step reads the quit's profile). Open: a profile from the
+owner's play, sent through dert's Drop page and read by the lead with `harness profile`, the last of task 5's
+shown-by; then task 6, close out.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -122,6 +122,39 @@ Then PLAN.md's task 5, the harness reads a profile.
   - `draw` p99 432 to 480 us against 400 to 424, mean 174 to 188 against 165 to 175: beyond the spread, by some
     45 us at p99 and 13 us in the mean, the figures' two lines drawn through Dear ImGui each frame, as DESIGN.md's
     Cost has it. The last round's shot shows the compact lines over the run.
+- Criterion 3, the owner's condition (the figures inactive when hidden), checked in `client/src/window_main.c`: at a
+  level that shows no figures, hidden included, the window's walk and the lines' formatting are skipped
+  (`debug_text_step`, 955-958) and the lines are not drawn (`draw_text`, 316-319). What runs regardless is the
+  profile's one source, not the text's: the frame's row and the heap's counts at the boundary (1001,
+  `mork_core_frame_begin`), and the resident bytes read at the text's cadence, not each frame (946-954), so a
+  profile's rows hold them whatever the text showed (DESIGN.md, Cost). No change was needed.
+- Task 5, the reader: `tools/harness/src/profile.rs`'s tests over a made-up profile: what made it and the frames read,
+  the GPU's times moved back by the trail and none for the trail's last frames; a broken line fails the read (the
+  first line, a part missing, twice or unknown, the trail, a summary, a row cut short, a cell, a row's kind, capture
+  word, order, a row after the one under way, no columns line); an unknown column, one twice and one missing are
+  refused; rows counting more than their summary disagree; the frames that stand out are found (an interval, a GPU
+  time moved back), the capture's passed over, and past ten the worst shown in order. The heap's columns are checked
+  against the writer's list (`capi/src/timings.rs`).
+- Task 5's review fixed (review-ph5), in the same tests over a made-up profile written for each cause, its last row
+  `under-way` and marked the capture's as the writer marks it: a quit's last frame is read as the game's, its CPU and
+  the GPU's times arrived in it counted and eligible to stand out; a key's is passed over as the stall and no GPU time
+  arrived in it, so the frames whose times would have are said not arrived; a GPU result arrived as none is said
+  untimed. The parts are read in their order before the summaries, and a cause other than key or quit fails the read.
+  The timing line, `TIMINGS` and the broken-line message are one module both readers use
+  (`tools/harness/src/timing.rs`), and a timing the code names that `TIMINGS` does not hold panics
+  (`a_name_the_code_holds_that_is_no_timing_fails_loudly`). Read on the suite's quit profile (build 5a3ac8eede): 198
+  frames, none passed over, the join's first frame the one that stood out, said untimed on the GPU (the session's
+  first frame never is timed). The verify's fixes (fix-verify): a quit whose last row counted no `frame`, a failure's,
+  reads it as cut short, no GPU time arrived in it (`a_failed_quits_last_frame_is_cut_short_and_no_gpu_time_arrived_in_it`).
+- Task 5's review fixes, check (22 s of 60) and the suite (86 s of 120) green at this commit's tree; the play step 4 s,
+  as before; `window ui` 25 s against 15 s the run before, the host's load at 17 from other worktrees' builds.
+- Task 5, the play step: `scripts/window-play.sh` has the harness read the quit's profile into
+  `window-play-profile.txt` and fails unless it reads and its whole frames counted an allocation, so the client's
+  file and the harness's reader must agree. Read on a task 4 play profile (build b69f9deb03, software render): 243
+  frames over 2144.5 ms, 2 that stood out (the join's first frame, `frame` and `draw` 2.3x with 260 allocations; one
+  at 1287.7 ms, `frame-interval` and `gpu` 2.0x).
+- Task 5, check (32 s of 60) and the suite (74 s of 120) green at this commit's tree; the suite's play step read its
+  quit's profile (build 5a3ac8eede, 198 frames, the join's first frame the one that stood out).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -177,8 +210,13 @@ Then PLAN.md's task 5, the harness reads a profile.
   carried until the next
 - [ ] decision: a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
   written in a frame, and a data point needs no player's keys' durability (verify of task 1's review, nits)
-- [ ] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
-  interval and none of the jobs after its boundary, not as an empty row
+- [x] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
+  interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Cause`: a
+  quit's last row is shown as the game's frame, its capture mark set aside; a key's stays the stall)
+- [ ] decision: the reader reads the frame under way by the profile's cause: a quit's profile is written after its
+  last frame, so that frame is the game's though the writer marks it the capture's, and cut short, holding none of
+  the GPU's times, when it counted no `frame`, the quit a failure's; a key's is written as the frame begins, so its
+  row is the capture's stall and holds none of the GPU's times (`profile.rs#Cause`)
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] decision: the debug text's levels are a cycle in the client content, the base content's the owner's four
   (`drive-calls/2026-12-10-debug-text`): the state lines with the compact figures, with the table, the compact
@@ -194,6 +232,15 @@ Then PLAN.md's task 5, the harness reads a profile.
 - [ ] decision: the text's cadence is at most the recent window, so the resident change it shows spans a reading
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
+- [ ] decision: the profile reader shows a frame as standing out when its interval, its main thread's CPU or its
+  GPU's time is twice the profile's usual or more, the usual being the median over the frames that are whole and no
+  capture's; at a steady refresh twice the interval is a frame a refresh late, and the median is moved little by the
+  frames that stood out (`tools/harness/src/profile.rs#STANDS_OUT`)
+- [ ] decision: the reader refuses rows that count more of a timing than its summary does, and knows which timings
+  are the GPU's by the clock the profile's summaries name, so the file says what to move back by the trail
+- [ ] perf: task 5, none of the game's: the harness (dev build) reads the suite's 198-frame profile in 2 ms; the
+  suite's play step took 5 s on main (the suite 79 s of its 120 s budget) and 4 s with the read (the suite 74 s), one
+  unmeasured run each on the build host, within the step's spread
 
 ## Log
 - 2026-12-10 initialized
@@ -247,3 +294,11 @@ Then PLAN.md's task 5, the harness reads a profile.
   is on screen
 - 2026-12-10 criterion 3's eight rounds on the reference machine: `draw` beyond the spread by some 45 us at p99, the rest within it
 - 2026-12-10 2026-12-10 tasks 1-4 merged to main (2478c256); criterion 3's draw cost asked on drive-calls/2026-12-10-night-floor (question debug-text-cost)
+- 2026-12-10 owner (drive-calls/2026-12-10-night-floor, debug-text-cost): accept the draw cost, provided the figures are inactive when hidden
+- 2026-12-10 task 5 in code: `harness profile` reads a play profile and shows the frames that stood out; the
+  suite's play step reads the quit's profile through it; the manual says how a profile is sent back
+- 2026-12-10 task 5's review fixed (review-ph5, S1 to S4 and the nits): the frame under way read by the cause, the
+  GPU's arrival by it and an untimed result said, the timing line one module, a renamed timing a loud failure, the
+  parts in their order, the reader private, the manual's data folder `$XDG_DATA_HOME` first
+- 2026-12-10 task 5's fix verify answered (fix-verify): a failed quit's last frame cut short, untimed said plainly,
+  a key in the last frame named in `Cause::Quit`, the word helper local to each reader

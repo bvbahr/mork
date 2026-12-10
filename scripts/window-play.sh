@@ -104,18 +104,19 @@ if grep -q '^FAIL: ' "$log"; then
 fi
 grep -q "^camera: the player's eyes" "$log" || fail "the played client's camera did not go to the player's eyes"
 client_end
-# A run for play writes a profile as it quits, and the shipped library counts the Rust heap into its
-# rows (build.sh's heap-counts): joining allocates, so some whole frame's row counted allocations.
+# A run for play writes a profile as it quits, which the harness reads: the client writes it and the
+# harness reads it, two files that must agree. The shipped library counts the Rust heap into its rows
+# (build.sh's heap-counts): joining allocates, so the whole frames counted allocations.
 profile=$(sed -n 's/^profile written: //p' "$log" | tr -d '\r')
 [ -n "$profile" ] && [ -f "$profile" ] || fail "the played client wrote no profile as it quit"
-awk '$1 == "columns:" { for (i = 2; i <= NF; i++) if ($i == "allocations") column = i }
-     $1 == "whole" && column && $column > 0 { counted = 1 }
-     END { exit !counted }' "$profile" \
-    || fail "no row of the played client's profile $profile counted an allocation"
+profile_read=$run_dir/window-play-profile.txt
+harness profile "$profile" > "$profile_read" || fail "the harness could not read the played client's profile $profile"
+grep -q '^heap: [1-9][0-9]* allocations' "$profile_read" \
+    || fail "no whole frame of the played client's profile $profile counted an allocation"
 
 # Both sessions ended with a goodbye: the scenario's as its visit left, the played one's as its
 # window closed. A close that said none would leave the server to count that session lost.
 log=$server_log
 wait "$server_pid" || fail "the server failed"
 grep -q '^sessions: started 2 clean 2 declined 0 lost 0' "$log" || fail "the server did not count both sessions clean"
-echo "ok: the window client given --ticks 0 flew the viewpoints; the played one stayed in the world, in the player's eyes, playable after $playable, held $hold_seconds s, and ended clean at its window's close"
+echo "ok: the window client given --ticks 0 flew the viewpoints; the played one stayed in the world, in the player's eyes, playable after $playable, held $hold_seconds s, and ended clean at its window's close, its profile read by the harness ($profile_read)"

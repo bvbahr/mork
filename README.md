@@ -38,5 +38,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a run for play
   writes one as it quits too. Both keys, the steps and the one play starts at are content, `controls` and
   `debug_text` (`content/local/client.libsonnet`).
+- **Sending a profile back.** Send the file through dert's Drop page, with a note of what you felt and when: the page
+  takes a file and a note from the browser. Without `--player` the folder is a hidden one, so paste its path into the
+  page's file dialog: `$XDG_DATA_HOME/mork/profiles` on Linux, `~/.local/share/mork/profiles` when that is unset,
+  `%APPDATA%\mork\profiles` on Windows. The lead reads it with `cargo run -p mork-harness -- profile <file>`.
 
 `mise run build` names where it put the server, `mork-server`; its flags are read in `server/src/main.rs#options`.

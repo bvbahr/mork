@@ -7,7 +7,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::trial::logs::{Kpi, Queue, Scenario, Timing, Verdict};
+use crate::timing::Timing;
+use crate::trial::logs::{Kpi, Queue, Scenario, Verdict};
 use crate::trial::plan::{Judged, Kind, Plan, Trial};
 use crate::trial::rung::Made;
 use crate::trial::walk::{Outcome, State, Walk};
