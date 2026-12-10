@@ -522,12 +522,16 @@ impl Viewer {
         self.joined();
     }
 
-    /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency
-    /// and its pump's CPU while the view distance arrived, and the session the view distance takes.
+    /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency,
+    /// if it sent any while the view distance arrived, its pump's CPU over that time, and the session
+    /// the view distance takes.
     pub fn joined(&mut self) {
         let (spec, ..) = self.view;
         let client = &mut self.client;
-        Spread::of(client.take_input_latency()).report("viewer.join.input_latency");
+        let latency = client.take_input_latency();
+        if !latency.is_empty() {
+            Spread::of(latency).report("viewer.join.input_latency");
+        }
         report("viewer.session.bytes", client.session_bytes(), "bytes");
         report("viewer.session.tables_bytes", Tables::bytes(&spec).expect("the spec is accepted"), "bytes");
         println!("viewer join: pump {}", client.pump_timing());
