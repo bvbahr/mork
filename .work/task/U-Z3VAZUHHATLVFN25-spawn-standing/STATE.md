@@ -66,6 +66,7 @@ Lead: push the branch for CI, judge the owner questions in the report (spawning 
 - [ ] backlog: B-VXMLRC5DXCKQLQL7's note 'can land in solid ground' no longer holds (a spawn never stands in a solid voxel); B-AIOMJ7QD6BYJOW3U's mentions of spawn_height_m are stale (the field is gone): the lead edits both notes
 - [ ] learning: a player's grounded flag is no sign the sim steps it: a new player is grounded from its first word and stalls until its chunks are held, so a test that needs held ground waits for an input applied (applied_seq) or for residency_settled, not for grounded
 - [ ] perf: the spawn search was measured on deb15 (release, base worldgen, 20000 columns under load ~28): 290 voxel reads at p50, 491 at p99, 1591 at most per join (3x3 columns), 52 us at p50, so at most ~0.3 ms a join and ~2.3 ms for the 8 joins a tick can admit against the 8 ms p99 budget; a tower roof 9 us; a column with all 128 chunks edited 0.2 ms. Not done: column_top re-derives the surface and the plot per voxel through block_at (the voxel path's definition), which a per-column path could cut by about two thirds; left, as joins are rare and bounded by pending_joins. No measured run on the reference machine.
+- [ ] learning: the test world is nowhere flat for a walk (no 7 by 16 voxel patch within 64 of the origin) and floats small rocks, one over the origin: a scenario whose walk means a shape of ground makes it (support::level), rather than relying on where its player spawns
 
 ## Log
 - 2026-12-10 initialized
