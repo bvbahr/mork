@@ -112,6 +112,18 @@ residual at p99 (perf, below).
   - Start-up spread, launch to first frame: main 322–1649 ms over three runs, the branch 229–1944 ms
     over six; the same swing on both, its cause unexplained (above).
 
+- Terrain's residual, the owner's ruling "measure first" (sheet drive-calls/2026-12-10-terrain-residual),
+  fixed before the first run:
+  - Code: main at 2c5eaf71 against task/day merged with it, so the two differ only by the task.
+  - Runs: ten valid frame runs (`mise run deploy U-5RFBKF3TATFB4GUA frame`, one at a time, rob1) in
+    the order main, branch, branch, main, main, branch, branch, main, main, branch; pairs are runs
+    1–2, 3–4, 5–6, 7–8, 9–10. A void run is rerun in its slot and reported as void.
+  - Accept if both hold: every branch run's terrain p99 is at most 7.0 ms, and the mean of the five
+    paired differences in terrain p99 (branch minus its pair's main run) is at most 0.3 ms. Otherwise
+    terrain is made cheaper before merge.
+  - Reported: the five pairs, the mean and range of the differences in terrain p99, p50 and p95, and
+    the verdict.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
