@@ -22,7 +22,7 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 - Sky light comes from a versioned per-column height summary that only the authority edits and every replica applies; block light floods within chunks with a cap.
 - The core carries a sim light model that answers how lit a point is, flashlight cones included, for server perception.
 - Rendering may show a point brighter than the sim, never darker, and a check compares them in every scene.
-- Night is black without light and moonlit blue under open sky.
+- Night is black where neither sky light nor a light source reaches (D-XYRAJCMSOPZD7246) and moonlit blue under open sky.
 
 ## Why
 - A roof far above a client's held volume must still darken it. The summary reaches every replica at about 1 byte per column and a 5–6 byte delta per change, where replicating the voxels above would cost the whole column.

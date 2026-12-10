@@ -7,7 +7,7 @@ owner:
 created: 2026-12-10
 success_criteria:
   - 'server time drives day and night from content values (D-ACRGUUGY43XFEXGW): the server''s tick-derived time of day reaches every client, and the sky''s light follows it'
-  - night is black where no light reaches and moonlit blue under open sky; the sim's light model and the picture agree, and the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP)
+  - night is black where neither sky light nor a light source reaches, no darker than the sky's night floor wherever any sky light reaches, and moonlit blue under open sky; the sim's light model and the picture agree, and the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP, D-XYRAJCMSOPZD7246)
   - 'the spawn kit, from content, holds a glowstick: the first wielded item and the first carried light, its light from content, seen by every client'
   - the shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other carried light
   - night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time, the kit and the carried light; the frame budget is measured on the reference machine for the night scene
@@ -65,3 +65,4 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 - 2026-12-10 owner, glow sheets: slot-memory = accept (1.77 MB of slots); own-light-lag = accept-tracer (revisit in play); slotless-default = sky-only (owner will eyeball it, may revisit); unknown-kind-light = unlit (D-SQ2DTK2XMIEMFHXM stands); box-size unanswered, the owner asked its implications (answered in chat 2026-12-10)
 - 2026-12-10 task/grid-gpu closed: seven carriers within the GPU and terrain budgets by drawing near to far (D-U7L7SO3U36QOEKYE), picture unchanged
 - 2026-12-10 owner, eyeball-main sheet (2026-12-10): night-look tune, glowstick tune: 'the pitch blackness is a bit too janky with a light source eg glow stick' (shot owner-glowstick-2047.png on the sheet's folder); task/night-tune (U-C6Q227MPER5U6YTO)
+- 2026-12-10 2026-12-10 task/night-tune: unlit-black revised (look D): black only where neither sky light nor a light source reaches, sky light that reaches at least the night's floor of 2 (D-XYRAJCMSOPZD7246); the shader blend shipped over the corner grid (D-POPK6KKQKG2YHS3Z)

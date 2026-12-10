@@ -1,0 +1,13 @@
+diff --git a/client/src/sky.h b/client/src/sky.h
+index 31852ede..a9143aab 100644
+--- a/client/src/sky.h
++++ b/client/src/sky.h
+@@ -38,7 +38,7 @@ typedef struct LightCurve {
+     "uniform vec4 sky;\n"                                                                                              \
+     "uniform vec4 sky_light;\n"                                                                                        \
+     "float brightness(vec4 curve, float level) {\n"                                                                    \
+-    "  return level > 0.0 ? max(exp2((curve.w - level) * curve.x), curve.y) : 0.0;\n"                                 \
++    "  return pow(clamp(level / curve.w, 0.0, 1.0), GAMMA);\n"                                                         \
+     "}\n"                                                                                                              \
+     "vec3 fade(vec3 drawn, float level, float fogged) {\n"                                                             \
+     "  return level > 0.0 ? mix(drawn, sky.rgb, fogged) : vec3(0.0);\n"                                               \

@@ -7,7 +7,7 @@ use crate::world::day::{MAX_GAME_TIME_FACTOR, MS_PER_DAY};
 
 /// A day of two phases at 6 and 18, the second's values changed by `change`.
 fn time(change: impl FnOnce(&mut Value)) -> Result<TimeContent, String> {
-    let phase = |at_hour: f64, sky_level: u8| json!({ "at_hour": at_hour, "sky_level": sky_level, "sky_colour": [1, 2, 3], "light_colour": [255, 200, 100] });
+    let phase = |at_hour: f64, sky_level: u8| json!({ "at_hour": at_hour, "sky_level": sky_level, "sky_floor": 1, "sky_colour": [1, 2, 3], "light_colour": [255, 200, 100] });
     let mut value = json!({
         "game_time_factor": 8,
         "day": { "start_hour": 19, "phases": { "t:dawn": phase(6.0, 15), "t:dusk": phase(18.0, 4) } },
@@ -50,6 +50,8 @@ fn a_time_out_of_its_bounds_is_refused_with_its_key_and_value() {
     assert_eq!(hour_ms(-0.0), Ok(0));
     let level = refusal(|time| time["day"]["phases"]["t:dusk"]["sky_level"] = 16.into());
     assert_eq!(level, "day phase t:dusk: sky_level 16 is outside 0..=15");
+    let floor = refusal(|time| time["day"]["phases"]["t:dusk"]["sky_floor"] = 5.into());
+    assert_eq!(floor, "day phase t:dusk: sky_floor 5 is outside 0..=4");
 }
 
 #[test]

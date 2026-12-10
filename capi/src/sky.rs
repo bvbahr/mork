@@ -30,9 +30,9 @@ impl Clock {
     }
 }
 
-/// The sky the picture draws: the time of day it is at, its level in thousandths of a level,
-/// unrounded, of which the sim perceives the whole levels (`Sky::sim_level`), so that the picture is
-/// never darker than the sim; and its colours, sRGB from 0 to 1.
+/// The sky the picture draws: the time of day it is at, its level and its floor in thousandths of a
+/// level, unrounded, of which the sim perceives the whole levels (`Sky::sim_levels`), so that the
+/// picture is never darker than the sim; and its colours, sRGB from 0 to 1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkSky {
@@ -40,6 +40,8 @@ pub struct MorkSky {
     pub day: u64,
     pub ms_of_day: u32,
     pub level_thousandths: u32,
+    /// The least level sky light is drawn at wherever any reaches.
+    pub floor_thousandths: u32,
     /// The backdrop, and what fog fades to.
     pub sky_colour: [f32; 3],
     /// The hue of sky light, of full value.
@@ -63,6 +65,7 @@ impl MorkSky {
             day,
             ms_of_day,
             level_thousandths: sky.level_thousandths,
+            floor_thousandths: sky.floor_thousandths,
             sky_colour: srgb(sky.sky_colour),
             light_colour: srgb(sky.light_colour),
         }

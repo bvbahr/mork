@@ -42,6 +42,10 @@ pub struct PhaseContent {
     pub at_hour: f64,
     /// `0..=MAX_LIGHT`: the level sky light is perceived at, the moon's at night.
     pub sky_level: u8,
+    /// `0..=sky_level`: the least level sky light is perceived at wherever any reaches, the sky's
+    /// light scattered into sheltered places, so that only a place no sky light reaches is pitch
+    /// black without a light (the owner's night-tune answer).
+    pub sky_floor: u8,
     /// The backdrop, and what fog fades to.
     pub sky_colour: [u8; 3],
     /// The hue of sky light on faces and actors, of full value: its brightest channel is 255, so it
@@ -52,7 +56,13 @@ pub struct PhaseContent {
 impl PhaseContent {
     fn phase(&self) -> Phase {
         let at_ms = hour_ms(self.at_hour).expect("a validated hour");
-        Phase { at_ms, sky_level: self.sky_level, sky_colour: self.sky_colour, light_colour: self.light_colour }
+        Phase {
+            at_ms,
+            sky_level: self.sky_level,
+            sky_floor: self.sky_floor,
+            sky_colour: self.sky_colour,
+            light_colour: self.light_colour,
+        }
     }
 }
 
@@ -76,9 +86,10 @@ impl Identified for TimeContent {
         into.u32(hour_ms(*start_hour).expect("a validated hour"));
         into.texts(phases.keys().map(String::as_str));
         for phase in phases.values() {
-            let PhaseContent { at_hour, sky_level, sky_colour, light_colour } = phase;
+            let PhaseContent { at_hour, sky_level, sky_floor, sky_colour, light_colour } = phase;
             into.u32(hour_ms(*at_hour).expect("a validated hour"));
             into.u32(u32::from(*sky_level));
+            into.u32(u32::from(*sky_floor));
             sky_colour.iter().chain(light_colour).for_each(|channel| into.u32(u32::from(*channel)));
         }
     }

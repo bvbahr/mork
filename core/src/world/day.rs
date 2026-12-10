@@ -7,7 +7,7 @@
 //! starts at and the day's phases; `Day` is that, frozen and sorted, so a pump reads it without
 //! allocating (D-PSG42SGCEEZ762OS).
 
-use super::light::MAX_LIGHT;
+use super::light::{MAX_LIGHT, SkyLevels};
 
 /// Game milliseconds in a day.
 pub const MS_PER_DAY: u32 = 86_400_000;
@@ -29,6 +29,8 @@ pub struct Phase {
     pub at_ms: u32,
     /// `0..=MAX_LIGHT`: the level sky light is perceived at.
     pub sky_level: u8,
+    /// `0..=sky_level`: the least level sky light is perceived at wherever any reaches.
+    pub sky_floor: u8,
     /// The backdrop, and what fog fades to.
     pub sky_colour: [u8; 3],
     /// The hue of sky light, of full value: its brightest channel is 255.
@@ -55,20 +57,22 @@ impl GameTime {
     }
 }
 
-/// The sky at a time of day: its level in thousandths, unrounded, which the picture draws, and its
-/// colours.
+/// The sky at a time of day: its level and its floor in thousandths, unrounded, which the picture
+/// draws, and its colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sky {
     pub level_thousandths: u32,
+    pub floor_thousandths: u32,
     pub sky_colour: [u8; 3],
     pub light_colour: [u8; 3],
 }
 
 impl Sky {
-    /// The level the sim perceives by (`light::perceived`): the thousandths rounded down, so that the
-    /// picture, drawing them unrounded, is never darker than the sim.
-    pub fn sim_level(&self) -> u8 {
-        u8::try_from(self.level_thousandths / LEVEL_THOUSANDTHS).expect("at most MAX_LIGHT")
+    /// The levels the sim perceives by (`light::perceived`): the thousandths rounded down, so that
+    /// the picture, drawing them unrounded, is never darker than the sim.
+    pub fn sim_levels(&self) -> SkyLevels {
+        let whole = |thousandths: u32| u8::try_from(thousandths / LEVEL_THOUSANDTHS).expect("at most MAX_LIGHT");
+        SkyLevels { level: whole(self.level_thousandths), floor: whole(self.floor_thousandths) }
     }
 }
 
@@ -88,7 +92,7 @@ impl Day {
     /// # Panics
     /// Unless the values are what `time.json` validates: a factor in `1..=MAX_GAME_TIME_FACTOR`, the
     /// start and every phase within the day, `2..=MAX_DAY_PHASES` phases at distinct times, every
-    /// level at most `MAX_LIGHT` and every light colour of full value.
+    /// level at most `MAX_LIGHT`, every floor at most its level and every light colour of full value.
     pub fn new(game_time_factor: u32, start_ms: u32, phases: &[Phase]) -> Self {
         assert!((1..=MAX_GAME_TIME_FACTOR).contains(&game_time_factor), "factor {game_time_factor}");
         assert!(start_ms < MS_PER_DAY, "start {start_ms}");
@@ -98,6 +102,7 @@ impl Day {
         sorted[..phases.len()].sort_unstable_by_key(|phase| phase.at_ms);
         for (k, phase) in sorted[..phases.len()].iter().enumerate() {
             assert!(phase.at_ms < MS_PER_DAY && phase.sky_level <= MAX_LIGHT, "{phase:?}");
+            assert!(phase.sky_floor <= phase.sky_level, "{phase:?}");
             assert!(phase.light_colour.contains(&u8::MAX), "{phase:?}");
             assert!(k == 0 || sorted[k - 1].at_ms < phase.at_ms, "two phases at {}", phase.at_ms);
         }
@@ -143,14 +148,18 @@ impl Day {
         let into = u64::from(around(ms_of_day, a.at_ms));
         let rest = span - into;
         let thousandths = |level: u8| u64::from(level) * u64::from(LEVEL_THOUSANDTHS);
-        let level = (thousandths(a.sky_level) * rest + thousandths(b.sky_level) * into) / span;
+        let mixed = |a: u8, b: u8| {
+            let mixed = (thousandths(a) * rest + thousandths(b) * into) / span;
+            u32::try_from(mixed).expect("at most MAX_LIGHT thousandths")
+        };
         let channel = |a: u8, b: u8| {
             let mixed = (u64::from(a) * rest + u64::from(b) * into + span / 2) / span;
             u8::try_from(mixed).expect("between two channels")
         };
         let mix = |a: [u8; 3], b: [u8; 3]| [0, 1, 2].map(|k| channel(a[k], b[k]));
         Sky {
-            level_thousandths: u32::try_from(level).expect("at most MAX_LIGHT thousandths"),
+            level_thousandths: mixed(a.sky_level, b.sky_level),
+            floor_thousandths: mixed(a.sky_floor, b.sky_floor),
             sky_colour: mix(a.sky_colour, b.sky_colour),
             light_colour: full_value(mix(a.light_colour, b.light_colour)),
         }
@@ -182,19 +191,20 @@ mod tests {
     const DAY_SKY: [u8; 3] = [150, 185, 225];
 
     fn phase(hour: u32, sky_level: u8, sky_colour: [u8; 3], light_colour: [u8; 3]) -> Phase {
-        Phase { at_ms: hour * HOUR, sky_level, sky_colour, light_colour }
+        Phase { at_ms: hour * HOUR, sky_level, sky_floor: 0, sky_colour, light_colour }
     }
 
     /// The base set's day, as `mork.day-cycle` has it.
     fn base_day(factor: u32) -> Day {
+        let floored = |sky_floor: u8, phase: Phase| Phase { sky_floor, ..phase };
         Day::new(
             factor,
             19 * HOUR,
             &[
-                phase(7, 15, DAY_SKY, WHITE),
-                phase(5, 4, NIGHT_SKY, MOON),
-                Phase { at_ms: 20 * HOUR + HOUR / 2, ..phase(0, 4, NIGHT_SKY, MOON) },
-                phase(18, 15, DAY_SKY, WHITE),
+                floored(1, phase(7, 15, DAY_SKY, WHITE)),
+                floored(2, phase(5, 4, NIGHT_SKY, MOON)),
+                floored(2, Phase { at_ms: 20 * HOUR + HOUR / 2, ..phase(0, 4, NIGHT_SKY, MOON) }),
+                floored(1, phase(18, 15, DAY_SKY, WHITE)),
             ],
         )
     }
@@ -249,25 +259,32 @@ mod tests {
         assert_eq!(GameTime::of(u128::from(MS_PER_DAY)), GameTime { day: 1, ms_of_day: 0 });
         // From night (20:30) to dawn (05:00) the level holds through midnight, either side.
         for ms in [20 * HOUR + HOUR / 2, MS_PER_DAY - 1, 0, 3 * HOUR, 5 * HOUR] {
-            assert_eq!(day.sky(ms), Sky { level_thousandths: 4000, sky_colour: NIGHT_SKY, light_colour: MOON });
+            let night =
+                Sky { level_thousandths: 4000, floor_thousandths: 2000, sky_colour: NIGHT_SKY, light_colour: MOON };
+            assert_eq!(day.sky(ms), night);
         }
-        // Across midnight between two phases of different levels, the mix is one line.
-        let wrapped = Day::new(1, 0, &[phase(22, 2, NIGHT_SKY, MOON), phase(2, 6, NIGHT_SKY, MOON)]);
+        // Across midnight between two phases of different levels, the mix is one line, the floor's too.
+        let wrapped =
+            Day::new(1, 0, &[Phase { sky_floor: 2, ..phase(22, 2, NIGHT_SKY, MOON) }, phase(2, 6, NIGHT_SKY, MOON)]);
         assert_eq!(wrapped.sky(0).level_thousandths, 4000);
         assert_eq!(wrapped.sky(23 * HOUR).level_thousandths, 3000);
         assert_eq!(wrapped.sky(HOUR).level_thousandths, 5000);
         assert_eq!(wrapped.sky(23 * HOUR + 1).level_thousandths, 3000, "a thousandth takes 14 400 ms, rounded down");
+        assert_eq!([0, 23 * HOUR, HOUR].map(|ms| wrapped.sky(ms).floor_thousandths), [1000, 1500, 500]);
     }
 
     #[test]
-    fn the_sim_level_is_the_thousandths_rounded_down() {
+    fn the_sim_levels_are_the_thousandths_rounded_down() {
         let day = base_day(8);
         // Dusk, 18:00 to 20:30, falls 11 levels in 9 000 000 ms.
         let sky = day.sky(18 * HOUR + 1);
         assert_eq!(sky.level_thousandths, 14_999);
-        assert_eq!(sky.sim_level(), 14);
-        assert_eq!(day.sky(18 * HOUR).sim_level(), 15);
-        assert_eq!(day.sky(20 * HOUR + HOUR / 2).sim_level(), 4);
+        assert_eq!(sky.sim_levels(), SkyLevels { level: 14, floor: 1 });
+        assert_eq!(day.sky(18 * HOUR).sim_levels().level, 15);
+        assert_eq!(day.sky(20 * HOUR + HOUR / 2).sim_levels(), SkyLevels { level: 4, floor: 2 });
+        let rising =
+            Day::new(1, 0, &[phase(0, 4, NIGHT_SKY, MOON), Phase { sky_floor: 3, ..phase(2, 4, NIGHT_SKY, MOON) }]);
+        assert_eq!(rising.sky(HOUR + 1).sim_levels().floor, 1, "1500 thousandths, rounded down");
     }
 
     /// Two full-value colours of different brightest channels meet at one of lower value, which the mix
@@ -290,22 +307,23 @@ mod tests {
     fn the_base_day_is_pinned() {
         let day = base_day(8);
         let table = [
-            (0, 4000, NIGHT_SKY, MOON),
-            (5 * HOUR, 4000, NIGHT_SKY, MOON),
-            (6 * HOUR, 9500, [80, 99, 122], [223, 234, 255]),
-            (7 * HOUR, 15000, DAY_SKY, WHITE),
-            (12 * HOUR, 15000, DAY_SKY, WHITE),
-            (19 * HOUR, 10600, [94, 116, 142], [229, 238, 255]),
-            (20 * HOUR, 6200, [38, 47, 59], [203, 221, 255]),
-            (20 * HOUR + HOUR / 2, 4000, NIGHT_SKY, MOON),
-            (MS_PER_DAY - 1, 4000, NIGHT_SKY, MOON),
+            (0, 4000, 2000, NIGHT_SKY, MOON),
+            (5 * HOUR, 4000, 2000, NIGHT_SKY, MOON),
+            (6 * HOUR, 9500, 1500, [80, 99, 122], [223, 234, 255]),
+            (7 * HOUR, 15000, 1000, DAY_SKY, WHITE),
+            (12 * HOUR, 15000, 1000, DAY_SKY, WHITE),
+            (19 * HOUR, 10600, 1400, [94, 116, 142], [229, 238, 255]),
+            (20 * HOUR, 6200, 1800, [38, 47, 59], [203, 221, 255]),
+            (20 * HOUR + HOUR / 2, 4000, 2000, NIGHT_SKY, MOON),
+            (MS_PER_DAY - 1, 4000, 2000, NIGHT_SKY, MOON),
         ];
-        for (ms, level_thousandths, sky_colour, light_colour) in table {
-            assert_eq!(day.sky(ms), Sky { level_thousandths, sky_colour, light_colour }, "{ms}");
+        for (ms, level_thousandths, floor_thousandths, sky_colour, light_colour) in table {
+            let sky = Sky { level_thousandths, floor_thousandths, sky_colour, light_colour };
+            assert_eq!(day.sky(ms), sky, "{ms}");
         }
         // Full night comes 11 min 15 s of wall time after a 19:00 start at 8×.
         let at_start = u64::from(day.start_ms());
-        assert_eq!(day.sky_at(at_start, 30, 30 * 675).sim_level(), 4);
+        assert_eq!(day.sky_at(at_start, 30, 30 * 675).sim_levels().level, 4);
         assert!(day.sky_at(at_start, 30, 30 * 674).level_thousandths > 4000);
     }
 }

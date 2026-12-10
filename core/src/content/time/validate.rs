@@ -28,6 +28,7 @@ impl Content for TimeContent {
 fn validate_phase(phase: &PhaseContent) -> Result<(), String> {
     validate_hour("at_hour", phase.at_hour)?;
     between("sky_level", phase.sky_level, 0, MAX_LIGHT)?;
+    between("sky_floor", phase.sky_floor, 0, phase.sky_level)?;
     validate_full_value("light_colour", phase.light_colour)
 }
 

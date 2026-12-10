@@ -433,7 +433,8 @@ mod tests {
     use crate::world::day::LEVEL_THOUSANDTHS;
     use crate::world::light::{
         CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, CARRIED_LIGHT_BYTES, MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP,
-        POOLED_EDGES, POOLED_OFFSETS, block, neighbour, neighbour_offset, perceived, pool, pooled_side, sky,
+        POOLED_EDGES, POOLED_OFFSETS, SkyLevels, block, grid_index, neighbour, neighbour_offset, perceived, pool,
+        pooled_side, sky,
     };
     use crate::world::worldgen::Generator;
 
@@ -498,22 +499,35 @@ mod tests {
         ]
     }
 
-    /// The skies a face is judged under, in thousandths of a level: the day's, a night's moon, and
-    /// levels between whole ones, as dusk and dawn pass them.
-    const SKIES: [u32; 5] = [15_000, 4_000, 4_999, 10_600, 0];
+    /// The skies a face is judged under, their level and floor in thousandths of a level: the day's,
+    /// a night's moon with and without a floor, and levels and floors between whole ones, as dusk and
+    /// dawn pass them.
+    const SKIES: [(u32, u32); 7] =
+        [(15_000, 1_000), (4_000, 0), (4_000, 1_000), (4_999, 1_500), (10_600, 2_999), (0, 0), (1_000, 1_000)];
 
-    /// How lit a corner of light `light` is drawn under a sky of `thousandths`, as the terrain's
-    /// fragment stage draws it (client/src/terrain.c): the brighter of its sky light scaled by the
-    /// sky's level, unrounded, and its block light; in thousandths of a level times `MAX_LIGHT`.
-    fn pictured(light: u8, thousandths: u32) -> u32 {
+    /// `client/src/sky.h`'s `sky_lit`, which `pictured` stands for at a corner's whole levels, and
+    /// `sky.c`'s floor it takes, in levels (`carried_picture::the_copies_stand_for_the_shaders_as_they_are_written`).
+    const SKY_LIT_GLSL: [&str; 1] = ["return max(sky_light_level * sky.w, min(sky_light_level, 1.0) * sky_light.w);"];
+    const SKY_FLOOR_C: [&str; 2] = [
+        "float sky_floor = (float)sky->floor_thousandths / LEVEL_THOUSANDTHS;",
+        ".sky_light = { light[0], light[1], light[2], sky_floor },",
+    ];
+
+    /// How lit a corner of light `light` is drawn under a sky of `level` and `floor` thousandths, as
+    /// the terrain's fragment stage draws it (client/src/terrain.c, `SKY_GLSL`'s `sky_lit`): the
+    /// brighter of its sky light scaled by the sky's level, unrounded, no lower than the floor where
+    /// any reaches, and its block light; in thousandths of a level times `MAX_LIGHT`.
+    fn pictured(light: u8, (level, floor): (u32, u32)) -> u32 {
         let full = u32::from(MAX_LIGHT);
-        (u32::from(sky(light)) * thousandths).max(u32::from(block(light)) * LEVEL_THOUSANDTHS * full)
+        let skylit = (u32::from(sky(light)) * level).max(u32::from(sky(light)).min(1) * floor * full);
+        skylit.max(u32::from(block(light)) * LEVEL_THOUSANDTHS * full)
     }
 
     /// How lit the sim perceives light `light` under the same sky (`perceived`), in the same unit.
-    fn simmed(light: u8, thousandths: u32) -> u32 {
-        let level = u8::try_from(thousandths / LEVEL_THOUSANDTHS).expect("a sky level");
-        u32::from(perceived(light, level)) * LEVEL_THOUSANDTHS * u32::from(MAX_LIGHT)
+    fn simmed(light: u8, (level, floor): (u32, u32)) -> u32 {
+        let whole = |thousandths: u32| u8::try_from(thousandths / LEVEL_THOUSANDTHS).expect("a sky level");
+        let levels = SkyLevels { level: whole(level), floor: whole(floor) };
+        u32::from(perceived(light, levels)) * LEVEL_THOUSANDTHS * u32::from(MAX_LIGHT)
     }
 
     #[test]
@@ -532,10 +546,10 @@ mod tests {
                             sky(corner.light) >= sky(sim) && block(corner.light) >= block(sim),
                             "{centre:?} {quad:?}"
                         );
-                        for thousandths in SKIES {
+                        for sky_of in SKIES {
                             assert!(
-                                pictured(corner.light, thousandths) >= simmed(sim, thousandths),
-                                "{centre:?} {quad:?} under a sky of {thousandths} thousandths"
+                                pictured(corner.light, sky_of) >= simmed(sim, sky_of),
+                                "{centre:?} {quad:?} under a sky of {sky_of:?} thousandths"
                             );
                         }
                     }
@@ -734,12 +748,30 @@ mod tests {
         }
     }
 
-    /// The client's carried light rules, copied from its shaders (`client/src/terrain.c`,
-    /// `actors_render.c`, `carried.h`), which draw in floating point: they compute nothing the sim
-    /// does, so the world's integer rule does not bind them.
+    /// The client's light rules, copied from its shaders (`client/src/terrain.c`, `actors_render.c`,
+    /// `carried.h`, `sky.h`), which draw in floating point: they compute nothing the sim does, so the
+    /// world's integer rule does not bind them.
     #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
     mod carried_picture {
         use super::*;
+
+        /// `sky_lit` (`SKY_LIT_GLSL`) at any level of sky light, whole or blended: under a sky whose
+        /// level is `share` of the brightest and a floor of `floor` levels.
+        fn sky_lit(sky_light_level: f32, share: f32, floor: f32) -> f32 {
+            (sky_light_level * share).max(sky_light_level.min(1.0) * floor)
+        }
+
+        #[test]
+        fn the_sky_s_floor_ramps_in_below_sky_light_1_and_is_nothing_where_none_reaches() {
+            let moon = 4.0 / f32::from(MAX_LIGHT);
+            for floor in [1.0, 2.0, 3.0] {
+                assert_eq!(sky_lit(0.0, moon, floor), 0.0, "floor {floor}");
+                assert_eq!(sky_lit(0.5, moon, floor), floor / 2.0, "floor {floor}");
+                assert_eq!(sky_lit(1.0, moon, floor), floor, "floor {floor}");
+            }
+            // Where the sky's own light is above the floor, the floor changes nothing.
+            assert_eq!(sky_lit(15.0, moon, 1.0), 4.0);
+        }
 
         /// The sources the copies below are of. Each copy names the GLSL lines it stands for, and
         /// `the_copies_stand_for_the_shaders_as_they_are_written` finds each line in its source: a
@@ -749,6 +781,7 @@ mod tests {
         const CARRIED_H: &str = include_str!("../../../client/src/carried.h");
         const CARRIED_C: &str = include_str!("../../../client/src/carried.c");
         const SKY_H: &str = include_str!("../../../client/src/sky.h");
+        const SKY_C: &str = include_str!("../../../client/src/sky.c");
 
         /// The side of each copy of a light's bytes, the grid then the pooled ones, and where it starts.
         const POOLED_SIDES: [usize; 3] =
@@ -835,7 +868,7 @@ mod tests {
             reach.radius < 0 || (0..3).map(|k| (p[k] - centre[k]).abs()).sum::<f32>() > reach.radius as f32 + margin
         }
 
-        const CARRIED_LIGHT_GLSL: [&str; 25] = [
+        const CARRIED_LIGHT_GLSL: [&str; 26] = [
             "out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;",
             "ivec3 normal = ivec3(sign(out_of));",
             "vec3 nudge = vec3(1.0 / 256.0);",
@@ -843,17 +876,18 @@ mod tests {
             "ivec3 front = ivec3(floor(p + out_of - nudge));",
             "ivec3 beyond = ivec3(floor(p + out_of + nudge));",
             "int edge = 1 << coarse;",
-            "vec3 q = p + out_of - 0.5;",
-            "around[axis] = front[axis];",
-            "float fu = q[ua] - float(around[ua]), fv = q[va] - float(around[va]);",
-            "ivec2 near = ivec2(front[ua] - around[ua], front[va] - around[va]);",
-            "ivec2 far = ivec2(beyond[ua] - around[ua], beyond[va] - around[va]);",
+            "vec3 r = p + out_of;",
+            "ivec3 square = ivec3(floor(r));",
+            "float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);",
             "float margin = float(3 * edge) + 2.5;",
             "vec3 off = abs(p - carried_reach[i].xyz);",
             "if (off.x + off.y + off.z > carried_reach[i].w + margin) {",
-            "vec4 c = vec4(carried_cell(i, 0, b), carried_cell(i, 0, b + du), carried_cell(i, 0, b + dv), carried_cell(i, 0, b + du + dv));",
-            "level = max(max(c[near.x + 2 * near.y], c[far.x + 2 * near.y]), max(c[near.x + 2 * far.y], c[far.x + 2 * far.y]));",
-            "level = max(level, mix(mix(c.x, c.y, fu), mix(c.z, c.w, fu), fv));",
+            "ivec3 b = square - corner - du - dv;",
+            "for (int k = 0; k < 9; k++) {",
+            "m[k] = carried_cell(i, 0, b + (k % 3) * du + (k / 3) * dv);",
+            "float c00 = max(max(m[0], m[1]), max(m[3], m[4])), c10 = max(max(m[1], m[2]), max(m[4], m[5]));",
+            "float c01 = max(max(m[3], m[4]), max(m[6], m[7])), c11 = max(max(m[4], m[5]), max(m[7], m[8]));",
+            "level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);",
             "ivec3 cell = (front >> coarse) - first;",
             "ivec3 across = (beyond >> coarse) - first;",
             "ivec3 behind = ((front - normal) >> coarse) - first - cell;",
@@ -886,26 +920,19 @@ mod tests {
                 return 0.0;
             }
             if coarse == 0 {
-                let q: [f32; 3] = std::array::from_fn(|k| p[k] + out_of[k] - 0.5);
-                let mut around = q.map(|c| c.floor() as i32);
-                around[axis] = front[axis];
-                let (fu, fv) = (q[ua] - around[ua] as f32, q[va] - around[va] as f32);
-                let at = |du: i32, dv: i32| {
-                    let mut c = around;
-                    c[ua] += du;
-                    c[va] += dv;
+                let r: [f32; 3] = std::array::from_fn(|k| p[k] + out_of[k]);
+                let square = r.map(|c| c.floor() as i32);
+                let (gu, gv) = (r[ua] - square[ua] as f32, r[va] - square[va] as f32);
+                let m: [f32; 9] = std::array::from_fn(|k| {
+                    let mut c = square;
+                    c[ua] += k as i32 % 3 - 1;
+                    c[va] += k as i32 / 3 - 1;
                     carried_cell(words, 0, less(c, corner))
-                };
-                let c = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
-                let (near, far) = (
-                    [front[ua] - around[ua], front[va] - around[va]],
-                    [beyond[ua] - around[ua], beyond[va] - around[va]],
-                );
-                let pick = |u: i32, v: i32| c[(u + 2 * v) as usize];
-                let level = pick(near[0], near[1])
-                    .max(pick(far[0], near[1]))
-                    .max(pick(near[0], far[1]).max(pick(far[0], far[1])));
-                return level.max(mix_of(mix_of(c[0], c[1], fu), mix_of(c[2], c[3], fu), fv));
+                });
+                let most = |a: usize, b: usize, c: usize, d: usize| m[a].max(m[b]).max(m[c].max(m[d]));
+                let (c00, c10) = (most(0, 1, 3, 4), most(1, 2, 4, 5));
+                let (c01, c11) = (most(3, 4, 6, 7), most(4, 5, 7, 8));
+                return mix_of(mix_of(c00, c10, gu), mix_of(c01, c11, gu), gv);
             }
             let first = corner.map(|c| c >> coarse);
             let cell = less(front.map(|c| c >> coarse), first);
@@ -1036,6 +1063,49 @@ mod tests {
             assert!(reached.iter().all(|&squares| squares > 0), "every grid reaches faces: {reached:?}");
         }
 
+        /// The steps a carried light drew across a face of every voxel, which made night read janky
+        /// (task/night-tune DESIGN): the light is continuous where two squares meet, so it changes
+        /// only by blending, and fades to nothing across the voxel past the last one lit.
+        #[test]
+        fn a_face_of_every_voxel_is_lit_without_a_step_where_its_squares_meet() {
+            let rough = rough_grid(VoxelPos::new(0, 0, 0), 21, WHOLE);
+            let (reach, rough) = (reach_of(&rough), words(&rough));
+            let side = CARRIED_GRID_SIDE as i32;
+            // A floor (+y) and a wall (-x) through the grid, at each voxel's edge, approached from
+            // either side.
+            for (face, plane) in [(3, CENTRE), (0, CENTRE + 2)] {
+                let (axis, ua, va) = AXES[face / 2];
+                for edge in -1..=side {
+                    for step in 0..side * 8 {
+                        let mut p = [0.0; 3];
+                        p[axis] = plane as f32;
+                        p[va] = step as f32 / 8.0;
+                        let (mut before, mut after) = (p, p);
+                        // Past the reach of the edge's own nudge, and near enough that a blend between
+                        // levels at most MAX_LIGHT apart moves less than the bound.
+                        before[ua] = edge as f32 - 0.01;
+                        after[ua] = edge as f32;
+                        let (a, b) = (
+                            pictured_carried(&rough, &reach, [0; 3], face, 0, before),
+                            pictured_carried(&rough, &reach, [0; 3], face, 0, after),
+                        );
+                        assert!((a - b).abs() <= 0.16, "face {face} at {after:?}: {a} then {b}");
+                    }
+                }
+            }
+            // A light of one lit voxel fades to nothing across the voxels around it.
+            let mut one = vec![0; CARRIED_LIGHT_BYTES];
+            let lit = grid_index(CENTRE as usize, CENTRE as usize, CENTRE as usize);
+            one[lit] = 8;
+            pool(VoxelPos::new(0, 0, 0), &mut one);
+            let (reach, one) = (reach_of(&one), words(&one));
+            let centre = CENTRE as f32;
+            let at = |u: f32| pictured_carried(&one, &reach, [0; 3], 3, 0, [u, centre, centre + 0.5]);
+            assert_eq!(at(centre + 0.5), 8.0, "the lit voxel's middle");
+            assert!(at(centre - 0.5) > 0.0 && at(centre - 0.5) < 8.0, "fading over the voxel before it");
+            assert_eq!(at(centre - 1.0), 0.0, "and nothing a voxel past it");
+        }
+
         const CARRIED_AT_POINT_GLSL: [&str; 8] = [
             "vec3 off = abs(p - carried_reach[i].xyz);",
             "if (off.x + off.y + off.z > carried_reach[i].w + 4.5) {",
@@ -1083,18 +1153,18 @@ mod tests {
         }
 
         const BRIGHTNESS_GLSL: [&str; 2] =
-            ["#define SKY_GAMMA 2.2f", "return level > 0.0 ? max(exp2((curve.w - level) * curve.x), curve.y) : 0.0;"];
+            ["#define SKY_GAMMA 2.2f", "return level > 0.0 ? pow(min(level / curve.z, 1.0), curve.x) : 0.0;"];
 
-        /// The light curve's `brightness` (client/src/sky.h) under a curve of `falloff` and `floor`.
-        fn brightness(falloff: f32, floor: f32, level: f32) -> f32 {
-            if level > 0.0 { ((f32::from(MAX_LIGHT) - level) * falloff.log2()).exp2().max(floor) } else { 0.0 }
+        /// The light curve's `brightness` (client/src/sky.h) under a curve of `exponent`.
+        fn brightness(exponent: f32, level: f32) -> f32 {
+            if level > 0.0 { (level / f32::from(MAX_LIGHT)).min(1.0).powf(exponent) } else { 0.0 }
         }
 
         /// The picture's encoded light in each channel of the sources `(level, colour)`, as `terrain.c` and
         /// `actors_render.c` draw them: the brightest level's encoded brightness, in the hue `carried_tint`
         /// gathers.
-        fn gathered(curve: (f32, f32), sources: &[(f32, [f32; 3])]) -> [f32; 3] {
-            let encoded = |level| brightness(curve.0, curve.1, level).powf(1.0 / 2.2);
+        fn gathered(curve: f32, sources: &[(f32, [f32; 3])]) -> [f32; 3] {
+            let encoded = |level| brightness(curve, level).powf(1.0 / 2.2);
             let (mut tint, mut most) = ([0.0f32; 3], 0.0f32);
             for &(level, colour) in sources.iter().filter(|(level, _)| *level > 0.0) {
                 tint = std::array::from_fn(|c| tint[c].max(colour[c] * encoded(level)));
@@ -1134,7 +1204,9 @@ mod tests {
 
         #[test]
         fn the_copies_stand_for_the_shaders_as_they_are_written() {
-            let sources: [(&str, &str, &[&str]); 9] = [
+            let sources: [(&str, &str, &[&str]); 11] = [
+                ("sky.h", SKY_H, &SKY_LIT_GLSL),
+                ("sky.c", SKY_C, &SKY_FLOOR_C),
                 ("carried.h", CARRIED_H, &CARRIED_CELL_GLSL),
                 ("carried.c", CARRIED_C, &CARRIED_REACH_C),
                 ("terrain.c", TERRAIN_C, &CARRIED_LIGHT_GLSL),
@@ -1157,8 +1229,8 @@ mod tests {
             let white = [1.0; 3];
             let glowstick = [98.0 / 255.0, 1.0, 129.0 / 255.0];
             let moon = [0.55, 0.65, 1.0];
-            for curve in [(0.8, 0.04), (0.5, 0.0), (1.0, 0.0), (0.9, 0.5)] {
-                let encoded = |level| brightness(curve.0, curve.1, level).powf(1.0 / 2.2);
+            for curve in [2.2, 1.5, 1.0, 3.0] {
+                let encoded = |level| brightness(curve, level).powf(1.0 / 2.2);
                 for (sky, block, carried) in
                     [(15.0, 0.0, 8.0), (4.0, 0.0, 8.0), (4.9, 3.0, 2.5), (0.0, 0.0, 8.0), (10.6, 12.0, 14.0)]
                 {
@@ -1182,10 +1254,10 @@ mod tests {
                 }
             }
             // No light at all draws black, whatever the hue.
-            assert_eq!(gathered((0.8, 0.04), &[(0.0, white), (0.0, glowstick)]), [0.0; 3]);
+            assert_eq!(gathered(2.2, &[(0.0, white), (0.0, glowstick)]), [0.0; 3]);
             // A run of lights of one colour, gathered once at its brightest level as the shaders
             // gather it, draws what gathering each light draws.
-            for curve in [(0.8, 0.04), (0.5, 0.0), (0.9, 0.5)] {
+            for curve in [2.2, 1.5, 3.0] {
                 for levels in [[3.0, 7.0, 5.0], [0.0, 2.0, 0.0], [8.0, 8.0, 1.0], [0.0, 0.0, 0.0]] {
                     let mut each = vec![(4.0, moon)];
                     each.extend(levels.map(|level| (level, glowstick)));

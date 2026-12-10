@@ -11,8 +11,9 @@ nothing in mork has a time of day. The criteria ask for five things that do not 
 
 1. Server time drives day and night from content values (D-ACRGUUGY43XFEXGW), reaches every client, and the sky's
    light follows it.
-2. Night is black where no light reaches and moonlit blue under open sky; the sim's light model and the picture
-   agree, and the picture is never darker than the sim.
+2. Night is black where neither sky light nor a light source reaches, no darker than the sky's floor wherever any
+   sky light reaches, and moonlit blue under open sky; the sim's light model and the picture agree, and the picture
+   is never darker than the sim.
 3. A spawn kit, from content, holds a glowstick: the first item a character wields and the first light that
    moves, seen by every client.
 4. The shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other light a player carries.
@@ -177,9 +178,10 @@ too, so the client has one now. The contract:
 tracer), actors are drawn at the sky's level through the same curve, as under open sky: the sim's light outdoors,
 and in a cave today's behaviour, brighter than the sim and never darker.
 
-**Black.** The curve draws level 0 black: `brightness = level > 0 ? max(falloff^(15 - level), floor) : 0`. A
-voxel no light reaches is black, day or night, as D-DN5S2O3ILYK6OQWP says (call `unlit-black`: it darkens unlit
-caves by day too). Level 0 has no light by definition, so the 0 is a limit of the mechanism, not a value.
+**Black.** The curve draws level 0 black. A voxel neither sky light nor a light source reaches is black, day or
+night (call `unlit-black`, revised by the owner's night-tune answer, D-XYRAJCMSOPZD7246: moonlight is not unlit);
+wherever any sky light reaches, it is drawn and perceived at no less than the phase's sky floor. Level 0 has no light
+by definition, so the 0 is a limit of the mechanism, not a value.
 
 ### Part 2. The kit and the wielded item
 

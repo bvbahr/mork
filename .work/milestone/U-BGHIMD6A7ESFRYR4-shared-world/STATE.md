@@ -12,7 +12,7 @@ success_criteria:
   - The server announces its build id, protocol digest, content identity and list of asset packs; a join with skew is declined with a message, and a client with a mismatched cache refuses or refetches before play
   - The zombie is posed by the composer in the core, held to conformance fixtures generated from skelly-assets' JavaScript
   - One zombie perceives players (light-aware) and chases them, simulated by the server
-  - Night is pitch black without light sources and moonlit blue under open sky; the spawn kit's glowstick comes from content
+  - Night is pitch black where neither sky light nor a light source reaches, dimly moonlit wherever any sky light reaches, and moonlit blue under open sky; the spawn kit's glowstick comes from content
   - The server world saves and restores with identity checks (save-format version, worldgen version, content identity), and a save whose identities mismatch is refused with a message saying why
   - A character persists across a reconnect, keyed by the player's key (a client keypair)
   - Gameplay is proven by headless scenario tests against the server, and a frame budget is measured on the reference machine
