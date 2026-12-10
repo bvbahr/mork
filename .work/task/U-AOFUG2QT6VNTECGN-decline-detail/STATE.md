@@ -87,7 +87,9 @@ Per reason (`server/tests/scenarios/handshake.rs` unless named):
   (d389ae8e) only in `.work` records of slice/cache and the project, so the branch merged with main builds the same
   code.
 - pi's review (fix first): the detail went to the on-screen log; the tests read the view, not the client's log.
-  Both fixed: `visit_log` keeps the detail unshown, and the tests above.
+  Both fixed: `visit_log` keeps the detail unshown, and the tests above. CI: run 48452868543 on 97219e12, linux
+  and windows green; its log has "ok: full server", "ok: declined join" and "unit-test: 28 checks, 0 failed" (linux
+  and asan).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
