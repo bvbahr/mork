@@ -1495,7 +1495,7 @@ fn block_with(more_seats: u32, more_characters: u32) -> usize {
     content.capacity.players += more_seats;
     content.capacity.actors += more_seats;
     content.capacity.characters += more_characters;
-    mork_server::block_bytes(&content)
+    mork_server::block_bytes(&content, &support::shared().items().spawn_kit())
 }
 
 /// What a join costs the server's players: as strangers, who are asked about its key and

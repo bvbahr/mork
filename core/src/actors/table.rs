@@ -45,7 +45,8 @@ pub struct MorkKindRange {
 
 /// The pumped frame, borrowed until the next pump. Row `r` is the actor `handles[r]`, placed by
 /// `placements[r]`, posed by `palette[r * row_floats ..]`: per bone, in body order, a row-major 3x4 rigid
-/// transform from rest to posed in the actor's frame (r0 r1 r2 tx, r3 r4 r5 ty, r6 r7 r8 tz).
+/// transform from rest to posed in the actor's frame (r0 r1 r2 tx, r3 r4 r5 ty, r6 r7 r8 tz); it wields
+/// the item `wielded[r]`, a number among the items content's, 0 for an empty hand.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MorkActorsView {
@@ -55,6 +56,7 @@ pub struct MorkActorsView {
     pub palette: *const f32,
     pub placements: *const MorkPlacement,
     pub handles: *const MorkActorHandle,
+    pub wielded: *const u8,
     pub kind_count: u32,
     /// Indexed by kind.
     pub kinds: *const MorkKindRange,
@@ -102,6 +104,8 @@ struct Actor {
     motion: Motion,
     idle_time: f64,
     figure: FigureState,
+    /// The item it wields, 0 for an empty hand.
+    wielded: u8,
 }
 
 /// What an actor's figure keeps between pumps, its kind's figure's: fixed size, so every slot holds either.
@@ -320,6 +324,7 @@ pub struct Table<'a> {
     palette: &'a mut [f32],
     placements: &'a mut [MorkPlacement],
     handles: &'a mut [MorkActorHandle],
+    wielded: &'a mut [u8],
     ranges: &'a mut [MorkKindRange],
     scratch: Scratch<'a>,
     xforms: &'a mut [BoneXform],
@@ -365,6 +370,7 @@ impl<'a> Table<'a> {
             palette: arena.slice(rows * row_floats, 0.0)?,
             placements: arena.slice(rows, MorkPlacement::default())?,
             handles: arena.slice(rows, MorkActorHandle::default())?,
+            wielded: arena.slice(rows, 0u8)?,
             ranges: arena.slice(rigs.kinds.len(), MorkKindRange::default())?,
             scratch: Scratch::new(arena, rigs.max_bones, rigs.max_extents)?,
             xforms: arena.slice(rigs.max_bones, BoneXform::IDENTITY)?,
@@ -399,6 +405,7 @@ impl<'a> Table<'a> {
             motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
             idle_time: 0.0,
             figure: FigureState::of(&rigs.kinds[kind].figure),
+            wielded: 0,
         });
         Ok(MorkActorHandle { slot, generation: entry.generation })
     }
@@ -444,6 +451,12 @@ impl<'a> Table<'a> {
         if let FigureState::Doll(doll) = &mut self.actor_mut(handle)?.figure {
             doll.action = action;
         }
+        Ok(())
+    }
+
+    /// The item the actor wields from here on, a number among the items content's, 0 for an empty hand.
+    pub fn set_wielded(&mut self, handle: MorkActorHandle, item: u8) -> Result<(), ActorError> {
+        self.actor_mut(handle)?.wielded = item;
         Ok(())
     }
 
@@ -532,6 +545,7 @@ impl<'a> Table<'a> {
                 }
                 self.placements[row] = MorkPlacement { offset: camera.to(&actor.position), yaw: actor.motion.heading };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
+                self.wielded[row] = actor.wielded;
                 row += 1;
             }
             self.ranges[index] = MorkKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
@@ -550,6 +564,7 @@ impl<'a> Table<'a> {
             palette: self.palette.as_ptr(),
             placements: self.placements.as_ptr(),
             handles: self.handles.as_ptr(),
+            wielded: self.wielded.as_ptr(),
             kind_count: self.ranges.len() as u32,
             kinds: self.ranges.as_ptr(),
         }
@@ -566,6 +581,11 @@ impl<'a> Table<'a> {
 
     pub fn row_handles(&self) -> &[MorkActorHandle] {
         &self.handles[..self.rows]
+    }
+
+    /// The item each row's actor wields.
+    pub fn row_wielded(&self) -> &[u8] {
+        &self.wielded[..self.rows]
     }
 
     pub fn kind_ranges(&self) -> &[MorkKindRange] {

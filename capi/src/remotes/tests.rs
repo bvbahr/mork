@@ -1,6 +1,6 @@
 //! Stateful replicas through the same receive/advance/table path the client uses: two replicas fed the same
 //! snapshot stream derive the same doll state, input and palette every frame, the pitch's bend and the build's
-//! strike among them.
+//! strike among them, and each row says the item its actor wields as last told.
 
 use super::*;
 use mork_core::actors::arena::OwnedBlock;
@@ -66,7 +66,8 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
         let easing = Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 });
         let mut left = Remotes::new(2, easing, TICK_HZ);
         let mut right = Remotes::new(2, easing, TICK_HZ);
-        let own = ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default(), last_build: None };
+        let own =
+            ActorWire { id: OWN, incarnation: 0, kind, state: ActorState::default(), last_build: None, wielded: 1 };
         let mut state = ActorState { position: CAMERA, ..ActorState::default() };
         let (breaking, placing) = (BuildKind::Break, BuildKind::Place);
         let built = |kind, age| Some(LastBuild { kind, age });
@@ -88,7 +89,9 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
         let mut struck = Vec::new();
         for (tick, (velocity, grounded, yaw, pitch, last_build)) in (0u64..).zip(stream) {
             state = ActorState { velocity, grounded, yaw, pitch, ..state };
-            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_build };
+            // The hand changes now and then, an empty one among them.
+            let wielded = u8::try_from(tick / 3).expect("a short stream");
+            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_build, wielded };
             let bytes = snapshot(tick, &[own, remote]);
             assert_eq!(receive(&mut left, rigs, a, &bytes), Some(own.state));
             assert_eq!(receive(&mut right, rigs, b, &bytes), Some(own.state));
@@ -103,6 +106,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 assert_eq!(a.position_of(ah), b.position_of(bh), "position at tick {tick}");
                 assert_eq!(a.placements()[0].yaw, heading_radians(yaw));
                 assert_eq!(a.placements(), b.placements(), "placements at tick {tick}");
+                assert_eq!((a.row_wielded(), b.row_wielded()), (&[wielded][..], &[wielded][..]), "at tick {tick}");
                 assert_eq!(a.palette_row(0), b.palette_row(0), "palettes at tick {tick}");
                 let ai = a.input_of(rigs, ah).expect("left input");
                 let bi = b.input_of(rigs, bh).expect("right input");
@@ -162,6 +166,7 @@ fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_i
             kind,
             state,
             last_build: Some(LastBuild { kind: BuildKind::Break, age: last_told }),
+            wielded: 0,
         };
         receive(&mut remotes, rigs, table, &snapshot(1, &[actor]));
         let handle = remotes.entries[0].handle;
@@ -200,14 +205,17 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
             kind,
             state: ActorState { position: CAMERA, velocity: [2.0, 3.0, -4.0], ..ActorState::default() },
             last_build: None,
+            wielded: 2,
         };
         receive(&mut remotes, rigs, table, &snapshot(0, &[actor]));
         advance(&mut remotes, rigs, table, 0.05);
+        assert_eq!(table.row_wielded(), [2]);
         let old = remotes.entries[0].handle;
         actor.incarnation = 1;
         actor.state.velocity = [0.0; 3];
         actor.state.grounded = true;
         actor.state.yaw = 32768;
+        actor.wielded = 0;
         receive(&mut remotes, rigs, table, &snapshot(1, &[actor]));
         let new = remotes.entries[0].handle;
         assert_ne!(old, new);
@@ -216,6 +224,7 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
         assert_eq!(table.position_of(new), Ok(CAMERA));
         assert_eq!(table.input_of(rigs, new).expect("new input").common.speed, 0.0);
         assert_eq!(table.placements()[0].yaw, heading_radians(actor.state.yaw));
+        assert_eq!(table.row_wielded(), [0], "the actor given the id wields what it is told, not the one before");
         receive(&mut remotes, rigs, table, &snapshot(2, &[]));
         advance(&mut remotes, rigs, table, 0.05);
         assert!(remotes.entries.is_empty());

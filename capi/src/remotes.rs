@@ -136,6 +136,7 @@ impl Remotes {
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, motion);
         let _ = table.set_action(remote.handle, action);
+        let _ = table.set_wielded(remote.handle, wire.wielded);
     }
 
     /// An actor the frame did not name has left the player's interest or the world.

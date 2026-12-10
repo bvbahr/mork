@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
-use mork_core::content::{ServerContent, ServerWorldContent};
+use mork_core::content::{ServerContent, ServerWorldContent, SpawnKit};
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
@@ -108,14 +108,15 @@ impl Block {
         let content = &options.content;
         Self {
             shared: Arc::new(Shared::new(options)),
-            sim: Sim::new(content, options.blocks, options.worldgen),
+            sim: Sim::new(content, options.blocks, options.worldgen, options.spawn_kit),
             workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect(),
         }
     }
 
-    /// The bytes `allocate` takes from the heap for `content`: a function of its capacities alone.
-    pub(crate) fn bytes(content: &ServerContent) -> usize {
-        Shared::bytes(content) + Sim::heap_bytes(content) + workshops_bytes(&content.world)
+    /// The bytes `allocate` takes from the heap for `content` and kits of `spawn_kit`'s slots: a
+    /// function of their capacities alone.
+    pub(crate) fn bytes(content: &ServerContent, spawn_kit: &SpawnKit) -> usize {
+        Shared::bytes(content) + Sim::heap_bytes(content, spawn_kit.slots()) + workshops_bytes(&content.world)
     }
 }
 
@@ -163,6 +164,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
         worldgen: *test_worldgen(),
         habitus_table: shared.actors().habitus_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
+        spawn_kit: shared.items().spawn_kit(),
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,
@@ -195,7 +197,7 @@ mod tests {
     #[test]
     fn the_block_takes_exactly_the_bytes_its_capacities_declare() {
         let plain = options(|_| {});
-        assert_eq!(allocated(&plain), Block::bytes(&plain.content));
+        assert_eq!(allocated(&plain), Block::bytes(&plain.content, &plain.spawn_kit));
     }
 
     type Change = fn(&mut ServerContent);
@@ -225,8 +227,25 @@ mod tests {
         let plain = options(|_| {});
         for (name, change) in CAPACITIES {
             let changed = options(change);
-            assert_ne!(Block::bytes(&changed.content), Block::bytes(&plain.content), "{name} is not in the bytes");
-            assert_eq!(allocated(&changed), Block::bytes(&changed.content), "{name} is not as declared");
+            let bytes = Block::bytes(&changed.content, &changed.spawn_kit);
+            assert_ne!(bytes, Block::bytes(&plain.content, &plain.spawn_kit), "{name} is not in the bytes");
+            assert_eq!(allocated(&changed), bytes, "{name} is not as declared");
         }
+    }
+
+    /// The kit table is a row of `kit_slots` and a wielded slot for every character the block keeps.
+    #[test]
+    fn the_kits_slots_change_the_declared_bytes_by_a_byte_a_character_each_and_the_block_follows_them() {
+        let plain = options(|_| {});
+        let base = mork_core::content::SharedContent::load(&mork_test_support::content::compiled("base"))
+            .expect("the base set's shared content loads");
+        let other = ServerOptions { spawn_kit: base.items().spawn_kit(), ..plain };
+        let more =
+            other.spawn_kit.slots().checked_sub(plain.spawn_kit.slots()).expect("the base set's kits are larger");
+        assert!(more > 0, "the base set's kits have more slots than the test set's");
+        let (plain_bytes, other_bytes) =
+            (Block::bytes(&plain.content, &plain.spawn_kit), Block::bytes(&other.content, &other.spawn_kit));
+        assert_eq!(other_bytes - plain_bytes, more * plain.content.capacity.characters as usize);
+        assert_eq!(allocated(&other), other_bytes);
     }
 }

@@ -68,7 +68,7 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 12] = [
+const PROTOCOL_SOURCES: [&[u8]; 13] = [
     include_bytes!("protocol.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
@@ -79,6 +79,7 @@ const PROTOCOL_SOURCES: [&[u8]; 12] = [
     include_bytes!("content/assets.rs"),
     include_bytes!("content/blocks.rs"),
     include_bytes!("content/dolls.rs"),
+    include_bytes!("content/items.rs"),
     include_bytes!("content/time.rs"),
     include_bytes!("content/worldgen.rs"),
 ];
@@ -138,8 +139,8 @@ const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte
 const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + 1;
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
-/// fixed point, its facing and its pitch, and its last build's kind and age.
-const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2;
+/// fixed point, its facing and its pitch, its last build's kind and age, and the item it wields.
+const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2 + 1;
 
 /// The most actors one `Actors` carries: what fits a datagram.
 pub const MAX_ACTORS: usize = (MAX_DATAGRAM_BYTES - ACTORS_HEADER_BYTES) / ACTOR_BYTES;
@@ -361,6 +362,9 @@ pub struct ActorWire {
     pub state: ActorState,
     /// The last build it made, `None` until it has made one.
     pub last_build: Option<LastBuild>,
+    /// The item it wields, a number among the items content's, 0 for an empty hand: state, told
+    /// every frame, so that every client sees what each actor carries.
+    pub wielded: u8,
 }
 
 /// An actor's last build as the wire tells it: state, not an event (D-X64KZJS6PXJEYSZI), so that a client that
@@ -740,12 +744,12 @@ impl<'a> Reader<'a> {
         for value in &mut velocity {
             *value = f32::from(self.i16()?) / VELOCITY_STEPS_PER_METRE;
         }
-        let (yaw, pitch, last_build) = (self.u16()?, self.pitch()?, self.last_build()?);
+        let (yaw, pitch, last_build, wielded) = (self.u16()?, self.pitch()?, self.last_build()?, self.u8()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
         let incarnation = flags >> INCARNATION_SHIFT;
         let state = ActorState { position, velocity, grounded, yaw, pitch };
-        Some(ActorWire { id, incarnation, kind, state, last_build })
+        Some(ActorWire { id, incarnation, kind, state, last_build, wielded })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -941,6 +945,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     let (kind, age) = actor.last_build.map_or((NO_BUILD, 0), |last| (build_tag(last.kind), last.age));
     out.put_u8(kind);
     out.put_u16_le(age);
+    out.put_u8(actor.wielded);
 }
 
 /// Writes an `Actors` message of `actors`, which must not be more than `MAX_ACTORS`.
@@ -1288,6 +1293,7 @@ mod tests {
                 pitch: -MAX_PITCH,
             },
             last_build,
+            wielded: u8::MAX,
         }
     }
 
@@ -1534,8 +1540,8 @@ mod tests {
         // The pitch is the two bytes before the jump.
         let pitch = input.len() - BUILD_BYTES - 3;
         let actors = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(1)] }.encode();
-        // The pitch is the two bytes before an actor's last build.
-        let last = actors.len() - 5;
+        // The pitch is the two bytes before an actor's last build and the item it wields.
+        let last = actors.len() - 6;
         for (mut bytes, at) in [(input, pitch), (actors, last)] {
             // A quarter turn, straight up or down, of the 65536 steps of a turn.
             for (beyond, decodes) in
@@ -1548,11 +1554,11 @@ mod tests {
     }
 
     /// An actor's last build is none, a break or a placing, and none has no age: its three bytes, kind and age,
-    /// named here by value.
+    /// before the item it wields, named here by value.
     #[test]
     fn an_actor_s_last_build_that_is_not_one_is_refused() {
         let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
-        let at = bytes.len() - 3;
+        let at = bytes.len() - 4;
         for (kind, age, decodes) in [
             (0, 0, Some(None)),
             (0, 1, None),
@@ -1564,9 +1570,22 @@ mod tests {
         ] {
             let mut bytes = bytes.clone();
             let [low, high] = u16::to_le_bytes(age);
-            bytes[at..].copy_from_slice(&[kind, low, high]);
+            bytes[at..at + 3].copy_from_slice(&[kind, low, high]);
             let decoded = actors_in(&bytes).map(|(_, mut actors)| actors.next().expect("one").last_build);
             assert_eq!(decoded, decodes, "kind {kind} age {age}");
+        }
+    }
+
+    /// The item an actor wields is its last byte, and every byte is one: an item's number or 0, an empty hand.
+    /// Which numbers name an item is the content's to say, as for an actor's kind.
+    #[test]
+    fn an_actor_s_wielded_item_is_its_last_byte_and_any_byte_decodes() {
+        let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        for wielded in [0, 1, 2, u8::MAX] {
+            let mut bytes = bytes.clone();
+            *bytes.last_mut().expect("an actor") = wielded;
+            let decoded = actors_in(&bytes).map(|(_, mut actors)| actors.next().expect("one").wielded);
+            assert_eq!(decoded, Some(wielded));
         }
     }
 
@@ -1789,7 +1808,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 4_201_155_946_318_337_629, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 9_552_005_465_940_315_638, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

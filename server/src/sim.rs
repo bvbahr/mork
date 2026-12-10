@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerContent};
+use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerContent, SpawnKit};
 use mork_core::movement::{ActorState, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
@@ -362,7 +362,12 @@ fn input_room(content: &ServerContent) -> usize {
 const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
 
 impl Sim {
-    pub(crate) fn new(content: &ServerContent, blocks: MorkBlockTable, worldgen: MorkWorldgen) -> Self {
+    pub(crate) fn new(
+        content: &ServerContent,
+        blocks: MorkBlockTable,
+        worldgen: MorkWorldgen,
+        spawn_kit: SpawnKit,
+    ) -> Self {
         let most = Follows::of(content);
         let input_room = input_room(content);
         let world = &content.world;
@@ -380,6 +385,7 @@ impl Sim {
             characters: Characters::new(
                 content.capacity.characters as usize,
                 content.players.keep_character_after_ticks(content.tick_hz),
+                spawn_kit,
             ),
             residency: Residency::new(
                 resident_places(content),
@@ -395,15 +401,15 @@ impl Sim {
         }
     }
 
-    /// The heap a sim made for `content` holds, besides the struct itself, which lives in the
-    /// block's owner.
-    pub(crate) fn heap_bytes(content: &ServerContent) -> usize {
+    /// The heap a sim made for `content` and kits of `kit_slots` holds, besides the struct itself,
+    /// which lives in the block's owner.
+    pub(crate) fn heap_bytes(content: &ServerContent, kit_slots: usize) -> usize {
         content.capacity.players as usize * Client::bytes(Follows::of(content), input_room(content))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + ActorTable::bytes(content.capacity.actors as usize)
-            + Characters::bytes(content.capacity.characters as usize)
+            + Characters::bytes(content.capacity.characters as usize, kit_slots)
             + Residency::bytes(
                 resident_places(content),
                 content.capacity.players as usize,
@@ -563,6 +569,8 @@ impl Sim {
             },
         };
         self.characters.take_up(character, seat, tick);
+        let entered = self.actors.get_mut(actor).expect("the actor was just spawned");
+        entered.wielded = self.characters.kit(character).wielded();
         let client = &mut self.clients[seat];
         client.seat = Seat::Occupied;
         client.actor = Some(actor);
