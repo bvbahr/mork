@@ -315,3 +315,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: fix/step-limit merged (aa3f2b2a) ahead of slice/test-shape; test-shape's design back for a second pass after its review (4 Must, 14 Should, 7 Nit)
 - 2026-12-10 drive: task/first-person-calls merged (ecf4f170) and closed
 - 2026-12-10 drive (paused for a harness restart): spawn-next-column bb8c828b suite green on deb15 (105 s), CI on the branch pending, then merge and close (amend D-2A5W per its Harvest; close B-UZ6JVOUIAQ6NFHTB); glow-shade 316b592e held on drive-calls/2026-12-10-glow-merge; test-shape held on drive-calls/2026-12-10-test-shape
+- 2026-12-10 drive: merged spawn-next-column (c9adde8a, CI green) and glow-shade (aa98af73, CI green; owner merge-then-gpu, B-WW25B7AYDF52GNDP), both closed; with first-person-calls, merge 3 of 3 since review 30: overarching review 31 running; started task/step-ease (U-A6JUQW4VHHAANC7Q)
