@@ -105,7 +105,8 @@ jobs:
         run: |
           mise exec -- scripts/doll-close.sh
           mise exec -- scripts/doll-grounded.sh
-          mise exec -- scripts/sky.sh
+          mise exec -- scripts/sky.sh day
+          mise exec -- scripts/sky.sh night
           mise exec -- scripts/crowd.sh 30
           mise exec -- scripts/pitch.sh
         env:
