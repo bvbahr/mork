@@ -49,6 +49,7 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 - check 0 (23 s of 60 s); suite 0 (77 s of 120 s, unmeasured), on the seam commit. On the first commit the suite failed twice on `a_join_with_a_fetch_leaves_no_net_heap_on_the_client` alone under load (avg 8-10) and passed the third time; alone it failed 1 of 5 then passed 12 of 12 as the load fell, as main passed 8 of 8.
 - CI 48621560046 on c6b841b6: linux (check and test) and windows green. 48619859103, on a130f25a, had its linux job cancelled by that dispatch's concurrency group.
 - On the review's fixes (85ad277f): check 0 (48 s of 60 s). Locally the suite failed once on `clients_agree_on_every_chunk_after_edits_on_a_lossy_link` ("the sim skipped ticks", load 15) and, rerun once, on `a_join_with_a_fetch_leaves_no_net_heap_on_the_client` (load 40), 730 of 731 passed each time; neither touches the client's C. CI 48632373330's first linux attempt failed on that same allocation test (3 MB left, B-NX7QXJ3SLDLTOPVP, as main's 48548226154 and slice/test-shape's 48630435429 did); its linux job rerun once went green, with windows green.
+- On the verify's fixes (7cfd88f7): check 0 (22 s of 60 s); suite 0 the first time (76 s of 120 s, 731 passed, unit-test 37 checks); CI 48637394611 linux and windows green on its first attempt.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -71,3 +72,4 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 - 2026-12-10 the mouse asks for a turn the walk spends, the seam for modal control (owner's design input, B-VQSGKBTRW4UB5PSD)
 - 2026-12-10 pi review's fixes: the eye faces the walk's own facing, a refused pointer is said once, the limits recorded
 - 2026-12-10 CI 48632373330 green on 85ad277f, linux after one rerun past B-NX7QXJ3SLDLTOPVP
+- 2026-12-10 the verify's fixes: the walk takes the server's facing at the join, heading_radians gone, the pointer watch by time; CI 48637394611 green
