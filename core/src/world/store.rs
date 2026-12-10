@@ -154,10 +154,22 @@ impl ChunkStore {
     /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
     /// edits included; `NO_TOP` where there is none.
     pub fn topmost_below(&self, at: VoxelPos, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        self.topmost_below_seeded(at, self.seed_top(at.x, at.z, &is), is)
+    }
+
+    /// The topmost voxel of the terrain seed's voxel column (`x`, `z`) whose block `is` holds, edits
+    /// left out: what `topmost_below_seeded` takes, so that a caller searching one column again and
+    /// again finds it once.
+    pub fn seed_top(&self, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        column_top(&self.worldgen, self.terrain_seed, x, z, is)
+    }
+
+    /// `topmost_below`, given the column's `seed_top` for the same `is`.
+    pub fn topmost_below_seeded(&self, at: VoxelPos, seed_top: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
         let column = at.chunk().column();
         topmost_below(
             at.y,
-            column_top(&self.worldgen, self.terrain_seed, at.x, at.z, &is),
+            seed_top,
             |chunk_y| self.edited(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
             |y| is(self.block(VoxelPos::new(at.x, y, at.z))),
         )

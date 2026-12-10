@@ -41,6 +41,9 @@ typedef struct Walk {
     float pace;
     /* The last server tick an input was sent for. */
     uint64_t sent_for;
+    /* The sequence number of the first input sent, 0 until one is: once the server says it applied
+       it, the server steps the player. */
+    uint32_t first_seq;
     /* The block to break or place that the next input carries, while `building`. */
     MorkBuild build;
     bool building;

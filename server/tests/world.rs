@@ -842,7 +842,7 @@ fn eight_walking_players_hold_the_tick_budget_and_the_steady_rate() {
         player.enter(server.local_addr());
     }
     for player in &mut players {
-        player.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
+        player.stepping();
     }
 
     // Joining stalls every player while the ground around it comes in; the walk's stalled steps are
@@ -1134,7 +1134,7 @@ mod players_trial {
             player.enter(server.local_addr());
         }
         for player in &mut seated {
-            player.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
+            player.stepping();
         }
         let mut viewer = ScriptedClient::start(None);
         let joined = join_and_open(server.local_addr(), &mut viewer, &mut seated);
@@ -1340,7 +1340,7 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     let server = start_server(TICK_HZ, None);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
-    client.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
+    client.stepping();
     client.begin_world(&spec);
     client.look_from(start, view_distance);
     client.take_input_latency();
@@ -1565,7 +1565,7 @@ mod dig {
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.
     fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>) -> ChunkPos {
-        client.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
+        client.stepping();
         let [x, y, z] = client.player().position.chunk;
         let centre = centre.unwrap_or(ChunkPos::new(x, y, z));
         client.begin_world(&SPEC);

@@ -6,8 +6,8 @@ local overlay = import '../lib/overlay.libsonnet';
 
 overlay.change((import '../packs/mork.test.libsonnet') + (import 'common.libsonnet'), {
   'client.json': { controls: { place_block: ids.test + ':brick' } },
-  // A new player stands on the highest solid voxel of its column, and the test world floats a rock
-  // a few voxels across over the origin, which a player stood on walks off at once. Along this row
-  // no rock floats over a seat's ground at any spacing the tests give (32, 4, 2 and 0 voxels).
-  'server.json': { players: { spawn_z: 9 } },
+  // A new player stands on the highest solid voxel of its column, and the test world floats rocks
+  // a few voxels across, one over the origin, which a player stood on walks off at once. Along
+  // this row the seats stand on the ground (server/src/actors.rs, the test set's spawn row).
+  'server.json': { players: { spawn_z: -24 } },
 })

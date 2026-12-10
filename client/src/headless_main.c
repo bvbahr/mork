@@ -51,9 +51,11 @@ int main(int argc, char **argv)
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
-    /* A player given a walk holds its pitch from the start, and its keys from once the server first
-       tells it stands, as a new player does where it is put and one whose character was left in the
-       air does once down, so that it walks from the ground, not on its way down. A player
+    /* A player given a walk holds its pitch from the start, and its keys from once the server steps
+       it, which an input of its applied says, and tells it stands: a new player stands where it is
+       put from the first word of it and is stepped once the chunks around it are held, and one whose
+       character was left in the air stands once down, so that it walks from the ground, not on its
+       way down, and its first keys are not spent while it waits for its chunks. A player
        given builds makes them from where it stands, looking down at the ground ahead unless given a
        pitch, which a builder aims along. */
     Walk walk;
@@ -84,7 +86,8 @@ int main(int argc, char **argv)
         stepped_ns = now;
         if ((options.walks || builds) && visit.stage == VISIT_LISTEN) {
             const MorkView *view = mork_core_view(host.core);
-            if (!keys_held && view->player.tick > 0 && view->player.grounded != 0) {
+            bool stepped = walk.first_seq != 0 && view->player.applied_seq >= walk.first_seq;
+            if (!keys_held && stepped && view->player.grounded != 0) {
                 for (int key = 0; key < WALK_KEYS; key++) {
                     walk_key(&walk, (WalkKey)key, (options.held_keys & (1u << key)) != 0);
                 }

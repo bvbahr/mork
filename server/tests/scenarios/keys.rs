@@ -45,8 +45,7 @@ fn shown(text: &[c_char]) -> String {
 }
 
 fn standing(client: &mut ScriptedClient) -> MorkPlayer {
-    client.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
-    client.player()
+    client.stepping()
 }
 
 /// Walks the player away from where it stood and stops; where it then stands.

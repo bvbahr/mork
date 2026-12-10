@@ -10,7 +10,7 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
-use crate::world::coords::{EDGE, VOXEL_METRES};
+use crate::world::coords::{EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
 /// the face it rests on.
@@ -259,24 +259,57 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
     }
 }
 
-/// An actor of `habitus` standing in the middle of the voxel column (`x`, `z`), on the highest
-/// solid voxel of every column its box covers there, as `top` gives the highest of a column, and
-/// resting on it as a step leaves an actor that stands: nothing solid is in its box or above it, so
-/// it neither falls nor is stopped where it stands. `None` where that is past the world's numbers.
-pub fn stand(habitus: &MorkHabitus, x: i32, z: i32, mut top: impl FnMut(i32, i32) -> i32) -> Option<ActorState> {
-    // The columns either side of its own that a box this wide reaches past the middle of its voxel
-    // into, with a hair's breadth ignored as `Collider::layers` does: content bounds the radius to
-    // a few metres.
+/// The voxel columns either side of its own that the box of an actor of `habitus` in the middle of
+/// a voxel reaches into, with a hair's breadth ignored as `Collider::layers` does: content bounds
+/// the radius to a few metres.
+pub fn reach_columns(habitus: &MorkHabitus) -> i32 {
     #[allow(clippy::cast_possible_truncation)]
     let reach = ((habitus.radius - VOXEL_METRES / 2.0 - SKIN) / VOXEL_METRES).ceil().max(0.0) as i32;
-    let under = (-reach..=reach)
-        .flat_map(|dz| (-reach..=reach).map(move |dx| (x.wrapping_add(dx), z.wrapping_add(dz))))
-        .map(|(x, z)| top(x, z))
-        .max()
-        .expect("a box covers its own column");
-    let position =
-        MorkPosition::of_voxel_centre([x, under.checked_add(1)?, z]).moved([0.0, SKIN - VOXEL_METRES / 2.0, 0.0])?;
-    Some(ActorState { position, grounded: true, ..ActorState::default() })
+    reach
+}
+
+/// An actor of `habitus` standing in the middle of the voxel column (`x`, `z`), on the highest
+/// solid voxel of the columns its box covers there with room above it for the box, inside the
+/// world, and resting on it as a step leaves an actor that stands: nothing solid is in its box, so
+/// it neither falls nor is stopped where it stands. `top(x, z, below)` gives the highest solid voxel
+/// of a column below the height `below`, or one under `MIN_Y` where there is none, and `solid(x, y,
+/// z)` says whether a voxel is. Where no solid voxel of the covered columns has that room, the
+/// world's floor is the ground: under it is out of the world, which holds an actor as the ground
+/// does, and the actor stands on it whatever is there.
+pub fn stand(
+    habitus: &MorkHabitus,
+    x: i32,
+    z: i32,
+    mut top: impl FnMut(i32, i32, i32) -> i32,
+    mut solid: impl FnMut(i32, i32, i32) -> bool,
+) -> ActorState {
+    let reach = reach_columns(habitus);
+    // The voxels the box is tall; content bounds it to a few metres.
+    #[allow(clippy::cast_possible_truncation)]
+    let tall = (habitus.height / VOXEL_METRES).ceil().max(1.0) as i32;
+    let covered = move || (-reach..=reach).flat_map(move |dz| (-reach..=reach).map(move |dx| (x + dx, z + dz)));
+    let floor = MIN_Y - 1;
+    let mut below = MAX_Y;
+    let under = loop {
+        let under = covered().map(|(x, z)| top(x, z, below).max(floor)).max().expect("a box covers its own column");
+        if under == floor {
+            break floor;
+        }
+        // Nothing of the covered columns is solid from over `under` to `below`; the lowest voxel the
+        // box would reach into past that which is solid, or past the world.
+        let blocked = (under + 1..=under + tall)
+            .filter(|&y| y >= below)
+            .find(|&y| y >= MAX_Y || covered().any(|(x, z)| solid(x, y, z)));
+        match blocked {
+            None => break under,
+            // A box under what blocks this one stands lower than it by its height at least.
+            Some(blocked) => below = blocked - tall,
+        }
+    };
+    let position = MorkPosition::of_voxel_centre([x, under + 1, z])
+        .moved([0.0, SKIN - VOXEL_METRES / 2.0, 0.0])
+        .expect("a voxel of the world is a position");
+    ActorState { position, grounded: true, ..ActorState::default() }
 }
 
 #[cfg(test)]
@@ -346,14 +379,67 @@ mod tests {
         let mut scene = floor();
         scene.solid.push(([5, 8, 4], [5, 9, 4]));
         scene.solid.push(([6, 8, 4], [6, 30, 4]));
-        let top = |x, z| (-64..=64).rev().find(|&y| scene.solid([x, y, z])).expect("the floor");
-        let stood = stand(&habitus(), 4, 4, top).expect("a place");
+        let stood = stand(&habitus(), 4, 4, top_of(&scene), solid_of(&scene));
         assert!(stood.grounded);
         assert!((metres(&stood)[Y] - (5.0 + SKIN)).abs() < 1e-5, "on the post's top face, not {}", metres(&stood)[Y]);
         assert!((metres(&stood)[X] - 2.25).abs() < 1e-5 && (metres(&stood)[Z] - 2.25).abs() < 1e-5, "its own column");
         let still = run(&scene, stood, MoveInput::default(), 30);
         assert_eq!(still.position, stood.position, "it neither falls nor is pushed");
         assert!(still.grounded);
+    }
+
+    /// The highest solid voxel of a column of `scene` below a height, as `stand` asks.
+    fn top_of(scene: &Scene) -> impl FnMut(i32, i32, i32) -> i32 + '_ {
+        |x, z, below| (MIN_Y..below).rev().find(|&y| scene.solid([x, y, z])).unwrap_or(MIN_Y - 1)
+    }
+
+    fn solid_of(scene: &Scene) -> impl FnMut(i32, i32, i32) -> bool + '_ {
+        |x, y, z| scene.solid([x, y, z])
+    }
+
+    /// The voxel layer an actor's feet are in.
+    fn feet(state: &ActorState) -> i32 {
+        state.position.voxel()[Y]
+    }
+
+    /// The voxels an actor of the test habitus is tall.
+    fn tall() -> i32 {
+        #[allow(clippy::cast_possible_truncation)]
+        let tall = (habitus().height / VOXEL_METRES).ceil() as i32;
+        tall
+    }
+
+    #[test]
+    fn an_actor_stood_under_a_roof_at_the_top_of_the_world_stands_under_it() {
+        // A roof over the box three voxels short of the world's top, which has no room over it,
+        // over a slab above the floor.
+        let mut scene = floor();
+        scene.solid.push(([3, MAX_Y - 3, 3], [5, MAX_Y - 3, 5]));
+        scene.solid.push(([3, 30, 3], [5, 30, 5]));
+        let stood = stand(&habitus(), 4, 4, top_of(&scene), solid_of(&scene));
+        assert_eq!(feet(&stood), 31, "on the slab under the roof, the highest ground with room");
+        let still = run(&scene, stood, MoveInput::default(), 30);
+        assert_eq!(still.position, stood.position, "it stands where it is put");
+    }
+
+    #[test]
+    fn an_actor_stood_by_a_pillar_to_the_top_of_the_world_stands_inside_the_world() {
+        // A pillar from the floor to the world's last voxel in a column the box covers: no ground
+        // of the box's columns has room for it but the world's floor.
+        let mut scene = floor();
+        scene.solid.push(([5, 8, 4], [5, MAX_Y - 1, 4]));
+        scene.solid.push(([5, MIN_Y, 4], [5, 7, 4]));
+        let stood = stand(&habitus(), 4, 4, top_of(&scene), solid_of(&scene));
+        assert_eq!(feet(&stood), MIN_Y, "on the world's floor, not on the pillar past the world");
+        assert!(feet(&stood) + tall() <= MAX_Y && stood.grounded && stood.position.is_valid());
+    }
+
+    #[test]
+    fn an_actor_stood_over_nothing_stands_on_the_world_s_floor() {
+        let nothing = Scene { solid: Vec::new() };
+        let stood = stand(&habitus(), 4, 4, top_of(&nothing), solid_of(&nothing));
+        assert_eq!(feet(&stood), MIN_Y);
+        assert!(stood.grounded && stood.position.is_valid());
     }
 
     #[test]

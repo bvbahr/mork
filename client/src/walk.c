@@ -105,5 +105,8 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
         return false;
     }
     walk->sent_for = tick;
+    if (walk->first_seq == 0) {
+        walk->first_seq = seq;
+    }
     return true;
 }
