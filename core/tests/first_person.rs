@@ -84,13 +84,18 @@ const GAITS: [Gait; 8] = [
     Gait { name: "jump", left: 0.0, ahead: 4.0, rising: 3.0, grounded: false },
 ];
 
-/// What one row shows from the eye: its drawn faces' nearest distance, in metres, the posed eye's distance
-/// from the camera's vertical, and its lowest vertex above the feet.
+/// What one row shows from the eye: its drawn faces' nearest distance, in metres, exact below `NEAR_MARGIN` and
+/// `NEAR_MARGIN` past it; the posed eye's distance from the camera's vertical; and, when asked for, its lowest
+/// drawn vertex above the feet.
 struct Seen {
     nearest: f32,
     off_vertical: f32,
     lowest: f32,
 }
+
+/// How far from the eye a face is measured exactly, in metres: well past the clearance and the strikes' pinned
+/// distance, so a face whose bounds lie farther cannot change what the sweep asserts.
+const NEAR_MARGIN: f32 = 0.25;
 
 /// How far the origin lies from triangle `abc`, at its nearest point (Ericson, Real-Time Collision Detection, 5.1.5).
 fn origin_to_triangle([a, b, c]: [[f32; 3]; 3]) -> f32 {
@@ -129,80 +134,204 @@ fn origin_to_triangle([a, b, c]: [[f32; 3]; 3]) -> f32 {
     length(along(along(a, ab, vb * denominator), ac, vc * denominator))
 }
 
-/// The own row as the eye sees it, each vertex placed as the actor shader places it (`client/src/actors_render.c`):
-/// by its bone's palette transform, then the row's yaw and offset from the camera.
-fn seen(
-    rigs: &Rigs<'_>,
-    table: &Table<'_>,
-    scratch: &mut Scratch<'_>,
-    bones: &mut [BoneXform],
-    (kind, handle): (u32, MorkActorHandle),
-    eye_height: f32,
-) -> Seen {
-    let row = table.row_handles().iter().position(|row| *row == handle).expect("drawn");
-    let Figure::Doll(doll) = &rigs.kinds[kind as usize].figure else { panic!("a doll") };
-    let palette = table.palette_row(row);
-    let placement = table.placements()[row];
-    let (sin, cos) = placement.yaw.sin_cos();
-    let placed_point = |[px, py, pz]: [f32; 3]| -> [f32; 3] {
-        [
-            cos * px + sin * pz + placement.offset[0],
-            py + placement.offset[1],
-            -sin * px + cos * pz + placement.offset[2],
-        ]
-    };
-    let placed = |bone: usize, [x, y, z]: [f32; 3]| -> [f32; 3] {
-        let m = &palette[bone * 12..][..12];
-        placed_point([
-            m[0] * x + m[1] * y + m[2] * z + m[3],
-            m[4] * x + m[5] * y + m[6] * z + m[7],
-            m[8] * x + m[9] * y + m[10] * z + m[11],
-        ])
-    };
-    let mut seen = Seen { nearest: f32::MAX, off_vertical: 0.0, lowest: f32::MAX };
-    let mesh = &rigs.kinds[kind as usize].mesh;
-    let placed_vertices: Vec<([f32; 3], bool)> = mesh
-        .vertices
-        .iter()
-        .map(|vertex| {
-            let bone = vertex.bone as usize;
-            (placed(bone, vertex.position), doll.first_person.hidden[bone])
+/// Whether triangle `abc`'s bounding box comes within `NEAR_MARGIN` of the origin.
+fn box_is_near(points: [[f32; 3]; 3]) -> bool {
+    let squared: f32 = (0..3)
+        .map(|axis| {
+            let low = points[0][axis].min(points[1][axis]).min(points[2][axis]);
+            let high = points[0][axis].max(points[1][axis]).max(points[2][axis]);
+            (low.max(0.0) - high.min(0.0)).powi(2)
         })
-        .collect();
-    for ([_, y, _], hidden) in &placed_vertices {
-        if !hidden {
-            seen.lowest = seen.lowest.min(y + eye_height);
-        }
+        .sum();
+    squared < NEAR_MARGIN * NEAR_MARGIN
+}
+
+/// A sphere about some points, in a bone's bind space.
+#[derive(Clone, Copy)]
+struct Sphere {
+    centre: [f32; 3],
+    radius: f32,
+}
+
+impl Sphere {
+    /// The sphere about `points`' bounding box's centre that holds them all.
+    fn about(points: impl Iterator<Item = [f32; 3]> + Clone) -> Self {
+        let (low, high) = points.clone().fold(([f32::MAX; 3], [f32::MIN; 3]), |(low, high), point| {
+            ([0, 1, 2].map(|axis| low[axis].min(point[axis])), [0, 1, 2].map(|axis| high[axis].max(point[axis])))
+        });
+        let centre = [0, 1, 2].map(|axis| f32::midpoint(low[axis], high[axis]));
+        let radius = points
+            .map(|point| (0..3).map(|axis| (point[axis] - centre[axis]).powi(2)).sum::<f32>().sqrt())
+            .fold(0.0, f32::max);
+        Self { centre, radius }
     }
-    // The near plane clips faces, not vertices: a face's inside may come nearer the eye than its corners. A face
-    // with a corner left drawn is drawn, stretched to the joints of its hidden corners; one with every corner
-    // hidden has collapsed onto the joints of at most the two hidden bones, a line no rasteriser fills. A face whose
-    // bounding box lies farther than the nearest face yet cannot be nearer, and is passed over.
-    for face in mesh.indices.as_chunks::<3>().0 {
-        let corners = [0, 1, 2].map(|corner| placed_vertices[face[corner] as usize]);
-        if corners.iter().all(|(_, hidden)| *hidden) {
-            continue;
-        }
-        let points = corners.map(|(point, _)| point);
-        let box_distance_squared: f32 = (0..3)
-            .map(|axis| {
-                let low = points[0][axis].min(points[1][axis]).min(points[2][axis]);
-                let high = points[0][axis].max(points[1][axis]).max(points[2][axis]);
-                (low.max(0.0) - high.min(0.0)).powi(2)
+}
+
+/// How many faces of a bone a patch holds: each patch is passed over when its sphere lies far from the eye.
+const PATCH_FACES: usize = 32;
+
+/// Neighbouring faces of one bone, in the mesh's order, and a sphere about their corners.
+struct Patch {
+    sphere: Sphere,
+    faces: std::ops::Range<usize>,
+}
+
+/// The vertices one drawn bone carries, the faces all of whose corners it carries in patches, and a sphere about
+/// the vertices.
+struct BoneGroup {
+    bone: usize,
+    sphere: Sphere,
+    vertices: Vec<u32>,
+    faces: Vec<[u32; 3]>,
+    patches: Vec<Patch>,
+}
+
+/// The doll's mesh sorted once for the sweep: a group per drawn bone, and the faces whose corners lie on more than
+/// one bone, a hidden one among them maybe. A face all of whose corners lie on hidden bones has collapsed onto the
+/// joints of at most the two hidden bones, a line no rasteriser fills, and is left out.
+struct Sight {
+    groups: Vec<BoneGroup>,
+    spanning: Vec<[u32; 3]>,
+    eye_height: f32,
+}
+
+impl Sight {
+    fn new(rigs: &Rigs<'_>, kind: u32, eye_height: f32) -> Self {
+        let Figure::Doll(doll) = &rigs.kinds[kind as usize].figure else { panic!("a doll") };
+        let mesh = &rigs.kinds[kind as usize].mesh;
+        let hidden = doll.first_person.hidden;
+        let bone_of = |vertex: u32| mesh.vertices[vertex as usize].bone as usize;
+        let position = |vertex: &u32| mesh.vertices[*vertex as usize].position;
+        let mut groups: Vec<BoneGroup> = (0..hidden.len())
+            .filter(|bone| !hidden[*bone])
+            .map(|bone| BoneGroup {
+                bone,
+                sphere: Sphere { centre: [0.0; 3], radius: 0.0 },
+                vertices: Vec::new(),
+                faces: Vec::new(),
+                patches: Vec::new(),
             })
-            .sum();
-        if box_distance_squared < seen.nearest * seen.nearest {
-            seen.nearest = seen.nearest.min(origin_to_triangle(points));
+            .collect();
+        let group_of: Vec<Option<usize>> =
+            (0..hidden.len()).map(|bone| groups.iter().position(|group| group.bone == bone)).collect();
+        for vertex in 0..u32::try_from(mesh.vertices.len()).expect("a vertex count") {
+            if let Some(group) = group_of[bone_of(vertex)] {
+                groups[group].vertices.push(vertex);
+            }
         }
+        let mut spanning = Vec::new();
+        for face in mesh.indices.as_chunks::<3>().0 {
+            let bones = face.map(bone_of);
+            if bones.iter().all(|bone| hidden[*bone]) {
+                continue;
+            }
+            if bones[1] == bones[0] && bones[2] == bones[0] {
+                groups[group_of[bones[0]].expect("a drawn bone")].faces.push(*face);
+            } else {
+                spanning.push(*face);
+            }
+        }
+        for group in &mut groups {
+            group.sphere = Sphere::about(group.vertices.iter().map(position));
+            group.patches = (0..group.faces.len())
+                .step_by(PATCH_FACES)
+                .map(|start| {
+                    let faces = start..(start + PATCH_FACES).min(group.faces.len());
+                    let sphere = Sphere::about(group.faces[faces.clone()].iter().flatten().map(position));
+                    Patch { sphere, faces }
+                })
+                .collect();
+        }
+        Self { groups, spanning, eye_height }
     }
-    // The eye as the head would pose it, had it not collapsed: composed again in f64 from the row's input.
-    let figure = &rigs.kinds[kind as usize].figure;
-    figure.compose(&table.input_of(rigs, handle).expect("a live actor"), scratch, bones);
-    #[allow(clippy::cast_possible_truncation)]
-    let eye = doll.posed_eye(bones).map(|metres| metres as f32);
-    let [x, _, z] = placed_point(eye);
-    seen.off_vertical = x.hypot(z);
-    seen
+
+    /// The own row as the eye sees it, each vertex placed as the actor shader places it
+    /// (`client/src/actors_render.c`): by its bone's palette transform, then the row's yaw and offset from the
+    /// camera. A sphere of a bone's, so placed and grown by its transform's largest stretch, bounds where its points
+    /// lie: only the patches whose sphere comes within `NEAR_MARGIN`, and the faces spanning bones, are measured,
+    /// and the lowest vertex is looked for, when `soles` asks for it, only on bones whose sphere reaches below it.
+    /// The near plane clips faces, not vertices, so a face is measured at its nearest point, not its corners'.
+    fn seen(
+        &self,
+        rigs: &Rigs<'_>,
+        table: &Table<'_>,
+        scratch: &mut Scratch<'_>,
+        bones: &mut [BoneXform],
+        (kind, handle): (u32, MorkActorHandle),
+        soles: bool,
+    ) -> Seen {
+        let row = table.row_handles().iter().position(|row| *row == handle).expect("drawn");
+        let Figure::Doll(doll) = &rigs.kinds[kind as usize].figure else { panic!("a doll") };
+        let mesh = &rigs.kinds[kind as usize].mesh;
+        let palette = table.palette_row(row);
+        let placement = table.placements()[row];
+        let (sin, cos) = placement.yaw.sin_cos();
+        let placed_point = |[px, py, pz]: [f32; 3]| -> [f32; 3] {
+            [
+                cos * px + sin * pz + placement.offset[0],
+                py + placement.offset[1],
+                -sin * px + cos * pz + placement.offset[2],
+            ]
+        };
+        let placed = |bone: usize, [x, y, z]: [f32; 3]| -> [f32; 3] {
+            let m = &palette[bone * 12..][..12];
+            placed_point([
+                m[0] * x + m[1] * y + m[2] * z + m[3],
+                m[4] * x + m[5] * y + m[6] * z + m[7],
+                m[8] * x + m[9] * y + m[10] * z + m[11],
+            ])
+        };
+        // The largest a bone's transform stretches a length by: the square root of the largest eigenvalue of
+        // MᵀM, which no row of it sums past in magnitude (Gershgorin); exact for a rotation, whose MᵀM is I.
+        let stretch = |bone: usize| {
+            let m = &palette[bone * 12..][..12];
+            let column = |j: usize| [m[j], m[4 + j], m[8 + j]];
+            let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            (0..3).map(|i| (0..3).map(|j| dot(column(i), column(j)).abs()).sum::<f32>()).fold(0.0, f32::max).sqrt()
+        };
+        let vertex_at = |vertex: u32| {
+            let vertex = &mesh.vertices[vertex as usize];
+            placed(vertex.bone as usize, vertex.position)
+        };
+        let mut nearest = NEAR_MARGIN;
+        let mut measure = |face: &[u32; 3]| {
+            let points = face.map(vertex_at);
+            if box_is_near(points) {
+                nearest = nearest.min(origin_to_triangle(points));
+            }
+        };
+        let mut lowest = f32::MAX;
+        for group in &self.groups {
+            let stretch = stretch(group.bone);
+            let reaches = |sphere: Sphere| {
+                let centre = placed(group.bone, sphere.centre);
+                (centre, sphere.radius * stretch)
+            };
+            let (centre, reach) = reaches(group.sphere);
+            if soles && centre[1] - reach + self.eye_height < lowest {
+                for vertex in &group.vertices {
+                    lowest = lowest.min(vertex_at(*vertex)[1] + self.eye_height);
+                }
+            }
+            if centre.iter().map(|axis| axis * axis).sum::<f32>().sqrt() - reach >= NEAR_MARGIN {
+                continue;
+            }
+            for patch in &group.patches {
+                let (centre, reach) = reaches(patch.sphere);
+                if centre.iter().map(|axis| axis * axis).sum::<f32>().sqrt() - reach < NEAR_MARGIN {
+                    group.faces[patch.faces.clone()].iter().for_each(&mut measure);
+                }
+            }
+        }
+        self.spanning.iter().for_each(&mut measure);
+        // The eye as the head would pose it, had it not collapsed: composed again in f64 from the row's input.
+        let figure = &rigs.kinds[kind as usize].figure;
+        figure.compose(&table.input_of(rigs, handle).expect("a live actor"), scratch, bones);
+        #[allow(clippy::cast_possible_truncation)]
+        let eye = doll.posed_eye(bones).map(|metres| metres as f32);
+        let [x, _, z] = placed_point(eye);
+        Seen { nearest, off_vertical: x.hypot(z), lowest }
+    }
 }
 
 #[test]
@@ -227,6 +356,7 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
     let scratch_arena = scratch_block.arena();
     let mut scratch = Scratch::new(&scratch_arena, rigs.max_bones, rigs.max_extents).expect("room");
     let mut bones = vec![BoneXform::IDENTITY; rigs.kinds[kind as usize].figure.body().bones.len()];
+    let sight = Sight::new(&rigs, kind, eye_height);
 
     let mut nearest = (f32::MAX, String::new());
     let mut checked = 0_u32;
@@ -260,7 +390,8 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
                 }
                 for frame in 0..frames {
                     table.pump(&rigs, FRAME, camera, first_person).expect("pumped");
-                    let seen = seen(&rigs, &table, &mut scratch, &mut bones, (kind, handle), eye_height);
+                    let soles = gait.grounded && gait.ahead == 0.0 && gait.left == 0.0 && strike.is_none();
+                    let seen = sight.seen(&rigs, &table, &mut scratch, &mut bones, (kind, handle), soles);
                     checked += 1;
                     assert!(
                         seen.off_vertical < ANCHOR_TOLERANCE,
@@ -281,7 +412,7 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
                             format!("{} at {pitch_degrees} degrees, strike {build:?}, frame {frame}", gait.name),
                         );
                     }
-                    if gait.grounded && gait.ahead == 0.0 && gait.left == 0.0 && strike.is_none() {
+                    if soles {
                         assert!(
                             seen.lowest.abs() < SOLE_TOLERANCE,
                             "the soles leave the ground by {} m at {pitch_degrees} degrees",
@@ -298,6 +429,7 @@ fn nothing_the_collapse_leaves_is_drawn_inside_the_near_plane_s_reach_from_the_e
     for (pitch_degrees, metres) in &strikes {
         println!("strikes at {pitch_degrees} degrees: nearest {metres} m");
     }
+    assert!(nearest.0 < NEAR_MARGIN, "the nearest face is measured exactly only within {NEAR_MARGIN} m");
     assert!(
         nearest.0 > FIRST_PERSON_CLEARANCE_METRES,
         "a face the collapse leaves drawn comes {} m from the eye, inside {FIRST_PERSON_CLEARANCE_METRES} m: {}",

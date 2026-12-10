@@ -56,7 +56,7 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
 - [ ] backlog: hiding the own head belongs to the eye pass only, once slice 10's flashlight casts shadows from a light inside the head (DESIGN §4)
 - [ ] backlog: a strike aimed steeply up crosses the eye (0.0014 m at 85 degrees, inside the clearance from 30 degrees up); how it is seen from the eyes is the owner's call
 - [ ] backlog: the windowed client's `--eyes PATH` shot is timed by the window's clock (150-250 ms after a scripted build); the headless client could draw the own body from its eyes instead, deterministic by tick, once it draws actors
-- [ ] perf: core/tests/first_person.rs runs 52688 pumps, each with the eye's distance to every drawn face, in about 30 s on deb15 under load 9 (opt-level 2; 15 s with vertices only), longer than any server scenario test in the last suite run (23 s at most)
+- [ ] perf: core/tests/first_person.rs runs 52688 pumps in about 5 s on deb15 under load 5 (opt-level 2): faces are measured exactly only within 0.25 m of the eye, culled by bounding spheres of each bone and of patches of 32 of its faces; without the cull the face measure took 28-30 s
 
 ## Log
 - 2026-12-10 initialized
@@ -64,3 +64,4 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
 - 2026-12-10 own row, nullable eye, anchor, collapse, own strike at the click, near-corner check at load and the sweep test
 - 2026-12-10 windowed --eyes PATH shot from the own eyes, first-person scenario and its shots
 - 2026-12-10 review fixes: the sweep measures faces, the strike exemption is named and pinned, a stale first-person handle is refused
+- 2026-12-10 the sweep culls faces by bone and patch spheres against a 0.25 m margin: 5 s, its findings unchanged
