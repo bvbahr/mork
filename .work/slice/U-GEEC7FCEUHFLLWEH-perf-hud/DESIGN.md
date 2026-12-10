@@ -127,9 +127,9 @@ starts at is content, so a scripted run keeps today's text and the shots compare
 is two content sets on one build. Both keys are content values beside the kit slot keys (`controls.kit_slot_keys` in
 `content/local/client.libsonnet`, named through `core/src/content/keys.rs`), as the content holds the values; keys.rs
 gains names for the function keys. The base content's defaults are F3 to step the text and F9 to write a profile,
-and no two controls share a key: the content's controls are checked against each other and against the keys the
-walk holds in `window_main.c`, which the core lists (`MorkHeldKey`) and the client asserts it holds, so the two lists
-cannot part. A scripted run starts at the state lines alone, today's text.
+and no two controls share a key: the content's controls are checked against each other and against the keys
+`window_main.c` holds for the walk and for freeing the pointer, which the core lists (`MorkHeldKey`) and the client
+asserts it holds, so the two lists cannot part. A scripted run starts at the state lines alone, today's text.
 
 ### Cost
 - **Always, shown or not:** a row is filled as its timings are recorded (an add beside each histogram's), and stepped

@@ -162,19 +162,30 @@ else
     chmod 700 "$unsearched"
     unsearched_live=$(output "$unsearched/live it" "$unsearched/live it")
 fi
-# A dead output that a process still works in.
+# A dead output that a process still works in. The process says on one FIFO whether it got into its
+# folder, then reads another, which the script holds open and never writes, so it stays there until
+# the script stops it. The script opens both FIFOs both ways, which waits for no other end, and
+# gives up on the answer after a minute, so a process that never starts leaves nothing blocked.
 busy=$(output "$work/busy" "$work/busy")
-(cd "$busy/cargo" && exec sleep 60) &
+in_busy=$work/in-busy
+busy_hold=$work/busy-hold
+mkfifo "$in_busy" "$busy_hold"
+# shellcheck disable=SC2034 # busy_hold_fd is only held open, as the hold
+exec {in_busy_fd}<> "$in_busy" {busy_hold_fd}<> "$busy_hold"
+(
+    cd "$busy/cargo" || { echo out > "$in_busy"; exit 1; }
+    echo in > "$in_busy"
+    exec cat "$busy_hold"
+) &
 stop_on_exit $!
 # Folders that are not a checkout's: names that are not checkout keys, and a key-named link.
 mkdir -p "$build/third-party/deps" "$build/reference" "$build/cargo" "$build/U-HHY4JEQIQJ7DFSUV" \
     "$build/$(checkout_key "$work/gone" | cut -c1-11)" "$work/linked"
 ln -s "$work/linked" "$build/$(checkout_key "$work/linked-away")"
 # The process must be in its folder before the prune looks.
-for _ in $(seq 50); do
-    [ "$(find /proc/[0-9]*/cwd -maxdepth 0 -lname "$busy/cargo" 2> /dev/null | head -n 1)" = "" ] || break
-    sleep 0.1
-done
+where=""
+read -r -t 60 -u "$in_busy_fd" where || true
+[ "$where" = in ] || { echo "prune-builds-test: the busy process did not get into its folder: ${where:-no answer}" >&2; exit 1; }
 
 everything=$(cd "$build" && find . | sort)
 keys() { for folder in "$@"; do basename "$folder"; done | sort; }

@@ -11,10 +11,11 @@ const F1_CODE: u32 = 290;
 /// The function keys a control may be bound to: those every keyboard has.
 const FUNCTION_KEYS: u32 = 12;
 
-/// The keys the windowed client's walk holds, which no content control may be bound to, by the code
-/// `sokol_app` gives each. The client's table of the walk's keys names its keys by these
-/// (`client/src/window_main.c`, `KEYS`), and asserts that it holds them all, so that the two cannot
-/// drift; the walk's keys become content later (B-VXMLRC5DXCKQLQL7).
+/// The keys the windowed client holds for controls of its own, which no content control may be bound
+/// to, by the code `sokol_app` gives each: the walk's, and the one that frees the pointer. The client
+/// names those keys by these (`client/src/window_main.c`, `KEYS` and `FREE_POINTER_KEY`), and
+/// asserts that it holds them all, so that the two cannot drift; they become content later
+/// (B-VXMLRC5DXCKQLQL7).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MorkHeldKey {
@@ -23,21 +24,34 @@ pub enum MorkHeldKey {
     D = 68,
     S = 83,
     W = 87,
+    Escape = 256,
     Right = 262,
     Left = 263,
     Down = 264,
     Up = 265,
 }
 
-/// Every key the walk holds, each once.
-pub const HELD_KEYS: [MorkHeldKey; 9] = {
-    use MorkHeldKey::{A, D, Down, Left, Right, S, Space, Up, W};
-    [W, A, S, D, Left, Right, Up, Down, Space]
+/// Every key the client holds, each once.
+pub const HELD_KEYS: [MorkHeldKey; 10] = {
+    use MorkHeldKey::{A, D, Down, Escape, Left, Right, S, Space, Up, W};
+    [W, A, S, D, Left, Right, Up, Down, Space, Escape]
 };
 
-/// Whether the walk holds the key of `code`.
-pub fn held_key(code: u32) -> bool {
-    HELD_KEYS.iter().any(|&key| key as u32 == code)
+impl MorkHeldKey {
+    /// Whose the key is, for a refusal to tell.
+    pub fn holder(self) -> &'static str {
+        match self {
+            Self::Escape => "the pointer's",
+            Self::Space | Self::A | Self::D | Self::S | Self::W | Self::Right | Self::Left | Self::Down | Self::Up => {
+                "the walk's"
+            }
+        }
+    }
+}
+
+/// The key of `code` if the client holds it.
+pub fn held_key(code: u32) -> Option<MorkHeldKey> {
+    HELD_KEYS.iter().copied().find(|&key| key as u32 == code)
 }
 
 /// The code of the key `name` names, `None` for a name that is no key's.
@@ -74,25 +88,18 @@ mod tests {
         }
     }
 
-    /// Every held key is listed once: a key added to the enum stops this match compiling, and the
-    /// count below names the enum's keys, so the list is looked at again with it.
+    /// Every held key is listed once: a key added to the enum stops `holder`'s match compiling, and
+    /// the count below names the enum's keys, so the list is looked at again with it.
     #[test]
-    fn every_key_the_walk_holds_is_listed_once() {
+    fn every_key_the_client_holds_is_listed_once() {
         for (at, key) in HELD_KEYS.iter().enumerate() {
             assert!(!HELD_KEYS[..at].contains(key), "{key:?} twice");
-            match key {
-                MorkHeldKey::Space
-                | MorkHeldKey::A
-                | MorkHeldKey::D
-                | MorkHeldKey::S
-                | MorkHeldKey::W
-                | MorkHeldKey::Right
-                | MorkHeldKey::Left
-                | MorkHeldKey::Down
-                | MorkHeldKey::Up => {}
-            }
         }
-        assert_eq!(HELD_KEYS.len(), 9, "as many as the enum has");
-        assert!(held_key(87) && held_key(32) && !held_key(81), "W and space, not Q");
+        assert_eq!(HELD_KEYS.len(), 10, "as many as the enum has");
+        assert_eq!(held_key(87), Some(MorkHeldKey::W));
+        assert_eq!(held_key(32), Some(MorkHeldKey::Space));
+        assert_eq!(held_key(256), Some(MorkHeldKey::Escape), "the key that frees the pointer, sokol's Escape");
+        assert_eq!(held_key(81), None, "not Q");
+        assert_eq!((MorkHeldKey::W.holder(), MorkHeldKey::Escape.holder()), ("the walk's", "the pointer's"));
     }
 }

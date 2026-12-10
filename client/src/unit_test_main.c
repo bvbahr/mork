@@ -11,5 +11,6 @@ int main(void)
     visit_log_checks();
     kit_keys_checks();
     figures_checks();
+    mouse_checks();
     return check_summary("unit-test", "");
 }

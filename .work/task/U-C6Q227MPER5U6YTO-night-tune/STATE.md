@@ -25,8 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Build the owner's choice: look D (C plus a moonlit floor: pitch black only without ambient light or a source), perception threshold decision now, measure the prototype on the reference machine first
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,3 +41,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 owner (sheet drive-calls/2026-12-10-night-tune, dert shelf): look D, 'moonlight is not unlit … pitch black is only when there are no ambient light nor light sources' (NVGs later show shadows at night); dim-end perception-threshold; blend-cost measure-prototype

@@ -109,7 +109,7 @@ presenting until the run's timeout.
   one line), steps both readings' cycles, says which blocks each level shows, and fails if the figures are made
   every frame or never (`figures_due`); `core/src/content/keys.rs` names F1 to F12, refuses F0, F01 and F13, and
   lists the walk's keys once; `core/src/content/client.rs` refuses two controls on one key, a control on a key the
-  walk holds, a cycle that repeats a level or lacks play's start, and a cadence beyond the window or a profile's
+  walk or the pointer holds, a cycle that repeats a level or lacks play's start, and a cadence beyond the window or a profile's
   showing out of bounds; `capi/src/timings.rs` counts a window's durations and sums its heap;
   `capi/tests/c_api.rs` drives `mork_core_recent_heap`.
 - Task 4, the levels on screen (software render, one held view on the short view distance, a scripted visit per
@@ -178,9 +178,11 @@ presenting until the run's timeout.
 - [ ] decision: the visit's log gives way while the table shows beside the state lines, so the text fits a 720-line
   window (pending the same sheet, if the table stays a step beside the state lines)
 - [ ] decision: no two controls share a key: the kit slot keys, the debug text's key and the profile's are checked
-  together when the content loads, and against the keys the walk holds, which the core lists (`MorkHeldKey`) and the
-  client asserts are its walk's; the walk's keys move into content with B-VXMLRC5DXCKQLQL7, and Escape, the free
-  pointer's key on main, joins the list at the merge
+  together when the content loads, and against the keys the client holds for the walk and for freeing the pointer
+  (Escape), which the core lists (`MorkHeldKey`) and the client asserts are its own; they move into content with
+  B-VXMLRC5DXCKQLQL7
+- [ ] backlog: a note on B-VXMLRC5DXCKQLQL7, and D-UHPSJ722ZYLIDYK3's consequences, that the function keys' names
+  and the clash check against the held keys landed with this slice; what is left is the held keys into content
 - [ ] decision: the text's cadence is at most the recent window, so the resident change it shows spans a reading
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
@@ -230,3 +232,5 @@ presenting until the run's timeout.
   the worst heap request shown and the heap window's frame count dropped; the profile's line the text's, its first
   line only; the client library's counting allocator under clippy; the worst list's figures disjoint, as said
   beside it
+- 2026-12-10 main merged (mouse look, test-shape 4a to 4c): the controls hold the mouse beside the slice's keys,
+  and Escape, the pointer's freeing key, is a held key content's controls are refused

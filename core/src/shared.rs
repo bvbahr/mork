@@ -165,6 +165,9 @@ pub struct Shared {
     /// Whether `Tick` datagrams are dropped as they arrive, so a test loses them alone.
     #[cfg(feature = "test-peers")]
     ignore_ticks: std::sync::atomic::AtomicBool,
+    /// How many answers have waited for an inbox buffer, so a test knows the reader has.
+    #[cfg(feature = "test-peers")]
+    parks_waited: AtomicU64,
     /// What the server last announced, for the event that follows it: the ring's slots are small,
     /// and an announcement is read once per join.
     announcement: Mutex<MorkAnnouncement>,
@@ -196,6 +199,8 @@ impl Shared {
             last_tick: AtomicU64::new(0),
             #[cfg(feature = "test-peers")]
             ignore_ticks: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "test-peers")]
+            parks_waited: AtomicU64::new(0),
             announcement: Mutex::new(MorkAnnouncement::default()),
             offer: Mutex::new(Offer::default()),
             server: Mutex::new(None),
@@ -297,12 +302,18 @@ impl Shared {
     /// Runtime: copies a chunk or a column's heights into the inbox, waiting while the API thread
     /// has no buffer to give.
     pub async fn park(&self, bytes: &[u8]) -> Option<Parcel> {
+        #[cfg(feature = "test-peers")]
+        let mut waited = false;
         loop {
             if bytes.len() > crate::world::codec::MAX_ENCODED_BYTES {
                 return None;
             }
             if let Some(parcel) = self.inbox.put(bytes) {
                 return Some(parcel);
+            }
+            #[cfg(feature = "test-peers")]
+            if !std::mem::replace(&mut waited, true) {
+                self.parks_waited.fetch_add(1, Relaxed);
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -332,5 +343,12 @@ impl Shared {
     #[cfg(feature = "test-peers")]
     pub fn ignore_ticks(&self, ignore: bool) {
         self.ignore_ticks.store(ignore, Relaxed);
+    }
+
+    /// Any thread: how many answers have waited for an inbox buffer, as the runtime parked them;
+    /// no shipped build has it.
+    #[cfg(feature = "test-peers")]
+    pub fn parks_waited(&self) -> u64 {
+        self.parks_waited.load(Relaxed)
     }
 }

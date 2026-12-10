@@ -9,6 +9,7 @@ read_if:
 refs:
   - test-support/src/wall.rs#HANG_GUARD
   - test-support/src/wall.rs#Wall
+  - test-support/src/wall.rs#Kbit
   - scripts/check.sh
   - tools/harness/trials.json
   - .config/nextest.toml
@@ -19,7 +20,7 @@ refs:
 # D-XZPKTZAKR3B25SHE The suite asserts no host's speed, past a few named margins; performance is judged in shared scenarios on the reference machine; a feature extends a scenario before it adds a test
 
 ## Context
-The suite did three jobs: the correctness gate, a performance gate through wall-clock bounds, and each unit's proof by a new test. The bounds failed on the shared build host (3 to 7 failures a suite at load 11 to 34) and on CI (the join among seven, three aborts in five runs; a heap total read at a moment), while a pass proved nothing about the reference machine (D-RU5OXNOXJ2EKDEIZ). A test per unit grew test code by 19 k lines in ten days (owner, 2026-12-10). Designed, reviewed twice and checked in slice/test-shape (U-ZNOMEY6DKQTPHO2G); accepted by the owner on drive-calls/2026-12-10-test-shape, "as long as we're pre-pre-alpha". The slice delivers it in steps (its PLAN.md); a sentence here or in a decision it amends that an open step makes true names that step, and `.config/wall-windows.txt` lists the wall windows that still stand meanwhile.
+The suite did three jobs: the correctness gate, a performance gate through wall-clock bounds, and each unit's proof by a new test. The bounds failed on the shared build host (3 to 7 failures a suite at load 11 to 34) and on CI (the join among seven, three aborts in five runs; a heap total read at a moment), while a pass proved nothing about the reference machine (D-RU5OXNOXJ2EKDEIZ). A test per unit grew test code by 19 k lines in ten days (owner, 2026-12-10). Designed, reviewed twice and checked in slice/test-shape (U-ZNOMEY6DKQTPHO2G); accepted by the owner on drive-calls/2026-12-10-test-shape, "as long as we're pre-pre-alpha". The slice delivers it in steps (its PLAN.md); the Decision describes the state after step 6, a sentence that holds only from an earlier or later step says which, and `.config/wall-windows.txt` lists the wall windows that still stand meanwhile.
 
 ## Decision
 - The suite asserts counts read after an event the code emits, outcomes in simulated time, and lower bounds on timers the code owns, which load only makes safer. Other wall readings are hang guards or printed figures.

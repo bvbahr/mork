@@ -21,7 +21,9 @@ local ids = import '../packs.libsonnet';
     "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
     // Where block-game players look for the debug text; F9 sits clear of Alt+F4.
     "debug_text_key": "F3",
-    "profile_key": "F9"
+    "profile_key": "F9",
+    // A tenth of a degree a count.
+    "mouse": { "full_turn_counts": 3600, "invert_pitch": false }
   },
   "pump": {
     "events": 256,

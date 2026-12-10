@@ -8,7 +8,7 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkDebugText, MorkProfiling, MorkPumpLimits,
-    MorkRemoteEasing, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent,
+    MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent,
     WindowColoursContent,
 };
 use mork_core::protocol::Decline;
@@ -41,8 +41,9 @@ pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 pub const MORK_MAX_KIT_SLOTS: usize = 9;
 pub const MORK_DEBUG_LEVELS: usize = 6;
-/// How many keys the walk holds (`MorkHeldKey`): the client's table of them is as long.
-pub const MORK_HELD_KEYS: usize = 9;
+/// How many keys the client holds for its own controls (`MorkHeldKey`): the walk's table of them and
+/// the key that frees the pointer are as many.
+pub const MORK_HELD_KEYS: usize = 10;
 /// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
 /// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
 pub const MORK_CACHE_WHY_BYTES: usize = 16384;
@@ -180,9 +181,11 @@ pub struct MorkSettings {
     /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
     pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
     /// The key codes that step the debug text through its levels and write a profile; no kit slot
-    /// has either, and the walk holds neither.
+    /// has either, and the client holds neither for the walk or the pointer.
     pub debug_text_key: u32,
     pub profile_key: u32,
+    /// How the mouse turns the player while the window holds the pointer.
+    pub mouse: MorkMouseSettings,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -208,6 +211,27 @@ pub struct MorkSettings {
     pub debug_text: MorkDebugText,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
+}
+
+/// How the mouse turns the player (`content::MouseContent`), sideways and up and down alike.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkMouseSettings {
+    /// How far a count of the mouse's movement turns the player, in turns.
+    pub turns_per_count: f32,
+    /// 1 when moving the mouse away pitches the view down, 0 when up.
+    pub invert_pitch: u8,
+}
+
+impl MorkMouseSettings {
+    fn from_content(content: MouseContent) -> Self {
+        Self {
+            // At most a million counts, which an f32 holds exactly.
+            #[allow(clippy::cast_precision_loss)]
+            turns_per_count: 1.0 / content.full_turn_counts as f32,
+            invert_pitch: u8::from(content.invert_pitch),
+        }
+    }
 }
 
 /// A viewpoint the scripted camera holds.
@@ -347,6 +371,7 @@ impl MorkSettings {
             kit_slot_keys: content.controls.kit_slot_key_codes(),
             debug_text_key: content.controls.debug_text_key_code(),
             profile_key: content.controls.profile_key_code(),
+            mouse: MorkMouseSettings::from_content(content.controls.mouse),
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
@@ -615,6 +640,15 @@ mod tests {
     fn the_base_content_becomes_settings() {
         let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
+    }
+
+    #[test]
+    fn a_mouse_turns_a_full_turn_over_its_counts_and_its_flag_crosses_as_a_byte() {
+        let mouse = |full_turn_counts, invert_pitch| {
+            MorkMouseSettings::from_content(MouseContent { full_turn_counts, invert_pitch })
+        };
+        assert_eq!(mouse(3600, false), MorkMouseSettings { turns_per_count: 1.0 / 3600.0, invert_pitch: 0 });
+        assert_eq!(mouse(360, true).invert_pitch, 1);
     }
 
     #[test]

@@ -29,7 +29,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   `content_cache_entries` (`content/local/client.libsonnet`); `--cache` puts it elsewhere. A cache that cannot be
   written stops the start with a message on screen, and the client's output names the folder and the system's error.
 - **Play.** A window started for play stays until you close it, and you see through your player's eyes once you are in
-  the world. The kit slots' keys are content, `controls.kit_slot_keys` (`content/local/client.libsonnet`); the
+  the world. A click in the world hands the window the pointer, which the mouse then turns you by, and the click does
+  nothing else; Escape, or leaving the window, hands it back, as does a screen with buttons. The kit slots' keys and
+  the mouse's speed are content, `controls.kit_slot_keys` and `controls.mouse` (`content/local/client.libsonnet`); the
   walking keys are mapped in `client/src/window_main.c`.
 - **The debug text.** F3 steps the text over the world: the state lines, the in-game time among them, with the
   frame's figures in two lines, then the figures' table alone, then nothing. F9 writes a profile of the recent

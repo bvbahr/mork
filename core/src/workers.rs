@@ -166,6 +166,12 @@ impl Pool {
         self.in_flight.load(Acquire) == 0
     }
 
+    /// API thread: true while a task submitted has not been taken back by `next_done`.
+    #[cfg(any(test, feature = "test-peers"))]
+    pub fn has_tasks_out(&self) -> bool {
+        self.out.load(Relaxed) > 0
+    }
+
     /// API thread: queues a task of the attached session; false when `MAX_QUEUED_TASKS` are out.
     pub fn submit(&self, task: Task) -> bool {
         if self.out.load(Relaxed) == MAX_QUEUED_TASKS {

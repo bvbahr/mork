@@ -13,10 +13,12 @@ shopt -s inherit_errexit
 [ $# -eq 0 ] || { echo "usage: bundle-archive.sh" >&2; exit 2; }
 
 # What this leaves unfinished goes, however it ended.
+handed=""
 bundle=""
 named=""
 # shellcheck disable=SC2329 # called by the trap
 cleanup() {
+    [ -z "$handed" ] || rm -f -- "$handed"
     [ -z "$bundle" ] || rm -rf -- "$bundle"
     [ -z "$named" ] || rm -rf -- "$named"
 }
@@ -25,8 +27,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_lock_shared bundle "$MORK_MEASURE_LOCK"
-"$here/scripts/build.sh" linux --bundle
-bundle=$("$here/scripts/bundle.sh")
+# The bundle is of this build, by the identity the build hands over (build_lock, env.sh).
+handed=$(mktemp)
+"$here/scripts/build.sh" linux --bundle "$handed"
+built=$(cat "$handed")
+bundle=$("$here/scripts/bundle.sh" "$built")
 [ -z "${MORK_MEASURE_LOCK:-}" ] || exec 9>&-
 name=mork-bundle-$(harness stamp part "$bundle/provenance" name)
 archive=$out/$name.tar.gz

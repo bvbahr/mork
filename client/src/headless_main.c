@@ -108,7 +108,8 @@ int main(int argc, char **argv)
                 walked = false;
                 break;
             }
-            if (!walk_step(&walk, host.core, view, host.content, dt)) {
+            /* No mouse: the keys held are all that turn a scripted player. */
+            if (!walk_step(&walk, host.core, view, host.content, (Turn){}, dt)) {
                 walked = false;
                 break;
             }

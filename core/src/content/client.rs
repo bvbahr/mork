@@ -253,7 +253,25 @@ pub struct ControlsContent {
     pub debug_text_key: String,
     /// The key that writes a profile of the recent frames to the player's folder, by name.
     pub profile_key: String,
+    /// How the mouse turns the player while the window holds the pointer.
+    pub mouse: MouseContent,
 }
+
+/// How the mouse turns the player, sideways and up and down alike, in the counts its movement is
+/// reported in while the window holds the pointer: a platform's raw input, not the screen's pixels.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MouseContent {
+    /// How many counts turn the player once around: more is slower.
+    pub full_turn_counts: u32,
+    /// Whether moving the mouse away pitches the view down rather than up.
+    pub invert_pitch: bool,
+}
+
+/// The fewest and the most counts a full turn may take: a degree a count is as coarse as aiming at a
+/// block allows, and past the most a count is less than any mouse moves.
+pub const MIN_MOUSE_FULL_TURN_COUNTS: u32 = 360;
+pub const MAX_MOUSE_FULL_TURN_COUNTS: u32 = 1_000_000;
 
 impl ControlsContent {
     /// Each slot's key code, 0 for a slot no key chooses.
@@ -275,8 +293,9 @@ impl ControlsContent {
         key_code(&self.profile_key).expect("the content check named only keys")
     }
 
-    /// Every key is a key, none does two things and none is one the walk holds (`HELD_KEYS`): a key
-    /// the client takes for the debug text or a profile reaches nothing else.
+    /// Every key is a key, none does two things and none is one the client holds for the walk or the
+    /// pointer (`HELD_KEYS`): a key the client takes for the debug text or a profile reaches nothing
+    /// else.
     fn validate_keys(&self) -> Result<(), String> {
         let keys = &self.kit_slot_keys;
         between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
@@ -290,8 +309,8 @@ impl ControlsContent {
             let Some(code) = key_code(name) else {
                 return Err(format!("{control} {name:?} is no key: a key is {KEY_NAMES}"));
             };
-            if held_key(code) {
-                return Err(format!("{control} {name:?} is the walk's already"));
+            if let Some(held) = held_key(code) {
+                return Err(format!("{control} {name:?} is {} already", held.holder()));
             }
             if let Some((earlier, _)) = named[..at].iter().find(|(_, earlier)| *earlier == *name) {
                 return Err(format!("{control} {name:?} is {earlier}'s already"));
@@ -552,6 +571,12 @@ impl Content for ClientContent {
         self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
         self.debug_text.validate(self.profiling.window_ms).map_err(|why| format!("debug_text.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
+        between(
+            "controls.mouse.full_turn_counts",
+            self.controls.mouse.full_turn_counts,
+            MIN_MOUSE_FULL_TURN_COUNTS,
+            MAX_MOUSE_FULL_TURN_COUNTS,
+        )?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
         self.controls.validate_keys()?;
         if let Some(kind) = &self.world.actor_kind {
@@ -616,8 +641,8 @@ impl ClientContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Local;
     use super::super::tests_support::base;
+    use super::super::{Local, MorkHeldKey};
     use super::*;
     use crate::world::coords::WORLD_HEIGHT_METRES;
 
@@ -634,7 +659,8 @@ mod tests {
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
-                              "debug_text_key": "F3", "profile_key": "F9"}},
+                              "debug_text_key": "F3", "profile_key": "F9",
+                              "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
                 "profiling": {{"frames_kept": 2, "window_ms": 1000, "profiles_kept": 1}},
@@ -747,6 +773,16 @@ mod tests {
             );
         }
         assert_eq!(keyed("F3", "F9", &["1", "S"]), Err("controls.kit_slot_keys[1] \"S\" is the walk's already".into()));
+        // The key that frees the pointer is out of content's reach twice over: it has no name
+        // content may use, and a name that came to reach it would be refused as held.
+        assert_eq!(
+            keyed("F3", "Escape", &[]),
+            Err(format!("controls.profile_key \"Escape\" is no key: a key is {KEY_NAMES}"))
+        );
+        let escape = MorkHeldKey::Escape as u32;
+        let names = (b'0'..=b'9').chain(b'A'..=b'Z').map(|byte| char::from(byte).to_string());
+        let function_keys = (1..=12).map(|number| format!("F{number}"));
+        assert!(names.chain(function_keys).all(|name| key_code(&name) != Some(escape)), "no name is Escape's");
     }
 
     #[test]
@@ -783,6 +819,19 @@ mod tests {
         assert_eq!(settings.cycle_length, 3);
         assert_eq!(settings.cycle[..3], [StateAndFigures, Table, Hidden]);
         assert_eq!((settings.play_start, settings.redraw_ms), (text.play_start, text.redraw_ms));
+    }
+
+    #[test]
+    fn a_mouse_turns_the_player_once_around_within_its_bounds_of_counts() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let counted = |full_turn_counts: u32| {
+            let mouse = MouseContent { full_turn_counts, ..base.controls.mouse };
+            ClientContent { controls: ControlsContent { mouse, ..base.controls.clone() }, ..base.clone() }.validate()
+        };
+        assert!(counted(MIN_MOUSE_FULL_TURN_COUNTS).is_ok() && counted(MAX_MOUSE_FULL_TURN_COUNTS).is_ok());
+        let coarse = counted(MIN_MOUSE_FULL_TURN_COUNTS - 1).expect_err("coarser than a degree a count");
+        assert!(coarse.contains("controls.mouse.full_turn_counts 359 is outside 360..=1000000"), "{coarse}");
+        assert!(counted(MAX_MOUSE_FULL_TURN_COUNTS + 1).is_err());
     }
 
     #[test]

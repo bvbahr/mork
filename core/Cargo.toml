@@ -31,7 +31,9 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [features]
-# Clients that misbehave as this core's never does, for a server's tests; no shipped build has them.
+# What a server's tests need of a client and no shipped build has: clients that misbehave as this
+# core's never does, and what a test waits on in place of time: whether a replica is at rest and its
+# workers have nothing out, and how many answers have waited for an inbox buffer.
 test-peers = []
 
 [dev-dependencies]

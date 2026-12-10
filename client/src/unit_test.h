@@ -14,5 +14,7 @@ void visit_log_checks(void);
 void kit_keys_checks(void);
 /* The debug text's figures from a made-up window, and the levels its key steps (figures_test.c). */
 void figures_checks(void);
+/* The turn a mouse's movement makes by the settings (mouse_test.c). */
+void mouse_checks(void);
 
 #endif

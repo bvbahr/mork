@@ -24,7 +24,7 @@ use mork_core::content::{
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
+use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
@@ -517,8 +517,6 @@ pub struct MorkPlayer {
     pub grounded: u8,
     /// Which way the player faces, in 65536ths of a turn.
     pub yaw: u16,
-    /// `yaw` in radians, the unit a view and the actors' poses take.
-    pub heading_radians: f32,
     /// The last input of the client's the server applied, by its sequence number from `send_input`,
     /// and the tick it took effect at: later than the one it was stamped for if it came late.
     pub applied_seq: u32,
@@ -1183,9 +1181,23 @@ impl CoreApi {
         self.shared.ignore_ticks(ignore);
     }
 
+    /// How many answers have waited for an inbox buffer, so that a test can wait for the reader to
+    /// have filled the inbox (`Shared::parks_waited`).
+    #[cfg(feature = "test-inputs")]
+    pub fn parks_waited(&self) -> u64 {
+        self.shared.parks_waited()
+    }
+
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
+    }
+
+    /// Whether the session's replica has nothing under way that would change what is drawn
+    /// (`Replica::is_at_rest`); false with no session.
+    #[cfg(feature = "test-inputs")]
+    pub fn is_at_rest(&self) -> bool {
+        self.replica.as_ref().is_some_and(|replica| !replica.is_ending() && replica.is_at_rest())
     }
 
     /// The state of the column's heights as held, if the server has answered for it.
@@ -1544,7 +1556,6 @@ impl CoreApi {
                     let player = &mut self.view.player;
                     (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
                         (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw, wire.wielded);
-                    player.heading_radians = heading_radians(own.yaw);
                 }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,

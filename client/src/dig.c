@@ -30,7 +30,7 @@ static bool due(uint32_t every, uint64_t before, uint64_t now)
 bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content)
 {
     float looking[3];
-    camera_facing(&view->player, walk_pitch_radians(walk), looking);
+    camera_facing(walk_yaw_radians(walk), walk_pitch_radians(walk), looking);
     if (mork_core_aim(core, looking, &dig->aim) != MorkResult_Ok) {
         return false;
     }
