@@ -247,3 +247,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: frontier: task/day (U-5RFBKF3TATFB4GUA), night's tracer step 1, started
 - 2026-12-10 drive: frontier: task/day (U-5RFBKF3TATFB4GUA), night's tracer step 1, started
 - 2026-12-10 drive: parallel 2 (owner, 2026-12-10); depth: slice/cache's design folded with the owner's answers (asset-source own-install, content-reach per-server) before task 4
+- 2026-12-10 drive: depth: task/decline-detail (U-AOFUG2QT6VNTECGN, from B-UOVBSSBHBHYQDJST) started while pi reviews slice/cache's folded design
