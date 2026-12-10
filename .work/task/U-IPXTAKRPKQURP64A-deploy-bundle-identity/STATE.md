@@ -35,7 +35,7 @@ deploy.sh builds, then bundles, in two calls that each take build_lock; bundle.s
 
 
 ## Next
-Paused for fix/review-32's crash fix. Branch task/deploy-bundle-identity (origin, b61e4223) holds the code commit 'bundle.sh refuses a build other than its caller's'; the suite, CI and evidence remain. Resume from that branch when a coder slot frees.
+Built on task/deploy-bundle-identity (65925dc3, CI 48613510719 green). Its pi review (review.md: 0 Must, 3 Should, 3 Nit) wants the identity handed out by build.sh under build_lock instead of sampled unlocked (S1, S2), and the decision's wording made true (S3); fix when a coder slot frees, then merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
