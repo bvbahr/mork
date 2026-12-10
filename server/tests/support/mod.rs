@@ -51,8 +51,11 @@ use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::{Scratch, thread_live_bytes};
 
-/// Longest any scenario step may take; a step that needs more is a hang, not a slow link.
-pub const STEP_LIMIT: Duration = Duration::from_secs(20);
+/// Longest any scenario step may take; a step that needs more is a hang, not a slow link. It is a
+/// hang guard, far above any step's time on a loaded host or a shared runner, never a bound on how
+/// fast a step is (slice/test-shape, which replaces it with the suite's one hang guard; at 20 s it
+/// was twice the join among seven's 10 to 11 s on CI and aborted it).
+pub const STEP_LIMIT: Duration = Duration::from_secs(60);
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Where this process's scenarios keep their crash log. The hook aborts the process after writing
@@ -616,6 +619,18 @@ impl ScriptedClient {
             }
         }
         heights.into_iter().flatten().collect()
+    }
+
+    /// What the player's own figure is composed from after a frame of the actors, seen from outside.
+    pub fn own_input(&mut self) -> ActorInput {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let view = actors.view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        let handles = unsafe { std::slice::from_raw_parts(view.handles, view.rows as usize) };
+        let row = handles.iter().position(|handle| Some(*handle) == actors.own()).expect("the own actor is drawn");
+        actors.input_at(row).expect("a drawn row")
     }
 
     /// What each other player's figure is composed from after a frame of the actors, as `others` steps it.

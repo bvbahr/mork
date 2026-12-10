@@ -15,7 +15,7 @@ refs:
 Others must see a player break and place (slice/avatar step 5). D-X64KZJS6PXJEYSZI makes versioned state the truth and events only hints, so a strike carried as an event would be lost with a dropped datagram or never seen by a client that joins mid-strike.
 
 ## Decision
-The actor record carries the player's last build as state: which kind it was and how many ticks ago it landed, in a u16 that saturates. Each client poses the strike from that age, so every client shows the same moment of it, and one that joins late or misses a delta still lands on the right frame. A saturated age means only "long past" and plays nothing.
+The actor record carries the player's last build as state: which kind it was and how many ticks ago it landed, in a u16 that saturates. Each client poses the strike from that age, so every client shows the same moment of it, and one that joins late or misses a delta still lands on the right frame. A saturated age means only "long past" and plays nothing. The own actor's strike, played from the click (D-XBNNKJR7UBBUIRZK), is cut when the frame's header says its input was applied or refused and its last build shows no landing at or after the input's tick.
 
 ## Why
 State converges where events can be lost: the age lets every client derive the same frame of the strike from whatever record it holds, with no catch-up message, and costs bytes only in the record already sent.

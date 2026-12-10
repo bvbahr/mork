@@ -8,6 +8,7 @@
 //! tick for a thread that is not done, which is counted, and a slow client costs only its own
 //! datagrams.
 
+use std::iter;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -526,8 +527,9 @@ impl Sim {
     }
 
     /// Answers a join with a seat and an actor, which is the player's character where it was
-    /// left, or a new one standing in the seat's spawn column; or declines it when there is no seat, no place
-    /// in the actor table, or none the table of characters gives a new one. A player whose
+    /// left, or a new one standing by the spawn column of the first vacant seat with room; or
+    /// declines it when there is no seat, no place in the actor table, none the table of characters
+    /// gives a new one, or no room for a new one to stand by any vacant seat's spawn column. A player whose
     /// character an earlier session still plays waits at the gate while that session is ended:
     /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
     /// so its first tick is this one.
@@ -538,18 +540,23 @@ impl Sim {
             shared.lanes[playing].supersede();
             return gate.put_back();
         }
-        let Some(seat) = self.clients.iter().position(|client| client.seat == Seat::Vacant) else {
+        let mut vacant = self.clients.iter().enumerate().filter(|(_, client)| client.seat == Seat::Vacant);
+        let Some((first, _)) = vacant.next() else {
             return gate.decline(Full::Seats);
         };
-        let state = match character {
-            Some(id) => self.characters.get(id).state(),
-            None => spawn_state(
-                &options.content.players,
-                options.habitus_table.player(),
-                seat,
-                &self.store,
-                &options.blocks,
-            ),
+        // A character stands where it was left, in whichever seat; a new one in the first vacant
+        // seat whose spawn has room, so a seat a build walls in stays vacant and the join tries
+        // the next (owner, walled-seat-0: next-seat), searching at most every seat once.
+        let placed = match character {
+            Some(id) => Some((first, self.characters.get(id).state())),
+            None => iter::once(first).chain(vacant.map(|(seat, _)| seat)).find_map(|seat| {
+                let players = &options.content.players;
+                spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
+                    .map(|state| (seat, state))
+            }),
+        };
+        let Some((seat, state)) = placed else {
+            return gate.decline(Full::Walled);
         };
         let Some(actor) = self.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)) else {
             return gate.decline(Full::Actors);
@@ -998,19 +1005,24 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering::Relaxed;
+    use std::task::{Context, Poll, Waker};
 
     use mork_core::actors::position::MorkPosition;
     use mork_core::build::{BuildKind, Denied, Look, aim_from, eyes};
-    use mork_core::movement::MoveInput;
+    use mork_core::movement::{MoveInput, reach_columns};
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
     use mork_core::world::block::AIR;
+    use mork_core::world::coords::MAX_Y;
     use mork_core::world::worldgen::plot_building;
 
     use super::*;
+    use crate::actors::search_columns;
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
+    use crate::gate::Outcome;
     use crate::stats::ServerStats;
 
     fn is_solid(id: MorkBlockId) -> bool {
@@ -1044,7 +1056,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let state = spawn_state(players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
-        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state));
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state.expect("room to stand")));
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1123,7 +1135,8 @@ mod tests {
             let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
             let actors = (0..seats)
                 .map(|seat| {
-                    let state = spawn_state(players, options.habitus_table.player(), seat, &sim.store, &options.blocks);
+                    let state = spawn_state(players, options.habitus_table.player(), seat, &sim.store, &options.blocks)
+                        .expect("room to stand");
                     let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
@@ -1244,6 +1257,48 @@ mod tests {
         assert_eq!(first.position.voxel(), [x, post + 1, z], "on the post");
         let stalled = sim_stats(&shared).steps_stalled;
         assert!(stalled < JOIN_TICKS, "the player stepped after {stalled} ticks waiting for its chunks");
+    }
+
+    /// A player new to the server whose first vacant seat's spawn columns are all walled to the
+    /// world's top, by pillars along its row over every column the spawn searches, takes the next
+    /// vacant seat, the walled one left vacant; and once every vacant seat is walled, a join is
+    /// declined at the tick it is taken, no actor spawned, rather than put in rock.
+    #[test]
+    fn a_join_whose_spawn_is_walled_to_the_top_of_the_world_takes_the_next_seat_or_is_declined() {
+        let options = test_options(|content| content.capacity.players = 3);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let (players, habitus) = (&options.content.players, options.habitus_table.player());
+        let span = search_columns(players.spawn_spacing_voxels, habitus) + reach_columns(habitus);
+        let wall = |sim: &mut Sim, seat: i32| {
+            let x = players.spawn_x + seat * players.spawn_spacing_voxels;
+            for x in x - span..=x + span {
+                let ground = sim.store.topmost_below(VoxelPos::new(x, MAX_Y, players.spawn_z), is_solid);
+                for y in ground + 1..MAX_Y {
+                    let at = VoxelPos::new(x, y, players.spawn_z);
+                    assert!(sim.edit(at, block("stone"), &shared).expect("an edit of the world").is_some());
+                }
+            }
+        };
+        let answer = |gate: &Gate| pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()));
+        let vacant =
+            |sim: &Sim, seat: usize| sim.clients[seat].seat == Seat::Vacant && sim.clients[seat].actor.is_none();
+
+        wall(&mut sim, 0);
+        wall(&mut sim, 1);
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        sim.run_tick(&shared, 1);
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 2, tick: 0, .. })));
+        assert!(vacant(&sim, 0) && vacant(&sim, 1), "the walled seats stay vacant");
+        assert!(sim.clients[2].seat == Seat::Occupied && sim.clients[2].actor.is_some(), "the next seat is taken");
+
+        // Every vacant seat is walled now.
+        assert!(shared.gates[1].claim(Fingerprint([2; 32])));
+        let started = Instant::now();
+        sim.run_tick(&shared, 2);
+        println!("a join with two vacant seats, both walled: declined in a tick of {:?}", started.elapsed());
+        assert_eq!(answer(&shared.gates[1]), Poll::Ready(Outcome::Full(Full::Walled)));
+        assert!(vacant(&sim, 0) && vacant(&sim, 1), "the walled seats stay vacant");
+        assert_eq!(sim.actors.iter().count(), 1, "no actor spawned for the declined join");
     }
 
     fn sim_stats(shared: &Shared) -> ServerStats {

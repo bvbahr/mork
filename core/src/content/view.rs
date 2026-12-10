@@ -26,11 +26,9 @@ const MIN_NEAR_METRES: f32 = 0.01;
 /// stands against a wall sees through it.
 const MAX_NEAR_METRES: f32 = 0.125;
 /// How near the eye the player's own body comes in first person, in metres, at the least: over the pitch range, the
-/// gaits, and the strikes aimed up to 25 degrees above level, no face of the base doll that its first-person
-/// collapse leaves drawn comes nearer (`core/tests/first_person.rs`). A view whose near plane reaches past it, at a
-/// corner of the picture, would cut the body open, so content may not ask for one. A strike aimed more steeply up is
-/// the exception: its arm crosses the eye (1.4 mm at 85 degrees), which no near plane clears, so it is cut open
-/// until the owner settles how it is seen, by capping the strike's upward aim in content, say.
+/// gaits, and the strikes, aimed no higher than the base doll's `action.aim.up_limit_degrees`, no face of the base
+/// doll that its first-person collapse leaves drawn comes nearer (`core/tests/first_person.rs`). A view whose near
+/// plane reaches past it, at a corner of the picture, would cut the body open, so content may not ask for one.
 pub const FIRST_PERSON_CLEARANCE_METRES: f32 = 0.1;
 /// The longest a measured viewpoint may hold the camera, in milliseconds: `longest_ms` for the view
 /// to be whole, the warm-up, and `longest_ms` for the window. The scripts that run a measured visit

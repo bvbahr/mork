@@ -38,14 +38,19 @@ fn with_tables(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Table<'_>, u8)) 
 }
 
 fn snapshot(tick: u64, actors: &[ActorWire]) -> Vec<u8> {
+    told(ActorsHeader { tick, ..ActorsHeader::default() }, actors)
+}
+
+/// A snapshot that says `header` of the client's inputs.
+fn told(header: ActorsHeader, actors: &[ActorWire]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    encode_actors(&mut bytes, &ActorsHeader { tick, ..ActorsHeader::default() }, actors);
+    encode_actors(&mut bytes, &header, actors);
     bytes
 }
 
 fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes: &[u8]) -> Option<ActorState> {
-    let (_, actors) = actors_in(bytes).expect("valid snapshot");
-    remotes.begin_frame(table, u8::try_from(actors.len()).expect("wire count"));
+    let (header, actors) = actors_in(bytes).expect("valid snapshot");
+    remotes.begin_frame(table, header, u8::try_from(actors.len()).expect("wire count"));
     let mut own = None;
     for actor in actors {
         if let Some(state) = remotes.on_actor(rigs, table, &actor, OWN) {
@@ -140,7 +145,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                     (seconds < span).then_some(last.kind)
                 });
                 assert_eq!(doll.action.map(|action| action.kind), expected, "the build played at tick {tick}");
-                if let Some(Action { kind, seconds }) = doll.action {
+                if let Some(Action { kind, seconds, cut: None }) = doll.action {
                     struck.push((kind, (seconds * 60.0).round()));
                 }
                 assert_eq!(entry(&left, 1).told, entry(&right, 1).told);
@@ -188,14 +193,14 @@ fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_i
         };
         let told = f64::from(last_told) / f64::from(tick_hz);
         assert!(span - told > 0.007, "told inside the clip: {told} s of {span} s");
-        assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds: told }));
+        assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, told)));
         // The snapshots after it are lost: it plays on by frame time.
         let dt = 1.0 / 512.0;
         let mut seconds = told;
         while seconds + f64::from(dt) < span {
             advance(&mut remotes, rigs, table, dt);
             seconds += f64::from(dt);
-            assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds }), "on to its end");
+            assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, seconds)), "on to its end");
         }
         advance(&mut remotes, rigs, table, dt);
         assert_eq!(playing(table), None, "and over with its clip");
@@ -246,11 +251,13 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
 }
 
 /// The player's own actor is a row like any other's; seen from its eyes it stands where the server last said, its
-/// strike starts at the click and the server's echo of it does not start it again, and its head is not drawn.
+/// strike starts at the click and the server's echo of it does not start it again, a strike whose build did not take
+/// effect is cut short once the server says so, and its head is not drawn; of a mob's kind, which hides nothing from
+/// its eyes, none of it is.
 #[test]
 #[allow(clippy::float_cmp)] // times stepped exactly, and a position placed as told
 fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_click() {
-    with_tables(|rigs, table, _, kind| {
+    with_tables(|rigs, table, other, kind| {
         let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 }), TICK_HZ);
         let state = ActorState { position: CAMERA, velocity: [0.0, 0.0, 3.0], grounded: true, ..ActorState::default() };
         let mut own = ActorWire { id: OWN, incarnation: 0, kind, state, last_build: None, wielded: 0 };
@@ -281,18 +288,60 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         assert!(row[head * 12..][..12].iter().enumerate().all(|(at, value)| at % 4 == 3 || *value == 0.0));
         assert_eq!(table.placements()[0].yaw, eye.yaw, "it faces the eye's way");
 
-        remotes.start_own_action(table, BuildKind::Break);
-        assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds: 0.0 }), "at the click");
+        // The click sends input 1, stamped for tick 2.
+        remotes.start_own_action(table, BuildKind::Break, 1, 2);
+        assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.0)), "at the click");
         from_its_eyes(&mut remotes, table, 0.0625);
         // The server's echo, some ticks on, is what this client started: it plays on by frame time.
-        own.last_build = Some(LastBuild { kind: BuildKind::Break, age: 3 });
-        receive(&mut remotes, rigs, table, &snapshot(2, &[own]));
+        own.last_build = Some(LastBuild { kind: BuildKind::Break, age: 2 });
+        let applied = |tick, seq| ActorsHeader { tick, applied_seq: seq, applied_tick: tick, refused_seq: 0 };
+        receive(&mut remotes, rigs, table, &told(applied(4, 1), &[own]));
         from_its_eyes(&mut remotes, table, 0.0625);
-        assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds: 0.125 }), "not started again");
+        assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.125)), "not started again");
         // Nor does a strike told of the own actor that this client did not start, say on rejoining.
         own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 0 });
-        receive(&mut remotes, rigs, table, &snapshot(3, &[own]));
+        receive(&mut remotes, rigs, table, &snapshot(5, &[own]));
         from_its_eyes(&mut remotes, table, 0.05);
         assert_eq!(playing(table).map(|action| action.kind), Some(BuildKind::Break));
+
+        // A build the rules deny, sent as input 2 for tick 7, swings until the server says the input applied with no
+        // build landing from its tick on: then it fades out over the layer's fade, and ends.
+        remotes.start_own_action(table, BuildKind::Place, 2, 7);
+        from_its_eyes(&mut remotes, table, 0.0625);
+        own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 1 });
+        receive(&mut remotes, rigs, table, &told(applied(6, 1), &[own]));
+        from_its_eyes(&mut remotes, table, 0.0);
+        assert_eq!(playing(table), Some(Action::playing(BuildKind::Place, 0.0625)), "the server has not said yet");
+        own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 2 });
+        receive(&mut remotes, rigs, table, &told(applied(7, 2), &[own]));
+        let cut = Action { cut: Some(0.0625), ..Action::playing(BuildKind::Place, 0.0625) };
+        assert_eq!(playing(table), Some(cut), "cut where it was when the word came");
+        let fade = doll.action.fade_seconds;
+        #[allow(clippy::cast_possible_truncation)] // a fade's seconds
+        let half_fade = (fade / 2.0) as f32;
+        from_its_eyes(&mut remotes, table, half_fade);
+        let span = doll.clips.action(BuildKind::Place).span;
+        let (at_cut, fading) = (doll.action.weight(cut, span), playing(table).expect("fading out"));
+        let weight = doll.action.weight(fading, span);
+        assert!(at_cut > 0.0 && (weight - at_cut / 2.0).abs() < 1e-6, "half of {at_cut} half way through the fade");
+        from_its_eyes(&mut remotes, table, half_fade);
+        assert_eq!(playing(table), None, "over a fade from the cut, well before its clip of {span} s ends");
+        // An input refused, too far ahead, cuts its build alike.
+        remotes.start_own_action(table, BuildKind::Break, 3, 40);
+        from_its_eyes(&mut remotes, table, 0.0625);
+        receive(&mut remotes, rigs, table, &told(ActorsHeader { refused_seq: 3, ..applied(8, 2) }, &[own]));
+        assert_eq!(playing(table).and_then(|action| action.cut), Some(0.0625), "cut as its refusal comes");
+
+        // An own actor of a mob's kind, whose content names nothing to hide from its eyes, is drawn from outside and
+        // not at all from its eyes, inside which the camera stands.
+        let mob = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Mob { .. })).expect("a mob kind");
+        let mob = ActorWire { kind: u8::try_from(mob).expect("a wire kind"), ..own };
+        let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 }), TICK_HZ);
+        receive(&mut remotes, rigs, other, &snapshot(1, &[mob]));
+        advance(&mut remotes, rigs, other, 0.05);
+        assert_eq!(other.rows(), 1, "seen from outside, the own mob is drawn");
+        from_its_eyes(&mut remotes, other, 0.05);
+        assert_eq!(other.rows(), 0, "seen from its eyes, none of it is");
+        assert_eq!(other.position_of(remotes.own().expect("an entry")), Ok(CAMERA), "it stands where told");
     });
 }
