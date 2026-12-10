@@ -44,7 +44,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Awaiting the owner: deb15 offers no powersave governor (intel_cpufreq: performance, schedutil), so every measured run there is void at once. Either the host switches intel_pstate to active mode (as root: echo active > /sys/devices/system/cpu/intel_pstate/status, then the powersave governor; persisted with intel_pstate=active on the kernel command line), or the governor rule (D-4DCUEZRCVRYPM5K4, D-CBCY4M2MH23FPM7A) changes for the build host, which is the owner's call. The 120 s budget was set on rob1's numbers and is the owner's to re-set for deb15. Then the judged run is repeated from .claude/worktrees/judged at main, with mise run test --measured, bare
+Awaiting the owner (sheet drive-calls/2026-12-10-deb15-governor.ask.json on the dert shelf): deb15 offers no powersave governor (intel_cpufreq: performance, schedutil), so every measured run there is void at once. Either the host switches intel_pstate to active mode and powersave, or the governor rule (D-4DCUEZRCVRYPM5K4, D-CBCY4M2MH23FPM7A) changes for the build host, or the suite's time is not judged on deb15; and the 120 s budget, set on rob1, is the owner's to keep or re-set. Then the judged run is repeated from .claude/worktrees/judged at main, with mise run test --measured, bare
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
