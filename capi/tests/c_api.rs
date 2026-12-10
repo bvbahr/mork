@@ -23,19 +23,21 @@ use mork_capi::{
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_cache_folder, mork_core_check_digest,
     mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
-    mork_core_content_release, mork_core_content_seed, mork_core_disconnect, mork_core_footprint,
-    mork_core_forget_server, mork_core_init, mork_core_known_servers, mork_core_load_settings, mork_core_load_ui,
-    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_info,
-    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
-    mork_position_moved, mork_position_to,
+    mork_core_content_release, mork_core_content_seed, mork_core_decline_join, mork_core_disconnect,
+    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
+    mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
+    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkRemoteEasing, SharedContent};
+use mork_core::content::{
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkRemoteEasing, SharedContent,
+};
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -221,10 +223,18 @@ fn pump(core: *mut MorkCore) -> MorkResult {
 /// Loads the test content, without its actor kinds, into a block of its own, which `core` holds
 /// until it releases it or is shut down: a core judges a server, and holds a session's world, by it.
 fn hold_content(core: *mut MorkCore) -> Block {
+    let identity = seed(core, &content_dir()).expect("the test content is seeded");
+    load_identity(core, identity).expect("the seeded content loads")
+}
+
+/// Loads the content `identity` from `core`'s cache, as `hold_content` loads the test content, or
+/// gives the result of the measure or the load that failed.
+fn load_identity(core: *mut MorkCore, identity: MorkContentIdentity) -> Result<Block, MorkResult> {
     let content = content_dir();
-    let identity = seed(core, &content).expect("the test content is seeded");
     let (result, measured, _, _) = measure(core, identity, &content, null());
-    assert_eq!(result, MorkResult::Ok);
+    if result != MorkResult::Ok {
+        return Err(result);
+    }
     let block = Block::of(&measured);
     // SAFETY: the handle is live, and the block valid for its whole size; it outlives the core's
     // hold on it, as the core is shut down before it is freed.
@@ -241,8 +251,10 @@ fn hold_content(core: *mut MorkCore) -> Block {
             0,
         )
     };
-    assert_eq!(result, MorkResult::Ok);
-    block
+    if result != MorkResult::Ok {
+        return Err(result);
+    }
+    Ok(block)
 }
 
 /// `mork_core_content_seed` of the content in `content`: the identity it placed in `core`'s cache,
@@ -346,7 +358,8 @@ fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time()
     assert_eq!(shutdown(next), MorkResult::Ok);
 }
 
-/// What a server's welcome needs to be, and nothing else: it greets one client and keeps it.
+/// What a server's welcome needs to be, and nothing else: it greets one client and keeps it, and
+/// sends the test content to a client that asks for it.
 struct StubServer {
     address: CString,
     key: Fingerprint,
@@ -372,9 +385,23 @@ impl StubServer {
             };
             session.receive_hello().await.expect("a hello");
             session.announce(&announcement()).await.expect("an announcement");
-            assert!(matches!(session.next_message().await, Ok(Message::Join)), "a join");
-            session.welcome(30, 0, 1, 0, 8, 0).await.expect("a welcome");
-            while session.next_message().await.is_ok() {}
+            // A client that declines the content ends the session itself.
+            loop {
+                match session.next_message().await {
+                    Ok(Message::ContentWant) => {
+                        let payload = bytes::Bytes::from_static(shared().payload());
+                        if session.send_shared_content(payload).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Message::Join) => {
+                        session.welcome(30, 0, 1, 0, 8, 0).await.expect("a welcome");
+                        while session.next_message().await.is_ok() {}
+                        break;
+                    }
+                    _ => break,
+                }
+            }
         });
         Self { address, key: credential.fingerprint(), _runtime: runtime }
     }
@@ -390,8 +417,174 @@ impl StubServer {
         assert_eq!((trust.verdict, text_of(&trust.offered)), (MorkTrustVerdict::Asked, self.key.to_string()));
         // SAFETY: a live handle.
         assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+        pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+        // SAFETY: the live core's view, read at once.
+        assert_eq!(unsafe { &*mork_core_view(core) }.held_content_matches, 1, "the stub announces the test content");
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { mork_core_join(core) }, MorkResult::Ok);
         pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
     }
+}
+
+/// The content stage is answered through the C API: a join only once the announced content is held,
+/// a decline only with a code a decline has, and either only in `AwaitingContent`.
+#[test]
+fn the_content_stage_is_answered_with_a_join_or_a_decline_through_the_c_api() {
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let view = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let join = || {
+        // SAFETY: a live handle.
+        unsafe { mork_core_join(core) }
+    };
+    let decline = |code| {
+        // SAFETY: a live handle.
+        unsafe { mork_core_decline_join(core, code) }
+    };
+    assert_eq!(join(), MorkResult::BadState, "nothing is announced before a connect");
+    assert_eq!(decline(MorkDecline::ContentUnusable as u32), MorkResult::BadState);
+
+    let content = hold_content(core);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    assert_eq!(join(), MorkResult::BadState, "the server's key is judged first");
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    assert_eq!(view().held_content_matches, 1, "the client holds the content the stub announces");
+    assert_eq!(view().announcement.content, announcement().content);
+
+    for code in [3, 4, MorkDecline::ContentMismatch as u32 + 1, u32::MAX] {
+        assert_eq!(decline(code), MorkResult::BadArgument, "no decline has code {code}");
+    }
+    assert_eq!(view().state, MorkConnState::AwaitingContent, "an error changes nothing");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok, "the stage leaves the content free");
+    drop(content);
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_pump(core) }, MorkResult::Ok);
+    assert_eq!(view().held_content_matches, 0, "no content is held");
+    assert_eq!(join(), MorkResult::BadState, "a join needs the announced content held");
+
+    assert_eq!(decline(MorkDecline::ContentUnusable as u32), MorkResult::Ok);
+    assert_eq!(decline(MorkDecline::ContentUnusable as u32), MorkResult::BadState, "a stage is answered once");
+    pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
+    assert_eq!(view().decline, MorkDecline::ContentUnusable);
+    assert_eq!(join(), MorkResult::BadState);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// Content of the announced identity is not enough to join on: it must be from the install's entry
+/// or from this server's, never another server's, which vouched for nothing here.
+#[test]
+fn a_join_on_another_server_s_entry_of_the_announced_identity_is_bad_state() {
+    let (vouching, other) = (StubServer::start(), StubServer::start());
+    let cache = Scratch::new("c_api-servers-cache");
+    let cache_dir = CString::new(cache.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+    // The test content as the first server sent it, and no install entry: the core seeds none here.
+    let mut notes = CacheNotes::default();
+    ContentCache::new(cache.path(), 8)
+        .place(ContentOrigin::Server(vouching.key), shared(), &mut notes)
+        .expect("the entry is placed");
+    let process_block = Block::new();
+    let player = Player::new();
+    let config = MorkConfig { cache_dir: cache_dir.as_ptr(), player_dir: player.dir.as_ptr(), ..config() };
+    let (started, core) = init(process_block.0, process_block.1.size(), &raw const config);
+    assert_eq!(started, MorkResult::Ok);
+    let view = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let join = || {
+        // SAFETY: a live handle.
+        unsafe { mork_core_join(core) }
+    };
+    let reach_stage = |server: &StubServer| {
+        // SAFETY: a live handle, and a NUL-terminated address.
+        assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+        pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+        pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    };
+    let identity = announcement().content;
+    assert!(load_identity(core, identity).is_err(), "no server's entry is reachable before a join reaches one");
+
+    reach_stage(&vouching);
+    let content = load_identity(core, identity).expect("the server's own entry loads at its stage");
+    pump_until(core, "the view to see it", |view| view.held_content_matches == 1);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    pump_until(core, "the connection to close", |view| view.state == MorkConnState::Closed);
+
+    // The other server's stage fetches its own entry, as the cache held none it may read.
+    reach_stage(&other);
+    assert_eq!(view().announcement.content, identity, "the other server announces the very identity held");
+    assert_eq!(view().held_content_matches, 0, "but from the first server's entry");
+    assert_eq!(join(), MorkResult::BadState);
+    assert_eq!(view().state, MorkConnState::AwaitingContent, "an error changes nothing");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_content_release(core) }, MorkResult::Ok);
+    drop(content);
+    let content = load_identity(core, identity).expect("the other server's own entry loads");
+    pump_until(core, "the view to see it", |view| view.held_content_matches == 1);
+    assert_eq!(join(), MorkResult::Ok, "the server's own entry is joined on");
+    pump_until(core, "the welcome", |view| view.state == MorkConnState::Connected);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    drop(content);
+}
+
+/// A content release waits only for a session: closing a connection that holds none leaves the
+/// content free, and a session that is ending holds it until it is gone.
+#[test]
+fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_session() {
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let view = || {
+        // SAFETY: the live core's view, read at once.
+        unsafe { &*mork_core_view(core) }
+    };
+    let release = || {
+        // SAFETY: the handle is live.
+        unsafe { mork_core_content_release(core) }
+    };
+    let content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement())).expect("accepted"));
+    server.join(core);
+    // SAFETY: the handle is live; the block is valid for its size; the pointers are references.
+    let begun = unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) };
+    assert_eq!(begun, MorkResult::Ok);
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    let mut endings = 0;
+    while view().session != MorkSessionState::Absent {
+        assert_eq!(view().session, MorkSessionState::Ending);
+        assert_eq!(release(), MorkResult::BadState, "the ending world still reads the content");
+        endings += 1;
+        assert!(endings < 20_000, "gave up waiting for the block to come back");
+        assert_eq!(pump(core), MorkResult::Ok);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(endings >= 1, "the release was tried while the session was ending");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_disconnect(core) }, MorkResult::Ok);
+    assert_eq!((view().state, view().session), (MorkConnState::Closing, MorkSessionState::Absent));
+    assert_eq!(release(), MorkResult::Ok, "closing with no session holds no content");
+    drop(content);
+    pump_until(core, "the connection to close", |view| view.state == MorkConnState::Closed);
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 /// A spec whose block `session_footprint` sizes.
@@ -650,7 +843,6 @@ fn a_server_is_trusted_refused_and_told_apart_through_the_c_api() {
         unsafe { mork_core_connect(core, server.address.as_ptr()) }
     };
     assert_eq!(trust(1), MorkResult::BadState, "nothing is asked before a join");
-    assert_eq!(connect(), MorkResult::BadState, "a server is judged against the content held, and none is");
     let _content = hold_content(core);
 
     assert_eq!(connect(), MorkResult::Ok);
@@ -885,9 +1077,8 @@ fn the_cache_folder_crosses_whole_or_not_at_all() {
     assert_eq!(text_of(&named), folder);
 }
 
-/// A join no server answers can be given up, and the held content outlives every connect the net task may not
-/// have taken yet, which reads the content's identity as it takes it: release is refused while the view shows
-/// `Connecting` or `Closing`, and a shutdown with a connect untaken leaves the content block the client's.
+/// A join no server answers can be given up, and needs no content: the held content is the client's to
+/// release at any point of it, and a shutdown with a connect untaken does not hold the core up.
 #[test]
 fn a_join_no_server_answers_can_be_given_up() {
     // A socket that takes datagrams and answers none: a QUIC handshake to it never ends.
@@ -910,13 +1101,10 @@ fn a_join_no_server_answers_can_be_given_up() {
         unsafe { mork_core_disconnect(core) }
     };
     assert_eq!(connect(), MorkResult::Ok);
-    assert_eq!(release(), MorkResult::BadState, "a connect the net task may not have taken reads the content");
+    assert_eq!(release(), MorkResult::Ok, "a connect reads no content");
     assert_eq!(disconnect(), MorkResult::Ok);
-    assert_eq!(release(), MorkResult::BadState, "nor while it closes, which may be before the connect is taken");
     pump_until(core, "the join to be given up", |view| view.state == MorkConnState::Closed);
-    assert_eq!(release(), MorkResult::Ok, "once closed, the net task holds its own copy");
-    let _content = hold_content(core);
-    assert_eq!(connect(), MorkResult::Ok);
+    assert_eq!(connect(), MorkResult::Ok, "a client with no content held connects");
     pump_until(core, "the join to be under way", |view| view.state == MorkConnState::Connecting);
     assert_eq!(disconnect(), MorkResult::Ok);
     pump_until(core, "the join to be given up", |view| view.state == MorkConnState::Closed);
@@ -1435,6 +1623,53 @@ fn content_the_client_cannot_run_is_said_to_decline_a_join() {
     let (decline, why) = unusable(&|client| client["controls"]["place_block"] = serde_json::json!("mork.test:gold"));
     assert_eq!(decline, MorkDecline::ContentUnusable);
     assert!(why.ends_with("controls.place_block mork.test:gold is no block a player can place"), "{why}");
+}
+
+/// A decline tells the server its detail as the failure built it, which names no folder of the
+/// client's: under the C client's default folder name, `content`, the detail's own words stay whole
+/// (D-WKXBE4UQWRSC7MZS).
+#[test]
+fn a_decline_under_the_default_content_folder_name_tells_its_detail_whole() {
+    let scratch = Scratch::new("capi-content-default-name");
+    let folder = scratch.path().join("content");
+    std::fs::create_dir(&folder).expect("the folder is made");
+    for entry in std::fs::read_dir(content_folder()).expect("the test content") {
+        let path = entry.expect("an entry").path();
+        if path.is_file() {
+            std::fs::copy(&path, folder.join(path.file_name().expect("a name"))).expect("the file is copied");
+        }
+    }
+    let client_json = folder.join("client.json");
+    let mut client: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&client_json).expect("reads client.json")).expect("JSON");
+    client["content_block_budget_kib"] = serde_json::json!(1);
+    std::fs::write(&client_json, client.to_string()).expect("writes client.json");
+    // The folder by the relative name the C client passes by default; the test has its process to
+    // itself (.config/nextest.toml).
+    std::env::set_current_dir(scratch.path()).expect("into the scratch folder");
+    let content = CString::new("content").expect("no NUL");
+
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (started, core) = process_block.init_as(&player);
+    assert_eq!(started, MorkResult::Ok);
+    // SAFETY: a live handle, and a NUL-terminated address.
+    assert_eq!(unsafe { mork_core_connect(core, server.address.as_ptr()) }, MorkResult::Ok);
+    pump_until(core, "the question of trust", |view| view.state == MorkConnState::Trusting);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_trust(core, 1) }, MorkResult::Ok);
+    pump_until(core, "the content stage", |view| view.state == MorkConnState::AwaitingContent);
+    let identity = seed(core, &content).expect("the content is seeded");
+    let (result, _, decline, _) = measure(core, identity, &content, null());
+    assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::ContentUnusable));
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { mork_core_decline_join(core, decline as u32) }, MorkResult::Ok);
+    pump_until(core, "the decline to be sent", |view| view.state == MorkConnState::Declined);
+    // SAFETY: the live core's view, read at once.
+    let told = unsafe { &*mork_core_view(core) }.decline_detail.text().to_owned();
+    assert!(told.contains("past the client's content_block_budget_kib of 1024 bytes"), "{told}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 /// A load with no asset folder holds the content C reads, and no kinds: a session may hold a world, not actors.

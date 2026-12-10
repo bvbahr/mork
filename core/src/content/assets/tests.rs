@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::validate::validate_asset_pack_name;
 use super::*;
-use crate::announcement::{MORK_ASSET_PACK_NAME_BYTES, MORK_MAX_ASSET_PACKS};
+use super::{ASSET_PACK_NAME_BYTES, MAX_ASSET_PACKS};
 use crate::content::Content;
 
 const DIGEST: &str = "4b0e0940543292509597c2b83fe689977fa622d6ab4bcce78cac78af3d344d6b";
@@ -17,17 +17,17 @@ fn wanting(asset_packs: &[&str]) -> AssetsContent {
 #[test]
 fn an_asset_pack_is_named_in_printable_ascii_that_fits_its_field() {
     assert!(validate_asset_pack_name("skelly.bestiary").is_ok());
-    assert!(validate_asset_pack_name(&"a".repeat(MORK_ASSET_PACK_NAME_BYTES - 1)).is_ok());
+    assert!(validate_asset_pack_name(&"a".repeat(ASSET_PACK_NAME_BYTES - 1)).is_ok());
     let named = |asset_packs: &[&str]| wanting(asset_packs).validate();
-    let spaced = format!(r#"asset pack "two words" is not 1..{MORK_ASSET_PACK_NAME_BYTES} printable ASCII characters"#);
+    let spaced = format!(r#"asset pack "two words" is not 1..{ASSET_PACK_NAME_BYTES} printable ASCII characters"#);
     assert_eq!(named(&["skelly.body", "two words"]), Err(spaced));
     assert!(named(&[""]).is_err_and(|why| why.starts_with(r#"asset pack """#)));
-    let long = "a".repeat(MORK_ASSET_PACK_NAME_BYTES);
+    let long = "a".repeat(ASSET_PACK_NAME_BYTES);
     assert!(named(&[&long]).is_err_and(|why| why.contains(&long)));
-    let many: Vec<String> = (0..=MORK_MAX_ASSET_PACKS).map(|n| format!("p{n}")).collect();
+    let many: Vec<String> = (0..=MAX_ASSET_PACKS).map(|n| format!("p{n}")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
-    let past = MORK_MAX_ASSET_PACKS + 1;
-    assert_eq!(named(&many), Err(format!("asset_packs {past} is outside 0..={MORK_MAX_ASSET_PACKS}")));
+    let past = MAX_ASSET_PACKS + 1;
+    assert_eq!(named(&many), Err(format!("asset_packs {past} is outside 0..={MAX_ASSET_PACKS}")));
 }
 
 /// Each digest is held to `validate_sha256`, the one rule the asset pin holds its own to, and named by what it

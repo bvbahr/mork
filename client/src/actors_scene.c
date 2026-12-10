@@ -53,6 +53,11 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint3
     return crowd_alloc(&scene->crowd, count, kind);
 }
 
+void actors_scene_rekind(ActorsScene *scene, uint32_t kind)
+{
+    scene->crowd.kind = kind;
+}
+
 /* The renderer is made to the table's palette row, which only a session's view gives. */
 static bool start(ActorsScene *scene, MorkPosition corner)
 {

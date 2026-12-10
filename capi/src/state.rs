@@ -53,6 +53,9 @@ use crate::timings::{MorkTiming, Timings};
 pub const MORK_MAX_QUEUED_TASKS: u64 = 16384;
 const _: () = assert!(MORK_MAX_QUEUED_TASKS == workers::MAX_QUEUED_TASKS as u64);
 
+/// The name of the core's net runtime threads, which a test tells apart by it.
+pub const NET_THREADS: &str = "mork-net";
+
 /// The digest of what crosses the C API: the checksum of the header the build generated beside this
 /// library (`capi/build.rs`), so that a client whose header carries a different digest gets an
 /// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it
@@ -255,11 +258,11 @@ pub enum MorkDecline {
     None = 0,
     ProtocolDigest = 1,
     WorldgenVersion = 2,
-    StructuralContent = 3,
-    FullContent = 4,
+    // 3 and 4, the content's identities differing, are retired: the client fetches the server's.
     ServerFull = 5,
     AssetPackMissing = 6,
     ContentUnusable = 7,
+    ContentMismatch = 8,
 }
 
 impl MorkDecline {
@@ -267,12 +270,19 @@ impl MorkDecline {
         match reason {
             Decline::ProtocolDigest => Self::ProtocolDigest,
             Decline::WorldgenVersion => Self::WorldgenVersion,
-            Decline::StructuralContent => Self::StructuralContent,
-            Decline::FullContent => Self::FullContent,
             Decline::ServerFull => Self::ServerFull,
             Decline::AssetPackMissing => Self::AssetPackMissing,
             Decline::ContentUnusable => Self::ContentUnusable,
+            Decline::ContentMismatch => Self::ContentMismatch,
         }
+    }
+
+    /// The reason a decline code from C names: `None` for 0, and `Err` for a code no reason has.
+    pub fn of_code(code: u32) -> Result<Option<Decline>, MorkResult> {
+        if code == Self::None as u32 {
+            return Ok(None);
+        }
+        Decline::all().into_iter().find(|reason| *reason as u32 == code).map(Some).ok_or(MorkResult::BadArgument)
     }
 }
 
@@ -323,6 +333,11 @@ pub enum MorkConnState {
     /// The key pinned to the address is forgotten: the next join there asks the player whether to
     /// trust the key the server offers, as on first use. The client may connect again.
     Forgotten = 11,
+    /// The join's content stage: the content the view's `announcement` names is in the content
+    /// cache, and the join waits for the client to hold it. When the view's `held_content_matches`
+    /// is 0, the client releases its content and loads the announced; then `mork_core_join`, or
+    /// `mork_core_decline_join` with the load's `MorkDecline`. A disconnect gives the join up.
+    AwaitingContent = 12,
 }
 
 /// What the view's `trust` is about.
@@ -529,11 +544,15 @@ pub struct MorkView {
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
     pub announcement: MorkAnnouncement,
+    /// 1 while the view shows `AwaitingContent` and the held content is the announced identity,
+    /// loaded from the client's own content (`install`) or from this server's: what
+    /// `mork_core_join` needs. 0 otherwise.
+    pub held_content_matches: u8,
     /// Why the join was declined (the client indexes the content's texts by it); `None` unless the
     /// state is `Declined`.
     pub decline: MorkDecline,
-    /// What differed, as the side that declined the join saw it, for the client's log; empty
-    /// unless the state is `Declined`.
+    /// What differed, as the side that declined the join saw it, for the client's log; for
+    /// `MorkFailure_Cache`, the folder or file and the system's error. Empty otherwise.
     pub decline_detail: MorkDeclineDetail,
     /// The server's key the player is asked about, or that ended the join; `None` until a join
     /// meets a key to judge, and kept until the next join or forget starts (B-FVALZ2VEDEBN2Q7K).
@@ -589,6 +608,12 @@ pub struct CoreApi {
     pins: Option<Arc<Pins>>,
     /// The content cache, every content load's source, until shutdown releases it as it does the pins.
     cache: Option<ContentCache>,
+    /// The key of the server of the join's content stage, since it was reached: the one server whose
+    /// cache entries a content load may read besides `install`; none before a join reaches one.
+    server: Option<Fingerprint>,
+    /// What the last content call that failed would tell a server, its client folders taken out;
+    /// what `decline_join` sends.
+    kept_detail: MorkDeclineDetail,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -666,7 +691,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     let cache = ContentCache::new(&cache_dir, config.content_cache_entries);
     let runtime = Builder::new_multi_thread()
         .worker_threads(config.net_threads as usize)
-        .thread_name("mork-net")
+        .thread_name(NET_THREADS)
         .enable_all()
         .build()
         .map_err(|_| MorkResult::StartFailed)?;
@@ -705,12 +730,14 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             timings,
             pump: config.pump,
             pins: Some(pins.clone()),
-            cache: Some(cache),
+            cache: Some(cache.clone()),
+            server: None,
+            kept_detail: MorkDeclineDetail::NONE,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
             shared,
-            Link { counters: link, conditions: Some(conditions), player: Arc::new(player), pins },
+            Link { counters: link, conditions: Some(conditions), player: Arc::new(player), pins, cache },
         ));
     }
     Ok(core)
@@ -816,33 +843,42 @@ impl CoreApi {
 
     /// Where a load of the content `identity` reads from: the content cache, until shutdown, and
     /// `content_dir` for the client's own files. The one server whose entries it may read besides
-    /// the client's own is none until a join's content stage names the server it is to
-    /// (slice/cache's task 5), so only `install` entries are read now.
+    /// the client's own is the one the last join's content stage reached (DESIGN part 4, "Each
+    /// server's content is kept apart").
     fn content_source<'a>(
         cache: Option<&'a ContentCache>,
+        server: Option<Fingerprint>,
         identity: MorkContentIdentity,
         content_dir: &'a Path,
     ) -> Result<ContentSource<'a>, ContentFailure> {
-        let cache = cache.ok_or_else(|| ContentFailure {
-            result: MorkResult::BadState,
-            decline: MorkDecline::None,
-            why: "the core is shut down".into(),
-        })?;
-        Ok(ContentSource { cache, identity, server: None, content_dir })
+        let cache = cache.ok_or_else(|| ContentFailure::of(MorkResult::BadState, "the core is shut down"))?;
+        Ok(ContentSource { cache, identity, server, content_dir })
+    }
+
+    /// Keeps what the content call's failure would tell a server, for `decline_join`: its detail,
+    /// which names no folder of the client's (`ContentFailure`); a call that succeeded keeps nothing.
+    fn keep_detail<T>(&mut self, outcome: Result<T, ContentFailure>) -> Result<T, ContentFailure> {
+        self.kept_detail = match &outcome {
+            Ok(_) => MorkDeclineDetail::NONE,
+            Err(failure) => MorkDeclineDetail::of(format_args!("{}", failure.detail)),
+        };
+        outcome
     }
 
     /// What the content block must be like for the content `identity` in the content cache, with
     /// the client's own files in `content_dir`, and the unpacked assets in `assets_dir`, if given,
     /// as they are now.
     pub fn content_footprint(
-        &self,
+        &mut self,
         identity: MorkContentIdentity,
         content_dir: &Path,
         assets_dir: Option<&Path>,
         notes: &mut CacheNotes,
     ) -> Result<MorkFootprint, ContentFailure> {
-        let source = Self::content_source(self.cache.as_ref(), identity, content_dir)?;
-        Ok(MorkFootprint { bytes: actors::content_footprint(&source, assets_dir, notes)?, alignment: BLOCK_ALIGNMENT })
+        let measured = Self::content_source(self.cache.as_ref(), self.server, identity, content_dir)
+            .and_then(|source| actors::content_footprint(&source, assets_dir, notes));
+        let bytes = self.keep_detail(measured)?;
+        Ok(MorkFootprint { bytes, alignment: BLOCK_ALIGNMENT })
     }
 
     /// Loads the content into `block`, with its kinds when `assets_dir` is given; the failure says
@@ -860,18 +896,19 @@ impl CoreApi {
         assets_dir: Option<&Path>,
         notes: &mut CacheNotes,
     ) -> Result<(), ContentFailure> {
-        let source = Self::content_source(self.cache.as_ref(), identity, content_dir)?;
-        // SAFETY: from the caller.
-        unsafe { self.actors.load_content(block, len, &source, assets_dir, notes) }
+        let loaded = match Self::content_source(self.cache.as_ref(), self.server, identity, content_dir) {
+            // SAFETY: from the caller.
+            Ok(source) => unsafe { self.actors.load_content(block, len, &source, assets_dir, notes) },
+            Err(failure) => Err(failure),
+        };
+        self.keep_detail(loaded)
     }
 
     /// Gives the content block back, by the lifetime rule `mork_core_content_release` states: an
     /// error while any session is open or ending, as its world reads the palette and worldgen from
-    /// the block, and while the view shows a connect the net task may not have taken yet
-    /// (`Command::Connect`), which reads the identity from it.
+    /// the block. The net task reads nothing of it.
     pub fn release_content(&mut self) -> MorkResult {
-        let untaken = matches!(self.view.state, MorkConnState::Connecting | MorkConnState::Closing);
-        if self.replica.is_some() || self.view.session != MorkSessionState::Absent || untaken {
+        if self.replica.is_some() || self.view.session != MorkSessionState::Absent {
             return MorkResult::BadState;
         }
         self.actors.release_content();
@@ -926,12 +963,11 @@ impl CoreApi {
         }
         let content = self.actors.content().expect("`check_session` accepted the spec, which needs the content");
         // SAFETY: from the caller.
-        let session =
-            match unsafe { Session::init(block, len, spec, &announcement, &content.blocks, &content.worldgen) } {
-                Ok(session) => session,
-                Err(InitError::BadSpec) => return MorkResult::BadArgument,
-                Err(InitError::BadBlock) => return MorkResult::BadBlock,
-            };
+        let session = match unsafe { Session::init(block, len, spec, &content.blocks, &content.worldgen) } {
+            Ok(session) => session,
+            Err(InitError::BadSpec) => return MorkResult::BadArgument,
+            Err(InitError::BadBlock) => return MorkResult::BadBlock,
+        };
         // SAFETY: the one handle for this session; the block outlives it by the caller's promise.
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
@@ -1127,29 +1163,79 @@ impl CoreApi {
             && self.view.session == MorkSessionState::Absent
     }
 
-    /// Joins the server at `address`, which is judged against the held content: an error while
-    /// none is held.
+    /// Joins the server at `address`. It needs no content held: the join's content stage
+    /// (`AwaitingContent`) waits for the client to hold the server's.
     pub fn connect(&mut self, address: SocketAddr) -> MorkResult {
-        let Some(content) = self.actors.content().filter(|_| self.between_sessions()) else {
+        if !self.between_sessions() {
             return MorkResult::BadState;
-        };
+        }
         // Before the command, so a tick of the new session can never be wiped by it.
         self.shared.reset_ticks();
-        if !self.shared.send_command(Command::Connect { address, local: &content.identity }) {
+        if !self.shared.send_command(Command::Connect { address }) {
             return MorkResult::QueueFull;
         }
         self.start_view(MorkConnState::Connecting);
+        self.server = None;
+        MorkResult::Ok
+    }
+
+    /// Whether the held content is what the join's content stage waits for: the announced identity,
+    /// from `install` or from the server of the join.
+    fn held_content_matches(&self) -> bool {
+        let announced = self.view.announcement.content;
+        self.actors.held().is_some_and(|(identity, origin)| {
+            identity == announced
+                && match origin {
+                    ContentOrigin::Install => true,
+                    ContentOrigin::Server(server) => Some(server) == self.server,
+                }
+        })
+    }
+
+    /// Answers `AwaitingContent` once the held content matches: asks the server for a seat, and
+    /// the view shows `Connecting` until it welcomes the client or declines.
+    pub fn join(&mut self) -> MorkResult {
+        if self.runtime.is_none() || self.view.state != MorkConnState::AwaitingContent || !self.held_content_matches() {
+            return MorkResult::BadState;
+        }
+        if !self.shared.send_command(Command::Join) {
+            return MorkResult::QueueFull;
+        }
+        self.view.state = MorkConnState::Connecting;
+        self.view.held_content_matches = 0;
+        MorkResult::Ok
+    }
+
+    /// Answers `AwaitingContent` with the load's failure: declines the join for `reason`, telling
+    /// the server what the last failed content call kept (`keep_detail`); with no reason, gives the
+    /// join up as a disconnect does.
+    pub fn decline_join(&mut self, reason: Option<Decline>) -> MorkResult {
+        if self.runtime.is_none() || self.view.state != MorkConnState::AwaitingContent {
+            return MorkResult::BadState;
+        }
+        let Some(reason) = reason else {
+            return self.disconnect();
+        };
+        self.shared.tell_detail(self.kept_detail);
+        if !self.shared.send_command(Command::DeclineJoin(reason)) {
+            return MorkResult::QueueFull;
+        }
+        self.view.state = MorkConnState::Closing;
+        self.view.held_content_matches = 0;
         MorkResult::Ok
     }
 
     /// Leaves the session in an orderly way; the view shows `Closed` once the server has the goodbye.
     /// A join still under way is given up, as a server may never answer it, and so is one that
-    /// waits for the player to trust the server.
+    /// waits for the player to trust the server or for the client to hold the content.
     pub fn disconnect(&mut self) -> MorkResult {
         if self.runtime.is_none()
             || !matches!(
                 self.view.state,
-                MorkConnState::Connecting | MorkConnState::Connected | MorkConnState::Trusting
+                MorkConnState::Connecting
+                    | MorkConnState::Connected
+                    | MorkConnState::Trusting
+                    | MorkConnState::AwaitingContent
             )
         {
             return MorkResult::BadState;
@@ -1158,6 +1244,7 @@ impl CoreApi {
             return MorkResult::QueueFull;
         }
         self.view.state = MorkConnState::Closing;
+        self.view.held_content_matches = 0;
         MorkResult::Ok
     }
 
@@ -1246,6 +1333,8 @@ impl CoreApi {
         self.clock.hear(self.view.last_server_tick);
         self.view.clock_tick = self.clock.tick();
         self.view.sky = self.sky();
+        self.view.held_content_matches =
+            u8::from(self.view.state == MorkConnState::AwaitingContent && self.held_content_matches());
         if let Some(link) = &self.link {
             self.view.link = link.snapshot();
         }
@@ -1286,15 +1375,20 @@ impl CoreApi {
                     self.view.state = MorkConnState::Connected;
                 }
             }
+            // A question or a content stage the client gave the join up at is not shown: the
+            // runtime takes the disconnect as the answer, and says the join is closed.
+            Event::AwaitingContent | Event::Trust(Verdict::Asked) if self.view.state == MorkConnState::Closing => {}
+            Event::AwaitingContent => {
+                self.view.announcement = self.shared.announced();
+                self.server = self.shared.server();
+                self.view.state = MorkConnState::AwaitingContent;
+            }
             Event::Declined(reason) => {
                 self.view.announcement = self.shared.announced();
                 self.view.decline = reason.into();
                 self.view.decline_detail = self.shared.decline_detail();
                 self.view.state = MorkConnState::Declined;
             }
-            // A question the client gave the join up at is not shown: the runtime takes the
-            // disconnect as the answer, and says the join is closed.
-            Event::Trust(Verdict::Asked) if self.view.state == MorkConnState::Closing => {}
             Event::Trust(verdict) => {
                 self.view.trust = MorkTrust::of(verdict, self.shared.offered());
                 self.view.state =
@@ -1322,6 +1416,9 @@ impl CoreApi {
             Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
                 self.view.failure = failure;
+                if failure == MorkFailure::Cache {
+                    self.view.decline_detail = self.shared.decline_detail();
+                }
                 self.view.state = MorkConnState::Failed;
             }
             world => match &mut self.replica {
@@ -1352,6 +1449,7 @@ impl MorkView {
             input_lead_ticks: 0,
             player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
+            held_content_matches: 0,
             decline: MorkDecline::None,
             decline_detail: MorkDeclineDetail::NONE,
             trust: MorkTrust::NONE,

@@ -1040,7 +1040,7 @@ mod tests {
             // Slow enough to stall the player for longer than its queue of inputs is deep.
             content.world.load_ticks = 8;
         });
-        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let state = spawn_state(players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
@@ -1119,7 +1119,7 @@ mod tests {
     impl Builders {
         fn stepping(seats: usize) -> Self {
             let options = test_options(|content| content.players.spawn_spacing_voxels = 0);
-            let Block { shared, mut sim, .. } = Block::allocate(&options);
+            let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
             let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
             let actors = (0..seats)
                 .map(|seat| {
@@ -1220,7 +1220,7 @@ mod tests {
         let building = (0..).find_map(|plot| plot_building(test_worldgen(), seed, plot, 0)).expect("a building");
         let (x, z) = (i32::midpoint(building.min_x, building.max_x), i32::midpoint(building.min_z, building.max_z));
         let options = test_options(|content| (content.players.spawn_x, content.players.spawn_z) = (x, z));
-        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         // A post of glass on the roof, which stops an actor though light passes it, under mist, which stops neither.
         let post = building.roof + 3;
         for (y, name) in (building.roof + 1..=post).map(|y| (y, "glass")).chain([(post + 1, "mist")]) {
@@ -1378,7 +1378,7 @@ mod tests {
     #[test]
     fn what_a_client_lets_go_is_followed_no_longer_and_its_answer_is_dropped_where_it_is() {
         let options = test_options(|_| {});
-        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         sim.clients[0].seat = Seat::Occupied;
         let lane = &shared.lanes[0];
         let (kept, gone) = (ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0));
@@ -1438,7 +1438,7 @@ mod tests {
             capacity.answers_in_flight = slots;
             capacity.chunk_answers_in_flight = capacity.chunk_answers_in_flight.min(slots);
         });
-        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         let may: Vec<usize> = asks.iter().map(|&asked| asked.min(slots as usize)).collect();
         let most = asks.iter().copied().max().unwrap_or(0);
         let wants: Vec<Want> = (0..most)

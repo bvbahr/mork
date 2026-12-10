@@ -41,6 +41,10 @@ bool actors_scene_assets(const Options *options, bool wanted, bool world, const 
 bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
                        const MorkViewSettings *view);
 
+/* Has the crowd, not yet spawned, be of `kind` (crowd.h) from now on, as once the client holds a
+   server's content. */
+void actors_scene_rekind(ActorsScene *scene, uint32_t kind);
+
 /* One frame's actors, before the frame's passes, while a session holds them: the first call spawns
    them with their grid's low corner at `corner`. Then they are told what to do over `dt` seconds
    and composed as seen from `eye`, the player's own drawn as seen from its eyes when the camera is

@@ -69,11 +69,11 @@ pub struct ServerOptions {
     pub log: fn(fmt::Arguments<'_>),
 }
 
-/// The bytes the server allocates at start for `content` and kits of `spawn_kit`'s slots, which
-/// their capacities alone decide. The network runtime's and the transport's heap, and the threads'
-/// stacks, are not in it.
-pub fn block_bytes(content: &ServerContent, spawn_kit: &SpawnKit) -> usize {
-    Block::bytes(content, spawn_kit)
+/// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
+/// content's payload of `payload_bytes`, which the capacities and the payload's length alone
+/// decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
+pub fn block_bytes(content: &ServerContent, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
+    Block::bytes(content, spawn_kit, payload_bytes)
 }
 
 pub struct Server {
@@ -86,15 +86,16 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts the server, which proves to every client that it holds `key`.
-    /// Options the content's own checks refuse are refused here too, before anything starts: a
-    /// palette, a worldgen or a habitus the code cannot run.
-    pub fn start(options: ServerOptions, key: &Credential) -> io::Result<Self> {
+    /// Starts the server, which proves to every client that it holds `key`, and sends a client that
+    /// asks for its content `payload`, its shared content as `SharedContent::payload` gives it,
+    /// which the block keeps. Options the content's own checks refuse are refused here too, before
+    /// anything starts: a palette, a worldgen or a habitus the code cannot run.
+    pub fn start(options: ServerOptions, payload: &[u8], key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
-        let Block { shared, sim, workshops } = Block::allocate(&options);
+        let Block { shared, sim, workshops } = Block::allocate(&options, payload);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
             .thread_name(threads::NETWORK)
@@ -204,17 +205,37 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<JoinHan
     thread::Builder::new().name(name.to_owned()).spawn(body)
 }
 
+/// Accepts connections while a place among the joins in flight is free, and serves each in a task
+/// that holds that place until its join is admitted, declined or given up.
 async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
     loop {
         tokio::select! {
-            pending = listener.accept() => match pending {
-                Some(pending) => { tokio::spawn(serve_session(pending, shared.clone())); }
-                None => break,
-            },
+            place = shared.in_flight.acquire() => {
+                // Given back by the session's `InFlight`, which outlives this borrow.
+                place.expect("the semaphore is never closed").forget();
+                let in_flight = InFlight(shared.clone());
+                tokio::select! {
+                    pending = listener.accept() => match pending {
+                        Some(pending) => { tokio::spawn(serve_session(pending, in_flight)); }
+                        None => break,
+                    },
+                    () = shared.stopped() => break,
+                }
+            }
             () = shared.stopped() => break,
         }
     }
     listener.close().await;
+}
+
+/// A connection's place among the joins in flight (`capacity.joins_in_flight`), given back when
+/// dropped: once its join is admitted, declined or given up, or the session ends before.
+pub(crate) struct InFlight(pub(crate) Arc<Shared>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.in_flight.add_permits(1);
+    }
 }
 
 #[cfg(test)]
@@ -227,7 +248,8 @@ mod tests {
 
     /// Why `options` do not start a server, which they must not.
     fn start_error(options: &ServerOptions) -> String {
-        let error = Server::start(*options, &Credential::generate()).err().expect("the options are refused");
+        let payload = crate::block::test_shared().payload();
+        let error = Server::start(*options, payload, &Credential::generate()).err().expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }

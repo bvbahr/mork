@@ -11,11 +11,10 @@ use crate::protocol::Decline;
 pub struct DeclineContent {
     pub protocol_digest: String,
     pub worldgen_version: String,
-    pub structural_content: String,
-    pub full_content: String,
     pub server_full: String,
     pub asset_pack_missing: String,
     pub content_unusable: String,
+    pub content_mismatch: String,
 }
 
 impl DeclineContent {
@@ -30,11 +29,10 @@ impl DeclineContent {
         match decline {
             Decline::ProtocolDigest => named_text!(self, protocol_digest),
             Decline::WorldgenVersion => named_text!(self, worldgen_version),
-            Decline::StructuralContent => named_text!(self, structural_content),
-            Decline::FullContent => named_text!(self, full_content),
             Decline::ServerFull => named_text!(self, server_full),
             Decline::AssetPackMissing => named_text!(self, asset_pack_missing),
             Decline::ContentUnusable => named_text!(self, content_unusable),
+            Decline::ContentMismatch => named_text!(self, content_mismatch),
         }
     }
 }
@@ -61,11 +59,10 @@ mod tests {
         let said = |text: &str| DeclineContent {
             protocol_digest: text.to_owned(),
             worldgen_version: "x".to_owned(),
-            structural_content: "x".to_owned(),
-            full_content: "x".to_owned(),
             server_full: "x".to_owned(),
             asset_pack_missing: "x".to_owned(),
             content_unusable: "x".to_owned(),
+            content_mismatch: "x".to_owned(),
         };
         assert!(said("Der Server ist älter: 古い").validate().is_ok());
         // 128 two-byte characters are 256 bytes, one more than the client's field holds with its NUL.
@@ -80,10 +77,9 @@ mod tests {
         let full = DeclineContent {
             protocol_digest: "a".to_owned(),
             worldgen_version: "b".to_owned(),
-            structural_content: "c".to_owned(),
-            full_content: "d".to_owned(),
             asset_pack_missing: "e".to_owned(),
             content_unusable: "f".to_owned(),
+            content_mismatch: "g".to_owned(),
             server_full: String::new(),
         };
         let fields: Vec<_> = Decline::all().into_iter().map(|decline| full.named_text(decline)).collect();
@@ -92,11 +88,10 @@ mod tests {
             [
                 ("protocol_digest", "a"),
                 ("worldgen_version", "b"),
-                ("structural_content", "c"),
-                ("full_content", "d"),
                 ("server_full", ""),
                 ("asset_pack_missing", "e"),
-                ("content_unusable", "f")
+                ("content_unusable", "f"),
+                ("content_mismatch", "g")
             ]
         );
         let empty =

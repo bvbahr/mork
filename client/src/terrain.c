@@ -245,6 +245,11 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
     return light;
 }
 
+void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content)
+{
+    renderer->light = light_of(view, content);
+}
+
 bool terrain_supported(void)
 {
     return sg_query_backend() == SG_BACKEND_GLCORE && sg_query_features().compute;

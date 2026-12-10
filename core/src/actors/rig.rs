@@ -17,24 +17,35 @@ pub enum LoadError {
     Broken(String),
     /// The shared content asks for what the files, the ones its asset packs pin, do not hold: a model,
     /// a motions file or a clip they have not, a clip of another kind than its role plays, an eye
-    /// height the doll cannot have.
-    Unusable(String),
+    /// height the doll cannot have. `why` is the reason for the client's log, which may name the
+    /// file at fault where it lies; `told` is the same reason by the content's names alone, with no
+    /// folder or file of the client's, which a join declined for it tells the server.
+    Unusable { why: String, told: String },
 }
 
 impl LoadError {
+    /// The shared content's fault, for a reason that names nothing of the client's: the log and
+    /// the server are told the same.
+    pub fn unusable(why: String) -> Self {
+        Self::Unusable { told: why.clone(), why }
+    }
+
     /// The reason, whichever the fault.
     pub fn why(&self) -> &str {
         match self {
-            Self::Broken(why) | Self::Unusable(why) => why,
+            Self::Broken(why) | Self::Unusable { why, .. } => why,
         }
     }
 
-    /// The same fault, its reason behind `prefix`: the kind, file or clip it is about.
+    /// The same fault, its reason behind `prefix`: the kind or clip it is about, by the content's
+    /// names.
     #[must_use]
     pub fn prefixed(self, prefix: impl fmt::Display) -> Self {
         match self {
             Self::Broken(why) => Self::Broken(format!("{prefix}: {why}")),
-            Self::Unusable(why) => Self::Unusable(format!("{prefix}: {why}")),
+            Self::Unusable { why, told } => {
+                Self::Unusable { why: format!("{prefix}: {why}"), told: format!("{prefix}: {told}") }
+            }
         }
     }
 }

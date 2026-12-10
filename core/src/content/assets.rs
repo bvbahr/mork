@@ -9,6 +9,11 @@ mod validate;
 
 pub use validate::validate_release;
 
+/// The most asset packs content may want, and the bytes of an asset pack's name and a NUL: bounds of
+/// the content, so that a stamp, a log line and a decline's detail that name them stay short.
+pub const MAX_ASSET_PACKS: usize = 8;
+pub const ASSET_PACK_NAME_BYTES: usize = 33;
+
 /// `assets.json`: the release the art comes from, the digest of its manifest and the asset packs the game
 /// wants of it, each by its name to its archive's SHA-256, the digests the asset pin names; which of their
 /// models a kind is drawn as is the kind's (`KindContent::model`). Keyed by name, so it reads sorted

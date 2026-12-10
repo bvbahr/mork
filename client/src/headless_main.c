@@ -17,6 +17,20 @@
 
 constexpr unsigned PUMP_INTERVAL_MS = 1;
 
+/* What the visit's content stage loads with: the host's content folder, and no asset folder, as
+   this client draws nothing. */
+typedef struct {
+    Host *host;
+    const Options *options;
+} HeadlessHold;
+
+static bool hold_content(void *context, MorkContentIdentity identity, MorkDecline *decline, char *why,
+                         size_t why_bytes)
+{
+    const HeadlessHold *hold = context;
+    return host_hold_content(hold->host, hold->options, nullptr, identity, decline, why, why_bytes);
+}
+
 int main(int argc, char **argv)
 {
     if (!core_agrees()) {
@@ -50,10 +64,12 @@ int main(int argc, char **argv)
     Visit visit;
     /* Nobody watches it to be asked, so it trusts a server new to its player, as `ssh -o
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
-    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
+    HeadlessHold hold = { .host = &host, .options = &options };
+    visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false, hold_content,
+               &hold);
     /* A player given a walk holds its pitch from the start, and its keys from once the server steps
-       it and it stands (walk_script). A player given builds makes them from where it stands, looking down at the ground ahead unless given a
-       pitch, which a builder aims along. */
+       it and it stands (walk_script). A player given builds makes them from where it stands, looking
+       down at the ground ahead unless given a pitch, which a builder aims along. */
     Walk walk;
     walk_init(&walk, settings.turn_rate);
     Dig dig = {};

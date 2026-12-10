@@ -214,6 +214,9 @@ static UiStage stage_of(const UiWindow *ui, const Visit *visit)
         if (visit->failure == MorkFailure_Pins) {
             return UI_STAGE_KNOWN_SERVERS_UNUSABLE;
         }
+        if (visit->failure == MorkFailure_Cache) {
+            return UI_STAGE_CACHE_UNUSABLE;
+        }
         if (visit->trust.verdict == MorkTrustVerdict_Changed) {
             if (visit->forgotten) {
                 return UI_STAGE_FORGOTTEN;

@@ -14,7 +14,7 @@ use mork_capi::state::MorkConnState;
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
-use mork_core::net::test_peers::{join_and_stall, join_and_want};
+use mork_core::net::test_peers::{join_and_stall, join_and_want, want_content};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::AIR;
 use mork_core::world::sky::UNTOUCHED;
@@ -23,7 +23,7 @@ use mork_server::{Server, threads};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
 };
-use support::{Player, ScriptedClient, start_server, start_server_with, wait_for};
+use support::{Player, ScriptedClient, start_server, start_server_of, start_server_with, wait_for};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -74,7 +74,12 @@ const REMESH_PUMPS: u32 = 100;
 fn name_server_groups() {
     static NAMED: Once = Once::new();
     NAMED.call_once(|| {
-        name_groups(GroupNames { sim: threads::SIM, generation: threads::GENERATION, network: threads::NETWORK });
+        name_groups(GroupNames {
+            sim: threads::SIM,
+            generation: threads::GENERATION,
+            network: threads::NETWORK,
+            client_network: mork_capi::state::NET_THREADS,
+        });
     });
 }
 
@@ -455,4 +460,147 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     wait_for("the next client's answers", || server.stats().chunks_served, |&now| now == wanted);
     let after = owned_threads_allocations();
     assert_eq!(after, before, "the next client's answers were built in a buffer that had lost its room");
+}
+
+/// A set whose content a scenario's client holds none of, which it fetches from a server of it.
+const FETCHED: &str = "test-skewed";
+/// Joins the client gives the cache the server's entry in, after the join that fetched it, to see
+/// how far its net runtime's heap moves between joins that do the same.
+const CACHED_JOINS: usize = 5;
+/// Rounds of clients asking a server for its content, each a connection that asks and leaves.
+const FETCH_ROUNDS: usize = 3;
+const FETCHES_A_ROUND: usize = 4;
+const SETTLED_FOR: Duration = Duration::from_millis(100);
+const SETTLE_WITHIN: Duration = Duration::from_secs(10);
+
+/// The client's net runtime holds what a connection holds once it is welcomed, whatever the join's
+/// content stage did: the fetch's payload, read into the join's scratch, and what its one load
+/// parsed it into are freed before `Join` is sent (D-VJ4AJBXXRDPTBKNA, cache DESIGN part 4).
+#[test]
+fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
+    name_server_groups();
+    let server = start_server_of(FETCHED, |content| content);
+    let payload = i64::try_from(server.served.payload().len()).expect("a bounded payload");
+    // A player who trusts the server already, so that the measured client's first join is one
+    // connection, the fetch's, and not the one its question of trust leaves and the one after.
+    let player = Player::new();
+    {
+        let mut pinning = ScriptedClient::start_as(&player, None);
+        pinning.reach_content_stage(server.local_addr());
+        pinning.disconnect();
+        pinning.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    }
+    let mut client = ScriptedClient::start_as(&player, None);
+    // What each join's connection adds to the runtime's heap, from where the last one's had drained
+    // away to where the stage waits for the client's answer: the content is in the cache then, and
+    // no session's traffic moves the heap yet.
+    let stage_growth = |client: &mut ScriptedClient| {
+        let before = settled(Group::ClientNetwork);
+        client.reach_content_stage(server.local_addr());
+        let at_stage = group_live_bytes(Group::ClientNetwork);
+        client.disconnect();
+        client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+        at_stage - before
+    };
+    let fetched = stage_growth(&mut client);
+    assert_eq!(
+        server.server.stats().content_sent,
+        2,
+        "the measured client's first join fetched, on a cache of its own"
+    );
+    let cached: Vec<i64> = (0..CACHED_JOINS).map(|_| stage_growth(&mut client)).collect();
+    assert_eq!(server.server.stats().content_sent, 2, "the later joins found it in the cache");
+    let largest = *cached.iter().max().expect("cached joins");
+    client.enter(server.local_addr());
+    assert_eq!(client.view().state, MorkConnState::Connected, "a join from the stage measured is welcomed");
+    println!(
+        "a join's connection grew the client's net runtime by {fetched} bytes to its content stage after a fetch \
+         of {payload}, by {cached:?} with the content in the cache"
+    );
+    // A scratch kept at the payload's room, or what the load parsed it into, would hold the fetched
+    // join's heap a payload or more above a join from the cache. The joins from the cache differ by
+    // up to about two thousand bytes among themselves, as the transport's buffers fall, so the
+    // fetched join is held to the largest of them, give or take a quarter payload: a kept payload
+    // is past that even from the smallest.
+    assert!(
+        fetched - largest < payload / 4,
+        "the fetch left {} bytes on the client's net runtime past the largest join from the cache ({cached:?})",
+        fetched - largest
+    );
+}
+
+/// The live bytes of `group` once they hold still for `SETTLED_FOR`: a closed connection's state
+/// drains from the runtime a while after the close.
+fn settled(group: Group) -> i64 {
+    let started = Instant::now();
+    let mut last = group_live_bytes(group);
+    loop {
+        std::thread::sleep(SETTLED_FOR);
+        let now = group_live_bytes(group);
+        if now == last {
+            return now;
+        }
+        assert!(started.elapsed() < SETTLE_WITHIN, "the {group:?} heap never held still");
+        last = now;
+    }
+}
+
+/// Serving content is sending the payload from the server's block: the sim and the generation
+/// threads allocate nothing while clients fetch it, and the network runtime's heap, which holds
+/// each connection's buffers while it lasts, does not grow round after round of fetches.
+#[test]
+fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap() {
+    name_server_groups();
+    let server = start_server_of(FETCHED, |content| content);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let payload = server.served.payload().len();
+    let mut ended = 0;
+    let address = server.local_addr();
+    // A round's fetches at once, each its own connection that asks and leaves, so that the round
+    // waits out one connection's draining and not each in turn.
+    let mut round = || {
+        runtime.block_on(async {
+            let mut fetches = tokio::task::JoinSet::new();
+            for _ in 0..FETCHES_A_ROUND {
+                let player = Player::new().key();
+                fetches.spawn(async move {
+                    let stage = want_content(address, &player, 1).await.expect("the content stage");
+                    assert_eq!(stage.payloads, [payload]);
+                    stage.leave().await;
+                });
+            }
+            while let Some(fetched) = fetches.join_next().await {
+                fetched.expect("a fetch did not panic");
+            }
+        });
+        ended += FETCHES_A_ROUND as u64;
+        wait_for("the round's sessions to end", || server.server.stats(), |stats| stats.sessions_ended_lost == ended);
+        settled(Group::Network)
+    };
+    // The first rounds size what the runtime keeps for connections that come and go: its heap steps up
+    // once, in the second, by a buffer reaching the size it then keeps.
+    round();
+    round();
+    let before = owned_threads_allocations();
+    let network_before = group_allocations(Group::Network);
+    let floors: Vec<i64> = (0..FETCH_ROUNDS).map(|_| round()).collect();
+    let after = owned_threads_allocations();
+    let stats = server.server.stats();
+    println!(
+        "{} fetches of {payload} bytes: the sim made {} allocations, the generation threads {}; the network \
+         runtime's live bytes, settled after each round, {floors:?}",
+        stats.content_sent,
+        after.0 - before.0,
+        after.1 - before.1
+    );
+    assert_eq!(stats.content_sent, ((FETCH_ROUNDS + 2) * FETCHES_A_ROUND) as u64);
+    assert!(group_allocations(Group::Network) > network_before, "the network group was never counted");
+    assert_eq!(after, before, "a thread that owns the world allocated while content was served");
+    // A copy of the payload kept per fetch would raise the settled heap by a payload a fetch.
+    let grown = floors.last().expect("rounds") - floors.first().expect("rounds");
+    assert!(
+        grown < i64::try_from(payload / 2).expect("a bounded payload"),
+        "the network runtime's settled heap grew by {grown} bytes over {} fetches: {floors:?}",
+        (FETCH_ROUNDS - 1) * FETCHES_A_ROUND
+    );
 }
