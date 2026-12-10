@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Proves the scripts' side of the measurement law, whose rules the harness's own tests prove
 # (tools/harness): that a bundle refuses a build other than its caller's, and a checkout that moved
-# since its build; that a frame run is
-# judged void before anything fails it (frames_judge), while evidence, which measures nothing
+# since its build; that a frame run is judged void before anything fails it (frames_judge), while
+# evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
@@ -523,8 +523,8 @@ logs_held fail "a measurement's logs with no stamp" bench - "" ""
 # CARGO_TARGET_DIR of the caller's, and whose bundle is a stand-in's: this checkout's run scripts,
 # whose client-test leaves logs in run/ and a shot after them, as a real run's are fetched. That
 # bundle refuses any identity but the one the build recorded, so every deploy here shows deploy
-# giving bundle.sh the identity its build recorded. Its target is a stand-in ssh that runs the command lines here, in a folder of the test's as the
-# target's home, and that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream
+# giving bundle.sh the identity its build recorded. Its target is a stand-in ssh that runs the
+# command lines here, in a folder of the test's as the target's home, and that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream
 # short with ssh's success, so only the extraction here sees it; lost brings it whole and fails as a
 # dropped connection does. Both harnesses are this checkout's, built in its own cargo tree: bundle-run.sh
 # unsets CARGO_TARGET_DIR, which would build a second harness in the checkout's target/, outside the build.
@@ -574,8 +574,8 @@ deployed_with() {
     want=$1 what=$2 fetch=$3 ran=$4
     shift 4
     status=0
-    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" \
-        MORK_MEASURE_LOCK='' \
+    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
+        MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
         MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
         MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \
         "$checkout/scripts/deploy.sh" deploy-test client-test > "$work/out" 2>&1 || status=$?
