@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - In a play run the window client looks with the mouse under pointer lock, the OS cursor hidden while locked; a key or focus loss frees the pointer for the UI
   - Sensitivity (and invert, if any) is a content value in the client's controls, bounds-checked
@@ -38,7 +39,7 @@ Pointer lock, a sensitivity setting; the owner judges the feel.
 
 
 ## Next
-CI on task/mouse-look, then the lead's review and merge; the owner judges the feel on the demo.
+Held for the owner's play on main (f8c91a09): feel, pointer cases, lock on click or entry, on /opt/coding/share/mork/drive-calls/2026-12-10-mouse-look/2026-12-10-mouse-look.ask.json. On the answers: tune content if asked, finalize and close
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,15 +56,15 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
+     - [x] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: B-VXMLRC5DXCKQLQL7 gains the free-pointer key (`FREE_POINTER_KEY`, Escape, window_main.c) among the keys to move to content; key_code names no Escape yet
-- [ ] backlog: on X11 a scroll while the pointer is held repeats the last mouse movement's turn: sokol's `_sapp_x11_on_genericevent` (pin 53d67d8a and master) neither zeroes dx/dy nor skips raw events without valuators 0 and 1; fix upstream and bump the pin, or carry a patch once deps.sh can (confirm in play first)
-- [ ] backlog: keys held when the window loses focus stay held, as no key-up comes; pointer lock makes alt-tab mid-walk likelier (review N3)
-- [ ] backlog: Escape is taken even while the pointer is free, so whoever gives it a second meaning moves the pointer's use of it (review N2); belongs with B-VXMLRC5DXCKQLQL7's key table
-- [ ] backlog: `full_turn_counts` is in raw device counts, which differ between a mouse and an X11 touchpad, and Windows under Remote Desktop reports absolute raw positions sokol marks untested (review N4, N5); a note for whoever tunes the mouse per device
-- [ ] perf: the mouse adds a few multiplies and adds per move event and one flag call per frame, no allocation and no frame work to measure; no gap
+- [x] backlog: B-VXMLRC5DXCKQLQL7 gains the free-pointer key (`FREE_POINTER_KEY`, Escape, window_main.c) among the keys to move to content; key_code names no Escape yet
+- [x] backlog: on X11 a scroll while the pointer is held repeats the last mouse movement's turn: sokol's `_sapp_x11_on_genericevent` (pin 53d67d8a and master) neither zeroes dx/dy nor skips raw events without valuators 0 and 1; fix upstream and bump the pin, or carry a patch once deps.sh can (confirm in play first)
+- [x] backlog: keys held when the window loses focus stay held, as no key-up comes; pointer lock makes alt-tab mid-walk likelier (review N3)
+- [x] backlog: Escape is taken even while the pointer is free, so whoever gives it a second meaning moves the pointer's use of it (review N2); belongs with B-VXMLRC5DXCKQLQL7's key table
+- [x] backlog: `full_turn_counts` is in raw device counts, which differ between a mouse and an X11 touchpad, and Windows under Remote Desktop reports absolute raw positions sokol marks untested (review N4, N5); a note for whoever tunes the mouse per device
+- [x] perf: the mouse adds a few multiplies and adds per move event and one flag call per frame, no allocation and no frame work to measure; no gap
 
 ## Log
 - 2026-12-10 initialized
@@ -73,3 +74,4 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 - 2026-12-10 pi review's fixes: the eye faces the walk's own facing, a refused pointer is said once, the limits recorded
 - 2026-12-10 CI 48632373330 green on 85ad277f, linux after one rerun past B-NX7QXJ3SLDLTOPVP
 - 2026-12-10 the verify's fixes: the walk takes the server's facing at the join, heading_radians gone, the pointer watch by time; CI 48637394611 green
+- 2026-12-10 merged f8c91a09 (check + suite green on the merge); harvest recorded: B-64ZSMWMD5FLKFPLA, B-GNGCRCL62SKUF27Q, B-C6LMKZAYII7TLV4Q, a note on B-VXMLRC5DXCKQLQL7
