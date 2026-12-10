@@ -126,9 +126,10 @@ until task 4 the tracer's F9 is fixed in `window_main.c`.
   measures it.
 - **The GPU timer** already runs in every windowed run, play included (`window_main.c#init`); the slice adds nothing
   to it.
-- **Writing a profile** stalls the frame that asked for it, on the main thread, for as long as the file takes. The row
-  after it is marked as the capture's, so the stall is never read as the game's. It follows the window it captured, so
-  it cannot be in it.
+- **Writing a profile** stalls a frame on the main thread for as long as the file takes. The key's profile is written
+  as the frame after the asking one begins, so it holds the asking frame whole and the stall falls in the row after
+  the capture, the one under way in the file; that row is marked as the capture's, so the stall is never read as the
+  game's. It follows the window it captured, so it cannot be in it.
 - **Memory:** the ring's rows, stated with the process block's footprint, and bounded by the rows the content keeps
   (`MorkProfiling::frames_kept`, at most `MAX_FRAMES_KEPT`). A row has a cell for every timing from the first task, so
   the core's and the workers' timings (task 2) add no bytes; the heap's counts (task 3) add a few words. At the base

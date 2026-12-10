@@ -24,7 +24,8 @@ churn).
   - Changes: the pump's and the actors' pump's durations fill the row as they are recorded; the workers' job timings
     (worker, mesh, column, light, and the two latencies) enter it as the difference of their running totals between
     frames (`core/src/metrics.rs`, `core/src/workers.rs`), read without summing a histogram's buckets; the file names
-    how many frames the GPU's figures trail by (`client/src/gpu.c`) and marks the row after a capture.
+    how many frames the GPU's figures trail by (`client/src/gpu.c`) and marks the row after a capture, the frame
+    the key's profile is written in as it begins.
   - Shown by: a core test that jobs finished between two boundaries land in that row and no other; a test that a
     measured window's open leaves no row from before it; the profile of a play run has a column for every timing
     that counted.

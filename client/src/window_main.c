@@ -674,8 +674,13 @@ static void write_profile(MorkProfileCause cause)
 
 static void event(const sapp_event *event)
 {
-    if (event->type == SAPP_EVENTTYPE_KEY_DOWN && event->key_code == PROFILE_KEY && !event->key_repeat) {
-        app.profile_asked = true;
+    /* The profile key is the capture's alone: neither the UI nor the walk sees it go down or up. A
+       client whose core did not start has no frames to write. */
+    bool key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
+    if (key && event->key_code == PROFILE_KEY) {
+        if (event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat && app.host.core != nullptr) {
+            app.profile_asked = true;
+        }
         return;
     }
     /* The UI takes input only while a screen with buttons is up; otherwise every event is the
@@ -788,6 +793,12 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
+    /* A profile asked for last frame is written as this one begins: it holds that frame whole, and
+       its stall falls in this frame's row, the row after the capture, never in a captured one. */
+    if (app.profile_asked) {
+        app.profile_asked = false;
+        write_profile(MorkProfileCause_Key);
+    }
 
     MorkResult pumped = mork_core_pump(core);
     const MorkView *view = mork_core_view(core);
@@ -869,10 +880,6 @@ static void frame(void)
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
         report_window(core, view);
     }
-    if (app.profile_asked) {
-        app.profile_asked = false;
-        write_profile(MorkProfileCause_Key);
-    }
 }
 
 static void cleanup(void)
@@ -894,6 +901,7 @@ static void cleanup(void)
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
     }
+    /* A play run that failed writes one too: the frames up to the failure are the ones to send. */
     if (app.host.core != nullptr && for_play()) {
         write_profile(MorkProfileCause_Quit);
     }
