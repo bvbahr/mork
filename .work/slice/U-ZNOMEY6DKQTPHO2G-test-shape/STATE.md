@@ -68,7 +68,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-PLAN step 3, growth gated and visible. The owner's two calls from step 2 (the count and report markers; who moves players_limit's window) are on drive-calls/2026-12-10-test-shape-markers (dert shelf); they do not block step 3. Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
+Step 3 is done on slice/test-shape (ceca65f1, CI 48608549796 green); its pi review (review-step3.md: 0 Must, 6 Should, 8 Nit) waits for fixes on the branch when a coder slot frees; then merge. Fix S1-S6; N1-N8 where cheap, else Harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
