@@ -17,7 +17,8 @@ level `falloff^(15 - level)` bright, no lit level below `floor`, and level 0 bla
 | encoded, even curve (option B) | 0.53 | 0.47 | 0.27 | 0.13 | 0.07 | 0 |
 
 - **The last step is the cliff.** Across the glowstick's seven lit voxels the picture falls only from 0.49 to
-  0.24, about 0.035 a voxel, then drops 0.24 to black in one step: the last step is seven times any other. The pool
+  0.24, about 0.035 a voxel, then drops 0.24 to black in one step: about seven times the average step (the inner
+  steps run from 0.026 to 0.048, so five to nine times each). The pool
   reads as flat blocks of one tone cut out of black, which is the owner's shot. The floor (0.04 linear) adds to it:
   any level above 0, an interpolated 0.01 too, draws at least the floor, so the cut lands where a level reaches
   exactly 0.
@@ -53,14 +54,26 @@ camera until the carrier stands still.
   curve's content are unchanged in meaning.
 - Look: the staircase and the strip at the pool's edge go; the pool stays flat (0.49 to 0.24) and its last voxel
   still drops from 0.24, now over half a voxel to a voxel. Less change than the owner asked for.
+- Brighter than the sim: each corner is the brightest voxel around it, so the pool draws about half a level
+  brighter than the sim and fades across one voxel the sim calls unlit. The rule allows brighter; unlit places stay
+  black but for that one-voxel fade at a pool's edge.
 - Cost risk: the carried loop is terrain's main cost under lights (D-U7L7SO3U36QOEKYE, L-QT67UVKE6JXLTGUE). Nine
-  reads for four, about +0.5 to 1.5 ms terrain p99 a view-covering grid (estimate): one carrier stays inside, seven
-  carriers (two merged grids) likely pass the 7 ms terrain budget. The way to keep four reads is a corner grid: the
-  light job publishes, in place of the voxel grid, each lattice vertex as the brightest of its eight voxels (side
-  + 1 a side, about 9 % more bytes a slot), and the shader blends the square's four corners. The actors can blend the
-  same corners, which are never below the voxel they surround, and merging still works, since a maximum of corner
-  grids is the corner grid of the maximum. The eight voxels include voxels behind the face, which can only brighten:
-  near a one-voxel slab, light shows up to half a voxel past the slab's edge.
+  reads for four, about +0.5 to 1.5 ms terrain p99 a view-covering grid (estimate): one carrier stays inside; seven
+  carriers draw as two merged grids, +1 to 3 ms, probably past the 7 ms terrain budget, which they already sit at,
+  and the 14 ms GPU budget with it. The prototype is the shader as it would ship, so it is measured before anything
+  else is built.
+- The fallback that keeps four reads is a corner grid: the light job publishes, in place of the fine voxel grid
+  (side 29), each lattice vertex as the brightest of its eight voxels (side 30), and the shader blends the square's
+  four corners. The pooled copies stay. A carried light grows from 28,276 to 30,887 bytes: the session block's 31
+  slots of three buffers from 2.63 to 2.87 MB (+244 KB, aligned), the GPU's grids and their staging copy from 1.75
+  to 1.92 MB (+162 KB). The actors can blend the same corners, which are never below the voxel they surround, and
+  merging still works, since a maximum of corner grids is the corner grid of the maximum; the light job, the actor
+  shader, and the merge and never-darker tests change with it.
+- The corner grid's spill: a vertex on a face's plane takes the four voxels of the solid layer too, unlike the mesh's
+  corners, which take only the voxels in front. Those are 0 in a carried grid but for open voxels past a slab's edge,
+  which light from the slab's other side reaches. Under a one-voxel slab the vertex at the rim so takes the light
+  from above, and the square beside the rim blends it to the next vertex: up to one voxel past the edge, fading
+  (brighter only). A sealed wall never leaks: the vertices on its far side touch only the wall and the layer beyond.
 
 ### B. even: a light curve of even steps on screen (curve shape, content values)
 
@@ -69,19 +82,29 @@ camera until the carrier stands still.
   curve's exponent; the prototype fixes it at the gamma).
 - Look: the glowstick's pool runs from 0.53 at the carrier to 0.07 at its seventh voxel and on to black by equal
   steps: a lit core fading out. The moon under open sky is a little darker (0.27 for 0.33); caves by day darker at
-  low levels, about the same above 6.
+  low levels. Mid levels, such as torch-lit rooms and dusk, get a little brighter: levels 8 to 13 by up to 0.065
+  (level 10: 0.67 for 0.60).
 - Cost: none (a power for an exponential).
-- Never darker: the check and the CPU tests judge against the same curve, so the rule holds; but level 1 now draws
-  at 0.07 encoded, near black on most screens. The sim says such a voxel is lit; when perception lands (slice 12) it
-  should judge "seen" from the same curve (a threshold level), or the picture would hide what the game exposes, the
-  reason the rule exists. The owner's call.
+- Never darker: the rule as tested compares light levels (`light.rs`, the `mesh.rs` tests), so it passes under any
+  curve. Its purpose, that you never look hidden while the game counts you lit, is not met at levels 1 and 2, which
+  now draw at 0.07 and 0.13 encoded, near black on most screens.
+- The curve is not shared: `view.json` is each client's local file (`core/src/content/view.rs`, `LocalFile`), and the
+  server never has it. Perception (slice 12) can so not judge by "the curve the player sees"; its threshold of "seen"
+  can only be a light level in shared content, chosen against the shipped curve. The night slice moved `sky.level`
+  out of `view.json` for the same reason (its DESIGN, Records). Whether the exponent follows is the question of what a
+  player may adjust, B-JY4HKYVLDYMUESVT's; this task leaves it local.
+- The exponent is a dial between the cliff and the dim end. At 1.5 (`looks/even15-smooth.diff`, shot beside C on the
+  sheet), level 1 draws at 0.16 with no floor, a first step two thirds of today's 0.24 cliff, and the glowstick's
+  eye at 0.65 against 0.53. The owner's call (`dim-end`).
 
 ### C. even + smooth (B and A's corner blend): recommended
 
 - Look: a round, soft pool around the carrier on the pad and up the tunnel's walls, no steps across squares and none
-  at the edge, black beyond (unlit-black kept). The carrier, seen by another player, reads as the source of a glow.
-- Cost: B's (none) plus A's corner blend. The blend ships in the shader first and is measured; the corner grid
-  comes in only if seven carriers miss the terrain budget.
+  at the edge, black beyond but for A's one-voxel fade. The carrier, seen by another player, reads as the source of
+  a glow.
+- Cost: B's (none) plus A's corner blend. The prototype's shader is measured first; the corner grid comes in only
+  if seven carriers miss the terrain or GPU budget, and its slab-edge spill goes to the owner as a shot before it
+  merges.
 - What to measure on the reference machine (the lead's runs): glow's frame run (one carrier) and the seven-carrier
   crowd run that task/grid-gpu judged, terrain and GPU p99 against main, ten interleaved runs; the light job's time
   if the corner grid lands in the core.
@@ -91,7 +114,7 @@ camera until the carrier stands still.
 - C, and sky light is never drawn below level 1, in the sky's hue: every unlit place is a faint moon blue, so the
   glowstick's pool fades to near black instead of black.
 - It goes against the owner's unlit-black call (always) and D-DN5S2O3ILYK6OQWP's "night is black without light", and
-  it lifts unlit caves by day too. Under B's curve one level is 0.07 of full brightness, so in the shots it hardly
+  it lifts unlit caves by day too. Under B's curve one level is 0.07 encoded, so in the shots it hardly
   differs from C; a floor that shows would take two or three levels. It is shown only so the owner sees what a floor
   buys. Cost: none.
 
@@ -100,7 +123,10 @@ camera until the carrier stands still.
 - The curve: `view.json`'s `light` takes the curve's exponent in place of `falloff` and `floor`, bounded at load
   (`core/src/content/view.rs`), carried to the client (`capi/src/settings.rs`, `client/src/sky.c#light_curve`), drawn
   by `client/src/sky.h`'s `brightness`. The prototype fixes the exponent at the display's gamma, which makes each
-  level one equal step on screen, but as a value someone may want different it belongs in content.
+  level one equal step on screen, but as a value someone may want different it belongs in content. That content
+  is local, each client's own, until B-JY4HKYVLDYMUESVT says otherwise.
+- The threshold: under the perception-threshold answer, a decision record now that amends D-DN5S2O3ILYK6OQWP, the
+  rule's purpose met at the dim end by a level in shared content that slice 12's perception reads.
 - The blend: `client/src/terrain.c`'s `carried_light`, fine faces only (coarse faces keep their pooled cells).
 - The proof: `core/src/world/mesh.rs`'s `carried_picture` copies the shader line by line and holds the face to the
   grid in front of it at points across each square and on its edges. The copies change with the shader, and that test
@@ -116,7 +142,9 @@ judge nothing. The cost is the reference machine's to measure, once the owner ha
 ## Owner's call
 
 The sheet `drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json` on the mork shelf holds the shots and
-three questions. `look`: which look we build (C recommended). `dim-end`: how the picture stays honest once level 1
-draws near black (recommended: perception judges "seen" from the same curve, by a threshold in content, slice 12).
-`blend-cost`: how the corner blend reaches the GPU (recommended: nine reads in the shader, measured, and the corner
-grid only if seven carriers miss the terrain budget).
+three questions, checked through pi. `look`: which look we build (C recommended). `dim-end`: how the picture stays
+honest once level 1 draws near black (recommended: perception counts a voxel as seen from a threshold level in
+shared content, chosen against the shipped curve, slice 12; or the exponent at 1.5, or a visible floor).
+`blend-cost`: how the corner blend's cost is settled (recommended: measure the prototype on the reference machine,
+terrain against 7 ms and GPU against 14 ms; ship the shader blend if it fits, else the corner grid, with a shot of
+its spill first).
