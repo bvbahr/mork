@@ -1,6 +1,5 @@
 ---
 created: 2026-12-10
-needs: owner
 ---
 
 # B-UZ6JVOUIAQ6NFHTB A griefer can close the server to new players by walling seat 0's spawn
@@ -14,3 +13,4 @@ Owner's call (needs: owner). Options:
 - search wider;
 - limit how high anyone may build over a spawn row.
 Also: `stand` now treats the world's floor as no ground, so a content world with no ground at all would decline every join.
+- owner 2026-12-10 (drive-calls/2026-12-10-spawn-walled): next-seat; task/spawn-next-column builds it, closes this at its merge
