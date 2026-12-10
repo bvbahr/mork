@@ -24,10 +24,11 @@
 typedef struct TerrainLight {
     /* Where the fog starts and where it hides everything, in metres. */
     float fog[4];
-    /* The light curve's falloff and floor, an occluded corner's share, and the brightest level. */
-    float curve[4];
+    /* The light curve, an occluded corner's share in its own slot. */
+    LightCurve curve;
     /* Each face's share, by face; two vec4s. */
     float faces[8];
+    /* Each block kind's colour, in linear terms. */
     float colours[MORK_BLOCK_KINDS][4];
 } TerrainLight;
 

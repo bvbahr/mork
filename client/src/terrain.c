@@ -106,14 +106,16 @@ static const char *const TERRAIN_VS =
    (D-DN5S2O3ILYK6OQWP). Sky light is drawn at its level scaled by the sky's, in the sky light's hue,
    block light at its own in white, and the picture takes the brighter channel by channel: under
    white sky light that is the brighter level's, and a light colour of full value never darkens the
-   level. Occlusion and the face's share then scale the brightness by content's factors, which shade
-   the face without changing the level. Colours are sRGB; light scales them in linear terms. */
+   level. Where block light is at least the sky's level, no channel of the sky's can pass it, so its
+   brightness alone is drawn and the curve is evaluated once. Occlusion and the face's share then
+   scale the brightness by content's factors, which shade the face without changing the level. A
+   place of no light is black, and fog leaves it black (SKY_GLSL's `fade`). Colours are given in
+   linear terms, converted once (`light_of`, `sky_uniforms`); the target is sRGB. */
 static const char *const TERRAIN_FS =
     "#version 430\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
     /* An open corner's occlusion: the most its two bits hold. */
     "const float OPEN = 3.0;\n"
-    "const float GAMMA = 2.2;\n"
     SKY_GLSL
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
@@ -125,14 +127,18 @@ static const char *const TERRAIN_FS =
     "flat in uint v_face;\n"
     "out vec4 frag;\n"
     "void main() {\n"
-    "  vec3 sky_lit = brightness(curve, v_light.x * sky.w) * pow(sky_light.rgb, vec3(GAMMA));\n"
-    "  vec3 light = max(sky_lit, vec3(brightness(curve, v_light.y)));\n"
+    "  float sky_level = v_light.x * sky.w;\n"
+    "  float level = max(sky_level, v_light.y);\n"
+    "  float bright = brightness(curve, level);\n"
+    "  vec3 light = v_light.y >= sky_level\n"
+    "    ? vec3(bright)\n"
+    "    : max(bright * sky_light.rgb, vec3(brightness(curve, v_light.y)));\n"
     "  float open = mix(curve.z, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
-    "  vec3 albedo = pow(colours[min(v_block, KINDS - 1u)].rgb, vec3(GAMMA));\n"
+    "  vec3 albedo = colours[min(v_block, KINDS - 1u)].rgb;\n"
     "  vec3 lit = pow(albedo * light * (open * face), vec3(1.0 / GAMMA));\n"
     "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
-    "  frag = vec4(mix(lit, sky.rgb, fogged), 1.0);\n"
+    "  frag = vec4(fade(lit, level, fogged), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */
@@ -217,10 +223,16 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
 {
     TerrainLight light = {
         .fog = { view->fog_start_m, view->fog_end_m },
-        .curve = { view->light_falloff, view->light_floor, view->light_occluded, (float)view->max_light },
+        .curve = light_curve(view, view->light_occluded),
     };
     memcpy(light.faces, view->light_faces, sizeof view->light_faces);
-    memcpy(light.colours, content->block_colours, sizeof content->block_colours);
+    /* In linear terms, once, as the fragment stage lights them. */
+    for (size_t kind = 0; kind < MORK_BLOCK_KINDS; kind++) {
+        for (size_t channel = 0; channel < 3; channel++) {
+            light.colours[kind][channel] = linear(content->block_colours[kind][channel]);
+        }
+        light.colours[kind][3] = content->block_colours[kind][3];
+    }
     return light;
 }
 

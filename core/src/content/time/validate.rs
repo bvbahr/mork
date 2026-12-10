@@ -39,11 +39,12 @@ fn validate_hour(what: &str, hour: f64) -> Result<(), String> {
     hour_ms(hour).map(drop).map_err(|why| format!("{what} {why}"))
 }
 
-/// `hour` as the whole milliseconds into the day it names, rounded, or why it names none: once
-/// rounded it is at least 0 and under 24 hours.
+/// `hour` as the whole milliseconds into the day it names, rounded, or why it names none: as written
+/// and once rounded it is at least 0 and under 24 hours, so that neither an hour just before
+/// midnight nor one just below 0 rounds into the day.
 pub fn hour_ms(hour: f64) -> Result<u32, String> {
     let ms = (hour * 3_600_000.0).round();
-    if (0.0..f64::from(MS_PER_DAY)).contains(&ms) {
+    if (0.0..24.0).contains(&hour) && (0.0..f64::from(MS_PER_DAY)).contains(&ms) {
         // Whole and within a u32, so exact.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         Ok(ms as u32)

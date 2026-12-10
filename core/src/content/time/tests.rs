@@ -44,6 +44,10 @@ fn a_time_out_of_its_bounds_is_refused_with_its_key_and_value() {
     let rounded = refusal(|time| time["day"]["phases"]["t:dusk"]["at_hour"] = 23.999_999_99.into());
     assert_eq!(rounded, "day phase t:dusk: at_hour 23.99999999 is no time of day: 0 <= hours < 24");
     assert_eq!(hour_ms(23.999_999), Ok(MS_PER_DAY - 4));
+    // Below midnight as written, though it rounds to 0.
+    let negative = refusal(|time| time["day"]["phases"]["t:dusk"]["at_hour"] = (-0.000_000_01).into());
+    assert_eq!(negative, "day phase t:dusk: at_hour -0.00000001 is no time of day: 0 <= hours < 24");
+    assert_eq!(hour_ms(-0.0), Ok(0));
     let level = refusal(|time| time["day"]["phases"]["t:dusk"]["sky_level"] = 16.into());
     assert_eq!(level, "day phase t:dusk: sky_level 16 is outside 0..=15");
 }

@@ -23,8 +23,8 @@ typedef struct ActorLighting {
     /* A face's share of full brightness from the sun square to it, and from the sky looking down
        and up. */
     float shares[4];
-    /* The terrain's light curve: its falloff and floor, unused, and the brightest level. */
-    float curve[4];
+    /* The terrain's light curve, its own slot unused. */
+    LightCurve curve;
 } ActorLighting;
 
 typedef struct ActorsRenderer {
