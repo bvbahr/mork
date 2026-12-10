@@ -483,12 +483,17 @@ pub enum Message {
     },
     /// What the player wants for one tick: `seq` counts the client's inputs from 1, and `tick` is
     /// the server tick it is made for. The sim applies it at that tick's start, or at the next
-    /// if that has passed, or refuses it when it is too far ahead. `build` is the block the player
-    /// breaks or places as that tick begins, which the server makes of the world or ignores.
+    /// if that has passed, or refuses it when it is too far ahead. `hand` is the kit slot the
+    /// player takes into the hand as that tick begins, sent only when the player chooses, so that
+    /// the hand a character keeps is the server's and no client has to know it; which slots there
+    /// are is the content's to say. A sender holds it below `u8::MAX`, the one slot the wire has no
+    /// byte for, which no kit comes near (`content::MAX_KIT_SLOTS`). `build` is the block the player breaks or places as that tick
+    /// begins, which the server makes of the world or ignores.
     Input {
         seq: u32,
         tick: u64,
         input: MoveInput,
+        hand: Option<u8>,
         build: Option<Build>,
     },
     /// The join declined: by the server to a `Hello` it cannot serve or a `Join` it has no seat for,
@@ -640,7 +645,7 @@ impl Tag {
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
             Self::Welcome => 4 + 8 + 8 + 2 + 4 + 8,
-            Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + BUILD_BYTES,
+            Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
@@ -854,6 +859,12 @@ pub fn shared_content_in(bytes: &[u8]) -> Option<&[u8]> {
     let payload = reader.take(len)?;
     reader.0.is_empty().then_some(payload)
 }
+
+/// An input's hand: 0 when it chooses none, else the kit slot it chooses plus one, as an actor's
+/// wielded item is 0 for an empty hand. Every byte decodes: whether a slot is in the kit is the
+/// content's to judge.
+const HAND_BYTES: usize = 1;
+const NO_HAND: u8 = 0;
 
 /// An input's build: what it does, its voxel, the block it places and the look it was aimed along.
 /// What a build does not name is carried zeroed, so that an input's length is the tag's.
@@ -1114,7 +1125,7 @@ impl Message {
                 out.put_i16_le(i16::try_from(edit.top).expect("a height is inside the world"));
                 out.put_u64_le(edit.hash);
             }
-            Self::Input { seq, tick, input, build } => {
+            Self::Input { seq, tick, input, hand, build } => {
                 out.put_u32_le(*seq);
                 out.put_u64_le(*tick);
                 out.put_i8(input.forward);
@@ -1122,6 +1133,10 @@ impl Message {
                 out.put_u16_le(input.yaw);
                 out.put_i16_le(input.pitch);
                 out.put_u8(u8::from(input.jump));
+                // The C API refuses a slot past the content's kit before an input is made, and no
+                // kit has u8::MAX slots: a slot the wire cannot carry is a sender's bug.
+                let byte = |slot: u8| slot.checked_add(1).expect("a sent hand is a kit slot, below MAX_KIT_SLOTS");
+                out.put_u8(hand.map_or(NO_HAND, byte));
                 put_build(out, *build);
             }
             Self::Announce { announcement } => put_announcement(out, announcement),
@@ -1207,6 +1222,7 @@ impl Message {
                     pitch: reader.pitch()?,
                     jump: reader.flag()?,
                 },
+                hand: reader.u8()?.checked_sub(1),
                 build: reader.build()?,
             },
             Tag::Actors => {
@@ -1370,17 +1386,19 @@ mod tests {
                 seq: u32::MAX,
                 tick: u64::MAX,
                 input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, pitch: MAX_PITCH, jump: true },
+                hand: Some(u8::MAX - 1),
                 build: Some(Build::Place {
                     at: VoxelPos::new(i32::MIN, -1, i32::MAX),
                     block: MorkBlockId::MAX,
                     look: Look::new([i16::MIN, 0, i16::MAX]).expect("a look"),
                 }),
             },
-            Message::Input { seq: 1, tick: 2, input: MoveInput::default(), build: None },
+            Message::Input { seq: 1, tick: 2, input: MoveInput::default(), hand: None, build: None },
             Message::Input {
                 seq: 3,
                 tick: 4,
                 input: MoveInput::default(),
+                hand: Some(0),
                 build: Some(Build::Break {
                     at: VoxelPos::new(5, i32::MIN, -6),
                     look: Look::new([0, -1, 0]).expect("a look"),
@@ -1590,8 +1608,8 @@ mod tests {
 
     #[test]
     fn an_input_with_a_flag_or_a_build_that_is_not_one_is_refused() {
-        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
-        let (jump, build) = (input.len() - BUILD_BYTES - 1, input.len() - BUILD_BYTES);
+        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None }.encode();
+        let (jump, build) = (input.len() - BUILD_BYTES - HAND_BYTES - 1, input.len() - BUILD_BYTES);
         for (at, byte) in [(jump, 2), (build, PLACE + 1)] {
             let mut bytes = input.clone();
             bytes[at] = byte;
@@ -1604,9 +1622,9 @@ mod tests {
     /// fix, in this file, moves `PROTOCOL_DIGEST`.
     #[test]
     fn a_pitch_past_straight_up_or_down_is_refused() {
-        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build: None }.encode();
+        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None }.encode();
         // The pitch is the two bytes before the jump.
-        let pitch = input.len() - BUILD_BYTES - 3;
+        let pitch = input.len() - BUILD_BYTES - HAND_BYTES - 3;
         let actors = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(1)] }.encode();
         // The pitch is the two bytes before an actor's last build and the item it wields.
         let last = actors.len() - 6;
@@ -1657,6 +1675,22 @@ mod tests {
         }
     }
 
+    /// An input's hand is the byte before its build, and every byte is one: no choice, or a slot one below it.
+    #[test]
+    fn an_input_s_hand_is_the_byte_before_its_build_and_any_byte_decodes() {
+        let bytes = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None }.encode();
+        let at = bytes.len() - BUILD_BYTES - HAND_BYTES;
+        for (byte, hand) in [(0, None), (1, Some(0)), (2, Some(1)), (u8::MAX, Some(u8::MAX - 1))] {
+            let mut bytes = bytes.clone();
+            bytes[at] = byte;
+            let decoded = match Message::decode(&bytes) {
+                Some(Message::Input { hand, .. }) => Some(hand),
+                _ => None,
+            };
+            assert_eq!(decoded, Some(hand), "byte {byte}");
+        }
+    }
+
     #[test]
     fn a_last_build_s_age_saturates() {
         for (ticks, age) in
@@ -1673,7 +1707,7 @@ mod tests {
 
     #[test]
     fn an_input_that_names_what_its_build_does_not_is_refused() {
-        let input = |build| Message::Input { seq: 1, tick: 1, input: MoveInput::default(), build }.encode();
+        let input = |build| Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build }.encode();
         let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
         // The last six bytes are the look, the two before them the block, and the four before
         // those the voxel's z.
@@ -1869,7 +1903,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 11_926_975_357_993_020_552, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 6_999_825_955_907_967_554, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

@@ -1056,11 +1056,20 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
+    /// `hand` is the kit slot the player takes into the hand as that tick begins, if it chooses one;
+    /// a slot past the world's kit is a `BadArgument`.
     /// `build` is the block the player breaks or places as that tick begins, if it does, which the
     /// player's own actor plays from now on; placing a block this world's players cannot place is a
     /// `BadArgument`.
-    pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
-        // A placing is judged by the held palette, which connect needed and the client may since have let go.
+    pub fn send_input(
+        &mut self,
+        tick: u64,
+        input: MoveInput,
+        hand: Option<u8>,
+        build: Option<Build>,
+    ) -> Result<u32, MorkResult> {
+        // A placing and a hand are judged by the held content, which connect needed and the client may
+        // since have let go.
         let content = self.actors.content().filter(|_| self.view.state == MorkConnState::Connected);
         let content = content.ok_or(MorkResult::BadState)?;
         if let Some(Build::Place { block, .. }) = build
@@ -1068,8 +1077,11 @@ impl CoreApi {
         {
             return Err(MorkResult::BadArgument);
         }
+        if hand.is_some_and(|slot| slot >= content.kit_slots) {
+            return Err(MorkResult::BadArgument);
+        }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input, build }) {
+        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;

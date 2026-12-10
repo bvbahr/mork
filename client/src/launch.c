@@ -106,6 +106,23 @@ static bool pace_flag(int argc, char **argv, int *i, float *out)
     return true;
 }
 
+/* A kit slot, as --hand takes it: one any kit may have. The world joined may have a smaller kit, which
+   walk_step drops the choice for. */
+static bool hand_flag(int argc, char **argv, int *i, uint8_t *out)
+{
+    const char *flag = argv[*i];
+    uint32_t slot = 0;
+    if (!u32_flag(argc, argv, i, &slot)) {
+        return false;
+    }
+    if (slot >= MORK_MAX_KIT_SLOTS) {
+        fprintf(stderr, "%s needs a kit slot below %d, not %u\n", flag, MORK_MAX_KIT_SLOTS, (unsigned)slot);
+        return false;
+    }
+    *out = (uint8_t)slot;
+    return true;
+}
+
 /* Walk keys by name, comma separated, as --hold takes them, a bit for each. */
 static bool keys_flag(int argc, char **argv, int *i, uint32_t *out)
 {
@@ -235,6 +252,12 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                 return false;
             }
             options->walks = true;
+        } else if (strcmp(argv[i], "--hand") == 0) {
+            if (!hand_flag(argc, argv, &i, &options->hand)) {
+                return false;
+            }
+            options->hand_given = true;
+            options->walks = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -246,7 +269,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
-                        "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--eyes PATH (windowed)] "
+                        "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
                         "[--actors N] ADDRESS\n",
                 argv[0]);
         return false;

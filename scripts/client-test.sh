@@ -147,6 +147,13 @@ trusted_addr=$server_addr
 trusted_key=$(logged_key "$server_log")
 [ -n "$trusted_key" ] || { echo "FAIL: the clean visit's server did not log its key" >&2; exit 1; }
 visit conditioned --ticks 10 --latency-ms 20 --loss-permille 200 --seed 7
+# A hand chosen for a slot the joined world's kit lacks, as a key bound past it or a choice made before
+# the join would be, is dropped once the player is in the world, and the visit goes on. Slot 8 is the
+# last any kit may have (MORK_MAX_KIT_SLOTS), past the base set's kit.
+visit hand-past-the-kit --ticks 10 --hand 8
+grep -q "^walk: slot 8 is past this world's kit of [0-9]* slots: the hand stays" \
+    "$run_dir/client-hand-past-the-kit.log" \
+    || { echo "FAIL: the client did not drop a hand past the kit:" >&2; cat "$run_dir/client-hand-past-the-kit.log" >&2; exit 1; }
 
 # With no --player, a Windows client asks the core for its player's folder, which is under APPDATA
 # (mork_core_player_folder), and which a user name outside the code page leaves unreadable to the

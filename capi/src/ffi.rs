@@ -1215,7 +1215,11 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// bend to its pitch.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more
 /// than the view's `input_lead_ticks` ahead. A player that sends nothing for the content's
-/// `stale_after_ticks` stands still. `build`, when not null, is the block the player breaks or
+/// `stale_after_ticks` stands still. `hand`, when not null, is the slot of the player's kit it
+/// takes into the hand as that tick begins, which it keeps until it chooses again, across sessions
+/// too; an empty slot empties the hand, and the view's player and every actor row say what it
+/// wields once the server has applied it. A slot at or past the content's `kit_slots` is
+/// `MorkResult_BadArgument`. `build`, when not null, is the block the player breaks or
 /// places as that tick begins: the server makes it of the world where its look meets the voxel
 /// from where the player stands as that tick begins and the rules allow it, and ignores it
 /// otherwise, and the chunk says which as any edit's does. One that looks nowhere or places a
@@ -1223,8 +1227,8 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// stored in `seq`, and the view's player says what became of it.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `build` null or valid; `seq` null or
-/// valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `hand` and `build` null or valid; `seq`
+/// null or valid for a write.
 #[must_use = "an error means the input was not sent"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_send_input(
@@ -1235,6 +1239,7 @@ pub unsafe extern "C" fn mork_core_send_input(
     yaw: u16,
     pitch: i16,
     jump: u8,
+    hand: *const u8,
     build: *const MorkBuild,
     seq: *mut u32,
 ) -> MorkResult {
@@ -1251,9 +1256,11 @@ pub unsafe extern "C" fn mork_core_send_input(
         Some(build) => build,
         None => None,
     };
+    // SAFETY: the caller guarantees `hand` is null or valid.
+    let hand = unsafe { hand.as_ref() }.copied();
     let input = MoveInput { forward, strafe, yaw, pitch, jump };
     // SAFETY: the caller guarantees the handle, and `seq` is valid for a write.
-    unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input, build))) }
+    unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input, hand, build))) }
 }
 
 /// What the player aims at looking along `direction[0..3]` (of any length but none, else

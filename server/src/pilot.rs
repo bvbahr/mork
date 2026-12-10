@@ -3,7 +3,10 @@
 //! begins if the stamp has passed, and refuses one stamped further ahead than the content lets
 //! it. Inputs apply in the order they were made, so the ones after a late one wait for it, and
 //! the latest applied stays the player's intent until another replaces it. An input may carry a
-//! build, which happens once, when the input applies.
+//! build, which happens once, when the input applies, and a hand, which the player keeps until
+//! another input chooses again: inputs that fold together keep the last hand any of them chose.
+//! A refused input's build and hand are dropped with it: the client hears the refusal
+//! (`Acknowledgement::refused_seq`), and choosing again is the player's, as building again is.
 
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
@@ -39,6 +42,8 @@ pub(crate) enum Received {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Due {
     pub(crate) intent: MoveInput,
+    /// The kit slot the player takes into the hand, if it chose one.
+    pub(crate) hand: Option<u8>,
     pub(crate) build: Option<Build>,
 }
 
@@ -95,9 +100,11 @@ impl Pilot {
         // a client that stalled or an actor that waits for its chunks, takes one place.
         // A build is not an intent that a newer one replaces: an input that carries one keeps its place.
         if input.tick <= now
-            && self.waiting[..self.len].last().is_some_and(|last| last.tick <= now && last.build.is_none())
+            && let Some(last) = self.waiting[..self.len].last_mut()
+            && last.tick <= now
+            && last.build.is_none()
         {
-            self.waiting[self.len - 1] = input;
+            *last = Input { hand: chosen_hand(&[*last, input]), ..input };
             return waiting;
         }
         match self.waiting.get_mut(self.len) {
@@ -106,6 +113,7 @@ impl Pilot {
                 self.len += 1;
                 waiting
             }
+            // Its build and its hand go with it (the module's doc).
             _ => {
                 self.refused_seq = input.seq;
                 Received::Refused
@@ -126,8 +134,9 @@ impl Pilot {
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
         let due = self.due(tick);
         let taken = self.waiting[..due].iter().position(|input| input.build.is_some()).map_or(due, |at| at + 1);
-        let mut build = None;
+        let (mut hand, mut build) = (None, None);
         if let Some(last) = taken.checked_sub(1).map(|last| self.waiting[last]) {
+            hand = chosen_hand(&self.waiting[..taken]);
             (self.intent, build) = (last.input, last.build);
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
             self.quiet_ticks = 0;
@@ -139,14 +148,14 @@ impl Pilot {
                 self.intent = MoveInput { yaw: self.intent.yaw, pitch: self.intent.pitch, ..MoveInput::default() };
             }
         }
-        Due { intent: self.intent, build }
+        Due { intent: self.intent, hand, build }
     }
 
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
     /// them, which is all that applying them together would leave, so that a player stalled for as
     /// long as its chunks take never fills its queue with inputs that were in time. A player that
     /// is stalled builds nothing, as the sim cannot see what it would build on; returns how many
-    /// builds that drops.
+    /// builds that drops. The hand it chose waits with the newest input.
     pub(crate) fn stall(&mut self, tick: u64) -> usize {
         let due = self.due(tick);
         let mut dropped = 0;
@@ -154,6 +163,7 @@ impl Pilot {
             dropped += usize::from(input.build.take().is_some());
         }
         if due > 1 {
+            self.waiting[due - 1].hand = chosen_hand(&self.waiting[..due]);
             self.waiting.copy_within(due - 1..self.len, 0);
             self.len -= due - 1;
         }
@@ -169,6 +179,11 @@ impl Pilot {
     }
 }
 
+/// The hand that inputs applied in order leave: the last any of them chose.
+fn chosen_hand(inputs: &[Input]) -> Option<u8> {
+    inputs.iter().rev().find_map(|input| input.hand)
+}
+
 #[cfg(test)]
 mod tests {
     use mork_core::build::Look;
@@ -179,7 +194,11 @@ mod tests {
     const LEAD: u32 = 4;
 
     fn forward(seq: u32, tick: u64) -> Input {
-        Input { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() }, build: None }
+        Input { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() }, hand: None, build: None }
+    }
+
+    fn choosing(seq: u32, tick: u64, slot: u8) -> Input {
+        Input { hand: Some(slot), ..forward(seq, tick) }
     }
 
     /// An input that breaks the voxel `seq` along x, so that each names its own.
@@ -304,6 +323,50 @@ mod tests {
         assert_eq!(pilot.apply_due(13, LEAD).build, Some(build(4)));
         assert_eq!(pilot.apply_due(14, LEAD).build, None);
         assert_eq!(pilot.acknowledgement(), Acknowledgement { applied_seq: 6, applied_tick: 14, refused_seq: 0 });
+    }
+
+    #[test]
+    fn a_hand_is_chosen_once_at_the_tick_its_input_applies() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(choosing(1, 12, 2), 10, LEAD);
+        assert_eq!(pilot.apply_due(11, LEAD).hand, None);
+        assert_eq!(pilot.apply_due(12, LEAD).hand, Some(2));
+        assert_eq!(pilot.apply_due(13, LEAD).hand, None, "the hand is the sim's to keep, not chosen again");
+    }
+
+    #[test]
+    fn a_refused_input_chooses_no_hand_as_it_makes_no_build() {
+        let mut pilot = Pilot::new(1);
+        pilot.receive(forward(1, 11), 10, LEAD);
+        assert_eq!(pilot.receive(choosing(2, 11, 2), 10, LEAD), Received::Refused, "no room");
+        assert_eq!(pilot.receive(choosing(3, 10 + u64::from(LEAD) + 1, 1), 10, LEAD), Received::Refused, "too far");
+        assert_eq!(pilot.acknowledgement().refused_seq, 3);
+        assert_eq!(pilot.apply_due(11, LEAD).hand, None);
+        assert_eq!(pilot.apply_due(12, LEAD).hand, None, "the refused choices are not kept for later");
+    }
+
+    #[test]
+    fn inputs_that_fold_or_apply_together_keep_the_last_hand_any_of_them_chose() {
+        let mut pilot = Pilot::new(8);
+        // Overdue inputs fold as they come: a later one that chooses nothing keeps the earlier choice.
+        for input in [choosing(1, 9, 0), choosing(2, 9, 1), forward(3, 9)] {
+            pilot.receive(input, 12, LEAD);
+        }
+        assert_eq!(pilot.len, 1);
+        assert_eq!(pilot.apply_due(12, LEAD).hand, Some(1));
+        // Inputs in time apply together when their tick comes.
+        for input in [choosing(4, 13, 2), choosing(5, 14, 0), forward(6, 14)] {
+            pilot.receive(input, 12, LEAD);
+        }
+        assert_eq!(pilot.apply_due(14, LEAD).hand, Some(0));
+        // A stalled player's choice waits with the newest input whose tick has come.
+        for input in [choosing(7, 15, 2), forward(8, 15), forward(9, 16)] {
+            pilot.receive(input, 14, LEAD);
+        }
+        assert_eq!(pilot.len, 3);
+        pilot.stall(15);
+        assert_eq!(pilot.len, 2);
+        assert_eq!(pilot.apply_due(15, LEAD).hand, Some(2));
     }
 
     #[test]

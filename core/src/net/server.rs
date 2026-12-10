@@ -361,7 +361,7 @@ impl Inputs {
         };
         read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
         match Message::decode(&self.frame) {
-            Some(Message::Input { seq, tick, input, build }) => Ok(Input { seq, tick, input, build }),
+            Some(Message::Input { seq, tick, input, hand, build }) => Ok(Input { seq, tick, input, hand, build }),
             _ => Err(Failure(MorkFailure::Protocol)),
         }
     }
@@ -376,6 +376,9 @@ pub struct Input {
     /// The tick the input was made for.
     pub tick: u64,
     pub input: MoveInput,
+    /// The kit slot the player takes into the hand as that tick begins, if the player chose one;
+    /// the server checks it against the kit before the input reaches the sim.
+    pub hand: Option<u8>,
     /// The block the player breaks or places as that tick begins.
     pub build: Option<Build>,
 }

@@ -80,6 +80,9 @@ int main(int argc, char **argv)
     }
     walk_pace(&walk, options.pace);
     walk_script(&walk, options.held_keys);
+    if (options.hand_given) {
+        walk_hand(&walk, options.hand);
+    }
     uint64_t stepped_ns = now_ns();
     bool pumped = true;
     bool walked = true;
@@ -105,7 +108,7 @@ int main(int argc, char **argv)
                 walked = false;
                 break;
             }
-            if (!walk_step(&walk, host.core, view, dt)) {
+            if (!walk_step(&walk, host.core, view, host.content, dt)) {
                 walked = false;
                 break;
             }

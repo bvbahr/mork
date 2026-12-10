@@ -450,18 +450,25 @@ impl ScriptedClient {
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.
     pub fn send_input(&mut self, tick: u64, input: MoveInput) -> u32 {
-        self.send(tick, input, None)
+        self.send(tick, input, None, None)
+    }
+
+    /// Stands still and takes the kit's `slot` into the hand, at the tick after the last one heard;
+    /// the input's sequence number.
+    pub fn choose_hand(&mut self, slot: u8) -> u32 {
+        let tick = self.view().clock_tick + 1;
+        self.send(tick, MoveInput::default(), Some(slot), None)
     }
 
     /// Stands still and builds, at the tick after the last one heard; the input's sequence number.
     pub fn build(&mut self, build: Build) -> u32 {
         let tick = self.view().clock_tick + 1;
-        self.send(tick, MoveInput::default(), Some(build))
+        self.send(tick, MoveInput::default(), None, Some(build))
     }
 
     /// Stands still and builds at `tick`; the input's sequence number.
     pub fn build_at(&mut self, tick: u64, build: Build) -> u32 {
-        self.send(tick, MoveInput::default(), Some(build))
+        self.send(tick, MoveInput::default(), None, Some(build))
     }
 
     /// Stands still and makes the build `choose` picks, unless an input for the next tick has been
@@ -473,7 +480,7 @@ impl ScriptedClient {
         }
         self.last_input_tick = tick;
         let build = choose(self, tick);
-        self.send(tick, MoveInput::default(), build);
+        self.send(tick, MoveInput::default(), None, build);
         build.is_some()
     }
 
@@ -482,9 +489,9 @@ impl ScriptedClient {
         self.core().aim(direction).expect("a session is held and the player placed")
     }
 
-    fn send(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> u32 {
+    fn send(&mut self, tick: u64, input: MoveInput, hand: Option<u8>, build: Option<Build>) -> u32 {
         loop {
-            match self.core().send_input(tick, input, build) {
+            match self.core().send_input(tick, input, hand, build) {
                 Ok(seq) => {
                     self.unapplied.push_back((seq, Instant::now()));
                     return seq;

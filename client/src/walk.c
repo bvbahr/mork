@@ -60,6 +60,12 @@ void walk_build(Walk *walk, const MorkBuild *build)
     walk->building = true;
 }
 
+void walk_hand(Walk *walk, uint8_t slot)
+{
+    walk->hand = slot;
+    walk->choosing = true;
+}
+
 /* The axis the keys held make, pushed `pace` of the way. */
 static int8_t axis(bool positive, bool negative, float pace)
 {
@@ -72,7 +78,7 @@ static float turned(const Walk *walk, WalkKey more, WalkKey less, float dt)
     return walk->turn_rate * dt * (float)((int)walk->held[more] - (int)walk->held[less]);
 }
 
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, float dt)
 {
     /* Looking along +z, +x is on the left: the facing turns from +z toward +x, so turning right is
        the way it decreases. */
@@ -96,6 +102,11 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     if (tick <= walk->sent_for) {
         return true;
     }
+    if (walk->choosing && walk->hand >= content->kit_slots) {
+        fprintf(stderr, "walk: slot %u is past this world's kit of %u slots: the hand stays\n", (unsigned)walk->hand,
+                (unsigned)content->kit_slots);
+        walk->choosing = false;
+    }
     /* A turn lands exactly on a whole turn of steps, which the facing wraps to 0. */
     uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * (float)MORK_YAW_STEPS);
     /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
@@ -104,15 +115,16 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     MorkResult sent = mork_core_send_input(core, tick,
                                            axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
                                            axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch,
-                                           walk->held[WALK_JUMP] ? 1 : 0, walk->building ? &walk->build : nullptr,
-                                           &seq);
+                                           walk->held[WALK_JUMP] ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
+                                           walk->building ? &walk->build : nullptr, &seq);
     /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
-       build this one would have carried. */
+       hand and the build this one would have carried. */
     if (sent == MorkResult_QueueFull) {
         walk->sent_for = tick;
         return true;
     }
     walk->building = false;
+    walk->choosing = false;
     if (sent != MorkResult_Ok) {
         fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)sent);
         return false;

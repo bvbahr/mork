@@ -15,7 +15,11 @@ local ids = import '../packs.libsonnet';
     "remote_easing": { "blend_per_s": 12, "carry_ms": 250, "step_ms": 200 },
     "mesh_pages_per_column": [72, 21, 13]
   },
-  "controls": { "full_turn_ms": 2850, "place_block": ids.buildingBlocks + ":brick" },
+  "controls": {
+    "full_turn_ms": 2850,
+    "place_block": ids.buildingBlocks + ":brick",
+    "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+  },
   "pump": {
     "events": 256,
     "completions": 256,

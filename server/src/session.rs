@@ -221,10 +221,10 @@ async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, ac
         return SessionEnd::Lost;
     }
     // The two are read side by side in this task, and both end with it.
-    let inputs = session.inputs();
+    let (inputs, player) = (session.inputs(), session.player());
     tokio::select! {
         end = serve(session, shared, lane) => end,
-        end = carry_inputs(inputs, shared, lane) => end,
+        end = carry_inputs(inputs, player, shared, lane) => end,
     }
 }
 
@@ -257,14 +257,23 @@ fn want_of(message: &Message) -> Option<Want> {
 /// Carries the client's inputs to the sim, in the order it sent them. A full ring waits for the
 /// sim's next take, a tick away at most, and holds back nothing but the inputs behind it. Ends
 /// only for a client that broke the protocol: a connection that ends is the control stream's to
-/// tell of, which knows a goodbye from a loss.
-async fn carry_inputs(mut inputs: Inputs, shared: &Shared, lane: &Lane) -> SessionEnd {
+/// tell of, which knows a goodbye from a loss. An input that decodes but chooses a hand the kit
+/// has no slot for is a breach too, judged here so that the sim takes only slots there are, and
+/// logged, as only the content tells it from a well-formed input.
+async fn carry_inputs(mut inputs: Inputs, player: Fingerprint, shared: &Shared, lane: &Lane) -> SessionEnd {
+    let slots = shared.options.spawn_kit.slots();
     loop {
         let input = match inputs.next().await {
             Ok(input) => input,
             Err(Failure(MorkFailure::Transport)) => return std::future::pending().await,
             Err(_) => return SessionEnd::Lost,
         };
+        if let Some(slot) = input.hand.filter(|&slot| usize::from(slot) >= slots) {
+            (shared.options.log)(format_args!(
+                "input of {player} broke the protocol: hand {slot} is past the kit's slots, items.kit_slots {slots}"
+            ));
+            return SessionEnd::Lost;
+        }
         if !lane.inputs.push(input) {
             shared.stats.input_pushed_back();
             while !lane.inputs.push(input) {

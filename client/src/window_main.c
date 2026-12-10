@@ -23,6 +23,7 @@
 #include "dig.h"
 #include "display.h"
 #include "gpu.h"
+#include "kit_keys.h"
 #include "launch.h"
 #include "measure.h"
 #include "mork_core.h"
@@ -215,6 +216,9 @@ static void init(void)
     }
     walk_pace(&app.walk, app.options.pace);
     walk_script(&app.walk, app.options.held_keys);
+    if (app.options.hand_given) {
+        walk_hand(&app.walk, app.options.hand);
+    }
     /* The session's table holds the crowd and the players, this one among them. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
@@ -367,6 +371,22 @@ static void walk_event(const sapp_event *event)
     }
 }
 
+/* The settings' key codes are sokol's, which the core names keys by (`content::key_code`). */
+static_assert(SAPP_KEYCODE_0 == '0' && SAPP_KEYCODE_9 == '9' && SAPP_KEYCODE_A == 'A' && SAPP_KEYCODE_Z == 'Z',
+              "a digit's and a letter's key code is the character it types");
+
+/* A kit slot's key takes the slot into the hand, if the kit of the world played has the slot. */
+static void hand_event(const sapp_event *event)
+{
+    if (event->type != SAPP_EVENTTYPE_KEY_DOWN || event->key_repeat) {
+        return;
+    }
+    uint8_t slot = 0;
+    if (kit_key_slot(app.settings.kit_slot_keys, app.host.content->kit_slots, (uint32_t)event->key_code, &slot)) {
+        walk_hand(&app.walk, slot);
+    }
+}
+
 /* The mouse breaks and places at what the eyes aim at, in a run for play, which sees through them. */
 static void dig_event(const sapp_event *event)
 {
@@ -395,7 +415,7 @@ static bool play_step(MorkCore *core, const MorkView *view)
             app.built_ms = now_ms();
         }
     }
-    return walk_step(&app.walk, core, view, (float)sapp_frame_duration());
+    return walk_step(&app.walk, core, view, app.host.content, (float)sapp_frame_duration());
 }
 
 /* The world target's width over its height. */
@@ -598,6 +618,7 @@ static void event(const sapp_event *event)
         return;
     }
     walk_event(event);
+    hand_event(event);
     dig_event(event);
 }
 
@@ -821,7 +842,7 @@ sapp_desc sokol_main(int argc, char *argv[])
     /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost,
        but for a run seen from the eyes, which a script walks. */
     if (app.options.walks && app.options.eyes_shot_path == nullptr) {
-        fprintf(stderr, "--pitch, --hold and --pace are the headless client's, or need --eyes\n");
+        fprintf(stderr, "--pitch, --hold, --pace and --hand are the headless client's, or need --eyes\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

@@ -61,6 +61,7 @@ pub enum Command {
         seq: u32,
         tick: u64,
         input: MoveInput,
+        hand: Option<u8>,
         build: Option<Build>,
     },
 }

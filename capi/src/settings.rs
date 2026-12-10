@@ -37,6 +37,7 @@ pub const MORK_COARSE_LEVELS: usize = 2;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
+pub const MORK_MAX_KIT_SLOTS: usize = 9;
 /// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
 /// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
 pub const MORK_CACHE_WHY_BYTES: usize = 16384;
@@ -56,6 +57,7 @@ const _: () = {
     assert!(MORK_CACHE_WHY_BYTES >= mork_core::content::MAX_CACHE_NOTES_TEXT_BYTES + 2 * MORK_TEXT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_CROSSHAIR_GLYPH_BYTES == mork_core::content::MORK_CROSSHAIR_GLYPH_BYTES);
+    assert!(MORK_MAX_KIT_SLOTS == mork_core::content::MAX_KIT_SLOTS);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
@@ -145,6 +147,9 @@ pub struct MorkSettings {
     pub remote_easing: MorkRemoteEasing,
     /// How fast a held turn key turns the player, in turns a second.
     pub turn_rate: f32,
+    /// The key code, as `sokol_app` numbers keys, that takes each slot of the kit into the hand, 0 for a
+    /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
+    pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -301,6 +306,7 @@ impl MorkSettings {
             // A time of at least 100 ms, which an f32 holds exactly.
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
+            kit_slot_keys: content.controls.kit_slot_key_codes(),
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,

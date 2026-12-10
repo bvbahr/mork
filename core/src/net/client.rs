@@ -545,8 +545,8 @@ async fn serve(
                 Command::UnwantColumn(column) => {
                     write_message(send, &Message::UnwantColumn { column }, scratch).await?;
                 }
-                Command::Input { seq, tick, input, build } => {
-                    write_message(inputs, &Message::Input { seq, tick, input, build }, scratch).await?;
+                Command::Input { seq, tick, input, hand, build } => {
+                    write_message(inputs, &Message::Input { seq, tick, input, hand, build }, scratch).await?;
                 }
                 Command::Connect { .. }
                 | Command::Trust(_)

@@ -18,6 +18,8 @@ use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkActorLight;
 use mork_core::movement::MoveInput;
+use mork_core::net::test_peers::join_with_inputs;
+use mork_core::protocol::{CloseCode, Message};
 use mork_core::replica::LitActor;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
@@ -140,19 +142,122 @@ fn a_new_character_spawns_with_the_kit_and_its_first_slot_wielded() {
     server.stop();
 }
 
-/// The player's character keeps its kit and its hand across its sessions; until a hand can change (night task
-/// 4) they are the spawn kit's, and `characters.rs`'s tests keep a changed kit across them.
+/// The item in the spawn kit's `slot`, 0 for an empty slot.
+fn spawn_item(slot: u8) -> u8 {
+    shared().items().spawn_kit().items()[usize::from(slot)]
+}
+
+/// The test set's spawn kit's slot that holds the other light than the one wielded first (the candle), and
+/// its empty slot.
+const OTHER_LIGHT: u8 = 1;
+const EMPTY: u8 = 2;
+
+/// Takes the kit's `slot` into the player's hand, and waits until the server has applied it.
+fn choose_hand(client: &mut ScriptedClient, slot: u8) {
+    let seq = client.choose_hand(slot);
+    client.pump_until("the hand to be applied", |view| view.player.applied_seq >= seq);
+}
+
+/// The player's character keeps its kit and the hand it chose across its sessions; `characters.rs`'s tests
+/// keep a changed kit across them.
 #[test]
 fn a_character_taken_up_again_keeps_its_kit_and_hand() {
     support::choose_content("test-nightfall");
     let server = start_server(TICK_HZ, None);
     let player = Player::new();
     let mut first = entered(&player, server.local_addr());
+    choose_hand(&mut first, OTHER_LIGHT);
+    assert_eq!(first.player().wielded, spawn_item(OTHER_LIGHT));
     leave(&mut first);
     wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
     let mut again = entered(&player, server.local_addr());
-    assert_eq!(again.player().wielded, spawn_wielded());
+    assert_eq!(again.player().wielded, spawn_item(OTHER_LIGHT), "the hand chosen in the first session");
     assert_eq!(server.stats().characters_replaced, 0, "the character was taken up again, not made anew");
+    server.stop();
+}
+
+#[test]
+fn a_hand_of_an_empty_slot_empties_the_hand() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let mut client = entered(&Player::new(), server.local_addr());
+    assert_eq!(spawn_item(EMPTY), 0, "the test set's kit has its last slot empty");
+    choose_hand(&mut client, EMPTY);
+    assert_eq!(client.player().wielded, 0);
+    choose_hand(&mut client, 0);
+    assert_eq!(client.player().wielded, spawn_wielded(), "and the first slot fills it again");
+    server.stop();
+}
+
+/// A slot no kit has is a breach no well-formed client makes, which the C API refuses before it is sent: the
+/// server ends the session and logs the field, the value, the bound and the player, as a decline is logged.
+#[test]
+fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let slots = shared().items().kit_slots;
+    let key = Player::new().key();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime for the hostile client");
+    let closed = runtime.block_on(async {
+        let mut hostile = join_with_inputs(server.local_addr(), &key).await.expect("joined");
+        let input = Message::Input {
+            seq: 1,
+            tick: hostile.joined_tick,
+            input: MoveInput::default(),
+            hand: Some(slots),
+            build: None,
+        };
+        hostile.send(&input).await.expect("sent");
+        tokio::time::timeout(Duration::from_secs(20), hostile.closed_with())
+            .await
+            .expect("the server closed the session")
+    });
+    assert_eq!(closed, Some(CloseCode::Violation), "the client was told it broke the protocol");
+    let fingerprint = key.fingerprint().to_string();
+    let line = support::server_log_line(&[&fingerprint, "hand"]);
+    assert_eq!(
+        line,
+        format!(
+            "input of {fingerprint} broke the protocol: hand {slots} is past the kit's slots, items.kit_slots {slots}"
+        )
+    );
+    wait_for("the breach to be counted", || server.stats(), |stats| stats.sessions_ended_lost == 1);
+    server.stop();
+}
+
+/// A second client sees the first player's change of hand: the item its figure wields and the light carried
+/// around its eye, which is the new item's.
+#[test]
+fn every_client_sees_a_change_of_hand() {
+    support::choose_content("test-nightfall");
+    let server = start_server(TICK_HZ, None);
+    let mut watcher = ScriptedClient::start(None);
+    watcher.enter(server.local_addr());
+    watcher.load_actors();
+    watcher.begin_world(&WATCHER);
+    let mut carrier = entered(&Player::new(), server.local_addr());
+    let carrier_id = carrier.view().player_actor;
+    let light_level = |item| u32::from(shared().items().wielded_light(item).expect("a light").level);
+    let (first, other) = (light_level(spawn_wielded()), light_level(spawn_item(OTHER_LIGHT)));
+    assert_ne!(first, other, "the test set's two lights differ, so the change shows in the light");
+    // The light slot the watcher holds the carrier's light in, once it holds it.
+    let light_of_the_carrier = |watcher: &mut ScriptedClient| {
+        let slots = watcher.light_slots();
+        let live = |at: &usize| slots.live & 1 << at != 0;
+        (0..slots.slots.len()).filter(live).map(|at| slots.slots[at]).find(|slot| slot.actor == carrier_id)
+    };
+    watcher.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |watcher| {
+        light_of_the_carrier(watcher).is_some_and(|slot| slot.level == first)
+    });
+
+    choose_hand(&mut carrier, OTHER_LIGHT);
+    assert_eq!(carrier.player().wielded, spawn_item(OTHER_LIGHT), "the carrier's own view says it");
+    watcher.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |watcher| {
+        watcher.others_wielded() == [spawn_item(OTHER_LIGHT)]
+    });
+    watcher.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |watcher| {
+        light_of_the_carrier(watcher).is_some_and(|slot| slot.level == other)
+    });
     server.stop();
 }
 

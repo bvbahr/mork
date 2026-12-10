@@ -51,6 +51,9 @@ typedef struct Walk {
     /* The block to break or place that the next input carries, while `building`. */
     MorkBuild build;
     bool building;
+    /* The kit slot the next input takes into the hand, while `choosing`. */
+    uint8_t hand;
+    bool choosing;
 } Walk;
 
 /* A walk with no key held, facing +z and looking level, turning at `turn_rate` turns a second and
@@ -83,9 +86,17 @@ void walk_script(Walk *walk, uint32_t keys);
    a tick takes one build. */
 void walk_build(Walk *walk, const MorkBuild *build);
 
+/* Has the next input take the kit's `slot` into the hand, in place of a choice still waiting. The
+   choice waits for the player to be in the world, as the hand is its character's and nothing of the
+   world is aimed at. */
+void walk_hand(Walk *walk, uint8_t slot);
+
 /* Turns for the keys held over `dt` seconds, and tells the server what the player wants for the
    tick after the last one heard, if it has not been told that yet. Nothing until the server has
-   said where the player is. False, after saying why on stderr, when the core gives an error. */
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt);
+   said where the player is. A choice of hand past the kit of `content`, the joined world's, is
+   dropped, said on stderr: it was made before the join or by a script, for a kit this world does not
+   have, and the hand stays as it was. False, after saying why on stderr, when the core gives an
+   error. */
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, float dt);
 
 #endif

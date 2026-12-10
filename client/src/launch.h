@@ -65,13 +65,16 @@ typedef struct Options {
        walking players with it, the windowed client's seen from its eyes (`eyes_shot_path`).
        `pitch_turns` is how far above level it looks, in turns (below when negative); `held_keys` the
        keys it holds, a bit for each WalkKey, from once it first stands on the ground; `pace` how far
-       it pushes the movement keys, a share of the way (walk.h), 1 unless given. Any of them sets
-       `walks`; without it, or builds, the headless client tells the server nothing. `pitch_given`
-       says --pitch was given, which holds a builder's pitch where it would otherwise look down at
-       the ground ahead (dig.h). */
+       it pushes the movement keys, a share of the way (walk.h), 1 unless given; `hand` the kit slot
+       it takes into its hand once it is in the world, while `hand_given`. Any of them sets `walks`;
+       without it, or builds, the headless client tells the server nothing. `pitch_given` says
+       --pitch was given, which holds a builder's pitch where it would otherwise look down at the
+       ground ahead (dig.h). */
     float pitch_turns;
     uint32_t held_keys;
     float pace;
+    uint8_t hand;
+    bool hand_given;
     bool walks;
     bool pitch_given;
     /* The unpacked skelly-assets the actors are loaded from: --assets, which must then exist, else

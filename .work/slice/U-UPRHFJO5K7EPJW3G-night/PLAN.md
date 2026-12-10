@@ -26,7 +26,7 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
   carriers' GPU cost left to B-WW25B7AYDF52GNDP). On the demo server at 6737cff7 (10.11.1.21:7777),
   the client manual updated (dert shelf, demo/client-manual.md), the note beside the milestone (tracer-night.md).
   Still to do: the direction review
-- [ ] 4. hand
+- [x] 4. hand
 - [ ] 5. check
 - [ ] 6. beam (once cone-shadows is answered)
 - [ ] 7. night-budget
