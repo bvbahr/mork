@@ -56,8 +56,10 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 Task 4's criterion 3, the frame run's interleaved rounds on the reference machine with the text shown and hidden
-(`frame.sh <ticks> figures-shown`, `figures-hidden`), and the owner's look at the levels' shots; then PLAN.md's
-task 5, the harness reads a profile.
+(`mise run deploy <unit> frame 600 figures-shown`, then `figures-hidden`, in ABBA order), and the owner's look at
+the levels' shots; then PLAN.md's task 5, the harness reads a profile. The rounds wait for the reference machine's
+display: on 2026-12-10 its `:0` was not the active VT (a greeter on `:1` held tty8), and the synced client blocked
+presenting until the run's timeout.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -212,3 +214,5 @@ task 5, the harness reads a profile.
 - 2026-12-10 task 4 in code: the compact lines and the table at the text's cadence, the four levels on F3, F9 from
   content, the start levels, cadence and profile's showing as content, the sets figures-shown and figures-hidden for
   criterion 3's rounds, the manual's keys
+- 2026-12-10 criterion 3's first round timed out on the reference machine, its display's VT inactive; the rounds
+  wait for the display
