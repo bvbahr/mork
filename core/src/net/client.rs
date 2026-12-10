@@ -257,15 +257,15 @@ async fn join(
     match Message::decode(&scratch) {
         Some(Message::Announce { announcement }) => {
             shared.announce(announcement);
-            if let Some(reason) = MorkAnnouncement::of_this_core(local).disagreement(&announcement) {
-                leave(&connection, &mut send, &Message::Declined { reason }, &mut scratch).await;
-                shared.emit(Event::Declined(reason)).await;
+            if let Some((reason, detail)) = MorkAnnouncement::of_this_core(local).disagreement(&announcement) {
+                leave(&connection, &mut send, &Message::Declined { reason, detail }, &mut scratch).await;
+                shared.decline(reason, detail).await;
                 return Ok(Joining::Over);
             }
         }
-        Some(Message::Declined { reason }) => {
+        Some(Message::Declined { reason, detail }) => {
             close(&connection, CloseCode::Done);
-            shared.emit(Event::Declined(reason)).await;
+            shared.decline(reason, detail).await;
             return Ok(Joining::Over);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),
@@ -277,9 +277,9 @@ async fn join(
             Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks }
         }
         // A server with no place left says so where it would have welcomed.
-        Some(Message::Declined { reason }) => {
+        Some(Message::Declined { reason, detail }) => {
             close(&connection, CloseCode::Done);
-            shared.emit(Event::Declined(reason)).await;
+            shared.decline(reason, detail).await;
             return Ok(Joining::Over);
         }
         _ => return Err(Failure(MorkFailure::Protocol)),

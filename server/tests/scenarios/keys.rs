@@ -5,7 +5,9 @@
 
 use std::ffi::c_char;
 
-use crate::support::{ANY_PORT, Player, ScriptedClient, start_server, start_server_keyed, start_server_with, wait_for};
+use crate::support::{
+    ANY_PORT, Player, ScriptedClient, server_log_line, start_server, start_server_keyed, start_server_with, wait_for,
+};
 use mork_capi::state::{MorkConnState, MorkDecline, MorkPlayer, MorkTrustVerdict};
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::MoveInput;
@@ -174,6 +176,11 @@ fn a_full_table_gives_a_new_player_the_place_of_one_who_came_and_went_but_not_of
     stranger.join(address);
     assert_eq!(stranger.view().state, MorkConnState::Declined);
     assert_eq!(stranger.view().decline, MorkDecline::ServerFull);
+    // The seat is free: what is full is the table of characters, and both logs say so.
+    let detail = "every character is kept or played now: capacity.characters is 1";
+    assert_eq!(stranger.view().decline_detail.text(), detail);
+    let stranger_key = stranger.player_folder().key().fingerprint().to_string();
+    server_log_line(&[&stranger_key, "declined by the server for server_full", detail]);
 
     staying.enter(address);
     assert_eq!(server.stats().characters_replaced, 1);

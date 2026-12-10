@@ -2,6 +2,7 @@
 //! accepts sessions on the network runtime. The sim keeps the tick rate, the generation threads
 //! build chunk answers, and the runtime's tasks only carry bytes between connections and lanes.
 
+use std::fmt;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -56,6 +57,10 @@ pub struct ServerOptions {
     /// palette is the one it names. The server's own is `MorkAnnouncement::of_this_build`; a test
     /// that plays a server of another protocol, worldgen or content changes it, and nothing else does.
     pub announcement: MorkAnnouncement,
+    /// Writes a line to the server's log, which tells the operator in detail why something
+    /// happened that a player meets, such as a declined join (D-WKXBE4UQWRSC7MZS). The binary's
+    /// prints to its output; a test's keeps the lines to read.
+    pub log: fn(fmt::Arguments<'_>),
 }
 
 /// The bytes the server allocates at start for `content`, which its capacities alone decide. The
