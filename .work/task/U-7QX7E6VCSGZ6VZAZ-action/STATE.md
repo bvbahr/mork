@@ -1,20 +1,19 @@
 ---
 phase: execute
-parent: U-UPRHFJO5K7EPJW3G
+parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
   - claude
 created: 2026-12-10
 success_criteria:
-  - 'night''s PLAN.md task 1 (day) done as written: its Changes, Holds and Shown by, each with evidence'
-  - CI green on both jobs (linux, windows) on the branch merged with main
-  - 'the perf line measured on the reference machine through mise run deploy, before and after, and reported against rob1''s figures (accepting nothing: the reference budget stays the owner''s)'
+  - 'slice/avatar PLAN.md step 5''s done-when criteria hold: a second and a third client see break and place on the tick the edit lands, alike; 8-player bandwidth measured; shots'
+  - CI green on the branch
 ---
 
-# task/day
+# task/action
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A player's dig and place show on its doll on every client: the server's build state, the wire record, the protocol bump and the action layer (slice/avatar PLAN.md step 5, DESIGN.md)
 
 ## Scope
 In: TODO
@@ -25,7 +24,8 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Coder on the branch task/day.
+<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
+     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

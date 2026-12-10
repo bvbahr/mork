@@ -34,7 +34,7 @@ bool dig_step(Dig *dig, Walk *walk, MorkCore *core, const MorkView *view, const 
     if (mork_core_aim(core, looking, &dig->aim) != MorkResult_Ok) {
         return false;
     }
-    uint64_t tick = view->last_server_tick;
+    uint64_t tick = view->clock_tick;
     if (due(dig->break_every, dig->scripted_to, tick)) {
         dig->wanted = DIG_BREAK;
     } else if (due(dig->place_every, dig->scripted_to, tick)) {

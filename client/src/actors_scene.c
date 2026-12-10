@@ -100,13 +100,13 @@ void actors_scene_upload(ActorsScene *scene)
     }
 }
 
-void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect)
+void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky)
 {
     if (!scene->started) {
         return;
     }
     gpu_span_begin(GPU_SPAN_ACTORS);
-    actors_render_draw(&scene->renderer, camera, aspect);
+    actors_render_draw(&scene->renderer, camera, aspect, sky);
     gpu_span_end(GPU_SPAN_ACTORS);
 }
 

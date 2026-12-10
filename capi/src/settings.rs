@@ -199,10 +199,8 @@ pub struct MorkViewSettings {
     pub letterbox_colour: [f32; 3],
     pub fov_y_radians: f32,
     pub near_m: f32,
-    /// The sky's colour, which the fog fades to, and its brightness, of `max_light`.
-    pub sky_colour: [f32; 3],
-    pub sky_level: u32,
-    /// A unit vector toward the sun, which lights the actors.
+    /// A unit vector toward the sun, which lights the actors. The sky, its level and colours, is the
+    /// time of day's (`MorkView::sky`).
     pub sun_direction: [f32; 3],
     pub max_light: u32,
     pub fog_start_m: f32,
@@ -260,9 +258,7 @@ impl MorkViewSettings {
             letterbox_colour: srgb(content.letterbox),
             fov_y_radians: content.fov_y_degrees.to_radians(),
             near_m: content.camera.near_m,
-            sky_colour: srgb(content.sky.colour),
-            sky_level: u32::from(content.sky.level),
-            sun_direction: content.sky.sun_direction().expect("the content check gave the sun a direction"),
+            sun_direction: content.actor_light.sun_direction().expect("the content check gave the sun a direction"),
             max_light: u32::from(MAX_LIGHT),
             fog_start_m: content.fog.start_m,
             fog_end_m: content.fog.end_m,

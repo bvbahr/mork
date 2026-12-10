@@ -19,7 +19,7 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 ## Steps
 
 - [ ] A review of the revised DESIGN.md; the owner's sheet: day-length, unlit-black, cone-shadows, criteria-wording
-- [ ] 1. day (tracer); merges once day-length and unlit-black are answered
+- [x] 1. day (tracer); merges once day-length and unlit-black are answered
 - [ ] 2. kit (tracer)
 - [ ] 3. glow (tracer); then the demo, the client manual, the note and the direction review
 - [ ] 4. hand
@@ -75,7 +75,8 @@ Changes:
 - `server/src/actors.rs`: `Actor::wielded`, set as the character's actor enters the world.
 - `core/src/protocol.rs`: `ActorWire::wielded` (`ACTOR_BYTES` 33, `MAX_ACTORS` 34); the golden pin re-pinned.
 - `capi`: each actor row carries `wielded`; `MorkPlayer` says the item in its hand.
-Holds: kits are plain data in the server's block; no allocation in steady ticks.
+Holds: kits are plain data in the server's block; no allocation in steady ticks. Terrain keeps its 7 ms GPU share on rob1 (D-CBCY4M2MH23FPM7A, confirmed): after task 1 it sits at 6.59 to 6.66 ms
+  p99, so the lights' cost to terrain is measured before merge, interleaved with main as task 1's was.
 Shown by: content tests (refusals with their detail; names and `kit_slots` move the structural identity, light
 values and the spawn kit only the full digest; round trips); `characters.rs` unit tests for the kit table, a
 replacement included; `night.rs`'s spawn-kit, reconnect and replacement tests and the wire half of

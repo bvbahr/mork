@@ -51,7 +51,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
         walk->building = false;
         return true;
     }
-    uint64_t tick = view->last_server_tick + 1;
+    uint64_t tick = view->clock_tick + 1;
     if (tick <= walk->sent_for) {
         return true;
     }

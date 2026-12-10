@@ -5,7 +5,8 @@ use mork_test_support::Scratch;
 use mork_test_support::content::compiled;
 
 use super::*;
-use crate::content::{ActorsContent, AssetsContent, BlocksContent, Content, DollsContent, WorldgenContent};
+use crate::content::shared::FILES;
+use crate::content::{Content, WorldgenContent};
 
 /// The bound the tests hold the cache to: the floor `client.json` allows.
 const BOUND: u32 = 4;
@@ -20,9 +21,7 @@ const CHILD_CRASHES: &str = "MORK_TEST_CONTENT_CACHE_CRASHES";
 fn content(overhang: u32) -> SharedContent {
     let folder = compiled("test");
     let mut payload = Vec::new();
-    for file in
-        [BlocksContent::FILE, WorldgenContent::FILE, ActorsContent::FILE, AssetsContent::FILE, DollsContent::FILE]
-    {
+    for file in FILES {
         let mut text = std::fs::read_to_string(folder.join(file)).expect("the test content pack is compiled");
         if file == WorldgenContent::FILE {
             assert!(text.contains("\"overhang\": 32"), "the test content pack's overhang is where the tests vary it");
@@ -136,7 +135,7 @@ fn an_entry_is_placed_and_loaded_by_its_identity() {
 }
 
 /// What a server can put in the cache is `SharedContent`'s files and no other: a payload is read
-/// only by the one load, which parses its five files and refuses a byte past them.
+/// only by the one load, which parses the shared files and refuses a byte past them.
 #[test]
 fn an_entry_holds_only_the_shared_files() {
     let scratch = Scratch::new("content-cache");
