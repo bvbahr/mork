@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -60,3 +60,4 @@ Review and CI on both jobs; the lead files the Harvest's decision.
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 resolve matches pack and id, refuses duplicates; tests added
 - 2026-12-10 full suite run: timing tests fail under load only; rest pass
+- 2026-12-10 phase execute → finalize
