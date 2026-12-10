@@ -46,7 +46,8 @@ churn).
 - [ ] **4. The figures' layout, levels and keys, as the owner picked them.**
   - Changes: the recent window's compact lines for play and its table for a closer look in `draw_text` through
     `client/src/screen_text.h`, formatted at the cadence and drawn each frame; the levels (state lines and figures,
-    figures alone, nothing), a play run starting at the first and a scripted run keeping today's text; the level key
+    figures alone, nothing), a play run starting at the first and a scripted run keeping today's text, the state
+    lines keeping the in-game time line (day, hour and minute, sky level); the level key
     (F3) and the capture key (F9) as content beside `controls.kit_slot_keys`, F9 leaving `window_main.c`, with names
     for the function keys in `core/src/content/keys.rs`; the window's cadence and the start level as content, with
     content sets for the text hidden and shown; the path of a written profile shown in the text for a while; the
