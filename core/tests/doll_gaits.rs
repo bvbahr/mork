@@ -261,12 +261,16 @@ fn a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_
         let walk = posed(&doll, &walking, &phased, &mut scratch);
         let mid = clip.span / 2.0;
         assert!(fade < mid, "the base doll's strike is whole between its fades");
-        // The clip's own turns in the actor's frame, which the layer's bones take whole between the fades.
-        let mut sampled = vec![IDENTITY; bones];
-        let mut sampled = Pose { root: [0.0; 3], rot: &mut sampled };
-        sample_clip(&clip, mid, &mut sampled);
-        let mut clip_world = vec![BoneXform::IDENTITY; bones];
-        forward_kinematics(body, sampled.root, sampled.rot, &mut clip_world);
+        // The clip's own turns in the actor's frame at `seconds`, which the layer's bones take whole between the fades.
+        let clip_at = |seconds: f64| {
+            let mut sampled = vec![IDENTITY; bones];
+            let mut sampled = Pose { root: [0.0; 3], rot: &mut sampled };
+            sample_clip(&clip, seconds, &mut sampled);
+            let mut clip_world = vec![BoneXform::IDENTITY; bones];
+            forward_kinematics(body, sampled.root, sampled.rot, &mut clip_world);
+            clip_world
+        };
+        let clip_world = clip_at(mid);
         let turned = DollInput { lower_body_turn: doll.lower_body.yaw_limit, ..phased.clone() };
         for state in [&phased, &turned] {
             let under = posed(&doll, &walking, state, &mut scratch);
@@ -290,11 +294,26 @@ fn a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_
         // At its start and from its end the strike takes nothing; between, it is on its way.
         same_bones(&posed(&doll, &walking, &striking(0.0, &phased), &mut scratch), &walk);
         same_bones(&posed(&doll, &walking, &striking(clip.span, &phased), &mut scratch), &walk);
-        let hand = body.bone_index("hand.L").expect("a hand");
-        let fading = posed(&doll, &walking, &striking(fade / 2.0, &phased), &mut scratch);
-        let whole = posed(&doll, &walking, &striking(fade / 2.0, &phased), &mut scratch);
-        assert_eq!(fading[hand].r, whole[hand].r, "a strike is a function of its time");
-        assert!(angle_between(&fading[hand].r, &walk[hand].r) > 1e-3, "half faded in, the hand has moved");
+        // Half way through each fade it is half there: the layer's root, under a parent the strike leaves walking,
+        // turns half the way from the walk's turn to the clip's, along the shortest arc; and the hand is neither where
+        // the walk has it nor where the clip has it.
+        let (root, hand) = (doll.action.bone, body.bone_index("hand.L").expect("a hand"));
+        for (fading, seconds) in [("in", fade / 2.0), ("out", clip.span - fade / 2.0)] {
+            let partial = posed(&doll, &walking, &striking(seconds, &phased), &mut scratch);
+            let full = clip_at(seconds);
+            let whole_way = angle_between(&walk[root].r, &full[root].r);
+            assert!(whole_way > 1e-2, "the strike turns the layer's root at {seconds} s");
+            let (gone, left) =
+                (angle_between(&walk[root].r, &partial[root].r), angle_between(&partial[root].r, &full[root].r));
+            assert!(
+                (gone - whole_way / 2.0).abs() < 1e-9 && (left - whole_way / 2.0).abs() < 1e-9,
+                "fading {fading}, the root has turned {gone} and has {left} to go of {whole_way}"
+            );
+            for (from, what) in [(&walk, "the walk's"), (&full, "the clip's")] {
+                let off = angle_between(&partial[hand].r, &from[hand].r);
+                assert!(off > 1e-3, "fading {fading}, the hand is off {what} by {off}");
+            }
+        }
         // Under a pitch the shoulder's world turn follows the look about the actor's sideways axis: the spine's
         // share through the spine, the rest at the shoulder.
         let shoulder = doll.action.aim(kind);

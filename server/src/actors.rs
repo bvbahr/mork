@@ -261,7 +261,7 @@ mod tests {
         let told = |interest: &mut Interest, table: &ActorTable, tick| interest.select(table, own, tick, 1.0, 1.0)[0];
         assert_eq!(told(&mut interest, &table, 9).last_build, None, "nothing built yet");
         table.get_mut(own).expect("spawned").last_build = Some(Built { kind: BuildKind::Place, tick: 100 });
-        for (tick, age) in [(100, 0), (101, 1), (355, 255), (356, 255), (u64::MAX, 255)] {
+        for (tick, age) in [(100, 0), (101, 1), (355, 255), (65_634, 65_534), (65_635, 65_535), (u64::MAX, 65_535)] {
             let last = told(&mut interest, &table, tick).last_build;
             assert_eq!(last, Some(LastBuild { kind: BuildKind::Place, age }), "at tick {tick}");
         }

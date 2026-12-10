@@ -17,7 +17,8 @@ A player's dig and place show on its doll on every client: the server's build st
 
 ## Scope
 In: the server's last build per actor (kind and the tick it took effect, set only by a build that changed the world);
-the actor record's last build on the wire (kind and saturating age in ticks, +2 B, PROTOCOL_DIGEST re-pinned); the
+the actor record's last build on the wire (kind and a u16 saturating age in ticks, +3 B, PROTOCOL_DIGEST re-pinned;
+a doll whose action clip outlasts the age told at the fastest tick rate is refused at load); the
 client deriving a doll's action from it on one time base (re-anchored to the age told, played on by frame dt); the
 doll's action layer (content: the layer's bone, its fade, the bone each role aims with; the strike over the walk,
 faded in and out, its striking shoulder turned by the whole pitch); a three-client scenario; shots; the 8-player
@@ -51,25 +52,38 @@ the strike in play and in the shots.
   logs `$MORK_BUILD/3ce911607d96/deploy/U-7QX7E6VCSGZ6VZAZ-9e9f145b18/world`): eight players 2 m apart, all in one
   another's interest, at 30 Hz: standing 137 kbit/s to the busiest; building, a build each every 4 ticks (562 sent,
   278 breaks and 281 placings applied in 10 s), 174 kbit/s; tick busy p99 416..419 us thread CPU; 0 missed ticks.
-  Both within the steady (256) and burst (8000 kbit/s) limits. The last build's 2 B an actor is 8 x 2 B x 30 Hz =
-  3.8 kbit/s of it.
+  Both within the steady (256) and burst (8000 kbit/s) limits. That run had a 2 B last build (a u8 age); the review
+  widened the age to u16, 3 B an actor (35 B record), which adds by arithmetic 8 x 1 B x 8 bit x 30 Hz = 1.92 kbit/s:
+  about 139 kbit/s standing and 176 building; the last build is 8 x 3 B x 30 Hz = 5.8 kbit/s of it.
+- Every clip plays whole: an age is a u16 saturating at 65535, told up to 65534 ticks, so a clip of up to
+  `LONGEST_BUILD_CLIP_SECONDS` (65.535 s) plays whole at the 1000 Hz most a server ticks; the base jab and hook
+  (0.45 s, 450 ticks at 1000 Hz) do; a longer action clip is refused at load (`core/tests/doll.rs`
+  `the_action_layer_is_below_the_root_aims_within_itself_and_fades_within_its_clips`, 65.536 s refused). The boundary:
+  `core/src/protocol.rs` `a_last_build_s_age_saturates`; a strike told at age 65534, 8 ms before its clip's end,
+  plays on through lost snapshots to the end and no further: `capi/src/remotes/tests.rs`
+  `a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_its_clip_s_end`.
 - Only a build that changed the world is told: `server/src/sim.rs` `two_players_building_on_one_voxel_at_one_tick_change_it_once`.
 - The strike over the walk, its fades and its aim: `core/tests/doll_gaits.rs`
-  `a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_look`; the table's action:
+  `a_strike_poses_the_upper_body_over_the_walk_fades_in_and_out_and_follows_the_look` (half way through each fade
+  the layer's root is half way from the walk's turn to the clip's, and the hand is at neither; a weight of 1 across
+  the interior fails it, checked by mutation); the table's action:
   `core/tests/actor_table.rs` `a_dolls_build_plays_on_from_where_it_was_set_and_ends_with_its_clip`; the client's
   derivation: `capi/src/remotes/tests.rs`.
 
 ## Harvest
 - [ ] decision: a consequence of D-X64KZJS6PXJEYSZI: an actor's last build travels as state, its kind and its age in
-  ticks saturating at 255, which plays nothing; a clip longer than 254 ticks is cut (at the 1000 Hz most a server ticks,
-  0.254 s: the jab's 0.45 s plays whole up to 564 Hz)
+  ticks, a u16 saturating at 65535, which plays nothing; no clip is cut: a doll whose action clip outlasts the age told
+  at MAX_TICK_HZ (65.535 s at 1000 Hz) is refused at load
 - [ ] decision (slice/avatar DESIGN): the bone a strike aims with is content per role (`action.aim.breaking/placing`),
   as the jab strikes with the left arm; the layer's bone and its fade are content too
 - [ ] process: owner judges in play the 90 ms fade in and out of the jab (content/packs/mork.body.libsonnet)
 - perf: a striking doll costs one more clip sample and a slerp over the ~30 bones below the spine, and the actor record
-  grows 2 B (34 B), 3.8 kbit/s a player with eight in view at 30 Hz; the 8-player rate on the reference machine is
-  measured there: 137 kbit/s standing, 174 building, to the busiest of eight in view; the pose cost of a striking doll
-  is not timed separately (the frame runs' actors-pump covers it)
+  grows 3 B (35 B), 5.8 kbit/s a player with eight in view at 30 Hz; the 8-player rate on the reference machine is
+  measured there with the 2 B record: 137 kbit/s standing, 174 building, to the busiest of eight in view (about 139
+  and 176 with the third byte, by arithmetic); gap: the pose cost of a striking doll is not timed (the frame runs pose
+  no striking doll)
+- [ ] backlog: perf: time the posing of striking dolls on the client, eight builders striking in view, on the
+  reference machine (fold into slice/avatar's planned eight-animated-player measurement)
 - [ ] process: owner judges the strike in the shots: a builder looking down at -0.1 turns bends its head and spine
   forward over the jab, and the far builder's arm passes into the block it placed
 
@@ -79,3 +93,4 @@ the strike in play and in the shots.
 - 2026-12-10 the last build on the server and the wire, the client's action and the doll's action layer
 - 2026-12-10 shots (scripts/action.sh, the headless client builds), the 8-player in-view bandwidth scenario
 - 2026-12-10 the 8-player bandwidth measured on the reference machine
+- 2026-12-10 review: the age widened to u16 and long action clips refused at load; the fade test made independent

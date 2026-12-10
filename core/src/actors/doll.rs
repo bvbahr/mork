@@ -31,7 +31,8 @@ use super::rig::{
 };
 use super::rigs::MAX_BONES;
 use crate::build::BuildKind;
-use crate::content::within;
+use crate::content::{MAX_TICK_HZ, within};
+use crate::protocol::LONGEST_BUILD_CLIP_SECONDS;
 
 /// The revision of skelly-assets' doll rig format this reader is written for. Another revision may move or
 /// rename what is read here, so it is an error at load, not a guess.
@@ -529,6 +530,23 @@ fn role_unusable(path: &Path, role: &str, name: &ClipName, why: impl fmt::Displa
     LoadError::Unusable(role_error(path, role, name, why).why().to_owned())
 }
 
+/// `clip`, which `role` plays for a build, if it ends before the build's age saturates at the fastest tick rate.
+fn told_whole<'a>(path: &Path, role: &str, name: &ClipName, clip: PoseClip<'a>) -> Result<PoseClip<'a>, LoadError> {
+    if clip.span > LONGEST_BUILD_CLIP_SECONDS {
+        return Err(role_unusable(
+            path,
+            role,
+            name,
+            format_args!(
+                "a clip of {} s, longer than the {LONGEST_BUILD_CLIP_SECONDS} s a build's age is told for at the \
+                 fastest tick rate, {MAX_TICK_HZ} Hz",
+                clip.span
+            ),
+        ));
+    }
+    Ok(clip)
+}
+
 /// The motions files whose clips `roles` names, each read once and checked to pose `rig`.
 fn read_motions<'f>(
     files: &'f DollFiles,
@@ -597,13 +615,14 @@ fn read_clips<'a>(
     let resolve = |path: &Path, role: &str, name: &ClipName, raw: &raw::PoseClip| {
         resolve_pose_clip(arena, body, raw, &name.to_string()).map_err(|error| role_error(path, role, name, error))
     };
-    // An action clip plays once from the moment its build took effect.
+    // An action clip plays once from the moment its build took effect, as long as its age is told: a longer one
+    // would be cut short where the age saturates.
     let action = |role: &str, name: &ClipName| -> Result<PoseClip<'a>, LoadError> {
         let (path, raw) = pose_raw(role, name)?;
         if raw.looping {
             return Err(role_unusable(path, role, name, "a looping clip, where a build plays once"));
         }
-        resolve(path, role, name, &raw)
+        resolve(path, role, name, &raw).and_then(|clip| told_whole(path, role, name, clip))
     };
     // An airborne clip plays once from the moment its stage starts, and holds its last frame.
     let airborne = |role: &str, airborne: &Airborne| match airborne {

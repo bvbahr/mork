@@ -82,7 +82,7 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             ([0.0, 0.0, -2.0], true, 0, -1, built(breaking, 10)),
             ([2.0, 0.0, 0.5], true, 0, 9000, built(placing, 0)),
             ([2.0, 0.0, 0.5], true, 0, 9000, built(placing, 1)),
-            ([0.0, 0.0, 0.0], true, 32768, 0, built(placing, u8::MAX)),
+            ([0.0, 0.0, 0.0], true, 32768, 0, built(placing, u16::MAX)),
         ];
         let (mut airborne, mut turned, mut pitched) = (false, false, false);
         let mut struck = Vec::new();
@@ -137,6 +137,56 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
         );
         assert!(struck.iter().any(|(kind, _)| *kind == breaking), "a break plays: {struck:?}");
         assert!(struck.iter().any(|(kind, _)| *kind == placing), "a placing plays: {struck:?}");
+    });
+}
+
+/// A strike told as its age nears where it saturates plays on, through snapshots lost after it, to its clip's end and
+/// no further; the saturated age, told next, plays nothing. Time scales with the tick rate, so the rate here, at which
+/// the last age told lands inside the jab, stands for a clip as long as `LONGEST_BUILD_CLIP_SECONDS` at
+/// `MAX_TICK_HZ`, which content may not exceed (`actors::doll`).
+#[test]
+#[allow(clippy::float_cmp)] // a time told exactly, and one played on by exact steps
+fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_its_clip_s_end() {
+    with_tables(|rigs, table, _, kind| {
+        let Figure::Doll(doll) = &rigs.kinds[usize::from(kind)].figure else { panic!("a doll") };
+        let span = doll.clips.breaking.span;
+        let last_told = u16::MAX - 1;
+        // A rate at which the last age told is 8 ms short of the clip's end.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let tick_hz = (f64::from(last_told) / (span - 0.008)).round() as u32;
+        let mut remotes = Remotes::new(2, Easing::new(MorkRemoteEasing { blend_per_s: 8, carry_ms: 200 }), tick_hz);
+        let state = ActorState { position: CAMERA, grounded: true, ..ActorState::default() };
+        let mut actor = ActorWire {
+            id: 1,
+            incarnation: 0,
+            kind,
+            state,
+            last_build: Some(LastBuild { kind: BuildKind::Break, age: last_told }),
+        };
+        receive(&mut remotes, rigs, table, &snapshot(1, &[actor]));
+        let handle = remotes.entries[0].handle;
+        let playing = |table: &Table<'_>| match table.input_of(rigs, handle).expect("a live doll").figure {
+            FigureInput::Doll(doll) => doll.action,
+            FigureInput::Mob(_) => unreachable!("a doll"),
+        };
+        let told = f64::from(last_told) / f64::from(tick_hz);
+        assert!(span - told > 0.007, "told inside the clip: {told} s of {span} s");
+        assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds: told }));
+        // The snapshots after it are lost: it plays on by frame time.
+        let dt = 1.0 / 512.0;
+        let mut seconds = told;
+        while seconds + f64::from(dt) < span {
+            advance(&mut remotes, rigs, table, dt);
+            seconds += f64::from(dt);
+            assert_eq!(playing(table), Some(Action { kind: BuildKind::Break, seconds }), "on to its end");
+        }
+        advance(&mut remotes, rigs, table, dt);
+        assert_eq!(playing(table), None, "and over with its clip");
+        // Told again, with the age it saturated at: long past, nothing plays.
+        actor.last_build = Some(LastBuild { kind: BuildKind::Break, age: u16::MAX });
+        receive(&mut remotes, rigs, table, &snapshot(2, &[actor]));
+        advance(&mut remotes, rigs, table, 0.0);
+        assert_eq!(playing(table), None);
     });
 }
 

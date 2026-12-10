@@ -17,6 +17,7 @@ use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::{DollContent, KindModel, PitchSharesContent, SharedContent};
+use mork_core::protocol::LONGEST_BUILD_CLIP_SECONDS;
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -405,6 +406,29 @@ fn the_action_layer_is_below_the_root_aims_within_itself_and_fades_within_its_cl
         &refused(&files, &looping),
         locomotion,
         "role placing's clip walk: a looping clip, where a build plays once",
+    );
+    // The base doll's clips play whole at every tick rate a server runs, and so does one as long as the age is told
+    // for; one a millisecond longer is refused.
+    let spans = load_with(&files, &base, |doll| [doll.clips.breaking.span, doll.clips.placing.span]).expect("loads");
+    assert!(spans.iter().all(|&span| span <= LONGEST_BUILD_CLIP_SECONDS), "{spans:?}");
+    let lasting = |seconds: f64| {
+        let (scratch, mut files) = (Scratch::new("doll-action-span"), files.clone());
+        let (_, melee) = files.motions.iter_mut().find(|(id, _)| id == "doll_melee").expect("melee");
+        *melee = changed(&scratch, melee, |motions| {
+            let jab = motions["clips"]["unarmed_strike_jab"].as_object_mut().expect("the jab");
+            jab.remove("durationRealSeconds");
+            jab.insert("durationSimSeconds".into(), json!(seconds));
+        });
+        let melee = melee.clone();
+        (load_with(&files, &base, |doll| doll.clips.breaking.span), melee, scratch)
+    };
+    let (longest, _, _scratch) = lasting(LONGEST_BUILD_CLIP_SECONDS);
+    assert_eq!(longest.expect("as long as the age is told for"), LONGEST_BUILD_CLIP_SECONDS);
+    let (longer, melee, _scratch) = lasting(LONGEST_BUILD_CLIP_SECONDS + 0.001);
+    assert_names(
+        &longer.expect_err("refused"),
+        &melee,
+        "role breaking's clip unarmed_strike_jab: a clip of 65.536 s, longer than the 65.535 s a build's age is told",
     );
 }
 
