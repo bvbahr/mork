@@ -1,7 +1,7 @@
 # Plan
 
 Each task is a child unit on its own branch (`task/<name>`), validated on GitHub Actions, and leaves main a game two
-players can play. Tasks 1 to 3 are the tracer (CLAUDE.local.md's Drive): narrow in scope, final in quality; once 3
+players can play. Tasks 1 to 3 are the tracer (AGENTS.md's Drive): narrow in scope, final in quality; once 3
 merges the tracer goes on the demo server, the client manual is updated, a note on what it taught goes beside the
 milestone and a direction review runs. Tasks 4 to 7 deepen the slice to its criteria. DESIGN.md's parts say what and
 why; this says what each task changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).

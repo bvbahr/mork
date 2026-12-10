@@ -11,7 +11,7 @@ success_criteria:
   - 'the spawn kit, from content, holds a glowstick: the first wielded item and the first carried light, its light from content, seen by every client'
   - the shadow-casting flashlight (D-ZS43UVPNS5JBWJAV) as the other carried light
   - night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time, the kit and the carried light; the frame budget is measured on the reference machine for the night scene
-  - 'the tracer first (CLAUDE.local.md''s Drive): a narrow end-to-end increment of full quality merges and goes to the owner''s play before the slice deepens'
+  - 'the tracer first (AGENTS.md''s Drive): a narrow end-to-end increment of full quality merges and goes to the owner''s play before the slice deepens'
 ---
 
 # slice/night

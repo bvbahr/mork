@@ -19,7 +19,7 @@ nothing in mork has a time of day. The criteria ask for five things that do not 
 5. Night shots with and without the glowstick pass the never-darker check; scenario tests prove the server's time,
    the kit and the carried light; the frame budget is measured on the reference machine for the night scene.
 
-And a sixth, the tracer first (CLAUDE.local.md's Drive): a narrow increment of full quality merges and goes to the
+And a sixth, the tracer first (AGENTS.md's Drive): a narrow increment of full quality merges and goes to the
 owner's play before the slice deepens.
 
 ### What already exists

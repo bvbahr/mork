@@ -5,8 +5,10 @@ them (`PILLARS.md` says why, `AGENTS.md` how the work runs).
 
 ## Playing on a server
 
-A client joins only a server built from the same commit: a join is declined when the protocol, the worldgen version or
-the content differs, and the decline says which. So build the client from the commit the server names.
+A client joins a server whose protocol, worldgen version and content agree with its own; the commit is announced but
+not compared (`core/src/announcement.rs#disagreement`). A join that disagrees is declined, saying what differed, and a
+client whose handshake layout differs cannot connect at all (`core/src/protocol.rs#ALPN`). Building the client from the
+commit the server names is the simplest way to agree.
 
 ```sh
 git clone git@github.com:bvbahr/mork.git && cd mork     # or: git fetch
