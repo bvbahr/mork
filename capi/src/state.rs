@@ -48,8 +48,9 @@ use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::lights::MorkLightSlots;
 use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
+use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
-use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkTiming, Timings};
+use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkTiming, TimingLine, Timings};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
 /// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
@@ -1362,6 +1363,14 @@ impl CoreApi {
     pub fn timing_summary(&self, code: u32) -> Result<MorkSummary, MorkResult> {
         let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
         Ok(self.timings.summary(timing, self.pool))
+    }
+
+    /// The line the reports print for the timing whose code is given, empty while it has counted
+    /// nothing.
+    pub fn timing_line(&self, code: u32) -> Result<MorkText, MorkResult> {
+        let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
+        let summary = self.timings.summary(timing, self.pool);
+        Ok(if summary.count == 0 { MorkText::EMPTY } else { MorkText::written(TimingLine { timing, summary }) })
     }
 
     /// Begins a frame that began at `start_ns`: what is counted from here on is its row's.

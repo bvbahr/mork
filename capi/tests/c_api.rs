@@ -14,12 +14,12 @@ use std::time::Duration;
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
 use mork_capi::profile::{MorkProfileCause, PROFILES};
-use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
+use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
-use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkTiming, MorkTimingInfo};
+use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkTiming};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
@@ -29,7 +29,7 @@ use mork_capi::{
     mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
     mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
     mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_info,
+    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line,
     mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
     mork_position_moved, mork_position_to,
 };
@@ -1819,35 +1819,32 @@ fn the_settings_are_loaded_or_explained() {
     assert!(!reason.is_empty(), "an error says why");
 }
 
+/// What `mork_core_timing_line` says of the timing of `timing`, a code, and its result.
+fn timing_line(core: *mut MorkCore, timing: u32) -> (MorkResult, String) {
+    let mut out = MaybeUninit::<MorkText>::zeroed();
+    // SAFETY: the handle is the caller's, and `out` is valid for a write.
+    let result = unsafe { mork_core_timing_line(core, timing, out.as_mut_ptr()) };
+    // SAFETY: zeroed, and written only whole.
+    (result, text_of(&unsafe { out.assume_init() }.chars))
+}
+
 #[test]
-fn every_timing_code_is_named_with_its_clock_and_no_other_code_is() {
-    let info = |code: u32| {
-        let mut out = MaybeUninit::<MorkTimingInfo>::zeroed();
-        // SAFETY: `out` is valid for a write.
-        let result = unsafe { mork_core_timing_info(code, out.as_mut_ptr()) };
-        // SAFETY: zeroed, and written only whole.
-        (result, unsafe { out.assume_init() })
-    };
-    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
-    let mut seen = Vec::new();
-    for code in 0..codes {
-        let (result, texts) = info(code);
-        assert_eq!(result, MorkResult::Ok, "timing {code}");
-        let (name, clock) = (text_of(&texts.name.chars), text_of(&texts.clock.chars));
-        assert!(!name.is_empty() && !clock.is_empty(), "timing {code} is named {name:?} on {clock:?}");
-        assert!(!seen.contains(&name), "{name:?} names two timings");
-        seen.push(name);
-    }
-    let (result, frame) = info(MorkTiming::Frame as u32);
+fn a_timings_line_is_its_summary_named_and_empty_until_it_counts() {
+    let block = Block::new();
+    let (result, core) = block.init();
     assert_eq!(result, MorkResult::Ok);
-    assert_eq!(text_of(&frame.name.chars), "frame");
-    assert_eq!(text_of(&frame.clock.chars), thread_cpu::CLOCK, "the clock the core itself reads by");
-    let (past_the_end, untouched) = info(codes);
-    assert_eq!(past_the_end, MorkResult::BadArgument, "a code that names no timing");
-    let zeroed = |text: &[c_char]| text.iter().all(|&char| char == 0);
-    assert!(zeroed(&untouched.name.chars) && zeroed(&untouched.clock.chars), "and leaves `out` as it was");
+    let line = |code: u32| timing_line(core, code);
+    assert_eq!(line(MorkTiming::Frame as u32), (MorkResult::Ok, String::new()), "nothing counted yet");
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, 1_500_000) }, MorkResult::Ok);
+    let (result, frame) = line(MorkTiming::Frame as u32);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(frame, format!("timing frame [{}]: {}", thread_cpu::CLOCK, timing_summary(core, MorkTiming::Frame)));
+    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
+    assert_eq!(line(codes), (MorkResult::BadArgument, String::new()), "a code that names no timing");
     // SAFETY: a null `out` is the error under test.
-    assert_eq!(unsafe { mork_core_timing_info(0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
+    assert_eq!(unsafe { mork_core_timing_line(core, 0, null_mut()) }, MorkResult::BadArgument, "nowhere to write");
+    assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
 #[test]
@@ -1996,7 +1993,8 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     assert_eq!(count, summary.count);
     // Whole microseconds a frame, so the summary's mean is exact.
     assert_eq!(micros, summary.mean_us * summary.count, "the rows sum to what the summary counted");
-    assert!(text.contains(&format!("timing frame [{}]: ", thread_cpu::CLOCK)), "and the summary: {text}");
+    let (_, line) = timing_line(core, MorkTiming::Frame as u32);
+    assert!(text.lines().any(|held| held == line), "the summary is the line the client's log prints: {text}");
     // A profile is named by its millisecond.
     std::thread::sleep(Duration::from_millis(2));
     let (result, path, _) = write_profile_by(core, MorkProfileCause::Key as u32, 4096, b"Radeon \xe9 \xe2\x82");

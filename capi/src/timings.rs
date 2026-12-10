@@ -19,8 +19,6 @@ use mork_core::metrics::{self, Histogram, MorkSummary};
 use mork_core::workers::Pool;
 use mork_core::{clock, thread_cpu};
 
-use crate::settings::MorkText;
-
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
@@ -34,15 +32,6 @@ const GPU_TIMER: &str = "gpu timer";
 const COLUMNS: &str = "columns:";
 const WHOLE: &str = "whole";
 const UNDER_WAY: &str = "under-way";
-
-/// A timing's name and the clock it is read on, as a report prints them: the core's words, so that
-/// every client's report names a timing and a clock as the server's does (D-GFA2WEPZTFD5MWA7).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MorkTimingInfo {
-    pub name: MorkText,
-    pub clock: MorkText,
-}
 
 /// What a timing measures. The core measures some itself and the client records the rest, as
 /// `Timings::record_clients` says; `MorkTiming::clock` says which clock each is read on.
@@ -180,11 +169,6 @@ impl MorkTiming {
             | Self::LightJob => thread_cpu::CLOCK,
             Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain => GPU_TIMER,
         }
-    }
-
-    /// The name and the clock, in the texts that cross to C.
-    pub(crate) fn info(self) -> MorkTimingInfo {
-        MorkTimingInfo { name: MorkText::of(self.name()), clock: MorkText::of(self.clock()) }
     }
 }
 
@@ -536,17 +520,30 @@ impl Timings {
         for timing in MorkTiming::ALL {
             let summary = self.summary(timing, pool);
             if summary.count > 0 {
-                writeln!(out, "timing {} [{}]: {summary}", timing.name(), timing.clock())?;
+                writeln!(out, "{}", TimingLine { timing, summary })?;
             }
         }
         Ok(())
     }
 }
 
+/// A timing's line, as the client's reports print it and a profile holds it: the timing's name, its
+/// clock and its summary. Formatted here alone, so that the logs and the profiles cannot differ.
+pub struct TimingLine {
+    pub timing: MorkTiming,
+    pub summary: MorkSummary,
+}
+
+impl fmt::Display for TimingLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "timing {} [{}]: {}", self.timing.name(), self.timing.clock(), self.summary)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::MORK_TEXT_BYTES;
+    use crate::settings::{MORK_TEXT_BYTES, MorkText};
 
     #[test]
     fn every_code_names_its_timing_and_no_other() {
@@ -772,6 +769,30 @@ mod tests {
         assert_eq!((rows[0][0], rows[0][1], rows[0][frame]), ("whole", "10", "5/1"));
         assert_eq!((rows[1][0], rows[1][1], rows[1][frame]), ("under-way", "20", "0/0"), "the last row is under way");
         assert!(rows.iter().all(|row| row.len() == columns.len()));
+    }
+
+    #[test]
+    fn every_timings_line_fits_a_text_at_its_longest() {
+        let most = metrics::MAX_MICROS;
+        let summary = MorkSummary {
+            count: u64::MAX,
+            p50_low_us: most,
+            p50_high_us: most,
+            p95_low_us: most,
+            p95_high_us: most,
+            p99_low_us: most,
+            p99_high_us: most,
+            max_us: most,
+            mean_us: most,
+        };
+        for timing in MorkTiming::ALL {
+            let line = TimingLine { timing, summary }.to_string();
+            assert!(line.len() < MORK_TEXT_BYTES, "{line}");
+            let text = MorkText::written(TimingLine { timing, summary });
+            let written: Vec<u8> =
+                text.chars.iter().take_while(|char| **char != 0).map(|char| char.to_ne_bytes()[0]).collect();
+            assert_eq!(written, line.as_bytes());
+        }
     }
 
     #[test]

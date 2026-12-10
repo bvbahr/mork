@@ -15,7 +15,7 @@ use std::time::Duration;
 const SUB_BITS: u32 = 6;
 const SUBS: u64 = 1 << SUB_BITS;
 /// Longest duration kept apart, in microseconds, about 12 days; anything longer counts as this.
-const MAX_MICROS: u64 = (1 << 40) - 1;
+pub const MAX_MICROS: u64 = (1 << 40) - 1;
 const BUCKETS: usize = bucket_of(MAX_MICROS) + 1;
 
 /// The bucket a value, in microseconds, is counted in: exact below `SUBS`, then `SUBS` buckets per

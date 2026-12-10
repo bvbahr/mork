@@ -2,6 +2,7 @@
 //! asks the core, which validates it once (PILLARS.md, "Typed moddability").
 
 use std::ffi::c_char;
+use std::fmt;
 use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
@@ -116,7 +117,29 @@ pub struct MorkText {
 }
 
 impl MorkText {
-    const EMPTY: Self = Self { chars: [0; MORK_TEXT_BYTES] };
+    pub(crate) const EMPTY: Self = Self { chars: [0; MORK_TEXT_BYTES] };
+
+    /// `text`, written out, and its NUL, with no allocation; the test of each text written so bounds
+    /// it to fit.
+    pub(crate) fn written(text: impl fmt::Display) -> Self {
+        /// Writes into the text's bytes, leaving the last its NUL.
+        struct Writer {
+            text: MorkText,
+            len: usize,
+        }
+        impl fmt::Write for Writer {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                for byte in text.bytes().take(MORK_TEXT_BYTES - 1 - self.len) {
+                    self.text.chars[self.len] = c_char::from_ne_bytes([byte]);
+                    self.len += 1;
+                }
+                Ok(())
+            }
+        }
+        let mut writer = Writer { text: Self::EMPTY, len: 0 };
+        fmt::write(&mut writer, format_args!("{text}")).expect("the writer takes any text");
+        writer.text
+    }
 
     /// `text` and its NUL; the content check, or the test of the core's own labels, has bounded it
     /// to fit.
@@ -553,6 +576,13 @@ mod tests {
 
     fn glyph(crosshair: &MorkCrosshair) -> Vec<u8> {
         crosshair.glyph.iter().map(|char| char.to_ne_bytes()[0]).take_while(|byte| *byte != 0).collect()
+    }
+
+    #[test]
+    fn a_text_written_past_its_room_is_cut_before_its_nul() {
+        let text = MorkText::written(format_args!("{}{}", "a".repeat(MORK_TEXT_BYTES), "b"));
+        assert!(text.chars[..MORK_TEXT_BYTES - 1].iter().all(|char| char.to_ne_bytes() == *b"a"));
+        assert_eq!(text.chars[MORK_TEXT_BYTES - 1], 0);
     }
 
     #[test]

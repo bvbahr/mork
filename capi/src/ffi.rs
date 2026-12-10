@@ -53,12 +53,12 @@ use mork_core::world::ChunkPos;
 use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::lights::MorkLightSlots;
 use crate::profile::MorkProfileCause;
-use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
+use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
 use crate::state::{
     self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
     MorkTerrain, MorkView,
 };
-use crate::timings::{MORK_TIMINGS, MorkRecent, MorkTiming, MorkTimingInfo};
+use crate::timings::{MORK_TIMINGS, MorkRecent};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -1395,22 +1395,21 @@ pub unsafe extern "C" fn mork_core_timing_summary(
     unsafe { enter(core, |api| deliver(out, api.timing_summary(timing))) }
 }
 
-/// The name of the timing whose `MorkTiming` code is `timing` and the clock it is read on, stored in
-/// `out` on `MorkResult_Ok`: the core's words, which a report prints. The codes are those below
-/// `MORK_TIMINGS`, and one that names no timing is `MorkResult_BadArgument`. It needs no core.
+/// The line a report prints for the timing whose `MorkTiming` code is `timing`, stored in `out` on
+/// `MorkResult_Ok`: its name, the clock it is read on and what it has counted so far, in the core's
+/// words, as a profile holds it (D-GFA2WEPZTFD5MWA7); empty while it has counted nothing. The codes
+/// are those below `MORK_TIMINGS`, and one that names no timing is `MorkResult_BadArgument`.
 ///
 /// # Safety
-/// `out` must be null or valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
 #[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_timing_info(timing: u32, out: *mut MorkTimingInfo) -> MorkResult {
-    panic_hook::install();
+pub unsafe extern "C" fn mork_core_timing_line(core: *mut MorkCore, timing: u32, out: *mut MorkText) -> MorkResult {
     if out.is_null() {
         return MorkResult::BadArgument;
     }
-    let info = MorkTiming::from_code(timing).map(MorkTiming::info).ok_or(MorkResult::BadArgument);
-    // SAFETY: non-null, and the caller promises it is valid for a write.
-    unsafe { deliver(out, info) }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.timing_line(timing))) }
 }
 
 /// Forgets what every timing has counted, the workers' too, so that what the client measures from

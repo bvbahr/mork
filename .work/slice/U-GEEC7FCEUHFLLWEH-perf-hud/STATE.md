@@ -95,7 +95,6 @@ C, and the line is recomputed every frame.
   bounds (65536 rows) some 12 MB, all of it in `draw`; until task 4 it is read every frame
 - [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
   profiles a player's folder keeps, so no figure of the ring or the folder is a literal
-- [ ] backlog: the timing line's format is written twice, by `client/src/report.c` and by `MorkSummary`'s Display
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
