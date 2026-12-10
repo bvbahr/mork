@@ -55,8 +55,9 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-A design review of DESIGN.md and PLAN.md, then PLAN.md's task 1, the tracer, which waits for none of the sheet's
-answers. Task 4 (layout, levels, keys) waits for the owner's answers on `drive-calls/2026-12-10-perf-hud`.
+PLAN.md's task 1, the tracer, is in code: its evidence next (a play run on the demo, the shot, the frame run beside
+main's). Task 4 (layout, levels, keys) waits for the owner's answers on `drive-calls/2026-12-10-perf-hud`; until
+then the profile key is F9.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -78,3 +79,4 @@ answers. Task 4 (layout, levels, keys) waits for the owner's answers on `drive-c
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 designed: DESIGN.md and PLAN.md; six owner's calls on the sheet drive-calls/2026-12-10-perf-hud
+- 2026-12-10 task 1 in code: the frame ring, the three calls, the line and the profile on F9 and on quitting play

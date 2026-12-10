@@ -132,9 +132,16 @@ impl Default for Histogram {
     }
 }
 
+/// The whole microseconds a duration counts as, in a histogram and wherever else a duration it
+/// counts is kept beside it, so the two agree to the microsecond.
+#[must_use]
+pub fn micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(MAX_MICROS).min(MAX_MICROS)
+}
+
 impl Histogram {
     pub fn record(&self, duration: Duration) {
-        let micros = u64::try_from(duration.as_micros()).unwrap_or(MAX_MICROS).min(MAX_MICROS);
+        let micros = micros(duration);
         self.buckets[bucket_of(micros)].fetch_add(1, Relaxed);
         self.total_micros.fetch_add(micros, Relaxed);
         self.max_micros.fetch_max(micros, Relaxed);

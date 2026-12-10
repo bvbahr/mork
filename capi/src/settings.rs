@@ -6,8 +6,9 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing,
-    OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
+    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkProfiling, MorkPumpLimits,
+    MorkRemoteEasing, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent,
+    WindowColoursContent,
 };
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
@@ -168,6 +169,9 @@ pub struct MorkSettings {
     pub view: MorkViewSettings,
     /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
     pub pump: MorkPumpLimits,
+    /// What the client keeps of its recent frames, shows of them and writes: goes into
+    /// `MorkConfig::profiling`, and its `window_ms` into `mork_core_recent_frames`.
+    pub profiling: MorkProfiling,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
 }
@@ -317,6 +321,7 @@ impl MorkSettings {
             start_failure_texts,
             view: MorkViewSettings::from_content(view),
             pump: content.pump,
+            profiling: content.profiling,
             content_cache_entries: content.content_cache_entries,
         }
     }

@@ -29,6 +29,13 @@ local ids = import '../packs.libsonnet';
     "mesh_checks": 512,
     "retries": 256
   },
+  "profiling": {
+    // A minute of frames at 60 a second, so a profile taken after a stutter still holds it.
+    "frames_kept": 3600,
+    // Long enough for a figure to hold still, short enough to be of what was just seen.
+    "window_ms": 1000,
+    "profiles_kept": 8
+  },
   // Room past the base content's block for a server's content with more and larger kinds.
   "content_block_budget_kib": 65536,
   // The client's own content and the content of the servers it joined last.

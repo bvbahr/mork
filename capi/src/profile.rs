@@ -1,0 +1,203 @@
+//! A play profile: the newest frames' rows and the timings' summaries, with what made them, written
+//! to the player's folder for the player to send back, so that a stutter felt in play reaches the
+//! lead as the frames it was. A text file of lines in the shapes the harness already reads, which a
+//! person can open too. It names its build, content and machine, but it is no stamp and no
+//! measurement: a play session cannot answer for the machine's load, governor or power, so its
+//! figures are data points, never judged against a budget.
+
+use std::fmt::{self, Write as _};
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mork_core::identity::{BUILD_ID, MorkContentIdentity};
+use mork_core::machine;
+use mork_core::workers::Pool;
+
+use crate::timings::Timings;
+
+/// The folder of the player's folder the profiles go to.
+pub const PROFILES: &str = "profiles";
+/// A profile's file name, around when it was taken.
+const PREFIX: &str = "profile-";
+const SUFFIX: &str = ".txt";
+
+/// Why a profile is written, as its file says. Codes are appended, never renumbered: the client
+/// compiles them in, and they cross the API as a `u32`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MorkProfileCause {
+    /// The player pressed the key that writes one.
+    Key = 0,
+    /// A run for play quit.
+    Quit = 1,
+}
+
+impl MorkProfileCause {
+    /// The cause a code from C names; `None` for a code that names none.
+    pub const fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Key),
+            1 => Some(Self::Quit),
+            _ => None,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Quit => "quit",
+        }
+    }
+}
+
+/// What made a profile, beside the build this core is, which it names itself.
+pub struct Maker<'a> {
+    pub cause: MorkProfileCause,
+    /// The GPU that drew, as the client's graphics backend names it.
+    pub gpu: &'a str,
+    /// The content held, `None` while none is.
+    pub content: Option<MorkContentIdentity>,
+    /// When it was taken, since the Unix epoch.
+    pub taken: Duration,
+}
+
+/// The profile's text: what made it, a part and its value a line as a stamp's parts are; the
+/// timings' summaries for the run so far; then the frames' rows.
+pub fn text(maker: &Maker, timings: &Timings, pool: &Pool) -> String {
+    let mut text = String::new();
+    write_text(&mut text, maker, timings, pool).expect("a String takes any text");
+    text
+}
+
+fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) -> fmt::Result {
+    let unknown = || "unknown".to_owned();
+    writeln!(text, "profile play, no measurement")?;
+    writeln!(text, "build {}", build_id())?;
+    match maker.content {
+        Some(content) => writeln!(text, "content {:016x} {:016x}", content.structural, content.full)?,
+        None => writeln!(text, "content none")?,
+    }
+    writeln!(text, "host {}", machine::host().unwrap_or_else(unknown))?;
+    writeln!(text, "cpu-model {}", machine::cpu_model().unwrap_or_else(unknown))?;
+    writeln!(text, "threads {}", machine::threads().map_or_else(unknown, |threads| threads.to_string()))?;
+    writeln!(text, "gpu {}", maker.gpu)?;
+    writeln!(text, "taken {}.{:09}", maker.taken.as_secs(), maker.taken.subsec_nanos())?;
+    writeln!(text, "cause {}", maker.cause.name())?;
+    timings.write_summaries(pool, text)?;
+    timings.write_rows(text)
+}
+
+/// The build's stamp name, its padding left off.
+fn build_id() -> &'static str {
+    let end = BUILD_ID.iter().position(|byte| *byte == 0).unwrap_or(BUILD_ID.len());
+    std::str::from_utf8(&BUILD_ID[..end]).unwrap_or("unknown")
+}
+
+/// Where the player's profiles go, and how many of them are kept there.
+pub struct Profiles {
+    folder: PathBuf,
+    kept: u32,
+}
+
+impl Profiles {
+    pub fn new(player_dir: &Path, kept: u32) -> Self {
+        Self { folder: player_dir.join(PROFILES), kept }
+    }
+
+    /// The file a profile taken at `taken`, since the Unix epoch, is written to.
+    pub fn path(&self, taken: Duration) -> PathBuf {
+        self.folder.join(format!("{PREFIX}{}-{:03}{SUFFIX}", taken.as_secs(), taken.subsec_millis()))
+    }
+
+    /// Writes `text` as the profile at `path`, which `path` made, then removes the oldest profiles
+    /// past those kept. Fails, naming the file and the system's error, when the profile could not be
+    /// written; what could not be removed, a line each, is what it returns otherwise.
+    pub fn write(&self, path: &Path, text: &str) -> Result<String, String> {
+        let written = fs::create_dir_all(&self.folder)
+            .and_then(|()| OpenOptions::new().write(true).create_new(true).open(path))
+            .and_then(|mut file| file.write_all(text.as_bytes()));
+        written.map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(self.prune())
+    }
+
+    /// Removes the oldest profiles past those kept: the names hold when each was taken, so a longer
+    /// name is a later one, and among names of one length the order of the text is the order of time.
+    fn prune(&self) -> String {
+        let mut untidy = String::new();
+        let entries = match fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) => return format!("{}: {error}", self.folder.display()),
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with(PREFIX) && name.ends_with(SUFFIX))
+            .collect();
+        names.sort_by(|one, other| one.len().cmp(&other.len()).then_with(|| one.cmp(other)));
+        let past = names.len().saturating_sub(self.kept as usize);
+        for name in &names[..past] {
+            let path = self.folder.join(name);
+            if let Err(error) = fs::remove_file(&path) {
+                writeln!(untidy, "{}: {error}", path.display()).expect("a String takes any text");
+            }
+        }
+        untidy
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mork_test_support::Scratch;
+
+    use super::*;
+
+    #[test]
+    fn every_cause_code_names_its_cause_and_no_other() {
+        for cause in [MorkProfileCause::Key, MorkProfileCause::Quit] {
+            assert_eq!(MorkProfileCause::from_code(cause as u32), Some(cause));
+        }
+        assert_eq!(MorkProfileCause::from_code(2), None);
+    }
+
+    #[test]
+    fn a_profile_names_what_made_it_and_holds_the_summaries_and_the_rows() {
+        let timings = Timings::default();
+        let pool = Pool::new();
+        let maker = Maker {
+            cause: MorkProfileCause::Key,
+            gpu: "a GPU",
+            content: Some(MorkContentIdentity { structural: 1, full: 0xab }),
+            taken: Duration::new(1_765_000_000, 5),
+        };
+        let text = text(&maker, &timings, &pool);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "profile play, no measurement");
+        assert!(lines.contains(&"content 0000000000000001 00000000000000ab"));
+        assert!(lines.contains(&"gpu a GPU"));
+        assert!(lines.contains(&"taken 1765000000.000000005"));
+        assert!(lines.contains(&"cause key"));
+        for part in ["build ", "host ", "cpu-model ", "threads ", "frames: start-us "] {
+            assert!(lines.iter().any(|line| line.starts_with(part)), "no {part:?} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_folder_keeps_the_newest_profiles() {
+        let player = Scratch::new("profiles");
+        let profiles = Profiles::new(player.path(), 2);
+        let taken = [Duration::new(9_999, 999_000_000), Duration::from_secs(10_000), Duration::new(10_000, 5_000_000)];
+        for at in taken {
+            let path = profiles.path(at);
+            assert_eq!(profiles.write(&path, "a profile"), Ok(String::new()));
+        }
+        let mut left: Vec<String> = fs::read_dir(player.path().join(PROFILES))
+            .expect("the folder")
+            .map(|entry| entry.expect("an entry").file_name().into_string().expect("text"))
+            .collect();
+        left.sort();
+        assert_eq!(left, ["profile-10000-000.txt", "profile-10000-005.txt"], "the oldest, of fewer digits, is gone");
+        let again = profiles.write(&profiles.path(taken[2]), "a profile").expect_err("a profile is never overwritten");
+        assert!(again.contains("profile-10000-005.txt"), "{again}");
+    }
+}

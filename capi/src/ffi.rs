@@ -52,12 +52,13 @@ use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::lights::MorkLightSlots;
+use crate::profile::MorkProfileCause;
 use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use crate::state::{
     self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
     MorkTerrain, MorkView,
 };
-use crate::timings::{MorkTiming, MorkTimingInfo};
+use crate::timings::{MorkRecent, MorkTiming, MorkTimingInfo};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -1423,6 +1424,103 @@ pub unsafe extern "C" fn mork_core_timing_info(timing: u32, out: *mut MorkTiming
 pub unsafe extern "C" fn mork_core_timings_clear(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, |api| api.clear_timings()) }
+}
+
+/// Begins a frame: what the timings count from here on is the new frame's row, the oldest row kept
+/// being taken over, until the next call. A client calls it once a frame, after it records the frame
+/// interval that ends the frame before, so a row holds its frame's interval to the next.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the frame's timings are counted in the frame before"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_frame_begin(core: *mut MorkCore) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.begin_frame()) }
+}
+
+/// What the timing whose `MorkTiming` code is `timing` counted over the whole frames that began at
+/// most `window_ms` before the frame under way, stored in `out` on `MorkResult_Ok`: the frames, how
+/// many of them counted it, the time they spanned, and its mean and worst a counted frame. A code
+/// that names no timing is `MorkResult_BadArgument`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_recent_frames(
+    core: *mut MorkCore,
+    timing: u32,
+    window_ms: u32,
+    out: *mut MorkRecent,
+) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.recent_frames(timing, window_ms))) }
+}
+
+/// Writes a play profile to the player's folder: what made it (this build, the content held, the
+/// machine, `gpu`, the GPU that drew as the client names it, when, and `cause`, a
+/// `MorkProfileCause` code), the timings' summaries for the run so far, and the rows of the frames
+/// kept, oldest first. It removes the oldest profiles past those the client's content keeps. On
+/// `MorkResult_Ok` the file's path is written to `path`, NUL-terminated. `MorkResult_BadArgument`,
+/// with nothing written, for a code no cause has, a `gpu` null or not UTF-8, or a `path` null or
+/// with too little `capacity` for the file's path; `MorkResult_ProfileUnwritten` when the system
+/// would not write it. `why`, when not null, is written on every return: the file and the system's
+/// error of a failure; on success what older profiles could not be removed, a line each, which the
+/// client logs; or empty.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `gpu` null or a NUL-terminated string;
+/// `path` null or valid for writes of `capacity` bytes; `why` null or valid for writes of `why_len`
+/// bytes.
+#[must_use = "an error means no profile was written and `path` was not"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_write_profile(
+    core: *mut MorkCore,
+    cause: u32,
+    gpu: *const c_char,
+    path: *mut c_char,
+    capacity: usize,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
+    let Some(cause) = MorkProfileCause::from_code(cause) else {
+        return MorkResult::BadArgument;
+    };
+    if gpu.is_null() || path.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: non-null, and the caller promises a NUL-terminated string.
+    let Ok(gpu) = unsafe { CStr::from_ptr(gpu) }.to_str() else {
+        return MorkResult::BadArgument;
+    };
+    // SAFETY: the caller guarantees the handle, `path` and `why`.
+    unsafe {
+        enter(core, |api| {
+            let (file, text) = api.profile(cause, gpu);
+            // The path is the player folder's text and a name of digits, so it is text.
+            let Some(file_text) = file.to_str().filter(|text| text.len() < capacity) else {
+                return MorkResult::BadArgument;
+            };
+            // SAFETY (each call below): from the caller.
+            match api.write_profile(&file, &text) {
+                Ok(untidy) => {
+                    explain(why, why_len, &untidy);
+                    write_path(file_text, path, capacity)
+                }
+                Err(error) => {
+                    explain(why, why_len, &error.why);
+                    error.result
+                }
+            }
+        })
+    }
 }
 
 /// Stops the runtime and lets another core be initialised. The block is the client's to free

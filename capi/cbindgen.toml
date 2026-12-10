@@ -28,8 +28,8 @@ include = ["mork-core"]
 prefix_with_name = true
 
 [export]
-# The timing codes travel as u32, as every enum from C does, so no signature names their type; the
-# start failures are the client's to name, so none does either.
-include = ["MorkTiming", "MorkStartFailure"]
+# The timing codes and the profiles' causes travel as u32, as every enum from C does, so no signature
+# names their type; the start failures are the client's to name, so none does either.
+include = ["MorkTiming", "MorkProfileCause", "MorkStartFailure"]
 # The core's own, which cbindgen sees through parse_deps, though no C signature names it.
 exclude = ["TopsChanged"]

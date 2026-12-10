@@ -1,11 +1,19 @@
 #ifndef MORK_CLIENT_GPU_H
 #define MORK_CLIENT_GPU_H
 
+#include <stddef.h>
 #include <stdint.h>
 
-/* Prints the one line, starting `gpu `, that names the GPU that draws, for the stamp of the run to
-   pick up (tools/harness/src/stamp.rs). Call once the graphics context exists. Where the adapter cannot be
-   asked for, the line says unknown instead of guessing. */
+/* Room for gpu_describe's text: the adapter's description is the longest part, and Direct3D's is at
+   most 128 wide characters, three bytes each in UTF-8. */
+constexpr size_t GPU_DESCRIPTION_BYTES = 512;
+
+/* Writes into `out` what names the GPU that draws, its vendor, renderer and version, cut to
+   `capacity`. Call once the graphics context exists. Where the adapter cannot be asked for, it says
+   unknown instead of guessing. */
+void gpu_describe(char *out, size_t capacity);
+/* Prints the one line, starting `gpu `, that names the GPU that draws (gpu_describe), for the stamp
+   of the run to pick up (tools/harness/src/stamp.rs). */
 void gpu_report(void);
 
 /* The GPU's time on each frame, and on named spans inside it, from the graphics API's timestamp

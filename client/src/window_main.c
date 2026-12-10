@@ -45,6 +45,10 @@
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 constexpr int FRAMES_AFTER_DONE = 5;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
+/* The key that writes a play profile: a function key, which no kit slot can be given (kit_keys.h). */
+constexpr sapp_keycode PROFILE_KEY = SAPP_KEYCODE_F9;
+constexpr size_t PROFILE_PATH_CAPACITY = 1024;
+constexpr size_t PROFILE_WHY_BYTES = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
 static const char *state_name(MorkConnState state)
@@ -117,6 +121,8 @@ static struct {
     uint64_t heard_ms;
     bool shot_failed;
     bool core_failed;
+    /* Whether the player asked for a profile, which the frame writes once it is counted. */
+    bool profile_asked;
 } app;
 
 /* The world's target, terrain and camera, when this backend draws them (app.world), in the colours of
@@ -228,6 +234,40 @@ static void init(void)
     report_launch_mark("launch-to-init-end");
 }
 
+/* What `timing` counted over the frames of the content's recent window. */
+static MorkResult recent_frames(MorkTiming timing, MorkRecent *recent)
+{
+    return mork_core_recent_frames(app.host.core, (uint32_t)timing, app.settings.profiling.window_ms, recent);
+}
+
+static double ms_of(uint64_t micros)
+{
+    return (double)micros / 1000.0;
+}
+
+/* The frames of the recent window: how many a second, the interval between them, the main thread's
+   CPU on each and the GPU's, each as its mean and worst. The GPU times only some frames, so it says
+   how many of them. */
+static void draw_frame_figures(ScreenText *text)
+{
+    MorkRecent interval = {};
+    MorkRecent cpu = {};
+    MorkRecent gpu = {};
+    MorkResult result = recent_frames(MorkTiming_FrameInterval, &interval);
+    result = result == MorkResult_Ok ? recent_frames(MorkTiming_Frame, &cpu) : result;
+    result = result == MorkResult_Ok ? recent_frames(MorkTiming_Gpu, &gpu) : result;
+    if (result != MorkResult_Ok) {
+        screen_text_line(text, "frames     : unknown (result %u)", (unsigned)result);
+        return;
+    }
+    double fps = interval.span_us > 0 ? (double)interval.frames * 1e6 / (double)interval.span_us : 0.0;
+    screen_text_line(text,
+                     "frames     : %.1f fps, ms mean/worst: interval %.1f/%.1f, cpu %.1f/%.1f, gpu %.1f/%.1f of %" PRIu32
+                     " timed",
+                     fps, ms_of(interval.mean_us), ms_of(interval.worst_us), ms_of(cpu.mean_us), ms_of(cpu.worst_us),
+                     ms_of(gpu.mean_us), ms_of(gpu.worst_us), gpu.counted);
+}
+
 /* The visit's state and log over the world, in the frame ui_window_update began. */
 static void draw_text(const MorkView *view)
 {
@@ -251,6 +291,7 @@ static void draw_text(const MorkView *view)
     screen_text_line(&text, "actors     : %" PRIu32, app.actors.crowd.count);
     screen_text_line(&text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    draw_frame_figures(&text);
     screen_text_gap(&text);
     for (int i = 0; visit_log_shown(&app.visit.log, i) != nullptr; i++) {
         screen_text_line(&text, "%s", visit_log_shown(&app.visit.log, i));
@@ -606,8 +647,33 @@ static void act(UiIntent intent)
     }
 }
 
+/* Writes a play profile for `cause` and says where on stdout, or why not on stderr; what older
+   profiles could not be removed is said too. */
+static void write_profile(MorkProfileCause cause)
+{
+    char gpu[GPU_DESCRIPTION_BYTES];
+    gpu_describe(gpu, sizeof gpu);
+    char path[PROFILE_PATH_CAPACITY];
+    char why[PROFILE_WHY_BYTES];
+    MorkResult result =
+        mork_core_write_profile(app.host.core, (uint32_t)cause, gpu, path, sizeof path, why, sizeof why);
+    if (result != MorkResult_Ok) {
+        fprintf(stderr, "no profile was written (result %u): %s\n", (unsigned)result, why);
+        return;
+    }
+    printf("profile written: %s\n", path);
+    if (why[0] != '\0') {
+        fprintf(stderr, "older profiles stay:\n%s", why);
+    }
+    fflush(stdout);
+}
+
 static void event(const sapp_event *event)
 {
+    if (event->type == SAPP_EVENTTYPE_KEY_DOWN && event->key_code == PROFILE_KEY && !event->key_repeat) {
+        app.profile_asked = true;
+        return;
+    }
     /* The UI takes input only while a screen with buttons is up; otherwise every event is the
        walk's. A key let go while the UI has the input still reaches the walk, so a key held
        when a screen came up does not stay held. */
@@ -710,6 +776,13 @@ static void frame(void)
     }
     app.frames++;
     app.frame_start_ns = start;
+    /* After the interval, so a frame's row holds its interval to the next. */
+    if (mork_core_frame_begin(core) != MorkResult_Ok) {
+        fprintf(stderr, "the core would not begin a frame\n");
+        app.core_failed = true;
+        sapp_request_quit();
+        return;
+    }
 
     MorkResult pumped = mork_core_pump(core);
     const MorkView *view = mork_core_view(core);
@@ -791,6 +864,10 @@ static void frame(void)
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
         report_window(core, view);
     }
+    if (app.profile_asked) {
+        app.profile_asked = false;
+        write_profile(MorkProfileCause_Key);
+    }
 }
 
 static void cleanup(void)
@@ -811,6 +888,9 @@ static void cleanup(void)
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
+    }
+    if (app.host.core != nullptr && for_play()) {
+        write_profile(MorkProfileCause_Quit);
     }
     /* Only once the core is down are the blocks it held the client's again. */
     if (host_close(&app.host)) {

@@ -326,6 +326,42 @@ impl MorkPumpLimits {
     }
 }
 
+/// The most frames the core keeps a row of: some eighteen minutes at 60 frames a second, past which
+/// a profile is no longer of a stutter just felt but a recording, and the rows outgrow the block.
+pub const MAX_FRAMES_KEPT: u32 = 1 << 16;
+/// The longest window the debug text's figures are over, in milliseconds: past it a figure answers
+/// for a minute of play and no longer for what the player just saw.
+const MAX_FIGURES_WINDOW_MS: u32 = 60_000;
+/// The most profiles the player's folder keeps.
+const MAX_PROFILES_KEPT: u32 = 1000;
+
+/// What the client keeps of its recent frames and how it shows and writes them: the rows of the
+/// frames' timings the core keeps in the process block, the window the debug text's figures are
+/// over, and the profiles of them the player's folder keeps. The client hands the core its content's
+/// (`MorkSettings::profiling` into `MorkConfig::profiling`), as it does `MorkPumpLimits`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkProfiling {
+    /// The newest frames the core keeps a row of, what a profile holds: one of them is the frame
+    /// under way, so at least two.
+    pub frames_kept: u32,
+    /// How far back from the frame under way the debug text's figures reach, in milliseconds.
+    pub window_ms: u32,
+    /// The newest profiles the player's folder keeps: the core removes the oldest as it writes one.
+    pub profiles_kept: u32,
+}
+
+impl MorkProfiling {
+    /// Fails with the reason when a value is outside what content allows, for the core to hold what
+    /// a client hands it to the same bounds as the content it came from.
+    pub fn validate(&self) -> Result<(), String> {
+        between("frames_kept", self.frames_kept, 2, MAX_FRAMES_KEPT)?;
+        between("window_ms", self.window_ms, 1, MAX_FIGURES_WINDOW_MS)?;
+        between("profiles_kept", self.profiles_kept, 1, MAX_PROFILES_KEPT)
+    }
+}
+
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -340,6 +376,7 @@ pub struct ClientContent {
     pub world: ClientWorldContent,
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
+    pub profiling: MorkProfiling,
     /// The most the content block may take, in KiB: content whose block is larger is content this
     /// client cannot run. A server's content may name more and larger kinds than the client's own,
     /// so it leaves room past the block of the client's own content.
@@ -386,6 +423,7 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         self.world.remote_easing.validate().map_err(|why| format!("world.remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
         self.controls.validate_kit_slot_keys()?;
@@ -471,6 +509,7 @@ mod tests {
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"]}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
+                "profiling": {{"frames_kept": 2, "window_ms": 1000, "profiles_kept": 1}},
                 "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
         ))
     }
@@ -627,5 +666,25 @@ mod tests {
         let few = entries(MIN_CONTENT_CACHE_ENTRIES - 1).expect_err("fewer than the floor");
         assert!(few.contains("content_cache_entries 3 is outside 4..=4096"), "{few}");
         assert!(entries(MAX_CONTENT_CACHE_ENTRIES + 1).is_err());
+    }
+
+    #[test]
+    fn profiling_keeps_a_frame_besides_the_one_under_way_a_window_and_a_profile_within_bounds() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let profiled = |profiling: MorkProfiling| {
+            let content = ClientContent { profiling, ..base.clone() };
+            content.validate()
+        };
+        let kept = base.profiling;
+        assert!(profiled(kept).is_ok());
+        assert!(profiled(MorkProfiling { frames_kept: 2, window_ms: 1, profiles_kept: 1 }).is_ok());
+        let one = profiled(MorkProfiling { frames_kept: 1, ..kept }).expect_err("the frame under way alone");
+        assert!(one.contains("profiling.frames_kept 1 is outside 2..="), "{one}");
+        assert!(profiled(MorkProfiling { frames_kept: MAX_FRAMES_KEPT, ..kept }).is_ok());
+        assert!(profiled(MorkProfiling { frames_kept: MAX_FRAMES_KEPT + 1, ..kept }).is_err());
+        assert!(profiled(MorkProfiling { window_ms: 0, ..kept }).is_err(), "a window of no time holds no frame");
+        assert!(profiled(MorkProfiling { window_ms: MAX_FIGURES_WINDOW_MS + 1, ..kept }).is_err());
+        assert!(profiled(MorkProfiling { profiles_kept: 0, ..kept }).is_err(), "the profile just written is kept");
+        assert!(profiled(MorkProfiling { profiles_kept: MAX_PROFILES_KEPT + 1, ..kept }).is_err());
     }
 }
