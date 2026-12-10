@@ -83,7 +83,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
   - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded; the timer's first run is in Evidence.
 - [ ] **7. Close-out.**
   - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it (recommended: judged by task/suite-stamp's first measured run of main after this slice's merges, and the close says the judgement is still pending if that run does not exist yet; a miss on deb15's first counted run goes to the owner's existing review (C4b); the other answers keep the slice open until a judged run of the final suite exists, which waits on the owner's powersave step; C4); `dev-proc check` passing with the decision's full set of refs; the step cues ("slice/test-shape's step N", "its PLAN.md") removed from the decisions, D-XZPKTZAKR3B25SHE's Context line on the state after step 6 with them, as the slice's PLAN goes at finalize.
-  - Work (overarching review 33): once step 6 has landed, the "slice/test-shape's step N" cues go from D-XZPKTZAKR3B25SHE, D-CBCY4M2MH23FPM7A, D-NQZOY45L24TQMRQ7, D-4DCUEZRCVRYPM5K4, D-RST3TMLDWCF77PJZ and D-N7G7P7MV55V2NHX2, each sentence left in its state after step 6. The report gives the lead each sentence as it becomes, and the lead edits the records on main.
+  - Work (overarching review 33): once step 6 has landed, the "slice/test-shape's step N" cues go from D-XZPKTZAKR3B25SHE, D-CBCY4M2MH23FPM7A, D-NQZOY45L24TQMRQ7, D-4DCUEZRCVRYPM5K4, D-RST3TMLDWCF77PJZ and D-N7G7P7MV55V2NHX2, each sentence left in its state after step 6. The report gives the lead each sentence as it becomes, and the lead edits the records on main. The branch's own cues go with them (overarching review 34, finding 11): `scripts/wall-check.sh`'s header ("until the step of slice/test-shape that removes it") and `.config/wall-windows.txt`'s ("its PLAN.md"), which, once step 6 has emptied the list, name what the list is for without the slice.
   - Work (fix2-verify Nit 3): scripts/wall-check.sh's header says how the allowlist's entries go in the state step 6 leaves it, without "the step of slice/test-shape that removes it".
   - Done when: none of those decisions, and no code, names a test-shape step any more.
 
@@ -95,11 +95,11 @@ On CI the undrawn steps take 77 to 80 s of their 105 s hold, and the whole suite
 |---|---|
 | 2 | none |
 | 3 | adds only the junit write and the summary, read in the counted rust tests step in milliseconds |
-| 4a to 4c | shorten spans and remove sleeps (2 s, 1.1 s, 150 ms), so they lower it |
+| 4a to 4c | shorten spans and remove sleeps (2 s, 1.1 s, 150 ms); on CI the rust tests still rose 8 s, two meshing tests slower beside busier neighbours (STATE, Evidence) |
 | 5 | replaces five eight-client setups with two setups (about 55 test-seconds over seven tests today) |
 | 6 | runs outside the suite |
 
-The one risk is step 5's tests becoming the Rust step's critical path. The prototype on CI sets their target before the merge, the two tests run side by side, and a test that misses its target splits again before it merges. CI's 105 s hold stays as the tripwire throughout.
+The one risk is step 5's tests becoming the Rust step's critical path. The prototype on CI sets their target before the merge, the two tests run one at a time, and a test that misses its target splits again before it merges. CI's 105 s hold stays as the tripwire throughout.
 
 No budget loses its check: the release limits stay asserted, in the existing tests from 4a and in `world::crowd` and `world::viewer` from step 5, until step 6 judges them as figures. They hold when `world` is deployed, as today; nothing runs them per merge (R2-9).
 
