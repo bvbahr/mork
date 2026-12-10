@@ -279,7 +279,7 @@ Two suite tests and the measured scenario use it:
 | Players | 8 at 40 × 24 | 1 at 128 m × 48 m | the viewer plus 7 at 40 × 24 |
 | Phases | join (eight strangers, then the eight again as known players); open (all eight at once); join among (the last left, and a fresh client joins among the seven idle); build (240 ticks, each player in its own chunk, so no gather); walk (300 ticks from the spawn spacing, diverging); leave | join to playable; the six-chunk straight walk by `look_from`; edit drawn | join; open; stand; build; walk; desk (a tick full of fresh-chunk edits at the cap); the viewer's join among the seven, walk and edit drawn |
 | Asserts | the **K** and **P** rows above | the same | nothing: it prints `figure` lines |
-| Runs | beside `world::viewer` under nextest; own override `terminate-after = 30` (300 s) | beside `world::crowd` | on the reference machine only |
+| Runs | first under nextest, with `world::viewer` in a test group of one thread, as the viewer's join beside the crowd's meshing took longer on CI than the two in a row; own override `terminate-after = 30` (300 s) | after or before `world::crowd`, never beside it | on the reference machine only |
 
 Rules for the code:
 - **Phases return checks instead of asserting.** Each test asserts once at its end and names every failed check by phase. A phase whose precondition failed is skipped and named. One failed check no longer hides the rest. A panic still ends the process, though (D-LBWFFPODJ6TRMWGB: the panic hook aborts): a wait that reaches `HANG_GUARD`, an `expect`, or a panic in the code under test. So a phase that hangs still hides every later phase, and the guard's message names the phase it was in (R2-15).

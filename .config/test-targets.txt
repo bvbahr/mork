@@ -4,3 +4,8 @@
 # lifts it by adding less than its margin; it moves only in a reviewed commit that says why here. A
 # phase that would take its test past its target goes into a sibling test on the same setup instead.
 # `<binary> <test> <seconds>`, a test as nextest names it.
+
+# 1.5 × their times in the prototype's CI run (48662373495, 2026-12-10), crowd 28.0 s and viewer 13.2 s,
+# run one at a time.
+mork-server::world crowd 42.0
+mork-server::world viewer 19.8

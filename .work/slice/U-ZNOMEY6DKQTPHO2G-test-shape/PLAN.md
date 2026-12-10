@@ -60,7 +60,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - `Traffic::sent_kbit_per_s_since` goes with the tests that compare its `u64`, so no rate over wall time is left to compare.
     - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest). The session's end waiting for its aborted reader is held by a core test of its own (`client.rs` `a_reader_aborted_while_it_runs_has_its_buffer_freed`), not by this one.
     - `suite-times` printing the phases and crowd's and viewer's targets, and `suite-targets` failing CI's run when either is over its pinned target (.config/test-targets.txt).
-    - The `world` nextest override; the priority-10 override revisited: it goes, crowd and viewer alone start first.
+    - The `world` nextest override; the priority-10 override revisited: it stays, as without it core's tests started beside the viewer's join on CI. Crowd and viewer start first, one at a time (STATE, Evidence).
     - The three allocation tests renamed for what they hold, the lead's word (STATE, Harvest).
     - The allowlist down to its "4a, then 6" section, which step 6 empties.
     - The `measure` marker in the wall check (the owner's answer on drive-calls/2026-12-10-test-shape-markers), with its plant in wall-check-test.sh: put on `players_limit`'s nine lines as comments with no change to the trial, which leave the allowlist's heading of their own, and on `scenario::world`'s readings.
