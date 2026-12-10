@@ -58,7 +58,7 @@ use crate::state::{
     self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
     MorkTerrain, MorkView,
 };
-use crate::timings::{MorkRecent, MorkTiming, MorkTimingInfo};
+use crate::timings::{MORK_TIMINGS, MorkRecent, MorkTiming, MorkTimingInfo};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -1439,26 +1439,33 @@ pub unsafe extern "C" fn mork_core_frame_begin(core: *mut MorkCore) -> MorkResul
     unsafe { enter(core, |api| api.begin_frame()) }
 }
 
-/// What the timing whose `MorkTiming` code is `timing` counted over the whole frames that began at
-/// most `window_ms` before the frame under way, stored in `out` on `MorkResult_Ok`: the frames, how
-/// many of them counted it, the time they spanned, and its mean and worst a counted frame. A code
-/// that names no timing is `MorkResult_BadArgument`.
+/// What each of the `count` timings whose `MorkTiming` codes are in `timings` counted over the whole
+/// frames that began at most `window_ms` before the frame under way, stored in `out` by place on
+/// `MorkResult_Ok`: the frames, how many of them counted it, the time they spanned, and its mean and
+/// worst a counted frame. The window is walked once for all of them. `MorkResult_BadArgument`, with
+/// nothing written, for a code that names no timing, a null array, or a `count` of none or past
+/// `MORK_TIMINGS`.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `timings` null or valid for reads of
+/// `count` codes; `out` null or valid for writes of `count` figures.
 #[must_use = "an error means `out` was not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_recent_frames(
     core: *mut MorkCore,
-    timing: u32,
+    timings: *const u32,
+    count: usize,
     window_ms: u32,
     out: *mut MorkRecent,
 ) -> MorkResult {
-    if out.is_null() {
+    if timings.is_null() || out.is_null() || count == 0 || count > MORK_TIMINGS {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
-    unsafe { enter(core, |api| deliver(out, api.recent_frames(timing, window_ms))) }
+    // SAFETY: non-null, and the caller promises `count` codes to read and `count` figures to write.
+    let (codes, out) =
+        unsafe { (std::slice::from_raw_parts(timings, count), std::slice::from_raw_parts_mut(out, count)) };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.recent_frames(codes, window_ms, out)) }
 }
 
 /// Writes a play profile to the player's folder: what made it (this build, the content held, the

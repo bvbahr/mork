@@ -89,6 +89,10 @@ C, and the line is recomputed every frame.
 - [ ] perf: task 1, a data point on the build host, software render, one run each: the frame run's `frame` mean 42350
   us (p99 58368..58879) and `draw` mean 41469 us beside main a98ece9c's 47402 us (p99 70656..71679) and 46367 us;
   the process block 669568 bytes on main, 1274368 with 3600 rows kept
+- [ ] perf: the frames line walks the recent window once a frame for its three timings (`mork_core_recent_frames`
+  takes an array), reading of each row in the window its start and the three timings' cells, some three cache lines
+  of its 168 bytes: at 60 fps and the base set's 1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the
+  bounds (65536 rows) some 12 MB, all of it in `draw`; until task 4 it is read every frame
 - [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
   profiles a player's folder keeps, so no figure of the ring or the folder is a literal
 - [ ] backlog: the timing line's format is written twice, by `client/src/report.c` and by `MorkSummary`'s Display

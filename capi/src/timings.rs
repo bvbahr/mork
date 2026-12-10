@@ -300,33 +300,40 @@ impl FrameRing {
         (begun - begun.min(self.rows.len() as u64)..begun).map(|frame| self.row(frame))
     }
 
-    /// What the timing counted over the whole frames that began at most `window_us` before the
-    /// frame under way.
-    fn recent(&self, timing: MorkTiming, window_us: u64) -> MorkRecent {
-        let mut recent = MorkRecent::default();
+    /// What each of `timings` counted over the whole frames that began at most `window_us` before
+    /// the frame under way, into `out` by place, in one walk of the window.
+    fn recent(&self, timings: &[MorkTiming], window_us: u64, out: &mut [MorkRecent]) {
+        let out = &mut out[..timings.len()];
+        out.fill(MorkRecent::default());
         let Some(under_way) = self.begun().checked_sub(1) else {
-            return recent;
+            return;
         };
         let now = self.row(under_way).start_us.load(Relaxed);
         let whole = under_way.min(self.rows.len() as u64 - 1);
-        let mut total = 0;
+        let mut totals = [0; MORK_TIMINGS];
+        let (mut frames, mut span_us) = (0, 0);
         for frame in (under_way - whole..under_way).rev() {
             let row = self.row(frame);
             let since = now.saturating_sub(row.start_us.load(Relaxed));
             if since > window_us {
                 break;
             }
-            recent.frames += 1;
-            recent.span_us = since;
-            let (micros, count) = row.cell(timing);
-            if count > 0 {
-                recent.counted += 1;
-                total += micros;
-                recent.worst_us = recent.worst_us.max(micros);
+            frames += 1;
+            span_us = since;
+            for ((recent, total), timing) in out.iter_mut().zip(&mut totals).zip(timings) {
+                let (micros, count) = row.cell(*timing);
+                if count > 0 {
+                    recent.counted += 1;
+                    *total += micros;
+                    recent.worst_us = recent.worst_us.max(micros);
+                }
             }
         }
-        recent.mean_us = total.checked_div(u64::from(recent.counted)).unwrap_or(0);
-        recent
+        for (recent, total) in out.iter_mut().zip(totals) {
+            recent.frames = frames;
+            recent.span_us = span_us;
+            recent.mean_us = total.checked_div(u64::from(recent.counted)).unwrap_or(0);
+        }
     }
 }
 
@@ -372,9 +379,9 @@ impl Timings {
         self.frames.begin(clock::now_ns() / 1000);
     }
 
-    /// What the timing counted over the recent window, frame by frame.
-    pub fn recent(&self, timing: MorkTiming, window_ms: u32) -> MorkRecent {
-        self.frames.recent(timing, u64::from(window_ms) * 1000)
+    /// What each of `timings` counted over the recent window, frame by frame, into `out` by place.
+    pub fn recent(&self, timings: &[MorkTiming], window_ms: u32, out: &mut [MorkRecent]) {
+        self.frames.recent(timings, u64::from(window_ms) * 1000, out);
     }
 
     /// The timings the ring keeps a column of: those recorded through `record_clients`, the client's.
@@ -620,6 +627,13 @@ mod tests {
         timings.frames.kept().map(|row| row.cell(timing)).collect()
     }
 
+    /// What the one timing counted over the recent window.
+    fn recent(timings: &Timings, timing: MorkTiming, window_ms: u32) -> MorkRecent {
+        let mut out = [MorkRecent::default()];
+        timings.recent(&[timing], window_ms, &mut out);
+        out[0]
+    }
+
     #[test]
     fn a_frame_has_a_row_of_what_it_counted_and_the_oldest_row_is_taken_over() {
         let timings = keeping(3);
@@ -664,7 +678,7 @@ mod tests {
         timings.begin_frame();
         timings.clear(&pool);
         assert_eq!(column(&timings, MorkTiming::Frame), []);
-        assert_eq!(timings.recent(MorkTiming::Frame, 1000), MorkRecent::default());
+        assert_eq!(recent(&timings, MorkTiming::Frame, 1000), MorkRecent::default());
         timings.begin_frame();
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(7));
         assert_eq!(column(&timings, MorkTiming::Frame), [(7, 1)], "a frame after the clear starts afresh");
@@ -683,17 +697,35 @@ mod tests {
         }
         // The frame under way began at 50 ms; within 30 ms of it began those of 20, 30 and 40 ms.
         assert_eq!(
-            timings.recent(MorkTiming::Frame, 30),
+            recent(&timings, MorkTiming::Frame, 30),
             MorkRecent { frames: 3, counted: 3, span_us: 30_000, mean_us: 1300, worst_us: 1400 }
         );
         assert_eq!(
-            timings.recent(MorkTiming::Gpu, 30),
+            recent(&timings, MorkTiming::Gpu, 30),
             MorkRecent { frames: 3, counted: 1, span_us: 30_000, mean_us: 2003, worst_us: 2003 },
             "the frame of 30 ms alone was timed"
         );
-        let all = timings.recent(MorkTiming::Frame, 1000);
+        let all = recent(&timings, MorkTiming::Frame, 1000);
         assert_eq!((all.frames, all.span_us, all.worst_us), (5, 50_000, 1400), "the window reaches past the first");
-        assert_eq!(timings.recent(MorkTiming::Draw, 1000).counted, 0);
+        assert_eq!(recent(&timings, MorkTiming::Draw, 1000).counted, 0);
+    }
+
+    #[test]
+    fn one_walk_of_the_window_says_what_each_timing_asked_for_counted() {
+        let timings = keeping(8);
+        for frame in 0..6_u64 {
+            timings.frames.begin(frame * 10_000);
+            timings.frames.add(MorkTiming::Frame, 1000 + frame * 100);
+            if frame % 3 == 0 {
+                timings.frames.add(MorkTiming::Gpu, 2000 + frame);
+            }
+        }
+        let asked = [MorkTiming::Gpu, MorkTiming::Draw, MorkTiming::Frame];
+        let mut out = [MorkRecent { frames: 99, ..MorkRecent::default() }; 4];
+        timings.recent(&asked, 30, &mut out);
+        let each: Vec<MorkRecent> = asked.iter().map(|timing| recent(&timings, *timing, 30)).collect();
+        assert_eq!(out[..3], each);
+        assert_eq!(out[3].frames, 99, "past the timings asked for, nothing is written");
     }
 
     #[test]
@@ -703,9 +735,9 @@ mod tests {
             timings.frames.begin(frame);
             timings.frames.add(MorkTiming::Frame, frame);
         }
-        let recent = timings.recent(MorkTiming::Frame, 1000);
-        assert_eq!((recent.frames, recent.worst_us, recent.span_us), (2, 8, 2), "the frame under way and two whole");
-        assert_eq!(keeping(3).recent(MorkTiming::Frame, 1000), MorkRecent::default(), "no frame has begun");
+        let window = recent(&timings, MorkTiming::Frame, 1000);
+        assert_eq!((window.frames, window.worst_us, window.span_us), (2, 8, 2), "the frame under way and two whole");
+        assert_eq!(recent(&keeping(3), MorkTiming::Frame, 1000), MorkRecent::default(), "no frame has begun");
     }
 
     #[test]

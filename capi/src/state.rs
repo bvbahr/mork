@@ -49,7 +49,7 @@ use crate::lights::MorkLightSlots;
 use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
 use crate::sky::{Clock, MorkSky};
-use crate::timings::{FrameRow, MorkRecent, MorkTiming, Timings};
+use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkTiming, Timings};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
 /// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
@@ -1370,10 +1370,22 @@ impl CoreApi {
         MorkResult::Ok
     }
 
-    /// What the timing whose code is given counted over the frames of the recent window.
-    pub fn recent_frames(&self, code: u32, window_ms: u32) -> Result<MorkRecent, MorkResult> {
-        let timing = MorkTiming::from_code(code).ok_or(MorkResult::BadArgument)?;
-        Ok(self.timings.recent(timing, window_ms))
+    /// What each timing whose code is given counted over the frames of the recent window, into `out`
+    /// by place, one walk of the window for all of them. Nothing is written when a code names no
+    /// timing, there are more codes than timings, or `out` is not as long as `codes`.
+    pub fn recent_frames(&self, codes: &[u32], window_ms: u32, out: &mut [MorkRecent]) -> MorkResult {
+        let mut timings = [MorkTiming::Pump; MORK_TIMINGS];
+        if codes.len() > timings.len() || codes.len() != out.len() {
+            return MorkResult::BadArgument;
+        }
+        for (timing, code) in timings.iter_mut().zip(codes) {
+            let Some(named) = MorkTiming::from_code(*code) else {
+                return MorkResult::BadArgument;
+            };
+            *timing = named;
+        }
+        self.timings.recent(&timings[..codes.len()], window_ms, out);
+        MorkResult::Ok
     }
 
     /// The file a profile taken now goes to, and what it says, made by `cause` with `gpu` drawing.

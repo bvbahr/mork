@@ -1862,12 +1862,19 @@ fn the_process_block_holds_the_frames_kept() {
     assert_eq!(kept(1).err(), Some(MorkResult::BadArgument), "a row for the frame under way alone");
 }
 
+/// What `mork_core_recent_frames` says of the timings of `codes` over `window_ms`, and its result;
+/// a figure it did not write has 7 frames.
+fn recent_of(core: *mut MorkCore, codes: &[u32], window_ms: u32) -> (MorkResult, Vec<MorkRecent>) {
+    let mut out = vec![MorkRecent { frames: 7, ..MorkRecent::default() }; codes.len()];
+    // SAFETY: the handle is the caller's, and the arrays are as long as said.
+    let result = unsafe { mork_core_recent_frames(core, codes.as_ptr(), codes.len(), window_ms, out.as_mut_ptr()) };
+    (result, out)
+}
+
 /// What `mork_core_recent_frames` says of `timing` over `window_ms`, and its result.
 fn recent(core: *mut MorkCore, timing: MorkTiming, window_ms: u32) -> (MorkResult, MorkRecent) {
-    let mut out = MorkRecent { frames: 7, ..MorkRecent::default() };
-    // SAFETY: the handle is the caller's, and `out` is valid for a write.
-    let result = unsafe { mork_core_recent_frames(core, timing as u32, window_ms, &raw mut out) };
-    (result, out)
+    let (result, out) = recent_of(core, &[timing as u32], window_ms);
+    (result, out[0])
 }
 
 #[test]
@@ -1890,13 +1897,20 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     let (result, untouched) = recent(core, MorkTiming::Frame, 60_000);
     assert_eq!(result, MorkResult::Ok);
     assert_eq!(untouched, frames, "reading writes nothing");
-    let codes = u32::try_from(MORK_TIMINGS).expect("a few timings");
-    let mut out = MorkRecent { frames: 7, ..MorkRecent::default() };
-    // SAFETY: the handle is live, and `out` is valid for a write.
-    assert_eq!(unsafe { mork_core_recent_frames(core, codes, 1000, &raw mut out) }, MorkResult::BadArgument);
-    assert_eq!(out.frames, 7, "an error writes nothing");
+    let (result, both) = recent_of(core, &[MorkTiming::Gpu as u32, MorkTiming::Frame as u32], 60_000);
+    assert_eq!((result, both[1]), (MorkResult::Ok, frames), "each by its place");
+    assert_eq!(both[0].counted, 0);
+    let past = u32::try_from(MORK_TIMINGS).expect("a few timings");
+    let (result, out) = recent_of(core, &[MorkTiming::Frame as u32, past], 1000);
+    assert_eq!((result, out[0].frames), (MorkResult::BadArgument, 7), "an error writes nothing");
+    assert_eq!(recent_of(core, &[0; MORK_TIMINGS + 1], 1000).0, MorkResult::BadArgument, "more than there are");
+    assert_eq!(recent_of(core, &[], 1000).0, MorkResult::BadArgument, "none");
+    let asked = MorkTiming::Frame as u32;
     // SAFETY: a null `out` is the error under test.
-    assert_eq!(unsafe { mork_core_recent_frames(core, 0, 1000, null_mut()) }, MorkResult::BadArgument);
+    assert_eq!(
+        unsafe { mork_core_recent_frames(core, &raw const asked, 1, 1000, null_mut()) },
+        MorkResult::BadArgument
+    );
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_timings_clear(core) }, MorkResult::Ok);
     assert_eq!(recent(core, MorkTiming::Frame, 60_000).1, MorkRecent::default(), "cleared with the timings");

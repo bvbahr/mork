@@ -234,32 +234,32 @@ static void init(void)
     report_launch_mark("launch-to-init-end");
 }
 
-/* What `timing` counted over the frames of the content's recent window. */
-static MorkResult recent_frames(MorkTiming timing, MorkRecent *recent)
-{
-    return mork_core_recent_frames(app.host.core, (uint32_t)timing, app.settings.profiling.window_ms, recent);
-}
-
 static double ms_of(uint64_t micros)
 {
     return (double)micros / 1000.0;
 }
 
-/* The frames of the recent window: how many a second, the interval between them, the main thread's
-   CPU on each and the GPU's, each as its mean and worst. The GPU times only some frames, so it says
-   how many of them. */
+/* The frames of the content's recent window: how many a second, the interval between them, the main
+   thread's CPU on each and the GPU's, each as its mean and worst. The GPU times only some frames, so
+   it says how many of them. */
 static void draw_frame_figures(ScreenText *text)
 {
-    MorkRecent interval = {};
-    MorkRecent cpu = {};
-    MorkRecent gpu = {};
-    MorkResult result = recent_frames(MorkTiming_FrameInterval, &interval);
-    result = result == MorkResult_Ok ? recent_frames(MorkTiming_Frame, &cpu) : result;
-    result = result == MorkResult_Ok ? recent_frames(MorkTiming_Gpu, &gpu) : result;
+    enum { INTERVAL, CPU, GPU, FIGURES };
+    const uint32_t timings[FIGURES] = {
+        [INTERVAL] = MorkTiming_FrameInterval,
+        [CPU] = MorkTiming_Frame,
+        [GPU] = MorkTiming_Gpu,
+    };
+    MorkRecent figures[FIGURES] = {};
+    MorkResult result =
+        mork_core_recent_frames(app.host.core, timings, FIGURES, app.settings.profiling.window_ms, figures);
     if (result != MorkResult_Ok) {
         screen_text_line(text, "frames     : unknown (result %u)", (unsigned)result);
         return;
     }
+    const MorkRecent interval = figures[INTERVAL];
+    const MorkRecent cpu = figures[CPU];
+    const MorkRecent gpu = figures[GPU];
     double fps = interval.span_us > 0 ? (double)interval.frames * 1e6 / (double)interval.span_us : 0.0;
     screen_text_line(text,
                      "frames     : %.1f fps, ms mean/worst: interval %.1f/%.1f, cpu %.1f/%.1f, gpu %.1f/%.1f of %" PRIu32
