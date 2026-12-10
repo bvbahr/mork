@@ -530,15 +530,23 @@ impl ScriptedClient {
     }
 
     /// The light each figure drawn is drawn by after a frame of the actors, as `others` steps it, as the C
-    /// client reads it from the view's rows, the player's own among them.
-    pub fn figures_lit(&mut self) -> Vec<MorkActorLight> {
+    /// client reads it from the view's rows: the player's own, if it is drawn, and each other player's.
+    pub fn figures_lit(&mut self) -> (Option<MorkActorLight>, Vec<MorkActorLight>) {
         let at = self.player().position;
         assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
         let actors = self.core().actors().expect("the core runs");
         let view = actors.view().expect("a session holds actors");
         // SAFETY: the view is valid until the next actors call, and this reads it at once.
-        let lights = unsafe { std::slice::from_raw_parts(view.lights, view.rows as usize) };
-        lights.to_vec()
+        let (lights, handles) = unsafe {
+            let rows = view.rows as usize;
+            (std::slice::from_raw_parts(view.lights, rows), std::slice::from_raw_parts(view.handles, rows))
+        };
+        let own = actors.own();
+        let mut lit = (None, Vec::new());
+        for (light, handle) in lights.iter().zip(handles) {
+            if Some(*handle) == own { lit.0 = Some(*light) } else { lit.1.push(*light) }
+        }
+        lit
     }
 
     /// The light slots as the C client reads them (`mork_core_light_slots`), after a pump; borrowed

@@ -16,8 +16,12 @@ use mork_capi::lights::MORK_CARRIED_GRID_SIDE;
 use mork_capi::sky::MorkSky;
 use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
+use mork_core::actors::table::MorkActorLight;
+use mork_core::replica::LitActor;
 use mork_core::session::MorkSessionSpec;
+use mork_core::world::VoxelPos;
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
+use mork_core::world::light::MAX_LIGHT;
 use mork_server::Server;
 use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
 
@@ -169,7 +173,8 @@ fn a_replaced_character_starts_with_the_spawn_kit() {
 
 /// A second client draws the first player's figure wielding the item it was spawned with, from the server's
 /// actors frames, as the first player's own view says it (night task 2); and its light slots hold that item's
-/// light around the first player's eye, and its own around its own, as the C client reads them (task 3).
+/// light around the first player's eye, and its own around its own, as the C client reads them, and each
+/// figure is drawn by the light its own body stands in (task 3).
 #[test]
 fn every_client_sees_the_glowstick_wielded() {
     support::choose_content("test-nightfall");
@@ -217,9 +222,28 @@ fn every_client_sees_the_glowstick_wielded() {
     assert_eq!(watcher.light_slots_taken(slots.sequence + 1), MorkResult::BadArgument);
     assert_eq!(watcher.light_slots_taken(slots.sequence), MorkResult::Ok);
     assert_eq!(watcher.light_slots().changed & slots.live, 0, "taken, unless published anew since");
-    let lit = watcher.figures_lit();
-    assert_eq!(lit.len(), 2, "both players drawn");
-    assert!(lit.iter().all(|light| light.sky <= 15 && light.block <= 15), "{lit:?}");
+
+    // Each figure is drawn by the light its body stands in: a lamp a few voxels beside the carrier, in a
+    // chunk the watcher holds and level with the carrier's head, where nothing stands between, lights the
+    // carrier's figure and not the watcher's own, a seat's spacing away.
+    let body = LitActor::of(0, 0, &support::player_habitus(), &carrier.player().position, None)
+        .expect("the carrier stands in the world")
+        .body;
+    let away = 3;
+    let lamp = VoxelPos::new(body.high.x + away, body.high.y, body.low.z);
+    watcher.want(lamp.chunk());
+    server.edit(lamp, support::lamp()).expect("the edit is allowed").expect("the voxel was no lamp");
+    let beside = MorkActorLight {
+        sky: MAX_LIGHT,
+        block: shared().table().emission(support::lamp()) - u8::try_from(away).expect("a few voxels"),
+    };
+    let open = MorkActorLight { sky: MAX_LIGHT, block: 0 };
+    let mut lit = watcher.figures_lit();
+    watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
+        lit = watcher.figures_lit();
+        lit.1 == [beside]
+    });
+    assert_eq!(lit, (Some(open), vec![beside]), "the watcher under open sky, the carrier lit by the lamp too");
     server.stop();
 }
 
