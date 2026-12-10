@@ -3,7 +3,7 @@
 # First, a client whose header carries another digest than its core's, which must stop before the
 # core writes anything. Then the scenarios, each for a player whose folder is named in more than
 # ASCII: a clean visit, a visit over a slow and lossy link, on Windows one whose APPDATA is named so,
-# a join the server declines, a server whose key changed, which the client refuses, a player whose
+# a join the server declines, a full server, a server whose key changed, which the client refuses, a player whose
 # key others may read, who is told how to mend it (not on Windows), and two abrupt ends that the
 # server must count as lost sessions and survive, by serving one more visit: a deliberate crash,
 # which must also leave a crash log, and a SIGKILL. Windows runs under wine, which is opt-in
@@ -166,6 +166,35 @@ digests="^the content's full digest: client 0x[0-9a-f]{16}, server 0x[0-9a-f]{16
 grep -qF "declined by the client for full_content: $detail" "$server_log" \
     || { echo "FAIL: the server did not log what the client found to differ:" >&2; cat "$server_log" >&2; exit 1; }
 echo "ok: declined join"
+
+# A full server declines a second player while the first plays, and both logs say which capacity
+# was full, in the same words. The first then ends abruptly, as nothing else would end it.
+start_server full 2 "$(content_dir one-seat)"
+seated_log=$run_dir/client-seated.log
+# shellcheck disable=SC2086
+timeout 60 $runner "$client" --content "$base" --player "$(player seated)" --ticks 1000000 "$server_addr" > "$seated_log" 2>&1 &
+killed_pid=$!
+for _ in $(seq 100); do
+    grep -q '^joined' "$seated_log" && break
+    sleep 0.1
+done
+grep -q '^joined' "$seated_log" || { echo "FAIL: the seated client never joined:" >&2; cat "$seated_log" >&2; exit 1; }
+set +e
+# shellcheck disable=SC2086
+timeout 60 $runner "$client" --content "$base" --player "$(player unseated)" --ticks 10 "$server_addr" > "$run_dir/client-full.log" 2>&1
+status=$?
+set -e
+pkill -KILL -P "$killed_pid"
+wait "$killed_pid" 2> /dev/null || true
+killed_pid=""
+[ "$status" -eq 1 ] || { echo "FAIL: a join to a full server ended with status $status, not 1" >&2; exit 1; }
+detail="every seat is taken: capacity.players is 1"
+grep -qF "decline detail: $detail" "$run_dir/client-full.log" \
+    || { echo "FAIL: the client did not log which capacity was full:" >&2; cat "$run_dir/client-full.log" >&2; exit 1; }
+stop_server 2 0 1 1
+grep -qF "declined by the server for server_full: $detail" "$server_log" \
+    || { echo "FAIL: the server did not log which capacity was full:" >&2; cat "$server_log" >&2; exit 1; }
+echo "ok: full server"
 
 # Another server on the address of one the player trusted, with a key of its own: the client must
 # refuse it before joining, and tell the player both keys, in the very text each server's log gives

@@ -35,7 +35,8 @@ full-content detail (task 5 retires that reason and the announcement's asset pac
   `ContentUnusable` take the same path: a reason and a detail in `Declined`.
 - The server's log is `ServerOptions::log`, a `fn(fmt::Arguments)`: the binary prints, the scenarios keep the lines.
   The client's core keeps the detail beside the announcement (`Shared::decline`) and shows it in
-  `MorkView::decline_detail`; the C client logs it as `decline detail: ...` (`client/src/visit.c#declined`).
+  `MorkView::decline_detail`; the C client keeps it in its output as `decline detail: ...`, never on screen
+  (`client/src/visit_log.c#visit_log_declined`).
 - A full server says which place it lacked: seats, the actor table or the characters (`gate::Full`), or that no
   seat came within `join_patience_ms`.
 
@@ -54,19 +55,28 @@ Review (pi), then merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-Per reason, the test that reads the detail from the client's side (its view, which the C client logs) and from
-the server's log (`server/tests/scenarios/handshake.rs` unless named):
+The client's log is the C client's output; its on-screen log is the part of it the visit shows
+(`client/src/visit_log.h`). A declined join shows the plain words and keeps the detail unshown
+(`visit_log_declined`), tested in `client/src/visit_log_test.c` (unit-test) for each reason a join is declined for
+on main: the detail is in the output, whole, and in no shown line.
+
+Per reason (`server/tests/scenarios/handshake.rs` unless named):
+- full_content, server_full: across both real binaries, `scripts/client-test.sh`'s declined join and full server
+  read the client's output and the server's log for the same detail;
 - protocol_digest, both ways: `a_client_of_another_protocol_is_declined_by_the_server_at_its_hello` (the
   `Declined` a client of another protocol receives, and the server's line),
   `a_server_of_another_protocol_declines_a_client_that_speaks_ours`;
 - worldgen_version, structural_content, full_content: `a_server_of_another_worldgen_version_...`,
   `a_server_of_other_structural_content_...`, `a_server_of_other_values_...` through `declined_for_server_skew`;
-  full_content also across both real binaries' logs, `scripts/client-test.sh`'s declined join;
 - server_full: `a_full_server_declines_a_join_...` (seats), `keys.rs#a_full_table_gives_a_new_player_...`
-  (characters);
-- asset_pack_missing, content_unusable: no join is declined for them on main (the C client loads its own content
-  before it connects); the server's side is `a_client_that_declines_for_the_server_s_content_has_its_detail_logged_by_the_server`,
-  and the client's is the content calls' `why`, which the C client logs (`capi/tests/c_api.rs`, unchanged).
+  (characters).
+  These scenarios read the server's log and the client's view, which `visit_log_declined` logs as it stands. Across
+  real binaries, protocol_digest and worldgen_version would need a build of another protocol or worldgen version,
+  and structural_content a content set of another schema; none exists.
+- asset_pack_missing, content_unusable: deferred to cache task 5 (content-fetch), which sends them as declines; on
+  main no join is declined for them, so neither log is read for them. What is here is the server's side of any
+  decline a client sends: `a_client_that_declines_for_the_server_s_content_has_its_detail_logged_by_the_server`,
+  through a test peer.
 - The detail's bounds: `protocol.rs#a_decline_whose_detail_is_not_one_line_of_text_is_refused`,
   `#a_detail_is_made_of_any_formatting_within_its_field`; the words: `announcement.rs#each_disagreement_gives_the_client_s_value_and_the_server_s`;
   the log's name for a reason is its `declines.json` field: `declines.rs#a_decline_text_is_named_by_its_field`.
@@ -76,6 +86,8 @@ the server's log (`server/tests/scenarios/handshake.rs` unless named):
   101-line `decode`, and the header lacking the detail's size, all fixed in 33972f07). Main moved since the base
   (d389ae8e) only in `.work` records of slice/cache and the project, so the branch merged with main builds the same
   code.
+- pi's review (fix first): the detail went to the on-screen log; the tests read the view, not the client's log.
+  Both fixed: `visit_log` keeps the detail unshown, and the tests above.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -85,7 +97,7 @@ the server's log (`server/tests/scenarios/handshake.rs` unless named):
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: D-WKXBE4UQWRSC7MZS gains refs to `core/src/protocol.rs#MorkDeclineDetail`,
-  `server/src/session.rs#log_decline` and `client/src/visit.c#declined`; its consequence "Existing reasons gain
+  `server/src/session.rs#log_decline` and `client/src/visit_log.c#visit_log_declined`; its consequence "Existing reasons gain
   their detail" is done for the declines.
 - [ ] decision: D-HH3NYQT5LVTDT3SP, D-4AKEMTYWHOHIXSMO and D-4Y4EBIKXBMFBDA77 name the ALPN `mork/handshake2`;
   it is `mork/handshake3` now, as `Declined` carries the detail. D-HH3NYQT5LVTDT3SP's "the client then joins or
@@ -108,3 +120,4 @@ the server's log (`server/tests/scenarios/handshake.rs` unless named):
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the detail on the wire and in both logs, every reason; ALPN to mork/handshake3
 - 2026-12-10 CI green on both jobs (run 48448696175)
+- 2026-12-10 pi: fix first; the detail kept off screen (visit_log), the client's log read per reason
