@@ -11,6 +11,7 @@ success_criteria:
   - every live decline code has a text and every retired one none (the decline-text test)
   - the C API's tests of PLAN.md task 5 pass (a join before content is held, another server's content of the announced identity, a decline from the client, a connect with no content held, releases during Connecting and Closing, a release refused throughout Ending), and the C client's own tests and shots
   - 'CI green on linux and windows; the perf line: join time cached and fetched, bytes per fetch, the server block''s growth and the three parses of a fetched entry, measured on the reference machine through mise run deploy'
+awaiting: owner
 ---
 
 # task/content-fetch
@@ -37,22 +38,7 @@ PROTOCOL_DIGEST too, and whoever merges second re-pins again.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The content stage runs end to end: the Rust side and the C client (visit's content stage through a hold
-callback, `host_hold_content`, the terrain re-coloured and the crowd re-kinded, the base UI's cache-unusable
-stage), and DESIGN part 5's scenarios run against a real server (`server/tests/scenarios/cache.rs`, on the
-`test-skewed` set); the C API's task-5 tests, the decline-text test and the allocation tests on both ends pass.
-The full suite passes (two world tick-timing tests failed under load and pass alone) and the perf line is
-measured on the reference machine. A review's findings are fixed: a connection's place among the joins in flight
-is bounded through its hello and its payload's send by `content_patience_ms`. Main (f5b14522) is merged in and the
-wire re-pinned. A second review's findings are fixed: the announcement's send and a server's decline are within
-the join's bound, the server reads only a client's tags, every decline-carrying failure has a path-free detail of
-its own, the C client retries a full queue at its content stage; the suite's time this unit adds is cut from about
-18 s to about 6 s of test time. Main (f6f20481: task/kit, task/first-person, task/glow) is merged in, the wire
-re-pinned and the server block sized for the kit table and the payload both. Next: CI on linux and windows
-within its budget, then the lead's review and merge. The Harvest's one-patience decision awaits the owner's
-call `hello-patience` (drive-calls/2026-12-10-spawn-fetch, dert shelf).
+Held for the owner: merged 98427bad and harvested; hello-patience on drive-calls/2026-12-10-spawn-fetch decides D-KYR4DJWGXA6T6D4N (proposed). On its first option, accept the decision and close; on another, a follow-up adds the setting.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -138,6 +124,7 @@ call `hello-patience` (drive-calls/2026-12-10-spawn-fetch, dert shelf).
 - The perf line: `mise run deploy U-5JJYJFLI2AKXQB5K client-test` at 6a365cb438 (exit 0; logs under
   `$MORK_OUT/deploy/U-5JJYJFLI2AKXQB5K-6a365cb438/client-test/`), one visit each, client-test being evidence and
   not a quiet-host measurement.
+- Merged to main as 98427bad after CI 48511617673 on d9a5f2e4 (linux and windows green; non-drawn steps 99 of 105 s), the coder's suite on the merged tree (every test passing, world timing tests alone) and a second review (all six findings closed; the welcome's deadline deferred to B-ZTT7WJAHJWZYXC5T).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -146,23 +133,23 @@ call `hello-patience` (drive-calls/2026-12-10-spawn-fetch, dert shelf).
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: what the content cache could not tidy during a join's lookup or placing on the net thread goes
+- [x] backlog (B-7LYG4K56XVKTE2EC): what the content cache could not tidy during a join's lookup or placing on the net thread goes
   untold (`core/src/net/client.rs#fetch` drops its `CacheNotes`): the net thread has no log; carry them to the
   API thread for the client's log.
-- [ ] perf: on the reference machine (deploy client-test at 6a365cb438, one sample each): connect-to-joined
+- [x] perf (measured; evidence): on the reference machine (deploy client-test at 6a365cb438, one sample each): connect-to-joined
   55.5 ms for a join that fetched test-skewed's content, 15.3 ms for the next join from the cache (65.7 ms for the
   run's first join of the client's own content, cold); 5213 bytes sent per fetch for 5208 bytes of content; the
   server block grows by the payload beside `PAYLOAD_OWNER_BYTES`' 24, byte for byte (34 486 307 bytes serving the
   base set's 5119, 34 486 396 serving test-skewed's 5208); of a fetched entry's three parses, the footprint's
   0.415 ms and the load's 0.309 ms (0.160 and 0.074 ms warm), the net thread's verification unmarked as it has
   no log: it is inside the fetching join's time.
-- [ ] backlog: the fetch's verification parse on the net thread has no timing of its own; a mark carried to the
+- [x] backlog (B-7LYG4K56XVKTE2EC, merged): the fetch's verification parse on the net thread has no timing of its own; a mark carried to the
   API thread with the cache's notes would give the third parse its number.
-- [ ] learning: a client's first join to a new server is two connections, the question of trust's and the
+- [x] learning (L-VW2O3TL4FQFTGS4G): a client's first join to a new server is two connections, the question of trust's and the
   join's, and the first one's quinn state (about 3 MB on the client's runtime) drains a while after its close: a
   heap measured across joins compares joins of a player who already trusts the server, from a settled heap
   (`server/tests/allocation.rs#a_join_with_a_fetch_leaves_no_net_heap_on_the_client`).
-- [ ] decision: `content_patience_ms` bounds a connection's whole join. Context: the server takes a
+- [x] decision (D-KYR4DJWGXA6T6D4N, proposed until hello-patience): `content_patience_ms` bounds a connection's whole join. Context: the server takes a
   `capacity.joins_in_flight` permit at accept, before establishment and the hello; neither had a deadline of the
   app's, and the listener's idle timeout ends only a silent transport, so a peer that keeps its connection alive
   and never opens its control stream, never says hello, or takes no bytes of the announcement held a place
@@ -174,16 +161,16 @@ call `hello-patience` (drive-calls/2026-12-10-spawn-fetch, dert shelf).
   hello (the gate bounds connections, and an unbounded phase before it would still hold a resource without a
   limit). Consequence: a stalled connection holds its place at most two patiences, each within
   MAX_CONTENT_PATIENCE_MS, and no new setting.
-- [ ] learning: a test peer on a current-thread tokio runtime is driven only inside `block_on`: a hello or
+- [x] learning (L-DMBVMOA7K6QLJUEC): a test peer on a current-thread tokio runtime is driven only inside `block_on`: a hello or
   `ContentWant` written in one `block_on` stays in quinn's buffers until the next, so a stalled-peer scenario on
   one tests the wrong stall (the server saw no control stream, not a window of 0) and passes without the fix. Run
   such peers on a multi-thread runtime of one worker (`server/tests/scenarios/cache.rs#peer_runtime`).
-- [ ] backlog: two worktrees' `mise run test` at once share `$MORK_BUILD/<hash>/run/measure-test`, and each
+- [x] backlog (B-3IAUGL2CP436LRAN): two worktrees' `mise run test` at once share `$MORK_BUILD/<hash>/run/measure-test`, and each
   one's fake deploy tramples the other's (`budget_run_measures: 'client-test' is not one of bundle-run.sh's runs`,
   exit 2 where 1 or 5 is wanted): the measurement glue fails for both, and passes when run once the other's
   suite has ended. Give `scripts/measure-test.sh` a work folder of its own run (mktemp under the build), or hold
   a suite lock over it; a sibling of B-Y3PR7WZVAVYG7LW5 (the fixtures' fetch racing between worktrees).
-- [ ] learning: `server/src/block.rs#PAYLOAD_OWNER_BYTES` budgets `Bytes::from_owner`'s shared record as bytes 1.x's
+- [x] learning (L-6XEUAKARXHQDEIYF): `server/src/block.rs#PAYLOAD_OWNER_BYTES` budgets `Bytes::from_owner`'s shared record as bytes 1.x's
   private `Owned` (a reference count and the boxed slice, three words); the block's exact-bytes test catches a
   `bytes` upgrade that moves it.
 
