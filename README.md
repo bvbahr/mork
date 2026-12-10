@@ -31,5 +31,10 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **Play.** A window started for play stays until you close it, and you see through your player's eyes once you are in
   the world. The kit slots' keys are content, `controls.kit_slot_keys` (`content/local/client.libsonnet`); the
   walking keys are mapped in `client/src/window_main.c`.
+- **The debug text.** F3 steps the text over the world: the state lines, the in-game time among them, with the
+  frame's figures in two lines, then with their table, then the two lines alone, then nothing. F9 writes a profile
+  of the recent frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a
+  run for play writes one as it quits too. Both keys and the level play starts at are content, `controls` and
+  `debug_text` (`content/local/client.libsonnet`).
 
 `mise run build` names where it put the server, `mork-server`; its flags are read in `server/src/main.rs#options`.

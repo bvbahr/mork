@@ -19,7 +19,7 @@ use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
 };
-use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkTiming};
+use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
@@ -34,8 +34,8 @@ use mork_capi::{
     mork_position_moved, mork_position_to,
 };
 use mork_capi::{
-    mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_record_timing,
-    mork_core_timings_clear, mork_core_write_profile,
+    mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
+    mork_core_record_timing, mork_core_timings_clear, mork_core_write_profile,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
@@ -1908,6 +1908,12 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     // SAFETY: a null `out` is the error under test.
     let unwritable = unsafe { mork_core_recent_frames(core, &raw const asked, 1, 1000, null_mut()) };
     assert_eq!(unwritable, MorkResult::BadArgument);
+    let mut heap = MorkRecentHeap { frames: 7, ..MorkRecentHeap::default() };
+    // SAFETY: the handle is live and `heap` is valid for a write.
+    assert_eq!(unsafe { mork_core_recent_heap(core, 60_000, &raw mut heap) }, MorkResult::Ok);
+    assert_eq!(heap.frames, 3, "the heap's window is the timings' frames");
+    // SAFETY: a null `out` is the error under test.
+    assert_eq!(unsafe { mork_core_recent_heap(core, 1000, null_mut()) }, MorkResult::BadArgument);
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_timings_clear(core) }, MorkResult::Ok);
     assert_eq!(recent(core, MorkTiming::Frame, 60_000).1, MorkRecent::default(), "cleared with the timings");
@@ -1917,6 +1923,8 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     assert_eq!(unsafe { mork_core_frame_begin(core, 50_000_000) }, MorkResult::BadArgument);
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_frame_resident(core, 1) }, MorkResult::BadArgument);
+    // SAFETY: as above; `heap` is valid for a write.
+    assert_eq!(unsafe { mork_core_recent_heap(core, 1000, &raw mut heap) }, MorkResult::BadArgument);
 }
 
 /// `mork_core_write_profile` for `cause` into a path buffer of `capacity`, drawn by the GPU named

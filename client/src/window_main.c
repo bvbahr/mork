@@ -22,6 +22,7 @@
 #include "crash_log.h"
 #include "dig.h"
 #include "display.h"
+#include "figures.h"
 #include "gpu.h"
 #include "kit_keys.h"
 #include "launch.h"
@@ -45,10 +46,11 @@
 /* Frames the finished visit stays on screen before the shot, so the last state is drawn. */
 constexpr int FRAMES_AFTER_DONE = 5;
 constexpr size_t SHOT_PATH_CAPACITY = 1024;
-/* The key that writes a play profile: a function key, which no kit slot can be given (kit_keys.h). */
-constexpr sapp_keycode PROFILE_KEY = SAPP_KEYCODE_F9;
 constexpr size_t PROFILE_PATH_CAPACITY = 1024;
 constexpr size_t PROFILE_WHY_BYTES = 1024;
+/* What the debug text says of the last profile: a few words, then its path or why there is none. */
+constexpr size_t PROFILE_LINE_BYTES = 32 + (PROFILE_PATH_CAPACITY > PROFILE_WHY_BYTES ? PROFILE_PATH_CAPACITY
+                                                                                      : PROFILE_WHY_BYTES);
 #define DEFAULT_CRASH_LOG "mork-crash.log"
 
 static const char *state_name(MorkConnState state)
@@ -123,8 +125,18 @@ static struct {
     bool core_failed;
     /* Whether the player asked for a profile, which the frame writes once it is counted. */
     bool profile_asked;
-    /* When the resident bytes were last read for the frames' rows; 0 before. */
-    uint64_t resident_read_ns;
+    /* The debug text: what it shows, when its cadence last came round (0 before) and whether it is
+       due before its time, as when the level changed; the figures' lines made then; and what became
+       of the last profile, said until `profile_until_ns`. */
+    struct {
+        MorkDebugLevel level;
+        uint64_t made_ns;
+        bool due;
+        FigureLines compact;
+        FigureLines table;
+        char profile[PROFILE_LINE_BYTES];
+        uint64_t profile_until_ns;
+    } debug;
 } app;
 
 /* The world's target, terrain and camera, when this backend draws them (app.world), in the colours of
@@ -236,70 +248,77 @@ static void init(void)
     report_launch_mark("launch-to-init-end");
 }
 
-static double ms_of(uint64_t micros)
+/* The visit's state lines: what it is connected to, what it has heard, the in-game time and what it
+   holds and draws. */
+static void draw_state(ScreenText *text, const MorkView *view)
 {
-    return (double)micros / 1000.0;
-}
-
-/* The frames of the content's recent window: how many a second, the interval between them, the main
-   thread's CPU on each and the GPU's, each as its mean and worst. The GPU times only some frames, so
-   it says how many of them. */
-static void draw_frame_figures(ScreenText *text)
-{
-    enum { INTERVAL, CPU, GPU, FIGURES };
-    const uint32_t timings[FIGURES] = {
-        [INTERVAL] = MorkTiming_FrameInterval,
-        [CPU] = MorkTiming_Frame,
-        [GPU] = MorkTiming_Gpu,
-    };
-    MorkRecent figures[FIGURES] = {};
-    MorkResult result =
-        mork_core_recent_frames(app.host.core, timings, FIGURES, app.settings.profiling.window_ms, figures);
-    if (result != MorkResult_Ok) {
-        screen_text_line(text, "frames     : unknown (result %u)", (unsigned)result);
-        return;
-    }
-    const MorkRecent interval = figures[INTERVAL];
-    const MorkRecent cpu = figures[CPU];
-    const MorkRecent gpu = figures[GPU];
-    double fps = interval.span_us > 0 ? (double)interval.frames * 1e6 / (double)interval.span_us : 0.0;
-    screen_text_line(text,
-                     "frames     : %.1f fps, ms mean/worst: interval %.1f/%.1f, cpu %.1f/%.1f, gpu %.1f/%.1f of %" PRIu32
-                     " timed",
-                     fps, ms_of(interval.mean_us), ms_of(interval.worst_us), ms_of(cpu.mean_us), ms_of(cpu.worst_us),
-                     ms_of(gpu.mean_us), ms_of(gpu.worst_us), gpu.counted);
-}
-
-/* The visit's state and log over the world, in the frame ui_window_update began. */
-static void draw_text(const MorkView *view)
-{
-    ScreenText text = screen_text_begin(&app.ui.look);
-    screen_text_line(&text, "mork: C + sokol client, Rust core over QUIC");
-    screen_text_gap(&text);
-    screen_text_line(&text, "connection : %s", state_name(view->state));
-    screen_text_line(&text, "server     : %s, %" PRIu32 " ticks a second", app.options.address, view->server_tick_hz);
-    screen_text_line(&text, "ticks      : %" PRIu64 " heard, up to %" PRIu64, view->ticks_received,
+    screen_text_line(text, "mork: C + sokol client, Rust core over QUIC");
+    screen_text_gap(text);
+    screen_text_line(text, "connection : %s", state_name(view->state));
+    screen_text_line(text, "server     : %s, %" PRIu32 " ticks a second", app.options.address, view->server_tick_hz);
+    screen_text_line(text, "ticks      : %" PRIu64 " heard, up to %" PRIu64, view->ticks_received,
                      view->last_server_tick);
     /* The sky is of the clock's tick, so the clock beside the ticks heard says how stale it is. */
     const MorkSky *sky = &view->sky;
     uint32_t minutes = sky->ms_of_day / 60000;
-    screen_text_line(&text, "time       : day %" PRIu64 " %02" PRIu32 ":%02" PRIu32 " at tick %" PRIu64
+    screen_text_line(text, "time       : day %" PRIu64 " %02" PRIu32 ":%02" PRIu32 " at tick %" PRIu64
                      ", sky level %" PRIu32 ".%03" PRIu32, sky->day, minutes / 60, minutes % 60, view->clock_tick,
                      sky->level_thousandths / 1000, sky->level_thousandths % 1000);
-    screen_text_line(&text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
+    screen_text_line(text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
                      view->world.chunks_wanted);
-    screen_text_line(&text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
+    screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
                      app.terrain.drawn_count, view->workers.out_of_pages);
-    screen_text_line(&text, "actors     : %" PRIu32, app.actors.crowd.count);
-    screen_text_line(&text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
+    screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd.count);
+    screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
-    draw_frame_figures(&text);
-    screen_text_gap(&text);
-    for (int i = 0; visit_log_shown(&app.visit.log, i) != nullptr; i++) {
-        screen_text_line(&text, "%s", visit_log_shown(&app.visit.log, i));
+}
+
+/* Lines as the cadence last made them. */
+static void draw_lines(ScreenText *text, const FigureLines *lines)
+{
+    for (int i = 0; i < lines->count; i++) {
+        screen_text_line(text, "%s", lines->line[i]);
     }
-    if (visit_done(&app.visit)) {
-        screen_text_gap(&text);
+}
+
+/* A gap before a block of the text when another is above it. */
+static void block_gap(ScreenText *text, bool *above)
+{
+    if (*above) {
+        screen_text_gap(text);
+    }
+    *above = true;
+}
+
+/* The debug text over the world at its level, in the frame ui_window_update began: the state lines,
+   the figures as the cadence last made them, and the visit's log. Whatever the level, a profile just
+   written is said, and so is a failed visit. */
+static void draw_text(const MorkView *view, uint64_t now)
+{
+    ScreenText text = screen_text_begin(&app.ui.look);
+    MorkDebugLevel level = app.debug.level;
+    bool state = debug_level_shows_state(level);
+    bool above = false;
+    if (state) {
+        draw_state(&text, view);
+        above = true;
+    }
+    if (debug_level_shows_compact(level) || debug_level_shows_table(level)) {
+        block_gap(&text, &above);
+        draw_lines(&text, debug_level_shows_table(level) ? &app.debug.table : &app.debug.compact);
+    }
+    if (state) {
+        block_gap(&text, &above);
+        for (int i = 0; visit_log_shown(&app.visit.log, i) != nullptr; i++) {
+            screen_text_line(&text, "%s", visit_log_shown(&app.visit.log, i));
+        }
+    }
+    if (now < app.debug.profile_until_ns) {
+        block_gap(&text, &above);
+        screen_text_line(&text, "%s", app.debug.profile);
+    }
+    if (visit_done(&app.visit) && (state || !app.visit.ok)) {
+        block_gap(&text, &above);
         screen_text_colour(&text, app.visit.ok ? app.ui.look.visit_complete_colour : app.ui.look.visit_failed_colour);
         screen_text_line(&text, "visit %s", app.visit.ok ? "complete" : "FAILED");
     }
@@ -417,6 +436,8 @@ static void walk_event(const sapp_event *event)
 /* The settings' key codes are sokol's, which the core names keys by (`content::key_code`). */
 static_assert(SAPP_KEYCODE_0 == '0' && SAPP_KEYCODE_9 == '9' && SAPP_KEYCODE_A == 'A' && SAPP_KEYCODE_Z == 'Z',
               "a digit's and a letter's key code is the character it types");
+static_assert(SAPP_KEYCODE_F1 == 290 && SAPP_KEYCODE_F12 == SAPP_KEYCODE_F1 + 11,
+              "the function keys' codes run from F1's 290 in order");
 
 /* A kit slot's key takes the slot into the hand; walk_step drops it if the kit of the world played lacks
    the slot. No content is read here: a key may come while none is held. */
@@ -653,8 +674,8 @@ static void act(UiIntent intent)
     }
 }
 
-/* Writes a play profile for `cause` and says where on stdout, or why not on stderr; what older
-   profiles could not be removed is said too. */
+/* Writes a play profile for `cause` and says where on stdout, or why not on stderr, and in the debug
+   text for a while; what older profiles could not be removed is said too. */
 static void write_profile(MorkProfileCause cause)
 {
     char gpu[GPU_DESCRIPTION_BYTES];
@@ -663,11 +684,14 @@ static void write_profile(MorkProfileCause cause)
     char why[PROFILE_WHY_BYTES];
     MorkResult result =
         mork_core_write_profile(app.host.core, (uint32_t)cause, gpu, GPU_TIMER_RING, path, sizeof path, why, sizeof why);
+    app.debug.profile_until_ns = now_ns() + (uint64_t)app.settings.debug_text.profile_shown_ms * NANOS_PER_MILLI;
     if (result != MorkResult_Ok) {
         fprintf(stderr, "no profile was written (result %u): %s\n", (unsigned)result, why);
+        snprintf(app.debug.profile, sizeof app.debug.profile, "no profile was written: %s", why);
         return;
     }
     printf("profile written: %s\n", path);
+    snprintf(app.debug.profile, sizeof app.debug.profile, "profile written: %s", path);
     if (why[0] != '\0') {
         fprintf(stderr, "older profiles stay:\n%s", why);
     }
@@ -676,11 +700,19 @@ static void write_profile(MorkProfileCause cause)
 
 static void event(const sapp_event *event)
 {
-    /* The profile key is the capture's alone: neither the UI nor the walk sees it go down or up. A
-       client whose core did not start has no frames to write. */
+    /* The debug text's key and the profile key are theirs alone: neither the UI nor the walk sees
+       them go down or up. A client whose core did not start has no frames to write. */
     bool key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
-    if (key && event->key_code == PROFILE_KEY) {
-        if (event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat && app.host.core != nullptr) {
+    bool pressed = event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat;
+    if (key && (uint32_t)event->key_code == app.settings.debug_text_key) {
+        if (pressed) {
+            app.debug.level = debug_level_next(app.debug.level);
+            app.debug.due = true;
+        }
+        return;
+    }
+    if (key && (uint32_t)event->key_code == app.settings.profile_key) {
+        if (pressed && app.host.core != nullptr) {
             app.profile_asked = true;
         }
         return;
@@ -761,19 +793,48 @@ static void report_window(MorkCore *core, const MorkView *view)
     report_queue(&view->workers);
 }
 
-/* Hands the core the process's resident bytes for the frames' rows, once a recent window: reading
-   them is a system call, too dear for every frame. A reading the system refuses is left out. */
-static void note_resident(MorkCore *core, uint64_t start)
+/* Both figures' shapes as one line saying why the window could not be read. */
+static void figures_unknown(MorkResult result)
 {
-    uint64_t every = (uint64_t)app.settings.profiling.window_ms * NANOS_PER_MILLI;
-    if (app.resident_read_ns != 0 && start - app.resident_read_ns < every) {
+    FigureLines *shapes[] = { &app.debug.compact, &app.debug.table };
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+        shapes[i]->count = 1;
+        snprintf(shapes[i]->line[0], FIGURE_LINE_BYTES, "figures: unknown (result %u)", (unsigned)result);
+    }
+}
+
+/* At the debug text's cadence, whatever it shows: hands the core the process's resident bytes for
+   the frames' rows, and when the level shows figures, makes their lines anew from the recent window.
+   Reading the resident bytes is a system call and summing the window a walk of it, too dear for
+   every frame; between two, the lines made last are drawn. A reading the system refuses is left out. */
+static void debug_text_step(MorkCore *core, uint64_t start)
+{
+    uint64_t every = (uint64_t)app.settings.debug_text.redraw_ms * NANOS_PER_MILLI;
+    if (!app.debug.due && app.debug.made_ns != 0 && start - app.debug.made_ns < every) {
         return;
     }
-    app.resident_read_ns = start;
+    app.debug.due = false;
+    app.debug.made_ns = start;
     uint64_t resident = 0;
     if (resident_bytes(&resident) && mork_core_frame_resident(core, resident) != MorkResult_Ok) {
         fprintf(stderr, "the core would not keep the resident bytes\n");
     }
+    MorkDebugLevel level = app.debug.level;
+    if (!debug_level_shows_compact(level) && !debug_level_shows_table(level)) {
+        return;
+    }
+    uint32_t window_ms = app.settings.profiling.window_ms;
+    FigureWindow window = { .window_ms = window_ms };
+    MorkResult result = mork_core_recent_frames(core, figures_timings, FIGURES, window_ms, window.timings);
+    if (result == MorkResult_Ok) {
+        result = mork_core_recent_heap(core, window_ms, &window.heap);
+    }
+    if (result != MorkResult_Ok) {
+        figures_unknown(result);
+        return;
+    }
+    figures_compact(&window, &app.debug.compact);
+    figures_table(&window, &app.debug.table);
 }
 
 static void frame(void)
@@ -810,7 +871,7 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
-    note_resident(core, start);
+    debug_text_step(core, start);
     /* A profile asked for last frame is written as this one begins: it holds that frame whole, and
        its stall falls in this frame's row, the row after the capture, never in a captured one. */
     if (app.profile_asked) {
@@ -873,7 +934,7 @@ static void frame(void)
     if (app.world) {
         draw_world(view);
     }
-    draw_text(view);
+    draw_text(view, start);
     if (sees_from_eyes() && playing(view)) {
         draw_crosshair();
     }
@@ -966,6 +1027,7 @@ sapp_desc sokol_main(int argc, char *argv[])
         fprintf(stderr, "--ticks cannot be given with a measured viewpoint, whose window ends the visit\n");
         exit(2);
     }
+    app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;
     return (sapp_desc){
         .init_cb = init,
         .frame_cb = frame,

@@ -18,7 +18,10 @@ local ids = import '../packs.libsonnet';
   "controls": {
     "full_turn_ms": 2850,
     "place_block": ids.buildingBlocks + ":brick",
-    "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    // Where block-game players look for the debug text; F9 sits clear of Alt+F4.
+    "debug_text_key": "F3",
+    "profile_key": "F9"
   },
   "pump": {
     "events": 256,
@@ -35,6 +38,15 @@ local ids = import '../packs.libsonnet';
     // Long enough for a figure to hold still, short enough to be of what was just seen.
     "window_ms": 1000,
     "profiles_kept": 8
+  },
+  "debug_text": {
+    // Play shows the state lines and the figures; a scripted run keeps its state lines alone, so
+    // its shots hold still.
+    "play_start": "state-and-figures",
+    "scripted_start": "state",
+    // A few times a second: the digits hold still long enough to read.
+    "redraw_ms": 250,
+    "profile_shown_ms": 5000
   },
   // Room past the base content's block for a server's content with more and larger kinds.
   "content_block_budget_kib": 65536,

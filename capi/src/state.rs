@@ -50,7 +50,7 @@ use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
-use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkTiming, TimingLine, Timings};
+use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
 /// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
@@ -1400,6 +1400,13 @@ impl CoreApi {
             *timing = named;
         }
         self.timings.recent(&timings[..codes.len()], window_ms, out);
+        MorkResult::Ok
+    }
+
+    /// What the Rust heap counted over the frames of the recent window, and the resident bytes read in
+    /// them.
+    pub fn recent_heap(&self, window_ms: u32, out: &mut MorkRecentHeap) -> MorkResult {
+        *out = self.timings.recent_heap(window_ms);
         MorkResult::Ok
     }
 

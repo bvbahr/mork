@@ -248,6 +248,11 @@ pub struct ControlsContent {
     /// own: they are this client's, and the kit is each world's, which the client learns only as it
     /// joins one.
     pub kit_slot_keys: Vec<String>,
+    /// The key that steps the windowed client's debug text through its levels (`MorkDebugLevel`), by
+    /// name (`key_code`).
+    pub debug_text_key: String,
+    /// The key that writes a profile of the recent frames to the player's folder, by name.
+    pub profile_key: String,
 }
 
 impl ControlsContent {
@@ -260,15 +265,33 @@ impl ControlsContent {
         codes
     }
 
-    fn validate_kit_slot_keys(&self) -> Result<(), String> {
+    /// The code of the key that steps the debug text.
+    pub fn debug_text_key_code(&self) -> u32 {
+        key_code(&self.debug_text_key).expect("the content check named only keys")
+    }
+
+    /// The code of the key that writes a profile.
+    pub fn profile_key_code(&self) -> u32 {
+        key_code(&self.profile_key).expect("the content check named only keys")
+    }
+
+    /// Every key is a key, and none does two things: a key the client takes for the debug text or a
+    /// profile reaches nothing else.
+    fn validate_keys(&self) -> Result<(), String> {
         let keys = &self.kit_slot_keys;
         between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
-        for (slot, name) in keys.iter().enumerate() {
+        let slots = keys.iter().enumerate().map(|(slot, name)| (format!("controls.kit_slot_keys[{slot}]"), name));
+        let controls = [
+            ("controls.debug_text_key".to_owned(), &self.debug_text_key),
+            ("controls.profile_key".to_owned(), &self.profile_key),
+        ];
+        let named: Vec<(String, &String)> = slots.chain(controls).collect();
+        for (at, (control, name)) in named.iter().enumerate() {
             if key_code(name).is_none() {
-                return Err(format!("controls.kit_slot_keys[{slot}] {name:?} is no key: a key is {KEY_NAMES}"));
+                return Err(format!("{control} {name:?} is no key: a key is {KEY_NAMES}"));
             }
-            if keys[..slot].contains(name) {
-                return Err(format!("controls.kit_slot_keys[{slot}] {name:?} chooses an earlier slot already"));
+            if let Some((earlier, _)) = named[..at].iter().find(|(_, earlier)| *earlier == *name) {
+                return Err(format!("{control} {name:?} is {earlier}'s already"));
             }
         }
         Ok(())
@@ -363,6 +386,55 @@ impl MorkProfiling {
     }
 }
 
+/// What the windowed client's debug text shows: the levels its key steps through, from the state
+/// lines with the figures to nothing, and the state lines alone, which a scripted run keeps.
+/// Whatever it shows, the frames' rows are kept, a failed visit is said, and so is a profile just
+/// written. Codes are appended, never renumbered: the client compiles them in.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MorkDebugLevel {
+    /// The visit's state lines and its log, without the figures: a scripted run's text, so that its
+    /// shots hold still.
+    State = 0,
+    /// The state lines, the recent window's figures in two compact lines, and the log: play's.
+    StateAndFigures = 1,
+    /// The state lines and the figures' table, a row a system: a closer look.
+    StateAndTable = 2,
+    /// The two compact lines alone, the view left free.
+    Figures = 3,
+    /// Nothing but what is always said.
+    Hidden = 4,
+}
+
+/// The longest a redraw of the debug text's figures may wait, and a written profile's path stay on
+/// screen, in milliseconds: past them the figures are no longer of what was just seen.
+const MAX_DEBUG_TEXT_MS: u32 = 60_000;
+
+/// How the windowed client's debug text starts and how often its figures are drawn anew.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkDebugText {
+    /// The level a run for play starts at.
+    pub play_start: MorkDebugLevel,
+    /// The level any other run starts at: a scenario's, whose shots are compared, and a measured
+    /// run's, which two content sets show and hide the figures in.
+    pub scripted_start: MorkDebugLevel,
+    /// How often the figures are summed up and formatted anew, in milliseconds: between two, the
+    /// same lines are drawn again, so that their digits hold still long enough to read.
+    pub redraw_ms: u32,
+    /// How long the path of a profile just written stays in the text, in milliseconds.
+    pub profile_shown_ms: u32,
+}
+
+impl MorkDebugText {
+    fn validate(&self) -> Result<(), String> {
+        within("redraw_ms", self.redraw_ms, MAX_DEBUG_TEXT_MS)?;
+        within("profile_shown_ms", self.profile_shown_ms, MAX_DEBUG_TEXT_MS)
+    }
+}
+
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -378,6 +450,7 @@ pub struct ClientContent {
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
     pub profiling: MorkProfiling,
+    pub debug_text: MorkDebugText,
     /// The most the content block may take, in KiB: content whose block is larger is content this
     /// client cannot run. A server's content may name more and larger kinds than the client's own,
     /// so it leaves room past the block of the client's own content.
@@ -425,9 +498,10 @@ impl Content for ClientContent {
         self.world.remote_easing.validate().map_err(|why| format!("world.remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
         self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
+        self.debug_text.validate().map_err(|why| format!("debug_text.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
-        self.controls.validate_kit_slot_keys()?;
+        self.controls.validate_keys()?;
         if let Some(kind) = &self.world.actor_kind {
             validate_entry_key("world.actor_kind", kind)?;
         }
@@ -507,10 +581,13 @@ mod tests {
                            "spare_slots": {spare}, "actors": 0, "actor_kind": null, "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
-                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"]}},
+                "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
+                              "debug_text_key": "F3", "profile_key": "F9"}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
                 "profiling": {{"frames_kept": 2, "window_ms": 1000, "profiles_kept": 1}},
+                "debug_text": {{"play_start": "state-and-figures", "scripted_start": "state", "redraw_ms": 250,
+                                "profile_shown_ms": 5000}},
                 "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
         ))
     }
@@ -576,12 +653,52 @@ mod tests {
         assert_eq!(keyed(&["1", "Q"]), Ok([49, 81, 0, 0, 0, 0, 0, 0, 0]), "the slots past the keys have none");
         assert_eq!(keyed(&[]), Ok([0; MAX_KIT_SLOTS]), "a client may choose no slot by key");
         let named = |keys: &[&str]| keyed(keys).expect_err("refused");
-        assert_eq!(named(&["1", "F1"]), format!("controls.kit_slot_keys[1] \"F1\" is no key: a key is {KEY_NAMES}"));
-        assert_eq!(named(&["1", "2", "1"]), "controls.kit_slot_keys[2] \"1\" chooses an earlier slot already");
+        assert_eq!(named(&["1", "f1"]), format!("controls.kit_slot_keys[1] \"f1\" is no key: a key is {KEY_NAMES}"));
+        assert_eq!(named(&["1", "2", "1"]), "controls.kit_slot_keys[2] \"1\" is controls.kit_slot_keys[0]'s already");
         assert_eq!(
             named(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
             format!("the keys of controls.kit_slot_keys 10 is outside 0..={MAX_KIT_SLOTS}")
         );
+    }
+
+    #[test]
+    fn the_debug_text_and_profile_keys_are_keys_no_other_control_has() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        assert_eq!((base.controls.debug_text_key_code(), base.controls.profile_key_code()), (292, 298), "F3 and F9");
+        let keyed = |debug_text_key: &str, profile_key: &str, kit: &[&str]| {
+            let controls = ControlsContent {
+                debug_text_key: debug_text_key.to_owned(),
+                profile_key: profile_key.to_owned(),
+                kit_slot_keys: kit.iter().map(|&key| key.to_owned()).collect(),
+                ..base.controls.clone()
+            };
+            ClientContent { controls, ..base.clone() }.validate()
+        };
+        assert_eq!(keyed("F3", "F9", &["F1"]), Ok(()), "a kit slot may have a function key");
+        assert_eq!(
+            keyed("F3", "F3", &[]),
+            Err("controls.profile_key \"F3\" is controls.debug_text_key's already".into())
+        );
+        assert_eq!(
+            keyed("1", "F9", &["1"]),
+            Err("controls.debug_text_key \"1\" is controls.kit_slot_keys[0]'s already".into())
+        );
+        assert_eq!(
+            keyed("F3", "F13", &[]),
+            Err(format!("controls.profile_key \"F13\" is no key: a key is {KEY_NAMES}"))
+        );
+    }
+
+    #[test]
+    fn the_debug_text_redraws_and_shows_a_profile_s_path_within_bounds() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let shown = |debug_text: MorkDebugText| ClientContent { debug_text, ..base.clone() }.validate();
+        assert_eq!(base.debug_text.play_start, MorkDebugLevel::StateAndFigures, "play starts with the figures");
+        assert_eq!(base.debug_text.scripted_start, MorkDebugLevel::State, "a scripted run keeps its text");
+        assert!(shown(MorkDebugText { redraw_ms: 0, ..base.debug_text }).is_err(), "a redraw a frame is no cadence");
+        assert!(shown(MorkDebugText { redraw_ms: MAX_DEBUG_TEXT_MS + 1, ..base.debug_text }).is_err());
+        assert!(shown(MorkDebugText { profile_shown_ms: 0, ..base.debug_text }).is_err(), "a path never seen");
+        assert!(shown(MorkDebugText { profile_shown_ms: MAX_DEBUG_TEXT_MS, ..base.debug_text }).is_ok());
     }
 
     #[test]

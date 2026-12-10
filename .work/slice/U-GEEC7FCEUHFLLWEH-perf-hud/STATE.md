@@ -55,8 +55,9 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's task 4, the figures' layout, levels and keys as the owner picked them. Until then the profile key is F9,
-fixed in C, the line is recomputed every frame, and the resident bytes are read once a recent window.
+Task 4's criterion 3, the frame run's interleaved rounds on the reference machine with the text shown and hidden
+(`frame.sh <ticks> figures-shown`, `figures-hidden`), and the owner's look at the levels' shots; then PLAN.md's
+task 5, the harness reads a profile.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -100,6 +101,14 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   170 MB from the second reading. The process block is 1418688 bytes with 3600 rows kept.
 - Task 3, the shipped library counts: the suite's play run (`scripts/window-play.sh`) fails unless the quit's profile
   has a whole row that counted an allocation, so a build without `heap-counts` fails it.
+- Task 4, the lines: `client/src/figures_test.c` formats the compact lines and the table from a made-up window (the
+  fps, the four worst systems, the heap and resident figures, an empty window's one line) and steps the levels;
+  `core/src/content/keys.rs` names F1 to F12 and refuses F0, F01 and F13; `core/src/content/client.rs` refuses two
+  controls on one key and a cadence or a profile's showing out of bounds; `capi/src/timings.rs` counts a window's
+  durations and sums its heap; `capi/tests/c_api.rs` drives `mork_core_recent_heap`.
+- Task 4, the levels on screen (software render, one held view on the short view distance, a scripted visit per
+  level): shots in `/scratch/agent1/U-GEEC7FCEUHFLLWEH-shots/`; the time line shows with the compact lines and with
+  the table.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -119,7 +128,8 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   takes an array), reading of each row in the window its start, the capture's mark beside it, and the three timings'
   cells, some three cache lines of its 208 bytes, the heap's counts last and not read: at 60 fps and the base set's
   1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the bounds (65536 rows) some 12 MB, all of it in
-  `draw`; until task 4 it is read every frame
+  `draw`; since task 4 it is read at the text's cadence (base set 250 ms), with the heap's counts beside it, and not
+  at all when the level shows no figures
 - [ ] perf: task 2, the frame's boundary (`frame_boundary::bench`, release, build host, one run): 61 ns p50, 77 ns
   p99 a boundary on the thread's CPU, six histograms' totals read and differenced and a row begun; the row grows to
   176 bytes with the capture's mark, the process block to 1303424 bytes with 3600 rows kept
@@ -155,6 +165,13 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
 - [ ] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
   interval and none of the jobs after its boundary, not as an empty row
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
+- [ ] decision: the debug text's levels step state lines with the compact figures, state lines with the table, the
+  compact figures alone, nothing; the table is a step beside the state lines, since a closer look at a stutter wants
+  the world beside it; a scripted run starts at the state lines alone
+- [ ] decision: no two controls share a key: the kit slot keys, the debug text's key and the profile's are checked
+  together when the content loads
+- [ ] backlog: the table beside the state lines and a long visit log runs past the bottom of a 720-line window;
+  the log could yield to the table when the table is shown
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
 
@@ -192,3 +209,6 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   bytes read with a descriptor into the stack, its cost in the perf line; the nits in docs and code, a resident
   reading before the first frame dropped as documented, `window_ms` bounded from 1 already; V2 the lead accepts at
   the merge
+- 2026-12-10 task 4 in code: the compact lines and the table at the text's cadence, the four levels on F3, F9 from
+  content, the start levels, cadence and profile's showing as content, the sets figures-shown and figures-hidden for
+  criterion 3's rounds, the manual's keys

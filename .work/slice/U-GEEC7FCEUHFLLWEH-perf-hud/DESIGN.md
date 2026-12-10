@@ -112,16 +112,18 @@ is on the C API, so putting the figures in the UI's view model later is a field,
 
 ### The toggle
 The figures come in two shapes, as the owner chose: compact lines for play, and a table for a closer look. One key
-steps the debug text through its levels: the state lines with the figures, then the figures alone, then nothing, and
-round again; a play run starts with the state lines and the figures. The state lines keep the in-game time, the
+steps the debug text through its levels: the state lines with the compact figures, then with the table in their
+place, then the compact figures alone, then nothing, and round again; a play run starts with the state lines and the
+compact figures. The table is a step of its own beside the state lines, not a level of its own alone, because a
+closer look at a stutter wants what the world was doing beside it. The state lines keep the in-game time, the
 day, its hour and minute and the sky's level from the clock the client holds (`MorkView::sky`, the `time` line
 `draw_text` draws already), which the owner reads darkness by: it shows at the play-start level in both layouts, the
 compact lines included. Another key writes a profile. The level a run
 starts at is content, so a scripted run keeps today's text and the shots compared by it, and the A/B run of criterion 3
 is two content sets on one build. Both keys are content values beside the kit slot keys (`controls.kit_slot_keys` in
 `content/local/client.libsonnet`, named through `core/src/content/keys.rs`), as the content holds the values; keys.rs
-gains names for the function keys. The base content's defaults are F3 to step the text and F9 to write a profile;
-until task 4 the tracer's F9 is fixed in `window_main.c`.
+gains names for the function keys. The base content's defaults are F3 to step the text and F9 to write a profile,
+and no two controls share a key. A scripted run starts at the state lines alone, today's text.
 
 ### Cost
 - **Always, shown or not:** a row is filled as its timings are recorded (an add beside each histogram's), and stepped
@@ -132,8 +134,8 @@ until task 4 the tracer's F9 is fixed in `window_main.c`.
   build host, uncontended (`heap::bench`, one thread). The API thread makes few in steady play, so the cost falls
   mostly on the net runtime's threads.
 - **The resident bytes** are read at the text's cadence, not per frame: it is a system call. On Linux the read is a
-  descriptor into a stack buffer, so it allocates nothing on the C side. Until task 4 gives the text its cadence,
-  the client reads them once a recent window.
+  descriptor into a stack buffer, so it allocates nothing on the C side. They are read at every level, hidden
+  included, so a profile's rows hold them whatever the text showed.
 - **Shown:** the window summed up and the lines formatted at the cadence; the lines drawn each frame through Dear
   ImGui with the rest of the text. That lands in the `draw` timing and in the GPU's UI share, where criterion 3
   measures it.

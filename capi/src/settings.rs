@@ -7,7 +7,7 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkProfiling, MorkPumpLimits,
+    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkDebugText, MorkProfiling, MorkPumpLimits,
     MorkRemoteEasing, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent,
     WindowColoursContent,
 };
@@ -174,6 +174,10 @@ pub struct MorkSettings {
     /// The key code, as `sokol_app` numbers keys, that takes each slot of the kit into the hand, 0 for a
     /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
     pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
+    /// The key codes that step the debug text through its levels and write a profile; no kit slot
+    /// has either.
+    pub debug_text_key: u32,
+    pub profile_key: u32,
     pub window_width: u32,
     pub window_height: u32,
     /// Server ticks a visit listens to, and how long it may wait beyond the time they take.
@@ -195,6 +199,8 @@ pub struct MorkSettings {
     /// What the client keeps of its recent frames, shows of them and writes: goes into
     /// `MorkConfig::profiling`, and its `window_ms` into `mork_core_recent_frames`.
     pub profiling: MorkProfiling,
+    /// How the debug text starts and how often its figures are made anew.
+    pub debug_text: MorkDebugText,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
 }
@@ -334,6 +340,8 @@ impl MorkSettings {
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
             kit_slot_keys: content.controls.kit_slot_key_codes(),
+            debug_text_key: content.controls.debug_text_key_code(),
+            profile_key: content.controls.profile_key_code(),
             window_width: content.window.width,
             window_height: content.window.height,
             visit_ticks: content.visit.ticks,
@@ -345,6 +353,7 @@ impl MorkSettings {
             view: MorkViewSettings::from_content(view),
             pump: content.pump,
             profiling: content.profiling,
+            debug_text: content.debug_text,
             content_cache_entries: content.content_cache_entries,
         }
     }

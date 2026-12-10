@@ -200,6 +200,29 @@ pub struct MorkRecent {
     /// The microseconds the timing counted in a counted frame, on average and at most.
     pub mean_us: u64,
     pub worst_us: u64,
+    /// The durations the counted frames held: a worker timing's jobs.
+    pub durations: u64,
+}
+
+/// What the Rust heap counted over the same frames as `MorkRecent`'s, and the resident bytes read in
+/// them, as the debug text shows them.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkRecentHeap {
+    /// The whole frames in the window, as `MorkRecent::frames`.
+    pub frames: u32,
+    /// The allocations a frame, on average and at most.
+    pub allocations_mean: u64,
+    pub allocations_worst: u64,
+    /// The bytes asked for a frame, on average and at most.
+    pub bytes_mean: u64,
+    pub bytes_worst: u64,
+    /// The bytes live at the newest frame's end.
+    pub live_bytes: i64,
+    /// The process's resident bytes as the newest frame holds them, and how far they moved from the
+    /// oldest frame's; 0 where a frame holds no reading.
+    pub resident_bytes: u64,
+    pub resident_change: i64,
 }
 
 /// One frame's row: when the frame began, and what each timing counted in it. All zero is an empty
@@ -369,17 +392,15 @@ impl FrameRing {
         (begun - begun.min(self.rows.len() as u64)..begun).map(|frame| self.row(frame))
     }
 
-    /// What each of `timings` counted over the whole frames that began at most `window_us` before
-    /// the frame under way, into `out` by place, in one walk of the window.
-    fn recent(&self, timings: &[MorkTiming], window_us: u64, out: &mut [MorkRecent]) {
-        let out = &mut out[..timings.len()];
-        out.fill(MorkRecent::default());
+    /// Hands `each` the whole frames that began at most `window_us` before the frame under way,
+    /// newest first, but those a profile was written in, and returns how many it handed and the wall
+    /// time they spanned (`MorkRecent::span_us`).
+    fn walk_window(&self, window_us: u64, mut each: impl FnMut(&FrameRow)) -> (u32, u64) {
         let Some(under_way) = self.begun().checked_sub(1) else {
-            return;
+            return (0, 0);
         };
         let now = self.row(under_way).start_us.load(Relaxed);
         let whole = under_way.min(self.rows.len() as u64 - 1);
-        let mut totals = [0; MORK_TIMINGS];
         let (mut frames, mut span_us, mut captured_us) = (0, 0, 0);
         // The start of the frame after the one read: a frame lasts until it.
         let mut next_us = now;
@@ -398,20 +419,62 @@ impl FrameRing {
             }
             frames += 1;
             span_us = since - captured_us;
+            each(row);
+        }
+        (frames, span_us)
+    }
+
+    /// What each of `timings` counted over the recent window (`walk_window`), into `out` by place, in
+    /// one walk of the window.
+    fn recent(&self, timings: &[MorkTiming], window_us: u64, out: &mut [MorkRecent]) {
+        let out = &mut out[..timings.len()];
+        out.fill(MorkRecent::default());
+        let mut totals = [0; MORK_TIMINGS];
+        let (frames, span_us) = self.walk_window(window_us, |row| {
             for ((recent, total), timing) in out.iter_mut().zip(&mut totals).zip(timings) {
                 let (micros, count) = row.cell(*timing);
                 if count > 0 {
                     recent.counted += 1;
+                    recent.durations += u64::from(count);
                     *total += micros;
                     recent.worst_us = recent.worst_us.max(micros);
                 }
             }
-        }
+        });
         for (recent, total) in out.iter_mut().zip(totals) {
             recent.frames = frames;
             recent.span_us = span_us;
             recent.mean_us = total.checked_div(u64::from(recent.counted)).unwrap_or(0);
         }
+    }
+
+    /// What the Rust heap counted over the recent window (`walk_window`), and the resident bytes read
+    /// in it.
+    fn recent_heap(&self, window_us: u64) -> MorkRecentHeap {
+        let mut heap = MorkRecentHeap::default();
+        let (mut allocations, mut bytes) = (0, 0);
+        // The oldest frame's resident bytes, which the walk reaches last.
+        let mut oldest_resident = 0;
+        let (frames, _) = self.walk_window(window_us, |row| {
+            let counted = row.heap();
+            let resident = row.resident_bytes.load(Relaxed);
+            if heap.frames == 0 {
+                heap.live_bytes = counted.live_bytes;
+                heap.resident_bytes = resident;
+            }
+            heap.frames += 1;
+            allocations += counted.allocations;
+            bytes += counted.bytes;
+            heap.allocations_worst = heap.allocations_worst.max(counted.allocations);
+            heap.bytes_worst = heap.bytes_worst.max(counted.bytes);
+            oldest_resident = resident;
+        });
+        heap.allocations_mean = allocations.checked_div(u64::from(frames)).unwrap_or(0);
+        heap.bytes_mean = bytes.checked_div(u64::from(frames)).unwrap_or(0);
+        if heap.resident_bytes > 0 && oldest_resident > 0 {
+            heap.resident_change = heap.resident_bytes.cast_signed() - oldest_resident.cast_signed();
+        }
+        heap
     }
 }
 
@@ -543,6 +606,11 @@ impl Timings {
     /// What each of `timings` counted over the recent window, frame by frame, into `out` by place.
     pub fn recent(&self, timings: &[MorkTiming], window_ms: u32, out: &mut [MorkRecent]) {
         self.frames.recent(timings, u64::from(window_ms) * 1000, out);
+    }
+
+    /// What the Rust heap counted over the recent window, and the resident bytes read in it.
+    pub fn recent_heap(&self, window_ms: u32) -> MorkRecentHeap {
+        self.frames.recent_heap(u64::from(window_ms) * 1000)
     }
 
     /// Marks the frame under way as the one a profile is written in, so that its stall is read as the
@@ -1045,7 +1113,7 @@ mod tests {
         }
         assert_eq!(
             recent(&timings, MorkTiming::Frame, 1000),
-            MorkRecent { frames: 2, counted: 2, span_us: 20_000, mean_us: 100, worst_us: 100 },
+            MorkRecent { frames: 2, counted: 2, span_us: 20_000, mean_us: 100, worst_us: 100, durations: 2 },
             "the capture's frame is in the window, but neither its stall nor its time is the game's"
         );
         let mut text = String::new();
@@ -1068,16 +1136,66 @@ mod tests {
         // The frame under way began at 50 ms; within 30 ms of it began those of 20, 30 and 40 ms.
         assert_eq!(
             recent(&timings, MorkTiming::Frame, 30),
-            MorkRecent { frames: 3, counted: 3, span_us: 30_000, mean_us: 1300, worst_us: 1400 }
+            MorkRecent { frames: 3, counted: 3, span_us: 30_000, mean_us: 1300, worst_us: 1400, durations: 3 }
         );
         assert_eq!(
             recent(&timings, MorkTiming::Gpu, 30),
-            MorkRecent { frames: 3, counted: 1, span_us: 30_000, mean_us: 2003, worst_us: 2003 },
+            MorkRecent { frames: 3, counted: 1, span_us: 30_000, mean_us: 2003, worst_us: 2003, durations: 1 },
             "the frame of 30 ms alone was timed"
         );
         let all = recent(&timings, MorkTiming::Frame, 1000);
         assert_eq!((all.frames, all.span_us, all.worst_us), (5, 50_000, 1400), "the window reaches past the first");
         assert_eq!(recent(&timings, MorkTiming::Draw, 1000).counted, 0);
+    }
+
+    #[test]
+    fn a_recent_window_counts_the_durations_its_frames_held() {
+        let timings = keeping(8);
+        for (frame, jobs) in [0, 3, 0, 2, 0].into_iter().enumerate() {
+            timings.frames.begin(frame as u64 * 10_000);
+            if jobs > 0 {
+                timings.frames.add(MorkTiming::MeshJob, 100 * jobs, jobs);
+            }
+        }
+        let meshing = recent(&timings, MorkTiming::MeshJob, 1000);
+        assert_eq!((meshing.frames, meshing.counted, meshing.durations), (4, 2, 5), "five jobs in two of four frames");
+        assert_eq!((meshing.mean_us, meshing.worst_us), (250, 300), "a frame's jobs together");
+    }
+
+    #[test]
+    fn a_recent_window_s_heap_is_its_frames_allocations_and_the_resident_bytes_read_in_it() {
+        let timings = keeping(8);
+        let counted = |allocations, bytes, live_bytes| HeapCounts { allocations, frees: 0, bytes, live_bytes };
+        // Frames 10 ms apart, each row's heap ended as the next begins; the resident bytes read twice.
+        let heaps = [counted(9, 900, 50), counted(1, 100, 60), counted(4, 400, 70), counted(2, 200, 80)];
+        for (frame, heap) in heaps.into_iter().enumerate() {
+            timings.frames.begin(frame as u64 * 10_000);
+            match frame {
+                1 => timings.frames.note_resident(5000),
+                3 => timings.frames.note_resident(7000),
+                _ => {}
+            }
+            timings.frames.end_heap(heap);
+        }
+        timings.frames.begin(40_000);
+        // Within 30 ms of the frame under way, the frames of 10, 20 and 30 ms.
+        assert_eq!(
+            timings.recent_heap(30),
+            MorkRecentHeap {
+                frames: 3,
+                allocations_mean: 7 / 3,
+                allocations_worst: 4,
+                bytes_mean: 700 / 3,
+                bytes_worst: 400,
+                live_bytes: 80,
+                resident_bytes: 7000,
+                resident_change: 2000,
+            }
+        );
+        let all = timings.recent_heap(1000);
+        assert_eq!((all.frames, all.allocations_worst), (4, 9), "the window reaches past the first");
+        assert_eq!(all.resident_change, 0, "the first frame holds no reading to measure the change from");
+        assert_eq!(keeping(3).recent_heap(1000), MorkRecentHeap::default(), "no frame has begun");
     }
 
     #[test]

@@ -58,7 +58,7 @@ use crate::state::{
     self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
     MorkTerrain, MorkView,
 };
-use crate::timings::{MORK_TIMINGS, MorkRecent};
+use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
@@ -1482,6 +1482,27 @@ pub unsafe extern "C" fn mork_core_recent_frames(
         unsafe { (std::slice::from_raw_parts(timings, count), std::slice::from_raw_parts_mut(out, count)) };
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, |api| api.recent_frames(codes, window_ms, out)) }
+}
+
+/// What the Rust heap counted over the same frames as `mork_core_recent_frames`'s of `window_ms`,
+/// and the resident bytes read in them, stored in `out` on `MorkResult_Ok`.
+/// `MorkResult_BadArgument`, with nothing written, for a null `out`.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_recent_heap(
+    core: *mut MorkCore,
+    window_ms: u32,
+    out: *mut MorkRecentHeap,
+) -> MorkResult {
+    // SAFETY: the caller promises a null `out` or one valid for a write.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return MorkResult::BadArgument;
+    };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.recent_heap(window_ms, out)) }
 }
 
 /// Writes a play profile to the player's folder: what made it (this build, the content held, the
