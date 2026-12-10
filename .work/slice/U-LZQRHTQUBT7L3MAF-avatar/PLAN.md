@@ -8,7 +8,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
 - [x] 2 doll-mesh: delivered and closed (CI 48260931457, closed 36fdf0c3); the owner's eye on the grounded doll's height is asked apart (drive-calls/2026-12-09-doll-height). The assembler; the player kind's model `'skelly.body/player'`, `eye_height` 1.708 and the box
   height in `content/packs/mork.body.libsonnet`, the eye check at load. *Done when:* every assembled vertex lies in
   its bone's shipped `bind.box`; a set 2 cm off the doll's eye fails at load and the base set loads; crowd bench and first-frame time measured on the reference machine; a shot of the standing doll.
-- [ ] 3 locomotion: the derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne hold, lower-body turn, reverse;
+- [x] 3 locomotion: delivered and closed (merged b4b992f3, CI 48480478195); the owner accepted the interim gaits (locomotion sheet), feel judged in play at task 7. The derived motion (`actors::motion::Motion`) replaces the table's `Locomotion`; gaits, airborne hold, lower-body turn, reverse;
   remotes feed it. *Done when:* two replicas fed the same snapshot stream derive identical states per tick; a scenario
   takes a scripted player through idle, walk, run, jump; shots from a second client.
 - [x] 4 pitch: delivered and closed (merged 3cb9992a, CI 48201832829). `pitch` in `MoveInput` and `ActorState`; the pitch layer. *Done when:* another client's doll bends to a

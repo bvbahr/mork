@@ -45,7 +45,7 @@ A grounded actor steps up a voxel in one tick (D-4DJW22T654YXHX4K), so the eye a
 
 
 ## Next
-Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms), on drive-calls/2026-12-10-step-ease once the review model has checked its recommendation. Merged 4321fceb, CI 48568762956 green. On the answer: set step_ms if changed, harvest (decision, two backlog items, learning) and close.
+Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms), judged by the owner in play on a client they build from main (asked 2026-12-10, step-ease sheet: step-feel); the answer goes on that sheet. Merged 4321fceb, CI 48568762956 green. On the answer: set step_ms if changed, harvest (decision, backlog, learning) and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -79,9 +79,9 @@ Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms
 - [ ] decision: the own actor seen from its eyes, and the eye, rise up a walked step over content's
   `remote_easing.step_ms` (ease-out, lag shrinking as the square of the time left); a teleport ends the lag; the
   others keep their blend. Closes D-4DJW22T654YXHX4K's "follow it over a few frames" consequence.
-- [ ] backlog: the aim (`build::aim_from`) is taken from the sim's eye while the drawn eye lags up to a step lower for
+- [x] backlog: the aim (`build::aim_from`) is taken from the sim's eye while the drawn eye lags up to a step lower for
   step_ms, so the block under the crosshair can differ from the one aimed at for that long; the owner to say whether
-  it matters.
+  it matters. → B-F72HWL3DLI2HOHJE (owner, step-aim = backlog: accepted for now, a design for consistent aim)
 - [ ] backlog: the others' blend eases a teleport too (only a move past `MAX_MOVE_METRES` snaps), unlike the own
   actor's step lag.
 - [ ] learning: frames of a windowed run can be taken under Xvfb with `xwd -name mork` (the client titles its window
@@ -90,3 +90,4 @@ Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 owner, step-ease sheet: step-aim = backlog (B-F72HWL3DLI2HOHJE); step-feel unanswered, "I need to eyeball it": how to build and play main given in the drive's message
