@@ -31,3 +31,10 @@ filter = "binary_id(mork-server::world) & (test(=crowd) | test(=viewer))"
 priority = 20
 slow-timeout = { period = "10s", terminate-after = 30 }
 junit.store-success-output = true
+
+# The server's scenario binaries hold most of the rest of the run's test time: started next, they run
+# beside the short tests rather than after them, which would leave the run waiting on them alone at
+# its end.
+[[profile.default.overrides]]
+filter = "package(mork-server) & kind(test)"
+priority = 10
