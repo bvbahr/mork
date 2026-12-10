@@ -9,10 +9,20 @@ Run by a fresh reviewer agent on main at 0dedbe83, read-only: nothing was built 
 It also holds the record and drive-log commits.
 
 ## Dispositions
-1–6 and the nits: on fix/review-30 (a fixer, in progress).
+Findings 1–6 and 10–14 were fixed on fix/review-30, merged 6e748dfc, CI 48546370913 green (milestone Evidence).
+1. Night DESIGN's C API matches what glow-draw shipped, cued by symbol (e8cfe8e8); where the corner becomes camera-relative was glow-shade's to settle, which it did in C.
+2. Night DESIGN cues D-SQ2DTK2XMIEMFHXM for an unknown kind, unlit (e8cfe8e8); the owner since answered unknown-kind-light = unlit (night Log).
+3. The no-heap claim was reworded to rest on glow-shade's allocation test (3521e02e); that test is on main since glow-shade merged (aa98af73), and its timing dependency is review 31's finding 4 (B-DFD5E7ISSGPXTMQH).
+4. The figure-light assertion can fail, a lamp beside the carrier (3521e02e).
+5, 14. D-KMHXC6H3SEWTS7QP retitled and its Decision counts the build's paths and their ancestors (1d9eba16).
+6. Prune-keyless's and fixtures-pin-key's no-perf-surface lines in the project Evidence (8712a2e1).
 7. The lead reviewed glow-draw, prune-keyless and fixtures-pin-key itself, as small diffs, since pi times out on this host (the drive's fallback); from now each such merge's Evidence names that review.
-8. Review 29's Dispositions filled in; the judged suite run waits on the owner's powersave step (task/suite-stamp).
-9. CI on main: the runs on 7622c6e0 aborted on the join among seven's 25 s guard (B-LCRKFUSRH743OFQ5, the owner's world-bounds call); 0dedbe83's run is the next record.
+8. Review 29's Dispositions filled in; the judged suite run still waits on the owner's powersave step (task/suite-stamp's Next).
+9. CI on main: the runs on 7622c6e0 aborted on the join among seven's 25 s guard (B-LCRKFUSRH743OFQ5, the owner's world-bounds call); main was then green at 0dedbe83 (CI 48542600823, project Log).
+10. Machines named by role in limits' Next and D-KMHX (2f182d8e, 1d9eba16).
+11. The fixture key stays the whole pin file on purpose: any edit to it, a comment included, remakes the set, which fixtures.sh and the project's line now say (8712a2e1).
+12. Measure-test's stray-target check fails on the build host too, by a marker (4a0103c9).
+13. A carried light is published in its job's colour (ca3104d6); a colour-only change still costs a whole light job, kept as a rare event (night Log).
 
 ## Findings
 
