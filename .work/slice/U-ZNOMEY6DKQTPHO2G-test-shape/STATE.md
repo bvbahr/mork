@@ -68,7 +68,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-PLAN step 2, guards and the wall check, on this branch; the lead records the decision and its five amendments on main meanwhile (step 1). Step 6 must also answer the owner's regression comment: a way to judge whether a limit itself needs to move.
+PLAN step 2, guards and the wall check, on this branch. Step 6 must also answer the owner's regression comment, a way to judge whether a limit itself needs to move (B-6CKU3HWAWI3IKXAE).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -87,13 +87,13 @@ PLAN step 2, guards and the wall check, on this branch; the lead records the dec
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: once the owner accepts it, the lead records DESIGN.md's draft decision on main, as structural ("The suite asserts no host's speed, past a few named margins; …").
-- [ ] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: growth shows at every merge, with the ledger; the 105 s hold stays as the aggregate non-drawn suite-time gate, or goes, per owner question 2; crowd's and viewer's pinned targets gate those two tests.
-- [ ] decision: record the draft decision at step 1 with only the refs that resolve on main today (DESIGN.md, Draft decision); each step adds its own refs.
-- [ ] decision: amend D-CBCY4M2MH23FPM7A. In its Decision, "the standing frame scenario and the bench" becomes "… and the world scenario", and "A counting-allocator test holds steady play to no heap growth" becomes the sim and generation threads held to no allocation, with the network runtime's live bytes a `world` figure. In its Consequences, `load_overruns` and `missed_ticks` are `world` figures, not suite assertions.
-- [ ] decision: amend D-NQZOY45L24TQMRQ7's Decision: sim and generation held to no allocation, seat reuse to none, the fetch stage's free asserted on its own thread, and the network runtime's live bytes a `world` figure, because no event orders quinn's frees.
-- [ ] decision: amend D-RST3TMLDWCF77PJZ's Why and Consequences: the tests no longer measure the game's timing; the release-only bounds are held in the measured `world` scenario.
-- [ ] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed, and confirmed by a second valid run against the same references, is a performance backlog item the lead files, naming the commit or range; a unit's claim uses the smallest existing measured run that answers it.
+- [x] decision: once the owner accepts it, the lead records DESIGN.md's draft decision on main, as structural ("The suite asserts no host's speed, past a few named margins; …"). D-XZPKTZAKR3B25SHE, f0651579; so are the amendments and the slice/limits line below.
+- [x] decision: amend D-4DCUEZRCVRYPM5K4's Consequences: growth shows at every merge, with the ledger; the 105 s hold stays as the aggregate non-drawn suite-time gate, or goes, per owner question 2; crowd's and viewer's pinned targets gate those two tests.
+- [x] decision: record the draft decision at step 1 with only the refs that resolve on main today (DESIGN.md, Draft decision); each step adds its own refs.
+- [x] decision: amend D-CBCY4M2MH23FPM7A. In its Decision, "the standing frame scenario and the bench" becomes "… and the world scenario", and "A counting-allocator test holds steady play to no heap growth" becomes the sim and generation threads held to no allocation, with the network runtime's live bytes a `world` figure. In its Consequences, `load_overruns` and `missed_ticks` are `world` figures, not suite assertions.
+- [x] decision: amend D-NQZOY45L24TQMRQ7's Decision: sim and generation held to no allocation, seat reuse to none, the fetch stage's free asserted on its own thread, and the network runtime's live bytes a `world` figure, because no event orders quinn's frees.
+- [x] decision: amend D-RST3TMLDWCF77PJZ's Why and Consequences: the tests no longer measure the game's timing; the release-only bounds are held in the measured `world` scenario.
+- [x] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed, and confirmed by a second valid run against the same references, is a performance backlog item the lead files, naming the commit or range; a unit's claim uses the smallest existing measured run that answers it.
 - [x] decision: on the owner's answers to questions 5 and 7, reword criteria 1, 2 and 5 as DESIGN.md proposes (done on the branch, 2026-12-10, at the lead's word).
 - [ ] learning: a hang guard set at about 2× normal acts as a wall bound. `STEP_LIMIT` (20 s) against a 10 to 11 s CI test aborted CI run 48538913471. Set guards from the slowest run seen, several times over.
 - [ ] learning: a count is host-independent only when it is read after an event the code emits after the free, on the thread that frees or ordered after it. A shared group's byte total is not, because the counting allocator charges a free to the freeing thread and quinn frees connection state in its driver after a drain timer, with no hook. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed. Nor can a size threshold pick out a payload: each join opens a quinn endpoint whose receive buffer is one block of 1,472 × 64 GRO segments × 32 = 3,014,656 bytes when the kernel accepts `UDP_GRO`, 47,104 without, against a test payload of about 24 KB. That block, still live when the fetched join was read, is the cause of CI run 48548226154 (fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]). Assert a free where the code orders it: a section with no `.await` runs on one thread, so that thread's own live bytes hold it.
@@ -103,7 +103,7 @@ PLAN step 2, guards and the wall check, on this branch; the lead records the dec
 - [ ] backlog: overarching review 5's rename request for the two joins tests is settled by step 5, which merges them into `world::crowd`'s join phase.
 - [ ] backlog: the drawn evidence visits in CI's Scenarios step (doll-grounded, sky × 4, crowd, pitch, walkers, action, first-person) are one visit per feature, the drawn side of the accretion. Fold them into `frame`'s visit as steps with shots (DESIGN.md, Inventory, Elsewhere).
 - [ ] backlog: a stepped sim clock for tests, if a count proxy flakes (DESIGN.md, Alternatives).
-- [ ] process: add a line to slice/limits' STATE: `scenarios` reads trials.json's `budgets`, and the server's figures are added there (DESIGN.md, slice/limits).
+- [x] process: add a line to slice/limits' STATE: `scenarios` reads trials.json's `budgets`, and the server's figures are added there (DESIGN.md, slice/limits).
 - [ ] backlog: bench.sh is retired once `world`'s measured run is in Evidence (step 6). Check the backlog items that cite bench.
 - [ ] perf: design round only, so nothing is measured yet. The design moves every wall-time budget check into the `world` and `frame` measured runs on the reference machine, run once a day on main's head and on demand. Until step 6 the release limits stay asserted in the tests `world.sh` runs, crowd and viewer included.
 
