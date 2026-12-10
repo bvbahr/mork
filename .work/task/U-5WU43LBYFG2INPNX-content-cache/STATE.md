@@ -29,7 +29,8 @@ core's, written into a lent buffer (D-GFA2WEPZTFD5MWA7). Built in five parts, ea
 
 
 ## Next
-Part 3: `StartFailure::CacheUnusable` and its `cache_unusable` text.
+Part 4: the capi (`cache_dir`, `mork_core_cache_folder`, `mork_core_content_seed`, footprint and load by identity,
+the held record's origin) and its C API and allocation tests.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -47,6 +48,8 @@ Part 3: `StartFailure::CacheUnusable` and its `cache_unusable` text.
   `placings_together_from_two_processes_leave_whole_entries_within_the_bound`,
   `partial_files_of_killed_writers_are_left_while_young_and_removed_when_old` (writers that abort mid-write),
   `a_removal_that_fails_is_noted_and_the_placing_kept` (unix: a read-only owner folder).
+- Part 3 (`CacheUnusable`): `start_failure_texts_are_held_as_decline_texts_are` names `cache_unusable`; capi's lib
+  tests (14) and mork-content's pass locally; the C UI test, which shows every failure's screen, runs on CI.
 
 ## Harvest
 - [ ] learning: placings that overlap may each let go of entries the other's scan counted, so the count after them
@@ -65,3 +68,5 @@ Part 3: `StartFailure::CacheUnusable` and its `cache_unusable` text.
   identity doc (its edit moves the structural identity, as any edit of `identity.rs` does). Next: part 2.
 - 2026-12-10 part 2 done: `content::cache` (`ContentCache`, `ContentOrigin`, `CacheError`); the cache reports
   what it could not tidy through a note the caller logs. Next: part 3.
+- 2026-12-10 part 3 done: `StartFailure::CacheUnusable` (code 5), its text, `MorkStartFailure_CacheUnusable`,
+  `cache-unusable` for the UI script. Next: part 4.

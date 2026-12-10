@@ -28,7 +28,7 @@ pub const MORK_TEXT_BYTES: usize = 256;
 pub const MORK_DECLINE_TEXTS: usize = 8;
 /// How many entries the start failure texts hold, as the decline texts do: one per failure code and
 /// the entry 0 of `MorkStartFailure::None`.
-pub const MORK_START_FAILURE_TEXTS: usize = 5;
+pub const MORK_START_FAILURE_TEXTS: usize = 6;
 pub const MORK_BLOCK_KINDS: usize = 64;
 pub const MORK_MAX_WALLS: usize = 4;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
@@ -72,6 +72,7 @@ pub enum MorkStartFailure {
     NoMemory = 2,
     ConfigError = 3,
     CoreNotStarted = 4,
+    CacheUnusable = 5,
 }
 
 impl MorkStartFailure {
@@ -82,6 +83,7 @@ impl MorkStartFailure {
             StartFailure::NoMemory => Self::NoMemory,
             StartFailure::ConfigError => Self::ConfigError,
             StartFailure::CoreNotStarted => Self::CoreNotStarted,
+            StartFailure::CacheUnusable => Self::CacheUnusable,
         }
     }
 }
