@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -57,3 +57,4 @@ ci-margin merged (2168117e); main merged in at c808c761 (c_api imports and suppo
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 Step 1: the C API over the light slots, the actors frame fed to them, actor rows' lights, the light-job timing
 - 2026-12-10 Stopped at step 1; the suite run; a split proposed for criteria 2 to 4
+- 2026-12-10 phase execute → finalize
