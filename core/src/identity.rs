@@ -37,10 +37,12 @@ const STRUCTURAL_SOURCES: [&[u8]; 5] = [
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkContentIdentity {
-    /// What stored data and generation depend on: saves and a content cache, when they come, are
-    /// keyed by it.
+    /// What stored data and generation depend on: saves are keyed by it, and a client's cache of a
+    /// world's data is checked against it.
     pub structural: u64,
-    /// Every value, structural and tunable: the handshake compares it.
+    /// Every value, structural and tunable: the handshake compares it, and the content cache is keyed
+    /// by it, each server's content apart (`content::cache`). Either identity is a check between
+    /// honest peers, not proof against a hostile one: a 64-bit FNV-1a fold (D-SVTMN53MHEW7BS6X).
     pub full: u64,
 }
 
@@ -49,7 +51,7 @@ impl MorkContentIdentity {
     /// destructured without `..`, so one added to it does not compile until it is fed here.
     pub fn of(shared: &SharedContent) -> Self {
         // The payload is the files' text, which are identified by their values.
-        let SharedContent { blocks, worldgen, actors, assets, dolls, payload: _ } = shared;
+        let SharedContent { blocks, worldgen, actors, assets, dolls, time, payload: _ } = shared;
         let mut structural = IdentityHasher::new();
         structural.u64(STRUCTURAL_SCHEMA_DIGEST);
         blocks.feed_structural(&mut structural);
@@ -62,6 +64,7 @@ impl MorkContentIdentity {
         actors.feed_tunable(&mut full);
         assets.feed_tunable(&mut full);
         dolls.feed_tunable(&mut full);
+        time.feed_tunable(&mut full);
         Self { structural: structural.finish(), full: full.finish() }
     }
 }

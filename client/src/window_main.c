@@ -28,6 +28,7 @@
 #include "report.h"
 #include "screen_text.h"
 #include "shot.h"
+#include "sky.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
@@ -146,7 +147,14 @@ static void init(void)
     uint32_t remotes = app.settings.remote_actors;
     const char *assets_dir = nullptr;
     if (!actors_scene_assets(&app.options, crowd + remotes > 0, app.world, &assets_dir)
-        || !host_load_content(&app.host, &app.options, assets_dir)) {
+        || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
+        if (failure.kind != MorkStartFailure_None) {
+            /* A cache that cannot be written is the player's to mend: the core is closed, so the
+               window says why it did not start, as for a failure of host_open. */
+            host_close(&app.host);
+            ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
+            return;
+        }
         app.content_failed = true;
         sapp_quit();
         return;
@@ -173,6 +181,9 @@ static void init(void)
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings, true);
+    /* What the client's own start took on top: the graphics setup, the content, the world's and the
+       actors' pipelines and shaders. The rest, to the first frame, is that frame's. */
+    report_launch_mark("launch-to-init-end");
 }
 
 /* The visit's state and log over the world, in the frame ui_window_update began. */
@@ -185,6 +196,12 @@ static void draw_text(const MorkView *view)
     screen_text_line(&text, "server     : %s, %" PRIu32 " ticks a second", app.options.address, view->server_tick_hz);
     screen_text_line(&text, "ticks      : %" PRIu64 " heard, up to %" PRIu64, view->ticks_received,
                      view->last_server_tick);
+    /* The sky is of the clock's tick, so the clock beside the ticks heard says how stale it is. */
+    const MorkSky *sky = &view->sky;
+    uint32_t minutes = sky->ms_of_day / 60000;
+    screen_text_line(&text, "time       : day %" PRIu64 " %02" PRIu32 ":%02" PRIu32 " at tick %" PRIu64
+                     ", sky level %" PRIu32 ".%03" PRIu32, sky->day, minutes / 60, minutes % 60, view->clock_tick,
+                     sky->level_thousandths / 1000, sky->level_thousandths % 1000);
     screen_text_line(&text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
                      view->world.chunks_wanted);
     screen_text_line(&text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
@@ -346,15 +363,16 @@ static bool upload_world(MorkCore *core)
     return uploaded;
 }
 
-static void draw_world(void)
+/* The world under the sky of `view`'s clock: its backdrop, fog and light. */
+static void draw_world(const MorkView *view)
 {
-    const float *sky = app.settings.view.sky_colour;
+    SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
-    world_target_begin(&app.target, (sg_color){ sky[0], sky[1], sky[2], 1.0f });
+    world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect);
+    terrain_draw(&app.terrain, &app.camera, aspect, &sky);
     gpu_span_end(GPU_SPAN_TERRAIN);
-    actors_scene_draw(&app.actors, &app.camera, aspect);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky);
     sg_end_pass();
 }
 
@@ -606,7 +624,7 @@ static void frame(void)
     }
     CpuScope draw = cpu_scope_begin();
     if (app.world) {
-        draw_world();
+        draw_world(view);
     }
     draw_text(view);
     if (for_play() && playing(view)) {

@@ -9,7 +9,7 @@ budget on rob1, 11 content holds the values).
 
 **Frontier order** (owner, 2026-12-09, the tandem sheet): the remaining slices are taken as 10 night, 12 zombie,
 11b persist, then 8 predict-walk and 9 predict-build, then 13 playable; wave and number below are names, not the
-order. Each is built first as a tracer (CLAUDE.local.md's Drive: narrow scope, full quality); its "Done when" is
+order. Each is built first as a tracer (AGENTS.md's Drive: narrow scope, full quality); its "Done when" is
 unchanged and closes it. The glowstick needs 5a and 5b, not 5c.
 
 ## Wave A — foundations and the riskiest unknown
