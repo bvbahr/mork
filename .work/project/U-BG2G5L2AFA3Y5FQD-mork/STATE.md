@@ -292,3 +292,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: overarching review 28 at a43f9a41 (range e42e3894..a43f9a41): eleven findings, nine direct fixes on review-28-fixes, glow-draw narrowed, the judged suite run deferred to an unloaded host; merge 0 of 3 since the review at this commit
 - 2026-12-10 drive: review 28's fixes merged (b5115771; records and docs, and the spawn's covered columns derived with a test; not counted as a merge)
 - 2026-12-10 drive: task/model-identity merged (456de6fb) and closed; merge 1 of 3 since the review at a43f9a41
+- 2026-12-10 drive: main green at be75a489 (CI 48519950779, non-drawn steps 96 of 105 s): review 28's fixes and model-identity's hand-resolved merge
