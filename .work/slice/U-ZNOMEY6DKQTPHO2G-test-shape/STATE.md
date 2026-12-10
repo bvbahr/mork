@@ -54,6 +54,7 @@ Round 1 (decision): plan and design on branch slice/test-shape, then a fresh rev
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Stopgap merged aa3f2b2a: STEP_LIMIT 60 s (a hang guard). CI 48551232365 green, 91 of 105 s (the join among seven ran past 20 s and finished instead of aborting). Main's runs at db722032 had failed on it and once on the fetch heap test (B-NX7QXJ3SLDLTOPVP).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

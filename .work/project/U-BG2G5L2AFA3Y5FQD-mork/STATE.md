@@ -312,3 +312,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: slice/test-shape opened from B-LCRKFUSRH743OFQ5 on the owner's word (top priority): wall-clock bounds out of the suite, performance in shared measured scenarios, test growth disciplined
 - 2026-12-10 drive: fix/review-30 merged (6e748dfc)
 - 2026-12-10 drive: applied the first-person, spawn-fetch, trials, glow and glow-crowd answers; opened task/first-person-calls (U-X2OJNCDQ2MVFOBQG) and task/spawn-next-column (U-EUOQQ7XVDVGEKYJS); deleted the demo branch (its commits were all in main) and the three stray target/ folders (306 MB)
+- 2026-12-10 drive: fix/step-limit merged (aa3f2b2a) ahead of slice/test-shape; test-shape's design back for a second pass after its review (4 Must, 14 Should, 7 Nit)
