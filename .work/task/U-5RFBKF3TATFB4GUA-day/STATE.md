@@ -138,4 +138,4 @@ residual at p99 (perf, below).
 - 2026-12-10 CI green (48446926801); day and night shots in CI (48450095747); perf measured on rob1, before and after
 - 2026-12-10 pi's review answered: unlit black through fog, enclosed shots (48455942005), hours, terrain's cost cut to main's spread, start-up swinging on main too
 - 2026-12-10 CI green on 0fb89a88 (48460580067), its shots as before
-- 2026-12-10 pi's verify: start-up's cause left unexplained; a launch-to-init-end mark added
+- 2026-12-10 pi's verify: start-up's cause left unexplained; a launch-to-init-end mark added, CI green on 3c498b94 (48464253543)
