@@ -286,3 +286,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/first-person merged (e23a2c42) and harvested, held on drive-calls/2026-12-10-first-person; B-CL5LKDCO7HXV6JC7 filed (CI's margin gone)
 - 2026-12-10 drive: overarching review 27 at 63babaeb (range 9a204938..63babaeb; trial-rungs, kit and first-person were merges 1, 2 and 3 of 3 since the review at 9a204938): ten findings, nine direct fixes on review-27-fixes, one owner call (trials sheet); merge 0 of 3 since the review at this commit
 - 2026-12-10 drive: task/glow merged (716e4523) and closed; merge 1 of 3 since the review at e42e3894
+- 2026-12-10 drive: task/spawn-standing merged (743e76eb), held for the owner's spawn calls; merge 2 of 3 since the review at e42e3894

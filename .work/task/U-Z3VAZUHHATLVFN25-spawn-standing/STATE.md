@@ -10,6 +10,7 @@ success_criteria:
   - spawn_height_m is gone from content and code; seats still spawn in spaced columns (D-2A5WZM4ZFZPHHUAU)
   - 'a join waits for the spawn column''s chunks only as long as they take to load, with no added tick work: the join and tick-budget tests hold, and the time a join waits is reported'
   - the scripted walkers' and builders' shots still show their players standing where the server put them; CI green on the branch
+awaiting: owner
 ---
 
 # task/spawn-standing
@@ -44,7 +45,7 @@ The owner (2026-12-09, judging play-in-eyes): a player spawns a few metres up an
 
 
 ## Next
-Main merged again (314a4c6b, task/first-person); the coder reran the suite and shots. Lead: push for CI, then merge. Owner calls spawn-no-wait and spawn-highest on drive-calls/2026-12-10-spawn-fetch (dert shelf). Until the owner answers, a spawn column walled by a pillar to the top of the world keeps the world's floor (recommended instead: the next column along x).
+Held for the owner: merged 743e76eb; the calls spawn-no-wait, spawn-highest and pillar-fallback on drive-calls/2026-12-10-spawn-fetch (dert shelf, seats.md beside it) decide whether it closes as is or a follow-up changes the surface or the walled column's fallback.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -56,6 +57,7 @@ Main merged again (314a4c6b, task/first-person); the coder reran the suite and s
 - at 1fe94e81 (lead's merge): mise run test passed, 652 tests, 116 s of 120 (not measured); its undrawn steps took 66 s (measurement glue 4, prune 1, rust tests 42, doc 0, client linux 8, unit 0, ui analyze 0, ui 1, client asan 7, unit asan 0, ui asan 3)
 - review fixes at 5e7f3e4a: the full suite under load ~15-33 failed only a_join_among_seven_idle_players_misses_no_tick (the view distance did not open within STEP_LIMIT), which passed alone twice; at 2d0be81c the six other wall-clock world tests that failed under load ~33 passed alone; scenarios 35/35; allocation's steady_ticks 5/5 with the stepping wait; pitch and walkers in software exit 0, players standing where placed; a pillar from the ground to the world's top beside the spawn found in 0.26 ms (release)
 - Main merged again (314a4c6b): content rebuilt; the full suite twice under load 15-22 on 8 cores: Rust 660/662 then 658/662, the failures all world wall-clock tests (eight walking players' budget, a join among seven idle, eight opening view distances, roof darkens), each passing alone (one needed a second lone run); the steps after the Rust tests (doc tests, client/unit/ui linux, ui analyze, window smoke/ui/play, client/unit/ui asan) run one by one, all pass; walkers.sh and pitch.sh in software exit 0, players standing (shots3/).
+- Merged to main as 743e76eb after CI 48506088381 on 92fd49d1 (linux and windows green, the allocation test included; non-drawn steps 89 of 105 s) and the coder's suite on the merged tree (all but world timing tests under load, each passing alone; every client step passing).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -64,12 +66,12 @@ Main merged again (314a4c6b, task/first-person); the coder reran the suite and s
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-2A5WZM4ZFZPHHUAU amended (lead): the spawn column stays a function of the seat, and a new player stands on that column's highest solid voxel over the voxel columns its box covers, buildings and edits included, found at the join in the store and the seed (server/src/actors.rs#spawn_state, core/src/movement.rs#stand); its Why's 'needs no search of the world' now reads 'no search for a column'; refs add core/src/movement.rs#stand and core/src/world/store.rs#ChunkStore::topmost_below
-- [ ] backlog: B-OZ6LMGI4EJ3UCC3D (spawns on its own column, not the highest ground under its collider) is done by this unit: close it at merge
-- [ ] backlog: B-VXMLRC5DXCKQLQL7's note 'can land in solid ground' no longer holds (a spawn never stands in a solid voxel); B-AIOMJ7QD6BYJOW3U's mentions of spawn_height_m are stale (the field is gone): the lead edits both notes
-- [ ] learning: a player's grounded flag is no sign the sim steps it: a new player is grounded from its first word and stalls until its chunks are held, so a test that needs held ground waits for an input applied (applied_seq) or for residency_settled, not for grounded
-- [ ] perf: the spawn search was measured on deb15 (release, base worldgen, 20000 columns under load ~28): 290 voxel reads at p50, 491 at p99, 1591 at most per join (3x3 columns), 52 us at p50, so at most ~0.3 ms a join and ~2.3 ms for the 8 joins a tick can admit against the 8 ms p99 budget; a tower roof 9 us; a column with all 128 chunks edited 0.2 ms. Not done: column_top re-derives the surface and the plot per voxel through block_at (the voxel path's definition), which a per-column path could cut by about two thirds; left, as joins are rare and bounded by pending_joins. No measured run on the reference machine.
-- [ ] learning: the test world is nowhere flat for a walk (no 7 by 16 voxel patch within 64 of the origin) and floats small rocks, one over the origin: a scenario whose walk means a shape of ground makes it (support::level), rather than relying on where its player spawns
+- [x] decision (D-2A5WZM4ZFZPHHUAU amended at merge): D-2A5WZM4ZFZPHHUAU amended (lead): the spawn column stays a function of the seat, and a new player stands on that column's highest solid voxel over the voxel columns its box covers, buildings and edits included, found at the join in the store and the seed (server/src/actors.rs#spawn_state, core/src/movement.rs#stand); its Why's 'needs no search of the world' now reads 'no search for a column'; refs add core/src/movement.rs#stand and core/src/world/store.rs#ChunkStore::topmost_below
+- [x] backlog (closed at merge 743e76eb): B-OZ6LMGI4EJ3UCC3D (spawns on its own column, not the highest ground under its collider) is done by this unit: close it at merge
+- [x] backlog (both notes edited): B-VXMLRC5DXCKQLQL7's note 'can land in solid ground' no longer holds (a spawn never stands in a solid voxel); B-AIOMJ7QD6BYJOW3U's mentions of spawn_height_m are stale (the field is gone): the lead edits both notes
+- [x] learning (L-7CINCS33TQ3KCZU7): a player's grounded flag is no sign the sim steps it: a new player is grounded from its first word and stalls until its chunks are held, so a test that needs held ground waits for an input applied (applied_seq) or for residency_settled, not for grounded
+- [x] perf (B-UGYA4PUMRKLWXL5L): the spawn search was measured on deb15 (release, base worldgen, 20000 columns under load ~28): 290 voxel reads at p50, 491 at p99, 1591 at most per join (3x3 columns), 52 us at p50, so at most ~0.3 ms a join and ~2.3 ms for the 8 joins a tick can admit against the 8 ms p99 budget; a tower roof 9 us; a column with all 128 chunks edited 0.2 ms. Not done: column_top re-derives the surface and the plot per voxel through block_at (the voxel path's definition), which a per-column path could cut by about two thirds; left, as joins are rare and bounded by pending_joins. No measured run on the reference machine.
+- [x] learning (L-K4KMHLRHVYSYNFWS): the test world is nowhere flat for a walk (no 7 by 16 voxel patch within 64 of the origin) and floats small rocks, one over the origin: a scenario whose walk means a shape of ground makes it (support::level), rather than relying on where its player spawns
 - [ ] decision (owner, on the sheet): a spawn whose covered columns have no room for the box anywhere over the seed's ground (a pillar to the world's top beside it) stands the player on the world's floor, stuck in rock; recommended instead: the next column along x with room, which moves the spawn column off D-2A5WZM4ZFZPHHUAU's function of the seat
 
 ## Log
