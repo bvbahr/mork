@@ -476,6 +476,32 @@ fn more_failures_than_the_notes_hold_stop_the_tidy_and_say_so() {
     assert_eq!(entries(&roomy), usize::try_from(stuck).expect("a few") + 1, "nothing was removed");
 }
 
+/// More owner folders the scan cannot read than a call keeps notes of: it notes `MAX_CACHE_NOTES` of
+/// them, says it stopped there, and reads no further folder.
+#[cfg(unix)]
+#[test]
+fn more_unreadable_folders_than_the_notes_hold_stop_the_scan_and_say_so() {
+    let scratch = Scratch::new("content-cache");
+    let roomy = ContentCache::new(scratch.path(), 64);
+    let owners = u8::try_from(MAX_CACHE_NOTES).expect("a few") + 3;
+    for owner in 1..=owners {
+        roomy.place(server(owner), &content(u32::from(owner)), &mut quiet()).expect("placed");
+    }
+    let folders: Vec<PathBuf> = (1..=owners).map(|owner| roomy.root.join(server(owner).folder())).collect();
+    for folder in &folders {
+        set_mode(folder, 0o000);
+    }
+    let mut notes = CacheNotes::default();
+    let placed = ContentCache::new(scratch.path(), BOUND).place(ContentOrigin::Install, &content(40), &mut notes);
+    for folder in &folders {
+        set_mode(folder, 0o755);
+    }
+    placed.expect("the placing is kept");
+    assert_eq!(notes.iter().count(), MAX_CACHE_NOTES, "{notes}");
+    assert!(notes.iter().all(|note| note.contains(": not scanned: ")), "{notes}");
+    assert!(notes.to_string().ends_with(STOPPED), "{notes}");
+}
+
 /// A folder the scan cannot read, or whose files' times it cannot read, is noted with its path and the
 /// system's error and passed over; the placing is kept, and the cache may then hold more than its bound.
 #[cfg(unix)]

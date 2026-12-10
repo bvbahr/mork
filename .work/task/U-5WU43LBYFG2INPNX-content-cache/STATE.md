@@ -29,7 +29,7 @@ core's, written into a lent buffer (D-GFA2WEPZTFD5MWA7). Built in five parts, ea
 
 
 ## Next
-The review's verify (its fixes are green on CI, run 48457534903), then finalize. The lead updates D-VJ4AJBXXRDPTBKNA's ref on main:
+CI on the verify's two fixes (the folder scan streamed and held to the notes' bound), then finalize. The lead updates D-VJ4AJBXXRDPTBKNA's ref on main:
 the allocation test is renamed `a_content_seed_footprint_fill_and_release_each_leave_no_net_heap` (it measures the
 seed too); until then `dev-proc check` on this branch fails on that ref alone. Handoff to task 5 (the join's content stage), for the scripted client
 (`server/tests/support/mod.rs`): each `ScriptedClient` holds its own cache in a `Scratch`, so no two tests share
@@ -60,7 +60,9 @@ the scripted client the content stage; a test that wants a server's entry places
     (a longer one, for a cache folder longer than the client lends, cut and marked `…`); a full call tidies no
     further and says so, so no failure it met goes untold. The content calls' `why` must hold
     `MORK_CACHE_WHY_BYTES` (16 KiB), else `BadArgument`, and carries the notes whole after the reason on every
-    return, failures included. Tests: `more_failures_than_the_notes_hold_stop_the_tidy_and_say_so`,
+    return, failures included. The owners' folders are read one at a time as the listing yields them, and no
+    folder is read once the notes are full. Tests: `more_failures_than_the_notes_hold_stop_the_tidy_and_say_so`,
+    `more_unreadable_folders_than_the_notes_hold_stop_the_scan_and_say_so`,
     `a_refused_entry_that_stays_is_noted_beside_the_loads_failure`,
     `a_content_call_with_a_why_short_of_the_caches_is_refused`,
     `a_measure_that_fails_says_what_the_cache_could_not_tidy_after_its_reason`.
@@ -141,3 +143,5 @@ the scripted client the content stage; a test that wants a server's entry places
   partial kept; D-VJ4AJBXXRDPTBKNA's edit reverted for the lead. Next: CI, then the review's verify.
 - 2026-12-10 CI green on the review's fixes (run 48457534903), the cache-unusable shot and log kept on the shelf.
   Next: the review's verify.
+- 2026-12-10 the verify's fixes: the owners' folders streamed, not collected, and no folder read once the notes are
+  full (regression test with 11 unreadable folders). Next: CI, then finalize.

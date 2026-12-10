@@ -261,14 +261,11 @@ impl ContentCache {
         let bound = usize::try_from(self.entries).expect("the bound is a usize");
         let mut newest: BinaryHeap<Reverse<(SystemTime, PathBuf)>> = BinaryHeap::with_capacity(bound + 1);
         let now = SystemTime::now();
-        for folder in folders(&self.root, notes) {
-            let files = match std::fs::read_dir(&folder) {
+        each_folder(&self.root, notes, |folder, notes| {
+            let files = match std::fs::read_dir(folder) {
                 Ok(files) => files,
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => {
-                    notes.note(&folder, "not scanned", &error);
-                    continue;
-                }
+                Err(error) if error.kind() == ErrorKind::NotFound => return,
+                Err(error) => return notes.note(folder, "not scanned", &error),
             };
             for file in files {
                 if !notes.tidying() {
@@ -276,10 +273,7 @@ impl ContentCache {
                 }
                 let file = match file {
                     Ok(file) => file,
-                    Err(error) => {
-                        notes.note(&folder, "not scanned to its end", &error);
-                        break;
-                    }
+                    Err(error) => return notes.note(folder, "not scanned to its end", &error),
                 };
                 let path = file.path();
                 // A name that is no text is none of the cache's.
@@ -309,45 +303,39 @@ impl ContentCache {
                     }
                 }
             }
-        }
+        });
         drop(newest);
         // Once every entry the scan let go is gone, so a folder emptied by the last is seen empty.
-        for folder in folders(&self.root, notes) {
-            if !notes.tidying() {
-                return;
+        each_folder(&self.root, notes, |folder, notes| match std::fs::remove_dir(folder) {
+            Err(error) if !matches!(error.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => {
+                notes.note(folder, "not removed", &error);
             }
-            match std::fs::remove_dir(&folder) {
-                Err(error) if !matches!(error.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => {
-                    notes.note(&folder, "not removed", &error);
-                }
-                _ => {}
-            }
-        }
+            _ => {}
+        });
     }
 }
 
-/// The owners' folders in `root`, as far as it can be read: a failure to read it is noted, and none
-/// at all is no failure, as before the first placing.
-fn folders(root: &Path, notes: &mut CacheNotes) -> Vec<PathBuf> {
+/// Calls `each` with every owner's folder in `root`, one at a time as the listing yields it, while the
+/// call is tidying: it reads `root` only then, and stops once the notes are full. A failure to read
+/// `root` is noted, and no `root` at all is no failure, as before the first placing.
+fn each_folder(root: &Path, notes: &mut CacheNotes, mut each: impl FnMut(&Path, &mut CacheNotes)) {
+    if !notes.tidying() {
+        return;
+    }
     let owners = match std::fs::read_dir(root) {
         Ok(owners) => owners,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
-        Err(error) => {
-            notes.note(root, "not scanned", &error);
-            return Vec::new();
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        Err(error) => return notes.note(root, "not scanned", &error),
     };
-    let mut folders = Vec::new();
     for owner in owners {
+        if !notes.tidying() {
+            return;
+        }
         match owner {
-            Ok(owner) => folders.push(owner.path()),
-            Err(error) => {
-                notes.note(root, "not scanned to its end", &error);
-                break;
-            }
+            Ok(owner) => each(&owner.path(), notes),
+            Err(error) => return notes.note(root, "not scanned to its end", &error),
         }
     }
-    folders
 }
 
 /// An entry's name: its full digest, then the protocol digest it is laid out for, so that two builds
