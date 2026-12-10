@@ -86,6 +86,7 @@ Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms
   actor's step lag.
 - [ ] learning: frames of a windowed run can be taken under Xvfb with `xwd -name mork` (the client titles its window
   mork) and converted as taken; raw dumps are 3.7 MB a frame, so never keep them, and never in /tmp (a tmpfs).
+- [ ] backlog: content's remote_easing.step_ms also holds the own actor's rise seen from its eyes, the one case that is not remote; rename it at this task's close (review 32, finding 6)
 
 ## Log
 - 2026-12-10 initialized

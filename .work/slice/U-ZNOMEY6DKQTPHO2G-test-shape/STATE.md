@@ -68,7 +68,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Step 3's review, then its merge; the first CI run after it on main keeps the test times every later summary holds itself against. Then PLAN step 4a. The owner's call on players_limit (who moves its window, and a `measure` marker or not) is on drive-calls/2026-12-10-test-shape-markers (dert shelf); it does not block step 3, and step 5 waits on it. Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
+Step 3 is done on slice/test-shape, its pi review (review-step3.md: 0 Must, 6 Should, 8 Nit) fixed there; then merge. The first CI run on main after the merge keeps the test times every later summary holds itself against; the lead ticks step 3's comparison clause on the first run that shows it. Then PLAN step 4a. The owner's call on players_limit (who moves its window, and a `measure` marker or not) is on drive-calls/2026-12-10-test-shape-markers (dert shelf); step 5 waits on it. Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
