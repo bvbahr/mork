@@ -17,7 +17,7 @@ use crate::settings::MorkText;
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
-pub const MORK_TIMINGS: usize = 19;
+pub const MORK_TIMINGS: usize = 20;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
@@ -86,6 +86,9 @@ pub enum MorkTiming {
     /// An edit of a held chunk, from its arrival in a pump to the pump that holds the chunk as
     /// edited, by the wall clock: how soon a build shows in what the player aims at.
     EditShown = 18,
+    /// The worker thread's CPU on a light job, from its start to its end: the box around one actor
+    /// lit, for the light its body stands in and the grid of the light it carries.
+    LightJob = 19,
 }
 
 impl MorkTiming {
@@ -110,6 +113,7 @@ impl MorkTiming {
         Self::UiScript,
         Self::ColumnJob,
         Self::EditShown,
+        Self::LightJob,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -139,6 +143,7 @@ impl MorkTiming {
             Self::UiScript => "ui-script",
             Self::ColumnJob => "column-job",
             Self::EditShown => "edit-shown",
+            Self::LightJob => "light-job",
         }
     }
 
@@ -158,7 +163,8 @@ impl MorkTiming {
             | Self::TerrainUpload
             | Self::Ui
             | Self::UiScript
-            | Self::ColumnJob => thread_cpu::CLOCK,
+            | Self::ColumnJob
+            | Self::LightJob => thread_cpu::CLOCK,
             Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain => GPU_TIMER,
         }
     }
@@ -239,7 +245,8 @@ impl Timings {
             | MorkTiming::ActorsPump
             | MorkTiming::MeshJob
             | MorkTiming::ColumnJob
-            | MorkTiming::EditShown => {
+            | MorkTiming::EditShown
+            | MorkTiming::LightJob => {
                 return false;
             }
         };
@@ -295,6 +302,7 @@ impl Timings {
             MorkTiming::WorkerJob => pool.summaries().0,
             MorkTiming::WorkerLatency => pool.summaries().1,
             MorkTiming::EditShown => self.edits_shown.summary(),
+            MorkTiming::LightJob => pool.lighting(),
         }
     }
 }
@@ -355,6 +363,7 @@ mod tests {
             MorkTiming::MeshJob,
             MorkTiming::ColumnJob,
             MorkTiming::EditShown,
+            MorkTiming::LightJob,
         ];
         for timing in MorkTiming::ALL {
             let recorded = timings.record_clients(timing, Duration::from_micros(5));

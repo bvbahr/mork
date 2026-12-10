@@ -18,19 +18,26 @@ success_criteria:
 Night task 3's second half (slice/night PLAN §3, split from task/glow U-5DWCWPASYBQVMSTS at its step 2): the light slots the core fills reach the client, which draws terrain and actors lit by carried lights.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the C API over the core half's slots (each actors frame fed to them, bodies from the habitus, eyes, item lights through `ItemsContent::wielded_light` frozen into the content block; `mork_core_light_slots`, `_taken`, `MorkLightSlots`, each actor row's light; the light-job timing); the client's GPU mirror of the slots and the terrain and actor shaders; the CPU never-darker test; the no-heap test with carriers moving, a load, a release and completions; night shots; PLAN §3's perf line on the reference machine.
+Out: the GPU never-darker check (task 5); cone lights (tasks 4 and 6); the night frame run (task 7); carried light on the server.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- The core half is on main (716e4523): `world::light` (the flood, `ActorBox`, the grid and its pooled copies), `replica/lights.rs` (the slots, their jobs, publication).
+- An item's light is looked up only through `ItemsContent::wielded_light`: the client's content block holds `WieldedLights`, that function's answer for every byte, so no number off the wire indexes past the items.
+- The actor record has no spare byte (L-LV4XWVD3MPHJB3NI): nothing is added to the wire.
+- A vector varying in terrain's fragment stage cost about 0.5 ms on the reference machine (L-Q3SNOLQFDSZW5XB5): the shaders add none.
+- Static allocation (D-PSG42SGCEEZ762OS): the GPU mirror and its staging are sized at renderer init.
+- The owner's calls on drive-calls/2026-12-10-glow, built on their first options until answered: box-size 37 kept; slot memory 1.77 MB accepted; the own light follows the server's positions (fed from the actors frame like every other actor's); a slotless actor is drawn by full sky light and no block light (`MorkActorLight::slotless`).
 
 
 ## Next
-Start from main (task/glow merged as 716e4523). The owner's four calls on drive-calls/2026-12-10-glow (box-size, slot-memory, own-light-lag, slotless-default) apply here when answered; build on the first options meanwhile.
+Step 2: the client's GPU mirror of the slots (staging buffer, changed slots only) and the terrain and actor shaders, and the CPU never-darker test. The owner's four calls apply when answered: a second option of own-light-lag (the own light from the predicted position) changes `CoreApi::light_actor`, of slotless-default `MorkActorLight::slotless`; box-size and slot-memory change the core half's constants, not this unit's code.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - From task/glow (merged 716e4523): a light job costs about 0.8 ms of worker CPU with a carried light and 0.5 ms without (deb15 under load, release; the light_job_cost test), and a slot is relit whenever its carrier crosses a voxel; this unit's perf line measures it on rob1 with carriers walking as the held volume streams, against the workers' share of the frame.
+
+- Step 1, the C API: `capi/src/lights.rs` (`MorkLightSlots`, `MORK_LIGHT_SLOTS`, the grid's and pooled copies' layout as header constants, each held to the core's by a const assert); `mork_core_light_slots` and `mork_core_light_slots_taken` (ffi.rs); `CoreApi::light_actor` feeds each actor of a frame to the slots (`LitActor::of`: body and eye from the kind's habitus where the server says it stands, the light from `WieldedLights`, an actor of a kind unknown or at the world's edge told of as unlit); `MorkActorsView::lights` per row, set before each actors' pump from the slots (`Remotes::light`); the timing `light-job` (code 19) from the workers' lighting histogram. Tests: c_api `the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds` (null core, no session, a session with no actors: empty slots, a change not made refused, a session ending); night `every_client_sees_the_glowstick_wielded` in full (the watcher's two live slots, each a player's, at the glowstick's level and colour, full at the grid's centre and nowhere brighter, the carrier's grid centred on its eye voxel, `changed` and its acknowledgement, both figures' rows lit within the levels); replica `an_actor_is_lit_over_the_voxels_its_habitus_spans`; items: the frozen table agrees with `wielded_light` for every byte; timings and the harness's name list updated. 72 targeted tests pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -43,3 +50,4 @@ Start from main (task/glow merged as 716e4523). The owner's four calls on drive-
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
+- 2026-12-10 Step 1: the C API over the light slots, the actors frame fed to them, actor rows' lights, the light-job timing

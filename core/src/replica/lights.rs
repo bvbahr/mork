@@ -15,7 +15,9 @@
 // is exact.
 #![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
+use crate::actors::position::MorkPosition;
 use crate::clock;
+use crate::content::{LightContent, MorkHabitus};
 use crate::session::{LIGHT_SLOTS, LightJob, NO_SLOT, SlotState, Task};
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, MAX_LIGHT,
@@ -36,9 +38,32 @@ pub struct LitActor {
     pub eye: VoxelPos,
     /// The level of the light it carries; 0 for none.
     pub level: u8,
+    /// The colour of that light, sRGB, of full value; black for none.
+    pub colour: [u8; 3],
 }
 
 impl LitActor {
+    /// Actor `id`, `incarnation` of a kind of `habitus`, standing at `feet` and carrying `light`: its
+    /// body the voxels its habitus's box meets, its eye the voxel its eyes are in. `None` for one so
+    /// near the world's last chunk that its box does not fit in the world.
+    pub fn of(
+        id: u16,
+        incarnation: u8,
+        habitus: &MorkHabitus,
+        feet: &MorkPosition,
+        light: Option<LightContent>,
+    ) -> Option<Self> {
+        let voxel = |delta: [f32; 3]| {
+            let [x, y, z] = feet.moved(delta)?.voxel();
+            Some(VoxelPos::new(x, y, z))
+        };
+        let (radius, height) = (habitus.radius, habitus.height);
+        let body = Body { low: voxel([-radius, 0.0, -radius])?, high: voxel([radius, height, radius])? };
+        let eye = voxel([0.0, habitus.eye_height, 0.0])?;
+        let (level, colour) = light.map_or((0, [0; 3]), |light| (light.level, light.colour));
+        Some(Self { id, incarnation, body, eye, level, colour })
+    }
+
     fn is(&self, id: u16, incarnation: u8) -> bool {
         (self.id, self.incarnation) == (id, incarnation)
     }
@@ -52,6 +77,8 @@ pub struct Carried {
     /// Its grid's lowest voxel.
     pub corner: VoxelPos,
     pub level: u8,
+    /// sRGB, of full value.
+    pub colour: [u8; 3],
 }
 
 /// A light slot, as the API thread keeps it.
@@ -122,16 +149,17 @@ impl Replica {
         }
     }
 
-    /// One actor of the frame. One past the frame's count is ignored, as the actors told of are.
-    pub fn light_actor(&mut self, actor: LitActor) {
+    /// One actor of the frame; `None` for one told of that the client has no light for, as one of
+    /// a kind it does not know. One past the frame's count is ignored, as the actors told of are.
+    pub fn light_actor(&mut self, actor: Option<LitActor>) {
         if self.lights.expecting == 0 {
             return;
         }
         self.lights.expecting -= 1;
         // What the client tells is checked as the server's records are: a body too big for a box,
         // an eye outside it or a level past the brightest is no actor to light.
-        let lit = actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT;
-        if lit {
+        let lit = actor.filter(|actor| actor.body.fits() && actor.body.holds(actor.eye) && actor.level <= MAX_LIGHT);
+        if let Some(actor) = lit {
             self.tell_light(actor);
         }
         if self.lights.expecting == 0 {
@@ -164,8 +192,9 @@ impl Replica {
         let slot = &mut self.tables.lights[at];
         slot.named = true;
         let before = slot.actor.replace(actor);
-        let moved =
-            before.is_none_or(|before| (before.body, before.eye, before.level) != (actor.body, actor.eye, actor.level));
+        let moved = before.is_none_or(|before| {
+            (before.body, before.eye, before.level, before.colour) != (actor.body, actor.eye, actor.level, actor.colour)
+        });
         slot.due |= moved;
         if actor.level == 0 && slot.carried.is_some() {
             // Put away: withdrawn at once, not when the next job is done.
@@ -331,15 +360,16 @@ impl Replica {
             buffer: job.buffer,
             corner: carried_corner(job.eye),
             level: job.level,
+            colour: actor.colour,
         });
         if slot.carried.is_some() || had.is_some() {
             self.light_changed(at);
         }
     }
 
-    /// The light the body of actor `id` stands in, once its slot was lit.
-    pub fn actor_light(&self, id: u16) -> Option<ActorLight> {
-        self.tables.lights.iter().find(|slot| slot.actor.is_some_and(|actor| actor.id == id))?.actor_light
+    /// The light the body of actor `id`, `incarnation` stands in, once its slot was lit.
+    pub fn actor_light(&self, id: u16, incarnation: u8) -> Option<ActorLight> {
+        self.tables.lights.iter().find(|slot| slot.actor.is_some_and(|actor| actor.is(id, incarnation)))?.actor_light
     }
 
     /// The carried lights published, slot by slot.

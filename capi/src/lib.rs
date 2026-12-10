@@ -5,6 +5,7 @@
 
 pub mod actors;
 mod ffi;
+pub mod lights;
 mod remotes;
 pub mod settings;
 pub mod sky;

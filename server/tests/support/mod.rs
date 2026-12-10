@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
     self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkPlayer, MorkResult, MorkSessionState,
     MorkView,
@@ -23,7 +24,7 @@ use mork_capi::state::{
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::actors::table::MORK_FLOATS_PER_BONE;
+use mork_core::actors::table::{MORK_FLOATS_PER_BONE, MorkActorLight};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
@@ -439,6 +440,30 @@ impl ScriptedClient {
         wielded.iter().zip(handles).filter(|(_, handle)| Some(**handle) != own).map(|(item, _)| *item).collect()
     }
 
+    /// The light each figure drawn is drawn by after a frame of the actors, as `others` steps it, as the C
+    /// client reads it from the view's rows, the player's own among them.
+    pub fn figures_lit(&mut self) -> Vec<MorkActorLight> {
+        let at = self.player().position;
+        assert_eq!(self.core().pump_actors(1.0 / 60.0, at, None), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let view = actors.view().expect("a session holds actors");
+        // SAFETY: the view is valid until the next actors call, and this reads it at once.
+        let lights = unsafe { std::slice::from_raw_parts(view.lights, view.rows as usize) };
+        lights.to_vec()
+    }
+
+    /// The light slots as the C client reads them (`mork_core_light_slots`), after a pump; borrowed
+    /// until the next.
+    pub fn light_slots(&mut self) -> MorkLightSlots {
+        self.view();
+        self.core().light_slots().expect("a session's world is held")
+    }
+
+    /// Says the client has copied the light slots' changes through `through`.
+    pub fn light_slots_taken(&mut self, through: u64) -> MorkResult {
+        self.core().light_slots_taken(through)
+    }
+
     /// How each other player's figure is drawn after a frame of the actors, as `others` steps it: the lowest
     /// and highest point of its posed mesh, in metres above the player's own position, each vertex placed as
     /// the actor shader places it (`client/src/actors_render.c`), by its bone's palette transform and the row's
@@ -723,6 +748,13 @@ impl ScriptedClient {
             std::thread::sleep(PUMP_INTERVAL);
         }
     }
+}
+
+/// A copy of the bytes of the carried light a live slot of `light_slots` holds, read before the next pump.
+pub fn carried_bytes(slot: &MorkLightSlot) -> Vec<u8> {
+    assert!(!slot.bytes.is_null(), "a live slot");
+    // SAFETY: a live slot's bytes are a carried light's, borrowed until the next pump, which has not come.
+    unsafe { std::slice::from_raw_parts(slot.bytes, MORK_CARRIED_LIGHT_BYTES as usize) }.to_vec()
 }
 
 /// The notes of a scenario's cache, its client's own and tidied by it alone, which never has a file it

@@ -18,6 +18,7 @@ use super::pose::BoneXform;
 use super::position::MorkPosition;
 use super::rig::Humanoid;
 use super::rigs::{Figure, Kind, Rigs};
+use crate::world::light::{ActorLight, MAX_LIGHT};
 
 /// Names an actor. Generation 0 never names one, so a zeroed handle is a null handle.
 #[repr(C)]
@@ -33,6 +34,32 @@ pub struct MorkActorHandle {
 pub struct MorkPlacement {
     pub offset: [f32; 3],
     pub yaw: f32,
+}
+
+/// The light an actor is drawn by (slice/night DESIGN part 3): the brightest sky light and the
+/// brightest block light over the voxels its body spans, each `0..=15`, the sky's before the sky's
+/// own level scales it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkActorLight {
+    pub sky: u8,
+    pub block: u8,
+}
+
+impl MorkActorLight {
+    /// What an actor is drawn by until a light slot has found the light its body stands in, and
+    /// while it has none: full sky light and no block light, the owner's call (slotless-default,
+    /// 2026-12-10), so that it is lit as the open ground around it is, by day and by night.
+    /// A function, not a constant, as the header would export a constant without its prefix.
+    pub const fn slotless() -> Self {
+        Self { sky: MAX_LIGHT, block: 0 }
+    }
+}
+
+impl From<ActorLight> for MorkActorLight {
+    fn from(ActorLight { sky, block }: ActorLight) -> Self {
+        Self { sky, block }
+    }
 }
 
 /// Where the player looks out from in first person: the camera's eye, the heading it faces, in radians about +y
@@ -72,7 +99,8 @@ pub struct MorkKindRange {
 /// The pumped frame, borrowed until the next pump. Row `r` is the actor `handles[r]`, placed by
 /// `placements[r]`, posed by `palette[r * row_floats ..]`: per bone, in body order, a row-major 3x4 rigid
 /// transform from rest to posed in the actor's frame (r0 r1 r2 tx, r3 r4 r5 ty, r6 r7 r8 tz); it wields
-/// the item `wielded[r]`, a number among the items content's, 0 for an empty hand.
+/// the item `wielded[r]`, a number among the items content's, 0 for an empty hand, and is drawn by the
+/// light `lights[r]`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MorkActorsView {
@@ -83,6 +111,7 @@ pub struct MorkActorsView {
     pub placements: *const MorkPlacement,
     pub handles: *const MorkActorHandle,
     pub wielded: *const u8,
+    pub lights: *const MorkActorLight,
     pub kind_count: u32,
     /// Indexed by kind.
     pub kinds: *const MorkKindRange,
@@ -132,6 +161,7 @@ struct Actor {
     figure: FigureState,
     /// The item it wields, 0 for an empty hand.
     wielded: u8,
+    light: MorkActorLight,
 }
 
 /// What an actor's figure keeps between pumps, its kind's figure's: fixed size, so every slot holds either.
@@ -353,6 +383,7 @@ pub struct Table<'a> {
     placements: &'a mut [MorkPlacement],
     handles: &'a mut [MorkActorHandle],
     wielded: &'a mut [u8],
+    lights: &'a mut [MorkActorLight],
     ranges: &'a mut [MorkKindRange],
     scratch: Scratch<'a>,
     xforms: &'a mut [BoneXform],
@@ -399,6 +430,7 @@ impl<'a> Table<'a> {
             placements: arena.slice(rows, MorkPlacement::default())?,
             handles: arena.slice(rows, MorkActorHandle::default())?,
             wielded: arena.slice(rows, 0u8)?,
+            lights: arena.slice(rows, MorkActorLight::slotless())?,
             ranges: arena.slice(rigs.kinds.len(), MorkKindRange::default())?,
             scratch: Scratch::new(arena, rigs.max_bones, rigs.max_extents)?,
             xforms: arena.slice(rigs.max_bones, BoneXform::IDENTITY)?,
@@ -434,6 +466,7 @@ impl<'a> Table<'a> {
             idle_time: 0.0,
             figure: FigureState::of(&rigs.kinds[kind].figure),
             wielded: 0,
+            light: MorkActorLight::slotless(),
         });
         Ok(MorkActorHandle { slot, generation: entry.generation })
     }
@@ -485,6 +518,15 @@ impl<'a> Table<'a> {
     /// The item the actor wields from here on, a number among the items content's, 0 for an empty hand.
     pub fn set_wielded(&mut self, handle: MorkActorHandle, item: u8) -> Result<(), ActorError> {
         self.actor_mut(handle)?.wielded = item;
+        Ok(())
+    }
+
+    /// The light the actor is drawn by from here on.
+    pub fn set_light(&mut self, handle: MorkActorHandle, light: MorkActorLight) -> Result<(), ActorError> {
+        if light.sky > MAX_LIGHT || light.block > MAX_LIGHT {
+            return Err(ActorError::BadArgument);
+        }
+        self.actor_mut(handle)?.light = light;
         Ok(())
     }
 
@@ -610,6 +652,7 @@ impl<'a> Table<'a> {
                 self.placements[row] = MorkPlacement { offset, yaw: actor.motion.heading };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
                 self.wielded[row] = actor.wielded;
+                self.lights[row] = actor.light;
                 row += 1;
             }
             self.ranges[index] = MorkKindRange { first_row: first_row as u32, rows: (row - first_row) as u32 };
@@ -629,6 +672,7 @@ impl<'a> Table<'a> {
             placements: self.placements.as_ptr(),
             handles: self.handles.as_ptr(),
             wielded: self.wielded.as_ptr(),
+            lights: self.lights.as_ptr(),
             kind_count: self.ranges.len() as u32,
             kinds: self.ranges.as_ptr(),
         }
@@ -650,6 +694,11 @@ impl<'a> Table<'a> {
     /// The item each row's actor wields.
     pub fn row_wielded(&self) -> &[u8] {
         &self.wielded[..self.rows]
+    }
+
+    /// The light each row's actor is drawn by.
+    pub fn row_lights(&self) -> &[MorkActorLight] {
+        &self.lights[..self.rows]
     }
 
     pub fn kind_ranges(&self) -> &[MorkKindRange] {
