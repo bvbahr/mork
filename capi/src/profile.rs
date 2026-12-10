@@ -6,11 +6,12 @@
 //! figures are data points, never judged against a budget.
 
 use std::fmt::{self, Write as _};
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mork_core::draft::Draft;
 use mork_core::identity::{BUILD_ID, MorkContentIdentity};
 use mork_core::machine;
 use mork_core::workers::Pool;
@@ -113,39 +114,58 @@ impl Profiles {
         self.folder.join(format!("{PREFIX}{}-{:03}{SUFFIX}", taken.as_secs(), taken.subsec_millis()))
     }
 
-    /// Writes `text` as the profile at `path`, which `path` made, then removes the oldest profiles
-    /// past those kept. Fails, naming the file and the system's error, when the profile could not be
-    /// written; what could not be removed, a line each, is what it returns otherwise.
+    /// Writes `text` as the profile at `path`, which `path` made, whole or not at all, then removes
+    /// the oldest profiles past those kept, never this one. Fails, naming the file and the system's
+    /// error, when the profile could not be written or one is there already; what could not be
+    /// removed, a line each, is what it returns otherwise.
     pub fn write(&self, path: &Path, text: &str) -> Result<String, String> {
-        let written = fs::create_dir_all(&self.folder)
-            .and_then(|()| OpenOptions::new().write(true).create_new(true).open(path))
-            .and_then(|mut file| file.write_all(text.as_bytes()));
-        written.map_err(|error| format!("{}: {error}", path.display()))?;
-        Ok(self.prune())
+        let unwritten = |error: io::Error| format!("{}: {error}", path.display());
+        fs::create_dir_all(&self.folder).map_err(unwritten)?;
+        if fs::exists(path).map_err(unwritten)? {
+            return Err(unwritten(io::Error::from(io::ErrorKind::AlreadyExists)));
+        }
+        Draft::write(path, text.as_bytes()).and_then(Draft::place).map_err(unwritten)?;
+        Ok(self.prune(path))
     }
 
-    /// Removes the oldest profiles past those kept: the names hold when each was taken, so a longer
-    /// name is a later one, and among names of one length the order of the text is the order of time.
-    fn prune(&self) -> String {
+    /// Removes the oldest profiles past those kept, `written` aside, which a clock set back can make
+    /// look the oldest. Only names `path` makes are profiles, ordered by when they say they were
+    /// taken; any other file in the folder is the player's, and stays.
+    fn prune(&self, written: &Path) -> String {
         let mut untidy = String::new();
         let entries = match fs::read_dir(&self.folder) {
             Ok(entries) => entries,
             Err(error) => return format!("{}: {error}", self.folder.display()),
         };
-        let mut names: Vec<String> = entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| name.starts_with(PREFIX) && name.ends_with(SUFFIX))
+        let written = written.file_name();
+        let mut older: Vec<(Duration, PathBuf)> = entries
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name();
+                let taken = taken_of(name.to_str()?)?;
+                (Some(name.as_os_str()) != written).then(|| (taken, self.folder.join(name)))
+            })
             .collect();
-        names.sort_by(|one, other| one.len().cmp(&other.len()).then_with(|| one.cmp(other)));
-        let past = names.len().saturating_sub(self.kept as usize);
-        for name in &names[..past] {
-            let path = self.folder.join(name);
-            if let Err(error) = fs::remove_file(&path) {
+        older.sort();
+        // The profile just written is one of those kept.
+        let past = (older.len() + 1).saturating_sub(self.kept as usize);
+        for (_, path) in &older[..past.min(older.len())] {
+            if let Err(error) = fs::remove_file(path) {
                 writeln!(untidy, "{}: {error}", path.display()).expect("a String takes any text");
             }
         }
         untidy
     }
+}
+
+/// When the profile `name` says it was taken, for a name `Profiles::path` makes; `None` for any
+/// other.
+fn taken_of(name: &str) -> Option<Duration> {
+    let (secs, millis) = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?.split_once('-')?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(secs) || millis.len() != 3 || !digits(millis) {
+        return None;
+    }
+    Some(Duration::new(secs.parse().ok()?, 0) + Duration::from_millis(millis.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -201,5 +221,51 @@ mod tests {
         assert_eq!(left, ["profile-10000-000.txt", "profile-10000-005.txt"], "the oldest, of fewer digits, is gone");
         let again = profiles.write(&profiles.path(taken[2]), "a profile").expect_err("a profile is never overwritten");
         assert!(again.contains("profile-10000-005.txt"), "{again}");
+    }
+
+    /// The names of the files in the profiles folder, in order.
+    fn names_in(player: &Scratch) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(player.path().join(PROFILES))
+            .expect("the folder")
+            .map(|entry| entry.expect("an entry").file_name().into_string().expect("text"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_profile_taken_on_a_clock_set_back_is_kept_and_the_oldest_other_goes() {
+        let player = Scratch::new("profiles-set-back");
+        let profiles = Profiles::new(player.path(), 2);
+        for secs in [10_000, 10_001, 5_000] {
+            assert_eq!(profiles.write(&profiles.path(Duration::from_secs(secs)), "a profile"), Ok(String::new()));
+        }
+        assert_eq!(names_in(&player), ["profile-10001-000.txt", "profile-5000-000.txt"]);
+    }
+
+    #[test]
+    fn only_the_names_a_profile_is_given_are_profiles_and_the_players_own_files_stay() {
+        let player = Scratch::new("profiles-own-files");
+        let folder = player.path().join(PROFILES);
+        fs::create_dir_all(&folder).expect("the folder");
+        let own = ["notes.txt", "profile-a.txt", "profile-the-cave-stutter.txt", "profile-1796923966-299 (copy).txt"];
+        for name in own {
+            fs::write(folder.join(name), "the player's").expect("written");
+        }
+        let profiles = Profiles::new(player.path(), 1);
+        for secs in [10_000, 10_001] {
+            assert_eq!(profiles.write(&profiles.path(Duration::from_secs(secs)), "a profile"), Ok(String::new()));
+        }
+        let mut expected: Vec<&str> = own.into_iter().chain(["profile-10001-000.txt"]).collect();
+        expected.sort_unstable();
+        assert_eq!(names_in(&player), expected);
+    }
+
+    #[test]
+    fn a_profiles_name_says_when_it_was_taken() {
+        assert_eq!(taken_of("profile-10000-005.txt"), Some(Duration::new(10_000, 5_000_000)));
+        for other in ["profile-10000-05.txt", "profile--005.txt", "profile-1e3-005.txt", "profile-10000-005.log", "x"] {
+            assert_eq!(taken_of(other), None, "{other}");
+        }
     }
 }
