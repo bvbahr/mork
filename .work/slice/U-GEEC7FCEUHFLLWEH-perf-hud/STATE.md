@@ -246,3 +246,4 @@ Then PLAN.md's task 5, the harness reads a profile.
   alone (four-table-beside-state); the log gives way to the table (log-gives-way); the reference machine's display
   is on screen
 - 2026-12-10 criterion 3's eight rounds on the reference machine: `draw` beyond the spread by some 45 us at p99, the rest within it
+- 2026-12-10 2026-12-10 tasks 1-4 merged to main (2478c256); criterion 3's draw cost asked on drive-calls/2026-12-10-night-floor (question debug-text-cost)
