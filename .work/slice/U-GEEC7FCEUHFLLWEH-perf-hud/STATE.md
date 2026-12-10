@@ -55,12 +55,21 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's task 1, the tracer, is in code: its evidence next (a play run on the demo, the shot, the frame run beside
-main's). Task 4 (layout, levels, keys) waits for the owner's answers on `drive-calls/2026-12-10-perf-hud`; until
-then the profile key is F9.
+PLAN.md's task 2, every timing in a row. Task 4 (layout, levels, keys) waits for the owner's answers on
+`drive-calls/2026-12-10-perf-hud`; until then the profile key is F9 and the line is recomputed every frame.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Task 1, the ring: `capi/src/timings.rs`'s tests (a row a frame, the oldest taken over, the rows counting what the
+  histograms count, cleared with them, a recent window's whole frames, mean and worst); the content's bounds in
+  `core/src/content/client.rs#profiling_keeps_a_frame_besides_the_one_under_way_a_window_and_a_profile_within_bounds`.
+- Task 1, the calls: `capi/tests/c_api.rs` drives `mork_core_frame_begin`, `mork_core_recent_frames` and
+  `mork_core_write_profile` (bad arguments write nothing; a profile in the player's folder whose rows sum to the
+  summary); the block grows by the rows kept.
+- Task 1, a play run (`scripts/window-play.sh`, base set, software render): the quit wrote
+  `profiles/profile-1796923966-299.txt` in the player's folder and logged its path; the scenario run wrote none. Its
+  245 rows' frame CPU sum to 724140 us over 245 counted, the summary's `mean 2955 us, 245 counted`.
+- Task 1, the line on screen: [the debug text's frames line](http://10.11.1.21:8765/_/s/c3irrgul7q), software render.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -74,9 +83,17 @@ then the profile key is F9.
 - [ ] backlog: key bindings as content; every key is in `client/src/window_main.c`'s table today
 - [ ] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice
 - [ ] perf: (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
+- [ ] perf: task 1, a data point on the build host, software render, one run each: the frame run's `frame` mean 42350
+  us (p99 58368..58879) and `draw` mean 41469 us beside main a98ece9c's 47402 us (p99 70656..71679) and 46367 us;
+  the process block 669568 bytes on main, 1274368 with 3600 rows kept
+- [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
+  profiles a player's folder keeps, so no figure of the ring or the folder is a literal
+- [ ] backlog: the timing line's format is written twice, by `client/src/report.c` and by `MorkSummary`'s Display
+- [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 designed: DESIGN.md and PLAN.md; six owner's calls on the sheet drive-calls/2026-12-10-perf-hud
 - 2026-12-10 task 1 in code: the frame ring, the three calls, the line and the profile on F9 and on quitting play
+- 2026-12-10 task 1 done: a play run's profile, the shot, the frame run beside main's

@@ -5,7 +5,7 @@ task 4 takes the layout, levels and keys, task 3 the churn answer, task 5 the ro
 
 ## Steps
 
-- [ ] **1. Tracer: one figure from the ring to the screen and to a file.**
+- [x] **1. Tracer: one figure from the ring to the screen and to a file.**
   - Changes: the frame ring beside the histograms (`capi/src/timings.rs`), filled by the calls that fill them, its
     capacity a value of the client's content (`core/src/content/`, `content/local/client.libsonnet`) and its rows part
     of the process block's footprint; the C API's three calls (the frame's boundary, the recent window summed up, the
