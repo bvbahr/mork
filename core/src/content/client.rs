@@ -120,7 +120,7 @@ pub struct ClientWorldContent {
     /// The kind every one of `actors` is, keyed as in `actors.json`; null mixes the kinds. A
     /// scenario that shows one kind names it.
     pub actor_kind: Option<String>,
-    /// How many other players' actors the table has room for beyond `actors`.
+    /// How many players' actors, the client's own among them, the table has room for beyond `actors`.
     pub remote_actors: u32,
     /// How the other players' actors follow the server.
     pub remote_easing: MorkRemoteEasing,

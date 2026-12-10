@@ -15,7 +15,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
   scripted player's pitch; shots.
 - [x] 5 action: merged f828c217 (CI 48484090323); the owner judges the strike (drive-calls/2026-12-10-action). The server's build state, the wire record, the protocol bump, the action layer. *Done when:* a second
   and a third client see break and place on the tick the edit lands, alike; 8-player bandwidth measured; shots.
-- [ ] 6 first-person: own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
+- [x] 6 first-person: merged e23a2c42 (CI 48501788595); the owner judges five calls (drive-calls/2026-12-10-first-person). own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
   *Done when:* the sweep passes; shots ahead, down at the legs, walking, digging, placing.
 - [ ] 7 measure: the frame scenario with 8 animated players on the reference machine (actors CPU and GPU, own-body fill; eight builders striking in view, from task/action); perf line; the
   owner judges shots and feel.
