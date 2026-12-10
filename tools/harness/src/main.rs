@@ -2,7 +2,7 @@
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
 //! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), and the
 //! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), and the
-//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
+//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times and the shared world's targets (`suite_times.rs`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
@@ -89,9 +89,13 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                the reports of one trial from several machines, side by side
   ledger <servers.txt>         fails unless the ledger of server tests keeps its form and names only tests
                                that `cargo nextest list --message-format json`, on stdin, listed
-  suite-times <junit> [<main's junit>...]
-                               the Rust tests' count, test-seconds, slowest tests and the tests added and
-                               removed, from nextest's junit report, against main's, newest first";
+  suite-times <targets> <junit> [<main's junit>...]
+                               the Rust tests' count, test-seconds, slowest tests, the tests added and
+                               removed, the phases of the tests that report them and the tests with a
+                               pinned target against it, from nextest's junit report, against main's,
+                               newest first
+  suite-targets <targets> <junit>
+                               fails unless each test with a pinned target ran within it";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -213,9 +217,12 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["trial", "supervise", ended, script, arguments @ ..] => trial::supervise(Path::new(ended), script, arguments),
         ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
         ["ledger", file] => ledger::check(file, &fs::read_to_string(file)?, &io::read_to_string(io::stdin())?, out),
-        ["suite-times", run, main @ ..] => {
+        ["suite-times", targets, run, main @ ..] => {
             let main: Vec<String> = main.iter().map(fs::read_to_string).collect::<Result<_, _>>()?;
-            suite_times::show(&fs::read_to_string(run)?, &main, out)
+            suite_times::show(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, &main, out)
+        }
+        ["suite-targets", targets, run] => {
+            suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
         _ => Err(Exit::usage()),
     }

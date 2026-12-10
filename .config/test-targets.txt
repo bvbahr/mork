@@ -1,0 +1,6 @@
+# The shared world's suite tests, each held to a target in seconds of CI's linux runner (`harness
+# suite-targets`, CI's step after the tests): the one time gate on a single test, since these two are
+# where features accrete (D-XZPKTZAKR3B25SHE). A target is pinned, not rolling, so that no merge
+# lifts it by adding less than its margin; it moves only in a reviewed commit that says why here. A
+# phase that would take its test past its target goes into a sibling test on the same setup instead.
+# `<binary> <test> <seconds>`, a test as nextest names it.

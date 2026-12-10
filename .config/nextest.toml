@@ -22,8 +22,12 @@ slow-timeout = { period = "10s", terminate-after = 12 }
 [profile.suite.junit]
 path = "junit.xml"
 
-# The server's scenario binaries hold most of the run's test time: started first, they run beside
-# the short tests rather than after them, which would leave the run waiting on them alone at its end.
+# The shared world's two suite tests (server/tests/support/world.rs), the longest of the run: started
+# first, beside each other and the short tests, so the run does not wait on them alone at its end.
+# Each is a whole world's phases, so it is ended at five minutes, not two. Their output is kept in
+# the junit, passed too, for the phases' seconds `harness suite-times` shows.
 [[profile.default.overrides]]
-filter = "package(mork-server) & kind(test)"
-priority = 10
+filter = "binary_id(mork-server::world) & (test(=crowd) | test(=viewer))"
+priority = 20
+slow-timeout = { period = "10s", terminate-after = 30 }
+junit.store-success-output = true
