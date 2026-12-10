@@ -16,7 +16,7 @@ pub use validate::hour_ms;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TimeContent {
-    /// The GameTimeFactor (D-ACRGUUGY43XFEXGW): game seconds per wall second,
+    /// The game time factor (D-ACRGUUGY43XFEXGW): game seconds per wall second,
     /// `1..=MAX_GAME_TIME_FACTOR`. A value of the game, so the game's composition sets it.
     pub game_time_factor: u32,
     pub day: DayContent,

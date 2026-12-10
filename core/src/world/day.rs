@@ -3,7 +3,7 @@
 //! build and platform compute the same level at the same tick (D-276Z5EFVMZJ73CIW's integer rule,
 //! for the reason it has for worldgen: two peers compute it apart and must agree).
 //!
-//! The content (`time.json`) gives the GameTimeFactor (D-ACRGUUGY43XFEXGW), the time of day a world
+//! The content (`time.json`) gives the game time factor (D-ACRGUUGY43XFEXGW), the time of day a world
 //! starts at and the day's phases; `Day` is that, frozen and sorted, so a pump reads it without
 //! allocating (D-PSG42SGCEEZ762OS).
 
@@ -72,7 +72,7 @@ impl Sky {
     }
 }
 
-/// The day of the content: the GameTimeFactor, the time of day a new world starts at and the phases,
+/// The day of the content: the game time factor, the time of day a new world starts at and the phases,
 /// sorted by their time. Made from content that held its rules (`TimeContent::day`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Day {
