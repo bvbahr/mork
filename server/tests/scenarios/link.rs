@@ -20,10 +20,6 @@ const TICKS_TO_SPAN: u64 = 80;
 /// What one tick datagram may cost on the wire, headers included, when nothing else is sent.
 const TICK_WIRE_BYTES_LIMIT: u64 = 200;
 
-fn tick_period() -> Duration {
-    Duration::from_secs(1) / TICK_HZ
-}
-
 /// How many ticks the server has made since it welcomed the client, as far as the client can tell.
 fn ticks_sent(view: &MorkView) -> u64 {
     view.last_server_tick.saturating_sub(view.join_tick)
@@ -56,13 +52,8 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     assert!(bytes >= ticks * tick_payload_bytes() as u64, "the tick payloads alone are more than the bytes sent");
     assert!(bytes <= ticks * TICK_WIRE_BYTES_LIMIT, "{bytes} bytes for {ticks} ticks is more than a tick should cost");
 
-    // The same, for the one connection and as a rate: what a player's bandwidth budget is stated in.
     let [then] = before.connections[..] else { panic!("one client is connected, not {:?}", before.connections) };
     let [now] = after.connections[..] else { panic!("one client is connected, not {:?}", after.connections) };
-    let rate = now.sent_kbit_per_s_since(&then);
-    let floor = u64::from(TICK_HZ) * tick_payload_bytes() as u64 * 8 / 1000;
-    let ceiling = u64::from(TICK_HZ) * TICK_WIRE_BYTES_LIMIT * 8 / 1000;
-    assert!((floor..=ceiling).contains(&rate), "the server sent {rate} kbit/s to one client, not {floor}..={ceiling}");
 
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
@@ -74,14 +65,13 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     // wall: guard
     assert!(stats.ended.age >= now.age.saturating_sub(then.age), "the connection ended younger than it was measured");
 
-    // The tick budget is a percentile: the loop's work fits it at p99 on the sim thread's CPU, and
-    // the tick starts on time at the median. Both are read from histograms, not derived from a total
-    // and a maximum. The sim's own waits, which that clock leaves out, are held beside it: no load
-    // waited for and no tick skipped. Every tick's work is counted by the wall clock too.
+    // The tick budget is a percentile: the loop's work fits it at p99 on the sim thread's CPU, read
+    // from a histogram, not derived from a total and a maximum. Every tick's work is counted by the
+    // wall clock too. When ticks start is the sim's clock's, which its own tests hold on synthetic
+    // instants, and how late they start on a host is the measured scenario's.
     let last = server.stop();
     assert_tick_budget(&last, TICK_HZ);
     assert_eq!(last.busy_wall.count(), last.ticks); // wall: count
-    assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
 }
 
 #[test]

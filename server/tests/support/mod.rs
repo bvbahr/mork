@@ -33,7 +33,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
-use mork_core::net::server::{Listener, Pending};
+use mork_core::net::server::{Listener, Pending, Traffic};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
 use mork_core::panic_hook;
 use mork_core::protocol::Message;
@@ -49,7 +49,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
-use mork_test_support::wall::{HANG_GUARD, HangGuard, Stopwatch, Wall};
+use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
 mod ledger;
@@ -712,6 +712,11 @@ impl ScriptedClient {
         terrain.live_count
     }
 
+    /// Whether the client has nothing under way that would change what it draws.
+    pub fn is_at_rest(&mut self) -> bool {
+        self.core().is_at_rest()
+    }
+
     /// The state the client holds a column's heights in, once the server has answered for them.
     pub fn column_state(&mut self, column: ColumnPos) -> Option<ColumnState> {
         self.core().column_state(column)
@@ -1095,10 +1100,12 @@ pub fn level(
     fill(server, &above, AIR);
 }
 
-/// The tick budget's p99 (D-CBCY4M2MH23FPM7A) for a server ticking at `tick_hz`. The budget is for
-/// the release server; a debug build is held to its period, which is what keeping its rate means.
-/// The release build `scripts/world.sh` runs is held to the budget. Either is the sim thread's CPU
-/// on a tick.
+/// The tick budget's p99 (D-CBCY4M2MH23FPM7A) for a server ticking at `tick_hz`, on the sim
+/// thread's CPU. The budget is for the release build `scripts/world.sh` runs. A debug build is held
+/// to its period, which is what keeping its rate means: a coarse empirical guard against a gross
+/// regression, not a portable guarantee, as thread CPU follows the host's speed too. It stays at
+/// least three times the worst debug p99 recorded at any call site (D-XZPKTZAKR3B25SHE), which
+/// leaves it at the period.
 pub fn tick_p99_limit(tick_hz: u32) -> Duration {
     if cfg!(debug_assertions) { Duration::from_secs(1) / tick_hz } else { Duration::from_millis(8) }
 }
@@ -1109,6 +1116,46 @@ pub fn tick_busy(stats: &ServerStats) -> String {
     format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
 }
 
+/// The rate the busiest connection sent at between two readings of the server's connections,
+/// `before` and `after`, taken `over` apart; a connection that has ended since is left out.
+pub fn busiest(before: &[Traffic], after: &[Traffic], over: Wall) -> Kbit {
+    before
+        .iter()
+        .zip(after)
+        .map(|(before, after)| Kbit::of(after.sent_bytes.saturating_sub(before.sent_bytes), over))
+        .fold(Kbit::default(), Kbit::peak)
+}
+
+/// The peak rate any one connection of a server sent at, over windows of a number of a test's
+/// frames: the burst a stream reached, as the test's output gives it.
+pub struct PeakRate {
+    frames: u32,
+    seen: u32,
+    window: (Stopwatch, Vec<Traffic>),
+    peak: Kbit,
+}
+
+impl PeakRate {
+    /// Starts the first window, of `frames` frames, on `server`'s connections now.
+    pub fn start(server: &Server, frames: u32) -> Self {
+        Self { frames, seen: 0, window: (Stopwatch::start(), server.stats().connections), peak: Kbit::default() }
+    }
+
+    /// A frame went by; the window that ends with it is read.
+    pub fn frame(&mut self, server: &Server) {
+        self.seen += 1;
+        if self.seen.is_multiple_of(self.frames) {
+            let now = server.stats().connections;
+            self.peak = self.peak.peak(busiest(&self.window.1, &now, self.window.0.wall()));
+            self.window = (Stopwatch::start(), now);
+        }
+    }
+
+    pub fn peak(&self) -> Kbit {
+        self.peak
+    }
+}
+
 /// The generation threads' jobs as a report gives them: each one's CPU, of how many built.
 pub fn generation_work(stats: &ServerStats) -> String {
     format!("generation work [{}] jobs {} {}", thread_cpu::CLOCK, stats.generation_jobs, stats.generation_work)
@@ -1116,28 +1163,17 @@ pub fn generation_work(stats: &ServerStats) -> String {
 
 /// Holds the ticks of a server ticking at `tick_hz` to the budget (D-CBCY4M2MH23FPM7A) on the sim
 /// thread's CPU, which must have been read on every tick, as an instrument that went quiet fails the
-/// run (D-NBONQOCRU2UWE2FN).
+/// run (D-NBONQOCRU2UWE2FN). The budget is judged on the reference machine's Linux, where the thread
+/// CPU clock is fine; Windows counts it only at each scheduler tick.
 ///
-/// That clock leaves out the sim's own waits, so they are held apart (owner, 2026-12-08): a wait for
-/// a load the generation threads had not finished when it fell due (`load_overruns`,
-/// `Residency::keep`) is held to none, and no tick may be skipped (`missed_ticks`). The other wait
-/// has no bound of its own here: the generation queue's lock when the sim sends a load
-/// (`Jobs::push`); `missed_ticks` catches it only when a tick ends a whole period late. The desk
-/// never makes the sim wait: `Desk::serve` takes it with a `try_lock` and replies under that hold.
+/// That clock leaves out the sim's own waits, a load the generation threads had not finished when
+/// it fell due (`load_overruns`) and a tick skipped (`missed_ticks`). Both are wall-time bounds by
+/// nature, the load's deadline running on threads that share the cores with the scenario's own
+/// clients (B-LCRKFUSRH743OFQ5), so the suite holds them in a release build alone, the one
+/// `scripts/world.sh` runs, until the measured scenario judges them (D-XZPKTZAKR3B25SHE).
 ///
-/// No load overrun is the bound for every scenario, the walkers and the join storms too, as the
-/// threads keep ahead of the loads: the content's loads a tick across its generation threads,
-/// each a chunk's generation (its thread's CPU held to `GENERATION_WORK_P99_LIMIT` in the world
-/// scenarios), well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every
-/// answer (`Queue::push`), though it may wait for an answer a thread is already building. Both
-/// counters are wall-time
-/// bounds, the load's deadline running on threads that share the cores with the scenario's own
-/// clients (B-LCRKFUSRH743OFQ5).
-///
-/// The wall clock of the tick's work is reported, not judged in its percentile: beside the
-/// scenario's own clients it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6). The budget
-/// itself is judged on the reference machine's Linux (D-NBONQOCRU2UWE2FN), where the thread CPU clock is fine;
-/// Windows counts it only at each scheduler tick.
+/// The wall clock of the tick's work is reported, not judged: beside the scenario's own clients it
+/// counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6).
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     assert_eq!(
         stats.busy_cpu.count(),
@@ -1147,6 +1183,19 @@ pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     );
     let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
     assert!(p99 <= limit, "tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats));
+    if cfg!(not(debug_assertions)) {
+        assert_sim_never_waited(stats);
+    }
+}
+
+/// No load the sim waited for and no tick skipped (owner, 2026-12-08). The threads keep ahead of the
+/// loads: the content's loads a tick across its generation threads, each a chunk's generation,
+/// well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer
+/// (`Queue::push`), though it may wait for an answer a thread is already building. The generation
+/// queue's lock, when the sim sends a load (`Jobs::push`), has no bound of its own: `missed_ticks`
+/// catches it only when a tick ends a whole period late. The desk never makes the sim wait:
+/// `Desk::serve` takes it with a `try_lock` and replies under that hold.
+fn assert_sim_never_waited(stats: &ServerStats) {
     assert_eq!(stats.load_overruns, 0, "the sim waited for loads the threads had not finished: {}", tick_busy(stats));
     assert_eq!(stats.missed_ticks, 0, "the sim skipped ticks: {}", tick_busy(stats));
 }

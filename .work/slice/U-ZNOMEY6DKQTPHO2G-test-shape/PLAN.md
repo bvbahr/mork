@@ -34,7 +34,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - AGENTS.md's "Adding a test" section, the overarching review's fifth item, and the unit review brief's line on the ledger's diff.
   - Done when: a dispatched CI run's summary shows the slowest tests, the added and removed tests, and the change against main; a test missing from the ledger fails with the message DESIGN gives; the release world-test from a bundle runs `players_limit` with no checkout beside it (the ledger is in the binary).
   - Why it comes this early: from here on, three parallel agents' new tests show at merge, and steps 4 and 5 can show their own effect.
-- [ ] **4a. Tick split, rates and CPU limits.**
+- [x] **4a. Tick split, rates and CPU limits.** Rates over wall time are a `Kbit` (test-support/src/wall.rs), which prints and reports and is never compared, read over counted frames (`support::PeakRate`, `support::busiest`); the roof settles on `Replica::is_at_rest`. The low-rate stream's bound has no term for `observe`'s pull, which moves no answer forward (DESIGN.md, "Rate ceilings leave the suite").
   - Work:
     - The debug CPU figures recorded from CI and deb15-under-load logs, each labelled with its statistic (p99 or batch mean), and each limit set per call site at `max(today, 3 × worst)` (per owner question 4: in effect the tick and generation limits stay, the desk's share goes from 1.39 to about 1.56 ms, unless the loaded figures raise one); the pump's debug limit dropped. The limits' doc calls them coarse empirical guards, not portable guarantees (C4).
     - `assert_tick_budget` split. The wall half is kept as an assertion under `cfg!(not(debug_assertions))` until step 6, so release runs of `world` keep it when it is deployed.

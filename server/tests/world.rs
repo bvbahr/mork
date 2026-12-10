@@ -16,6 +16,7 @@ use mork_core::build::{Build, Look};
 use mork_core::content::MIN_OUTBOX;
 use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
+use mork_core::protocol::Message;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
 use mork_core::shared::INBOX_BUFFERS;
@@ -24,9 +25,9 @@ use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use mork_server::stats::ServerStats;
-use mork_test_support::wall::{HangGuard, Spread, Stopwatch, Wall};
+use mork_test_support::wall::{HangGuard, Kbit, Spread, Stopwatch, Wall};
 use support::{
-    ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
+    PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
 };
 
 const CLIENTS: usize = 3;
@@ -40,9 +41,10 @@ const TICK_HZ: u32 = 30;
 /// answer or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick,
 /// on a thread of its own, so the limit bounds a job's CPU apart from the tick's budget; the one
 /// deadline a job has, a load's, is held by the sim (`load_overruns`, `assert_tick_budget`). The
-/// value, set on wall time, holds for the CPU, which is never more and leaves out the waits the
-/// scenario's own clients cause (L-2F3F3OPZ7SQ2PKS6), and is re-judged on the reference machine
-/// (B-34HS2RYG4D2XUCKU). Judged on Linux; Windows counts this clock per scheduler tick
+/// release value is re-judged on the reference machine (B-34HS2RYG4D2XUCKU). The debug one is a
+/// coarse empirical guard against a gross regression, not a portable guarantee, as thread CPU
+/// follows the host's speed too; it stays at least three times the worst debug p99 recorded
+/// (D-XZPKTZAKR3B25SHE). Judged on Linux; Windows counts this clock per scheduler tick
 /// (D-NBONQOCRU2UWE2FN).
 const GENERATION_WORK_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };
@@ -53,7 +55,11 @@ const BURST_KBIT_LIMIT: u64 = 8_000;
 /// Edits one chunk takes within one tick, which the clients chain instead of fetching the chunk again.
 const EDITS_IN_ONE_TICK: i32 = 3;
 const SAMPLE_EVERY: Duration = Duration::from_millis(20);
-const STEADY_SPAN: Duration = Duration::from_secs(1);
+/// Frames of 2 ms a burst's rate is read over: 20 ms at the least. A burst peak is judged in the
+/// measured scenario; the suite prints it (D-XZPKTZAKR3B25SHE).
+const PEAK_FRAMES: u32 = 10;
+/// Frames of 5 ms a steady rate is read over: a second at the least, printed as a burst's is.
+const STEADY_FRAMES: u32 = 200;
 
 fn held_volume() -> Vec<ChunkPos> {
     (0..SIDE).flat_map(|x| (0..SIDE).flat_map(move |z| (0..HEIGHT).map(move |y| ChunkPos::new(x, y, z)))).collect()
@@ -96,14 +102,14 @@ struct Scenario {
     clients: Vec<ScriptedClient>,
     /// What the server holds, kept up to date from the edits it reports.
     truth: HashMap<ChunkPos, ChunkState>,
-    peak_kbit: u64,
+    peak: Kbit,
 }
 
 impl Scenario {
     fn start(link: impl Fn(u64) -> Option<LinkConditions>) -> Self {
         let server = start_server(TICK_HZ, link(100));
         let clients = (0..CLIENTS as u64).map(|seed| ScriptedClient::start(link(seed))).collect();
-        Self { server, clients, truth: HashMap::new(), peak_kbit: 0 }
+        Self { server, clients, truth: HashMap::new(), peak: Kbit::default() }
     }
 
     fn join_and_want(&mut self) {
@@ -122,7 +128,7 @@ impl Scenario {
     /// samples the server's sending rate while it waits.
     fn settle(&mut self, what: &str) -> Wall {
         let mut guard = HangGuard::start();
-        let mut last = (Instant::now(), self.server.stats().connections);
+        let mut rate = PeakRate::start(&self.server, PEAK_FRAMES);
         loop {
             for client in &mut self.clients {
                 client.view();
@@ -138,17 +144,12 @@ impl Scenario {
                 .filter(|&agrees| agrees)
                 .count();
             if agreed == self.clients.len() {
+                self.peak = self.peak.peak(rate.peak());
                 return guard.wall();
             }
             guard.saw((agreed as u64, self.clients.len() as u64));
             guard.check(format_args!("the clients to agree with the server after {what}"));
-            if last.0.elapsed() >= SAMPLE_EVERY {
-                let now = self.server.stats().connections;
-                for (before, after) in last.1.iter().zip(&now) {
-                    self.peak_kbit = self.peak_kbit.max(after.sent_kbit_per_s_since(before));
-                }
-                last = (Instant::now(), now);
-            }
+            rate.frame(&self.server);
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
     }
@@ -177,18 +178,16 @@ impl Scenario {
         edits.len()
     }
 
-    /// The downstream rate of the busiest connection over `STEADY_SPAN` of nothing happening.
-    fn steady_kbit(&mut self) -> u64 {
-        let before = self.server.stats().connections;
-        let until = Instant::now() + STEADY_SPAN;
-        while Instant::now() < until {
+    /// The downstream rate of the busiest connection over `STEADY_FRAMES` of nothing happening.
+    fn steady(&mut self) -> Kbit {
+        let (before, span) = (self.server.stats().connections, Stopwatch::start());
+        for _ in 0..STEADY_FRAMES {
             for client in &mut self.clients {
                 client.view();
             }
             std::thread::sleep(Duration::from_millis(5)); // wall: pace
         }
-        let after = self.server.stats().connections;
-        before.iter().zip(&after).map(|(before, after)| after.sent_kbit_per_s_since(before)).max().unwrap_or(0)
+        support::busiest(&before, &self.server.stats().connections, span.wall())
     }
 
     /// Runs the whole script and returns what it measured, for the caller to judge.
@@ -207,7 +206,7 @@ impl Scenario {
         for (held, booked) in support::read_together(&books, |&(pos, booked)| (server.chunk_state(pos), booked)) {
             assert_eq!(held, booked, "the scenario's own books and the server disagree");
         }
-        let steady = self.steady_kbit();
+        let steady = self.steady();
         let (mut applied, mut refetches, mut differing) = (0, 0, 0);
         for client in &mut self.clients {
             let view = client.view();
@@ -235,20 +234,21 @@ struct Measured {
     applied: u64,
     refetches: u64,
     differing: u64,
-    steady: u64,
+    steady: Kbit,
     streamed_in: Wall,
 }
 
 impl Scenario {
-    fn finish(self, measured: &Measured) {
+    /// Judges the run, its rates printed as the figures `<name>.peak` and `<name>.steady`.
+    fn finish(self, name: &str, measured: &Measured) {
         let stats = self.server.stop();
         let work_p99 = stats.generation_work.percentile(0.99);
         println!(
-            "world: {} chunks x {CLIENTS} clients streamed in {}; peak {} kbit/s, steady {} kbit/s; \
+            "world: {} chunks x {CLIENTS} clients streamed in {}; peak {}, steady {}; \
              {}; {}; edits {} applied by clients {}, refetches {}, digests differing {}",
             held_volume().len(),
             measured.streamed_in,
-            self.peak_kbit,
+            self.peak,
             measured.steady,
             tick_busy(&stats),
             generation_work(&stats),
@@ -269,8 +269,8 @@ impl Scenario {
             "generation work p99 is {work_p99:?}: {}",
             generation_work(&stats)
         );
-        assert!(self.peak_kbit <= BURST_KBIT_LIMIT, "streamed at {} kbit/s", self.peak_kbit);
-        assert!(measured.steady <= STEADY_KBIT_LIMIT, "steady state costs {} kbit/s", measured.steady);
+        self.peak.report(&format!("{name}.peak"));
+        measured.steady.report(&format!("{name}.steady"));
     }
 }
 
@@ -281,7 +281,7 @@ fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     // Nothing was lost, so every edit is applied where it arrives and no chunk is fetched twice.
     assert_eq!(measured.applied, (measured.edits * CLIENTS) as u64);
     assert_eq!(measured.refetches, 0);
-    scenario.finish(&measured);
+    scenario.finish("world.edits.clean", &measured);
 }
 
 #[test]
@@ -291,7 +291,7 @@ fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     // A fifth of the datagrams are lost, so edits went missing, and digests found them out.
     assert!(measured.refetches > 0, "no edit was lost on a link that loses a fifth");
     assert!(measured.differing > 0, "no digest ever caught a client out");
-    scenario.finish(&measured);
+    scenario.finish("world.edits.lossy", &measured);
 }
 
 /// A client that asks faster than the sim takes fills its input ring, and its control stream is
@@ -386,9 +386,6 @@ fn a_client_that_leaves_while_pushed_back_frees_its_seat() {
 /// applies: they come on a stream of their own.
 #[test]
 fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
-    /// How far ahead of the last tick heard each input is stamped: past a tick of loopback on a
-    /// busy machine, inside the lead.
-    const AHEAD_TICKS: u64 = 4;
     const TICKS: u64 = 30;
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.capacity.input_ring = 1;
@@ -411,11 +408,15 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     }
     client.pump_until("the ring of wants to fill", |_| server.stats().want_pushbacks > 0);
 
-    let first = client.view().last_server_tick + AHEAD_TICKS;
+    // Each input is stamped a tick inside the lead past the last tick heard, about the most a client
+    // may stamp ahead, so only an input that waited behind the chunk asks for nearly the whole lead
+    // comes late. A margin, not a bound: a host that starves the loopback that long fails it too.
+    let ahead = u64::from(client.view().input_lead_ticks) - 1;
+    let first = client.view().last_server_tick + ahead;
     let look = Look::along([0.0, -1.0, 0.0]).expect("a direction");
     let mut last = client.build_at(first, Build::Break { at: under, look });
     for tick in first + 1..first + TICKS {
-        client.pump_until("the tick to draw near", |view| view.last_server_tick + AHEAD_TICKS >= tick);
+        client.pump_until("the tick to draw near", |view| view.last_server_tick + ahead >= tick);
         last = client.send_input(tick, MoveInput::default());
     }
     client.pump_until("the inputs to be applied", |view| view.player.applied_seq >= last);
@@ -494,54 +495,96 @@ fn leaving_while_answers_wait_for_inbox_buffers_leaks_none() {
     client.pump_until("every chunk", |view| view.world.chunks_resident as usize == chunks.len());
 }
 
-/// The content's stream rate binds what a connection puts on the wire, answers and ticks together,
-/// however many chunks the client has asked for at once.
+/// The content's stream rate spaces a client's chunk answers however many it asks for at once.
+///
+/// A timing smoke check of the pacer (server/src/pacer.rs), whose arithmetic its unit tests hold on
+/// synthetic instants: it shows, on the host it runs on, that the answers were spaced. It proves
+/// nothing of every host, as a host slow enough stretches an unpaced stream past the bound too. The
+/// rate a stream reached over a window is judged in the measured scenario and only printed here
+/// (D-XZPKTZAKR3B25SHE).
+///
+/// The bound is the pacer's own. An answer is charged the time its bytes take at the rate when it
+/// is sent, from when it was due, or from then if that is later (`charge`), so each charge runs on
+/// from the end of the one before. An answer goes once it is due within the timer's grain
+/// (`is_due`), so it leaves at most a grain early, and the grain does not add up over the answers,
+/// as the next charge still runs from the due time. A charge's time is cut to whole microseconds
+/// (`time_of`), at most one an answer. What the wire carried beyond the charges only puts the due
+/// time later; a reading that would pull it back is taken only once the due time is past
+/// (`observe`), as `rest`'s is, and a past due time gives way to the time of sending in the next
+/// charge, so neither brings an answer forward. So the last answer of a stream leaves no earlier
+/// than the first plus the time at the rate of every byte served before it, less a grain and a
+/// microsecond an answer.
+///
+/// The clock starts before the first want and stops when the last answer is held, and the bytes
+/// served are read at both ends. The last answer is a probe's, wanted once every other chunk is
+/// held: a chunk never edited, which is answered with its state alone, its size known, and above
+/// the volume, so that it has no column the volume's chunks do not follow.
 #[test]
 fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     const STREAM_KBIT: u64 = 300;
-    // Long enough for a whole answer to be a small part of it, short enough to see several.
-    const WINDOW: Duration = Duration::from_millis(500);
+    /// The pacer's timer grain (pacer.rs's `TIMER_GRAIN`).
+    const GRAIN: Duration = Duration::from_millis(1);
+    /// Frames of 2 ms the printed peak is read over, half a second at the least: long enough for a
+    /// whole answer to be a small part of it.
+    const WINDOW_FRAMES: u32 = 250;
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.world.stream_kbit_per_s = u32::try_from(STREAM_KBIT).expect("a small rate");
         content
     });
-    // Only edited chunks are answered whole, and so paced.
+    // Only edited chunks are answered whole: enough of them that the bound is most of a second at
+    // the least, far more than an unpaced stream of them takes on loopback.
     let chunks = held_volume();
     for pos in &chunks {
         server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
     }
+    let probe = ChunkPos::new(1, HEIGHT, 1);
+    let unedited = ChunkState { version: 0, hash: 0 };
+    let probe_bytes = Message::ChunkState { pos: probe, state: unedited, payload: Vec::new() }.encode().len();
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
     client.begin_world(&SPEC);
+    let answers_sent = |server: &Server| {
+        let stats = server.stats();
+        (stats.chunks_served, stats.chunk_bytes_served)
+    };
+
+    let (before, started) = (answers_sent(&server), Instant::now()); // wall: guard
     for pos in &chunks {
         client.want(*pos);
     }
-    let mut guard = HangGuard::start();
-    let started = Instant::now();
-    let (mut last, mut peak) = (server.stats().connections, 0);
-    let mut window_started = Instant::now();
+    let (mut rate, mut guard) = (PeakRate::start(&server, WINDOW_FRAMES), HangGuard::start());
+    let all = chunks.len() + 1;
     loop {
-        let resident = client.view().world.chunks_resident;
-        if resident as usize == chunks.len() {
+        let resident = client.view().world.chunks_resident as usize;
+        if resident == all {
             break;
         }
-        guard.saw((u64::from(resident), chunks.len() as u64));
-        guard.check("the chunks to arrive");
-        if window_started.elapsed() >= WINDOW {
-            let now = server.stats().connections;
-            for (before, after) in last.iter().zip(&now) {
-                peak = peak.max(after.sent_kbit_per_s_since(before));
-            }
-            (last, window_started) = (now, Instant::now());
+        if resident == chunks.len() && client.view().world.chunks_wanted as usize == chunks.len() {
+            client.want(probe);
         }
+        guard.saw((resident as u64, all as u64));
+        guard.check("the chunks and then the probe to arrive");
+        rate.frame(&server);
         std::thread::sleep(Duration::from_millis(2)); // wall: pace
     }
-    println!("streamed {} chunks in {:?} at a peak of {peak} kbit/s", chunks.len(), started.elapsed());
-    assert!(started.elapsed() > 2 * WINDOW, "the stream was too short to be paced: {:?}", started.elapsed());
-    // The pacer spaces whole answers, so a window may hold one more than its share, and ticks and
-    // digests ride along; an unpaced stream is orders of magnitude above this.
-    let allowed = STREAM_KBIT * 3 / 2;
-    assert!(peak <= allowed, "streamed at {peak} kbit/s against a limit of {STREAM_KBIT}");
+    let took = started.elapsed(); // wall: guard
+    let after = answers_sent(&server);
+
+    // The probe's answer may not be counted yet, which leaves the bound lower.
+    let (answers, bytes) = (after.0 - before.0, (after.1 - before.1).saturating_sub(probe_bytes as u64));
+    let spaced =
+        Duration::from_micros(bytes * 8000 / STREAM_KBIT).saturating_sub(GRAIN + Duration::from_micros(answers));
+    let world = client.view().world;
+    println!(
+        "streamed {} chunks and a probe, {answers} answers of {bytes} bytes before the probe's, in {took:?}, \
+         spaced by at least {spaced:?}; peak {}; the client fetched {} chunks again, {} digests differing",
+        chunks.len(),
+        rate.peak(),
+        world.refetches,
+        world.digests_differing
+    );
+    rate.peak().report("world.low_rate.peak");
+    assert!(took >= spaced, "the stream took {took:?}, less than the pacer spaces it by, {spaced:?}");
 }
 
 #[test]
@@ -601,12 +644,21 @@ fn in_a_row(n: i32) -> VoxelPos {
 /// tick's, spread over the edits, is the edit's own cost. It must fit the tick's budget shared
 /// among the requests a tick takes, which is how the cap is sized: an edit of a chunk never edited
 /// has the chunk generated first, and that is the worst of them.
+///
+/// The release build `scripts/world.sh` runs holds an edit to that share. A debug build is held to
+/// a coarse empirical guard against a gross regression, not a portable guarantee, as thread CPU
+/// follows the host's speed too: the share of the period, or three times the worst mean recorded
+/// (D-RST3TMLDWCF77PJZ, D-XZPKTZAKR3B25SHE), whichever is more.
 #[test]
 fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     use mork_core::world::block::AIR;
 
     /// Edits a pass makes: enough for a mean.
     const EDITS: i32 = 64;
+    /// Ticks with no edit in them, for an idle tick's cost.
+    const IDLE_TICKS: u64 = 60;
+    /// Three times the worst debug mean an edit recorded.
+    const DEBUG_EDIT_LIMIT: Duration = Duration::from_micros(1_560);
     let rock = support::rock();
     let passes: [(&str, PassVoxel, u16); 4] = [
         ("a fresh chunk each", in_a_fresh_chunk, rock),
@@ -615,26 +667,25 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         ("placing again", in_a_row, rock),
     ];
     let share = support::tick_p99_limit(TICK_HZ) / support::desk_requests_per_tick();
+    let limit = if cfg!(debug_assertions) { share.max(DEBUG_EDIT_LIMIT) } else { share };
 
     let server = start_server(TICK_HZ, None);
-    // Idle ticks, for what a tick costs with no edit in it.
-    std::thread::sleep(Duration::from_secs(2));
-    let idle = server.stats().busy_cpu.mean();
+    let idle = wait_for("idle ticks", || server.stats().busy_cpu, |busy| busy.count() >= IDLE_TICKS).mean();
     let read = |server: &Server| {
         let busy = server.stats().busy_cpu;
         (busy.total(), busy.count())
     };
     for (what, voxel, block) in passes {
-        let ((before, ticks_before), started) = (read(&server), Instant::now());
+        let ((before, ticks_before), started) = (read(&server), Stopwatch::start());
         support::fill(&server, &(0..EDITS).map(voxel).collect::<Vec<_>>(), block);
-        let ((after, ticks_after), took) = (read(&server), started.elapsed());
+        let ((after, ticks_after), took) = (read(&server), started.wall());
         let ticks = u32::try_from(ticks_after - ticks_before).expect("few ticks");
         let cost = after.saturating_sub(before).saturating_sub(idle * ticks) / EDITS.unsigned_abs();
         println!(
-            "edit cost: {what}: {cost:?} an edit over an idle tick's {idle:?}, its share of the budget {share:?}; \
-             {EDITS} edits in {took:?}"
+            "edit cost: {what}: {cost:?} an edit over an idle tick's {idle:?}, its share of the budget {share:?}, \
+             held to {limit:?}; {EDITS} edits in {took}"
         );
-        assert!(cost <= share, "an edit costs {cost:?}, more than its share {share:?}");
+        assert!(cost <= limit, "an edit costs {cost:?}, more than {limit:?}");
     }
     server.stop();
 }
@@ -677,8 +728,6 @@ mod roof {
     /// The roof's edge, in voxels.
     const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
     const FRAME: Duration = Duration::from_millis(5);
-    /// Frames the light must hold still for the client to count as having drawn it.
-    const STILL_FRAMES: u32 = 40;
 
     fn followed() -> impl Iterator<Item = ChunkPos> {
         let span = -RADIUS..=RADIUS;
@@ -703,41 +752,35 @@ mod roof {
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
-    /// every chunk, and the light it draws has held still, at `expected` when that is known
-    /// beforehand; returns that light, and how long it took from `since` to the last change. Still,
-    /// so that no relight is left under way to count in what comes after. The step's limit counts
-    /// from the call, since the edits before it are a step of their own.
+    /// every chunk, and is at rest, so that the light it draws is that of what it holds, with no
+    /// relight left under way to count in what comes after; at `expected` when that is known
+    /// beforehand. Returns that light, and how long it took since `since` was started. The step's
+    /// limit counts from the call, since the edits before it are a step of their own.
     fn settled_light(
         client: &mut ScriptedClient,
         server: &Server,
         what: &str,
-        since: Instant,
+        since: &Stopwatch,
         expected: Option<u64>,
-    ) -> (u64, Duration) {
+    ) -> (u64, Wall) {
         // Read once, together: each read waits for the sim's next tick, and the edits are all made
         // by now.
         let columns: Vec<_> = lit_from().collect();
         let truth = support::read_together(&columns, |&column| (column, server.column_state(column)));
         let guard = HangGuard::start();
-        let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
         loop {
             client.view();
             let agreed = truth.iter().all(|&(column, state)| client.column_state(column) == Some(state))
                 && followed().all(|pos| client.mesh_version(pos).is_some());
-            let light = client.sky_light();
-            if !agreed || light != last {
-                (still, changed) = (0, Instant::now());
-            }
-            last = light;
-            still += 1;
-            if agreed && still >= STILL_FRAMES && expected.is_none_or(|expected| light.0 == expected) {
-                return (light.0, changed.duration_since(since));
+            let (at_rest, light) = (client.is_at_rest(), client.sky_light().0);
+            if agreed && at_rest && expected.is_none_or(|expected| light == expected) {
+                return (light, since.wall());
             }
             guard.check(format_args!(
-                "the client to settle after {what}: it draws light {} where {expected:?} is expected, and {} the \
-                 server's heights and a mesh of every chunk",
-                light.0,
+                "the client to settle after {what}: it draws light {light} where {expected:?} is expected, {} the \
+                 server's heights and a mesh of every chunk, and is {}at rest",
                 if agreed { "holds" } else { "does not yet hold" },
+                if at_rest { "" } else { "not " },
             ));
             std::thread::sleep(FRAME); // wall: pace
         }
@@ -751,14 +794,14 @@ mod roof {
         for pos in followed() {
             client.want(pos);
         }
-        let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now(), None);
+        let (open, _) = settled_light(&mut client, &server, "the open sky", &Stopwatch::start(), None);
         assert!(open > 0, "the surface is lit by the sky");
 
         let sent = |server: &Server| server.stats().connections[0].sent_bytes;
-        let (before, started) = (sent(&server), Instant::now());
+        let (before, started) = (sent(&server), Stopwatch::start());
         lay_roof(&server, support::rock());
-        let edited = started.elapsed();
-        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", started, None);
+        let edited = started.wall();
+        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", &started, None);
         let roof_bytes = sent(&server) - before;
         assert!(roofed < open, "the roof darkens the surface");
         assert!(
@@ -768,26 +811,23 @@ mod roof {
         assert!(client.mesh_version(ChunkPos::new(0, 2, 0)).is_none(), "no chunk of the roof is held");
 
         // The roof stands: its columns' digests are all the server says of it now.
-        let steady_before = server.stats().connections[0];
-        let until = Instant::now() + STEADY_SPAN;
-        while Instant::now() < until {
+        let (steady_before, span) = (server.stats().connections, Stopwatch::start());
+        for _ in 0..STEADY_FRAMES {
             client.view();
             std::thread::sleep(FRAME); // wall: pace
         }
-        let steady = server.stats().connections[0].sent_kbit_per_s_since(&steady_before);
+        let steady = support::busiest(&steady_before, &server.stats().connections, span.wall());
 
         // Taking the roof away lights the surface as it was.
-        let started = Instant::now();
         lay_roof(&server, AIR);
-        settled_light(&mut client, &server, "the sky open again", started, Some(open));
+        settled_light(&mut client, &server, "the sky open again", &Stopwatch::start(), Some(open));
 
         // What one edit costs the client's workers: the column's tops found anew and the chunks
         // its light reaches meshed again.
         let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
         let (columns_before, meshes_before) = jobs(&mut client);
-        let started = Instant::now();
         server.edit(VoxelPos::new(0, ROOF_Y, 0), support::rock()).expect("the edit is allowed");
-        settled_light(&mut client, &server, "one voxel of roof", started, None);
+        settled_light(&mut client, &server, "one voxel of roof", &Stopwatch::start(), None);
         let (columns_after, meshes_after) = jobs(&mut client);
         // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
         let (columns_made, meshes_made) = (
@@ -804,8 +844,8 @@ mod roof {
 
         let world = client.view().world;
         println!(
-            "roof: {} voxels in {edited:?}, the client settled {took:?} after the first; the wire carried \
-             {roof_bytes} bytes; steady {steady} kbit/s with the roof standing; the client applied {} deltas, \
+            "roof: {} voxels in {edited}, the client settled {took} after the first; the wire carried \
+             {roof_bytes} bytes; steady {steady} with the roof standing; the client applied {} deltas, \
              fetched {} columns again, held {}",
             ROOF_EDGE * ROOF_EDGE,
             world.column_edits_applied,
@@ -813,15 +853,17 @@ mod roof {
             world.columns_held,
         );
         let stats = server.stop();
-        let kbit = roof_bytes * 8 / u64::try_from(took.as_millis()).expect("millis").max(1);
+        let roof_rate = Kbit::of(roof_bytes, took);
         println!(
-            "roof: {} edits; the roof streamed at {kbit} kbit/s; {}; {} missed ticks",
+            "roof: {} edits; the roof streamed at {roof_rate}; {}; {} missed ticks",
             stats.edits_applied,
             tick_busy(&stats),
             stats.missed_ticks
         );
+        let name = if link.is_none() { "world.roof.clean" } else { "world.roof.lossy" };
+        roof_rate.report(&format!("{name}.burst"));
+        steady.report(&format!("{name}.steady"));
         assert_tick_budget(&stats, TICK_HZ);
-        assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
         if link.is_none() {
             // A clean link loses nothing, so every edit reaches the client as its column's delta, and
             // no column is fetched again: the laying desk lays no faster than the deltas keep up.
@@ -831,7 +873,6 @@ mod roof {
                 "a clean link's client applied a delta for every edit"
             );
         }
-        assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }
 
     #[test]
@@ -1366,10 +1407,11 @@ const FRAME: Duration = Duration::from_micros(16_667);
 const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// No system of the main thread takes more of its CPU in a frame (D-CBCY4M2MH23FPM7A), which the
-/// pump, timed on that CPU (`MorkTiming::Pump`), is held to here whole; a debug build is held to a
-/// frame. Judged on Linux; Windows counts this clock per scheduler tick (D-NBONQOCRU2UWE2FN).
-const PUMP_P99_LIMIT: Duration =
-    if cfg!(debug_assertions) { Duration::from_micros(16_667) } else { Duration::from_millis(3) };
+/// pump, timed on that CPU (`MorkTiming::Pump`), is held to here whole in the release build
+/// `scripts/world.sh` runs. A debug build has no limit: what a pump does follows when the workers'
+/// completions fall, which the host's scheduling decides (D-XZPKTZAKR3B25SHE). Judged on Linux;
+/// Windows counts this clock per scheduler tick (D-NBONQOCRU2UWE2FN).
+const PUMP_P99_LIMIT: Option<Duration> = if cfg!(debug_assertions) { None } else { Some(Duration::from_millis(3)) };
 
 /// The client's view distance, walked in a straight line: the chunks of each step arrive
 /// while the client draws, the pump that takes them stays within a system's share of the frame,
@@ -1471,8 +1513,10 @@ fn the_client_view_distance_walked_in_a_straight_line_holds_the_budgets() {
     assert!(world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns);
     assert!(world.chunks_let_go > 0, "the walk left chunks behind");
     assert_eq!(pump.count, pumps, "the API thread's CPU went unread on some pumps: {pump}");
-    let pump_p99 = Duration::from_micros(pump.p99_high_us);
-    assert!(pump_p99 <= PUMP_P99_LIMIT, "the pump's p99 is {pump_p99:?}: {pump}");
+    if let Some(limit) = PUMP_P99_LIMIT {
+        let pump_p99 = Duration::from_micros(pump.p99_high_us);
+        assert!(pump_p99 <= limit, "the pump's p99 is {pump_p99:?}, over {limit:?}: {pump}");
+    }
     assert_eq!(workers.out_of_pages, 0, "the session's pages hold the view distance walked");
     assert_tick_budget(&stats, TICK_HZ);
     assert!(peak_kbit <= BURST_KBIT_LIMIT, "streamed at {peak_kbit} kbit/s");

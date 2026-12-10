@@ -3,42 +3,8 @@
 # the file that reads so: a line more fails the check, and so does an entry no line uses, so this list
 # only shrinks.
 
-# 4a: rates and CPU limits. The 20 ms burst peaks, the steady spans, the low-rate stream's 500 ms
-# windows and its 2 × WINDOW, the edit cost's idle sleep, the roof's settle and roof rate, link's rate
-# and lateness.
-server/tests/scenarios/link.rs: let rate = now.sent_kbit_per_s_since(&then);
-server/tests/scenarios/link.rs: assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
-server/tests/world.rs: let mut last = (Instant::now(), self.server.stats().connections);
-server/tests/world.rs: if last.0.elapsed() >= SAMPLE_EVERY {
-server/tests/world.rs: self.peak_kbit = self.peak_kbit.max(after.sent_kbit_per_s_since(before));
-server/tests/world.rs: last = (Instant::now(), now);
-server/tests/world.rs: let until = Instant::now() + STEADY_SPAN;
-server/tests/world.rs: while Instant::now() < until {
-server/tests/world.rs: before.iter().zip(&after).map(|(before, after)| after.sent_kbit_per_s_since(before)).max().unwrap_or(0)
-server/tests/world.rs: let started = Instant::now();
-server/tests/world.rs: let mut window_started = Instant::now();
-server/tests/world.rs: if window_started.elapsed() >= WINDOW {
-server/tests/world.rs: peak = peak.max(after.sent_kbit_per_s_since(before));
-server/tests/world.rs: (last, window_started) = (now, Instant::now());
-server/tests/world.rs: println!("streamed {} chunks in {:?} at a peak of {peak} kbit/s", chunks.len(), started.elapsed());
-server/tests/world.rs: assert!(started.elapsed() > 2 * WINDOW, "the stream was too short to be paced: {:?}", started.elapsed());
-server/tests/world.rs: std::thread::sleep(Duration::from_secs(2));
-server/tests/world.rs: let ((before, ticks_before), started) = (read(&server), Instant::now());
-server/tests/world.rs: let ((after, ticks_after), took) = (read(&server), started.elapsed());
-server/tests/world.rs: let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
-server/tests/world.rs: (still, changed) = (0, Instant::now());
-server/tests/world.rs: return (light.0, changed.duration_since(since));
-server/tests/world.rs: let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now(), None);
-server/tests/world.rs: let (before, started) = (sent(&server), Instant::now());
-server/tests/world.rs: let edited = started.elapsed();
-server/tests/world.rs: let until = Instant::now() + STEADY_SPAN;
-server/tests/world.rs: while Instant::now() < until {
-server/tests/world.rs: let steady = server.stats().connections[0].sent_kbit_per_s_since(&steady_before);
-server/tests/world.rs: let started = Instant::now();
-server/tests/world.rs: let started = Instant::now();
-
 # 4a, then 6: `assert_tick_budget`'s wall half, `load_overruns` and `missed_ticks` held to none, which
-# 4a splits off and keeps for release runs until the measured run judges them, and the wall clock of
+# 4a split off and kept for release runs until the measured run judges them, and the wall clock of
 # the tick's work printed beside it, in support and in the tests that print it.
 server/tests/support/mod.rs: format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
 server/tests/support/mod.rs: assert_eq!(stats.load_overruns, 0, "the sim waited for loads the threads had not finished: {}", tick_busy(stats));
