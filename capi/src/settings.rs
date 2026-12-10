@@ -6,8 +6,8 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing, OPAQUE_UI_BACKING_PERCENT,
-    StartFailure, UiLookContent, ViewContent,
+    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing,
+    OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
@@ -37,6 +37,7 @@ pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
+pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 /// The most frames a UI script's CPU allowance looks back over: the client keeps each.
 pub const MORK_UI_MAX_WINDOW_FRAMES: u32 = 64;
 /// The least memory the UI may be drawn in: ui-test draws in exactly this at `MORK_UI_MAX_TEXT_PX`.
@@ -50,6 +51,7 @@ const _: () = {
     assert!(MORK_UI_MAX_TEXT_PX == mork_core::content::MAX_UI_TEXT_PX);
     assert!(MORK_UI_SCRIPT_BYTES == mork_core::content::MORK_UI_SCRIPT_BYTES);
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
+    assert!(MORK_CROSSHAIR_GLYPH_BYTES == mork_core::content::MORK_CROSSHAIR_GLYPH_BYTES);
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
@@ -214,9 +216,6 @@ pub struct MorkViewSettings {
     /// 1 when the last viewpoint is measured, over `measure`; 0, and `measure` all zero, when none is.
     pub measured: u8,
     pub measure: MorkMeasure,
-    /// The mark where the eyes aim, while a block is in reach and while none is.
-    pub crosshair_aimed: [f32; 3],
-    pub crosshair_unaimed: [f32; 3],
 }
 
 pub(crate) fn srgb(colour: [u8; 3]) -> [f32; 3] {
@@ -270,8 +269,6 @@ impl MorkViewSettings {
             viewpoints,
             measured: u8::from(measure.is_some()),
             measure: measure.unwrap_or_default(),
-            crosshair_aimed: srgb(content.crosshair.aimed),
-            crosshair_unaimed: srgb(content.crosshair.unaimed),
         }
     }
 }
@@ -338,9 +335,8 @@ pub struct MorkUiSettings {
     pub look: MorkUiLook,
 }
 
-/// How the client draws text, and what it draws around the script's drawing
-/// (`content::UiLookContent`): its lengths in pixels, its colours sRGB from 0 to 1, and a backing's
-/// opacity, from 0 to 1, after its colour.
+/// The look of the HUD and the UI's windows (`content::UiLookContent`): its lengths in pixels, its
+/// colours sRGB from 0 to 1, and an opacity, from 0 to 1, after the colour it is of.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MorkUiLook {
@@ -356,27 +352,116 @@ pub struct MorkUiLook {
     pub error_wrap: f32,
     pub error_colour: [f32; 3],
     pub space: f32,
+    /// The colour of the window's own lines, and of the line that says the visit completed or failed.
+    pub line_colour: [f32; 3],
+    pub visit_complete_colour: [f32; 3],
+    pub visit_failed_colour: [f32; 3],
+    pub crosshair: MorkCrosshair,
+    pub window_colours: MorkWindowColours,
+    /// The opacity a window or a button that cannot be pressed is drawn at, of what it would be.
+    pub disabled_opacity: f32,
+}
+
+/// The mark where the player's eyes aim (`content::CrosshairContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkCrosshair {
+    /// 1 when it is drawn, 0 when it is not.
+    pub shown: u8,
+    /// The text it is drawn as, NUL-terminated.
+    pub glyph: [c_char; MORK_CROSSHAIR_GLYPH_BYTES],
+    /// Its colour while a block is in reach, and while none is.
+    pub aimed: [f32; 3],
+    pub unaimed: [f32; 3],
+}
+
+/// The colours of a UI window's parts besides its backing (`content::WindowColoursContent`), each
+/// with its opacity last.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkWindowColours {
+    pub text: [f32; 4],
+    pub border: [f32; 4],
+    pub separator: [f32; 4],
+    pub title_bar: [f32; 4],
+    pub title_bar_focused: [f32; 4],
+    pub button: [f32; 4],
+    pub button_hovered: [f32; 4],
+    pub button_pressed: [f32; 4],
+    pub resize_grip: [f32; 4],
+    pub resize_grip_hovered: [f32; 4],
+    pub resize_grip_pressed: [f32; 4],
+    pub scrollbar: [f32; 4],
+    pub scrollbar_grab: [f32; 4],
+    pub scrollbar_grab_hovered: [f32; 4],
+    pub scrollbar_grab_pressed: [f32; 4],
+}
+
+/// An opacity of the look as a fraction.
+#[expect(clippy::cast_precision_loss, reason = "the content bounds each percentage to an f32's exact range")]
+fn opacity(percent: u32) -> f32 {
+    percent as f32 / OPAQUE_UI_PERCENT as f32
+}
+
+/// `colour` at `percent`, its opacity last.
+fn tinted(colour: [u8; 3], percent: u32) -> [f32; 4] {
+    let [r, g, b] = srgb(colour);
+    [r, g, b, opacity(percent)]
+}
+
+impl MorkCrosshair {
+    fn from_content(content: &CrosshairContent) -> Self {
+        let mut glyph = [0; MORK_CROSSHAIR_GLYPH_BYTES];
+        for (char, byte) in glyph.iter_mut().zip(content.glyph.bytes()) {
+            *char = c_char::from_ne_bytes([byte]);
+        }
+        Self { shown: u8::from(content.shown), glyph, aimed: srgb(content.aimed), unaimed: srgb(content.unaimed) }
+    }
+}
+
+impl MorkWindowColours {
+    fn from_content(content: &WindowColoursContent) -> Self {
+        let tint = |part: UiColourContent| tinted(part.colour, part.opacity_percent);
+        Self {
+            text: tint(content.text),
+            border: tint(content.border),
+            separator: tint(content.separator),
+            title_bar: tint(content.title_bar),
+            title_bar_focused: tint(content.title_bar_focused),
+            button: tint(content.button),
+            button_hovered: tint(content.button_hovered),
+            button_pressed: tint(content.button_pressed),
+            resize_grip: tint(content.resize_grip),
+            resize_grip_hovered: tint(content.resize_grip_hovered),
+            resize_grip_pressed: tint(content.resize_grip_pressed),
+            scrollbar: tint(content.scrollbar),
+            scrollbar_grab: tint(content.scrollbar_grab),
+            scrollbar_grab_hovered: tint(content.scrollbar_grab_hovered),
+            scrollbar_grab_pressed: tint(content.scrollbar_grab_pressed),
+        }
+    }
 }
 
 impl MorkUiLook {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "the content bounds each length and percentage to an f32's exact range"
-    )]
+    #[expect(clippy::cast_precision_loss, reason = "the content bounds each length to an f32's exact range")]
     fn from_content(content: &UiLookContent) -> Self {
         let px = |px: u32| px as f32;
-        let [r, g, b] = srgb(content.backing_colour);
-        let backing = |percent: u32| [r, g, b, percent as f32 / OPAQUE_UI_BACKING_PERCENT as f32];
         Self {
             text: px(content.text_px),
-            window_backing: backing(content.window_backing_opacity_percent),
-            line_backing: backing(content.line_backing_opacity_percent),
+            window_backing: tinted(content.backing_colour, content.window_backing_opacity_percent),
+            line_backing: tinted(content.backing_colour, content.line_backing_opacity_percent),
             first_window: px(content.first_window_px),
             window_cascade: px(content.window_cascade_px),
             error_margin: px(content.error_margin_px),
             error_wrap: px(content.error_wrap_px),
             error_colour: srgb(content.error_colour),
             space: px(content.space_px),
+            line_colour: srgb(content.line_colour),
+            visit_complete_colour: srgb(content.visit_complete_colour),
+            visit_failed_colour: srgb(content.visit_failed_colour),
+            crosshair: MorkCrosshair::from_content(&content.crosshair),
+            window_colours: MorkWindowColours::from_content(&content.window_colours),
+            disabled_opacity: opacity(content.disabled_opacity_percent),
         }
     }
 }
@@ -434,13 +519,34 @@ mod tests {
         let folder = mork_test_support::content::compiled("base");
         let mut content = ClientUi::load(&folder).expect("the base UI content loads").ui.look;
         content.backing_colour = [255, 0, 51];
-        content.window_backing_opacity_percent = OPAQUE_UI_BACKING_PERCENT;
+        content.window_backing_opacity_percent = OPAQUE_UI_PERCENT;
         content.line_backing_opacity_percent = 0;
         let look = MorkUiLook::from_content(&content);
         assert_eq!(bits(look.window_backing), bits([1.0, 0.0, 0.2, 1.0]));
         assert_eq!(bits(look.line_backing), bits([1.0, 0.0, 0.2, 0.0]));
         content.line_backing_opacity_percent = 75;
         assert_eq!(bits(MorkUiLook::from_content(&content).line_backing), bits([1.0, 0.0, 0.2, 0.75]));
+    }
+
+    /// The look of the compiled set `set`, as the client is handed it.
+    fn look(set: &str) -> MorkUiLook {
+        MorkUiSettings::load(&mork_test_support::content::compiled(set)).expect("the set's UI content loads").0.look
+    }
+
+    fn glyph(crosshair: &MorkCrosshair) -> Vec<u8> {
+        crosshair.glyph.iter().map(|char| char.to_ne_bytes()[0]).take_while(|byte| *byte != 0).collect()
+    }
+
+    #[test]
+    fn a_mod_turns_the_crosshair_off_or_changes_its_shape_in_the_look() {
+        let base = look("base");
+        assert_eq!((base.crosshair.shown, glyph(&base.crosshair)), (1, b"+".to_vec()));
+        let off = look("crosshair-off");
+        assert_eq!(off.crosshair.shown, 0);
+        assert_eq!(off.window_colours, base.window_colours, "the mod changes the crosshair alone");
+        let shape = look("crosshair-shape");
+        assert_eq!((shape.crosshair.shown, glyph(&shape.crosshair)), (1, b"[+]".to_vec()));
+        assert_ne!(shape.crosshair.aimed, base.crosshair.aimed);
     }
 
     #[test]

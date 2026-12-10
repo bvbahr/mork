@@ -52,17 +52,6 @@ pub struct ViewContent {
     pub light: LightCurveContent,
     pub actor_light: ActorLightContent,
     pub camera: CameraContent,
-    pub crosshair: CrosshairContent,
-}
-
-/// The mark at the middle of the picture, where the player's eyes aim.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct CrosshairContent {
-    /// sRGB, while a block is in reach.
-    pub aimed: [u8; 3],
-    /// sRGB, while none is.
-    pub unaimed: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]

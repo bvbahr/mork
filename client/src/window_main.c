@@ -178,8 +178,6 @@ static void init(void)
 /* The visit's state and log over the world, in the frame ui_window_update began. */
 static void draw_text(const MorkView *view)
 {
-    static const float COMPLETE[3] = { 110 / 255.0f, 230 / 255.0f, 110 / 255.0f };
-    static const float FAILED[3] = { 240 / 255.0f, 90 / 255.0f, 90 / 255.0f };
     ScreenText text = screen_text_begin(&app.ui.look);
     screen_text_line(&text, "mork: C + sokol client, Rust core over QUIC");
     screen_text_gap(&text);
@@ -200,7 +198,7 @@ static void draw_text(const MorkView *view)
     }
     if (visit_done(&app.visit)) {
         screen_text_gap(&text);
-        screen_text_colour(&text, app.visit.ok ? COMPLETE : FAILED);
+        screen_text_colour(&text, app.visit.ok ? app.ui.look.visit_complete_colour : app.ui.look.visit_failed_colour);
         screen_text_line(&text, "visit %s", app.visit.ok ? "complete" : "FAILED");
     }
 }
@@ -225,10 +223,10 @@ static bool playing(const MorkView *view)
     return app.visit.stage == VISIT_LISTEN && view->player.tick > 0;
 }
 
-/* The mark at the middle of the picture, where the eyes aim: bright while a block is in reach. */
+/* The look's crosshair, where the eyes aim, in its colour for whether a block is in reach. */
 static void draw_crosshair(void)
 {
-    screen_text_mark("+", app.dig.aim.hits ? app.settings.view.crosshair_aimed : app.settings.view.crosshair_unaimed);
+    screen_text_crosshair(&app.ui.look, app.dig.aim.hits);
 }
 
 /* The camera of a run for play in the player's eyes once the player is in the world, and of any
