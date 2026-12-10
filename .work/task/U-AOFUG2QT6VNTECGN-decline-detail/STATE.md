@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-MXTSFWNDMKIC4E7Y
 owner:
   - BR
@@ -90,6 +90,7 @@ Per reason (`server/tests/scenarios/handshake.rs` unless named):
   Both fixed: `visit_log` keeps the detail unshown, and the tests above. CI: run 48452868543 on 97219e12, linux
   and windows green; its log has "ok: full server", "ok: declined join" and "unit-test: 28 checks, 0 failed" (linux
   and asan).
+- pi verify after the fixes: Must 1 resolved; Must 2 resolved by the criteria restated to the coverage it found; merged to main in 686f088f, main's changes since the branch's CI were docs only
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -98,18 +99,18 @@ Per reason (`server/tests/scenarios/handshake.rs` unless named):
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-WKXBE4UQWRSC7MZS gains refs to `core/src/protocol.rs#MorkDeclineDetail`,
+- [x] decision: D-WKXBE4UQWRSC7MZS gains refs to `core/src/protocol.rs#MorkDeclineDetail`,
   `server/src/session.rs#log_decline` and `client/src/visit_log.c#visit_log_declined`; its consequence "Existing reasons gain
   their detail" is done for the declines.
-- [ ] decision: D-HH3NYQT5LVTDT3SP, D-4AKEMTYWHOHIXSMO and D-4Y4EBIKXBMFBDA77 name the ALPN `mork/handshake2`;
+- [x] decision: D-HH3NYQT5LVTDT3SP, D-4AKEMTYWHOHIXSMO and D-4Y4EBIKXBMFBDA77 name the ALPN `mork/handshake2`;
   it is `mork/handshake3` now, as `Declined` carries the detail. D-HH3NYQT5LVTDT3SP's "the client then joins or
   declines with a code" becomes "with a code and its detail".
-- [ ] backlog: task 5 (content-fetch) sends `AssetPackMissing` and `ContentUnusable` through
+- [x] backlog: task 5 (content-fetch) sends `AssetPackMissing` and `ContentUnusable` through
   `mork_core_decline_join`, which then needs a detail of the failure: the content calls' `why` holds the client's
   own paths (`capi/src/actors.rs#kind_files`), which the server's log should not get, so the detail it sends is
   made apart from the `why`; and `ContentMismatch` gives the announced and the sent identities as
   `announcement.rs#digests` does.
-- [ ] backlog: the server's other lines for an operator (its start-up lines and its counters, `server/src/main.rs`)
+- [x] backlog: the server's other lines for an operator (its start-up lines and its counters, `server/src/main.rs`)
   are printed by the binary, while the library logs through `ServerOptions::log`; a later failure path an
   operator meets logs through the same function.
 - perf: no performance surface on a hot path: a detail is made only when a join is declined, into a fixed
@@ -124,3 +125,4 @@ Per reason (`server/tests/scenarios/handshake.rs` unless named):
 - 2026-12-10 CI green on both jobs (run 48448696175)
 - 2026-12-10 pi: fix first; the detail kept off screen (visit_log), the client's log read per reason
 - 2026-12-10 lead: criteria restated to the coverage pi verified (real binaries where producible, composed otherwise) and the two reasons task 5 sends deferred to it; pi verify: no code defect
+- 2026-12-10 phase execute → finalize

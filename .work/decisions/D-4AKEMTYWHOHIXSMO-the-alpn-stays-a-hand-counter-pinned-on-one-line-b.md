@@ -13,7 +13,7 @@ refs:
 # D-4AKEMTYWHOHIXSMO The ALPN stays a hand counter, pinned on one line beside a fold of the layout it names, as WORLDGEN_VERSION is
 
 ## Context
-The ALPN (mork/handshake2) names the layout of Hello, Declined and the start of Announce. Its test pinned the ALPN on a line apart from the layout's, so two branches that bumped it to the same name for different layouts merged cleanly (a git experiment, task/alpn-identity).
+The ALPN (mork/handshake3 since Declined carries its detail, task/decline-detail) names the layout of Hello, Declined and the start of Announce. Its test pinned the ALPN on a line apart from the layout's, so two branches that bumped it to the same name for different layouts merged cleanly (a git experiment, task/alpn-identity).
 
 ## Decision
 - The ALPN stays a counter.
