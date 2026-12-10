@@ -13,6 +13,7 @@
 #   - on a line that ends in the marker `// wall: <use>` (`/* wall: <use> */` in C), or under a
 #     comment line that is only that marker, where <use> is
 #       guard      a wait's limit, or a lower bound on a timer the code owns, which load only makes safer
+#                  or whose margin its comment names
 #       pace       a sleep that spaces frames or ticks and decides no outcome
 #       synthetic  an `Instant::now()` that only anchors synthetic instants (Rust)
 #       count      a count no clock decides: a wall statistic's samples, or events of a run that

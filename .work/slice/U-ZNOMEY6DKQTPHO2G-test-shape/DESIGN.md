@@ -73,14 +73,17 @@ The owner's concern (chat, 2026-12-10) is that a rule alone won't hold, because 
   - the `tests/` directories, `*/tests.rs` and the C test sources (`client/src/*_test*.c`, `ui_test_main.c`);
   - every `*.rs` under a `src/`, from its first `#[cfg(test)]` line on, so a test module added later is covered without a list (R2-4).
 
-  Each hit must be in support's helpers or on a line marked `// wall: guard`, `pace`, `ceiling` or `synthetic`:
+  Each hit must be in support's helpers or on a line marked `// wall: guard`, `pace`, `synthetic` or `count` (in C, `/* wall: guard */`, `pace` or `report`):
 
   | Marker | What it marks |
   |---|---|
-  | `guard` | a wait limit, or a lower bound on a timer the code owns (a timer never fires early); the pacer smoke check's derived bound, if step 4a derives one, and no empirical slack (C4b) |
+  | `guard` | a wait limit, or a lower bound on a timer the code owns (a timer never fires early), with its margin named where load could close it; the pacer smoke check's derived bound, if step 4a derives one, and no empirical slack (C4b) |
   | `pace` | a sleep that only spaces frames or ticks and decides no outcome |
-  | `ceiling` | only if owner question 7 keeps whole-phase ceilings (its option keep-phase): an upper bound on a rate over a whole phase (see below) |
   | `synthetic` | an `Instant::now()` used only as the origin of synthetic instants |
+  | `count` | a count no clock decides, read after the event that ends it: a wall statistic's samples (link.rs's `busy_wall.count() == ticks`), or events of a stepped run (sim.rs's `load_overruns`, the loads the sim waited for) |
+  | `report` | C only, which has no `Wall`: a reading that is only printed |
+
+  The owner chose pacer-check for question 7, so there is no `ceiling`. Rust has no marker yet for a wall statistic that is only printed (support's `tick_busy`, step 5's `scenario::world`): the owner's open question on `players_limit` (a `measure` marker or not) decides it, in step 5.
 
   Until steps 4 and 5 remove them, the known outcome-deciding windows are listed in `.config/wall-windows.txt`, which the check accepts. Criterion 2 includes that list being empty (R1-15).
 

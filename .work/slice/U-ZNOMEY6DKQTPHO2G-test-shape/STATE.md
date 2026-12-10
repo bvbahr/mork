@@ -68,7 +68,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-PLAN step 3, growth gated and visible. The owner's two calls from step 2 (the count and report markers; who moves players_limit's window) are on drive-calls/2026-12-10-test-shape-markers (dert shelf); they do not block step 3. Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
+PLAN step 3, growth gated and visible. The owner's call on players_limit (who moves its window, and a `measure` marker or not) is on drive-calls/2026-12-10-test-shape-markers (dert shelf); it does not block step 3, and step 5 waits on it. Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -128,3 +128,4 @@ PLAN step 3, growth gated and visible. The owner's two calls from step 2 (the co
 - 2026-12-10 design pass 4b: a second check of the sheet (4 agree, 4 with changes): the pacer check named a timing smoke check with matched events and a derived bound, coverage cursors per scenario that void, branch and bisect runs never move, the skip's exclusions narrowed to records and docs, a miss on deb15's first counted run left to the owner's review; the sheet rewritten to match
 - 2026-12-10 owner's answers (drive-calls/2026-12-10-test-shape, all as recommended): decision accept ("this works as long as we're pre-pre-alpha"); results-store shelf ("tracked": the dert shelf's git repo, synced to its origin); ci-105 keep; regression flag-rerun ("but we must also have a mechanism to evaluate if we actually need to move the limits"); cpu-limits max-3x; criterion-5 reword; cadence daily; rate-ceilings pacer-check. Criteria 1, 2 and 5 reworded to match; hold released; the lead records the decision and its amendments on main
 - 2026-12-10 PLAN step 2 done: the guards at `HANG_GUARD` with progress in 13 waits, `Wall` on every measuring helper (walk.rs:172's assertion gone), the test servers' join and idle patience at 30 s, the wall check in check.sh with its allowlist; the decision's refs move to test-support/src/wall.rs (`#HANG_GUARD`, `#Wall`), for the lead to apply on main
+- 2026-12-10 the lead settled the markers (an independent check of drive-calls/2026-12-10-test-shape-markers): `count` and `report` stay, as the decision allows counts read after an event and printed figures; DESIGN's marker table matches the check (no `ceiling`, the owner chose pacer-check); sim.rs's slow-builder guard names its margin (a tick of 8 to 30 µs against the builder's 3 ms a load); a marker for a printed Rust wall statistic waits on the owner's players_limit answer, in step 5; step 5 leaves the allowlist's "4a, then 6" section for step 6
