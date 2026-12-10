@@ -468,9 +468,9 @@ const FETCHED: &str = "test-skewed";
 /// how far its net runtime's heap moves between joins that do the same.
 const CACHED_JOINS: usize = 5;
 /// Rounds of clients asking a server for its content, each a connection that asks and leaves.
-const FETCH_ROUNDS: usize = 6;
+const FETCH_ROUNDS: usize = 3;
 const FETCHES_A_ROUND: usize = 4;
-const SETTLED_FOR: Duration = Duration::from_millis(250);
+const SETTLED_FOR: Duration = Duration::from_millis(100);
 const SETTLE_WITHIN: Duration = Duration::from_secs(10);
 
 /// The client's net runtime holds what a connection holds once it is welcomed, whatever the join's
@@ -555,13 +555,24 @@ fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
     let payload = server.served.payload().len();
     let mut ended = 0;
+    let address = server.local_addr();
+    // A round's fetches at once, each its own connection that asks and leaves, so that the round
+    // waits out one connection's draining and not each in turn.
     let mut round = || {
-        for _ in 0..FETCHES_A_ROUND {
-            let stage = runtime.block_on(want_content(server.local_addr(), &Player::new().key(), 1));
-            let stage = stage.expect("the content stage");
-            assert_eq!(stage.payloads, [payload]);
-            runtime.block_on(stage.leave());
-        }
+        runtime.block_on(async {
+            let mut fetches = tokio::task::JoinSet::new();
+            for _ in 0..FETCHES_A_ROUND {
+                let player = Player::new().key();
+                fetches.spawn(async move {
+                    let stage = want_content(address, &player, 1).await.expect("the content stage");
+                    assert_eq!(stage.payloads, [payload]);
+                    stage.leave().await;
+                });
+            }
+            while let Some(fetched) = fetches.join_next().await {
+                fetched.expect("a fetch did not panic");
+            }
+        });
         ended += FETCHES_A_ROUND as u64;
         wait_for("the round's sessions to end", || server.server.stats(), |stats| stats.sessions_ended_lost == ended);
         settled(Group::Network)

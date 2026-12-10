@@ -222,7 +222,17 @@ struct Welcomed {
 async fn hello(
     address: SocketAddr,
     player: &Credential,
+    transport: TransportConfig,
+) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
+    hello_speaking(address, player, transport, PROTOCOL_DIGEST).await
+}
+
+/// `hello`, saying it speaks the protocol of `protocol_digest`.
+async fn hello_speaking(
+    address: SocketAddr,
+    player: &Credential,
     mut transport: TransportConfig,
+    protocol_digest: u64,
 ) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
     let failed = |_| Failure(MorkFailure::Connect);
     let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
@@ -233,8 +243,22 @@ async fn hello(
     let connection =
         endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
     let (mut send, recv) = connection.open_bi().await?;
-    write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut Vec::new()).await?;
+    write_message(&mut send, &Message::Hello { protocol_digest }, &mut Vec::new()).await?;
     Ok((connection, send, recv, endpoint))
+}
+
+/// Says hello to the server at `address` as `player`, speaking the protocol of `protocol_digest`,
+/// on a control stream whose receive window is closed: the server can send it nothing, neither an
+/// announcement nor a decline, and only its own patience ends the connection.
+pub async fn hello_taking_nothing(
+    address: SocketAddr,
+    player: &Credential,
+    protocol_digest: u64,
+) -> Result<AtContentStage, Failure> {
+    let mut transport = TransportConfig::default();
+    transport.stream_receive_window(VarInt::from_u32(0));
+    let (connection, send, recv, endpoint) = hello_speaking(address, player, transport, protocol_digest).await?;
+    Ok(AtContentStage { connection, _streams: (send, recv), endpoint, payloads: Vec::new() })
 }
 
 /// Says hello and joins the server at `address` as `player`, on a connection with `transport`.

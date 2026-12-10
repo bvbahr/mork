@@ -46,7 +46,11 @@ stage), and DESIGN part 5's scenarios run against a real server (`server/tests/s
 The full suite passes (two world tick-timing tests failed under load and pass alone) and the perf line is
 measured on the reference machine. A review's findings are fixed: a connection's place among the joins in flight
 is bounded through its hello and its payload's send by `content_patience_ms`. Main (f5b14522) is merged in and the
-wire re-pinned. Next: CI on linux and windows, then the lead's review and merge.
+wire re-pinned. A second review's findings are fixed: the announcement's send and a server's decline are within
+the join's bound, the server reads only a client's tags, every decline-carrying failure has a path-free detail of
+its own, the C client retries a full queue at its content stage; the suite's time this unit adds is cut from about
+18 s to about 6 s of test time. Next: CI on linux and windows within its budget, then the lead's review and
+merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -104,6 +108,22 @@ wire re-pinned. Next: CI on linux and windows, then the lead's review and merge.
   run after another worktree's suite had ended; the steps after the rust tests all ok; `scripts/walkers.sh` and
   `scripts/action.sh` with MORK_SOFTWARE_RENDER=1 exit 0, their shots showing the six gaits and a block broken
   between `quarter` and `quarter-later`.
+- Second review (after d4d80e12): the five stalled-peer scenarios are one,
+  `a_connection_that_stalls_its_join_anywhere_is_let_go_after_a_patience_and_its_place_freed`: a silent
+  connection, two peers with a receive window of 0 (one of this protocol, unannounced; one of another, undeclined),
+  one that never reads its payload and one that never answers, each let go within a patience with its own log
+  line, then a client joins; 1.1 s, and without the fix (HEAD's `session.rs` and `net/server.rs`) it fails at 11 s,
+  the unannounced peer never let go. `a_decline_under_the_default_content_folder_name_tells_its_detail_whole`
+  (C API, content folder `content` by its relative name) keeps "content_block_budget_kib" whole. Core and C API
+  409/409; scenarios and allocation 58/58; the C API 54/54; the allocation fetch tests five runs in five.
+- The suite's time (nextest per-test sums on deb15, main f5b14522 against the branch, three binaries): main 61.1 s
+  at load 4 to 24, the branch 76.4 s at load 13 to 19, of which the branch's new tests 10.9 s and main's tests
+  4.4 s slower, spread thinly (load); at load about 10 the new tests sum to about 5.7 s (cache.rs 2.5, the
+  allocation fetch tests 1.2 and 1.9, the C API's new 0.3), from about 18 s before the cuts: the stalled peers
+  folded into one scenario whose server declines within the join's bound (2.1 s to 1.1), the allocation tests'
+  settling 100 ms and their fetches four at once, three measured rounds. A connection closed without waiting out
+  its draining was tried and dropped: the next round's connections then overlap the last's on the server, whose
+  heap steps 166 KB.
 - The perf line: `mise run deploy U-5JJYJFLI2AKXQB5K client-test` at 6a365cb438 (exit 0; logs under
   `$MORK_OUT/deploy/U-5JJYJFLI2AKXQB5K-6a365cb438/client-test/`), one visit each, client-test being evidence and
   not a quiet-host measurement.
@@ -131,9 +151,22 @@ wire re-pinned. Next: CI on linux and windows, then the lead's review and merge.
   join's, and the first one's quinn state (about 3 MB on the client's runtime) drains a while after its close: a
   heap measured across joins compares joins of a player who already trusts the server, from a settled heap
   (`server/tests/allocation.rs#a_join_with_a_fetch_leaves_no_net_heap_on_the_client`).
-- [ ] decision: `content_patience_ms` bounds a connection's whole time before its content stage ends, its
-  hello included, from its arrival: one bound for every way a connection holds a `joins_in_flight` place, and no
-  new setting (text in the scratch dir: `decision-hello-patience.md`).
+- [ ] decision: `content_patience_ms` bounds a connection's whole join. Context: the server takes a
+  `capacity.joins_in_flight` permit at accept, before establishment and the hello; neither had a deadline of the
+  app's, and the listener's idle timeout ends only a silent transport, so a peer that keeps its connection alive
+  and never opens its control stream, never says hello, or takes no bytes of the announcement held a place
+  indefinitely, and enough of them shut every join out. Decision: one patience from the connection's arrival
+  through establishment, the hello and the announcement's send (`server/src/session.rs#serve_session`, `join`);
+  the content stage keeps its own from the announcement, the payload's send within it; a decline's send is within
+  `DECLINE_PATIENCE` and, at the hello, the join's bound, whichever ends first (`Session::decline`). Alternatives:
+  a `hello_patience_ms` (a knob nobody would set apart: a hello is one round trip); taking the permit after the
+  hello (the gate bounds connections, and an unbounded phase before it would still hold a resource without a
+  limit). Consequence: a stalled connection holds its place at most two patiences, each within
+  MAX_CONTENT_PATIENCE_MS, and no new setting.
+- [ ] learning: a test peer on a current-thread tokio runtime is driven only inside `block_on`: a hello or
+  `ContentWant` written in one `block_on` stays in quinn's buffers until the next, so a stalled-peer scenario on
+  one tests the wrong stall (the server saw no control stream, not a window of 0) and passes without the fix. Run
+  such peers on a multi-thread runtime of one worker (`server/tests/scenarios/cache.rs#peer_runtime`).
 - [ ] backlog: two worktrees' `mise run test` at once share `$MORK_BUILD/<hash>/run/measure-test`, and each
   one's fake deploy tramples the other's (`budget_run_measures: 'client-test' is not one of bundle-run.sh's runs`,
   exit 2 where 1 or 5 is wanted): the measurement glue fails for both, and passes when run once the other's
@@ -160,3 +193,6 @@ wire re-pinned. Next: CI on linux and windows, then the lead's review and merge.
   forced; the allocation tests' bounds against settled baselines
 - 2026-12-10 merged main (f5b14522): the protocol re-pinned on the merged wire, the headless client walks and
   builds and holds content
+- 2026-12-10 second review: the announcement's and the decline's sends under the join's bound, the stalled
+  peers one scenario, client tags only, path-free decline details, the C client's content stage through a full
+  queue; the suite's added time cut

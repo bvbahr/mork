@@ -32,9 +32,9 @@ enum Joined {
 }
 
 /// Serves a connection, holding its place among the joins in flight until its join is answered.
-/// A connection that has not said hello within `content_patience_ms` of its arrival is let go, as
-/// one whose content stage ran out of it is: a peer that keeps a connection alive and says
-/// nothing holds no place for longer.
+/// A connection that has not said hello and taken the announcement within `content_patience_ms`
+/// of its arrival is let go, as one whose content stage ran out of it is: a peer that keeps a
+/// connection alive and says nothing, or reads nothing, holds no place for longer.
 pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight) {
     let shared = in_flight.0.clone();
     let patience_ms = shared.options.content.content_patience_ms;
@@ -89,9 +89,17 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
     let client_digest = hello?;
     let server_digest = announcement.protocol_digest;
     if let Some((reason, detail)) = MorkAnnouncement::protocol_disagreement(client_digest, server_digest) {
-        return Ok(decline(session, shared, reason, detail).await);
+        return Ok(decline(session, shared, reason, detail, Some(hello_by)).await);
     }
-    session.announce(announcement).await?;
+    let Ok(announced) = timeout_at(hello_by, session.announce(announcement)).await else {
+        (shared.options.log)(format_args!(
+            "join of {} given up: the announcement not taken within content_patience_ms, {} ms",
+            session.player(),
+            shared.options.content.content_patience_ms
+        ));
+        return Ok(Joined::GivenUp);
+    };
+    announced?;
     if let Some(answered) = content_stage(session, shared).await? {
         return Ok(answered);
     }
@@ -116,7 +124,7 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
             shared.options.content.join_patience_ms
         )),
     };
-    Ok(decline(session, shared, Decline::ServerFull, full).await)
+    Ok(decline(session, shared, Decline::ServerFull, full, None).await)
 }
 
 /// The join's content stage on the server's side: answers one `ContentWant` with the shared
@@ -126,9 +134,9 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
 async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<Joined>, Failure> {
     let patience_ms = shared.options.content.content_patience_ms;
     let deadline = Instant::now() + Duration::from_millis(u64::from(patience_ms));
-    let given_up = |session: &Session| {
+    let given_up = |session: &Session, why: &str| {
         (shared.options.log)(format_args!(
-            "join of {} given up: neither a join nor a decline within content_patience_ms, {patience_ms} ms",
+            "join of {} given up: {why} within content_patience_ms, {patience_ms} ms",
             session.player()
         ));
         Ok(Some(Joined::GivenUp))
@@ -136,7 +144,7 @@ async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<
     let mut sent = false;
     loop {
         let Ok(message) = timeout_at(deadline, session.next_message()).await else {
-            return given_up(session);
+            return given_up(session, "neither a join nor a decline");
         };
         match message? {
             Message::Join => return Ok(None),
@@ -148,7 +156,7 @@ async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<
                 sent = true;
                 let Ok(sent_bytes) = timeout_at(deadline, session.send_shared_content(shared.payload.clone())).await
                 else {
-                    return given_up(session);
+                    return given_up(session, "the content not taken");
                 };
                 let bytes = sent_bytes?;
                 shared.stats.content_sent(u64::try_from(bytes).expect("a message's length is a u64"));
@@ -158,10 +166,17 @@ async fn content_stage(session: &mut Session, shared: &Shared) -> Result<Option<
     }
 }
 
-/// Declines the join for `reason`, telling the client what differed, and logs it.
-async fn decline(session: &mut Session, shared: &Shared, reason: Decline, detail: MorkDeclineDetail) -> Joined {
+/// Declines the join for `reason`, telling the client what differed, and logs it; the telling is
+/// within the join's bound `by` when given (`Session::decline`).
+async fn decline(
+    session: &mut Session,
+    shared: &Shared,
+    reason: Decline,
+    detail: MorkDeclineDetail,
+    by: Option<Instant>,
+) -> Joined {
     log_decline(shared, session.player(), "server", reason, detail);
-    session.decline(reason, detail).await;
+    session.decline(reason, detail, by).await;
     Joined::Declined(reason)
 }
 

@@ -11,9 +11,9 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ContentCache, ContentOrigin, MAX_CONTENT_PATIENCE_MS, MAX_SHARED_CONTENT_BYTES};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::net::MorkFailure;
-use mork_core::net::test_peers::{connect_silently, want_content, want_content_unread};
+use mork_core::net::test_peers::{connect_silently, hello_taking_nothing, want_content, want_content_unread};
 use mork_core::net::trust::Credential;
-use mork_core::protocol::{CloseCode, Decline, Message};
+use mork_core::protocol::{CloseCode, Decline, Message, PROTOCOL_DIGEST};
 use mork_test_support::{Scratch, assets};
 
 use crate::support::{
@@ -351,75 +351,71 @@ fn a_server_sends_only_its_shared_files_never_its_local_ones_or_its_ui() {
     );
 }
 
-#[test]
-fn a_client_that_never_joins_is_let_go_after_the_content_patience_and_its_place_freed() {
-    let patience = mork_core::content::MIN_CONTENT_PATIENCE_MS;
-    let server = start_server_of(OTHER, |mut content| {
-        content.content_patience_ms = patience;
-        content.capacity.joins_in_flight = 1;
-        content
-    });
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-    let lingerer = Credential::generate();
-    let started = Instant::now();
-    let stage = runtime.block_on(want_content(server.local_addr(), &lingerer, 1)).expect("the content stage");
-    assert_eq!(stage.payloads, vec![server.served.payload().len()]);
-
-    // The only place between announcement and admission is the lingerer's until it is let go.
-    let mut client = ScriptedClient::start(None);
-    client.enter(server.local_addr());
-    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "the place was freed only after the patience");
-    server_log_line(&[&lingerer.fingerprint().to_string(), "given up", "content_patience_ms"]);
-    assert!(runtime.block_on(stage.closed()).is_some(), "the lingerer's connection was closed");
-    assert!(patience < MAX_CONTENT_PATIENCE_MS);
+/// A runtime for misbehaving peers that goes on running them between the test's own waits: their
+/// connections are driven, their pings sent and their writes flushed while the test does other
+/// things, as a real peer's would be. A runtime on the test's thread would leave them frozen in
+/// between, and what they wrote last unsent.
+fn peer_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime")
 }
 
-/// A stream window that takes the announcement but not the payload after it. Whether the server's
-/// transport buffers the payload past it, as quinn does now, or waits on the client's window, the
-/// stalled client's place is freed after the patience: the send is under it too.
+/// A stream window that takes the announcement but not the payload after it: the server's send of
+/// the payload waits on the client's window, under the content's patience.
 const STALLED_WINDOW: u32 = 1024;
 
+/// How long the server may take to close a stalled peer's connection: past both patiences, the
+/// content's of a second here and the decline's of two, with room for a loaded host.
+const LET_GO_WITHIN: Duration = Duration::from_secs(10);
+
+/// Every way a connection can stall its join holds its place among the joins in flight only for a
+/// patience: one that never says hello, one that says hello and takes no bytes, so that neither
+/// the announcement nor a decline can be sent it, one that asks for the content and never reads
+/// it, and one that takes the content and never joins. They stall together, one place each, on
+/// one server, so that the scenario takes the longest patience once and not each in turn.
 #[test]
-fn a_client_that_asks_for_the_content_and_never_reads_it_is_let_go_after_the_content_patience() {
+fn a_connection_that_stalls_its_join_anywhere_is_let_go_after_a_patience_and_its_place_freed() {
     let patience = mork_core::content::MIN_CONTENT_PATIENCE_MS;
     let server = start_server_of(OTHER, |mut content| {
         content.content_patience_ms = patience;
-        content.capacity.joins_in_flight = 1;
+        content.capacity.joins_in_flight = 5;
         content
     });
+    assert!(patience < MAX_CONTENT_PATIENCE_MS);
     assert!(server.served.payload().len() > 2 * STALLED_WINDOW as usize, "the payload does not fit the window");
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-    let stalled = Credential::generate();
+    let address = server.local_addr();
+    let runtime = peer_runtime();
+    let [silent, unannounced, undeclined, unread, lingering] = std::array::from_fn(|_| Credential::generate());
     let started = Instant::now();
-    let stage =
-        runtime.block_on(want_content_unread(server.local_addr(), &stalled, STALLED_WINDOW)).expect("the stage");
-
-    let mut client = ScriptedClient::start(None);
-    client.enter(server.local_addr());
-    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "the place was freed only after the patience");
-    server_log_line(&[&stalled.fingerprint().to_string(), "given up", "content_patience_ms"]);
-    // Closed, by whatever code reaches a client whose stream still holds unread bytes.
-    runtime.block_on(stage.closed());
-}
-
-#[test]
-fn a_connection_that_never_says_hello_is_let_go_after_the_content_patience() {
-    let patience = mork_core::content::MIN_CONTENT_PATIENCE_MS;
-    let server = start_server_of(OTHER, |mut content| {
-        content.content_patience_ms = patience;
-        content.capacity.joins_in_flight = 1;
-        content
+    let silent = runtime.block_on(connect_silently(address, &silent)).expect("connected");
+    let stalled = runtime.block_on(async {
+        [
+            (hello_taking_nothing(address, &unannounced, PROTOCOL_DIGEST).await.expect("hello"), &unannounced),
+            (hello_taking_nothing(address, &undeclined, PROTOCOL_DIGEST ^ 1).await.expect("hello"), &undeclined),
+            (want_content_unread(address, &unread, STALLED_WINDOW).await.expect("the stage"), &unread),
+            (want_content(address, &lingering, 1).await.expect("the stage"), &lingering),
+        ]
     });
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-    let started = Instant::now();
-    let silent = runtime.block_on(connect_silently(server.local_addr(), &Credential::generate())).expect("connected");
+    assert_eq!(stalled[3].0.payloads, vec![server.served.payload().len()]);
 
+    let silent_closed = runtime.block_on(async { tokio::time::timeout(LET_GO_WITHIN, silent.closed()).await });
+    assert!(silent_closed.is_ok(), "the silent connection was let go");
+    for (peer, player) in &stalled {
+        let closed = runtime.block_on(async { tokio::time::timeout(LET_GO_WITHIN, peer.closed()).await });
+        assert!(closed.is_ok(), "{} was let go", player.fingerprint());
+    }
+    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "each was let go only after a patience");
+    server_log_line(&["a connection let go", "no control stream", "content_patience_ms"]);
+    let given_up = |player: &Credential, why: &str| {
+        server_log_line(&[&player.fingerprint().to_string(), "given up", why, "content_patience_ms"]);
+    };
+    given_up(&unannounced, "the announcement not taken");
+    given_up(&unread, "the content not taken");
+    given_up(&lingering, "neither a join nor a decline");
+    server_log_line(&[&undeclined.fingerprint().to_string(), "declined by the server for protocol_digest"]);
+    // Every place is free again: a client joins, and no session was started for the silent one.
     let mut client = ScriptedClient::start(None);
-    client.enter(server.local_addr());
-    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "the place was freed only after the patience");
-    server_log_line(&["a connection let go", "content_patience_ms"]);
-    runtime.block_on(silent.closed());
-    assert_eq!(server.server.stats().sessions_ended_lost, 0, "no session was started for it");
+    client.enter(address);
+    assert_eq!(client.view().state, MorkConnState::Connected);
 }
 
 #[test]

@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::timeout_at;
 
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
 use super::tls::server_config;
 use super::trust::{Credential, Fingerprint};
-use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, write_message};
+use super::{Failure, MorkFailure, close, read_frame_if, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
 use crate::movement::MoveInput;
@@ -157,6 +157,30 @@ impl Meter {
     }
 }
 
+/// Whether a client sends messages of `tag` on its control stream: any other is a breach, refused at
+/// its tag byte before its body is read, so that no client has the server buffer a message, a
+/// payload of `SharedContent` among them, that it would only refuse.
+fn a_client_sends(tag: Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Hello
+            | Tag::Bye
+            | Tag::Want
+            | Tag::Unwant
+            | Tag::WantColumn
+            | Tag::UnwantColumn
+            | Tag::Join
+            | Tag::Declined
+            | Tag::ContentWant
+    )
+}
+
+/// The client's next message on its control stream, of a kind a client sends.
+async fn read_client_message(stream: &mut RecvStream, frame: &mut Vec<u8>) -> Result<Message, Failure> {
+    read_frame_if(stream, frame, a_client_sends).await?;
+    Message::decode(frame).ok_or(Failure(MorkFailure::Protocol))
+}
+
 /// Messages the client may have sent before the session task gets to them.
 const INBOUND_MESSAGES: usize = 64;
 
@@ -180,7 +204,7 @@ impl Session {
         tokio::spawn(async move {
             let mut frame = Vec::new();
             loop {
-                let message = read_message(&mut recv, &mut frame).await;
+                let message = read_client_message(&mut recv, &mut frame).await;
                 let last = message.is_err();
                 if to_session.send(message).await.is_err() || last {
                     break;
@@ -247,10 +271,16 @@ impl Session {
 
     /// Tells the client why it may not join and what differed, waits for the client to have the
     /// answer, and ends the connection: the close would otherwise be free to overtake the answer.
-    pub async fn decline(&mut self, reason: Decline, detail: MorkDeclineDetail) {
-        if self.send(&Message::Declined { reason, detail }).await.is_ok() && self.send.finish().is_ok() {
-            let _ = timeout(DECLINE_PATIENCE, self.send.stopped()).await;
-        }
+    /// The answer's send is within `DECLINE_PATIENCE` too, and by `by` when given, the join's own
+    /// bound, whichever ends first: a client that takes no bytes keeps the server no longer.
+    pub async fn decline(&mut self, reason: Decline, detail: MorkDeclineDetail, by: Option<tokio::time::Instant>) {
+        let told = async {
+            if self.send(&Message::Declined { reason, detail }).await.is_ok() && self.send.finish().is_ok() {
+                let _ = self.send.stopped().await;
+            }
+        };
+        let patience = tokio::time::Instant::now() + DECLINE_PATIENCE;
+        let _ = timeout_at(by.map_or(patience, |by| by.min(patience)), told).await;
         close(&self.connection, CloseCode::Done);
     }
 
@@ -378,6 +408,7 @@ mod tests {
 
     use quinn::{EndpointConfig, TokioRuntime};
     use quinn_proto::RandomConnectionIdGenerator;
+    use tokio::time::timeout;
 
     use super::*;
     use crate::net::tls::{SERVER_NAME, client_config};

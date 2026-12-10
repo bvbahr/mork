@@ -80,7 +80,9 @@ async fn read_frame_if(
     read_exact(stream, &mut bytes[fixed..]).await
 }
 
-/// `read_frame`, decoded.
+/// `read_frame`, decoded: for the test peers, as the server reads only what a client sends
+/// (`read_frame_if`).
+#[cfg(feature = "test-peers")]
 async fn read_message(stream: &mut RecvStream, bytes: &mut Vec<u8>) -> Result<Message, Failure> {
     read_frame(stream, bytes).await?;
     Message::decode(bytes).ok_or(Failure(MorkFailure::Protocol))
