@@ -69,6 +69,7 @@ The build host was loaded throughout (load average 7-25 on 8 cores), so its whol
 | 48508615787 | 96742981 | 2 | 64 | 0 | 5 | 1 | 5 | 2 | 0 | 79 |
 | 48510828444 | 2f1bc656 | 3 | 71 | 1 | 5 | 1 | 6 | 2 | 0 | 89 |
 | 48514568752 | a3af15a9 (main and content-fetch merged; review fixes) | 2 | 60 | 0 | 10 | 1 | 10 | 2 | 1 | 86 |
+| 48517385611 | 6deb5774 (fetched once on the short view distance) | 2 | 61 | 1 | 5 | 0 | 5 | 2 | 1 | 77 |
 
 48514568752 carried content-fetch's scenario as it came (5 s a client step); the two view-distance tests both ran short (11.1 s each) that time, so its 86 s is the low end of that line, which led to the fetched-once cut above.
 
@@ -100,6 +101,7 @@ The build host's whole suite, main (314a4c6b's tests and scripts) then the branc
 - [ ] backlog: the join among seven idle players and the view distance walked spread 10-20 s each on CI's runner, and their spread, not the suite's mean, now decides whether the non-drawn steps land near 80 or 90 s; with B-LCRKFUSRH743OFQ5
 - [ ] backlog: further cuts if the margin is wanted wider: the dig builders' 8 s of building and the leave-and-join's two 4 s warm-ups (whose doc speaks of network buffers, though it counts only the sim and generation threads), each a quarter on the step
 - [ ] process: a subagent's foreground call is moved to the background after 180 s, so the brief's `timeout 590 tail --pid` waits in 170 s pieces instead
+- [ ] backlog: the roof's `settled_light` calls the light settled after 40 still 5 ms frames once the client holds the server's heights; on a loaded host the client's meshes lag longer than that, and the lossy roof failed "the roof darkens the surface" in the full suite at load 20-25 (passing alone), as spawn-standing saw it on main: settle on the meshes being of the heights held, not on stillness
 - [ ] perf: test-time work only, no game performance surface; done: the cuts above; not done: nextest's thread count on CI (tests wait on ticks, so 4 slots leave cores idle, but more slots load the wall-time counters B-LCRKFUSRH743OFQ5 holds); gaps: none beyond that
 
 ## Log
