@@ -95,6 +95,9 @@ C, and the line is recomputed every frame.
   bounds (65536 rows) some 12 MB, all of it in `draw`; until task 4 it is read every frame
 - [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
   profiles a player's folder keeps, so no figure of the ring or the folder is a literal
+- [ ] backlog: a row's cell holds some 71 minutes (u32 microseconds) where the histogram keeps 2^40 us, so a frame
+  across a suspend reads less in its row than in the summary; widening the cells costs 80 bytes a row, half again,
+  for a frame no stutter is, so the rows stay u32 until a reader needs it (review task 1, N3)
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter

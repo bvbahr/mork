@@ -15,8 +15,8 @@ churn).
     fixed key and when a run for play quits, saying the path in its log. The file holds what made it, the summaries
     and the rows, for the client's own timings only.
   - Shown by: unit tests of the ring (a row per frame, the oldest overwritten, cleared with the timings, a window's
-    mean and worst) and of the content bounds; `capi/tests/c_api.rs` drives the three calls; a play run on the demo
-    shows the line and leaves a file whose rows' frame CPU sum to the summary's total within the rows kept.
+    mean and worst) and of the content bounds; `capi/tests/c_api.rs` drives the three calls; a play run
+    (`scripts/window-play.sh`, software render) shows the line and leaves a file whose rows' frame CPU sum to the summary's total within the rows kept.
   - Perf: the frame run's `frame` and `draw` timings with this build, beside main's, as a data point on the build
     host; the block's footprint line before and after.
 

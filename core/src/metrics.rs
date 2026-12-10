@@ -133,7 +133,7 @@ impl Default for Histogram {
 }
 
 /// The whole microseconds a duration counts as, in a histogram and wherever else a duration it
-/// counts is kept beside it, so the two agree to the microsecond.
+/// counts is kept beside it, so the two agree to the microsecond up to the smaller of their bounds.
 #[must_use]
 pub fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(MAX_MICROS).min(MAX_MICROS)

@@ -5,7 +5,8 @@
 //!
 //! Beside the histograms, a ring of the newest frames keeps what each timing counted in each frame,
 //! filled by the same calls, so that the debug text's recent figures, a profile's rows and the
-//! reports' summaries are three readings of one recording and cannot disagree about a frame.
+//! reports' summaries are three readings of one recording and cannot disagree about a frame shorter
+//! than a row's cell holds (`FrameRow::add`).
 
 // The timings are made in their place in the process block.
 #![allow(unsafe_code)]
@@ -213,7 +214,9 @@ impl FrameRow {
         }
     }
 
-    /// Adds a duration of `micros` to the timing's cell; one that will not fit holds the most it can.
+    /// Adds a duration of `micros` to the timing's cell; one that will not fit holds the most it can,
+    /// some 71 minutes, where the histogram keeps days: only a frame across a suspend gets there, and
+    /// its row then holds less than the summary counted.
     fn add(&self, timing: MorkTiming, micros: u64) {
         let code = timing as usize;
         let micros = u32::try_from(micros).unwrap_or(u32::MAX);

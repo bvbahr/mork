@@ -156,8 +156,8 @@ It goes to `profiles/` in the player folder, named by when it was taken; the fol
 removes the oldest as it writes, a bound like every other. The client says the path it wrote in its log and, for a
 few seconds, in the debug text, so the owner knows what to send.
 
-A profile is written when the capture key is pressed, and when a run for play quits. A scripted run writes one only
-when its command line asks, which is how the suite makes one to read.
+A profile is written when the capture key is pressed, and when a run for play quits. A scripted run writes none: the
+suite's play step (`scripts/window-play.sh`) is a run for play, so its quit's profile is the one the suite reads.
 
 **Sending it back** is through dert's Drop page, as the owner chose: it takes the file and a note from the browser,
 and the lead finds it with `dert drops --latest`. The client manual gives the profiles folder's path to paste, as
@@ -204,7 +204,7 @@ must agree, and the suite's play run says so: it has the real client write a pro
 - The owner answered the sheet `drive-calls/2026-12-10-perf-hud` on 2026-12-10 (the layout, the levels, the keys, the
   timeline, the road back, as above); what churn counts is the lead's, settled as Allocation churn above.
 - A global allocator in the client's library conflicts with a test binary that links it and installs its own. The
-  feature is the guard; the first task proves the workspace's tests and the client both link.
+  feature is the guard; task 3 proves the workspace's tests and the client both link.
 - The worker totals are read while workers record, so a job's count and its sum can fall in neighbouring rows
   (`Histogram::record` is two adds). A row is one frame's reading, not an invariant; the reader must not assert that
   a row's sum divides by its count.
