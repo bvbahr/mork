@@ -27,7 +27,8 @@ enum Joined {
     Admitted { seat: usize, tick: u64, actor: u16 },
     /// Declined for this reason, by the server or by the client, before it took a seat.
     Declined(Decline),
-    /// Neither joined nor declined within `content_patience_ms` of the announcement.
+    /// Neither joined nor declined within `content_patience_ms`: of its arrival for the hello and
+    /// the announcement, of the announcement for the content stage.
     GivenUp,
 }
 

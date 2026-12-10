@@ -31,8 +31,10 @@ pub const MIN_JOIN_PATIENCE_MS: u32 = 1000;
 /// since given up on it.
 pub const MAX_JOIN_PATIENCE_MS: u32 = 60_000;
 
-/// A client's content stage, from the announcement to its join or decline, takes a fetch of the
-/// content and a load of it: a second is about the least that leaves room for both on a fast link.
+/// The patience bounds a connection twice: from its arrival through its hello and the
+/// announcement's send, a round trip and a send, and then its content stage, from the announcement
+/// to its join or decline, a fetch of the content and a load of it. A second is about the least
+/// that leaves room for the stage on a fast link, and so for the hello.
 pub const MIN_CONTENT_PATIENCE_MS: u32 = 1000;
 
 /// Two minutes takes the largest content (`MAX_SHARED_CONTENT_BYTES`) over a slow link and a slow
@@ -187,10 +189,12 @@ pub struct ServerCapacityContent {
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
-    /// Connections that may be between the announcement and their admission at once, each of which
-    /// may ask for the content; the server accepts no further connection until one of them is
-    /// admitted, declined or out of `content_patience_ms`, so a connect meanwhile waits, and may time
-    /// out.
+    /// Connections that may be joining at once, each holding its place from its arrival until it
+    /// is admitted, declined or given up, and each of which may ask for the content; the server
+    /// accepts no further connection until a place is free, so a connect meanwhile waits, and may
+    /// time out. A stalled connection holds its place for at most `content_patience_ms` twice (to
+    /// the announcement, then to its join or decline), `join_patience_ms` for its seat, and a
+    /// decline's send (D-KYR4DJWGXA6T6D4N).
     pub joins_in_flight: u32,
     /// Chunk asks one client may have sent that the sim has not yet taken, and inputs likewise,
     /// each in a ring of its own; past it the stream they came on is not read, so that the client
