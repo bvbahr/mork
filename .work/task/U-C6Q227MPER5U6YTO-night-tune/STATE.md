@@ -68,4 +68,5 @@ its slab-edge spill for the owner before it merges.
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 cause found and four looks prototyped and shot; sheet written for the lead's pi check (not handed out)
 - 2026-12-10 sheet revised after pi's check: dim-end's threshold in shared content and a 1.5 exponent shot; blend-cost measures the prototype first
-- 2026-12-10 owner answered the sheet (via the lead): look D with the floor as the sky's, perception-threshold, measure-prototype; built the curve, the blend and the sky's floor
+- 2026-12-10 owner (sheet drive-calls/2026-12-10-night-tune, dert shelf): look D, 'moonlight is not unlit … pitch black is only when there are no ambient light nor light sources' (NVGs later show shadows at night); dim-end perception-threshold; blend-cost measure-prototype
+- 2026-12-10 built the curve, the blend and the sky's floor (look D with the floor as the sky's)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the core, its header, the server and the clients: `build.sh [linux|asan|windows] [--bundle]`.
+# Builds the core, its header, the server and the clients:
+# `build.sh [linux|asan|windows] [--bundle [<identity file>]]`.
 #   linux    zig cc, glibc floor from env.sh
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
 #            link the ASan runtime
@@ -13,19 +14,21 @@
 # The top of the variant's folder holds this build's files alone, which a bundle ships whole.
 # The build also records the code it was made from beside the client and the server, and
 # beside world-test when it made one, which the stamps of the runs name (`harness stamp`); a build that
-# does not finish leaves none.
+# does not finish leaves none. A bundle build given an <identity file> also writes it there, for the
+# caller that bundles it (bundle.sh, build_lock in env.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
-usage="usage: build.sh [linux|asan|windows] [--bundle]"
+usage="usage: build.sh [linux|asan|windows] [--bundle [<identity file>]]"
 variant=${1:-linux}
 for_bundle=no
+handed=""
 case "${2:-}" in
     "") ;;
-    --bundle) for_bundle=yes ;;
+    --bundle) for_bundle=yes handed=${3:-} ;;
     *) echo "build: $usage" >&2; exit 2 ;;
 esac
-[ "$#" -le 2 ] || { echo "build: $usage" >&2; exit 2; }
+[ "$#" -le 2 ] || { [ "$#" -eq 3 ] && [ "$for_bundle" = yes ]; } || { echo "build: $usage" >&2; exit 2; }
 [ "$for_bundle" = no ] || [ "$variant" = linux ] \
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
@@ -36,10 +39,10 @@ window_sources="platform core_digest crash_log launch visit report window_main s
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs.
-unit_tested_sources="display_line visit_log kit_keys"
+unit_tested_sources="display_line visit_log kit_keys mouse"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test kit_keys_test"
+unit_sources="unit_test_main display_line_test visit_log_test kit_keys_test mouse_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes
@@ -280,5 +283,8 @@ fi
 # Last, so that a build that fails any check leaves no identity.
 printf '%s\n' "$built_from" | tee "$(client_identity "$variant")" > "$(server_identity "$variant")"
 [ "$for_bundle" = no ] || printf '%s\n' "$built_from" > "$(world_identity linux)"
+# Handed over while this build still holds build_lock, so the caller names this build and not one
+# that runs after it.
+[ -z "$handed" ] || printf '%s\n' "$built_from" > "$handed"
 
 echo "built $built"

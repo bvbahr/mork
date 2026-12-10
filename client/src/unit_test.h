@@ -10,7 +10,9 @@
 void display_line_checks(void);
 /* What a visit's log shows and what it only keeps (visit_log_test.c). */
 void visit_log_checks(void);
-/* The kit slot a key chooses (kit_keys_test.c). */
+/* The kit slot a key chooses with no content held (kit_keys_test.c). */
 void kit_keys_checks(void);
+/* The turn a mouse's movement makes by the settings (mouse_test.c). */
+void mouse_checks(void);
 
 #endif

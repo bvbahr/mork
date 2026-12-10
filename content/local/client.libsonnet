@@ -18,7 +18,9 @@ local ids = import '../packs.libsonnet';
   "controls": {
     "full_turn_ms": 2850,
     "place_block": ids.buildingBlocks + ":brick",
-    "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    // A tenth of a degree a count.
+    "mouse": { "full_turn_counts": 3600, "invert_pitch": false }
   },
   "pump": {
     "events": 256,
