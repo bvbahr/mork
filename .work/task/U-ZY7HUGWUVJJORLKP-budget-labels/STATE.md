@@ -9,6 +9,7 @@ success_criteria:
   - no budget in tools/harness/trials.json carries a deferred label, and the harness neither reads nor reports one (no `deferred_by` in tools/harness)
   - a trial report names each budget with its record (D-CBCY4M2MH23FPM7A) the same way, and the harness tests that read the report pass on CI
   - slice/limits' DESIGN.md example and wording match the report's new shape
+  - no code cites D-I3IQ65MTM54VNXKW: the measured-run gate's comments in scripts and tools/harness cite D-RU5OXNOXJ2EKDEIZ, which states it (`rg D-I3IQ65MTM54VNXKW --glob '!.work'` finds nothing)
 ---
 
 # task/budget-labels
@@ -18,7 +19,7 @@ The owner confirmed D-CBCY4M2MH23FPM7A's GPU and memory budgets on rob1's Radeon
 
 ## Scope
 In: trials.json's four labels; the field and its wording in tools/harness/src/trial (plan, report) and their tests; slice/limits' DESIGN.md lines 130-134, 209-212 and 228-231.
-Out: any budget's value; other report fields.
+Out: any budget's value; other report fields; any wording of the gate's comments beyond the record's id.
 
 ## Context & constraints
 On main the label is read in `tools/harness/src/trial/report.rs` (lines near 81, 235, 291-295) and declared with the plan's budgets. Validation on GitHub Actions (`ci.yml` on the branch); locally only targeted `cargo test -p` of the harness crate.
@@ -36,13 +37,14 @@ Remove the label from the four budgets, and the field, its report entry and its 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Review by the lead, then merge and finalize.
+CI on the branch for criterion 4; then review by the lead, merge and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: trials.json's four budgets carry only kpi, limit and ref; `Budget` has no deferral field, `Plan::budget` knows only kpi, limit_us, limit_bytes, ref and systems (so a stray label is refused as an unknown field), and the report writes none. `rg deferred tools/harness` finds nothing.
 - Criterion 2: report.json's budgets are `{kpi, ref, limit_*[, systems]}` and a broken budget `{kpi, said}`; report.md's "Budgets judged" says each as `<kpi> at most <limit> (<record>)`, and a limit's qualifiers are the composited GPU bound, the queue's pressure and the trial cap (`tools/harness/src/trial/report.rs#budget_said`, `#qualified`). The tests read it: `the_report_names_each_limit_what_bound_it_and_both_spreads_and_renders_a_row_a_run` holds both budgets' lines and the broken budget's entry whole. Locally (targeted, 2026-12-10): `cargo test -p mork-harness trial::` 28 passed, `--test trial` 1 passed, `cargo fmt --check` clean.
 - Criterion 3: slice/limits' DESIGN.md example drops the label from its budget and broken-budget entries, and its report.md wording says each budget is judged with its limit and its record.
+- Criterion 4: the gate's comments in scripts/{world,bench,play,budget,ui-screen,frames}.sh and tools/harness/src/verdict.rs#run_verdict cite D-RU5OXNOXJ2EKDEIZ, the id alone changed, each sentence one the record states (the gate's wait for a quiet machine, its void verdict); `rg D-I3IQ65MTM54VNXKW --glob '!.work'` finds nothing.
 - CI: ci.yml run 48470293982 on 86191531, linux (check, test, pinned assets, scenarios) and windows both green (2026-12-10).
 
 ## Harvest
@@ -53,10 +55,10 @@ Review by the lead, then merge and finalize.
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] perf: none; the unit changes how a trial report labels its budgets, not what is measured or judged, and no budget's value.
-- [ ] backlog: D-I3IQ65MTM54VNXKW, which the deferral cited, has no file under .work/decisions, yet tools/harness/src/verdict.rs and scripts/{play,budget,frames,world,bench,ui-screen}.sh still cite it for the measured run's gate; for the lead to point them at the record that now carries the gate.
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 removed the deferral label from trials.json, the harness's plan and report and their tests, and slice/limits' DESIGN.md
 - 2026-12-10 CI run 48470293982 green on linux and windows
+- 2026-12-10 merged main (10c1c796, D-RU5OXNOXJ2EKDEIZ states the gate); criterion 4 added from the Harvest note; the gate's comments repointed from D-I3IQ65MTM54VNXKW to D-RU5OXNOXJ2EKDEIZ
