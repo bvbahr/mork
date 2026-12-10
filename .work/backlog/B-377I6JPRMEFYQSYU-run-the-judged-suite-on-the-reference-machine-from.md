@@ -13,3 +13,4 @@ The judged suite's time (D-4DCUEZRCVRYPM5K4) cannot be measured on rob1 at its l
 - Keeps D-ZPKOLVF6FK4D3ZIK's "the target keeps nothing": nothing is built there.
 - Then D-4DCUEZRCVRYPM5K4's suite time moves to the reference machine: supersede the part of D-I3IQ65MTM54VNXKW that keeps it on the build host.
 - After harness-language step 1 if the runner moves into the harness crate.
+- Asked 2026-12-10 on drive-calls/2026-12-10-budgets-after-move.ask.json (suite-on-reference): whether it survives D-RU5OXNOXJ2EKDEIZ.
