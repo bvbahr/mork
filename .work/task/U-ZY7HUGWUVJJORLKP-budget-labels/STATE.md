@@ -37,7 +37,7 @@ Remove the label from the four budgets, and the field, its report entry and its 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-CI on the branch for criterion 4; then review by the lead, merge and finalize.
+Review by the lead, then merge and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,7 +45,7 @@ CI on the branch for criterion 4; then review by the lead, merge and finalize.
 - Criterion 2: report.json's budgets are `{kpi, ref, limit_*[, systems]}` and a broken budget `{kpi, said}`; report.md's "Budgets judged" says each as `<kpi> at most <limit> (<record>)`, and a limit's qualifiers are the composited GPU bound, the queue's pressure and the trial cap (`tools/harness/src/trial/report.rs#budget_said`, `#qualified`). The tests read it: `the_report_names_each_limit_what_bound_it_and_both_spreads_and_renders_a_row_a_run` holds both budgets' lines and the broken budget's entry whole. Locally (targeted, 2026-12-10): `cargo test -p mork-harness trial::` 28 passed, `--test trial` 1 passed, `cargo fmt --check` clean.
 - Criterion 3: slice/limits' DESIGN.md example drops the label from its budget and broken-budget entries, and its report.md wording says each budget is judged with its limit and its record.
 - Criterion 4: the gate's comments in scripts/{world,bench,play,budget,ui-screen,frames}.sh and tools/harness/src/verdict.rs#run_verdict cite D-RU5OXNOXJ2EKDEIZ, the id alone changed, each sentence one the record states (the gate's wait for a quiet machine, its void verdict); `rg D-I3IQ65MTM54VNXKW --glob '!.work'` finds nothing.
-- CI: ci.yml run 48470293982 on 86191531, linux (check, test, pinned assets, scenarios) and windows both green (2026-12-10).
+- CI: ci.yml run 48470293982 on 86191531, linux (check, test, pinned assets, scenarios) and windows both green (2026-12-10); ci.yml run 48471770749 on f1e636e5 (main merged, criterion 4), linux and windows both green (2026-12-10).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -62,3 +62,4 @@ CI on the branch for criterion 4; then review by the lead, merge and finalize.
 - 2026-12-10 removed the deferral label from trials.json, the harness's plan and report and their tests, and slice/limits' DESIGN.md
 - 2026-12-10 CI run 48470293982 green on linux and windows
 - 2026-12-10 merged main (10c1c796, D-RU5OXNOXJ2EKDEIZ states the gate); criterion 4 added from the Harvest note; the gate's comments repointed from D-I3IQ65MTM54VNXKW to D-RU5OXNOXJ2EKDEIZ
+- 2026-12-10 CI run 48471770749 green on linux and windows
