@@ -9,7 +9,10 @@ Run by a fresh reviewer agent on main at 0dedbe83, read-only: nothing was built 
 It also holds the record and drive-log commits.
 
 ## Dispositions
-(The lead fills this in.)
+1–6 and the nits: on fix/review-30 (a fixer, in progress).
+7. The lead reviewed glow-draw, prune-keyless and fixtures-pin-key itself, as small diffs, since pi times out on this host (the drive's fallback); from now each such merge's Evidence names that review.
+8. Review 29's Dispositions filled in; the judged suite run waits on the owner's powersave step (task/suite-stamp).
+9. CI on main: the runs on 7622c6e0 aborted on the join among seven's 25 s guard (B-LCRKFUSRH743OFQ5, the owner's world-bounds call); 0dedbe83's run is the next record.
 
 ## Findings
 

@@ -8,7 +8,11 @@ Run by a fresh reviewer agent on main at 13ab857c. It was read-only: nothing was
 It also holds review 28's fixes (b5115771) and record commits.
 
 ## Dispositions
-(The lead fills this in.)
+1–3, 6, 7 and the nits on the client-test guard, the EXIT trap and D-Z32's Consequences: direct fixes on fix/review-29, merged 1e68ddb6 (CI 48529331584). The fixer's leftovers (night PLAN's machine names, night DESIGN's estimates as numbers) are B-HNIR3OZ6MEFIRBP4.
+4. CI on main: green at 705b81b2, then at 83ddd762 with the fixes; later runs of main abort on the join among seven's 25 s guard, held by the owner's world-bounds call (B-LCRKFUSRH743OFQ5).
+5. The judged suite run waits on the owner's powersave step on the build host (task/suite-stamp, awaiting owner); the unjudged suites keep their times in the units' Evidence.
+Nit, branches: task/glow-shade pushed, merged task/content-cache and task/day deleted on both remotes; demo asked of the owner (drive-calls/2026-12-10-glow-crowd).
+Nit, ci-margin's release: logged on the project as the lead's call at its merge.
 
 ## Findings
 
