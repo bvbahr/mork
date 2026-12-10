@@ -13,9 +13,11 @@
 # bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
 # the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer the run
 # wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they
-# do not come back whole, keeping what arrived (deploy.sh, run against a stand-in target); and that a
-# trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR), and
-# that a trial run from a bundle leaves its results archive however it ended, keys left out (trial.sh).
+# do not come back whole, keeping what arrived (deploy.sh, run against a stand-in target), and that a
+# harness run through cargo, as a deploy from a checkout runs it, builds nothing outside the build;
+# and that a trial is the measurement its rung runs are, each rung run in a folder of its own
+# (MORK_RUN_DIR), and that a trial run from a bundle leaves its results archive however it ended, keys
+# left out (trial.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -521,16 +523,13 @@ cp "$here/scripts/deploy.sh" "$here/scripts/env.sh" "$here/scripts/budget.sh" "$
 cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$template/scripts/"
 : > "$template/measure.env"
 echo "name deploy-test" > "$template/provenance"
-# The harness the stand-ins run: the one the suite built, as env.sh's `harness` runs it, or else
-# through cargo.
-if [ -n "${MORK_HARNESS:-}" ]; then
-    run_harness="exec '$MORK_HARNESS' \"\$@\""
-else
-    run_harness="CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\""
-fi
+# The harness the stand-ins run, chosen as env.sh's `harness` chooses, when they run: the one the suite
+# built, named in MORK_HARNESS, or else through cargo, as a deploy from a checkout runs it.
 # shellcheck disable=SC2016 # the stand-ins expand their own arguments
 {
-    printf '%s\n' '#!/usr/bin/env bash' "$run_harness" > "$deploying/out/linux/mork-harness"
+    printf '%s\n' '#!/usr/bin/env bash' '[ -z "${MORK_HARNESS:-}" ] || exec "$MORK_HARNESS" "$@"' \
+        "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+        > "$deploying/out/linux/mork-harness"
     cp "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness"
     printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'mkdir -p "$MORK_OUT/run" "$MORK_OUT/shots"' \
         'echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \
@@ -556,7 +555,8 @@ deployed_with() {
     want=$1 what=$2 fetch=$3 ran=$4
     shift 4
     status=0
-    env -u MORK_TRIAL_PLAYERS PATH="$deploying/bin:$PATH" MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
+    env -u MORK_TRIAL_PLAYERS PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" \
+        MORK_MEASURE_LOCK='' \
         MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
         MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \
         "$checkout/scripts/deploy.sh" deploy-test client-test > "$work/out" 2>&1 || status=$?
@@ -575,5 +575,17 @@ deployed_with 1 "a deploy of a run that passed whose fetch was cut short" cut 0 
 deployed_with 1 "a deploy of a run that passed whose connection dropped in the fetch" lost 0 run/client-test.log provenance
 deployed_with 5 "a deploy of a run that failed whose fetch was cut short" cut 5 run/client-test.log
 deployed_with 5 "a deploy of a run that failed whose logs came back whole" whole 5 run/client-test.log provenance
+
+# A checkout's harness outside the suite, a deploy's among them, runs through cargo, which the suite's
+# MORK_HARNESS skips: one deploy runs both stand-ins that way, and env.sh's `harness` is asked once
+# without it. Each builds nothing outside the build folder, so no target/ appears in this checkout
+# (L-OWVC7D42TOTTMAQK); a warm cargo run costs a fraction of a second a call.
+[ -e "$here/target" ] && had_target=1 || had_target=0
+MORK_HARNESS='' deployed_with 0 "a deploy whose harness runs through cargo" whole 0 status run/client-test.log provenance
+named=$(MORK_HARNESS='' harness stamp part "$template/provenance" name) || named="the harness failed"
+[ "$named" = deploy-test ] \
+    || { echo "measure-test: env.sh's harness through cargo named the bundle '$named', not deploy-test" >&2; failed=1; }
+[ "$had_target" = 1 ] || [ ! -e "$here/target" ] \
+    || { echo "measure-test: the harness through cargo built in $here/target, outside the build" >&2; failed=1; }
 
 exit "$failed"
