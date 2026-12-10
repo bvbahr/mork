@@ -5,10 +5,11 @@
 # run, runs it there and brings the logs back to $MORK_OUT/deploy/<unit>-<name>/<run>/: the console
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
 # the target's folder is removed afterwards, and the exit status is the run's, except that logs that
-# did not come back fail, and so do logs that hold no complete stamp, unless the target's answer in
-# them says the run measures nothing. That answer comes back in the logs (bundle-run.sh), as only the
-# run's own environment there, MORK_DEPLOY_ENV's display or software render among it, decides it
-# (budget.sh's budget_run_measures, `harness logs-hold`).
+# did not come back whole fail (a fetch that failed or was cut short, or no run/ or provenance among
+# them; what did arrive is kept), and so do logs that hold no complete stamp, unless the target's
+# answer in them says the run measures nothing. That answer comes back in the logs (bundle-run.sh),
+# as only the run's own environment there, MORK_DEPLOY_ENV's display or software render among it,
+# decides it (budget.sh's budget_run_measures, `harness logs-hold`).
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
 # build here does, what deploy does on the target besides the run holds the target's shared
@@ -157,11 +158,15 @@ status=$(cat "$logs/status")
 
 # Only the shots may be missing: a run that makes none. The folders the run's players and servers
 # keep their keys in stay behind whole, to be removed with the bundle: a private key, or a copy
-# left half written, is never carried off as a log.
+# left half written, is never carried off as a log. The fetch is whole only when both ends of the
+# stream say so, the target's tar and ssh by its status and the extraction here by its own: a
+# stream cut short loses later files of run/, the shots or the provenance while what came first
+# arrives. What arrived stays, for diagnosis.
+fetched=0
 remote "$(locked "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance")" \
-    | tar -xzf - -C "$logs" || true
-if [ ! -d "$logs/run" ]; then
-    echo "deploy: the logs did not come back from $host" >&2
+    | tar -xzf - -C "$logs" || fetched=$?
+if [ "$fetched" -ne 0 ] || [ ! -d "$logs/run" ] || [ ! -f "$logs/provenance" ]; then
+    echo "deploy: the logs did not come back whole from $host (fetch exit $fetched); what came is in $logs" >&2
     [ "$status" -ne 0 ] || status=1
 else
     # Logs with no complete stamp are no measurement's, and fail unless they say the run measures nothing.

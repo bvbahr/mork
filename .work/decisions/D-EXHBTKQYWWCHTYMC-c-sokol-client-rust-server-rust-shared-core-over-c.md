@@ -7,6 +7,7 @@ read_if:
   - you add logic that both client and server need
   - you change the C/Rust boundary
 refs:
+  - scripts/build.sh
 ---
 
 # D-EXHBTKQYWWCHTYMC C + sokol client, Rust server, Rust shared core over cbindgen
@@ -27,6 +28,6 @@ The client is written in C on sokol. The server is Rust. Every rule both sides n
 - The C ↔ Rust surface is an explicit, narrow API. The C client owns platform, rendering, audio, UI and input only.
 - Two toolchains. Rust static libraries must cross-build for every client target.
 - The C client needs its own static-analysis pillar: warnings as errors, sanitizers in tests, clang-tidy, and an approved list of headers and functions.
-- Dear ImGui (C++) comes through sokol's cimgui support, so the client links C++ anyway.
+- Dear ImGui (C++) comes through dcimgui's C bindings, built beside Luau (`scripts/build.sh`), so the client links C++ anyway.
 - Revisit a Rust client if the seam keeps producing the class of bugs the spike review found (aliasing between API calls and core workers, use-after-free of client-owned blocks) after the boundary rules of D-WAITJHUJJGGWCIPM are in place.
 - The build is decided in D-25NNWIRHCCKJBMSL and the transport in D-2ALCNHCOIESHETD5.

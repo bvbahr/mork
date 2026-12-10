@@ -33,6 +33,11 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("manifest", "{ 'assets.json': { manifest: std.repeat('0', 64) } }"),
         ("asset pack", "{ 'assets.json': { asset_packs: { more: overlay.new(std.repeat('0', 64)) } } }"),
         ("asset pack digest", "{ 'assets.json': { asset_packs: { 'skelly.body': std.repeat('0', 64) } } }"),
+        // The day is tuning: a save keeps the game time itself, which no change of the day misreads.
+        ("game_time_factor", "{ 'time.json': { game_time_factor: 8 } }"),
+        ("start_hour", "{ 'time.json': { day: { start_hour: 19 } } }"),
+        ("phase", "{ 'time.json': { day: { phases: { 'mork.test:night': { sky_level: 3 } } } } }"),
+        ("light colour", "{ 'time.json': { day: { phases: { 'mork.test:night': { light_colour: [255, 0, 0] } } } } }"),
     ];
     for (name, changes) in tuned {
         let identities = identities(&scratch, name, changes);
@@ -41,6 +46,11 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
     }
     let local = identities(&scratch, "local", "{ 'server.json': { idle_timeout_ms: 2000 } }");
     assert_eq!(local, base, "a server's own settings are no peer's concern");
+    let view = identities(&scratch, "view", "{ 'view.json': { actor_light: { sun_from: [0, 1, 0] } } }");
+    assert_eq!(view, base, "how one client shows the world is no peer's concern");
+    // One time of day written otherwise is one content: hours are identified as the day's milliseconds.
+    let written = identities(&scratch, "written", "{ 'time.json': { day: { start_hour: 12.0000000001 } } }");
+    assert_eq!(written, base, "{written:?}");
 }
 
 #[test]

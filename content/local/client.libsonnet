@@ -26,5 +26,7 @@ local ids = import '../packs.libsonnet';
     "retries": 256
   },
   // Room past the base content's block for a server's content with more and larger kinds.
-  "content_block_budget_kib": 65536
+  "content_block_budget_kib": 65536,
+  // The client's own content and the content of the servers it joined last.
+  "content_cache_entries": 32
 }

@@ -12,7 +12,7 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
-use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
+use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
     MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
@@ -21,13 +21,14 @@ use mork_capi::timings::{MORK_TIMINGS, MorkTiming, MorkTimingInfo};
 use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
-    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_check_digest, mork_core_chunk,
-    mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
-    mork_core_content_release, mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init,
-    mork_core_known_servers, mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder,
-    mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
-    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_cache_folder, mork_core_check_digest,
+    mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
+    mork_core_content_release, mork_core_content_seed, mork_core_disconnect, mork_core_footprint,
+    mork_core_forget_server, mork_core_init, mork_core_known_servers, mork_core_load_settings, mork_core_load_ui,
+    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
+    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_info,
+    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
+    mork_position_moved, mork_position_to,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
@@ -36,6 +37,7 @@ use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ClientContent, Local, MAX_DRAWN_ACTORS, MorkRemoteEasing, SharedContent};
 use mork_core::folders;
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
@@ -92,7 +94,17 @@ impl Player {
     }
 }
 
+/// The content cache of the cores of the tests: a folder in the target's temporary folder, which
+/// the tests' processes share, as the cache is made to be shared.
+fn idle_cache() -> &'static CStr {
+    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
+        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-cache")).expect("no NUL in a path")
+    });
+    &FOLDER
+}
+
 fn config() -> MorkConfig {
+    let client = ClientContent::load(&content_folder()).expect("the test content loads");
     MorkConfig {
         api_digest: MORK_API_DIGEST,
         net_threads: 1,
@@ -102,8 +114,10 @@ fn config() -> MorkConfig {
         link_seed: 0,
         crash_log_path: null(),
         player_dir: idle_player().as_ptr(),
+        cache_dir: idle_cache().as_ptr(),
         remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250 },
-        pump: ClientContent::load(&content_folder()).expect("the test content loads").pump,
+        pump: client.pump,
+        content_cache_entries: client.content_cache_entries,
     }
 }
 
@@ -208,11 +222,8 @@ fn pump(core: *mut MorkCore) -> MorkResult {
 /// until it releases it or is shut down: a core judges a server, and holds a session's world, by it.
 fn hold_content(core: *mut MorkCore) -> Block {
     let content = content_dir();
-    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    // SAFETY: the string is NUL-terminated, a null asset folder is no folder, and the out-param is
-    // valid for a write.
-    let result =
-        unsafe { mork_core_content_footprint(content.as_ptr(), null(), &raw mut measured, null_mut(), null_mut(), 0) };
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let (result, measured, _, _) = measure(core, identity, &content, null());
     assert_eq!(result, MorkResult::Ok);
     let block = Block::of(&measured);
     // SAFETY: the handle is live, and the block valid for its whole size; it outlives the core's
@@ -222,6 +233,7 @@ fn hold_content(core: *mut MorkCore) -> Block {
             core,
             block.0.cast(),
             measured.bytes,
+            identity,
             content.as_ptr(),
             null(),
             null_mut(),
@@ -231,6 +243,52 @@ fn hold_content(core: *mut MorkCore) -> Block {
     };
     assert_eq!(result, MorkResult::Ok);
     block
+}
+
+/// `mork_core_content_seed` of the content in `content`: the identity it placed in `core`'s cache,
+/// or the result and the reason it was not, into a buffer of stale bytes that only what the core
+/// writes ends.
+fn seed(core: *mut MorkCore, content: &CStr) -> Result<MorkContentIdentity, (MorkResult, String)> {
+    let mut identity = MorkContentIdentity { structural: 0, full: 0 };
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+    // SAFETY: the handle is live, the string NUL-terminated, the out-params valid for writes.
+    let result =
+        unsafe { mork_core_content_seed(core, content.as_ptr(), &raw mut identity, why.as_mut_ptr(), why.len()) };
+    match result {
+        MorkResult::Ok => Ok(identity),
+        error => {
+            assert_eq!(identity, MorkContentIdentity { structural: 0, full: 0 }, "an error writes no identity");
+            Err((error, text_of(&why)))
+        }
+    }
+}
+
+/// `mork_core_content_footprint` of `identity`, with the client's own files in `content` and the asset packs
+/// unpacked into `assets`, or none for null: the result, the footprint, unwritten on an error, the decline and the
+/// reason.
+fn measure(
+    core: *mut MorkCore,
+    identity: MorkContentIdentity,
+    content: &CStr,
+    assets: *const c_char,
+) -> (MorkResult, MorkFootprint, MorkDecline, String) {
+    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+    let mut decline = MorkDecline::ServerFull;
+    // SAFETY: the handle is live, the strings NUL-terminated or null, the out-params valid for writes.
+    let result = unsafe {
+        mork_core_content_footprint(
+            core,
+            identity,
+            content.as_ptr(),
+            assets,
+            &raw mut measured,
+            &raw mut decline,
+            why.as_mut_ptr(),
+            why.len(),
+        )
+    };
+    (result, measured, decline, text_of(&why))
 }
 
 #[test]
@@ -315,7 +373,7 @@ impl StubServer {
             session.receive_hello().await.expect("a hello");
             session.announce(&announcement()).await.expect("an announcement");
             assert!(matches!(session.next_message().await, Ok(Message::Join)), "a join");
-            session.welcome(30, 0, 1, 0, 8).await.expect("a welcome");
+            session.welcome(30, 0, 1, 0, 8, 0).await.expect("a welcome");
             while session.next_message().await.is_ok() {}
         });
         Self { address, key: credential.fingerprint(), _runtime: runtime }
@@ -806,6 +864,27 @@ fn the_player_folder_crosses_whole_or_not_at_all() {
     assert_eq!(text_of(&named), folder);
 }
 
+#[test]
+fn the_cache_folder_crosses_whole_or_not_at_all() {
+    let mut named = [0 as c_char; 4096];
+    let Some(folder) = folders::cache_folder() else {
+        // SAFETY: `named` holds its length.
+        let result = unsafe { mork_core_cache_folder(named.as_mut_ptr(), named.len()) };
+        assert_eq!(result, MorkResult::NoCacheFolder, "the system names no folder here");
+        return;
+    };
+    let folder = folder.to_str().expect("the test's environment names its folders in text").to_owned();
+    let whole = folder.len() + 1;
+    // SAFETY: a null `out` is refused before anything is written.
+    assert_eq!(unsafe { mork_core_cache_folder(null_mut(), whole) }, MorkResult::BadArgument);
+    // SAFETY: `named` holds at least `whole` bytes.
+    assert_eq!(unsafe { mork_core_cache_folder(named.as_mut_ptr(), whole - 1) }, MorkResult::BadArgument);
+    assert_eq!(named[0], 0, "an error writes nothing");
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_cache_folder(named.as_mut_ptr(), whole) }, MorkResult::Ok);
+    assert_eq!(text_of(&named), folder);
+}
+
 /// A join no server answers can be given up, and the held content outlives every connect the net task may not
 /// have taken yet, which reads the content's identity as it takes it: release is refused while the view shows
 /// `Connecting` or `Closing`, and a shutdown with a connect untaken leaves the content block the client's.
@@ -892,42 +971,146 @@ fn pump_until(core: *mut MorkCore, what: &str, done: impl Fn(&MorkView) -> bool)
 
 #[test]
 fn the_content_footprint_explains_an_error() {
+    let process_block = Block::new();
+    let (started, core) = process_block.init();
+    assert_eq!(started, MorkResult::Ok);
     let (content, assets) = (content_dir(), assets_dir());
-    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    let mut why = [b'?'.cast_signed(); 256];
-    why[255] = 0;
-    let mut decline = MorkDecline::ServerFull;
-    // SAFETY: the strings are NUL-terminated, the out-params valid for writes.
-    let result = unsafe {
-        mork_core_content_footprint(
-            content.as_ptr(),
-            assets.as_ptr(),
-            &raw mut measured,
-            &raw mut decline,
-            why.as_mut_ptr(),
-            why.len(),
-        )
-    };
-    assert_eq!(result, MorkResult::Ok);
-    assert_eq!((text_of(&why).as_str(), decline), ("", MorkDecline::None), "a measure has nothing to explain");
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let (result, measured, decline, why) = measure(core, identity, &content, assets.as_ptr());
+    assert_eq!(result, MorkResult::Ok, "{why}");
+    assert_eq!((why.as_str(), decline), ("", MorkDecline::None), "a measure has nothing to explain");
     assert!(measured.bytes > 0 && measured.bytes.is_multiple_of(measured.alignment));
-    let before = (measured.bytes, measured.alignment);
-    // SAFETY: as above, with a folder that holds no shared file.
-    let missing = unsafe {
-        mork_core_content_footprint(
-            assets.as_ptr(),
-            assets.as_ptr(),
-            &raw mut measured,
+    let (missing, why) = seed(core, &assets).expect_err("a folder that holds no shared file is not seeded");
+    assert_eq!(missing, MorkResult::BadContent, "the client's own folder is broken");
+    assert!(why.contains("blocks.json"), "the reason names the file: {why}");
+    // Content the cache holds no entry of is the client's own failure, no reason to decline a join.
+    let other = MorkContentIdentity { full: !identity.full, ..identity };
+    let (result, measured, decline, why) = measure(core, other, &content, assets.as_ptr());
+    assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::None));
+    assert_eq!((measured.bytes, measured.alignment), (SENTINEL, SENTINEL), "an error writes nothing");
+    assert!(why.contains(&format!("holds no entry {:016x}.", other.full)), "{why}");
+    let block = Block::of(&MorkFootprint { bytes: 1 << 20, alignment: 64 });
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+    let mut decline = MorkDecline::ServerFull;
+    // SAFETY: the handle is live; the block is valid for its whole size; the strings are NUL-terminated, the
+    // out-params valid for writes.
+    let loaded = unsafe {
+        mork_core_content_load(
+            core,
+            block.0.cast(),
+            block.1.size(),
+            other,
+            content.as_ptr(),
+            null(),
             &raw mut decline,
             why.as_mut_ptr(),
             why.len(),
         )
     };
-    assert_eq!((missing, decline), (MorkResult::BadContent, MorkDecline::None), "the client's own folder is broken");
-    assert_eq!((measured.bytes, measured.alignment), before, "an error writes nothing");
-    // SAFETY: the explanation is NUL-terminated within the buffer.
-    let reason = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_string_lossy().into_owned();
-    assert!(reason.contains("blocks.json"), "the reason names the file: {reason}");
+    assert_eq!((loaded, decline), (MorkResult::BadContent, MorkDecline::None), "nor does it load");
+    assert!(text_of(&why).contains("holds no entry"), "{}", text_of(&why));
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// The client's content goes through the cache: a seed places the shared files of its own folder as its
+/// `install` entry, named by the content's full digest, and the load reads that entry by the identity, with the
+/// client's own files from its folder.
+#[test]
+fn a_seed_places_the_clients_content_where_the_load_reads_it() {
+    let cache = Scratch::new("capi-cache");
+    let cache_dir = CString::new(cache.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+    let process_block = Block::new();
+    let config = MorkConfig { cache_dir: cache_dir.as_ptr(), ..config() };
+    let (started, core) = init(process_block.0, process_block.1.size(), &raw const config);
+    assert_eq!(started, MorkResult::Ok);
+    let identity = seed(core, &content_dir()).expect("the test content is seeded");
+    assert_eq!(identity, announcement().content, "the identity of the folder's content");
+    let install = cache.path().join("content").join("install");
+    let entries: Vec<String> = std::fs::read_dir(&install)
+        .expect("the install folder")
+        .map(|entry| entry.expect("an entry").file_name().into_string().expect("a name"))
+        .collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].starts_with(&format!("{:016x}.", identity.full)), "{entries:?}");
+    assert_eq!(
+        std::fs::read(install.join(&entries[0])).expect("the entry"),
+        shared().payload(),
+        "the entry holds the shared files and nothing else"
+    );
+    let content_block = hold_content(core);
+    // SAFETY: the handle is live; the content is held until the core is shut down.
+    assert_eq!(unsafe { &*mork_core_content(core) }.identity, identity);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    drop(content_block);
+}
+
+/// A `why` that cannot hold all the cache may say is refused before anything is read or written, so that
+/// nothing the cache could not tidy is ever cut from it.
+#[test]
+fn a_content_call_with_a_why_short_of_the_caches_is_refused() {
+    let process_block = Block::new();
+    let (started, core) = process_block.init();
+    assert_eq!(started, MorkResult::Ok);
+    let content = content_dir();
+    let mut identity = MorkContentIdentity { structural: 0, full: 0 };
+    let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES - 1];
+    // SAFETY: the handle is live, the string NUL-terminated, the out-params valid for writes of their sizes.
+    let result =
+        unsafe { mork_core_content_seed(core, content.as_ptr(), &raw mut identity, why.as_mut_ptr(), why.len()) };
+    assert_eq!(result, MorkResult::BadArgument);
+    assert_eq!(text_of(&why), "", "the call still writes `why`, empty");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// A content call that fails says what the cache could not tidy as well, after its reason: here an
+/// entry changed on disk, which the measure refuses, in a folder made read-only, which keeps it.
+#[cfg(unix)]
+#[test]
+fn a_measure_that_fails_says_what_the_cache_could_not_tidy_after_its_reason() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let cache = Scratch::new("capi-cache-untidy");
+    let cache_dir = CString::new(cache.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+    let process_block = Block::new();
+    let config = MorkConfig { cache_dir: cache_dir.as_ptr(), ..config() };
+    let (started, core) = init(process_block.0, process_block.1.size(), &raw const config);
+    assert_eq!(started, MorkResult::Ok);
+    let content = content_dir();
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let install = cache.path().join("content").join("install");
+    let entry = std::fs::read_dir(&install).expect("the install folder").next().expect("its entry").expect("an entry");
+    std::fs::write(entry.path(), b"not content").expect("changed on disk");
+    let mode = |mode| std::fs::set_permissions(&install, std::fs::Permissions::from_mode(mode)).expect("its mode set");
+    mode(0o555);
+    let (result, _, decline, why) = measure(core, identity, &content, null());
+    mode(0o755);
+    assert_eq!((result, decline), (MorkResult::BadContent, MorkDecline::None));
+    let path = entry.path().display().to_string();
+    let mut lines = why.lines();
+    assert!(lines.next().is_some_and(|reason| reason.starts_with(&path)), "the reason first: {why}");
+    assert!(lines.next().is_some_and(|note| note.starts_with(&format!("{path}: not removed: "))), "{why}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// A cache folder the content cannot be placed in, here a file where the folder should be, fails the seed with
+/// `CacheUnusable`, the start failure the client shows, and the reason names the folder and the system's error.
+#[test]
+fn a_seed_into_an_unwritable_cache_is_cache_unusable_and_says_where() {
+    let scratch = Scratch::new("capi-cache-unwritable");
+    let not_a_folder = scratch.path().join("cache");
+    std::fs::write(&not_a_folder, b"a file").expect("written");
+    let cache_dir = CString::new(not_a_folder.to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+    let process_block = Block::new();
+    let config = MorkConfig { cache_dir: cache_dir.as_ptr(), ..config() };
+    let (started, core) = init(process_block.0, process_block.1.size(), &raw const config);
+    assert_eq!(started, MorkResult::Ok, "the cache is first written at the seed");
+    let (result, why) = seed(core, &content_dir()).expect_err("no content can be placed under a file");
+    assert_eq!(result, MorkResult::CacheUnusable);
+    assert!(why.starts_with(&not_a_folder.join("content").display().to_string()), "{why}");
+    assert!(why.len() > not_a_folder.join("content").display().to_string().len() + 2, "the system's error: {why}");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    let none = MorkConfig { cache_dir: null(), ..config };
+    assert_eq!(init(process_block.0, process_block.1.size(), &raw const none).0, MorkResult::BadArgument);
 }
 
 /// The test content's shared files and its `client.json` with only `asset_packs` of its asset packs wanted and its
@@ -941,7 +1124,7 @@ fn content_with(
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
-    for file in ["blocks.json", "worldgen.json", "dolls.json", "client.json"] {
+    for file in ["blocks.json", "worldgen.json", "dolls.json", "client.json", "time.json"] {
         std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a file");
     }
     let mut assets = read("assets.json");
@@ -962,61 +1145,56 @@ fn refused(content: &CString) -> (MorkDecline, String) {
     refused_with(content, assets_dir().as_ptr())
 }
 
-/// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`, or with no
-/// asset folder for null, and whether that declines a join.
-fn refused_at_measure(content: &CString, assets: *const c_char) -> (MorkDecline, String) {
-    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    let mut why = [b'?'.cast_signed(); 1024];
-    let mut decline = MorkDecline::ServerFull;
-    // SAFETY: the strings are NUL-terminated or null, the out-params valid for writes.
-    let result = unsafe {
-        mork_core_content_footprint(
-            content.as_ptr(),
-            assets,
-            &raw mut measured,
-            &raw mut decline,
-            why.as_mut_ptr(),
-            why.len(),
-        )
+/// Why `core` refuses to seed `content`, or to measure it with the asset packs unpacked into `assets`, or with no
+/// asset folder for null, and whether that declines a join: content that breaks its own rules is not seeded, and
+/// declines nothing.
+fn refused_at_measure(core: *mut MorkCore, content: &CString, assets: *const c_char) -> (MorkDecline, String) {
+    let identity = match seed(core, content) {
+        Ok(identity) => identity,
+        Err((result, why)) => {
+            assert_eq!(result, MorkResult::BadContent);
+            return (MorkDecline::None, why);
+        }
     };
+    let (result, _, decline, why) = measure(core, identity, content, assets);
     assert_eq!(result, MorkResult::BadContent);
-    (decline, text_of(&why))
+    (decline, why)
 }
 
-/// Why the client's content measure refuses `content` with the asset packs unpacked into `assets`, or with no
-/// asset folder for null, and whether that declines a join; its load, into a block with room for the test's
-/// content and kinds twice over, must say the same.
+/// Why a core refuses `content` with the asset packs unpacked into `assets`, or with no asset folder for null, at
+/// its seed or its measure, and whether that declines a join; its load, into a block with room for the test's
+/// content and kinds twice over, must say what the measure did.
 fn refused_with(content: &CString, assets: *const c_char) -> (MorkDecline, String) {
-    let at_measure = refused_at_measure(content, assets);
-    let (content_dir, assets_dir) = (content_dir(), assets_dir());
-    let mut room = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
-    let sized = unsafe {
-        mork_core_content_footprint(content_dir.as_ptr(), assets_dir.as_ptr(), &raw mut room, null_mut(), null_mut(), 0)
-    };
-    assert_eq!(sized, MorkResult::Ok);
-    let block = Block::of(&MorkFootprint { bytes: 2 * room.bytes, alignment: room.alignment });
     let process_block = Block::new();
     let (started, core) = process_block.init();
     assert_eq!(started, MorkResult::Ok);
-    let mut why = [b'?'.cast_signed(); 1024];
-    let mut decline = MorkDecline::ServerFull;
-    // SAFETY: the handle is live; the block is valid for its whole size; the strings are NUL-terminated or null,
-    // the out-params valid for writes.
-    let result = unsafe {
-        mork_core_content_load(
-            core,
-            block.0.cast(),
-            block.1.size(),
-            content.as_ptr(),
-            assets,
-            &raw mut decline,
-            why.as_mut_ptr(),
-            why.len(),
-        )
-    };
-    assert_eq!(result, MorkResult::BadContent);
-    assert_eq!((decline, text_of(&why)), at_measure, "the load says what the measure did");
+    let at_measure = refused_at_measure(core, content, assets);
+    if let Ok(identity) = seed(core, content) {
+        let test_content = content_dir();
+        let test_identity = seed(core, &test_content).expect("the test content is seeded");
+        let (sized, room, _, _) = measure(core, test_identity, &test_content, assets_dir().as_ptr());
+        assert_eq!(sized, MorkResult::Ok);
+        let block = Block::of(&MorkFootprint { bytes: 2 * room.bytes, alignment: room.alignment });
+        let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+        let mut decline = MorkDecline::ServerFull;
+        // SAFETY: the handle is live; the block is valid for its whole size; the strings are NUL-terminated or
+        // null, the out-params valid for writes.
+        let result = unsafe {
+            mork_core_content_load(
+                core,
+                block.0.cast(),
+                block.1.size(),
+                identity,
+                content.as_ptr(),
+                assets,
+                &raw mut decline,
+                why.as_mut_ptr(),
+                why.len(),
+            )
+        };
+        assert_eq!(result, MorkResult::BadContent);
+        assert_eq!((decline, text_of(&why)), at_measure, "the load says what the measure did");
+    }
     assert_eq!(shutdown(core), MorkResult::Ok);
     at_measure
 }
@@ -1066,17 +1244,15 @@ fn a_model_the_manifest_lists_twice_is_no_reason_to_decline() {
 #[test]
 fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_asset_pack_and_its_digest() {
     let (content, assets) = (content_dir(), assets_dir());
-    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
-    let result = unsafe {
-        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), null_mut(), 0)
-    };
-    assert_eq!(result, MorkResult::Ok);
-    let (process_block, player, content_block) = (Block::new(), Player::new(), Block::of(&measured));
+    let (process_block, player) = (Block::new(), Player::new());
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let (result, measured, _, _) = measure(core, identity, &content, assets.as_ptr());
+    assert_eq!(result, MorkResult::Ok);
+    let content_block = Block::of(&measured);
     let loaded_with = |assets: &CString| {
-        let mut why = [b'?'.cast_signed(); 1024];
+        let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
         let mut decline = MorkDecline::ServerFull;
         // SAFETY: the handle is live; the block is valid for its whole size.
         let result = unsafe {
@@ -1084,6 +1260,7 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
                 core,
                 content_block.0.cast(),
                 measured.bytes,
+                identity,
                 content.as_ptr(),
                 assets.as_ptr(),
                 &raw mut decline,
@@ -1108,7 +1285,7 @@ fn an_asset_folder_short_of_the_content_fails_at_measure_and_load_naming_the_ass
         let assets = CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
         let why = why(&scratch.path().display().to_string());
         assert_eq!(
-            refused_at_measure(&content, assets.as_ptr()),
+            refused_at_measure(core, &content, assets.as_ptr()),
             (MorkDecline::AssetPackMissing, why.clone()),
             "the measure"
         );
@@ -1214,7 +1391,7 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 fn doll_clip_content_is_validated_through_the_content_footprint() {
     let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
-    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json", "client.json"] {
+    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json", "client.json", "time.json"] {
         std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy the content");
     }
     let actors: serde_json::Value =
@@ -1394,29 +1571,26 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
 #[allow(clippy::too_many_lines)] // one story: load, open, act, end, release
 fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     let (content, assets) = (content_dir(), assets_dir());
-    let mut measured = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
-    // SAFETY: the strings are NUL-terminated, the out-param valid for a write.
-    let result = unsafe {
-        mork_core_content_footprint(content.as_ptr(), assets.as_ptr(), &raw mut measured, null_mut(), null_mut(), 0)
-    };
-    assert_eq!(result, MorkResult::Ok);
-
     let server = StubServer::start();
     let announcement = announcement();
     let process_block = Block::new();
     let player = Player::new();
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let (result, measured, _, _) = measure(core, identity, &content, assets.as_ptr());
+    assert_eq!(result, MorkResult::Ok);
     let content_block = Block::of(&measured);
     let load = |len: usize| {
-        let mut why = [b'?'.cast_signed(); 256];
-        why[255] = 0;
+        let mut why = [b'?'.cast_signed(); MORK_CACHE_WHY_BYTES];
+        why[MORK_CACHE_WHY_BYTES - 1] = 0;
         // SAFETY: the handle is live; the block is valid for its whole size, and so for `len`.
         let result = unsafe {
             mork_core_content_load(
                 core,
                 content_block.0.cast(),
                 len,
+                identity,
                 content.as_ptr(),
                 assets.as_ptr(),
                 null_mut(),

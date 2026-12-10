@@ -18,7 +18,7 @@ export type Decline = "protocol-digest" | "worldgen-version" | "structural-conte
 -- Why the game did not start: the player's key cannot be used, there was no memory for the game's
 -- engine, the engine gave an error for what the content asks of it, or it did not start for
 -- another reason.
-export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core-not-started"
+export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable"
 
 export type ViewModel = {
     stage: Stage,
