@@ -35,8 +35,7 @@ deploy.sh builds, then bundles, in two calls that each take build_lock; bundle.s
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Paused for fix/review-32's crash fix; restart from the beginning when a coder slot frees (nothing was committed).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
