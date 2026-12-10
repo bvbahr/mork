@@ -2032,6 +2032,63 @@ mod mesh_job {
     }
 }
 
+/// The shipped client's counting allocator against the system's alone: an allocation and its free,
+/// of a size the net runtime's churn has, through each, so the difference is the count's cost. Timed
+/// in batches on the thread's CPU, the two interleaved batch by batch so that a host's drift falls on
+/// both. One run a process, by name through `scripts/world.sh`: `--ignored --exact heap::bench`.
+// An allocator is called through its unsafe trait, as the global allocator's caller does.
+#[allow(unsafe_code)]
+mod heap {
+    use std::alloc::{GlobalAlloc, Layout, System};
+
+    use mork_core::thread_cpu;
+    use mork_heap::CountingAllocator;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    /// Allocations and frees a timed batch.
+    const BATCH: u32 = 10_000;
+    const BATCHES: usize = 200;
+    /// Bytes an allocation asks for: a small buffer, as most of the runtime's are.
+    const SIZE: usize = 64;
+
+    /// The thread's CPU on one allocation and its free through `allocator`, over a batch.
+    fn batch(allocator: &impl GlobalAlloc, layout: Layout) -> Duration {
+        let started = thread_cpu::used();
+        for _ in 0..BATCH {
+            // SAFETY: the layout has a non-zero size, and what is allocated is freed with it.
+            unsafe {
+                let at = allocator.alloc(layout);
+                assert!(!at.is_null(), "the system allocates");
+                allocator.dealloc(std::hint::black_box(at), layout);
+            }
+        }
+        thread_cpu::since(started).expect("the system tells the thread's CPU") / BATCH
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let layout = Layout::from_size_align(SIZE, 8).expect("a valid layout");
+        let (mut counting, mut system) = (Vec::with_capacity(BATCHES), Vec::with_capacity(BATCHES));
+        for _ in 0..BATCHES {
+            counting.push(batch(&CountingAllocator, layout));
+            system.push(batch(&System, layout));
+        }
+        counting.sort_unstable();
+        system.sort_unstable();
+        let p50 = |sorted: &[Duration]| percentile(sorted, 0.5).as_nanos();
+        println!(
+            "heap bench [{}]: {BATCHES} batches of {BATCH} allocations of {SIZE} bytes and their frees; an allocation \
+             and its free p50 {} ns counted, {} ns the system's alone",
+            thread_cpu::CLOCK,
+            p50(&counting),
+            p50(&system)
+        );
+    }
+}
+
 /// The frame's boundary alone, as the client calls it once a frame (`mork_core_frame_begin`): the
 /// workers' running totals read and differenced into the row that ends, and the next row begun over
 /// the oldest. Too small for a frame run to see beside a frame's work, so it is timed here, in

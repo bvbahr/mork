@@ -139,7 +139,9 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$here/scripts/zig-dlltool.sh"
     export CC_x86_64_pc_windows_gnu="$here/scripts/zig-cc-windows.sh"
     export AR_x86_64_pc_windows_gnu="$here/scripts/zig-ar.sh"
-    cargo build --release $cargo_target -p mork-capi -p mork-server
+    # The library the C client links counts the process's heap with its own allocator; the Rust
+    # binaries and tests that link the library do not take it.
+    cargo build --release $cargo_target -p mork-capi -p mork-server --features mork-capi/heap-counts
     # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`), and
     # the harness those runs are stamped and judged by, which a bundle cannot build.
     if [ "$for_bundle" = yes ]; then

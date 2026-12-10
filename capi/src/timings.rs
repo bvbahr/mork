@@ -13,12 +13,13 @@
 
 use std::fmt;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 use std::time::Duration;
 
 use mork_core::metrics::{self, Histogram, MorkSummary, Totals};
 use mork_core::workers::Pool;
 use mork_core::{clock, thread_cpu};
+use mork_heap::HeapCounts;
 
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
@@ -35,6 +36,10 @@ const WHOLE: &str = "whole";
 const UNDER_WAY: &str = "under-way";
 /// The column that says whether a profile was written in the frame.
 const CAPTURE: &str = "capture";
+/// The heap's columns, after the timings', in the order a row writes them: the frame's
+/// allocations, frees and bytes asked for, the bytes live at its end, and the resident bytes last
+/// read (`FrameRow`).
+const HEAP_COLUMNS: [&str; 5] = ["allocations", "frees", "bytes", "live-bytes", "resident-bytes"];
 
 /// What a timing measures. The core measures some itself and the client records the rest, as
 /// `Timings::record_clients` says; `MorkTiming::clock` says which clock each is read on.
@@ -207,6 +212,14 @@ pub struct FrameRow {
     /// and how many durations made them.
     micros: [AtomicU32; MORK_TIMINGS],
     counts: [AtomicU32; MORK_TIMINGS],
+    /// The process's heap over the frame (`mork_heap`): the allocations, frees and bytes asked for
+    /// between its boundary and the next, and the bytes live at the next.
+    allocations: AtomicU32,
+    frees: AtomicU32,
+    bytes: AtomicU64,
+    live_bytes: AtomicI64,
+    /// The process's resident bytes as the client last read them, in this frame or one before it.
+    resident_bytes: AtomicU64,
     /// Whether a profile was written in the frame: its stall is the capture's, not the game's.
     capture: AtomicBool,
 }
@@ -214,10 +227,31 @@ pub struct FrameRow {
 impl FrameRow {
     fn clear(&self) {
         self.start_us.store(0, Relaxed);
-        for cell in self.micros.iter().chain(&self.counts) {
+        for cell in self.micros.iter().chain(&self.counts).chain([&self.allocations, &self.frees]) {
             cell.store(0, Relaxed);
         }
+        self.bytes.store(0, Relaxed);
+        self.live_bytes.store(0, Relaxed);
+        self.resident_bytes.store(0, Relaxed);
         self.capture.store(false, Relaxed);
+    }
+
+    /// Ends the frame's heap with what the process's heap counted over it.
+    fn end_heap(&self, over: HeapCounts) {
+        self.allocations.store(u32::try_from(over.allocations).unwrap_or(u32::MAX), Relaxed);
+        self.frees.store(u32::try_from(over.frees).unwrap_or(u32::MAX), Relaxed);
+        self.bytes.store(over.bytes, Relaxed);
+        self.live_bytes.store(over.live_bytes, Relaxed);
+    }
+
+    /// What the process's heap counted over the frame, and the bytes live at its end.
+    fn heap(&self) -> HeapCounts {
+        HeapCounts {
+            allocations: u64::from(self.allocations.load(Relaxed)),
+            frees: u64::from(self.frees.load(Relaxed)),
+            bytes: self.bytes.load(Relaxed),
+            live_bytes: self.live_bytes.load(Relaxed),
+        }
     }
 
     /// Adds `count` durations of `micros` in all to the timing's cell; a sum that will not fit holds
@@ -268,15 +302,18 @@ impl FrameRing {
         if self.rows.is_empty() { 0 } else { self.begun.load(Relaxed) }
     }
 
-    /// Starts the row of a frame that began at `start_us`, over the oldest.
+    /// Starts the row of a frame that began at `start_us`, over the oldest, with the resident bytes
+    /// last read.
     fn begin(&self, start_us: u64) {
         if self.rows.is_empty() {
             return;
         }
+        let resident = self.under_way().map_or(0, |row| row.resident_bytes.load(Relaxed));
         let frame = self.begun.load(Relaxed);
         let row = self.row(frame);
         row.clear();
         row.start_us.store(start_us, Relaxed);
+        row.resident_bytes.store(resident, Relaxed);
         self.begun.store(frame + 1, Relaxed);
     }
 
@@ -296,6 +333,20 @@ impl FrameRing {
     fn mark_capture(&self) {
         if let Some(row) = self.under_way() {
             row.capture.store(true, Relaxed);
+        }
+    }
+
+    /// Ends the heap of the frame under way with what was counted over it.
+    fn end_heap(&self, over: HeapCounts) {
+        if let Some(row) = self.under_way() {
+            row.end_heap(over);
+        }
+    }
+
+    /// Keeps the process's resident bytes, just read, in the frame under way and the frames after it.
+    fn note_resident(&self, bytes: u64) {
+        if let Some(row) = self.under_way() {
+            row.resident_bytes.store(bytes, Relaxed);
         }
     }
 
@@ -379,6 +430,26 @@ impl Taken {
     }
 }
 
+/// The process's heap counts as the last boundary read them.
+#[derive(Default)]
+struct HeapTaken {
+    allocations: AtomicU64,
+    frees: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl HeapTaken {
+    /// Keeps `now` and returns what was kept before, the live bytes aside, which are not differenced.
+    fn swap(&self, now: HeapCounts) -> HeapCounts {
+        HeapCounts {
+            allocations: self.allocations.swap(now.allocations, Relaxed),
+            frees: self.frees.swap(now.frees, Relaxed),
+            bytes: self.bytes.swap(now.bytes, Relaxed),
+            live_bytes: 0,
+        }
+    }
+}
+
 /// The histograms of the timings the API thread records, and the ring of the frames they were
 /// counted in; the workers' histograms live in their pool. They are some kilobytes each, so they are
 /// made in their place in the block (`init_in_place`), never on a stack.
@@ -402,6 +473,8 @@ pub struct Timings {
     frames: FrameRing,
     /// By place in `BETWEEN_FRAMES`: the running totals at the last frame's boundary.
     taken: [Taken; BETWEEN_FRAMES.len()],
+    /// The process's heap counts at the last frame's boundary.
+    heap_taken: HeapTaken,
 }
 
 impl Timings {
@@ -419,8 +492,8 @@ impl Timings {
     }
 
     /// Ends the frame under way with what the timings counted between frames since its boundary
-    /// (`BETWEEN_FRAMES`), and begins the row of a frame that began at `start_ns`: what is counted
-    /// from here on is the new frame's.
+    /// (`BETWEEN_FRAMES`) and what the process's heap counted, and begins the row of a frame that
+    /// began at `start_ns`: what is counted from here on is the new frame's.
     pub fn begin_frame(&self, start_ns: u64, pool: &Pool) {
         for (timing, taken) in BETWEEN_FRAMES.into_iter().zip(&self.taken) {
             let now = self.histogram(timing, pool).totals();
@@ -429,7 +502,15 @@ impl Timings {
                 self.frames.add(timing, counted.micros, counted.count);
             }
         }
+        let heap = HeapCounts::now();
+        self.frames.end_heap(heap.since(&self.heap_taken.swap(heap)));
         self.frames.begin(start_ns / 1000);
+    }
+
+    /// Keeps the process's resident bytes, as the client just read them, in the frame under way and
+    /// the frames after it until the next reading.
+    pub fn note_resident(&self, bytes: u64) {
+        self.frames.note_resident(bytes);
     }
 
     /// What each of `timings` counted over the recent window, frame by frame, into `out` by place.
@@ -444,14 +525,18 @@ impl Timings {
     }
 
     /// The ring's rows, oldest first, as a profile holds them: a line naming the columns, the frame's
-    /// start, whether a profile was written in it, and then every timing by its name; and a line a
-    /// frame, each timing's cell its microseconds and the durations counted, `micros/count`. A row
-    /// says whether its frame is whole or the one under way, the last, which has not counted all of
-    /// it yet: its interval to the next frame and the jobs finished before the next, at least.
+    /// start, whether a profile was written in it, every timing by its name and then the heap's
+    /// (`HEAP_COLUMNS`); and a line a frame, each timing's cell its microseconds and the durations
+    /// counted, `micros/count`, and each of the heap's a number. A row says whether its frame is
+    /// whole or the one under way, the last, which has not counted all of it yet: its interval to
+    /// the next frame, the jobs finished and the heap's counts before the next, at least.
     pub fn write_rows(&self, out: &mut impl fmt::Write) -> fmt::Result {
         write!(out, "{COLUMNS} start-us {CAPTURE}")?;
         for timing in MorkTiming::ALL {
             write!(out, " {}", timing.name())?;
+        }
+        for column in HEAP_COLUMNS {
+            write!(out, " {column}")?;
         }
         writeln!(out)?;
         let mut rows = self.frames.kept().peekable();
@@ -463,7 +548,9 @@ impl Timings {
                 let (micros, count) = row.cell(timing);
                 write!(out, " {micros}/{count}")?;
             }
-            writeln!(out)?;
+            let HeapCounts { allocations, frees, bytes, live_bytes } = row.heap();
+            let resident_bytes = row.resident_bytes.load(Relaxed);
+            writeln!(out, " {allocations} {frees} {bytes} {live_bytes} {resident_bytes}")?;
         }
         Ok(())
     }
@@ -541,6 +628,8 @@ impl Timings {
         for taken in &self.taken {
             taken.swap(Totals::default());
         }
+        // The process's heap is never cleared: the window's first row counts from here.
+        self.heap_taken.swap(HeapCounts::now());
     }
 
     /// What a timing has counted so far, read in place.
@@ -810,6 +899,44 @@ mod tests {
         );
     }
 
+    /// Each kept row's heap counts, oldest first.
+    fn heap_column(timings: &Timings) -> Vec<HeapCounts> {
+        timings.frames.kept().map(FrameRow::heap).collect()
+    }
+
+    #[test]
+    fn an_allocation_shows_in_the_row_of_its_frame_and_its_free_in_the_frame_it_is_freed_in() {
+        let timings = keeping(4);
+        let pool = Pool::new();
+        timings.begin_frame(1000, &pool);
+        let kept = std::hint::black_box(vec![0_u8; 4096]);
+        timings.begin_frame(2000, &pool);
+        drop(kept);
+        timings.begin_frame(3000, &pool);
+        let rows = heap_column(&timings);
+        // The test has the process to itself (`.config/nextest.toml`), but the runtime may allocate
+        // beside it, so the counts are bounds.
+        assert!(rows[0].allocations >= 1 && rows[0].bytes >= 4096, "{rows:?}");
+        assert!(rows[1].frees >= 1, "{rows:?}");
+        assert!(rows[0].live_bytes >= 4096 && rows[1].live_bytes < rows[0].live_bytes, "{rows:?}");
+        assert_eq!(rows[2], HeapCounts::default(), "the frame under way has not ended");
+    }
+
+    #[test]
+    fn the_resident_bytes_read_stay_in_the_rows_until_the_next_reading() {
+        let timings = keeping(8);
+        let pool = Pool::new();
+        timings.begin_frame(1000, &pool);
+        timings.begin_frame(2000, &pool);
+        timings.note_resident(500);
+        timings.begin_frame(3000, &pool);
+        timings.begin_frame(4000, &pool);
+        timings.note_resident(700);
+        timings.begin_frame(5000, &pool);
+        let resident: Vec<u64> = timings.frames.kept().map(|row| row.resident_bytes.load(Relaxed)).collect();
+        assert_eq!(resident, [0, 500, 500, 700, 700]);
+    }
+
     #[test]
     fn the_frame_a_profile_is_written_in_is_marked_and_passed_over_by_the_recent_figures() {
         let timings = keeping(8);
@@ -900,7 +1027,8 @@ mod tests {
         let mut lines = text.lines();
         let columns: Vec<&str> = lines.next().expect("the columns").split(' ').collect();
         assert_eq!(columns[..3], ["columns:", "start-us", "capture"]);
-        assert_eq!(columns[3..], MorkTiming::ALL.map(MorkTiming::name));
+        assert_eq!(columns[3..3 + MORK_TIMINGS], MorkTiming::ALL.map(MorkTiming::name));
+        assert_eq!(columns[3 + MORK_TIMINGS..], HEAP_COLUMNS);
         let frame = MorkTiming::Frame as usize + 3;
         let rows: Vec<Vec<&str>> = lines.map(|line| line.split(' ').collect()).collect();
         assert_eq!(rows.len(), 2);

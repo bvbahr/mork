@@ -55,8 +55,8 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's task 3, the heap's counts. Until task 4 applies the owner's answers the profile key is F9, fixed in
-C, and the line is recomputed every frame.
+PLAN.md's task 4, the figures' layout, levels and keys as the owner picked them. Until then the profile key is F9,
+fixed in C, the line is recomputed every frame, and the resident bytes are read once a recent window.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -83,6 +83,14 @@ C, and the line is recomputed every frame.
   has 247 rows and a column for all 20 timings, and each column that counted sums to its summary's count (pump 247,
   worker-job and worker-latency 300, mesh-job 125, column-job 49, light-job 1, frame 247, gpu 242); its row under
   way alone is marked the capture's.
+- Task 3, the heap: `heap/src/lib.rs`'s test (an allocation and its free counted in the process);
+  `capi/src/timings.rs`'s tests (an allocation shows in its frame's row and its free in the frame it is freed in; the
+  resident bytes stay in the rows until the next reading); `capi/tests/c_api.rs`'s profile has the five heap columns
+  and the resident bytes handed over; test-support's allocation tests pass unchanged, counting through `mork-heap`.
+- Task 3, a play run (`scripts/window-play.sh`, base set, software render, `profile-1796930590-763.txt`): joining,
+  rows of 260, 167 and 237 allocations (3107181 and 3080612 bytes) and live bytes rising from 8.93 MB to 11.99 MB; in
+  steady play 0 to 4 allocations a frame, under 420 bytes, live bytes settled at 8.95 MB; resident bytes 137 MB, then
+  170 MB from the second reading. The process block is 1418688 bytes with 3600 rows kept.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -116,6 +124,16 @@ C, and the line is recomputed every frame.
 - [ ] backlog: a row's cell holds some 71 minutes (u32 microseconds) where the histogram keeps 2^40 us, so a frame
   across a suspend reads less in its row than in the summary; widening the cells costs 80 bytes a row, half again,
   for a frame no stutter is, so the rows stay u32 until a reader needs it (review task 1, N3)
+- [ ] perf: task 3, the counting allocator (`heap::bench`, release, build host, one run): an allocation of 64 bytes
+  and its free 24 ns p50 counted against 5 ns the system's alone; the row grows to 208 bytes, the process block to
+  1418688 bytes with 3600 rows kept; the frame run (software render, one run each, the same build with and without
+  `heap-counts`): `pump` mean 275 us against 285, `mesh-job` mean 340 us against 345, `frame` mean 53405 us against
+  54342, within run-to-run spread
+- [ ] decision: the process's heap totals are one leaf crate, `mork-heap`, which the client's library installs under
+  `heap-counts` (named by `scripts/build.sh`) and test-support counts through; not in the core, where test-support's
+  dev-dependency cycle would link two sets of totals
+- [ ] decision: a row's live bytes are the process's at the frame's end, and its resident bytes the last reading,
+  carried until the next
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
@@ -141,3 +159,5 @@ C, and the line is recomputed every frame.
   line is the core's (`mork_core_timing_line`), and the frames line is one call
 - 2026-12-10 task 2 done: every timing in a row, the jobs and the edits shown by their running totals at the frame's
   boundary; the profile names the GPU's trail and marks the capture's row
+- 2026-12-10 task 3 done: the shipped client counts the Rust heap through `mork-heap`, each row holding the frame's
+  allocations, frees and bytes, the live bytes and the resident bytes

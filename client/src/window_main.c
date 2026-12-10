@@ -123,6 +123,8 @@ static struct {
     bool core_failed;
     /* Whether the player asked for a profile, which the frame writes once it is counted. */
     bool profile_asked;
+    /* When the resident bytes were last read for the frames' rows; 0 before. */
+    uint64_t resident_read_ns;
 } app;
 
 /* The world's target, terrain and camera, when this backend draws them (app.world), in the colours of
@@ -759,6 +761,21 @@ static void report_window(MorkCore *core, const MorkView *view)
     report_queue(&view->workers);
 }
 
+/* Hands the core the process's resident bytes for the frames' rows, once a recent window: reading
+   them is a system call, too dear for every frame. A reading the system refuses is left out. */
+static void note_resident(MorkCore *core, uint64_t start)
+{
+    uint64_t every = (uint64_t)app.settings.profiling.window_ms * NANOS_PER_MILLI;
+    if (app.resident_read_ns != 0 && start - app.resident_read_ns < every) {
+        return;
+    }
+    app.resident_read_ns = start;
+    uint64_t resident = 0;
+    if (resident_bytes(&resident) && mork_core_frame_resident(core, resident) != MorkResult_Ok) {
+        fprintf(stderr, "the core would not keep the resident bytes\n");
+    }
+}
+
 static void frame(void)
 {
     if (app.content_failed || app.actors_failed || app.world_failed || app.ui_failed) {
@@ -793,6 +810,7 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
+    note_resident(core, start);
     /* A profile asked for last frame is written as this one begins: it holds that frame whole, and
        its stall falls in this frame's row, the row after the capture, never in a captured one. */
     if (app.profile_asked) {

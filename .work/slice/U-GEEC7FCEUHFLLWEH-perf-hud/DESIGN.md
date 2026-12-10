@@ -91,7 +91,13 @@ The counter is one mechanism, not a second beside the tests': it lives where bot
 test-support can reach it without test-support being linked into a binary, and test-support's allocator counts the
 process totals through it, keeping its own thread groups on top. It is installed only in the library the C client
 links (a feature the client's build names), because a server test binary links the client's library and installs
-test-support's allocator itself, and a process has one.
+test-support's allocator itself, and a process has one. It is a crate of its own, `mork-heap`, depending on nothing:
+in the core, test-support would reach it through a dev-dependency cycle (the core's tests install test-support's
+allocator), which links two copies of the core and so two sets of totals.
+
+Live bytes are the process's at the frame's end, not a difference, and the resident bytes stay in the rows from one
+reading to the next, a row before the first holding none. The process's totals are never cleared: clearing the
+timings takes them again, so the first row after counts from there.
 
 Attribution by owner of the code and peak bytes stay B-HFQL4VYHNZAJF3MU's; this slice gives the shipped client its
 first count, not that rework.
@@ -121,9 +127,11 @@ until task 4 the tracer's F9 is fixed in `window_main.c`.
   once a frame (the workers' totals and the heap's counters read, one row written). No allocation, no lock, no system
   call. This is always on because the capture is retrospective: a stutter the owner just felt must already be in the
   ring when they press the key, whatever the text showed.
-- **The allocator:** a few relaxed atomic adds per Rust allocation. The API thread makes none in steady play, so the
-  cost falls on the net runtime's threads.
-- **The resident bytes** are read at the text's cadence, not per frame: it is a system call.
+- **The allocator:** a few relaxed atomic adds per Rust allocation, some 20 ns an allocation and its free on the
+  build host (`heap::bench`). The API thread makes few in steady play, so the cost falls mostly on the net runtime's
+  threads.
+- **The resident bytes** are read at the text's cadence, not per frame: it is a system call. Until task 4 gives the
+  text its cadence, the client reads them once a recent window.
 - **Shown:** the window summed up and the lines formatted at the cadence; the lines drawn each frame through Dear
   ImGui with the rest of the text. That lands in the `draw` timing and in the GPU's UI share, where criterion 3
   measures it.
@@ -137,7 +145,7 @@ until task 4 the tracer's F9 is fixed in `window_main.c`.
 - **Memory:** the ring's rows, stated with the process block's footprint, and bounded by the rows the content keeps
   (`MorkProfiling::frames_kept`, at most `MAX_FRAMES_KEPT`). A row has a cell for every timing from the first task, so
   the core's and the workers' timings (task 2) add no bytes, and the capture's mark adds eight with its padding, 176
-  a row; the heap's counts (task 3) add a few words. At the base content's 3600 rows the rows are some 630 KB, about
+  a row; the heap's counts (task 3) add 32, 208 a row. At the base content's 3600 rows the rows are some 630 KB, about
   750 KB with the heap's counts, under a mebibyte of rows; the process block, 0.67 MB before them, grows by that much
   and so passes a mebibyte itself, which the footprint line states.
 

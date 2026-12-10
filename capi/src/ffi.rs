@@ -1440,6 +1440,19 @@ pub unsafe extern "C" fn mork_core_frame_begin(core: *mut MorkCore, start_ns: u6
     unsafe { enter(core, |api| api.begin_frame(start_ns)) }
 }
 
+/// Keeps `bytes`, the process's resident bytes as the client just read them, in the row of the frame
+/// under way and of the frames after it, until the next reading. Reading them is a system call, so a
+/// client reads them now and then, not every frame; rows before the first reading hold none.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the rows do not hold the reading"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_frame_resident(core: *mut MorkCore, bytes: u64) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.note_resident(bytes)) }
+}
+
 /// What each of the `count` timings whose `MorkTiming` codes are in `timings` counted over the whole
 /// frames that began at most `window_ms` before the frame under way, stored in `out` by place on
 /// `MorkResult_Ok`: the frames, how many of them counted it, the time they spanned, and its mean and

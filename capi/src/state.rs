@@ -1379,6 +1379,12 @@ impl CoreApi {
         MorkResult::Ok
     }
 
+    /// Keeps the process's resident bytes, as the client read them, in the frames' rows.
+    pub fn note_resident(&self, bytes: u64) -> MorkResult {
+        self.timings.note_resident(bytes);
+        MorkResult::Ok
+    }
+
     /// What each timing whose code is given counted over the frames of the recent window, into `out`
     /// by place, one walk of the window for all of them. Nothing is written when a code names no
     /// timing, there are more codes than timings, or `out` is not as long as `codes`.

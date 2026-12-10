@@ -34,8 +34,8 @@ use mork_capi::{
     mork_position_moved, mork_position_to,
 };
 use mork_capi::{
-    mork_core_frame_begin, mork_core_recent_frames, mork_core_record_timing, mork_core_timings_clear,
-    mork_core_write_profile,
+    mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_record_timing,
+    mork_core_timings_clear, mork_core_write_profile,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
@@ -1915,6 +1915,8 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     assert_eq!(recent(core, MorkTiming::Frame, 1000).0, MorkResult::BadArgument, "a core shut down");
     // SAFETY: a handle shut down is the error under test.
     assert_eq!(unsafe { mork_core_frame_begin(core, 50_000_000) }, MorkResult::BadArgument);
+    // SAFETY: as above.
+    assert_eq!(unsafe { mork_core_frame_resident(core, 1) }, MorkResult::BadArgument);
 }
 
 /// `mork_core_write_profile` for `cause` into a path buffer of `capacity`, drawn by the GPU named
@@ -1961,6 +1963,8 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
         let recorded = unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, frame * 1_234_000) };
         assert_eq!(recorded, MorkResult::Ok);
     }
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_frame_resident(core, 123_456_789) }, MorkResult::Ok);
     let (result, path, why) = write_profile(core, 7, 4096);
     assert_eq!((result, path.starts_with('?')), (MorkResult::BadArgument, true), "no cause has code 7");
     assert_eq!(why, "");
@@ -1978,7 +1982,8 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     let columns: Vec<&str> =
         text.lines().find_map(|line| line.strip_prefix("columns: ")).expect("the rows' columns").split(' ').collect();
     assert_eq!(columns[..2], ["start-us", "capture"]);
-    assert_eq!(columns.len(), 2 + MORK_TIMINGS, "a column for every timing, the core's and the workers' too");
+    assert_eq!(columns[2 + MORK_TIMINGS..], ["allocations", "frees", "bytes", "live-bytes", "resident-bytes"]);
+    assert_eq!(columns.len(), 2 + MORK_TIMINGS + 5, "a column for every timing, the core's and the workers' too");
     let at = columns.iter().position(|column| *column == "frame").expect("a column of the frame's CPU");
     let rows: Vec<&str> =
         text.lines().filter(|line| line.starts_with("whole ") || line.starts_with("under-way ")).collect();
@@ -1986,6 +1991,7 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     let marked: Vec<&str> = rows.iter().filter_map(|row| row.split(' ').nth(2)).collect();
     assert_eq!(marked.last(), Some(&"yes"), "the frame the profile is written in is the capture's: {text}");
     assert!(marked[..marked.len() - 1].iter().all(|mark| *mark == "no"), "{text}");
+    assert!(rows.last().is_some_and(|row| row.ends_with(" 123456789")), "the resident bytes read: {text}");
     let cells: Vec<(u64, u64)> = rows
         .iter()
         .filter_map(|line| line.split_once(' ').map(|(_, row)| row))

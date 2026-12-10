@@ -33,7 +33,7 @@ churn).
   - Perf: the boundary call's own cost, timed in a bench beside `mesh_job::bench`'s kind (L-VVX6UCWSC4IZLENN,
     `frame_boundary::bench`), since it is too small for a frame run to see.
 
-- [ ] **3. The heap's counts.**
+- [x] **3. The heap's counts.**
   - Changes: the counting allocator's process totals in a place the client's library and `test-support` both reach,
     `test-support/src/lib.rs` counting its totals through it; the client's library installs it under a feature
     `scripts/build.sh` names; each row takes the frame's allocations, frees and bytes, the live bytes, and the

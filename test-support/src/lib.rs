@@ -3,8 +3,9 @@
 //! `CountingAllocator` is the global allocator of a test binary that asserts what a stretch of code
 //! allocates (D-PSG42SGCEEZ762OS): everything mork owns lives in blocks sized up front, so steady
 //! play must not grow the heap, and the API thread must not touch it at all. A binary installs it
-//! with `#[global_allocator] static COUNTING: CountingAllocator = CountingAllocator;`. The counts are
-//! the process's, shared by every thread in it, so each test needs the process to itself: the
+//! with `#[global_allocator] static COUNTING: CountingAllocator = CountingAllocator;`. It counts the
+//! process's totals through `mork_heap`, the shipped client's counter, and its threads and groups
+//! on top. The counts are the process's, shared by every thread in it, so each test needs the process to itself: the
 //! suite's runner gives every test one (`.config/nextest.toml`), and a run of such a binary by
 //! itself needs `--test-threads 1`. A test that
 //! judges the server's kinds of thread apart names their prefixes with `name_groups` and reads
@@ -33,11 +34,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI64, AtomicU64};
 
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static FREES: AtomicU64 = AtomicU64::new(0);
-/// The bytes allocated and not yet freed, as one counter, so that one read of it is a moment's
-/// true value; two totals read one after the other would be two moments.
-static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
+use mork_heap::HeapCounts;
 
 /// The kinds of thread whose heap use a test judges apart from the rest of the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,8 +118,7 @@ fn group_of_this_thread() -> usize {
 }
 
 fn count_allocation(bytes: usize) {
-    ALLOCATIONS.fetch_add(1, Relaxed);
-    LIVE_BYTES.fetch_add(signed(bytes), Relaxed);
+    mork_heap::count_allocation(bytes);
     let group = group_of_this_thread();
     GROUP_ALLOCATIONS[group].fetch_add(1, Relaxed);
     GROUP_LIVE_BYTES[group].fetch_add(signed(bytes), Relaxed);
@@ -132,8 +128,7 @@ fn count_allocation(bytes: usize) {
 }
 
 fn count_free(bytes: usize) {
-    FREES.fetch_add(1, Relaxed);
-    LIVE_BYTES.fetch_sub(signed(bytes), Relaxed);
+    mork_heap::count_free(bytes);
     GROUP_LIVE_BYTES[group_of_this_thread()].fetch_sub(signed(bytes), Relaxed);
     let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() - signed(bytes)));
 }
@@ -186,7 +181,8 @@ pub struct Counts {
 
 impl Counts {
     pub fn now() -> Self {
-        Self { allocations: ALLOCATIONS.load(Relaxed), frees: FREES.load(Relaxed) }
+        let HeapCounts { allocations, frees, .. } = HeapCounts::now();
+        Self { allocations, frees }
     }
 
     /// What happened between `earlier` and this reading.
@@ -198,7 +194,7 @@ impl Counts {
 
 /// The bytes the process holds allocated now.
 pub fn live_bytes() -> i64 {
-    LIVE_BYTES.load(Relaxed)
+    HeapCounts::now().live_bytes
 }
 
 /// Allocations the calling thread has made since it started.

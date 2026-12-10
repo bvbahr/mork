@@ -14,3 +14,14 @@ pub mod state;
 pub mod timings;
 
 pub use ffi::*;
+
+// The C client's heap, counted into the frames' rows (`timings`): the C client has no allocator of
+// its own to install, so the library it links installs it.
+#[cfg(all(feature = "heap-counts", not(test)))]
+#[global_allocator]
+static HEAP: mork_heap::CountingAllocator = mork_heap::CountingAllocator;
+
+// The lib tests count through the tests' allocator, which counts the same process totals.
+#[cfg(test)]
+#[global_allocator]
+static COUNTING: mork_test_support::CountingAllocator = mork_test_support::CountingAllocator;

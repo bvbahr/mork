@@ -14,9 +14,13 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 mork-core = { path = "../core" }
+mork-heap = { path = "../heap" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [features]
+# The process's heap counted by the library's own global allocator, which the C client's build turns on
+# (scripts/build.sh); a Rust binary that links the library installs its own allocator, or none.
+heap-counts = []
 # What a figure is composed from, read per drawn row, and a client that drops its `Tick` datagrams, for a
 # server's scenario tests; no release build has them.
 test-inputs = ["mork-core/test-peers"]
