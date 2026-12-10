@@ -92,6 +92,7 @@ The second run's 7 s more Rust step is the two untouched view-distance tests, 16
 The build host's whole suite, main (314a4c6b's tests and scripts) then the branch, back to back at load 5-9: 119 s then 96 s of its 120, both passing; the non-drawn steps 65 then 55 s (Rust tests 41 then 39, glue 4 then 2, client linux 8 then 5, client asan 7 then 5).
 
 After the review and both merges (6deb5774, 0a2ca485), the full suite four times at load 12-25 from other worktrees: the Rust tests failed only world wall-clock tests, every one passing alone (load 9-17): at load 12-13 twice only the join among seven, 701 of 702; at load 20-25 the six of eight walking, eight builders, eight opening view distances, the join among seven, the lossy edits ("the sim waited for loads") and the lossy roof ("the roof darkens the surface", backlog below). The steps after the Rust tests, which the suite skips once one fails, then ran one by one, all passing: doc tests, client linux 5.5 s, unit, ui analyze, ui linux, the three window steps, client asan 5.2 s, unit asan, ui asan.
+- Merged to main as 2168117e after main merged into it clean (all test targets built, check 46 s of 60). Its last two CI runs 76 and 77 s of 105 (criterion ≤90 met); review: no Must, both Shoulds fixed. The lead accepted the fetched-once scenario's short view distance (same assertions).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -100,12 +101,12 @@ After the review and both merges (6deb5774, 0a2ca485), the full suite four times
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: CI's Rust step is throughput-bound on its 4 cores (sum of test times over 4 slots), not long-pole-bound: a test's seconds buy a quarter of themselves on the step, a serial step's seconds buy themselves whole; each server state read or edit from a test waits for the sim's next tick (`Desk::call`, one tick at the content's TICK_HZ), so reads in a loop are the hidden cost
-- [ ] backlog: the join among seven idle players and the view distance walked spread 10-20 s each on CI's runner, and their spread, not the suite's mean, now decides whether the non-drawn steps land near 80 or 90 s; with B-LCRKFUSRH743OFQ5
-- [ ] backlog: further cuts if the margin is wanted wider: the dig builders' 8 s of building and the leave-and-join's two 4 s warm-ups (whose doc speaks of network buffers, though it counts only the sim and generation threads), each a quarter on the step
-- [ ] process: a subagent's foreground call is moved to the background after 180 s, so the brief's `timeout 590 tail --pid` waits in 170 s pieces instead
-- [ ] backlog: the roof's `settled_light` calls the light settled after 40 still 5 ms frames once the client holds the server's heights; on a loaded host the client's meshes lag longer than that, and the lossy roof failed "the roof darkens the surface" in the full suite at load 20-25 (passing alone), as spawn-standing saw it on main: settle on the meshes being of the heights held, not on stillness
-- [ ] perf: test-time work only, no game performance surface; done: the cuts above; not done: nextest's thread count on CI (tests wait on ticks, so 4 slots leave cores idle, but more slots load the wall-time counters B-LCRKFUSRH743OFQ5 holds); gaps: none beyond that
+- [x] learning (L-UFLJ4CIJEFEELKTO): CI's Rust step is throughput-bound on its 4 cores (sum of test times over 4 slots), not long-pole-bound: a test's seconds buy a quarter of themselves on the step, a serial step's seconds buy themselves whole; each server state read or edit from a test waits for the sim's next tick (`Desk::call`, one tick at the content's TICK_HZ), so reads in a loop are the hidden cost
+- [x] backlog (noted on B-LCRKFUSRH743OFQ5): the join among seven idle players and the view distance walked spread 10-20 s each on CI's runner, and their spread, not the suite's mean, now decides whether the non-drawn steps land near 80 or 90 s; with B-LCRKFUSRH743OFQ5
+- [x] backlog (B-KUWWNEWBO6MQD4L5): further cuts if the margin is wanted wider: the dig builders' 8 s of building and the leave-and-join's two 4 s warm-ups (whose doc speaks of network buffers, though it counts only the sim and generation threads), each a quarter on the step
+- [x] process (dropped: the lead's foreground guard hook, by design): a subagent's foreground call is moved to the background after 180 s, so the brief's `timeout 590 tail --pid` waits in 170 s pieces instead
+- [x] backlog (B-FUDEEQK5O4WWAZNR): the roof's `settled_light` calls the light settled after 40 still 5 ms frames once the client holds the server's heights; on a loaded host the client's meshes lag longer than that, and the lossy roof failed "the roof darkens the surface" in the full suite at load 20-25 (passing alone), as spawn-standing saw it on main: settle on the meshes being of the heights held, not on stillness
+- [x] perf (no game surface; nextest threads in B-KUWWNEWBO6MQD4L5): test-time work only, no game performance surface; done: the cuts above; not done: nextest's thread count on CI (tests wait on ticks, so 4 slots leave cores idle, but more slots load the wall-time counters B-LCRKFUSRH743OFQ5 holds); gaps: none beyond that
 
 ## Log
 - 2026-12-10 initialized

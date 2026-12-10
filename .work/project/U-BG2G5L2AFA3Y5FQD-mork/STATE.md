@@ -42,6 +42,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- task/ci-margin (U-G4R6FGL2KAJZFM7K, from B-CL5LKDCO7HXV6JC7): CI's non-drawn steps cut from 94-108 s to 76-77 s of 105, no assertion weakened (L-UFLJ4CIJEFEELKTO); merged 2168117e.
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -293,3 +294,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: review 28's fixes merged (b5115771; records and docs, and the spawn's covered columns derived with a test; not counted as a merge)
 - 2026-12-10 drive: task/model-identity merged (456de6fb) and closed; merge 1 of 3 since the review at a43f9a41
 - 2026-12-10 drive: main green at be75a489 (CI 48519950779, non-drawn steps 96 of 105 s): review 28's fixes and model-identity's hand-resolved merge
+- 2026-12-10 drive: task/ci-margin merged (2168117e) and closed; merge 2 of 3 since the review at a43f9a41
