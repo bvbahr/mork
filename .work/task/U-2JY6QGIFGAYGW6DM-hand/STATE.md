@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -64,3 +64,4 @@ Held for the owner: choosing a slot in play and the second light's look, on the 
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 check, suite and CI green; night PLAN step 4 ticked
 - 2026-12-10 merged to main after review and fixes (162981ee, cb3d9c84); held for the owner's eyeball sheet
+- 2026-12-10 phase execute → finalize
