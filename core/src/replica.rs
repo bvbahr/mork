@@ -1076,6 +1076,22 @@ impl Replica {
         self.tables.entries[self.entry_of(pos)?].drawing.mesh.map(|mesh| mesh.version)
     }
 
+    /// Whether nothing is under way that would change what is drawn until the server tells of more:
+    /// no task out with the workers, no chunk listed for a mesh, to check again or waiting to try
+    /// again, and no column's heights waiting for their tops. What is drawn, its light with it, is
+    /// then what the replica holds: a scenario that waits for this waits for an event, not for the
+    /// drawing to look still for a while.
+    pub fn is_at_rest(&self) -> bool {
+        !self.pool.has_tasks_out()
+            && self.tables.to_mesh.is_empty()
+            && self.next_to_mesh == self.tables.meshing.len()
+            && self.held_checks_left == 0
+            && self.tables.retry_entries.is_empty()
+            && self.tables.retry_columns.is_empty()
+            && self.tables.out_of_pages.is_empty()
+            && self.tables.columns.iter().all(|column| column.pending.is_none())
+    }
+
     /// What the client must do to its copy of the mesh pages, until it says it has.
     pub fn pages(&mut self) -> PagesView<'_> {
         self.tables.pages.view()
@@ -2375,6 +2391,38 @@ mod tests {
         assert_eq!((replica.heard(at), replica.block(at)), (None, Some(block)), "the chunk held has it");
         assert_eq!(replica.block(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_replica_at_rest_draws_what_it_holds() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 256, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        assert!(replica.is_at_rest(), "nothing is held or under way");
+
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        assert!(!replica.is_at_rest(), "the chunk is being built");
+        advance_until(&mut replica, "the replica to rest", Replica::is_at_rest);
+        assert_eq!(replica.mesh_version(ORIGIN), Some(0), "at rest, the chunk held is drawn");
+
+        let at = VoxelPos::new(0, 0, 0);
+        blocks[at.index()] = if blocks[at.index()] == 1 { 2 } else { 1 };
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, block: blocks[at.index()], hash }));
+        assert!(!replica.is_at_rest(), "the edit is being applied");
+        advance_until(&mut replica, "the replica to rest", Replica::is_at_rest);
+        assert_eq!(replica.mesh_version(ORIGIN), Some(1), "at rest, the edit held is drawn");
 
         pool.stop();
         worker.join().expect("the worker ends");

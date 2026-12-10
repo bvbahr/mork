@@ -1169,6 +1169,12 @@ impl CoreApi {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
     }
 
+    /// Whether the session's replica has nothing under way that would change what is drawn
+    /// (`Replica::is_at_rest`); false with no session.
+    pub fn is_at_rest(&self) -> bool {
+        self.replica.as_ref().is_some_and(|replica| !replica.is_ending() && replica.is_at_rest())
+    }
+
     /// The state of the column's heights as held, if the server has answered for it.
     pub fn column_state(&self, column: ColumnPos) -> Option<ColumnState> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.column_state(column)
