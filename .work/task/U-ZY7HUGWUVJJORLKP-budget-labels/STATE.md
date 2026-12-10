@@ -9,7 +9,7 @@ success_criteria:
   - no budget in tools/harness/trials.json carries a deferred label, and the harness neither reads nor reports one (no `deferred_by` in tools/harness)
   - a trial report names each budget with its record (D-CBCY4M2MH23FPM7A) the same way, and the harness tests that read the report pass on CI
   - slice/limits' DESIGN.md example and wording match the report's new shape
-  - no code cites D-I3IQ65MTM54VNXKW: the measured-run gate's comments in scripts and tools/harness cite D-RU5OXNOXJ2EKDEIZ, which states it (`rg D-I3IQ65MTM54VNXKW --glob '!.work'` finds nothing)
+  - no code cites D-I3IQ65MTM54VNXKW; the measured-run gate's comments in scripts and tools/harness cite D-RU5OXNOXJ2EKDEIZ, which states it (`rg D-I3IQ65MTM54VNXKW --glob '!.work'` finds nothing)
 ---
 
 # task/budget-labels
