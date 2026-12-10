@@ -105,7 +105,8 @@ The figures come in two shapes, as the owner chose: compact lines for play, and 
 steps the debug text through its levels: the state lines with the figures, then the figures alone, then nothing, and
 round again; a play run starts with the state lines and the figures. The state lines keep the in-game time, the
 day, its hour and minute and the sky's level from the clock the client holds (`MorkView::sky`, the `time` line
-`draw_text` draws already), which the owner reads darkness by. Another key writes a profile. The level a run
+`draw_text` draws already), which the owner reads darkness by: it shows at the play-start level in both layouts, the
+compact lines included. Another key writes a profile. The level a run
 starts at is content, so a scripted run keeps today's text and the shots compared by it, and the A/B run of criterion 3
 is two content sets on one build. Both keys are content values beside the kit slot keys (`controls.kit_slot_keys` in
 `content/local/client.libsonnet`, named through `core/src/content/keys.rs`), as the content holds the values; keys.rs

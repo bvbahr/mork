@@ -105,4 +105,5 @@ C, and the line is recomputed every frame.
   keeping today's text; keys F3 steps the text and F9 writes a profile, both content beside kit_slot_keys; timeline
   rows only, a deeper capture to the backlog; send-back through dert's Drop page with a note
 - 2026-12-10 owner, chat: the debug text shows the in-game time, to judge darkness by; the `time` line (day, hour and
-  minute, sky level, from `MorkView::sky`) is already among the state lines, and task 4 keeps it at that level
+  minute, sky level, from `MorkView::sky`) is already among the state lines, and task 4 keeps it at the play-start level in both
+  layouts, the compact one included; no new clock work
