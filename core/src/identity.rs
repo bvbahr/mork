@@ -37,10 +37,12 @@ const STRUCTURAL_SOURCES: [&[u8]; 5] = [
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkContentIdentity {
-    /// What stored data and generation depend on: saves and a content cache, when they come, are
-    /// keyed by it.
+    /// What stored data and generation depend on: saves are keyed by it, and a client's cache of a
+    /// world's data is checked against it.
     pub structural: u64,
-    /// Every value, structural and tunable: the handshake compares it.
+    /// Every value, structural and tunable: the handshake compares it, and the content cache is keyed
+    /// by it, each server's content apart (`content::cache`). Either identity is a check between
+    /// honest peers, not proof against a hostile one: a 64-bit FNV-1a fold (D-SVTMN53MHEW7BS6X).
     pub full: u64,
 }
 
