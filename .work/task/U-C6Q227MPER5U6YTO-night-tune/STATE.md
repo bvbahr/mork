@@ -26,7 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Waiting on the owner's answers on /opt/coding/share/mork/drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json (look, dim-end, blend-cost); branch task/night-tune 41914627
+Waiting on the owner's answers on drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json (dert shelf) (look, dim-end, blend-cost); branch task/night-tune 41914627
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
