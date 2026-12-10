@@ -527,7 +527,8 @@ impl Sim {
 
     /// Answers a join with a seat and an actor, which is the player's character where it was
     /// left, or a new one standing in the seat's spawn column; or declines it when there is no seat, no place
-    /// in the actor table, or none the table of characters gives a new one. A player whose
+    /// in the actor table, none the table of characters gives a new one, or no room for a new one
+    /// to stand by the seat's spawn column. A player whose
     /// character an earlier session still plays waits at the gate while that session is ended:
     /// the one who joins last is the one at the keyboard. A client admitted hears every tick after the one before this,
     /// so its first tick is this one.
@@ -542,7 +543,7 @@ impl Sim {
             return gate.decline(Full::Seats);
         };
         let state = match character {
-            Some(id) => self.characters.get(id).state(),
+            Some(id) => Some(self.characters.get(id).state()),
             None => spawn_state(
                 &options.content.players,
                 options.habitus_table.player(),
@@ -550,6 +551,9 @@ impl Sim {
                 &self.store,
                 &options.blocks,
             ),
+        };
+        let Some(state) = state else {
+            return gate.decline(Full::Walled);
         };
         let Some(actor) = self.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)) else {
             return gate.decline(Full::Actors);
@@ -998,19 +1002,24 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering::Relaxed;
+    use std::task::{Context, Poll, Waker};
 
     use mork_core::actors::position::MorkPosition;
     use mork_core::build::{BuildKind, Denied, Look, aim_from, eyes};
-    use mork_core::movement::MoveInput;
+    use mork_core::movement::{MoveInput, reach_columns};
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
     use mork_core::world::block::AIR;
+    use mork_core::world::coords::MAX_Y;
     use mork_core::world::worldgen::plot_building;
 
     use super::*;
+    use crate::actors::search_columns;
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
+    use crate::gate::Outcome;
     use crate::stats::ServerStats;
 
     fn is_solid(id: MorkBlockId) -> bool {
@@ -1044,7 +1053,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let state = spawn_state(players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
-        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state));
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state.expect("room to stand")));
         let actor = actor.expect("room");
         (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
         let mut states = Vec::new();
@@ -1123,7 +1132,8 @@ mod tests {
             let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
             let actors = (0..seats)
                 .map(|seat| {
-                    let state = spawn_state(players, options.habitus_table.player(), seat, &sim.store, &options.blocks);
+                    let state = spawn_state(players, options.habitus_table.player(), seat, &sim.store, &options.blocks)
+                        .expect("room to stand");
                     let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
                     (sim.clients[seat].seat, sim.clients[seat].actor) = (Seat::Occupied, Some(actor));
                     actor
@@ -1244,6 +1254,30 @@ mod tests {
         assert_eq!(first.position.voxel(), [x, post + 1, z], "on the post");
         let stalled = sim_stats(&shared).steps_stalled;
         assert!(stalled < JOIN_TICKS, "the player stepped after {stalled} ticks waiting for its chunks");
+    }
+
+    /// A player new to the server whose seat's spawn columns are all walled to the world's top, by
+    /// pillars along its row over every column the spawn searches, is declined at the tick it is
+    /// taken, its seat left vacant and no actor spawned, rather than put in rock.
+    #[test]
+    fn a_join_whose_spawn_is_walled_to_the_top_of_the_world_is_declined() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let (players, habitus) = (&options.content.players, options.habitus_table.player());
+        let span = search_columns(players.spawn_spacing_voxels, habitus) + reach_columns(habitus);
+        for x in players.spawn_x - span..=players.spawn_x + span {
+            let ground = sim.store.topmost_below(VoxelPos::new(x, MAX_Y, players.spawn_z), is_solid);
+            for y in ground + 1..MAX_Y {
+                let at = VoxelPos::new(x, y, players.spawn_z);
+                assert!(sim.edit(at, block("stone"), &shared).expect("an edit of the world").is_some());
+            }
+        }
+        assert!(shared.gates[0].claim(Fingerprint([1; 32])));
+        sim.run_tick(&shared, 1);
+        let answer = pin!(shared.gates[0].answer()).poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(answer, Poll::Ready(Outcome::Full(Full::Walled)));
+        assert!(sim.clients[0].seat == Seat::Vacant && sim.clients[0].actor.is_none(), "the seat stays vacant");
+        assert_eq!(sim.actors.iter().count(), 0, "no actor spawned");
     }
 
     fn sim_stats(shared: &Shared) -> ServerStats {

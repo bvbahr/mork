@@ -33,11 +33,14 @@ pub(crate) enum Full {
     /// Every character is kept or played now, so a player new to the server has none
     /// (`capacity.characters`).
     Characters = 2,
+    /// No column the seat's spawn may stand in has room for a new player's box: a build walls them
+    /// to the world's top (`actors::spawn_state`).
+    Walled = 3,
 }
 
 impl Full {
     fn from_byte(byte: u8) -> Self {
-        [Self::Seats, Self::Actors, Self::Characters]
+        [Self::Seats, Self::Actors, Self::Characters, Self::Walled]
             .into_iter()
             .find(|full| *full as u8 == byte)
             .expect("only the sim writes what was full, as one of these")

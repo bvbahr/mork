@@ -2,10 +2,12 @@
 //! mobs arrive. One table of a fixed capacity, whose slot numbers are the ids clients are told
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
+use std::iter;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
-use mork_core::movement::{ActorState, stand};
+use mork_core::movement::{ActorState, reach_columns, stand};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::MorkBlockTable;
@@ -93,41 +95,39 @@ impl ActorTable {
 /// highest voxel there that `table` says is solid, as `world` has it now, its buildings and edits
 /// included, with room over it for the player's box inside the world. Where only what was built
 /// over the ground stands in the way, as a roof at the world's top does, the player stands under
-/// it on the highest with room, down to the ground the terrain seed made; where nothing has room
-/// down to there, as when a pillar to the world's top stands in a column the box covers, it stands
-/// on the world's floor (`stand`). What the sim will hold of those chunks is what the world has, so
-/// the player stands there however late they are held, and stands still until they are.
+/// it on the highest with room, down to the ground the terrain seed made. Where nothing has room
+/// down to there, as when a pillar to the world's top stands in a column the box covers, the player
+/// stands in the nearest column along x that has room, up x before down it, no farther than
+/// `search_columns` says; `None` where none has, so that the join is declined rather than the
+/// player put in rock. What the sim will hold of those chunks is what the world has, so the player
+/// stands there however late they are held, and stands still until they are.
 pub(crate) fn spawn_state(
     players: &ServerPlayersContent,
     habitus: &MorkHabitus,
     seat: usize,
     world: &ChunkStore,
     table: &MorkBlockTable,
-) -> ActorState {
-    // A box no wider than `MAX_BODY_METRES` covers at most `MAX_BODY_VOXELS` voxel columns on
-    // each axis (a test holds `stand`'s reach to it); a wider one, which content refuses, would
-    // only find its columns' seeds again.
-    const COVERED: usize = MAX_BODY_VOXELS * MAX_BODY_VOXELS;
+) -> Option<ActorState> {
     let seat = i32::try_from(seat).expect("content bounds the seats");
-    let x = players.spawn_x + seat * players.spawn_spacing_voxels;
+    let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
+    let (reach, search) = (reach_columns(habitus), search_columns(players.spawn_spacing_voxels, habitus));
+    // The voxel columns the boxes of every column searched cover, along x from `west` and along z
+    // from `north`: content bounds the box (a test holds its reach to `MAX_BODY_VOXELS`) and so
+    // the search, which keeps them within `WINDOW`.
+    let (west, north, width) = (x - search - reach, z - reach, 2 * (search + reach) + 1);
     let solid = |block| table.solid(block);
-    // `stand` may search a column again and again, lower each time, under what stood in the way, so
-    // each column's seed top is found once, and its last find answers a search from lower down that
-    // it is still under: a search down a pillar reads each voxel of it once, not those of the
-    // columns beside it again.
-    let (mut columns, mut known) = ([Searched::default(); COVERED], 0);
-    let top = |x, z, below| {
-        let slot = columns[..known].iter().position(|column| (column.x, column.z) == (x, z));
-        let slot = slot.unwrap_or_else(|| {
-            let column = Searched { x, z, seed_top: world.seed_top(x, z, solid), below: i32::MIN, found: NO_TOP };
-            // A box no wider than content allows covers no more columns than are kept; past them a
-            // column is searched as if new, which costs time, not truth.
-            let slot = known.min(COVERED - 1);
-            columns[slot] = column;
-            known = (known + 1).min(COVERED);
-            slot
+    // `stand` may search a column again and again, lower each time, under what stood in the way,
+    // and the columns searched share columns, so each column's seed top is found once, and its last
+    // find answers a search from lower down that it is still under: a search down a pillar reads
+    // each voxel of it once for each column searched, not those of the columns beside it again.
+    let mut columns = [None::<Searched>; WINDOW];
+    let mut top = |x: i32, z: i32, below| {
+        let slot = usize::try_from((z - north) * width + x - west).expect("a covered column is in the window");
+        let column = columns[slot].get_or_insert_with(|| Searched {
+            seed_top: world.seed_top(x, z, solid),
+            below: i32::MIN,
+            found: NO_TOP,
         });
-        let column = &mut columns[slot];
         if !(below <= column.below && column.found < below) {
             column.found = world.topmost_below_seeded(VoxelPos::new(x, below, z), column.seed_top, solid);
             column.below = below;
@@ -137,15 +137,32 @@ pub(crate) fn spawn_state(
         // was built over the ground ends there.
         if below < MAX_Y && column.found < column.seed_top { NO_TOP } else { column.found }
     };
-    stand(habitus, x, players.spawn_z, top, |x, y, z| solid(world.block(VoxelPos::new(x, y, z))))
+    let mut solid_at = |x, y, z| solid(world.block(VoxelPos::new(x, y, z)));
+    iter::once(0)
+        .chain((1..=search).flat_map(|along| [along, -along]))
+        .find_map(|along| stand(habitus, x + along, z, &mut top, &mut solid_at))
 }
+
+/// How many voxel columns either side of a seat's own its spawn may stand in, when its own has no
+/// room: as far as gets the box clear of a pillar as wide as the box over its own column, its reach
+/// either side and one more, so that a build of that width does not wall a seat in; and no farther
+/// than half way to the next seat's column, short of the middle, so that no two seats stand in one
+/// column. Seats put in one column (a spacing of 0) search together, and end in one column still.
+pub(crate) fn search_columns(spacing_voxels: i32, habitus: &MorkHabitus) -> i32 {
+    let clear = 2 * reach_columns(habitus) + 1;
+    let short_of_half = spacing_voxels.unsigned_abs().saturating_sub(1) / 2;
+    if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
+}
+
+/// The voxel columns `spawn_state` may search: the boxes of `search_columns` either side of a
+/// seat's column, of a box no wider than `MAX_BODY_VOXELS`, cover `3 * MAX_BODY_VOXELS` columns
+/// along x and `MAX_BODY_VOXELS` along z.
+const WINDOW: usize = 3 * MAX_BODY_VOXELS * MAX_BODY_VOXELS;
 
 /// What `spawn_state` found of one voxel column: the terrain seed's top of it, and the highest
 /// solid voxel below `below`, its last search.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Searched {
-    x: i32,
-    z: i32,
     seed_top: i32,
     below: i32,
     found: i32,
@@ -231,8 +248,6 @@ mod tests {
     use std::time::Instant;
 
     use mork_core::content::{MAX_BODY_METRES, ServerLocal, SharedContent};
-    use mork_core::movement::reach_columns;
-    use mork_core::world::coords::MIN_Y;
     use mork_core::world::store::generated_chunk;
     use mork_core::world::worldgen::surface_height;
 
@@ -343,7 +358,9 @@ mod tests {
     #[test]
     fn the_widest_box_content_allows_covers_the_columns_the_spawn_search_keeps() {
         let widest = MorkHabitus { radius: MAX_BODY_METRES / 2.0, ..*test_options(|_| {}).habitus_table.player() };
-        assert_eq!(usize::try_from(2 * reach_columns(&widest) + 1), Ok(MAX_BODY_VOXELS));
+        let (reach, search) = (reach_columns(&widest), search_columns(0, &widest));
+        assert_eq!(usize::try_from(2 * reach + 1), Ok(MAX_BODY_VOXELS));
+        assert_eq!(usize::try_from((2 * (search + reach) + 1) * (2 * reach + 1)), Ok(WINDOW), "the widest search's");
     }
 
     /// The voxel columns the box of a player standing in the middle of (`x`, `z`) covers.
@@ -375,7 +392,7 @@ mod tests {
         let habitus = options.habitus_table.player();
         let world = ChunkStore::new(7, *test_worldgen(), table.kinds, 1);
         for (seat, x) in [(0, 10), (1, 50), (2, 90)] {
-            let state = spawn_state(&players, habitus, seat, &world, &table);
+            let state = spawn_state(&players, habitus, seat, &world, &table).expect("room on the ground");
             let [vx, _, vz] = state.position.voxel();
             assert_eq!((vx, vz), (x, 5), "seat {seat}'s column");
             assert!(state.grounded && state.position.is_valid());
@@ -396,26 +413,82 @@ mod tests {
         (options, world)
     }
 
-    /// A pillar to the world's last voxel in a column the spawn's box covers leaves the box no room
-    /// anywhere over the ground: the player stands on the world's floor, inside the world, found
-    /// without a search of the ground under it.
-    #[test]
-    fn a_pillar_to_the_top_of_the_world_by_a_spawn_puts_the_player_on_the_world_s_floor() {
-        let (spawn_x, spawn_z) = {
-            let players = &test_options(|_| {}).content.players;
-            (players.spawn_x, players.spawn_z)
-        };
+    /// Pillars from the ground to the world's last voxel in `columns`, as a griefer builds them.
+    fn pillars(columns: impl Iterator<Item = (i32, i32)>) -> (crate::ServerOptions, ChunkStore) {
         let table = test_shared().table();
         let unbuilt =
             ChunkStore::new(test_options(|_| {}).content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
-        let ground = unbuilt.topmost_below(VoxelPos::new(spawn_x + 1, MAX_Y, spawn_z), |block| table.solid(block));
-        let (options, world) = built((ground + 1..MAX_Y).map(|y| VoxelPos::new(spawn_x + 1, y, spawn_z)));
+        let columns: Vec<_> = columns.collect();
+        built(columns.into_iter().flat_map(move |(x, z)| {
+            let ground = unbuilt.topmost_below(VoxelPos::new(x, MAX_Y, z), |block| table.solid(block));
+            (ground + 1..MAX_Y).map(move |y| VoxelPos::new(x, y, z))
+        }))
+    }
+
+    /// A pillar to the world's top over a column the spawn's box covers leaves the box no room
+    /// anywhere over the ground of the seat's column: the player stands in the nearest column along
+    /// x with room, up x before down it, on its highest ground, clear of rock. A pillar over every
+    /// column the box spans puts it a box's width and one up x; one in the column up x of the
+    /// seat's, one down x.
+    #[test]
+    fn a_pillar_to_the_top_of_the_world_by_a_spawn_puts_the_player_in_the_nearest_column_with_room() {
+        let options = test_options(|_| {});
+        let (players, habitus, table) =
+            (&options.content.players, options.habitus_table.player(), test_shared().table());
+        let (x, z) = (players.spawn_x, players.spawn_z);
+        let clear = 2 * reach_columns(habitus) + 1;
+        assert!(
+            search_columns(players.spawn_spacing_voxels, habitus) >= clear,
+            "the test set's seats search past a box"
+        );
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let open = |x| {
+            let row = ServerPlayersContent { spawn_x: x, spawn_spacing_voxels: 0, ..*players };
+            spawn_state(&row, habitus, 0, &unbuilt, &table).expect("room on the open ground")
+        };
+        let cases: [(Vec<_>, i32); 2] = [(covered(habitus, x, z).collect(), x + clear), (vec![(x + 1, z)], x - 1)];
+        for (columns, moved) in cases {
+            let (_, world) = pillars(columns.iter().copied());
+            let started = Instant::now();
+            let state = spawn_state(players, habitus, 0, &world, &table).expect("room in the search");
+            let took = started.elapsed();
+            println!("pillars over {columns:?} to the top of the world: found column {moved} in {took:?}");
+            assert_eq!(state.position, open(moved).position, "on the ground of column {moved}, as if unbuilt");
+            assert!(state.grounded && state.position.is_valid());
+            assert!(stands_clear(habitus, &state, &world, &table), "clear of the pillars and the rock");
+        }
+    }
+
+    /// Pillars to the world's top along the seat's row, over every column its search covers, leave
+    /// no column room: the seat has no spawn, rather than one in rock.
+    #[test]
+    fn pillars_over_every_column_a_spawn_searches_leave_it_none() {
+        let options = test_options(|_| {});
+        let (players, habitus, table) =
+            (&options.content.players, options.habitus_table.player(), test_shared().table());
+        let (x, z) = (players.spawn_x, players.spawn_z);
+        let span = search_columns(players.spawn_spacing_voxels, habitus) + reach_columns(habitus);
+        let (_, world) = pillars((x - span..=x + span).map(|x| (x, z)));
         let started = Instant::now();
-        let state = spawn_state(&options.content.players, options.habitus_table.player(), 0, &world, &table);
-        let took = started.elapsed();
-        println!("a pillar from {ground} to the top of the world: found in {took:?}");
-        assert_eq!(state.position.voxel(), [spawn_x, MIN_Y, spawn_z], "on the world's floor");
-        assert!(state.grounded && state.position.is_valid());
+        let none = spawn_state(players, habitus, 0, &world, &table);
+        println!("pillars over columns {} to {} along z {z}: searched in {:?}", x - span, x + span, started.elapsed());
+        assert_eq!(none, None);
+        let next = spawn_state(players, habitus, 1, &world, &table).expect("the next seat's column is open");
+        assert_eq!(next.position.voxel()[0], x + players.spawn_spacing_voxels, "in its own column");
+    }
+
+    /// The columns seats may search lie between theirs, short of half way, so that no two seats
+    /// stand in one column; seats put in one column search as far as clears a box.
+    #[test]
+    fn no_two_seats_search_one_column() {
+        let habitus = *test_options(|_| {}).habitus_table.player();
+        let clear = 2 * reach_columns(&habitus) + 1;
+        assert_eq!(search_columns(0, &habitus), clear);
+        for spacing in (-40..=40).filter(|&spacing| spacing != 0) {
+            let search = search_columns(spacing, &habitus);
+            assert!((0..=clear).contains(&search), "spacing {spacing}: {search}");
+            assert!(2 * search < spacing.abs(), "spacing {spacing}: seats {search} either side of theirs meet");
+        }
     }
 
     /// A roof over the spawn at the world's top leaves no room on it: the player stands on the
@@ -426,10 +499,10 @@ mod tests {
         let (players, habitus, table) =
             (&options.content.players, options.habitus_table.player(), test_shared().table());
         let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
-        let open = spawn_state(players, habitus, 0, &unbuilt, &table);
+        let open = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
         let roof = covered(habitus, players.spawn_x, players.spawn_z).map(|(x, z)| VoxelPos::new(x, MAX_Y - 2, z));
         let (_, world) = built(roof);
-        let state = spawn_state(players, habitus, 0, &world, &table);
+        let state = spawn_state(players, habitus, 0, &world, &table).expect("room under the roof");
         assert_eq!(state.position, open.position, "on the ground under the roof");
         assert!(state.grounded);
     }
@@ -450,7 +523,7 @@ mod tests {
             .flat_map(|spacing| (0..seats).map(move |seat| players.spawn_x + seat * spacing));
         for x in columns {
             let row = ServerPlayersContent { spawn_x: x, spawn_spacing_voxels: 0, ..*players };
-            let state = spawn_state(&row, options.habitus_table.player(), 0, &world, &table);
+            let state = spawn_state(&row, options.habitus_table.player(), 0, &world, &table).expect("room");
             let [_, feet, _] = state.position.voxel();
             // A rock floats over the ground with air under it; the ground has rock under it for as
             // deep as a few metres down.
@@ -482,7 +555,7 @@ mod tests {
         let voxels_per_metre = 1.0 / f64::from(mork_core::world::coords::VOXEL_METRES);
         println!("seat      x  surface  landed  stands  higher (m)");
         for seat in 0..16 {
-            let state = spawn_state(players, habitus_table.player(), seat, &world, &table);
+            let state = spawn_state(players, habitus_table.player(), seat, &world, &table).expect("room");
             let [x, feet, z] = state.position.voxel();
             let surface = surface_height(seed, x, z);
             #[allow(clippy::cast_possible_truncation)]
