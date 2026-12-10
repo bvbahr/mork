@@ -394,7 +394,9 @@ mod tests {
         assert!(unusable("r/wanderer").contains("is in asset packs p, q of the release, not in r"));
         let broken = |name: &str| match refused(name) {
             LoadError::Broken(why) => why,
-            unusable @ LoadError::Unusable { .. } => panic!("{name}: the manifest's fault, not the content's: {unusable}"),
+            unusable @ LoadError::Unusable { .. } => {
+                panic!("{name}: the manifest's fault, not the content's: {unusable}")
+            }
         };
         assert_eq!(broken("p/twin"), "manifest.json: model p/twin is both a mob and a doll of the release");
         assert_eq!(broken("p/dupe"), "manifest.json: model p/dupe is listed 2 times as a mob of the release");
