@@ -190,8 +190,8 @@ Changes:
   block, beside `ServerOptions`, which stays `Copy`; `server/src/session.rs#join` answers `ContentWant` from it,
   once a connection, holding no seat before Join; `server/src/stats.rs` counts the content sent and its bytes.
 - `core/src/content/server.rs`, `content/local/server.libsonnet`: `content_patience_ms` (1 000 to 120 000 ms), from
-  Announce to Join or Declined, and `capacity.joins_in_flight`, the connections between Announce and admission at
-  once.
+  Announce to Join or Declined, and `capacity.joins_in_flight`, the connections joining at once. (As built, a place
+  is held from the connection's arrival, and the patience bounds the hello too: D-KYR4DJWGXA6T6D4N.)
 - `capi`: the `AwaitingContent` connection state and the view's `held_content_matches` (the held content is the
   announced identity from `install` or this server's fingerprint); `mork_core_join(core)`, `BadState` unless the
   held content matches by identity and origin; `mork_core_decline_join(core, decline)`; `mork_core_connect` needs
