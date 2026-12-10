@@ -17,7 +17,7 @@ Each task is a child unit of slice/avatar on a branch of its own, in DESIGN.md s
   and a third client see break and place on the tick the edit lands, alike; 8-player bandwidth measured; shots.
 - [x] 6 first-person: merged e23a2c42 (CI 48501788595); the owner judges five calls (drive-calls/2026-12-10-first-person). own row, nullable eye, horizontal anchor, bone collapse, own action at the click, the sweep test.
   *Done when:* the sweep passes; shots ahead, down at the legs, walking, digging, placing.
-- [ ] 7 measure: the frame scenario with 8 animated players on the reference machine (actors CPU and GPU, own-body fill; eight builders striking in view, from task/action); perf line; the
+- [ ] 7 measure: the frame scenario with 8 animated players on the reference machine (actors CPU and GPU, own-body fill, which takes in first-person's perf gap: the own row drawn whole in every run without an eye, one more doll in the pump and the draw, so frame baselines from before e23a2c42 are not like-for-like; eight builders striking in view, from task/action); perf line; the
   owner judges shots and feel.
 
 ## Verification
