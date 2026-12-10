@@ -1,6 +1,6 @@
-/* Which slot a key chooses with no content held, as before a join and on the screens around it: the
-   slot its key binds, none past the slots any kit may have, and none for a key no slot binds or sokol
-   has no code for (unit_test.h). */
+/* Which slot a key chooses, a mapping that needs no kit and so no content: the slot its key binds,
+   none past the slots any kit may have, and none for a key no slot binds or sokol has no code for
+   (unit_test.h). */
 
 #include "kit_keys.h"
 #include "test_check.h"
