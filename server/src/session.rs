@@ -119,7 +119,7 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
             capacity.characters
         )),
         Some(Outcome::Full(Full::Walled)) => MorkDeclineDetail::of(format_args!(
-            "no column the seat's spawn may stand in has room for the player: built over to the world's top"
+            "no vacant seat's spawn has a column with room for the player: built over to the world's top"
         )),
         // A join the sim did not take in time is told what a full server says: there is no place
         // for the player now, and there may be later.

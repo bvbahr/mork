@@ -33,8 +33,8 @@ pub(crate) enum Full {
     /// Every character is kept or played now, so a player new to the server has none
     /// (`capacity.characters`).
     Characters = 2,
-    /// No column the seat's spawn may stand in has room for a new player's box: a build walls them
-    /// to the world's top (`actors::spawn_state`).
+    /// No column any vacant seat's spawn may stand in has room for a new player's box: builds wall
+    /// them to the world's top (`actors::spawn_state`).
     Walled = 3,
 }
 
