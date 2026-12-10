@@ -15,50 +15,52 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 ## Steps
 
 - [ ] **1. The decision.**
-  - Work: a second review if the lead wants one; then the owner's acceptance and answers on one sheet; then the lead records the decision and its four amendments on main, rewords criterion 5 per owner question 5, and adds the line to slice/limits' STATE.
+  - Work: a second review if the lead wants one; then the owner's acceptance and answers on one sheet; then the lead records the decision, with only the refs that resolve today (DESIGN, Draft decision), and its five amendments on main, rewords criteria 2 and 5 per owner questions 7 and 5, and adds the line to slice/limits' STATE.
 - [ ] **2. Guards and the wall check.**
   - Work:
-    - `STEP_LIMIT` renamed `HANG_GUARD`, its panic giving progress and the time since it last changed.
+    - `STEP_LIMIT` renamed `HANG_GUARD`, its panic giving the phase, the progress and the time since it last changed; `pump_until_with(progress, done)` beside the predicate-only form, used by the long waits (meshing, joining, walking). The step first counts the call sites it moves and writes the count here.
+    - The decision's ref `#STEP_LIMIT` becomes `#HANG_GUARD`, and `#Wall` is added.
     - The other **G** rows at `HANG_GUARD`.
-    - The test content's `join_patience_ms` and `idle_timeout_ms` at 60 s outside the patience tests; the Listener's idle at `HANG_GUARD`; `STOP_WAIT_MS` at 10 s.
+    - The test content's `join_patience_ms` and `idle_timeout_ms` at 30 s, set in `start_server_on` before the test's own `change`, so the patience tests (cache.rs:379) keep theirs; the Listener's idle at `HANG_GUARD`; `STOP_WAIT_MS` at 10 s.
     - The `Wall` newtype on every helper that returns a Duration, which removes walk.rs:172's assertion (it wouldn't compile).
     - `report`.
-    - The wall check in scripts/check.sh, scoped as DESIGN says, with `.config/wall-windows.txt` listing today's outcome-deciding windows.
-  - Done when: check passes; a planted `assert!(t.elapsed() < …)` in a test file and a `Wall` comparison both fail, as the step's test of the check shows; the allowlist names every window steps 4 and 5 remove.
+    - The wall check in scripts/check.sh: clock reads and the product's wall statistics, in test files and in every src `*.rs` from its `#[cfg(test)]` line, with `.config/wall-windows.txt` listing today's outcome-deciding windows (link.rs:82's lateness among them).
+  - Done when: check passes; a planted `assert!(t.elapsed() < …)` in a test file, a planted `stats.lateness` comparison in a src test module, and a `Wall` comparison all fail, as the step's test of the check shows; the allowlist names every window steps 4 and 5 remove.
   - Suite time: unchanged.
 - [ ] **3. Growth gated and visible, and the rule.**
   - Work:
-    - The ledger `server/tests/servers.txt`, enforced in support's `start_server*` and `ScriptedClient::start*`, seeded with today's tests and their reasons.
-    - nextest's JUnit output; `harness suite-times`; CI uploading the junit and writing the job summary against the median of main's last 5 runs; test.sh's local summary.
+    - The ledger `server/tests/servers.txt`, compiled in with `include_str!`, keyed `<CARGO_CRATE_NAME>::<test path>`, enforced in support's `start_server*` and `ScriptedClient::start*`; today's tests, ignored ones included, seeded under "before 2026-12-10, not judged" without reasons. The decision gains the ref `server/tests/servers.txt`.
+    - nextest's JUnit output; `harness suite-times`; CI uploading the junit and writing the job summary against the median of main's last 5 runs (the phase lines and the targets arrive with step 5); test.sh's local summary.
     - AGENTS.md's "Adding a test" section, the overarching review's fifth item, and the unit review brief's line on the ledger's diff.
-  - Done when: a dispatched CI run's summary shows the slowest tests, the added and removed tests, and the change against main; a test missing from the ledger fails with the message DESIGN gives.
+  - Done when: a dispatched CI run's summary shows the slowest tests, the added and removed tests, and the change against main; a test missing from the ledger fails with the message DESIGN gives; the release world-test from a bundle runs `players_limit` with no checkout beside it (the ledger is in the binary).
   - Why it comes this early: from here on, three parallel agents' new tests show at merge, and steps 4 and 5 can show their own effect.
 - [ ] **4a. Tick split, rates and CPU limits.**
   - Work:
-    - The debug CPU figures recorded from CI and deb15-under-load logs, and each coarse limit set at 3 × the worst; the pump's debug limit dropped (per owner question 4).
-    - `assert_tick_budget` split. The wall half is kept as an assertion under `cfg!(not(debug_assertions))` until step 6, so the reference machine's release runs keep it.
-    - The rate ceilings marked `ceiling`; link's floor read per tick run.
+    - The debug CPU figures recorded from CI and deb15-under-load logs, and each limit set per call site at `max(today, 3 × worst)` (per owner question 4: in effect the tick and generation limits stay, the desk's share goes from 1.39 to about 1.56 ms); the pump's debug limit dropped.
+    - `assert_tick_budget` split. The wall half is kept as an assertion under `cfg!(not(debug_assertions))` until step 6, so release runs of `world` keep it when it is deployed.
+    - The rate ceilings judged over a whole phase and marked `ceiling`; the 20 ms and 500 ms peaks printed with `report` (per owner question 7); link.rs:62's rate line removed, since link.rs:55-57 hold the bytes per tick.
     - The pushed-back inputs stamped at `lead − 1`.
     - The edit-cost test's idle ticks counted; the roof's settle on counters.
 - [ ] **4b. Allocation.**
   - Work:
-    - The allocator's size-keyed count, with its own unit test.
-    - The fetch test read at Connected, with its control.
-    - `serving_content_…` on large blocks.
-    - `steady_ticks_…` on tick-counted spans, its floors moved to `report`.
+    - The fetch stage's synchronous section (core/src/net/client.rs:326-347) moved into `load_fetched`, with no change in behaviour, and its doc saying it must stay free of `.await`. The decision gains the ref `core/src/net/client.rs#load_fetched`.
+    - A core test of it with the counting allocator: the thread's live bytes fall by at least the scratch's capacity and `scratch.capacity() == 0`, for a payload that loads, one that doesn't, and one whose identity differs.
+    - The fetch test keeps its events and `report`s its `ClientNetwork` growth; `serving_content_…` and `steady_ticks_…` `report` their network floors, keep their sim and generation counts, and run on tick-counted spans.
     - The leave-and-join test on events.
     - `settled` removed.
-  - Done when: the windows leave the allowlist; the fetch test and its control pass 20 runs in a row on deb15 under load (`cargo nextest run --test allocation` repeated).
+  - Done when: the windows leave the allowlist; the `load_fetched` test fails when a planted line keeps the parse or the scratch; the allocation tests pass 20 runs in a row on deb15 under load (`cargo nextest run --test allocation` repeated). This closes the lead's backlog item on CI run 48548226154.
 - [ ] **4c. Races.**
   - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the conditioner's count; `leaving_while_answers_…` on a counter; prune-builds-test.sh's FIFO.
   - Done when: they leave the allowlist.
 - [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**
   - Work:
-    - First, a prototype of the two tests run on CI. Their time target is set from that run and written here.
-    - Then, in one commit, the shared setup, the two tests, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
+    - First, a prototype of the two tests run on CI. Their time target is set from that run (1.5 × its time, then 1.5 × main's median of 5 once 5 runs exist) and written here.
+    - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
     - `scenario::world` (ignored) printing every figure DESIGN lists.
+    - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its target.
     - The `world` nextest override; the priority-10 override revisited.
     - The allowlist emptied.
+    - The decision gains the ref `server/tests/support/world.rs`.
   - Done when:
     - CI green;
     - `suite-times` shows the test count and world.rs's test-seconds down against main;
@@ -66,16 +68,17 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - the dig clean and lossy tests are either folded into the build phase with every assertion they hold, or stay, and the step says which.
 - [ ] **6. The measured run.**
   - Work:
-    - `scenarios` in bundle-run.sh and scripts/scenarios.sh.
-    - `harness scenarios judge|record|compare` with the baseline, the anchor and the MAD rule.
+    - `scenarios` in bundle-run.sh and scripts/scenarios.sh, listed as drawn and measured; `scenario-world`, `world` alone, undrawn.
+    - `harness scenarios judge|record|compare` with the baseline, the anchor, the fixed shares and the zero counts' allowance.
     - The results store (owner question 1).
     - The server's budgets added to trials.json's `budgets`, as agreed with slice/limits.
     - bench leaving the run lists.
-    - The release-only wall assertions kept in 4a deleted.
-    - The drive's coalesced-run routine written into AGENTS.md's Drive.
-  - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded.
+    - The release-only wall assertions kept in 4a and 5 deleted, in the same merge that makes `judge` hold their budgets.
+    - The daily run: a systemd user timer on the build host (`mork-scenarios.timer`) that skips a day with no runtime commit, the cap of 4 a day, and the confirming rerun before filing, written into AGENTS.md's Drive (per owner question 6).
+    - The decision gains the refs `scripts/scenarios.sh` and `tools/harness/src/scenarios.rs`.
+  - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded; the timer's first run is in Evidence.
 - [ ] **7. Close-out.**
-  - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it; the decision's refs pointing at the code.
+  - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it; `dev-proc check` passing with the decision's full set of refs.
 
 ## Risk to the suite budget, and how main stays green
 
@@ -91,7 +94,7 @@ On CI the undrawn steps take 77 to 80 s of their 105 s hold, and the whole suite
 
 The one risk is step 5's tests becoming the Rust step's critical path. The prototype on CI sets their target before the merge, the two tests run side by side, and a test that misses its target splits again before it merges. CI's 105 s hold stays as the tripwire throughout.
 
-No budget goes unguarded: the release limits stay asserted in the release `world.sh` from 4a until step 6 judges them as figures.
+No budget loses its check: the release limits stay asserted, in the existing tests from 4a and in `world::crowd` and `world::viewer` from step 5, until step 6 judges them as figures. They hold when `world` is deployed, as today; nothing runs them per merge (R2-9).
 
 Main stays green because each step merges only on a green dispatched CI run. Steps 2 and 4 remove the known flakes before step 5's larger change.
 
@@ -102,5 +105,5 @@ Main stays green because each step merges only on a green dispatched CI run. Ste
 | 1 | The decision recorded on main after the owner's acceptance (step 1) |
 | 2 | DESIGN.md's inventory; the wall check passing with `.config/wall-windows.txt` empty (steps 2, 4 and 5) |
 | 3 | Two judged, recorded and compared `scenarios` runs in Evidence (step 6) |
-| 4 | A CI job summary with the slowest tests and the change against main; the ledger; AGENTS.md's rule and the review item (step 3) |
+| 4 | A CI job summary with the slowest tests and the change against main; the ledger; AGENTS.md's rule and the review item (step 3); crowd's and viewer's phases and targets (step 5) |
 | 5 | As owner question 5 rewords it (step 7) |
