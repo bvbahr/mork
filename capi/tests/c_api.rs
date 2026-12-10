@@ -1995,10 +1995,17 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     assert_eq!(micros, summary.mean_us * summary.count, "the rows sum to what the summary counted");
     let (_, line) = timing_line(core, MorkTiming::Frame as u32);
     assert!(text.lines().any(|held| held == line), "the summary is the line the client's log prints: {text}");
-    // A profile is named by its millisecond.
-    std::thread::sleep(Duration::from_millis(2));
-    let (result, path, _) = write_profile_by(core, MorkProfileCause::Key as u32, 4096, b"Radeon \xe9 \xe2\x82");
-    assert_eq!(result, MorkResult::Ok, "a GPU's name that is not UTF-8 is still its name");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn a_gpus_name_that_is_not_utf8_is_still_its_name() {
+    let player = Player::new();
+    let block = Block::new();
+    let (result, core) = block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let (result, path, _) = write_profile_by(core, MorkProfileCause::Quit as u32, 4096, b"Radeon \xe9 \xe2\x82");
+    assert_eq!(result, MorkResult::Ok);
     let text = std::fs::read_to_string(&path).expect("the profile is written");
     assert!(text.lines().any(|line| line == "gpu Radeon \u{fffd} \u{fffd}"), "{text}");
     assert_eq!(shutdown(core), MorkResult::Ok);
