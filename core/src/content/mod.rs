@@ -26,6 +26,7 @@ macro_rules! in_load {
 mod actors;
 mod assets;
 mod blocks;
+mod cache;
 mod client;
 mod declines;
 mod dolls;
@@ -44,6 +45,7 @@ mod worldgen;
 pub use actors::*;
 pub use assets::*;
 pub use blocks::*;
+pub use cache::*;
 pub use client::*;
 pub use declines::*;
 pub use dolls::*;

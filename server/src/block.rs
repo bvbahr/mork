@@ -167,6 +167,8 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
         stop_after_sessions: None,
         secret_seed: 0,
         announcement: MorkAnnouncement::of_this_build(shared),
+        // The tests that read the log are the scenarios, against a whole server.
+        log: |_| {},
     }
 }
 

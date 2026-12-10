@@ -10,7 +10,7 @@ use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream, Trans
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::Credential;
 use super::{Failure, MorkFailure, read_message, socket, write_message};
-use crate::protocol::{CloseCode, Message, PROTOCOL_DIGEST, actors_in};
+use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, actors_in};
 use crate::world::ChunkPos;
 
 /// A session whose client asked for chunks and reads its control stream no more: the server's
@@ -89,6 +89,26 @@ async fn join_and_leave_unread(
     })
 }
 
+/// Says hello to the server at `address` as `player` and declines what it announces for `reason`,
+/// telling it `detail`, as a client does that cannot play there; any reason, those this core's
+/// client does not send among them. Returns once the server has ended the session.
+pub async fn decline_announced(
+    address: SocketAddr,
+    player: &Credential,
+    reason: Decline,
+    detail: MorkDeclineDetail,
+) -> Result<(), Failure> {
+    let (connection, mut send, mut recv, _endpoint) = hello(address, player, TransportConfig::default()).await?;
+    let mut bytes = Vec::new();
+    let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
+        return Err(Failure(MorkFailure::Protocol));
+    };
+    write_message(&mut send, &Message::Declined { reason, detail }, &mut bytes).await?;
+    send.finish().map_err(|_| Failure(MorkFailure::Transport))?;
+    connection.closed().await;
+    Ok(())
+}
+
 /// A session past its welcome, its control stream not read again.
 struct Welcomed {
     connection: Connection,
@@ -100,12 +120,13 @@ struct Welcomed {
     tick: u64,
 }
 
-/// Says hello and joins the server at `address` as `player`, on a connection with `transport`.
-async fn welcome(
+/// Connects to the server at `address` as `player`, on a connection with `transport`, and says
+/// hello: the connection, its control stream and the endpoint it is held on.
+async fn hello(
     address: SocketAddr,
     player: &Credential,
     mut transport: TransportConfig,
-) -> Result<Welcomed, Failure> {
+) -> Result<(Connection, SendStream, RecvStream, Endpoint), Failure> {
     let failed = |_| Failure(MorkFailure::Connect);
     let endpoint = socket::open((Ipv4Addr::LOCALHOST, 0).into(), None, None, Arc::default()).map_err(failed)?;
     // The server's idle timeout must not be what ends a misbehaving session.
@@ -114,9 +135,15 @@ async fn welcome(
     config.transport_config(Arc::new(transport));
     let connection =
         endpoint.connect_with(config, address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?.await?;
-    let (mut send, mut recv) = connection.open_bi().await?;
+    let (mut send, recv) = connection.open_bi().await?;
+    write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut Vec::new()).await?;
+    Ok((connection, send, recv, endpoint))
+}
+
+/// Says hello and joins the server at `address` as `player`, on a connection with `transport`.
+async fn welcome(address: SocketAddr, player: &Credential, transport: TransportConfig) -> Result<Welcomed, Failure> {
+    let (connection, mut send, mut recv, endpoint) = hello(address, player, transport).await?;
     let mut bytes = Vec::new();
-    write_message(&mut send, &Message::Hello { protocol_digest: PROTOCOL_DIGEST }, &mut bytes).await?;
     let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
         return Err(Failure(MorkFailure::Protocol));
     };

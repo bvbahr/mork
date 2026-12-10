@@ -18,8 +18,30 @@ use tokio::sync::Notify;
 pub(crate) enum Outcome {
     /// The client has this seat and plays this actor, and hears every tick after `tick`.
     Admitted { seat: usize, tick: u64, actor: u16 },
-    /// No seat is free, or no place for the actor or for a player new to the server.
-    Full,
+    /// No place was left of what `Full` names.
+    Full(Full),
+}
+
+/// What a full server had no place left for, so that its log can say which capacity to raise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Full {
+    /// Every seat is taken (`capacity.players`).
+    Seats = 0,
+    /// The actor table holds no place for the player's actor (`capacity.actors`).
+    Actors = 1,
+    /// Every character is kept or played now, so a player new to the server has none
+    /// (`capacity.characters`).
+    Characters = 2,
+}
+
+impl Full {
+    fn from_byte(byte: u8) -> Self {
+        [Self::Seats, Self::Actors, Self::Characters]
+            .into_iter()
+            .find(|full| *full as u8 == byte)
+            .expect("only the sim writes what was full, as one of these")
+    }
 }
 
 const FREE: u8 = 0;
@@ -43,6 +65,8 @@ pub(crate) struct Gate {
     seat: AtomicUsize,
     tick: AtomicU64,
     actor: AtomicU16,
+    /// What was full, for a join the sim declined.
+    full: AtomicU8,
     /// Wakes the network task when the sim answers the join or puts it back.
     settled: Notify,
 }
@@ -55,6 +79,7 @@ impl Gate {
             seat: AtomicUsize::new(0),
             tick: AtomicU64::new(0),
             actor: AtomicU16::new(0),
+            full: AtomicU8::new(Full::Seats as u8),
             settled: Notify::new(),
         }
     }
@@ -106,7 +131,7 @@ impl Gate {
                 tick: self.tick.load(Relaxed),
                 actor: self.actor.load(Relaxed),
             },
-            FULL => Outcome::Full,
+            FULL => Outcome::Full(Full::from_byte(self.full.load(Relaxed))),
             _ => return None,
         };
         self.state.store(FREE, Release);
@@ -139,7 +164,9 @@ impl Gate {
         self.settled.notify_one();
     }
 
-    pub(crate) fn decline(&self) {
+    /// Sim side: declines the join, for want of a place of `full`.
+    pub(crate) fn decline(&self, full: Full) {
+        self.full.store(full as u8, Relaxed);
         self.state.store(FULL, Release);
         self.settled.notify_one();
     }
@@ -186,8 +213,8 @@ mod tests {
         assert_eq!(gate.take(), Some(player(2)));
         let mut giving_up = pin!(gate.give_up());
         assert_eq!(poll_once(giving_up.as_mut()), Poll::Pending, "a join the sim is deciding waits for it");
-        gate.decline();
-        assert_eq!(poll_once(giving_up), Poll::Ready(Some(Outcome::Full)), "and its answer stands");
+        gate.decline(Full::Characters);
+        assert_eq!(poll_once(giving_up), Poll::Ready(Some(Outcome::Full(Full::Characters))), "and its answer stands");
         assert!(gate.claim(player(3)), "a read answer frees the gate");
     }
 

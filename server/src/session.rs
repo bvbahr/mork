@@ -9,14 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use mork_core::announcement::MorkAnnouncement;
 use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd};
 use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
-use mork_core::protocol::{Decline, Message};
+use mork_core::protocol::{Decline, Message, MorkDeclineDetail};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::block::Shared;
-use crate::gate::Outcome;
+use crate::gate::{Full, Outcome};
 use crate::lane::{AnswerKind, Lane, Phase, Want};
 use crate::pacer::Pacer;
 
@@ -60,25 +61,54 @@ pub(crate) async fn serve_session(pending: Pending, shared: Arc<Shared>) {
 async fn join(session: &mut Session, shared: &Shared) -> Result<Joined, Failure> {
     let announcement = &shared.options.announcement;
     let client_digest = session.receive_hello().await?;
-    if let Some(reason) = announcement.protocol_disagreement(client_digest) {
-        session.decline(reason).await;
-        return Ok(Joined::Declined(reason));
+    let server_digest = announcement.protocol_digest;
+    if let Some((reason, detail)) = MorkAnnouncement::protocol_disagreement(client_digest, server_digest) {
+        return Ok(decline(session, shared, reason, detail).await);
     }
     session.announce(announcement).await?;
     match session.next_message().await? {
         Message::Join => {}
-        Message::Declined { reason } => return Ok(Joined::Declined(reason)),
+        Message::Declined { reason, detail } => {
+            log_decline(shared, session.player(), "client", reason, detail);
+            return Ok(Joined::Declined(reason));
+        }
         _ => return Err(Failure(MorkFailure::Protocol)),
     }
-    match seat_asked(session.player(), shared).await {
-        Some(Outcome::Admitted { seat, tick, actor }) => Ok(Joined::Admitted { seat, tick, actor }),
+    let capacity = &shared.options.content.capacity;
+    let full = match seat_asked(session.player(), shared).await {
+        Some(Outcome::Admitted { seat, tick, actor }) => return Ok(Joined::Admitted { seat, tick, actor }),
+        Some(Outcome::Full(Full::Seats)) => {
+            MorkDeclineDetail::of(format_args!("every seat is taken: capacity.players is {}", capacity.players))
+        }
+        Some(Outcome::Full(Full::Actors)) => MorkDeclineDetail::of(format_args!(
+            "no place is left for the player's actor: capacity.actors is {}",
+            capacity.actors
+        )),
+        Some(Outcome::Full(Full::Characters)) => MorkDeclineDetail::of(format_args!(
+            "every character is kept or played now: capacity.characters is {}",
+            capacity.characters
+        )),
         // A join the sim did not take in time is told what a full server says: there is no place
         // for the player now, and there may be later.
-        Some(Outcome::Full) | None => {
-            session.decline(Decline::ServerFull).await;
-            Ok(Joined::Declined(Decline::ServerFull))
-        }
-    }
+        None => MorkDeclineDetail::of(format_args!(
+            "no seat was given within join_patience_ms, {} ms",
+            shared.options.content.join_patience_ms
+        )),
+    };
+    Ok(decline(session, shared, Decline::ServerFull, full).await)
+}
+
+/// Declines the join for `reason`, telling the client what differed, and logs it.
+async fn decline(session: &mut Session, shared: &Shared, reason: Decline, detail: MorkDeclineDetail) -> Joined {
+    log_decline(shared, session.player(), "server", reason, detail);
+    session.decline(reason, detail).await;
+    Joined::Declined(reason)
+}
+
+/// Writes to the server's log that `player`'s join was declined, by which side, why and what
+/// differed, so that the operator can find the cause (D-WKXBE4UQWRSC7MZS).
+fn log_decline(shared: &Shared, player: Fingerprint, by: &str, reason: Decline, detail: MorkDeclineDetail) {
+    (shared.options.log)(format_args!("join of {player} declined by the {by} for {}: {detail}", reason.name()));
 }
 
 /// Asks the sim for a seat for `player`, and waits for its answer no longer than the content's

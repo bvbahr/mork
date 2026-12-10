@@ -147,7 +147,14 @@ static void init(void)
     uint32_t remotes = app.settings.remote_actors;
     const char *assets_dir = nullptr;
     if (!actors_scene_assets(&app.options, crowd + remotes > 0, app.world, &assets_dir)
-        || !host_load_content(&app.host, &app.options, assets_dir)) {
+        || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
+        if (failure.kind != MorkStartFailure_None) {
+            /* A cache that cannot be written is the player's to mend: the core is closed, so the
+               window says why it did not start, as for a failure of host_open. */
+            host_close(&app.host);
+            ui_window_show_not_started(&app.ui, &failure, app.settings.start_failure_texts, app.options.player_dir);
+            return;
+        }
         app.content_failed = true;
         sapp_quit();
         return;
@@ -205,8 +212,8 @@ static void draw_text(const MorkView *view)
     screen_text_line(&text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
     screen_text_gap(&text);
-    for (int i = 0; visit_log_line(&app.visit, i) != nullptr; i++) {
-        screen_text_line(&text, "%s", visit_log_line(&app.visit, i));
+    for (int i = 0; visit_log_shown(&app.visit.log, i) != nullptr; i++) {
+        screen_text_line(&text, "%s", visit_log_shown(&app.visit.log, i));
     }
     if (visit_done(&app.visit)) {
         screen_text_gap(&text);

@@ -9,7 +9,8 @@
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
 //! Prints what it is (its key, build, asset packs and block) as it starts, `listening ADDR` once it
-//! accepts, and its counters when it stops: on Ctrl-C, or after `--sessions` sessions have ended.
+//! accepts, its log as it runs (`ServerOptions::log`), and its counters when it stops: on Ctrl-C,
+//! or after `--sessions` sessions have ended.
 
 #![forbid(unsafe_code)]
 
@@ -86,6 +87,7 @@ fn options(args: &[String]) -> Result<ServerOptions, String> {
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,
         announcement: MorkAnnouncement::of_this_build(&shared),
+        log: |line| println!("{line}"),
     })
 }
 

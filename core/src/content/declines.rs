@@ -106,5 +106,8 @@ mod tests {
             Decline::all().into_iter().map(|decline| (full.named_text(decline).0.to_owned(), "x".into())).collect();
         let parsed = DeclineContent::parse(&serde_json::Value::Object(keyed).to_string());
         assert!(parsed.is_ok(), "each name is its key in declines.json: {parsed:?}");
+        for decline in Decline::all() {
+            assert_eq!(decline.name(), full.named_text(decline).0, "a log names a decline by its field");
+        }
     }
 }

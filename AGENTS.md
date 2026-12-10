@@ -2,6 +2,12 @@
 
 Work here runs through dev-proc (`.work/`). These rules add to it.
 
+## Priorities
+
+The owner's top priorities: clean code (maintainability), internal consistency, proper engineering practices and
+overarching coherence. Clean code is the opposite of tech debt, a short cut now that accumulates interest as the
+development proceeds: it is always better to do the proper thing now than to defer it.
+
 ## Pillars
 
 `PILLARS.md` holds the rules every change is held to, with the reasons. Read it before changing code.
@@ -15,14 +21,74 @@ two copies of it that drift apart (owner, 2026-12-08).
 
 ## Drive
 
-- parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`
+- parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`, with
+  everything else that names the host: its paths, whether it builds and runs locally, and the review model
+- roles: Opus subagents design and code; every review (unit and design reviews, verify passes, the check of a
+  recommendation to the owner, the overarching review) runs through `pi -p --no-session --model <review-model> --tools
+  read,grep,find,ls @<brief>` from the repo top or the branch's worktree, with the review model the host's
+  `CLAUDE.local.md` sets, its stdout saved as the findings. Those tools cannot run git, so the brief carries what git
+  would say (the diff, the log, the files changed), and names the review's output: findings for a review, a verdict per
+  finding for a verify, a verdict per recommendation for a check before the owner's sheet
+- ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
+  `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
+  times several agents, spends GitHub's API limit); its linux and windows jobs are the suite a merge needs (check and
+  test are steps of linux)
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose recorded checkout is gone, and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
 - test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
-- build host: rob1, where agents build and the suite's time is judged (D-4DCUEZRCVRYPM5K4)
-- reference machine: britkab2, where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it
+- build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and the suite's time is judged (D-4DCUEZRCVRYPM5K4, D-RU5OXNOXJ2EKDEIZ)
+- reference machine: rob1 (the owner, 2026-12-10, while britkab2 is under maintenance; it builds nothing), where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
 - integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes
+- demo: demo servers for the owner's play run from the `.claude/worktrees/demo` worktree (detached; check out the
+  commit to play and build there), after `scripts/content.sh` there, as `mork-server --listen 0.0.0.0:7777 --content
+  <MORK_OUT>/content/base --data <the host's demo data folder>`; the owner's client is built from the same commit; the
+  counters the server prints on stop go into the milestone's evidence
+- cadence: every third merge to main an overarching review is performed (below); each merge logs "drive: merge n of 3
+  since the review at <commit>" on the project unit
+- slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot takes the
+  milestone's next unmet criterion whose dependencies are met, in the milestone plan's order, and builds it first as a
+  tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never quality: no
+  shortcuts, duplicate implementations, broken contracts or knowingly wrong behaviour reach main; generic mechanisms
+  with the game's choices in content; the cornerstones kept. Merging a tracer does not close its slice; the slice's own
+  criteria do. The depth slot hardens and measures what the frontier and play have shown to matter, in the drive's
+  usual pick order, limited by the pull rule
+- pull rule: harness, CI, build or records work starts only when a frontier unit needs it, it blocks the current
+  playable, it is a defect on main, or the owner asked for it; otherwise it waits in the backlog. Each increment uses
+  the smallest existing measured run that answers its performance question, under the standing deploy and validity
+  rules; budget changes stay the owner's
+- after a tracer merges: it goes on the demo server for the owner's play, with the client manual updated; a note "what
+  this taught about the big picture" goes beside the milestone; then a direction review runs through pi (how far each
+  milestone criterion is; what the frontier taught; what in the plan is now wrong; what backlog nothing pulls any
+  more). Changes to scope, budgets, slice criteria or settled decisions go to the owner as proposals; the lead updates
+  the plan and records after the ruling. While play feedback is pending the frontier moves to the next approved,
+  independent criterion; unreceived feedback is never approval
+- one sheet per pass: a pass's owner calls go on one sheet; each direction review lists every open sheet's questions
+  together, keeping their ids, gates and unapplied answers
+
+## Overarching review
+
+Purpose: catch drift between what mork says about itself and what it is, across units, while it is cheap to fix. Unit
+reviews see one diff; this sees the whole.
+
+It checks:
+1. code against records: accepted decisions still hold and their refs point at the code that carries them; no code
+   acts against or outside a decision; learnings still true; every cornerstone (`importance: cornerstone`) read in full
+   and the code checked against it, and each decision's importance checked against what now rests on it (a local
+   decision several units now lean on is re-ranked; a change to a cornerstone is a call for the owner)
+2. records against each other: contradicting or silently superseded decisions; backlog items stale, done or duplicated
+3. code against itself: the codebase is homogeneous: the same term for the same thing everywhere (code, comments, docs,
+   content), one way of doing one thing, patterns that diverged between slices, shortcuts that became tech debt
+4. docs against code: PILLARS.md, AGENTS.md, open units' docs and code comments against what the code does
+
+Either side can be wrong. A mismatch is not settled by assuming the docs are right: sometimes the code is wrong,
+sometimes the docs rest on an incorrect assumption. Each finding says which side is wrong and why.
+
+Not: a bug hunt or re-review of unit diffs, a performance pass, or a redesign. A settled call that no longer fits is
+flagged to the owner, not changed.
+
+Output: a report beside the milestone; each finding a backlog item, plain record or doc errors fixed directly; calls
+for the owner on one sheet. Read-only, nothing built or run.
 
 ## Performance is accounted for in every unit
 

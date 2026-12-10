@@ -19,7 +19,7 @@ use super::{Failure, MorkFailure, close, read_frame_if, read_message, socket, wr
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
 use crate::movement::MoveInput;
-use crate::protocol::{CloseCode, Decline, Message, Tag};
+use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, Tag};
 
 pub struct Listener {
     endpoint: Endpoint,
@@ -233,10 +233,10 @@ impl Session {
         self.send(&welcome).await.map(drop)
     }
 
-    /// Tells the client why it may not join, waits for the client to have the answer, and ends the
-    /// connection: the close would otherwise be free to overtake the answer.
-    pub async fn decline(&mut self, reason: Decline) {
-        if self.send(&Message::Declined { reason }).await.is_ok() && self.send.finish().is_ok() {
+    /// Tells the client why it may not join and what differed, waits for the client to have the
+    /// answer, and ends the connection: the close would otherwise be free to overtake the answer.
+    pub async fn decline(&mut self, reason: Decline, detail: MorkDeclineDetail) {
+        if self.send(&Message::Declined { reason, detail }).await.is_ok() && self.send.finish().is_ok() {
             let _ = timeout(DECLINE_PATIENCE, self.send.stopped()).await;
         }
         close(&self.connection, CloseCode::Done);

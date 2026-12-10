@@ -27,10 +27,14 @@
 //! state and the tag bounds (`Tag::trailing_len`).
 //!
 //! The protocol digest travels in `Hello` and `Announce`, not in the TLS handshake: a peer of
-//! another protocol is answered with `Declined`, a reason it can show, where a refused ALPN could
-//! only fail its connection attempt, which a player cannot tell from an unreachable server. The
+//! another protocol is answered with `Declined`, a reason it can show and the two digests it can
+//! log, where a refused ALPN could only fail its connection attempt, which a player cannot tell
+//! from an unreachable server. Every `Declined`, whichever side sends it, carries what differed as
+//! the sender saw it (`MorkDeclineDetail`), so that both sides log the same detail. The
 //! ALPN names the layout of `Hello`, `Declined` and the start of `Announce` (its build id and
 //! protocol digest), what a peer needs in common to be told no or to say which protocol it meets.
+
+use std::fmt;
 
 use bytes::BufMut;
 
@@ -80,7 +84,7 @@ const PROTOCOL_SOURCES: [&[u8]; 12] = [
 /// doc says why it is not the digest). A hand counter, as it must stay put while the rest of the
 /// protocol changes: raise it with every change of that layout, and so with the value
 /// `the_layout_a_peer_of_another_protocol_must_read_is_pinned_by_the_alpn` pins beside it.
-pub const ALPN: &[u8] = b"mork/handshake2";
+pub const ALPN: &[u8] = b"mork/handshake3";
 
 /// An announcement on the wire: the build id, the protocol digest, two versions and counts, the
 /// two identities, the asset pack count, and every asset pack's field.
@@ -224,8 +228,108 @@ impl Decline {
         self as usize - 1
     }
 
+    /// The reason in a log line: the field of `declines.json` that holds its words, which an
+    /// operator or a modder already knows it by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ProtocolDigest => "protocol_digest",
+            Self::WorldgenVersion => "worldgen_version",
+            Self::StructuralContent => "structural_content",
+            Self::FullContent => "full_content",
+            Self::ServerFull => "server_full",
+            Self::AssetPackMissing => "asset_pack_missing",
+            Self::ContentUnusable => "content_unusable",
+        }
+    }
+
     pub fn from_byte(byte: u8) -> Option<Self> {
         Self::all().into_iter().find(|reason| *reason as u8 == byte)
+    }
+}
+
+/// The field a decline's detail sits in: its text, at most 191 bytes, and at least one NUL.
+pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
+
+/// What differed when a join was declined, as the side that declined it saw it: both peers'
+/// values where the reason compares them, the cause where it does not (D-WKXBE4UQWRSC7MZS). It
+/// travels with the code in `Declined`, so that both sides log it, while the player is shown only
+/// the plain words for the code. A peer's text is written to a log, so it is printable ASCII,
+/// NUL-padded, and bounded; it crosses the C API as plain data in the view.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MorkDeclineDetail {
+    pub text: [u8; MORK_DECLINE_DETAIL_BYTES],
+}
+
+/// A byte a detail's text may hold: printable ASCII, the space included, so that the text is one
+/// line of a log whatever a peer sent.
+const fn is_detail_text(byte: u8) -> bool {
+    matches!(byte, b' '..=b'~')
+}
+
+impl MorkDeclineDetail {
+    /// No detail: what a view holds before a join is declined.
+    pub const NONE: Self = Self { text: [0; MORK_DECLINE_DETAIL_BYTES] };
+
+    /// `said`, written into the field: a character outside printable ASCII is written as `?`, and
+    /// what does not fit is cut, so any formatting makes a detail without allocating.
+    pub fn of(said: fmt::Arguments<'_>) -> Self {
+        let mut writer = DetailWriter { detail: Self::NONE, len: 0 };
+        fmt::write(&mut writer, said).expect("the writer takes every character");
+        writer.detail
+    }
+
+    /// The text, up to its padding.
+    pub fn text(&self) -> &str {
+        let end = self.text.iter().position(|byte| !is_detail_text(*byte)).unwrap_or(self.text.len());
+        std::str::from_utf8(&self.text[..end]).expect("printable ASCII is UTF-8")
+    }
+
+    /// Whether the field holds what a peer may send: printable text, then nothing but NULs, at
+    /// least one. The wire accepts nothing else.
+    fn is_well_formed(&self) -> bool {
+        let end = self.text.iter().position(|byte| *byte == 0);
+        end.is_some_and(|end| {
+            self.text[..end].iter().all(|byte| is_detail_text(*byte)) && self.text[end..].iter().all(|byte| *byte == 0)
+        })
+    }
+}
+
+impl Default for MorkDeclineDetail {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl fmt::Display for MorkDeclineDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text())
+    }
+}
+
+impl fmt::Debug for MorkDeclineDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MorkDeclineDetail({:?})", self.text())
+    }
+}
+
+/// Writes a detail's text into its field, leaving the last byte its NUL.
+struct DetailWriter {
+    detail: MorkDeclineDetail,
+    len: usize,
+}
+
+impl fmt::Write for DetailWriter {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        for char in text.chars() {
+            if self.len == MORK_DECLINE_DETAIL_BYTES - 1 {
+                break;
+            }
+            let byte = u8::try_from(char).ok().filter(|byte| is_detail_text(*byte)).unwrap_or(b'?');
+            self.detail.text[self.len] = byte;
+            self.len += 1;
+        }
+        Ok(())
     }
 }
 
@@ -321,6 +425,8 @@ pub enum Message {
     /// after it.
     Declined {
         reason: Decline,
+        /// What differed, as the side that declined saw it.
+        detail: MorkDeclineDetail,
     },
     /// The answer to a `Want`: the state, and the whole chunk (`world::codec`) unless it is unedited
     /// and was not asked for in full.
@@ -449,7 +555,8 @@ impl Tag {
         match self {
             Self::Bye | Self::Join => 0,
             Self::Hello | Self::Tick => 8,
-            Self::Declined | Self::Digests | Self::ColumnDigests => 1,
+            Self::Digests | Self::ColumnDigests => 1,
+            Self::Declined => 1 + MORK_DECLINE_DETAIL_BYTES,
             Self::Want | Self::Refused => CHUNK_POS_BYTES + 1,
             Self::Unwant => CHUNK_POS_BYTES,
             Self::WantColumn | Self::UnwantColumn => COLUMN_POS_BYTES,
@@ -523,6 +630,16 @@ impl<'a> Reader<'a> {
 
     fn i8(&mut self) -> Option<i8> {
         self.array().map(i8::from_le_bytes)
+    }
+
+    /// A decline's reason, which is malformed unless it is one of the codes.
+    fn decline(&mut self) -> Option<Decline> {
+        Decline::from_byte(self.u8()?)
+    }
+
+    /// A decline's detail, which is malformed unless it is printable text and its padding.
+    fn decline_detail(&mut self) -> Option<MorkDeclineDetail> {
+        Some(MorkDeclineDetail { text: self.array()? }).filter(MorkDeclineDetail::is_well_formed)
     }
 
     /// A pitch, which past straight up or down is malformed.
@@ -894,7 +1011,10 @@ impl Message {
             }
             Self::Announce { announcement } => put_announcement(out, announcement),
             Self::Hello { protocol_digest } => out.put_u64_le(*protocol_digest),
-            Self::Declined { reason } => out.put_u8(*reason as u8),
+            Self::Declined { reason, detail } => {
+                out.put_u8(*reason as u8);
+                out.put_slice(&detail.text);
+            }
             Self::Want { pos, full } => {
                 put_pos(out, *pos);
                 out.put_u8(u8::from(*full));
@@ -979,7 +1099,7 @@ impl Message {
             }
             Tag::Announce => Self::Announce { announcement: reader.announcement()? },
             Tag::Join => Self::Join,
-            Tag::Declined => Self::Declined { reason: Decline::from_byte(reader.u8()?)? },
+            Tag::Declined => Self::Declined { reason: reader.decline()?, detail: reader.decline_detail()? },
             Tag::ChunkState => {
                 let (pos, state) = (reader.pos()?, reader.state()?);
                 let len = usize::try_from(reader.u32()?).ok().filter(|_| tag.trailing_len(fixed).is_some())?;
@@ -1076,6 +1196,16 @@ mod tests {
         Message::Announce { announcement: *announcement }
     }
 
+    /// A detail that fills its field with every printable byte, so that each place is pinned.
+    fn full_detail() -> MorkDeclineDetail {
+        let mut detail = MorkDeclineDetail::NONE;
+        let printable = (b' '..=b'~').cycle();
+        for (byte, text) in detail.text[..MORK_DECLINE_DETAIL_BYTES - 1].iter_mut().zip(printable) {
+            *byte = text;
+        }
+        detail
+    }
+
     fn actors_header() -> ActorsHeader {
         ActorsHeader { tick: u64::MAX, applied_seq: 7, applied_tick: 99, refused_seq: u32::MAX }
     }
@@ -1141,7 +1271,8 @@ mod tests {
             },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
-            Message::Declined { reason: Decline::FullContent },
+            Message::Declined { reason: Decline::FullContent, detail: full_detail() },
+            Message::Declined { reason: Decline::ServerFull, detail: MorkDeclineDetail::NONE },
             Message::ChunkState { pos: pos(), state, payload: vec![1, 2, 3] },
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
@@ -1399,12 +1530,43 @@ mod tests {
 
     #[test]
     fn a_decline_of_an_unknown_reason_is_refused() {
-        let mut bytes = Message::Declined { reason: Decline::ProtocolDigest }.encode();
+        let mut bytes = Message::Declined { reason: Decline::ProtocolDigest, detail: MorkDeclineDetail::NONE }.encode();
         let past_the_last = Decline::all().iter().map(|reason| *reason as u8).max().expect("some reasons") + 1;
         for unknown in [0, past_the_last] {
-            *bytes.last_mut().expect("not empty") = unknown;
+            bytes[1] = unknown;
             assert_eq!(Message::decode(&bytes), None);
         }
+    }
+
+    /// A detail is a line of a log whatever a peer sends: printable text, its padding and its NUL.
+    #[test]
+    fn a_decline_whose_detail_is_not_one_line_of_text_is_refused() {
+        let detail = MorkDeclineDetail::of(format_args!("worldgen version: client 1, server 2"));
+        let bytes = Message::Declined { reason: Decline::WorldgenVersion, detail }.encode();
+        assert!(Message::decode(&bytes).is_some());
+        let broken = |at: usize, byte: u8| {
+            let mut bytes = bytes.clone();
+            bytes[2 + at] = byte;
+            Message::decode(&bytes)
+        };
+        assert_eq!(broken(0, b'\n'), None, "a line break");
+        assert_eq!(broken(0, 0xc3), None, "a byte past ASCII");
+        assert_eq!(broken(MORK_DECLINE_DETAIL_BYTES - 1, b'x'), None, "text with no end");
+        assert_eq!(broken(MORK_DECLINE_DETAIL_BYTES - 2, b'x'), None, "text after padding");
+        assert!(broken(0, b'~').is_some(), "printable text");
+    }
+
+    /// Formatting writes printable ASCII alone, and cuts what does not fit before the NUL.
+    #[test]
+    fn a_detail_is_made_of_any_formatting_within_its_field() {
+        let detail = MorkDeclineDetail::of(format_args!("pack {}: line\nbreak", "skelly.körper"));
+        assert_eq!(detail.text(), "pack skelly.k?rper: line?break");
+        assert!(detail.is_well_formed());
+        let long = MorkDeclineDetail::of(format_args!("{}", "x".repeat(MORK_DECLINE_DETAIL_BYTES * 2)));
+        assert_eq!(long.text().len(), MORK_DECLINE_DETAIL_BYTES - 1);
+        assert!(long.is_well_formed());
+        assert_eq!(MorkDeclineDetail::NONE.text(), "");
+        assert!(MorkDeclineDetail::NONE.is_well_formed());
     }
 
     #[test]
@@ -1472,8 +1634,9 @@ mod tests {
         // build's own digest moves with every edit of this file, which is not what this pins.
         let protocol_digest = 0x0807_0605_0403_0201;
         let hello = Message::Hello { protocol_digest }.encode();
-        // The one decline a peer of another protocol is sent, before any announcement.
-        let declined = Message::Declined { reason: Decline::ProtocolDigest }.encode();
+        // The one decline a peer of another protocol is sent, before any announcement, with a detail
+        // whose every place differs.
+        let declined = Message::Declined { reason: Decline::ProtocolDigest, detail: full_detail() }.encode();
         // The start of an announcement: its tag, its build id and its protocol digest.
         let start = 1 + MORK_BUILD_ID_BYTES + 8;
         let announced = announce(&MorkAnnouncement { protocol_digest, ..announcement() }).encode();
@@ -1486,7 +1649,7 @@ mod tests {
         let pinned = bytes.fold(OFFSET_BASIS, fnv1a_step);
         assert_eq!(
             (ALPN, pinned),
-            (&b"mork/handshake2"[..], 8_680_647_117_607_154_077),
+            (&b"mork/handshake3"[..], 6_930_815_799_930_760_999),
             "the handshake changed: move the ALPN with the pin"
         );
     }
@@ -1525,7 +1688,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 7_779_163_806_377_202_512, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 13_101_158_710_210_439_671, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
