@@ -13,13 +13,6 @@ server/tests/world.rs: println!("edit cost: fresh chunks {at_once} at once: {}; 
 server/tests/world.rs: stats.missed_ticks
 server/tests/world.rs: stats.missed_ticks
 
-# 4b: allocation. `pump_for`'s wall spans and `settled`.
-server/tests/allocation.rs: let until = Instant::now() + span;
-server/tests/allocation.rs: while Instant::now() < until {
-server/tests/allocation.rs: let started = Instant::now();
-server/tests/allocation.rs: std::thread::sleep(SETTLED_FOR);
-server/tests/allocation.rs: assert!(started.elapsed() < SETTLE_WITHIN, "the {group:?} heap never held still");
-
 # 4c: races. The inbox's 150 ms, terrain's ordering sleep, the harness's real clock and its orphan.
 server/tests/world.rs: std::thread::sleep(Duration::from_millis(150));
 server/tests/scenarios/terrain.rs: std::thread::sleep(2 * WANT_LATENCY);
