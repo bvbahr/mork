@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="List the build outputs in MORK_BUILD whose recorded checkout is gone; --remove removes them, never one it cannot judge"
+#MISE description="List the build outputs in MORK_BUILD whose checkout, recorded or found among the paths the build names, is gone; --remove removes them, never one it cannot judge"
 set -euo pipefail
 shopt -s inherit_errexit
 exec scripts/prune-builds.sh "$@"

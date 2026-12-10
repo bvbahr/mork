@@ -134,7 +134,7 @@ pub struct DollFiles {
     pub parts: Vec<PartFile>,
     /// The asset pack's index of things (`THINGS_INDEX`).
     pub things: PathBuf,
-    /// The motions files that name the doll's rig, by their id.
+    /// The motions files that name the doll's rig, by their id, sorted by it.
     pub motions: Vec<(String, PathBuf)>,
 }
 
@@ -302,40 +302,56 @@ impl Manifest {
     }
 
     /// A doll's files inside the unpacked `assets`: its rig, each part model the manifest names in the
-    /// doll's asset pack, and every motions file of that asset pack that names the doll's rig.
+    /// doll's asset pack, and every motions file of that asset pack that names the doll's rig, sorted by id.
+    /// Each is found by asset pack and id, as `resolve` finds a model, so the manifest's order never picks
+    /// among entries: a part model or a motions id the asset pack lists more than once is refused, since
+    /// which entry is drawn would be a guess.
     pub fn doll_files(&self, assets: &Path, doll: &DollEntry) -> Result<DollFiles, String> {
+        let pack = &doll.asset_pack;
         let parts = doll
             .models
             .iter()
             .map(|(name, id)| {
-                let model = self
-                    .models
-                    .iter()
-                    .find(|model| model.id == *id && model.asset_pack == doll.asset_pack)
-                    .ok_or_else(|| {
-                        format!(
-                            "{MANIFEST_FILE}: doll {} has a {name} {id}, which is no model of asset pack {}",
-                            doll.id, doll.asset_pack
-                        )
-                    })?;
-                Ok(PartFile {
-                    name: name.clone(),
-                    model: id.clone(),
-                    mesh: in_asset_pack(assets, &doll.asset_pack, &model.path)?,
-                })
+                let models: Vec<_> =
+                    self.models.iter().filter(|model| model.id == *id && model.asset_pack == *pack).collect();
+                let model = match models.as_slice() {
+                    [model] => model,
+                    [] => {
+                        return Err(format!(
+                            "{MANIFEST_FILE}: doll {} has a {name} {id}, which is no model of asset pack {pack}",
+                            doll.id
+                        ));
+                    }
+                    several => {
+                        return Err(format!(
+                            "{MANIFEST_FILE}: doll {} has a {name} {id}, which asset pack {pack} lists {} times",
+                            doll.id,
+                            several.len()
+                        ));
+                    }
+                };
+                Ok(PartFile { name: name.clone(), model: id.clone(), mesh: in_asset_pack(assets, pack, &model.path)? })
             })
             .collect::<Result<_, String>>()?;
-        let motions = self
-            .motions
-            .iter()
-            .filter(|motions| motions.asset_pack == doll.asset_pack && motions.rig == doll.rig)
-            .map(|motions| Ok((motions.id.clone(), in_asset_pack(assets, &doll.asset_pack, &motions.path)?)))
+        let mut motions: Vec<&MotionsEntry> =
+            self.motions.iter().filter(|motions| motions.asset_pack == *pack && motions.rig == doll.rig).collect();
+        motions.sort_by(|one, other| one.id.cmp(&other.id));
+        if let Some(id) = motions.windows(2).find(|pair| pair[0].id == pair[1].id).map(|pair| &pair[0].id) {
+            let times = motions.iter().filter(|motions| motions.id == *id).count();
+            return Err(format!(
+                "{MANIFEST_FILE}: doll {}'s rig {} has motions {id}, which asset pack {pack} lists {times} times",
+                doll.id, doll.rig
+            ));
+        }
+        let motions = motions
+            .into_iter()
+            .map(|motions| Ok((motions.id.clone(), in_asset_pack(assets, pack, &motions.path)?)))
             .collect::<Result<_, String>>()?;
         Ok(DollFiles {
             name: doll.id.clone(),
-            rig: in_asset_pack(assets, &doll.asset_pack, &doll.rig)?,
+            rig: in_asset_pack(assets, pack, &doll.rig)?,
             parts,
-            things: in_asset_pack(assets, &doll.asset_pack, THINGS_INDEX)?,
+            things: in_asset_pack(assets, pack, THINGS_INDEX)?,
             motions,
         })
     }
@@ -346,7 +362,8 @@ mod tests {
     use super::*;
 
     /// A manifest of a mob and an item in `p`, a doll in `q` with its motions, a name that is both a mob and
-    /// a doll, a name that is a mob in `p` and another in `q`, and a mob listed twice.
+    /// a doll, a name that is a mob in `p` and another in `q`, and a mob listed twice; and in `s` a doll whose
+    /// part model is listed twice, and one whose rig has a motions id listed twice.
     const MANIFEST: &str = r#"{
         "models": [
             {"id": "shambler", "kind": "mob", "pack": "p", "path": "a/shambler.glb", "body": "b.json", "clips": "c.json"},
@@ -356,16 +373,22 @@ mod tests {
             {"id": "wanderer", "kind": "mob", "pack": "p", "path": "a/wanderer.p.glb", "body": "b.json", "clips": "c.json"},
             {"id": "wanderer", "kind": "mob", "pack": "q", "path": "a/wanderer.q.glb", "body": "b.json", "clips": "c.json"},
             {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"},
-            {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"}
+            {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"},
+            {"id": "head", "kind": "item", "pack": "s", "path": "a/head.1.glb"},
+            {"id": "head", "kind": "item", "pack": "s", "path": "a/head.2.glb"}
         ],
         "dolls": [
             {"id": "player", "pack": "q", "rig": "m/rig.json", "models": {"bust": "bust"}},
             {"id": "twin", "pack": "p", "rig": "r.json", "models": {}},
-            {"id": "partless", "pack": "q", "rig": "m/rig.json", "models": {"bust": "shambler"}}
+            {"id": "partless", "pack": "q", "rig": "m/rig.json", "models": {"bust": "shambler"}},
+            {"id": "two_headed", "pack": "s", "rig": "r.json", "models": {"bust": "head"}},
+            {"id": "rehearsed", "pack": "s", "rig": "t.json", "models": {}}
         ],
         "motions": [
             {"id": "walking", "pack": "q", "path": "m/walking.json", "rig": "m/rig.json"},
-            {"id": "other", "pack": "q", "path": "m/other.json", "rig": "m/other.rig.json"}
+            {"id": "other", "pack": "q", "path": "m/other.json", "rig": "m/other.rig.json"},
+            {"id": "walking", "pack": "s", "path": "m/walking.1.json", "rig": "t.json"},
+            {"id": "walking", "pack": "s", "path": "m/walking.2.json", "rig": "t.json"}
         ]
     }"#;
 
@@ -402,13 +425,26 @@ mod tests {
         assert_eq!(broken("p/dupe"), "manifest.json: model p/dupe is listed 2 times as a mob of the release");
     }
 
-    /// Each model's outcome, an entry's files or the refusal, so two manifests can be compared.
+    /// Each model's outcome, an entry's files, a doll's with its parts and motions, or the refusal, so two
+    /// manifests can be compared.
     fn outcomes(manifest: &Manifest) -> Vec<String> {
-        let names =
-            ["p/shambler", "q/player", "p/wanderer", "q/wanderer", "r/wanderer", "p/player", "p/twin", "p/dupe"];
+        let names = [
+            "p/shambler",
+            "q/player",
+            "p/wanderer",
+            "q/wanderer",
+            "r/wanderer",
+            "p/player",
+            "p/twin",
+            "p/dupe",
+            "s/two_headed",
+            "s/rehearsed",
+        ];
         let outcome = |name: &str| match manifest.resolve(&model(name)) {
             Ok(Drawn::Mob(mob)) => format!("mob {}/{} at {}", mob.asset_pack, mob.id, mob.path),
-            Ok(Drawn::Doll(doll)) => format!("doll {}/{} on {}", doll.asset_pack, doll.id, doll.rig),
+            Ok(Drawn::Doll(doll)) => {
+                format!("doll {}/{}: {:?}", doll.asset_pack, doll.id, manifest.doll_files(Path::new("/assets"), doll))
+            }
             Err(error) => error.to_string(),
         };
         names.into_iter().map(outcome).collect()
@@ -455,6 +491,25 @@ mod tests {
         let partless = manifest.dolls.iter().find(|doll| doll.id == "partless").expect("listed");
         let refused = manifest.doll_files(assets, partless).expect_err("a part of another asset pack");
         assert!(refused.contains("doll partless has a bust shambler, which is no model of asset pack q"), "{refused}");
+    }
+
+    #[test]
+    fn a_dolls_part_model_or_motions_id_listed_twice_in_its_asset_pack_is_refused() {
+        let manifest = Manifest::parse(MANIFEST).expect("parses");
+        let refused = |name: &str| {
+            let Ok(Drawn::Doll(doll)) = manifest.resolve(&model(name)) else {
+                panic!("{name} is a doll");
+            };
+            manifest.doll_files(Path::new("/assets"), doll).expect_err(name)
+        };
+        assert_eq!(
+            refused("s/two_headed"),
+            "manifest.json: doll two_headed has a bust head, which asset pack s lists 2 times"
+        );
+        assert_eq!(
+            refused("s/rehearsed"),
+            "manifest.json: doll rehearsed's rig t.json has motions walking, which asset pack s lists 2 times"
+        );
     }
 
     /// The test set's shared content with its first kind a mob, `p/shambler`, and every other a doll,

@@ -93,6 +93,9 @@ pub(super) struct LightSlot {
     /// The slot's tenancy the job under way is for: a job for an actor withdrawn is an orphan
     /// even when the same actor is back in the slot.
     pub(super) job: Option<u32>,
+    /// The colour of the light the job under way was asked for, published with the grid it makes,
+    /// so that a publication is one moment's light, level and colour together.
+    job_colour: [u8; 3],
     /// Counts the actors the slot has held: bumped each time one is withdrawn.
     tenancy: u32,
     /// The light its body stands in, once a job found it.
@@ -291,7 +294,7 @@ impl Replica {
                 self.tables.columns[column as usize].pins += 1;
             }
             let slot = &mut self.tables.lights[at];
-            (slot.job, slot.due) = (Some(slot.tenancy), false);
+            (slot.job, slot.due, slot.job_colour) = (Some(slot.tenancy), false, actor.colour);
         }
     }
 
@@ -354,13 +357,14 @@ impl Replica {
             return;
         }
         slot.actor_light = Some(found);
-        let had = slot.carried;
-        // A light put away while the job ran stays away.
+        let (had, colour) = (slot.carried, slot.job_colour);
+        // A light put away while the job ran stays away; one changed while it ran is published as it
+        // was asked for, and the job its change made due publishes the new one.
         slot.carried = (job.level > 0 && actor.level > 0).then(|| Carried {
             buffer: job.buffer,
             corner: carried_corner(job.eye),
             level: job.level,
-            colour: actor.colour,
+            colour,
         });
         if slot.carried.is_some() || had.is_some() {
             self.light_changed(at);

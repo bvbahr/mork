@@ -43,6 +43,9 @@ starts in shared-world, because the first slice already loads content; moddable 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - task/ci-margin (U-G4R6FGL2KAJZFM7K, from B-CL5LKDCO7HXV6JC7): CI's non-drawn steps cut from 94-108 s to 76-77 s of 105, no assertion weakened (L-UFLJ4CIJEFEELKTO); merged 2168117e.
+- task/glue-folder (U-3HS6YEHTWSZJPBCL, from B-3IAUGL2CP436LRAN): two measurement-glue runs of one checkout no longer clash, and no stray harness build outside the build folder (L-OWVC7D42TOTTMAQK); merged 92b90761.
+- task/prune-keyless (U-Q4GLD5TD6B5DEI3W, from B-3K5I5CQLJCEBRXZW): a build folder with no record is judged by the paths its build names and their ancestors (D-KMHXC6H3SEWTS7QP amended); merged 8d107564. It had no perf surface: a host's maintenance script, off the game and the suite, at a few tenths of a second per keyless folder it lists (its Harvest lacked the `perf:` line; review 30, finding 6).
+- task/fixtures-pin-key (U-DYQW6DT2VB2C6H3Y, from B-5HU4C6VACFLMA4PG): reference.pin keys the fixtures, hashed whole, so any edit to the pin, a label (a line's tag), a comment or a space, remakes them; merged c4c57fa5. It had no perf surface: a cache key, off the game and the suite's timed steps, whose one cost is a fixtures rebuild (about 200 s on CI) at each edit to the pin (its Harvest lacked the `perf:` line; review 30, findings 6 and 11).
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -295,3 +298,17 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/model-identity merged (456de6fb) and closed; merge 1 of 3 since the review at a43f9a41
 - 2026-12-10 drive: main green at be75a489 (CI 48519950779, non-drawn steps 96 of 105 s): review 28's fixes and model-identity's hand-resolved merge
 - 2026-12-10 drive: task/ci-margin merged (2168117e) and closed; merge 2 of 3 since the review at a43f9a41
+- 2026-12-10 drive: glow-shade's crowd perf over budget (7 carriers: terrain p99 22.3 ms of 7); coder resumed on the light loop's cut per PLAN §3
+- 2026-12-10 drive: task/glue-folder merged (92b90761) and closed; merge 3 of 3 since the review at a43f9a41: overarching review due
+- 2026-12-10 drive: task/glow-draw merged (082de421) and closed; merge 1 of 3 since review 29
+- 2026-12-10 drive: review 29 filed (be118adb; 0 Must, 7 Should, 5 Nit), its fixer started; the lead released ci-margin's owner hold at its merge (the fetched-once scenario's short view distance keeps its assertions), as the lead's call; merged task/content-cache and task/day deleted on the remotes, task/glow-shade pushed
+- 2026-12-10 drive: main green at 705b81b2 (CI 48525266803, both jobs, non-drawn steps 78 of 105 s): ci-margin, glue-folder and glow-draw merged
+- 2026-12-10 drive: review 29's fixes merged (1e68ddb6; not counted as a merge); main's CI next
+- 2026-12-10 drive: glow-shade's crowd still over budget after the cheap cut and binning (7 carriers: GPU 18-19 ms of 14); the fix (merge on CPU, cap, or accept) asked on drive-calls/2026-12-10-glow-crowd.ask.json, with the stray target/ folders and the demo branch; coder on the unblocked rest
+- 2026-12-10 drive: main green at 83ddd762 (CI 48532762613, both jobs, 79 of 105 s) with review 29's fixes; limits' actors trial on the reference machine in, the slice held for the owner's machine (bundle built); prune-keyless on CI
+- 2026-12-10 drive: task/prune-keyless merged (8d107564) and closed; merge 2 of 3 since review 29
+- 2026-12-10 drive: task/fixtures-pin-key merged (c4c57fa5) and closed; merge 3 of 3 since review 29: overarching review due
+- 2026-12-10 drive: main green at 0dedbe83 (CI 48542600823, both jobs, 80 of 105 s) after 7622c6e0's two aborts on the join among seven; review 30 filed (0 Must, 9 Should, 5 Nit), its fixer started; glow-shade held for the crowd call
+- 2026-12-10 drive: slice/test-shape opened from B-LCRKFUSRH743OFQ5 on the owner's word (top priority): wall-clock bounds out of the suite, performance in shared measured scenarios, test growth disciplined
+- 2026-12-10 drive: fix/review-30 merged (6e748dfc)
+- 2026-12-10 drive: applied the first-person, spawn-fetch, trials, glow and glow-crowd answers; opened task/first-person-calls (U-X2OJNCDQ2MVFOBQG) and task/spawn-next-column (U-EUOQQ7XVDVGEKYJS); deleted the demo branch (its commits were all in main) and the three stray target/ folders (306 MB)

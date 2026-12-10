@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-10
 read_if:
   - you change the server's join, its deadlines or capacity.joins_in_flight

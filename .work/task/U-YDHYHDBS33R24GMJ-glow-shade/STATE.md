@@ -10,7 +10,6 @@ success_criteria:
   - the CPU never-darker test over fine and coarse faces and actors' bodies passes; by day a glowstick adds light only where brighter than the sky; actors in a cave are as dark as the cave
   - no heap across steady pumps while carriers move, nor across a load, a release and the workers' completions
   - shots by night with and without the glowstick, an actor in a cave among them, linked through dert; PLAN §3's perf line measured on the reference machine, interleaved with main (L-OKVYIDJNZLCOUX5O), the light jobs' worker share with carriers walking among it; CI green on both jobs
-awaiting: owner
 ---
 
 # task/glow-shade
@@ -30,7 +29,7 @@ Out: the C API over the slots (task/glow-draw, criterion 1); the GPU never-darke
 
 
 ## Next
-Held for the owner: crowd-fix on drive-calls/2026-12-10-glow-crowd.ask.json (dert shelf): merge overlapping same-colour lights on the CPU, draw only the nearest few, or ship with the bound recorded. Seven carriers in view: GPU p99 18-19 ms of 14; one carrier: within main's spread. Tile binning parked on task/glow-shade-tiles. Everything else done (cave shots, frame-thread trace, PLAN §3 numbers, suite).
+The owner answered crowd-fix: merge on the CPU. Merging main (fix/review-30's `job_colour` and the corner as a world voxel), then merging overlapping lights of one colour on the CPU so that the GPU shades fewer; the rule in DESIGN with a decision line in Harvest; a night test extended to hold it; seven carriers in view measured against main on the reference machine (GPU p99 within 14 ms, terrain within 7), one carrier's cost held, and the cave shots taken again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
