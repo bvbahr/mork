@@ -176,7 +176,7 @@ pub struct Run<'a> {
 const SOFTWARE_RENDERERS: [&str; 3] = ["llvmpipe", "softpipe", "swrast"];
 
 /// The gate's verdict on a run once its stamp has ended and its numbers are out, before anything else
-/// fails it (D-I3IQ65MTM54VNXKW). A run that drew (a render path given) is refused first (exit 2) when
+/// fails it (D-V5L3RY3OGNJDL3DT). A run that drew (a render path given) is refused first (exit 2) when
 /// its client drew on the real display `MORK_DISPLAY` names with a software renderer, as the `gpu` line
 /// its stamp keeps says, measurement or evidence alike: such a run measures nothing of the GPU
 /// (D-NBONQOCRU2UWE2FN), and running it again would not change that. A run with no display is a

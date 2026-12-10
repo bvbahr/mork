@@ -73,9 +73,8 @@ impl Unit {
     }
 }
 
-/// One budget: a KPI (logs.rs's `Kpi` says the ones there are) at most its limit, the record that
-/// sets it, and, for one whose application to the reference machine is deferred, the record that
-/// defers it: such a budget is judged as written and reported as historical (D-I3IQ65MTM54VNXKW).
+/// One budget: a KPI (logs.rs's `Kpi` says the ones there are) at most its limit, and the record that
+/// sets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Budget {
     /// Its name in trials.json, which the limits name it by.
@@ -84,7 +83,6 @@ pub struct Budget {
     pub limit: u64,
     pub unit: Unit,
     pub cites: String,
-    pub deferred_by: Option<String>,
 }
 
 /// How a limit's rungs are judged.
@@ -184,7 +182,7 @@ impl Plan {
     }
 
     fn budget(budget: &Value) -> Result<Budget, Exit> {
-        fields(budget, "a budget", &["kpi", "limit_us", "limit_bytes", "ref", "deferred_by", "systems"])?;
+        fields(budget, "a budget", &["kpi", "limit_us", "limit_bytes", "ref", "systems"])?;
         let kpi = text(&budget["kpi"], "a budget's kpi")?;
         let systems = match &budget["systems"] {
             Value::Null => None,
@@ -205,17 +203,12 @@ impl Plan {
         if unit != read.unit() {
             return Err(bad(format!("budget {kpi} gives its limit in a unit the KPI is not read in")));
         }
-        let deferred_by = match &budget["deferred_by"] {
-            Value::Null => None,
-            record => Some(text(record, &format!("budget {kpi}'s deferred_by"))?.to_owned()),
-        };
         Ok(Budget {
             kpi: kpi.to_owned(),
             read,
             limit: count(&budget[unit.key()], &format!("budget {kpi}'s limit"))?,
             unit,
             cites: text(&budget["ref"], &format!("budget {kpi}'s ref"))?.to_owned(),
-            deferred_by,
         })
     }
 
@@ -362,8 +355,6 @@ mod tests {
                 .is_err(),
             "a budget given twice"
         );
-        let deferred = budgets(r#"{"kpi": "resident", "limit_bytes": 1, "ref": "D", "deferred_by": "E"}"#).unwrap();
-        assert_eq!(deferred.budgets[0].deferred_by.as_deref(), Some("E"));
         assert!(budgets(r#"{"kpi": "system.max", "limit_us": 3000, "ref": "D", "systems": ["draw", "ui"]}"#).is_ok());
         let file = |extra: &str| {
             Plan::parse(&format!(r#"{{"schema": 1, "memory_cap_percent": 80, "budgets": [], "trials": {{}}{extra}}}"#))

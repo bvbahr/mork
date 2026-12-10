@@ -20,7 +20,7 @@ ScreenText screen_text_begin(const MorkUiLook *look)
     return (ScreenText){
         .x = viewport->Pos.x + margin,
         .y = viewport->Pos.y + igGetTextLineHeight(),
-        .colour = { 1.0f, 1.0f, 1.0f },
+        .colour = { look->line_colour[0], look->line_colour[1], look->line_colour[2] },
         .backing = { backing[0], backing[1], backing[2], backing[3] },
         .backing_pad = margin * 0.5f,
     };
@@ -57,8 +57,14 @@ void screen_text_gap(ScreenText *text)
     text->y += igGetTextLineHeight();
 }
 
-void screen_text_mark(const char *mark, const float colour[3])
+void screen_text_crosshair(const MorkUiLook *look, bool aimed)
 {
+    const MorkCrosshair *crosshair = &look->crosshair;
+    if (!crosshair->shown) {
+        return;
+    }
+    const char *mark = crosshair->glyph;
+    const float *colour = aimed ? crosshair->aimed : crosshair->unaimed;
     const ImGuiViewport *viewport = igGetMainViewport();
     ImVec2 size = igCalcTextSize(mark);
     ImVec2 at = {

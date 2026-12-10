@@ -5,7 +5,7 @@ owner:
   - claude
 created: 2026-12-04
 success_criteria:
-  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (D-I3IQ65MTM54VNXKW)
+  - Two or more players share one persistent, procedurally generated, editable voxel world served by an authoritative server, with the deadvox survival loop, playable smoothly on the reference machine (D-RU5OXNOXJ2EKDEIZ)
   - Content and mods load through the declarative pipeline; a new content entry that uses an existing mechanism needs no code change
 ---
 
@@ -35,7 +35,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
-- Reference machine: named in AGENTS.md's Drive, a laptop of the owner's that agents measure on without the owner (D-I3IQ65MTM54VNXKW). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
+- Reference machine: rob1 (D-RU5OXNOXJ2EKDEIZ), named in AGENTS.md's Drive, measured on through deploy without the owner; its Radeon judges the budgets (D-CBCY4M2MH23FPM7A), and every measured run passes one gate (D-V5L3RY3OGNJDL3DT). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
 - Process: dev-proc for work; dert for reviews and owner questions.
@@ -273,3 +273,5 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: opened task/kit (U-IYXAFHTWF2HGBZOM), night task 2 (frontier tracer), from task/action's tip 729bba2e as both change the actor record
 - 2026-12-10 drive: merged task/locomotion-shots (b4b992f3, CI 48480478195 green), the unit held for the owner's sheet drive-calls/2026-12-10-locomotion; merge 3 of 3 since the review at 694ac49c: an overarching review is due
 - 2026-12-10 drive: overarching review 25 (694ac49c..7f13c00d, pi): five findings, all fixed directly; report beside shared-world (review-overarching-2026-12-10c.md); merge 0 of 3 since the review at 7f13c00d
+- 2026-12-10 drive: merged task/budget-labels (4b9f75ec, CI 48477458438 green, suite green on the merged tree), harvested and closed; B-QBEDHTUZT6FDNUK2 done; merge 1 of 3 since the review at 63594f01
+- 2026-12-10 drive: merged task/hud-look (f548f3bc, CI 48481531231 green, pi verified), D-3UEHKHOBQGEXZVHF recorded, harvested and closed; merge 2 of 3 since the review at 63594f01

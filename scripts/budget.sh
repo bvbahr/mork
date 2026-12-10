@@ -102,7 +102,7 @@ budget_run_listed() {
     "${here:?budget_run_listed needs env.sh}/scripts/bundle-run.sh" "$1" | grep -xF -- "$2" > /dev/null
 }
 
-# The gate, the one way a run of bundle-run.sh's waits and is judged (D-I3IQ65MTM54VNXKW), which the
+# The gate, the one way a run of bundle-run.sh's waits and is judged (D-V5L3RY3OGNJDL3DT), which the
 # frame runs (frames.sh), ui-screen.sh, world.sh, bench.sh and play.sh's shot go through:
 # budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended (`harness
 # stamp-end`) and its numbers are out, which also checks what a drawn run's client drew with (the
