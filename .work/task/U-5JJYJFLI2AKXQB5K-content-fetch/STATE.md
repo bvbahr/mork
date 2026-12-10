@@ -41,12 +41,17 @@ PROTOCOL_DIGEST too, and whoever merges second re-pins again.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 The content stage runs end to end: the Rust side and the C client (visit's content stage through a hold
 callback, `host_hold_content`, the terrain re-coloured and the crowd re-kinded, the base UI's cache-unusable
-stage). Next: DESIGN part 5's scenarios in `server/tests/scenarios/cache.rs`, the remaining C API tests (release
-throughout `Ending`, another server's entry of the announced identity), the decline-text test, the allocation
-tests, then the perf line.
+stage), and DESIGN part 5's scenarios run against a real server (`server/tests/scenarios/cache.rs`, on the
+`test-skewed` set). Next: the remaining C API tests (release throughout `Ending`, another server's entry of the
+announced identity), the decline-text test, the allocation tests, then the perf line.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- DESIGN part 5's scenarios: `server/tests/scenarios/cache.rs`, 18 tests (fetch once and found by a client of the
+  same cache, refetch of an entry changed on disk, another server's palette, seeded, per server, forged identity,
+  refusal, unusable payload, missing asset pack, unusable cache, leaving mid-stage, no asset folder, only shared
+  files sent, never joins, second ContentWant, payload past the bound, full server while fetching, two clients
+  placing one entry); the scenarios binary 51/51, twice.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -68,3 +73,5 @@ tests, then the perf line.
 - 2026-12-10 the content stage: protocol, client fetch, server answer, C API, C client; a skewed server is now
   joined by a client with no asset folder (client-test.sh) and declined for asset_pack_missing by one with
   (window-ui.sh, ui-screen.sh)
+- 2026-12-10 DESIGN part 5's scenarios in `cache.rs`, with a scripted content server and a content-stage test
+  peer

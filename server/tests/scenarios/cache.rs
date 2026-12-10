@@ -1,0 +1,414 @@
+//! The join's content stage against a real server (cache DESIGN part 5): a client holds the content a
+//! server announces, from its cache when that server's or the install's entry is there, else fetched
+//! from the server once and kept under its key, and joins; or declines for why it cannot.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use mork_capi::state::{MorkConnState, MorkDecline};
+use mork_core::announcement::MorkAnnouncement;
+use mork_core::content::{ContentCache, ContentOrigin, MAX_CONTENT_PATIENCE_MS, MAX_SHARED_CONTENT_BYTES};
+use mork_core::identity::MorkContentIdentity;
+use mork_core::net::MorkFailure;
+use mork_core::net::test_peers::want_content;
+use mork_core::net::trust::Credential;
+use mork_core::protocol::{CloseCode, Decline, Message};
+use mork_test_support::assets;
+
+use crate::support::{
+    ScriptedClient, ScriptedServer, content_announcement, content_folder, payload_changing, payload_texts, server_log,
+    server_log_line, start_server, start_server_announcing, start_server_of, wait_for,
+};
+
+const TICK_HZ: u32 = 30;
+/// A set other than the scenarios' own, whose content a client of them holds none of until it
+/// fetches it. Its asset pack `skelly.skewed` is in no asset folder.
+const OTHER: &str = "test-skewed";
+
+/// The entries of `client`'s cache under `owner`, whole ones only.
+fn entries(client: &ScriptedClient, owner: ContentOrigin) -> Vec<PathBuf> {
+    let any = MorkContentIdentity { structural: 0, full: 0 };
+    let path = ContentCache::new(client.cache_folder(), 8).entry_path(owner, any);
+    let folder = path.parent().expect("an entry is in its owner's folder");
+    let Ok(listed) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut whole: Vec<PathBuf> = listed
+        .map(|entry| entry.expect("the folder lists").path())
+        .filter(|path| !path.to_string_lossy().contains(".partial"))
+        .collect();
+    whole.sort();
+    whole
+}
+
+/// The owners whose folders `client`'s cache holds: `install`, and each server's key.
+fn owners(client: &ScriptedClient) -> Vec<String> {
+    let Ok(listed) = std::fs::read_dir(client.cache_folder().join("content")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> =
+        listed.map(|entry| entry.expect("the folder lists").file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+/// How many times the server has sent its content.
+fn sent(server: &mork_server::Server) -> u64 {
+    server.stats().content_sent
+}
+
+/// Connects to `address` as a player who trusts it, and waits for the view to show `state`.
+fn connect_to(client: &mut ScriptedClient, address: SocketAddr, state: MorkConnState) {
+    client.connect(address);
+    client.pump_to(MorkConnState::Trusting);
+    client.trust(true);
+    client.pump_to(state);
+}
+
+/// Leaves the session in an orderly way.
+fn leave(client: &mut ScriptedClient) {
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+}
+
+/// The client's decline detail, as its log has it.
+fn detail(client: &mut ScriptedClient) -> String {
+    client.view().decline_detail.text().to_string()
+}
+
+/// A content identity as the core writes one in a detail.
+fn hex(value: u64) -> String {
+    format!("{value:#018x}")
+}
+
+/// That the server's log holds none of the client's folders: what a client declines with names
+/// the content's files and packs, never where it keeps them (B-OJRN6UC4H47BCUOS).
+fn server_log_holds_no_client_path(client: &ScriptedClient) {
+    let folders =
+        [client.cache_folder().to_path_buf(), content_folder(), assets::unpacked(mork_core::actors::stamp::STAMP_FILE)];
+    for line in server_log() {
+        for folder in &folders {
+            let folder = folder.to_string_lossy();
+            assert!(!line.contains(folder.as_ref()), "the server logged a client's folder: {line}");
+        }
+    }
+}
+
+#[test]
+fn a_client_fetches_a_server_s_content_once_and_a_client_of_the_same_cache_fetches_nothing() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut first = ScriptedClient::start(None);
+    assert!(entries(&first, ContentOrigin::Server(server.key)).is_empty(), "the cache holds none of it");
+
+    first.enter(server.local_addr());
+    assert_eq!(sent(&server.server), 1, "the server sent its content to the client that lacked it");
+    assert_eq!(first.held_content(), Some(server.identity()), "the client plays on the server's content");
+    assert_eq!(entries(&first, ContentOrigin::Server(server.key)).len(), 1, "kept under the server's key");
+
+    let mut second = ScriptedClient::start_sharing_cache(&first);
+    second.enter(server.local_addr());
+    assert_eq!(sent(&server.server), 1, "the second client found it in the cache they share");
+    assert_eq!(second.held_content(), Some(server.identity()));
+}
+
+#[test]
+fn a_cache_entry_changed_on_disk_is_removed_and_fetched_again() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    leave(&mut client);
+    let [entry] = entries(&client, ContentOrigin::Server(server.key)).try_into().expect("one entry");
+    let mut bytes = std::fs::read(&entry).expect("the entry reads");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x20;
+    std::fs::write(&entry, &bytes).expect("the entry is changed");
+
+    client.enter(server.local_addr());
+    assert_eq!(sent(&server.server), 2, "the changed entry did not verify, and was fetched again");
+    let [again] = entries(&client, ContentOrigin::Server(server.key)).try_into().expect("one entry");
+    assert_eq!(again, entry);
+    assert_ne!(std::fs::read(&again).expect("the entry reads"), bytes, "the entry is whole again");
+}
+
+#[test]
+fn a_client_of_the_base_content_plays_on_another_server_s_palette() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    let own = client.held_content().expect("the client holds its own content");
+    assert_ne!(own, server.identity(), "the set's content is not the client's");
+
+    client.reach_content_stage(server.local_addr());
+    let view = client.view();
+    assert_eq!((view.held_content_matches, view.announcement.content), (0, server.identity()));
+    assert!(client.answer_content_stage().is_none(), "the server's content loads");
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    let held = client.core().content().expect("content is held");
+    assert_eq!(held.identity, server.identity());
+    assert_eq!(held.blocks, server.served.table(), "the session's palette is the server's");
+}
+
+#[test]
+fn a_seeded_client_joins_a_server_of_its_own_content_without_a_fetch() {
+    let server = start_server(TICK_HZ, None);
+    let mut client = ScriptedClient::start(None);
+    client.reach_content_stage(server.local_addr());
+    assert_eq!(client.view().held_content_matches, 1, "the install's content is any server's");
+    assert!(client.answer_content_stage().is_none());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    assert_eq!(sent(&server), 0, "nothing was fetched");
+}
+
+#[test]
+fn a_second_server_of_the_same_content_is_fetched_from_again_without_a_restart() {
+    let (first, second) = (start_server_of(OTHER, |content| content), start_server_of(OTHER, |content| content));
+    assert_eq!(first.identity(), second.identity());
+    let mut client = ScriptedClient::start(None);
+    client.enter(first.local_addr());
+    leave(&mut client);
+
+    client.reach_content_stage(second.local_addr());
+    assert_eq!(
+        client.view().held_content_matches,
+        0,
+        "content of the identity another server sent is not this server's to vouch for"
+    );
+    assert!(client.answer_content_stage().is_none());
+    client.pump_until("the welcome", |view| view.state == MorkConnState::Connected);
+    assert_eq!((sent(&first.server), sent(&second.server)), (1, 1), "each server sent its own");
+    for server in [&first, &second] {
+        assert_eq!(entries(&client, ContentOrigin::Server(server.key)).len(), 1, "an entry under each key");
+    }
+}
+
+#[test]
+fn a_second_server_announcing_the_identity_held_from_another_is_fetched_from_and_declined_when_it_lies() {
+    let first = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    client.enter(first.local_addr());
+    leave(&mut client);
+    // It announces what the client holds from the first, as a forged digest would, and sends its own.
+    let forger = start_server_announcing(&MorkAnnouncement { content: first.identity(), ..content_announcement() });
+
+    connect_to(&mut client, forger.local_addr(), MorkConnState::Declined);
+    assert_eq!(sent(&forger), 1, "the client did not take what it held from the first for the forger's");
+    assert_eq!(client.view().decline, MorkDecline::ContentMismatch);
+}
+
+#[test]
+fn a_server_whose_content_is_not_what_it_announced_is_declined_and_nothing_is_kept() {
+    let ours = content_announcement().content;
+    let announced = MorkContentIdentity { full: ours.full + 1, ..ours };
+    let server = start_server_announcing(&MorkAnnouncement { content: announced, ..content_announcement() });
+    let mut client = ScriptedClient::start(None);
+
+    connect_to(&mut client, server.local_addr(), MorkConnState::Declined);
+    assert_eq!(client.view().decline, MorkDecline::ContentMismatch);
+    let told = detail(&mut client);
+    for identity in [announced, ours] {
+        assert!(told.contains(&hex(identity.full)), "the client's log holds both identities: {told}");
+    }
+    assert_eq!(owners(&client), ["install"], "nothing was placed");
+    server_log_line(&["declined by the client for content_mismatch", &told]);
+    let stats = wait_for("the server to count the decline", || server.stats(), |stats| stats.declined() == 1);
+    assert_eq!(stats.declined_for(Decline::ContentMismatch), 1);
+    server_log_holds_no_client_path(&client);
+}
+
+#[test]
+fn a_payload_that_does_not_load_here_is_declined_as_unusable_naming_the_file_and_the_value() {
+    let ours = content_announcement().content;
+    let announced = MorkContentIdentity { full: ours.full + 1, ..ours };
+    let payload = payload_changing("worldgen.json", |text| text.replace("\"mork.test:dirt\"", "\"mork.test:nothing\""));
+    let server = ScriptedServer::start(MorkAnnouncement { content: announced, ..content_announcement() }, payload);
+    let mut client = ScriptedClient::start(None);
+
+    connect_to(&mut client, server.address, MorkConnState::Declined);
+    assert_eq!(client.view().decline, MorkDecline::ContentUnusable);
+    let told = detail(&mut client);
+    assert!(told.contains("worldgen.json") && told.contains("mork.test:nothing"), "{told}");
+    assert!(entries(&client, ContentOrigin::Server(server.key)).is_empty(), "nothing was placed");
+    let said = wait_for("the decline to reach the server", || server.said(), |said| !said.is_empty());
+    assert!(
+        matches!(&said[..], [Message::Declined { reason: Decline::ContentUnusable, detail }] if detail.text() == told),
+        "the server was told the client's detail: {said:?}"
+    );
+}
+
+#[test]
+fn a_client_whose_asset_folder_lacks_a_pack_the_server_wants_declines_and_fetches_no_asset_pack() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    client.load_actors();
+
+    client.reach_content_stage(server.local_addr());
+    let failure = client.answer_content_stage().expect("the load fails");
+    assert_eq!(failure.decline, MorkDecline::AssetPackMissing);
+    client.pump_until("the decline to be sent", |view| view.state == MorkConnState::Declined);
+    assert_eq!(client.view().decline, MorkDecline::AssetPackMissing);
+    let told = detail(&mut client);
+    let wanted = &server.served.assets().asset_packs["skelly.skewed"];
+    assert!(told.contains("skelly.skewed") && told.contains(wanted.as_str()), "the pack and its digest: {told}");
+    assert!(failure.why.contains("skelly.skewed"), "the client's own log names the pack: {}", failure.why);
+    server_log_line(&["declined by the client for asset_pack_missing", &told]);
+    assert_eq!(sent(&server.server), 1, "the shared content only: no asset pack is sent");
+    server_log_holds_no_client_path(&client);
+}
+
+#[test]
+fn a_cache_that_cannot_hold_the_server_s_content_fails_the_join_without_a_decline() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    // A file where the server's folder in the cache would be: no entry can be placed under it.
+    let owner =
+        ContentCache::new(client.cache_folder(), 8).entry_path(ContentOrigin::Server(server.key), server.identity());
+    let folder = owner.parent().expect("an entry is in its owner's folder");
+    std::fs::write(folder, b"in the way").expect("the file is written");
+
+    connect_to(&mut client, server.local_addr(), MorkConnState::Failed);
+    assert_eq!(client.view().failure, MorkFailure::Cache);
+    let told = detail(&mut client);
+    // The detail is bounded: a long temporary path leaves room for little of the system's error.
+    let cache = client.cache_folder().to_string_lossy().into_owned();
+    assert!(told.starts_with(&cache) && told.len() > cache.len(), "the client's log names the file: {told}");
+    let stats =
+        wait_for("the server to end the session", || server.server.stats(), |stats| stats.sessions_ended_lost == 1);
+    assert_eq!(stats.declined(), 0, "the server is not at fault, and is not declined");
+}
+
+#[test]
+fn a_client_that_leaves_at_the_content_stage_keeps_its_content_and_later_joins_without_a_fetch() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    let own = client.held_content();
+
+    client.reach_content_stage(server.local_addr());
+    leave(&mut client);
+    assert_eq!(client.held_content(), own, "the content held is still held");
+    client.release_content();
+
+    client.join(server.local_addr());
+    assert_eq!(client.view().state, MorkConnState::Connected);
+    assert_eq!(sent(&server.server), 1, "the content fetched at the first stage is in the cache");
+    assert_eq!(client.held_content(), Some(server.identity()));
+}
+
+#[test]
+fn a_client_with_no_asset_folder_joins_and_holds_no_kinds() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    let kinds = client.core().actors().expect("the actors").kind_count().unwrap_or(0);
+    assert_eq!(kinds, 0, "no asset folder, no kinds");
+}
+
+#[test]
+fn a_server_sends_only_its_shared_files_never_its_local_ones() {
+    let set = OTHER;
+    let folder = mork_test_support::content::compiled(set);
+    let theirs = std::fs::read_to_string(folder.join("client.json")).expect("the set's client.json");
+    let ours = std::fs::read_to_string(content_folder().join("client.json")).expect("the client's client.json");
+    assert_ne!(theirs, ours, "the server's folder holds other local files than the client's");
+    let server = start_server_of(set, |content| content);
+
+    for (name, text) in payload_texts(server.served.payload()) {
+        let file = std::fs::read_to_string(folder.join(name)).expect("a shared file reads");
+        assert_eq!(text, file, "{name} is sent as the set has it");
+    }
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    let held = client.core().content().expect("content is held");
+    let own = ScriptedClient::start(None).core().content().expect("content is held").actor_kind;
+    assert_eq!(held.actor_kind, own, "the client's local references are its own folder's");
+}
+
+#[test]
+fn a_client_that_never_joins_is_let_go_after_the_content_patience_and_its_place_freed() {
+    let patience = mork_core::content::MIN_CONTENT_PATIENCE_MS;
+    let server = start_server_of(OTHER, |mut content| {
+        content.content_patience_ms = patience;
+        content.capacity.joins_in_flight = 1;
+        content
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let lingerer = Credential::generate();
+    let started = Instant::now();
+    let stage = runtime.block_on(want_content(server.local_addr(), &lingerer, 1)).expect("the content stage");
+    assert_eq!(stage.payloads, vec![server.served.payload().len()]);
+
+    // The only place between announcement and admission is the lingerer's until it is let go.
+    let mut client = ScriptedClient::start(None);
+    client.enter(server.local_addr());
+    assert!(started.elapsed() >= Duration::from_millis(patience.into()), "the place was freed only after the patience");
+    server_log_line(&[&lingerer.fingerprint().to_string(), "given up", "content_patience_ms"]);
+    assert!(runtime.block_on(stage.closed()).is_some(), "the lingerer's connection was closed");
+    assert!(patience < MAX_CONTENT_PATIENCE_MS);
+}
+
+#[test]
+fn a_second_content_want_on_one_connection_ends_it() {
+    let server = start_server_of(OTHER, |content| content);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let stage = runtime.block_on(want_content(server.local_addr(), &Credential::generate(), 2)).expect("a stage");
+    assert_eq!(stage.payloads.len(), 1, "the content is sent once a connection");
+    assert_eq!(runtime.block_on(stage.closed()), Some(CloseCode::Violation));
+    let stats = wait_for("the session to end", || server.server.stats(), |stats| stats.sessions_ended_lost == 1);
+    assert_eq!(stats.content_sent, 1);
+}
+
+#[test]
+fn a_payload_past_the_bound_is_refused_and_ends_the_connection() {
+    let ours = content_announcement().content;
+    let announced = MorkContentIdentity { full: ours.full + 1, ..ours };
+    let server = ScriptedServer::start(
+        MorkAnnouncement { content: announced, ..content_announcement() },
+        vec![b' '; MAX_SHARED_CONTENT_BYTES + 1],
+    );
+    let mut client = ScriptedClient::start(None);
+    connect_to(&mut client, server.address, MorkConnState::Failed);
+    assert_eq!(client.view().failure, MorkFailure::Protocol);
+    assert_eq!(owners(&client), ["install"], "nothing was placed");
+}
+
+#[test]
+fn a_fetching_client_holds_no_seat_and_one_that_joins_first_takes_the_last() {
+    let server = start_server_of(OTHER, |mut content| {
+        content.capacity.players = 2;
+        content
+    });
+    let mut seated = ScriptedClient::start(None);
+    seated.enter(server.local_addr());
+    let mut fetching = ScriptedClient::start(None);
+    fetching.reach_content_stage(server.local_addr());
+    assert_eq!(server.server.stats().seats_taken, 1, "the client at its content stage holds no seat");
+
+    let mut first = ScriptedClient::start(None);
+    first.enter(server.local_addr());
+    assert!(fetching.answer_content_stage().is_none());
+    fetching.pump_until("the answer to the join", |view| view.state == MorkConnState::Declined);
+    assert_eq!(fetching.view().decline, MorkDecline::ServerFull);
+    assert_eq!(sent(&server.server), 3, "each client of its own cache fetched");
+}
+
+#[test]
+fn two_clients_placing_one_entry_at_once_both_join_and_the_cache_holds_one_whole_entry() {
+    let server = start_server_of(OTHER, |content| content);
+    let mut one = ScriptedClient::start(None);
+    let mut other = ScriptedClient::start_sharing_cache(&one);
+    let address = server.local_addr();
+    one.connect(address);
+    other.connect(address);
+    for client in [&mut one, &mut other] {
+        client.pump_to(MorkConnState::Trusting);
+        client.trust(true);
+    }
+    for client in [&mut one, &mut other] {
+        client.finish_join();
+        assert_eq!(client.view().state, MorkConnState::Connected);
+        assert_eq!(client.held_content(), Some(server.identity()));
+    }
+    let [entry] = entries(&one, ContentOrigin::Server(server.key)).try_into().expect("one whole entry");
+    let cache = ContentCache::new(one.cache_folder(), 8);
+    assert_eq!(cache.entry_path(ContentOrigin::Server(server.key), server.identity()), entry);
+    assert!(sent(&server.server) >= 1);
+}

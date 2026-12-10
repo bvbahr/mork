@@ -89,6 +89,50 @@ async fn join_and_leave_unread(
     })
 }
 
+/// A client past the server's announcement that neither joins nor declines: it asked for the
+/// content as often as it was told to, read what it was sent, and waits. Open until it is dropped
+/// or the server closes it.
+pub struct AtContentStage {
+    connection: Connection,
+    _streams: (SendStream, RecvStream),
+    _endpoint: Endpoint,
+    /// The bytes of each payload the server sent.
+    pub payloads: Vec<usize>,
+}
+
+impl AtContentStage {
+    /// Waits for the server to close the connection, and says how, if by a code of the protocol's.
+    pub async fn closed(&self) -> Option<CloseCode> {
+        match self.connection.closed().await {
+            ConnectionError::ApplicationClosed(closed) => CloseCode::from_code(closed.error_code.into_inner()),
+            _ => None,
+        }
+    }
+}
+
+/// Says hello to the server at `address` as `player`, reads its announcement, and asks for its
+/// content `wants` times, reading each answer, as a client of this core asks once: it then waits,
+/// joining nothing. Asking stops at the first answer that does not come.
+pub async fn want_content(address: SocketAddr, player: &Credential, wants: usize) -> Result<AtContentStage, Failure> {
+    let (connection, mut send, mut recv, endpoint) = hello(address, player, TransportConfig::default()).await?;
+    let mut bytes = Vec::new();
+    let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
+        return Err(Failure(MorkFailure::Protocol));
+    };
+    let mut payloads = Vec::new();
+    for _ in 0..wants {
+        if write_message(&mut send, &Message::ContentWant, &mut bytes).await.is_err() {
+            break;
+        }
+        match read_message(&mut recv, &mut bytes).await {
+            Ok(Message::SharedContent { payload }) => payloads.push(payload.len()),
+            Ok(_) => return Err(Failure(MorkFailure::Protocol)),
+            Err(_) => break,
+        }
+    }
+    Ok(AtContentStage { connection, _streams: (send, recv), _endpoint: endpoint, payloads })
+}
+
 /// Says hello to the server at `address` as `player` and declines what it announces for `reason`,
 /// telling it `detail`, as a client does that cannot play there; any reason, those this core's
 /// client does not send among them. Returns once the server has ended the session.
