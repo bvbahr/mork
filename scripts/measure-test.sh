@@ -1,23 +1,25 @@
 #!/usr/bin/env bash
 # Proves the scripts' side of the measurement law, whose rules the harness's own tests prove
-# (tools/harness): that a bundle refuses a checkout that moved since its build; that a frame run is
-# judged void before anything fails it (frames_judge), while evidence, which measures nothing
+# (tools/harness): that a bundle waits for a build that ran after its caller's and refuses it if it
+# is of other code, and refuses a checkout that moved since its build; that a frame run is judged
+# void before anything fails it (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
 # drawn run hands the gate its render path; that a world run's log puts each line its scenarios
-# print at the start of its own line (libtest_lines); and that the measurement lock the harness takes
-# on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures does not wait
-# again once it holds the lock (budget_run_wait), while one that measures nothing takes it without
-# the wait (budget_lock_exclusive); that the gate hands the harness
-# bundle-run.sh's answer each time, so a run taken out of its measurements changes both its wait for
-# the lock and its verdict; and that deploy holds a run's logs to its stamp by the answer the run
-# wrote into them (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they
-# do not come back whole, keeping what arrived (deploy.sh, run against a stand-in target), and that a
-# harness run through cargo, as a deploy from a checkout runs it, builds nothing outside the build;
-# and that a trial is the measurement its rung runs are, each rung run in a folder of its own
-# (MORK_RUN_DIR), and that a trial run from a bundle leaves its results archive however it ended, keys
-# left out (trial.sh).
+# print at the start of its own line (libtest_lines); and that the measurement lock the harness
+# takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
+# does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
+# takes it without the wait (budget_lock_exclusive); that the gate hands the harness bundle-run.sh's
+# answer each time, so a run taken out of its measurements changes both its wait for the lock and
+# its verdict; that deploy and bundle-archive bundle the build they made, by the identity it handed
+# them; and that deploy holds a run's logs to its stamp by the answer the run wrote into them
+# (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they do not come
+# back whole, keeping what arrived (deploy.sh, run against a stand-in target), and that a harness
+# run through cargo, as a deploy from a checkout runs it, builds nothing outside the build; and that
+# a trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR),
+# and that a trial run from a bundle leaves its results archive however it ended, keys left out
+# (trial.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -74,23 +76,47 @@ lock=$work/measure.lock
 # The waits sample the machine's load for a twentieth of a second, not ten.
 export MORK_QUIET_SAMPLE=0.05
 
-# bundle.sh refuses before it takes anything, here on a build whose identity files name code the
-# checkout is not. Its output folder is the test's own, so no build's files are read; cargo, which
-# builds the harness bundle.sh calls, keeps to the checkout's own folder, which it reads from
-# CARGO_BUILD_TARGET_DIR as well, where env.sh reads CARGO_TARGET_DIR alone.
+# bundle.sh holds the build it finds to the identity the caller's build handed over, here one that
+# names code the checkout is not, `moved`, and refuses before it takes anything. A later build of the
+# checkout runs between the caller's build and its bundle, holding build_lock, which the test takes
+# in its place and lets go once it has written that build's identity files: bundle.sh waits for it,
+# then takes a build of the caller's code as the caller's, so that the checkout that moved since is
+# what is refused, and refuses a build of other code as that. Its output folder is the test's own,
+# so no build's files are read; cargo, which builds the harness bundle.sh calls, keeps to the
+# checkout's own folder, which it reads from CARGO_BUILD_TARGET_DIR as well, where env.sh reads
+# CARGO_TARGET_DIR alone.
 harness stamp identity > "$work/identity"
+{ without "$work/identity" '^name '; echo "name moved"; } > "$work/moved.identity"
+{ without "$work/identity" '^name '; echo "name other"; } > "$work/other.identity"
 mkdir -p "$work/bundle-out/linux" "$work/bundle-out/cargo/release"
-{ without "$work/identity" '^name '; echo "name moved"; } > "$work/bundle-out/linux/identity"
-cp "$work/bundle-out/linux/identity" "$work/bundle-out/linux/world-test.identity"
-cp "$work/bundle-out/linux/identity" "$work/bundle-out/cargo/release/identity"
-if env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" CARGO_BUILD_TARGET_DIR="$cargo_dir" "$here/scripts/bundle.sh" \
-    > "$work/out" 2>&1 \
-    || ! grep -q 'no longer moved, the code the build recorded' "$work/out" \
-    || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
-    echo "measure-test: a bundle of a checkout that moved since its build was made, or refused for another reason:" >&2
-    cat "$work/out" >&2
-    failed=1
-fi
+waiting='^bundle: waiting for another build of this checkout to finish'
+# bundled <what> <the identity the later build records> <the refusal wanted>
+bundled() {
+    exec 7>> "$work/bundle-out/build.lock"
+    flock -x 7
+    env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" CARGO_BUILD_TARGET_DIR="$cargo_dir" \
+        "$here/scripts/bundle.sh" "$(cat "$work/moved.identity")" > "$work/out" 2>&1 7>&- &
+    bundling=$!
+    stop_on_exit "$bundling"
+    for _ in $(seq 100); do
+        ! grep -qs -- "$waiting" "$work/out" || break
+        sleep 0.1
+    done
+    for made in linux/identity linux/world-test.identity cargo/release/identity; do
+        cp "$2" "$work/bundle-out/$made"
+    done
+    exec 7>&-
+    if wait "$bundling" || ! grep -q -- "$waiting" "$work/out" || ! grep -q -- "$3" "$work/out" \
+        || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
+        echo "measure-test: a bundle of $1 was made, not waited for, or refused for another reason:" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+}
+bundled "a build of the caller's code that ran after its build" "$work/moved.identity" \
+    'no longer moved, the code the build recorded'
+bundled "a build of other code that ran after the caller's" "$work/other.identity" \
+    '^bundle: the build is other, not moved, the build this bundle is of'
 
 # A frame run that measures is judged void before anything fails it (frames_judge): a power line
 # that changed during it, or a window that closed short, voids it even when its client failed or its
@@ -507,20 +533,25 @@ logs_held fail "a measurement's logs with no stamp" bench - "" ""
 
 # Deploy fails when the logs do not come back whole, even when the run passed, and keeps what
 # arrived; a whole fetch passes, and a run that failed keeps its own status. deploy.sh runs from a
-# stand-in checkout whose build does nothing and whose bundle is a stand-in's: this checkout's run
-# scripts, whose client-test leaves logs in run/ and a shot after them, as a real run's are fetched.
-# Its target is a stand-in ssh that runs the command lines here, in a folder of the test's as the
-# target's home, and that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream
-# short with ssh's success, so only the extraction here sees it; lost brings it whole and fails as a
-# dropped connection does. Both harnesses are this checkout's, built in its own cargo tree: bundle-run.sh
-# unsets CARGO_TARGET_DIR, which would build a second harness in the checkout's target/, outside the build.
+# stand-in checkout whose build hands over its identity and leaves identity files naming a build of
+# other code, as one that ran after it would, in the test's own folder and never in a
+# CARGO_TARGET_DIR of the caller's; its bundle is a stand-in's: this checkout's run scripts, whose
+# client-test leaves logs in run/ and a shot after them, as a real run's are fetched. That bundle
+# refuses any identity but the one the build handed over, so every deploy here shows deploy giving
+# bundle.sh that identity and not what the build's folder holds when it bundles. Its target is a
+# stand-in ssh that runs the command lines here, in a folder of the test's as the target's home, and
+# that spoils the fetch of the logs as TEST_DEPLOY_FETCH says: cut ends the stream short with ssh's
+# success, so only the extraction here sees it; lost brings it whole and fails as a dropped
+# connection does. Both harnesses are this checkout's, built in its own cargo tree: bundle-run.sh
+# unsets CARGO_TARGET_DIR, which would build a second harness in the checkout's target/, outside the
+# build.
 deploying=$work/deploy
 checkout=$deploying/checkout
 template=$deploying/bundle
 mkdir -p "$checkout/scripts" "$template/scripts" "$template/out/linux" "$deploying/out/linux" "$deploying/target" \
     "$deploying/bin"
-cp "$here/scripts/deploy.sh" "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" \
-    "$checkout/scripts/"
+cp "$here/scripts/deploy.sh" "$here/scripts/bundle-archive.sh" "$here/scripts/env.sh" "$here/scripts/budget.sh" \
+    "$here/scripts/bundle-run.sh" "$checkout/scripts/"
 cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$template/scripts/"
 : > "$template/measure.env"
 echo "name deploy-test" > "$template/provenance"
@@ -536,9 +567,14 @@ echo "name deploy-test" > "$template/provenance"
         'echo "client-test ran" > "$MORK_OUT/run/client-test.log"' \
         'head -c 65536 /dev/urandom > "$MORK_OUT/shots/visit.png"' 'exit "${TEST_DEPLOY_STATUS:-0}"' \
         > "$template/scripts/client-test.sh"
-    printf '%s\n' '#!/usr/bin/env bash' ': nothing to build' > "$checkout/scripts/build.sh"
-    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' \
-        "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' > "$checkout/scripts/bundle.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/env.sh"' \
+        'for made in "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"; do' \
+        '    mkdir -p "$(dirname "$made")" && echo "name later" > "$made"' 'done' 'echo "name deploy-test" > "$3"' \
+        > "$checkout/scripts/build.sh"
+    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' \
+        '[ "$1" = "name deploy-test" ] || { echo "bundle: given <$1>, not the identity the build handed over" >&2; exit 1; }' \
+        'bundle=$(mktemp -d "$MORK_OUT/bundle.XXXXXX")' "cp -R '$template'/. \"\$bundle/\"" 'echo "$bundle"' \
+        > "$checkout/scripts/bundle.sh"
     printf '%s\n' '#!/usr/bin/env bash' 'stdin=keep' \
         'while [ "${1#-}" != "$1" ]; do case $1 in -o) shift 2 ;; -n) stdin=none; shift ;; *) shift ;; esac; done' \
         'command=$2' "cd '$deploying/target' && export HOME='$deploying/target'" \
@@ -556,8 +592,8 @@ deployed_with() {
     want=$1 what=$2 fetch=$3 ran=$4
     shift 4
     status=0
-    env -u MORK_TRIAL_PLAYERS PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" \
-        MORK_MEASURE_LOCK='' \
+    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
+        MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
         MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
         MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \
         "$checkout/scripts/deploy.sh" deploy-test client-test > "$work/out" 2>&1 || status=$?
@@ -576,6 +612,16 @@ deployed_with 1 "a deploy of a run that passed whose fetch was cut short" cut 0 
 deployed_with 1 "a deploy of a run that passed whose connection dropped in the fetch" lost 0 run/client-test.log provenance
 deployed_with 5 "a deploy of a run that failed whose fetch was cut short" cut 5 run/client-test.log
 deployed_with 5 "a deploy of a run that failed whose logs came back whole" whole 5 run/client-test.log provenance
+
+# bundle-archive.sh, from the same stand-in checkout, archives the bundle of the build it made, which the
+# stand-in bundle takes only by the identity the build handed over.
+archive=$deploying/out/mork-bundle-deploy-test.tar.gz
+if ! env -u CARGO_TARGET_DIR MORK_HARNESS="${MORK_HARNESS:-}" MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
+    "$checkout/scripts/bundle-archive.sh" > "$work/out" 2>&1 || [ ! -f "$archive" ]; then
+    echo "measure-test: bundle-archive.sh did not archive the bundle of its own build:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 # A checkout's harness outside the suite, a deploy's among them, runs through cargo, which the suite's
 # MORK_HARNESS skips: one deploy runs both stand-ins that way, and env.sh's `harness` is asked once
