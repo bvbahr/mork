@@ -244,3 +244,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: frontier: slice/night (U-UPRHFJO5K7EPJW3G) opened, design first (slice 10 of shared-world's plan)
 - 2026-12-10 drive: slice/night's design merged after pi's review and two verifies; its four calls on the night sheet (drive-calls/2026-12-10-night.ask.json); the slice awaits the owner
 - 2026-12-10 drive: night sheet answered and applied (8x, black always, walk-all, 'wielded'); slice/night released, task 1 next
+- 2026-12-10 drive: frontier: task/day (U-5RFBKF3TATFB4GUA), night's tracer step 1, started
