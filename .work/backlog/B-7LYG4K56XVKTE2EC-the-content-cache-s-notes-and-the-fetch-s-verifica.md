@@ -9,3 +9,4 @@ core/src/net/client.rs#fetch drops the CacheNotes from a join's lookup or placin
 
 ## Notes
 From task/content-fetch's harvest (two items merged).
+- slice/cache (U-MXTSFWNDMKIC4E7Y): the verification parse's timing is the third of a fetched entry's parses; whether footprint and load should share one is B-KYAXFY34D24I3S7G's, which holds task/content-fetch's numbers for the other two.

@@ -69,13 +69,14 @@ glowstick enter content in slice 10 and the zombie's perception values in slice 
 2026-12-07).
 Done when: a new block added in content needs no code change; tuning a value keeps the structural identity.
 
-### 5c. cache — content cache and asset-pack fetch [4] (after 5b)
-A client keeps a cache keyed by digest that it refetches or refuses on mismatch; where a missing asset pack comes
-from is decided at its start. The content block's remainder comes here (owner, 2026-12-08): the other peer-shared
+### 5c. cache — content cache [4] (after 5b)
+A client keeps a cache keyed by digest that it refetches or refuses on mismatch, each server's content apart
+(D-J6WNW7CWF5FMQ7CZ); asset packs come with the install, a missing one declining the join (owner, 2026-12-09:
+own-install). The content block's remainder comes here (owner, 2026-12-08): the other peer-shared
 content moves into the block (B-H7WQF7SAJOMQ55JR), and shared content is identified and checked by construction
 (B-GE4IO7DBECSNTNTK). The asset packs become a sorted set, hashed in sorted order (D-KXNRJ3JUHPPXMNEZ), and their
 names, their archives' digests and the manifest's digest are hashed into the full digest, the structural identity
-holding none of them.
+holding none of them: their contents are identified by the archives' digests.
 Done when: scenario tests cover refetch and refusal; every peer-shared file lives in the content block and feeds the
 identity through one load; reordering the asset packs changes no identity.
 

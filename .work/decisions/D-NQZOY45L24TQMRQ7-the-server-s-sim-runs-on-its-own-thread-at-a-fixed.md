@@ -11,6 +11,7 @@ refs:
   - core/src/workers.rs#Pool
   - core/src/content/server.rs#ServerContent
   - server/src/pacer.rs#Pacer
+  - server/src/block.rs#Shared
 ---
 
 # D-NQZOY45L24TQMRQ7 The server's sim runs on its own thread at a fixed tick, fed and drained through fixed per-client queues, in one server block sized at start and frozen
@@ -27,7 +28,7 @@ Everything that changes sim state is an input applied at a tick boundary: wants,
 
 The sim writes each client's output into its outbox and wakes the client's task without waiting; it never touches a connection, and stats are counters published atomically. The tick number is the wall-clock period since start; an overrun period is not simulated but counted as a budget failure.
 
-The server's memory is one block sized at start from the server content's declared capacities (player capacity, per-client subscription cap, ring and outbox depths, answers in flight, edited-chunk capacity, sim radius, actor capacity) and frozen when start returns, its total stated. A full table rejects; it never grows. Tokio's and quinn's heap is the only allocation outside it, a named exception bounded from content rather than frozen. The counting-allocator test asserts, across steady ticks with clients moving, wanting and editing within their caps: no allocation on the sim or generation threads, no net growth on the network runtime, none across a join and leave that reuse a slot, and a block whose footprint equals its declared capacities.
+The server's memory is one block sized at start from the server content's declared capacities (player capacity, per-client subscription cap, ring and outbox depths, answers in flight, edited-chunk capacity, sim radius, actor capacity) and frozen when start returns, its total stated. It holds the server's shared content as one payload, read at start through the one load (D-FTP7PMJWZJPWGMXM), which every `ContentWant` is answered with by sharing, never copying. A full table rejects; it never grows. Tokio's and quinn's heap is the only allocation outside it, a named exception bounded from content rather than frozen. The counting-allocator test asserts, across steady ticks with clients moving, wanting and editing within their caps: no allocation on the sim or generation threads, no net growth on the network runtime, none across a join and leave that reuse a slot, and a block whose footprint equals its declared capacities.
 
 ## Why
 The sim needs a cadence it owns: a multi-millisecond step on a tokio worker delays I/O and takes its timing from a scheduler determinism cannot rest on. Owned queues instead of a shared lock make a slow client cost only itself. Ordering at boundaries by slot and sequence makes the sim a function of its inputs, which determinism and prediction need, and rotating the first slot keeps the order from always favouring one player. Each full policy follows from what the queue carries: superseded state can be dropped, reliable traffic is held back only as far as its own client, and answer slots tie generation to the wire. Keeping subscriptions in the sim orders each admission with that tick's edits, so a client is never told of a version older than its subscription. Keeping quinn off the sim and generation threads makes their allocation check exact by thread.
