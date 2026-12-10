@@ -105,9 +105,10 @@ jobs:
           path: ${{ env.RUN_DIR }}/nextest/suite/junit.xml
           if-no-files-found: warn
           retention-days: 30
-      # Shown, not gated: a failure here is marked on the step and fails neither the job nor the
-      # steps after it. The summary goes to the log too, which `gh run view --log` reads, as no API
-      # gives a job's summary; `shell: bash` adds pipefail, so the script's failure passes tee.
+      # Shown, not gated: a failure here fails neither the job nor the steps after it, and the step
+      # still shows green; what went unread is listed in the summary and the log. The summary goes
+      # to the log too, which `gh run view --log` reads, as no API gives a job's summary;
+      # `shell: bash` adds pipefail, so the script's failure passes tee.
       - name: Test times against main
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         continue-on-error: true

@@ -68,7 +68,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Step 3 is done on slice/test-shape, its pi review (review-step3.md: 0 Must, 6 Should, 8 Nit) fixed there. The first CI run on main after the merge keeps the test times every later summary holds itself against; the lead ticks step 3's comparison clause on the first run that shows it. Step 4a is done; then PLAN step 4b. Step 5 brings the `measure` marker the owner chose for players_limit (Log). Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
+Step 3 is done on slice/test-shape, its pi review (review-step3.md: 0 Must, 6 Should, 8 Nit) fixed there. The first CI run on main after the merge keeps the test times every later summary holds itself against; the lead ticks step 3's comparison clause on the first run that shows it, and its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout. Step 4a is done; then PLAN step 4b. Step 5 brings the `measure` marker the owner chose for players_limit (Log). Step 6 must also answer the owner's regression comment (B-6CKU3HWAWI3IKXAE).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -150,3 +150,4 @@ Step 3 is done on slice/test-shape, its pi review (review-step3.md: 0 Must, 6 Sh
 - 2026-12-10 owner, test-shape-markers sheet (2026-12-10): players-limit = measure-marker: the wall check learns a marker for a measurement; test-shape puts it on players_limit's nine lines as comments with no change to the trial, and uses it in step 5.
 - 2026-12-10 DESIGN's marker table and PLAN steps 2 and 5 take the owner's `measure` marker
 - 2026-12-10 PLAN step 4a done: the tick budget's wall half (`load_overruns`, `missed_ticks`) held in release builds only; the debug CPU limits labelled coarse empirical guards and set at `max(today, 3 × worst)` from loaded deb15 figures (the per-edit share to 1.56 ms, the pump's debug limit dropped); every wire rate a printed `Kbit` figure over counted frames; the low-rate stream held to the pacer's derived spacing, shown to fail with the pacer bypassed; link.rs's rate and lateness lines removed; the pushed-back inputs stamped at `lead − 1`; the edit cost's idle ticks counted; the roof settled on `Replica::is_at_rest`. The allowlist's 4a section is gone
+- 2026-12-10 step 3's pi verify (the coordinator's): suite-times.sh asks the API whether a run of main kept an unexpired `junit-linux` before downloading it, and keeps gh's stderr out of what it reads; step 3's bundle clause listed as open beside the comparison; the counted step, ci.yml's comment, D-NQZOY45L24TQMRQ7's sentence and DESIGN's crate-name bullet reworded

@@ -4,7 +4,7 @@
 # up to five, as Markdown on stdout (`harness suite-times`), which ci.yml writes to its job summary
 # and its log.
 # Main's reports are the `junit-linux` artifacts ci.yml keeps; a run that kept none, as runs before
-# the artifact did not, is left out and said so in the log. Any other failure to read main's runs
+# the artifact did not, or whose artifact expired, is left out and said so in the log. Any other failure to read main's runs
 # leaves them out too, and is said in the summary as well, and fails the script once the summary is
 # out, so that a comparison gone dark shows. Needs gh, signed in to the repository's GitHub.
 set -euo pipefail
@@ -19,19 +19,26 @@ main_reports=$run_dir/main-junit
 rm -rf "$main_reports"
 mkdir -p "$main_reports"
 against=() unread=()
+# gh's complaints, kept apart from what it answers, which a warning would otherwise join.
+said=$main_reports/gh-said
 # Newest first, as gh lists them. A run of main this one is, still going, has not passed yet.
 if ! runs=$(gh run list --workflow ci.yml --branch main --status success --limit 5 --json databaseId \
-    --jq '.[].databaseId' 2>&1); then
-    unread+=("main's runs, which gh could not list: $runs")
+    --jq '.[].databaseId' 2>"$said"); then
+    unread+=("main's runs, which gh could not list: $(<"$said")")
     runs=
 fi
+# Whether a run kept the artifact is asked of the API, not read from gh's wording of a failed
+# download, so that only a real failure to read is said as one.
 for run in $runs; do
-    if said=$(gh run download "$run" --name junit-linux --dir "$main_reports/$run" 2>&1); then
-        against+=("$main_reports/$run/junit.xml")
-    elif [ "$said" = "no artifact matches any of the names or patterns provided" ]; then
+    if ! kept=$(gh api "repos/{owner}/{repo}/actions/runs/$run/artifacts?name=junit-linux" \
+        --jq '[.artifacts[] | select(.expired | not)] | length' 2>"$said"); then
+        unread+=("main's run $run, whose artifacts gh could not list: $(<"$said")")
+    elif [ "$kept" -eq 0 ]; then
         echo "suite-times: main's run $run kept no test times" >&2
+    elif gh run download "$run" --name junit-linux --dir "$main_reports/$run" 2>"$said"; then
+        against+=("$main_reports/$run/junit.xml")
     else
-        unread+=("main's run $run, which gh could not download: $said")
+        unread+=("main's run $run, which gh could not download: $(<"$said")")
     fi
 done
 harness suite-times "$junit" "${against[@]}"
