@@ -2645,14 +2645,39 @@ mod tests {
     fn carrier(id: u16, incarnation: u8, feet: VoxelPos, level: u8) -> LitActor {
         use crate::world::light::Body;
         let eye = VoxelPos::new(feet.x, feet.y + 3, feet.z);
-        LitActor { id, incarnation, body: Body { low: feet, high: eye }, eye, level }
+        LitActor { id, incarnation, body: Body { low: feet, high: eye }, eye, level, colour: [255, 200, 120] }
+    }
+
+    /// An actor's body is the voxels its habitus's box meets where it stands, its eye the voxel its
+    /// eyes are in, and its light the item's; one whose box would leave the world is no actor to light.
+    #[test]
+    fn an_actor_is_lit_over_the_voxels_its_habitus_spans() {
+        use crate::actors::position::MorkPosition;
+        use crate::content::{LightContent, LightShape};
+        use crate::world::light::Body;
+        let habitus = crate::content::tests_support::test_habitus();
+        let feet = MorkPosition { chunk: [0, 1, -1], offset: [3.1, 0.0, 15.9] };
+        let glow = LightContent { shape: LightShape::Point, level: 8, colour: [128, 255, 64] };
+        let lit = LitActor::of(4, 2, &habitus, &feet, Some(glow)).expect("inside the world");
+        let voxel = |dx: f32, dy: f32, dz: f32| {
+            let [x, y, z] = feet.moved([dx, dy, dz]).expect("near").voxel();
+            VoxelPos::new(x, y, z)
+        };
+        let (r, h) = (habitus.radius, habitus.height);
+        assert_eq!(lit.body, Body { low: voxel(-r, 0.0, -r), high: voxel(r, h, r) });
+        assert_eq!(lit.eye, voxel(0.0, habitus.eye_height, 0.0));
+        assert!(lit.body.fits() && lit.body.holds(lit.eye));
+        assert_eq!((lit.id, lit.incarnation, lit.level, lit.colour), (4, 2, 8, [128, 255, 64]));
+        assert_eq!(LitActor::of(4, 2, &habitus, &feet, None).map(|lit| (lit.level, lit.colour)), Some((0, [0; 3])));
+        let edge = MorkPosition { chunk: [0, i32::MAX, 0], offset: [1.0, 15.9, 1.0] };
+        assert_eq!(LitActor::of(4, 2, &habitus, &edge, None), None, "its head past the world's last chunk");
     }
 
     /// Tells the replica of a frame of `actors`.
     fn frame(replica: &mut Replica, actors: &[LitActor]) {
         replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"));
         for &actor in actors {
-            replica.light_actor(actor);
+            replica.light_actor(Some(actor));
         }
     }
 
@@ -2696,7 +2721,7 @@ mod tests {
         assert_eq!((view.id, view.carried.level, view.carried.corner), (3, 8, carried_corner(walker.eye)));
         assert_eq!(grid_at(&view, walker.eye), 8, "full at the eye");
         assert_eq!(grid_at(&view, VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z)), 7);
-        assert!(replica.actor_light(3).is_some(), "the actor light found with it");
+        assert!(replica.actor_light(3, 1).is_some(), "the actor light found with it");
         assert_eq!(replica.light_changes(), (1, 1));
         assert!(!replica.light_slots_taken(2), "a change not yet made cannot be taken");
         assert!(replica.light_slots_taken(1));
@@ -2719,7 +2744,7 @@ mod tests {
         frame(&mut replica, &[LitActor { level: 0, ..stepped }]);
         assert_eq!(published(&replica), []);
         assert_eq!(replica.light_changes(), (3, 1));
-        assert!(replica.actor_light(3).is_some());
+        assert!(replica.actor_light(3, 1).is_some());
         advance_until(&mut replica, "nothing under way", |replica| {
             replica.tables.lights.iter().all(|slot| slot.job.is_none())
         });
@@ -2788,12 +2813,12 @@ mod tests {
         let levels: Vec<_> =
             published(&replica).iter().map(|&(id, incarnation, carried)| (id, incarnation, carried.level)).collect();
         assert_eq!(levels, [(1, 2, 5), (2, 1, 12)]);
-        assert_eq!(replica.actor_light(2).map(|lit| lit.sky), Some(15), "open air under open sky");
+        assert_eq!(replica.actor_light(2, 1).map(|lit| lit.sky), Some(15), "open air under open sky");
 
         // B leaves the frame: withdrawn at once.
         frame(&mut replica, &[a2]);
         assert_eq!(published(&replica).len(), 1);
-        assert_eq!(replica.actor_light(2), None);
+        assert_eq!(replica.actor_light(2, 1), None);
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -2855,13 +2880,16 @@ mod tests {
         let full = crowd(10, LIGHT_SLOTS, far);
         frame(&mut replica, &full);
         advance_until(&mut replica, "every slot lit", |replica| everyone(replica, 10));
-        replica.light_actor(carrier(99, 1, far, 8));
-        assert!(replica.actor_light(99).is_none(), "an actor past the frame's count is not told of");
+        replica.light_actor(Some(carrier(99, 1, far, 8)));
+        assert!(replica.actor_light(99, 1).is_none(), "an actor past the frame's count is not told of");
 
         // The next frame is as full, of others: each takes the slot of one gone.
         let others = crowd(100, LIGHT_SLOTS, VoxelPos::new(far.x, far.y + 3, far.z));
         frame(&mut replica, &others);
-        assert!(full.iter().all(|actor| replica.actor_light(actor.id).is_none()), "those gone are withdrawn");
+        assert!(
+            full.iter().all(|actor| replica.actor_light(actor.id, actor.incarnation).is_none()),
+            "those gone are withdrawn"
+        );
         advance_until(&mut replica, "every slot lit anew", |replica| everyone(replica, 100));
 
         // The session ends with jobs under way: it is given back once they are done.
@@ -2917,8 +2945,8 @@ mod tests {
 
         // A level past the brightest is no actor to light: a worker would refuse its light.
         replica.light_frame(1);
-        replica.light_actor(carrier(98, 1, far, MAX_LIGHT + 1));
-        assert!(replica.actor_light(98).is_none(), "level {} is not lit", MAX_LIGHT + 1);
+        replica.light_actor(Some(carrier(98, 1, far, MAX_LIGHT + 1)));
+        assert!(replica.actor_light(98, 1).is_none(), "level {} is not lit", MAX_LIGHT + 1);
         assert_eq!(published(&replica), [], "the frame that told of it alone withdrew every other");
 
         pool.stop();

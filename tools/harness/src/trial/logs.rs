@@ -15,7 +15,7 @@ use crate::trial::plan::{Judged, Limit, Plan, Unit};
 
 /// The timings the client prints, by the names the core gives them (capi/src/timings.rs `name`); a
 /// budget on any other is refused (plan.rs), so a misspelt one never reads as a figure not given.
-pub const TIMINGS: [&str; 19] = [
+pub const TIMINGS: [&str; 20] = [
     "pump",
     "worker-job",
     "worker-latency",
@@ -35,6 +35,7 @@ pub const TIMINGS: [&str; 19] = [
     "ui-script",
     "column-job",
     "edit-shown",
+    "light-job",
 ];
 
 /// A timing's summary: each percentile as the bounds of its bucket, in microseconds.

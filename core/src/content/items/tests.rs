@@ -48,6 +48,10 @@ fn a_wielded_number_past_the_kinds_held_lights_as_an_empty_hand() {
     for wielded in [0, rope, 3, 200, u8::MAX] {
         assert_eq!(content.wielded_light(wielded), None, "item {wielded}");
     }
+    let table = content.wielded_lights();
+    for wielded in 0..=u8::MAX {
+        assert_eq!(table.of(wielded), content.wielded_light(wielded), "item {wielded} in the frozen table");
+    }
 }
 
 /// Items are numbered by their rank among the keys from 1, so 0 is an empty slot; the spawn kit fills its

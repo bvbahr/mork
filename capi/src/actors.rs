@@ -27,6 +27,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
     CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable, SharedContent,
+    WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
@@ -35,6 +36,7 @@ use mork_core::protocol::ActorWire;
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
+use mork_core::world::light::ActorLight;
 use mork_core::world::worldgen::MorkWorldgen;
 
 use crate::remotes::{Easing, Remotes};
@@ -195,12 +197,13 @@ impl ContentFiles {
         Ok(Self { shared, origin, references, budget_bytes, kinds })
     }
 
-    /// Places the content in `arena`, the record first, then the day, then the kinds.
+    /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds.
     fn place<'a>(&self, arena: &Arena<'a>) -> Result<Held<'a>, LoadError> {
         let content = arena.place(MorkContent::of(&self.shared, self.references))?;
         let day = arena.place(self.shared.time().day())?;
+        let lights = arena.place(self.shared.items().wielded_lights())?;
         let rigs = self.kinds.as_deref().map(|kinds| Rigs::load(arena, kinds)).transpose()?;
-        Ok(Held { content, day, rigs, origin: self.origin })
+        Ok(Held { content, day, lights, rigs, origin: self.origin })
     }
 
     /// Fails unless a block of `bytes` is within the client's budget for it.
@@ -260,12 +263,13 @@ impl From<ActorError> for MorkResult {
     }
 }
 
-/// Loaded content, in the content block: the record, the day the sky is computed from, and the
-/// kinds when an asset folder was given. The record's identity is the one a session's world must
+/// Loaded content, in the content block: the record, the day the sky is computed from, the light of
+/// each item an actor may wield, and the kinds when an asset folder was given. The record's identity is the one a session's world must
 /// announce (D-VJ4AJBXXRDPTBKNA).
 struct Held<'a> {
     content: &'a MorkContent,
     day: &'a Day,
+    lights: &'a WieldedLights,
     rigs: Option<Rigs<'a>>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
@@ -343,6 +347,11 @@ impl Actors {
     /// The held content's day: its game time factor, start and phases.
     pub fn day(&self) -> Option<&'static Day> {
         self.content.as_ref().map(|held| held.day)
+    }
+
+    /// The light of each item an actor may wield, by its number, in the held content.
+    pub fn wielded_lights(&self) -> Option<&'static WieldedLights> {
+        self.content.as_ref().map(|held| held.lights)
     }
 
     /// The held kinds: none while no content is held, or content was loaded without an asset folder.
@@ -509,6 +518,13 @@ impl Actors {
     pub fn start_own_action(&mut self, kind: BuildKind) {
         if let (Some(remotes), Some(table)) = (&self.remotes, &mut self.table) {
             remotes.start_own_action(table, kind);
+        }
+    }
+
+    /// Draws each actor the server told of by the light its body stands in (`Remotes::light`).
+    pub fn light(&mut self, light_of: impl Fn(u16, u8) -> Option<ActorLight>) {
+        if let (Some(remotes), Some(table)) = (&self.remotes, &mut self.table) {
+            remotes.light(table, light_of);
         }
     }
 

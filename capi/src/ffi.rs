@@ -51,6 +51,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
+use crate::lights::MorkLightSlots;
 use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use crate::state::{
     self, CoreApi, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult,
@@ -1324,6 +1325,35 @@ pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTe
 pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, CoreApi::terrain_taken) }
+}
+
+/// The light slots (`MorkLightSlots`), stored in `out`: each actor's published carried light and
+/// which slots changed since `mork_core_light_slots_taken` last said they were copied. It names the
+/// same changes again at every call until then. Valid until the next pump.
+/// `MorkResult_BadState` while no session's world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_light_slots(core: *mut MorkCore, out: *mut MorkLightSlots) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.light_slots())) }
+}
+
+/// Says the client has copied the light slots' changes through `through`, a `sequence` that
+/// `mork_core_light_slots` gave. One past the latest is `MorkResult_BadArgument` and takes nothing.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means nothing was marked copied"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_light_slots_taken(core: *mut MorkCore, through: u64) -> MorkResult {
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.light_slots_taken(through)) }
 }
 
 /// Counts `nanos` for the timing whose `MorkTiming` code is `timing`. Only the client's own timings

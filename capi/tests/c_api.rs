@@ -12,6 +12,7 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
+use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
 use mork_capi::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{
     MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
@@ -25,10 +26,11 @@ use mork_capi::{
     mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
     mork_core_content_release, mork_core_content_seed, mork_core_decline_join, mork_core_disconnect,
     mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
-    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
-    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_footprint,
-    mork_core_shutdown, mork_core_timing_info, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk,
-    mork_core_view, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
+    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
+    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_info,
+    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
+    mork_position_moved, mork_position_to,
 };
 use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::actors::position::MorkPosition;
@@ -776,6 +778,68 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::BadState);
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(begin(session.0, session.1.size(), &SPEC), MorkResult::Ok, "the block is reusable once Absent");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// What `mork_core_light_slots` writes, or its error, for which it writes nothing.
+fn light_slots(core: *mut MorkCore) -> Result<MorkLightSlots, MorkResult> {
+    let unwritten = MorkLightSlots {
+        slots: [MorkLightSlot { actor: 7, incarnation: 7, level: 7, colour: [7.0; 3], corner: [7; 3], bytes: null() };
+            MORK_LIGHT_SLOTS as usize],
+        live: 7,
+        changed: 7,
+        sequence: 7,
+    };
+    let mut out = unwritten;
+    // SAFETY: the handle is live or one the API gives an error for, and `out` is valid for a write.
+    match unsafe { mork_core_light_slots(core, &raw mut out) } {
+        MorkResult::Ok => Ok(out),
+        error => {
+            assert_eq!(out, unwritten, "an error writes nothing");
+            Err(error)
+        }
+    }
+}
+
+/// The light slots cross whole, and only while a session's world is held; a session no server has
+/// told of an actor holds none, and acknowledges no change it has not made. The slots filled from a
+/// server's actors are read back by the night scenarios (server/tests/night.rs).
+#[test]
+fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let taken = |through| {
+        // SAFETY: the handle is live or null.
+        unsafe { mork_core_light_slots_taken(core, through) }
+    };
+    assert_eq!(light_slots(null_mut()), Err(MorkResult::BadArgument), "no core");
+    assert_eq!(light_slots(core), Err(MorkResult::BadState), "no session");
+    assert_eq!(taken(0), MorkResult::BadState);
+    server.join(core);
+    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    // SAFETY: the handle is live, and a null `out` is refused before it is written.
+    assert_eq!(unsafe { mork_core_light_slots(core, null_mut()) }, MorkResult::BadArgument);
+
+    let slots = light_slots(core).expect("a session's world is held");
+    assert_eq!((slots.live, slots.changed, slots.sequence), (0, 0, 0), "no actor told of");
+    for slot in &slots.slots {
+        assert_eq!((slot.level, slot.bytes), (0, null()), "a slot that holds no light is empty");
+    }
+    assert!(MORK_LIGHT_SLOTS as usize <= u64::BITS as usize, "a slot is a bit of the masks");
+    assert_eq!(taken(1), MorkResult::BadArgument, "a change not made");
+    assert_eq!(taken(0), MorkResult::Ok);
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    assert_eq!(light_slots(core), Err(MorkResult::BadState), "a session ending holds no slots");
+    assert_eq!(taken(0), MorkResult::BadState);
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

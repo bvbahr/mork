@@ -12,8 +12,10 @@ use std::cell::Cell;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use mork_capi::lights::MORK_CARRIED_GRID_SIDE;
 use mork_capi::sky::MorkSky;
-use mork_capi::state::{MorkConnState, MorkView};
+use mork_capi::state::{MorkConnState, MorkResult, MorkView};
+use mork_core::actors::position::MorkPosition;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_server::Server;
@@ -165,9 +167,9 @@ fn a_replaced_character_starts_with_the_spawn_kit() {
     server.stop();
 }
 
-/// The wire half (night task 2): a second client draws the first player's figure wielding the item it was
-/// spawned with, from the server's actors frames, as the first player's own view says it. The light half, the
-/// light slots, comes with night task 3.
+/// A second client draws the first player's figure wielding the item it was spawned with, from the server's
+/// actors frames, as the first player's own view says it (night task 2); and its light slots hold that item's
+/// light around the first player's eye, and its own around its own, as the C client reads them (task 3).
 #[test]
 fn every_client_sees_the_glowstick_wielded() {
     support::choose_content("test-nightfall");
@@ -184,5 +186,44 @@ fn every_client_sees_the_glowstick_wielded() {
         !seen.is_empty()
     });
     assert_eq!(seen, [spawn_wielded()], "the watcher draws the carrier wielding it");
+
+    let light = shared().items().wielded_light(spawn_wielded()).expect("the glowstick gives light");
+    carrier.pump_until("the carrier to stand", |view| {
+        view.player.grounded == 1 && view.player.velocity.iter().all(|speed| speed.abs() < f32::EPSILON)
+    });
+    let ids = [watcher.view().player_actor, carrier.view().player_actor];
+    let reach = (MORK_CARRIED_GRID_SIDE / 2) as usize;
+    let corner = eye_voxel(&carrier.player().position).map(|at| at - i32::try_from(reach).expect("a few voxels"));
+    let mut slots = watcher.light_slots();
+    watcher.frames_until(Duration::from_millis(5), 2000, |watcher| {
+        slots = watcher.light_slots();
+        let around_the_carrier = slots.slots.iter().any(|slot| slot.actor == ids[1] && slot.corner == corner);
+        slots.live.count_ones() == 2 && around_the_carrier
+    });
+    for (at, slot) in slots.slots.iter().enumerate() {
+        if slots.live & 1 << at == 0 {
+            assert_eq!((slot.level, slot.bytes), (0, std::ptr::null()), "slot {at} holds no light");
+            continue;
+        }
+        assert!(ids.contains(&slot.actor), "slot {at} is a player's: {}", slot.actor);
+        assert_eq!(slot.level, u32::from(light.level));
+        assert_eq!(slot.colour, light.colour.map(|channel| f32::from(channel) / 255.0));
+        let bytes = support::carried_bytes(slot);
+        let at_source = reach + MORK_CARRIED_GRID_SIDE as usize * (reach + MORK_CARRIED_GRID_SIDE as usize * reach);
+        assert_eq!(u32::from(bytes[at_source]), slot.level, "full at its source, the grid's centre");
+        assert!(bytes.iter().all(|&level| u32::from(level) <= slot.level), "no voxel brighter than the source");
+    }
+    assert!(slots.changed == slots.live && slots.sequence >= 2, "both published, none yet taken: {slots:?}");
+    assert_eq!(watcher.light_slots_taken(slots.sequence + 1), MorkResult::BadArgument);
+    assert_eq!(watcher.light_slots_taken(slots.sequence), MorkResult::Ok);
+    assert_eq!(watcher.light_slots().changed & slots.live, 0, "taken, unless published anew since");
+    let lit = watcher.figures_lit();
+    assert_eq!(lit.len(), 2, "both players drawn");
+    assert!(lit.iter().all(|light| light.sky <= 15 && light.block <= 15), "{lit:?}");
     server.stop();
+}
+
+/// The voxel the eye of a player standing at `feet` is in.
+fn eye_voxel(feet: &MorkPosition) -> [i32; 3] {
+    feet.moved([0.0, support::player_habitus().eye_height, 0.0]).expect("inside the world").voxel()
 }

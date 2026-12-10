@@ -70,6 +70,29 @@ impl ItemsContent {
         let rank = usize::from(wielded).checked_sub(1)?;
         self.kinds.values().nth(rank)?.light
     }
+
+    /// `wielded_light` of every number an actor record can tell, frozen into a table a client holds
+    /// in its content block, where no map can live.
+    pub fn wielded_lights(&self) -> WieldedLights {
+        WieldedLights(std::array::from_fn(|wielded| {
+            self.wielded_light(u8::try_from(wielded).expect("one entry for each byte"))
+        }))
+    }
+}
+
+/// How many numbers an actor record can tell as wielded: every byte.
+const WIELDED_NUMBERS: usize = u8::MAX as usize + 1;
+
+/// The light of each number an actor record can tell as wielded, as `ItemsContent::wielded_light`
+/// gives it: every byte has an entry, so no number read off the wire is out of its range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WieldedLights([Option<LightContent>; WIELDED_NUMBERS]);
+
+impl WieldedLights {
+    /// The light of the item numbered `wielded`; `None` for none.
+    pub fn of(&self, wielded: u8) -> Option<LightContent> {
+        self.0[usize::from(wielded)]
+    }
 }
 
 impl Structural for ItemsContent {

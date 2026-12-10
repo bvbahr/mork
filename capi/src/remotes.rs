@@ -15,11 +15,12 @@
 use mork_core::actors::compose::Action;
 use mork_core::actors::motion::Motion;
 use mork_core::actors::rigs::Rigs;
-use mork_core::actors::table::{MorkActorHandle, Table};
+use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{MS_PER_SECOND, MorkRemoteEasing};
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::{ActorWire, LastBuild};
+use mork_core::world::light::ActorLight;
 
 #[cfg(test)]
 mod tests;
@@ -172,6 +173,17 @@ impl Remotes {
             }
             remote.named
         });
+    }
+
+    /// Each actor drawn is drawn by the light its body stands in, as `light_of` gives it for an actor's id and
+    /// incarnation, and by the slotless default while none is found.
+    pub fn light(&self, table: &mut Table<'_>, light_of: impl Fn(u16, u8) -> Option<ActorLight>) {
+        for remote in &self.entries {
+            let light =
+                light_of(remote.id, remote.incarnation).map_or(MorkActorLight::slotless(), MorkActorLight::from);
+            // The handle is the table's own, and a light found is within the levels.
+            let _ = table.set_light(remote.handle, light);
+        }
     }
 
     /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds; the player's

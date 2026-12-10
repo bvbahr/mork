@@ -28,8 +28,9 @@ use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS, heading_radians};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
+use mork_core::protocol::ActorWire;
 use mork_core::protocol::{Decline, MorkDeclineDetail};
-use mork_core::replica::{ChunkView, MorkViewDistance, MorkWorldStats, Replica, TooWide, WantError};
+use mork_core::replica::{ChunkView, LitActor, MorkViewDistance, MorkWorldStats, Replica, TooWide, WantError};
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
 };
@@ -44,6 +45,7 @@ use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
+use crate::lights::MorkLightSlots;
 use crate::remotes::Easing;
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{MorkTiming, Timings};
@@ -934,11 +936,13 @@ impl CoreApi {
     /// (`MorkActorsView::pumps`), and left uncounted when the system will not tell the CPU
     /// (`thread_cpu::since`).
     pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> MorkResult {
+        if self.runtime.is_none() {
+            return MorkResult::BadState;
+        }
         let started = thread_cpu::used();
-        let pumped = match self.actors() {
-            Ok(actors) => actors.pump(dt, camera, eye),
-            Err(error) => return error,
-        };
+        let replica = self.replica.as_ref();
+        self.actors.light(|id, incarnation| replica.and_then(|replica| replica.actor_light(id, incarnation)));
+        let pumped = self.actors.pump(dt, camera, eye);
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
             self.timings.record_actors_pump(took);
         }
@@ -1103,6 +1107,26 @@ impl CoreApi {
             live: view.live.as_ptr(),
             live_count: count(view.live),
         })
+    }
+
+    /// The light slots, until the next pump.
+    pub fn light_slots(&self) -> Result<MorkLightSlots, MorkResult> {
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        Ok(MorkLightSlots::of(replica))
+    }
+
+    /// The client has copied the light slots' changes through `through`.
+    pub fn light_slots_taken(&mut self, through: u64) -> MorkResult {
+        match self
+            .replica
+            .as_mut()
+            .filter(|replica| !replica.is_ending())
+            .map(|replica| replica.light_slots_taken(through))
+        {
+            Some(true) => MorkResult::Ok,
+            Some(false) => MorkResult::BadArgument,
+            None => MorkResult::BadState,
+        }
     }
 
     /// The client has copied the pages the last `terrain` named.
@@ -1401,8 +1425,12 @@ impl CoreApi {
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
                 self.actors.on_frame(count);
+                if let Some(replica) = &mut self.replica {
+                    replica.light_frame(count);
+                }
             }
             Event::Actor(wire) => {
+                self.light_actor(&wire);
                 let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
                 if let Some(own) = self.actors.on_actor(&wire, own) {
                     let player = &mut self.view.player;
@@ -1430,6 +1458,22 @@ impl CoreApi {
                 }
             },
         }
+    }
+}
+
+impl CoreApi {
+    /// Tells the light slots of an actor of the frame: its body from its kind's habitus, where the
+    /// server says it stands, and the light of what it wields. The client's own is told alike, so its
+    /// light follows the server's positions (the owner's call own-light-lag, 2026-12-10).
+    fn light_actor(&mut self, wire: &ActorWire) {
+        let Some(replica) = &mut self.replica else { return };
+        // A session's replica needs the content held, and the content cannot be released under it.
+        let content = self.actors.content().expect("a session holds its content");
+        let lights = self.actors.wielded_lights().expect("a session holds its content");
+        let lit = content.habitus.of(wire.kind).and_then(|habitus| {
+            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state.position, lights.of(wire.wielded))
+        });
+        replica.light_actor(lit);
     }
 }
 
