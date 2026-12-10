@@ -35,8 +35,7 @@ The owner (2026-12-09, judging play-in-eyes): a player spawns a few metres up an
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Main merged (1fe94e81); CI 48499227665 and a review running; the coder reruns the suite. Owner calls spawn-no-wait and spawn-highest on drive-calls/2026-12-10-spawn-fetch (dert shelf).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

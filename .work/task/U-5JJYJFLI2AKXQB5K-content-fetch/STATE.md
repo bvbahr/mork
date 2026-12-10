@@ -27,8 +27,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Review fixes in progress (two Shoulds: deadlines on the join's writes, the decline detail's folder replace) and the CI linux suite budget (108 of 105 s). Owner call hello-patience on drive-calls/2026-12-10-spawn-fetch (dert shelf).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
