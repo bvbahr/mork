@@ -534,7 +534,8 @@ impl<'a> Table<'a> {
     /// `first_person`, if it is a doll, is drawn as seen from its eye: it faces the eye's yaw and looks along its
     /// pitch, stands where it was last placed, as the eye does over it, its row shifted level so that its posed eye
     /// lies straight below or above the eye, and its hidden bones collapsed. Any other actor, and that one without
-    /// an eye, is drawn whole where it walks.
+    /// an eye, is drawn whole where it walks. A `first_person` whose actor is gone is a `StaleHandle`, and nothing
+    /// moves.
     #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
     pub fn pump(
         &mut self,
@@ -548,10 +549,13 @@ impl<'a> Table<'a> {
         }
         let dt = f64::from(dt);
         // The slot of the actor seen from its eye, and the eye.
-        let seen_from = first_person.and_then(|FirstPerson { actor, eye }| {
-            self.actor(actor).ok()?;
-            Some((actor.slot as usize, eye))
-        });
+        let seen_from = match first_person {
+            Some(FirstPerson { actor, eye }) => {
+                self.actor(actor)?;
+                Some((actor.slot as usize, eye))
+            }
+            None => None,
+        };
         for (slot, entry) in self.slots.iter_mut().enumerate() {
             let Some(actor) = entry.actor.as_mut() else { continue };
             let eye = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);

@@ -472,7 +472,8 @@ static bool stays_for_eyes(void)
 }
 
 /* How long after a scripted build the shot from the eyes is taken, in ms: the own strike starts as the build is
-   asked for, and its arm is in view from some 50 ms to 370 ms into the jab (core/tests/first_person.rs). A player
+   asked for, and its arm is in view, looking down at the ground it builds on, for some 0.3 s of the base doll's
+   jab (doll_melee/unarmed_strike_jab, as frames drawn from the eyes through it showed). A player
    that has asked for no build for EYES_SHOT_BUILDLESS_MS, as one whose aim finds nothing to build at, is shot as
    it is, and the shot says how long since its last build. */
 constexpr uint64_t EYES_SHOT_AFTER_BUILD_MS = 150;

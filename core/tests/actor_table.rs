@@ -16,7 +16,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::actors::table::{ActorError, MorkActorHandle, Table};
+use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkFirstPersonEye, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
@@ -198,6 +198,14 @@ fn handles_are_generational_and_the_table_is_fixed() {
     assert_eq!(table.start_attack(b, -1.0), Err(ActorError::BadArgument));
     assert_eq!(table.set_head_yaw(b, f32::NAN), Err(ActorError::BadArgument));
     assert_eq!(table.spawn(&rigs, 7, 4, FAR, 0.0), Err(ActorError::UnknownKind));
+    // An eye on an actor that is gone is refused, as any other call with its handle is.
+    let eye = MorkFirstPersonEye { position: FAR, yaw: 0.0, pitch: 0.0 };
+    assert_eq!(
+        table.pump(&rigs, 0.1, FAR, Some(FirstPerson { actor: a, eye })),
+        Err(ActorError::StaleHandle),
+        "a gone actor seen from its eyes"
+    );
+    table.pump(&rigs, 0.1, FAR, Some(FirstPerson { actor: b, eye })).expect("a live actor seen from its eyes");
 }
 
 #[test]

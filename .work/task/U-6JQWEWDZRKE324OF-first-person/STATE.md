@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-10
 success_criteria:
-  - the own player has its own actor row, drawn as the doll in first person; mork_core_actors_pump takes a nullable first-person eye (position, yaw, pitch), and with none the actors draw as before
+  - the own player has its own actor row, drawn as the doll in first person; mork_core_actors_pump takes a nullable first-person eye (position, yaw, pitch), and with none, the own row draws whole as any player's
   - the camera anchors horizontally at the posed eye and the bones DESIGN §4 names collapse, so no part of the head is seen from inside it; the check of the eye against the camera holds at content load, not only in a test
   - the own break or place plays the action layer on the click, before the server's echo, and the echo does not replay it
   - 'the sweep test passes: over the pitch range and the gaits, nothing the collapse hides is drawn in front of the camera'
@@ -37,7 +37,9 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- core/tests/first_person.rs sweeps pitch -90..90 by 5 degrees x idle, walk 1.5, run 4, 5 m/s, strafe, diagonal, backward, jump x no strike, break, place (52688 frames): nearest unhidden vertex 0.110 m (strafe, 20 degrees up, break frame 5) > FIRST_PERSON_CLEARANCE_METRES 0.1; the posed eye within 1e-4 m of the camera's vertical every frame; grounded idle soles within 3 cm of the ground at every pitch. Without a strike the nearest is 0.223 m (level). A strike aimed above 20 degrees up comes to 0.006 m (85 degrees): swept and reported, not held, an owner question
+- core/tests/first_person.rs sweeps pitch -90..90 by 5 degrees x idle, walk 1.5, run 4, 5 m/s, strafe, diagonal, backward, jump x no strike, break, place (52688 frames), measuring the eye's distance to every drawn face (the clamped closest point of each triangle with a corner left drawn, since the near plane clips faces): nearest 0.1006 m (strafe, 25 degrees up, break frame 5) > FIRST_PERSON_CLEARANCE_METRES 0.1; the posed eye within 1e-4 m of the camera's vertical every frame; grounded idle soles within 3 cm of the ground at every pitch. Without a strike the nearest is 0.223 m (level). Strikes aimed above 25 degrees up are exempt, an owner question, and pinned: at 30 degrees they come to 0.092 m, which the test asserts fails the clearance, and at 85 degrees to 0.0014 m
+- a null eye no longer means the actors draw as before: the own row is drawn whole as any player's, one more doll in every connected run without an eye, so measured visits are not like-for-like with numbers taken before this task
+- a first-person eye on a gone actor is ActorError::StaleHandle (core/tests/actor_table.rs handles_are_generational_and_the_table_is_fixed)
 - scripts/first-person.sh (in bundle-run and CI's Scenarios) draws the windowed client in software from the own eyes with --eyes PATH while the session holds: ahead (no body), down at -0.2 turns (both feet), walking at -0.22 forward (a stepping leg and the belly), digging and placing (the striking arm, shot 150-250 ms after a scripted build); shots http://10.11.1.15:8765/_/s/2iwyjgc4wu
 - mise run test at c65cab9e: 638 of 641 passed; mork-content::dolls' two cases lacked first_person in their dolls fixture (fixed, 2/2 pass), and mork-server::world a_join_among_seven_idle_players_misses_no_tick aborted under the host's load (the view distance did not open in time) and passes alone (6.9 s)
 
@@ -52,12 +54,13 @@ CI on the branch (the lead pushes); then the owner's calls in Harvest
 - [ ] decision: the own actor's strike runs from the click (`State::send_input` hands the build to the core); the server's echo of the own last build is never played, so a denied build still swings
 - [ ] backlog: a mod doll's first-person clearance is proven only for the base doll, by test; a doll whose unhidden body comes nearer the eye than `FIRST_PERSON_CLEARANCE_METRES` loads unchallenged
 - [ ] backlog: hiding the own head belongs to the eye pass only, once slice 10's flashlight casts shadows from a light inside the head (DESIGN §4)
-- [ ] backlog: a strike aimed steeply up crosses the eye (0.006 m at 85 degrees); how it is seen from the eyes is the owner's call
+- [ ] backlog: a strike aimed steeply up crosses the eye (0.0014 m at 85 degrees, inside the clearance from 30 degrees up); how it is seen from the eyes is the owner's call
 - [ ] backlog: the windowed client's `--eyes PATH` shot is timed by the window's clock (150-250 ms after a scripted build); the headless client could draw the own body from its eyes instead, deterministic by tick, once it draws actors
-- [ ] perf: core/tests/first_person.rs runs 52688 pumps in about 15 s on deb15 (opt-level 2)
+- [ ] perf: core/tests/first_person.rs runs 52688 pumps, each with the eye's distance to every drawn face, in about 30 s on deb15 under load 9 (opt-level 2; 15 s with vertices only), longer than any server scenario test in the last suite run (23 s at most)
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 own row, nullable eye, anchor, collapse, own strike at the click, near-corner check at load and the sweep test
 - 2026-12-10 windowed --eyes PATH shot from the own eyes, first-person scenario and its shots
+- 2026-12-10 review fixes: the sweep measures faces, the strike exemption is named and pinned, a stale first-person handle is refused
