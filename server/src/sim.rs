@@ -1220,7 +1220,7 @@ mod tests {
         let building = (0..).find_map(|plot| plot_building(test_worldgen(), seed, plot, 0)).expect("a building");
         let (x, z) = (i32::midpoint(building.min_x, building.max_x), i32::midpoint(building.min_z, building.max_z));
         let options = test_options(|content| (content.players.spawn_x, content.players.spawn_z) = (x, z));
-        let Block { shared, mut sim, .. } = Block::allocate(&options);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
         // A post of glass on the roof, which stops an actor though light passes it, under mist, which stops neither.
         let post = building.roof + 3;
         for (y, name) in (building.roof + 1..=post).map(|y| (y, "glass")).chain([(post + 1, "mist")]) {
