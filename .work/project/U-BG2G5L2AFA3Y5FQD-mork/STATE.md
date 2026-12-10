@@ -301,3 +301,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/glow-draw merged (082de421) and closed; merge 1 of 3 since review 29
 - 2026-12-10 drive: review 29 filed (be118adb; 0 Must, 7 Should, 5 Nit), its fixer started; the lead released ci-margin's owner hold at its merge (the fetched-once scenario's short view distance keeps its assertions), as the lead's call; merged task/content-cache and task/day deleted on the remotes, task/glow-shade pushed
 - 2026-12-10 drive: main green at 705b81b2 (CI 48525266803, both jobs, non-drawn steps 78 of 105 s): ci-margin, glue-folder and glow-draw merged
+- 2026-12-10 drive: review 29's fixes merged (1e68ddb6; not counted as a merge); main's CI next
