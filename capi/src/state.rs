@@ -1375,7 +1375,7 @@ impl CoreApi {
 
     /// Begins a frame that began at `start_ns`: what is counted from here on is its row's.
     pub fn begin_frame(&self, start_ns: u64) -> MorkResult {
-        self.timings.begin_frame(start_ns);
+        self.timings.begin_frame(start_ns, self.pool);
         MorkResult::Ok
     }
 
@@ -1403,10 +1403,12 @@ impl CoreApi {
         (taken, self.profiles.path(taken))
     }
 
-    /// What the profile taken at `taken` says, made by `cause` with `gpu` drawing.
-    pub fn profile(&self, cause: MorkProfileCause, gpu: &str, taken: Duration) -> String {
+    /// What the profile taken at `taken` says, made by `cause` with `gpu` drawing, its figures
+    /// `gpu_trail` frames late. The frame under way is marked as the one the profile is written in.
+    pub fn profile(&self, cause: MorkProfileCause, gpu: &str, gpu_trail: u32, taken: Duration) -> String {
+        self.timings.mark_capture();
         let content = self.actors.held().map(|(identity, _)| identity);
-        let maker = profile::Maker { cause, gpu, content, taken };
+        let maker = profile::Maker { cause, gpu, gpu_trail, content, taken };
         profile::text(&maker, self.timings, self.pool)
     }
 

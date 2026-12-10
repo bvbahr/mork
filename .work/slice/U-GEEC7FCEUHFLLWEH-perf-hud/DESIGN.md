@@ -20,9 +20,11 @@ and the shipped client counts no allocation at all: the counting allocator is th
 ### One source: rows of the timings, kept beside their histograms
 The core's timings gain a **frame ring**: one row per frame, holding for each timing what it counted in that frame
 (its sum and how many durations made it), the frame's start on the run's clock, and the heap's counts. A row is filled
-by the same calls that fill the histograms (`Timings::record_clients`, the core's own pump timings) and, for the
-worker threads' jobs, by the difference of their histograms' running totals between two frames. The client marks the
-frame boundary with one call a frame, where it records the frame interval today.
+by the same calls that fill the histograms (`Timings::record_clients`, the core's own pump timings) and, for what
+is counted off the frame's calls (the worker threads' jobs, and how soon an edit shows, which the replica counts into
+its own histogram), by the difference of their histograms' running totals between two frames: a job lands in the row
+of the frame it finished in. The client marks the frame boundary with one call a frame, where it records the frame
+interval today.
 
 So there is one path a duration takes, and three readers of what it left:
 
@@ -67,9 +69,10 @@ the refresh, or a wait, from being read as work.
 
 The GPU's times are those of timed frames only: the timer drops a result that is late rather than wait for it
 (`client/src/gpu.h`), so the text says how many of the window's frames were timed, as the summaries say how many went
-untimed. A GPU figure arrives some frames after its frame was drawn. A row holds what arrived in it, the file names
-the trail, and the reader shifts the GPU columns by it; the debug text's window is long against the trail and needs
-no shift.
+untimed. A GPU figure arrives some frames after its frame was drawn: the timer reads a frame's result as its query
+comes round again, the depth of its ring later. A row holds what arrived in it, the file names the trail (the ring's
+depth, which the client hands over), and the reader shifts the GPU columns by it; the debug text's window is long
+against the trail and needs no shift.
 
 No budget is drawn beside a figure and no figure changes colour over one. A budget is judged on the reference machine,
 on a measured run, under a stamp (PILLARS.md, One reference machine); a number on the owner's desktop, composited and
@@ -129,13 +132,14 @@ until task 4 the tracer's F9 is fixed in `window_main.c`.
 - **Writing a profile** stalls a frame on the main thread for as long as the file takes. The key's profile is written
   as the frame after the asking one begins, so it holds the asking frame whole and the stall falls in the row after
   the capture, the one under way in the file; that row is marked as the capture's, so the stall is never read as the
-  game's. It follows the window it captured, so it cannot be in it.
+  game's: the file says so of the row, and the debug text's figures pass it over. It follows the window it captured,
+  so it cannot be in it.
 - **Memory:** the ring's rows, stated with the process block's footprint, and bounded by the rows the content keeps
   (`MorkProfiling::frames_kept`, at most `MAX_FRAMES_KEPT`). A row has a cell for every timing from the first task, so
-  the core's and the workers' timings (task 2) add no bytes; the heap's counts (task 3) add a few words. At the base
-  content's 3600 rows the rows are some 600 KB, about 720 KB with the heap's counts, under a mebibyte of rows; the
-  process block, 0.67 MB before them, grows by that much and so passes a mebibyte itself, which the footprint line
-  states.
+  the core's and the workers' timings (task 2) add no bytes, and the capture's mark adds eight with its padding, 176
+  a row; the heap's counts (task 3) add a few words. At the base content's 3600 rows the rows are some 630 KB, about
+  750 KB with the heap's counts, under a mebibyte of rows; the process block, 0.67 MB before them, grows by that much
+  and so passes a mebibyte itself, which the footprint line states.
 
 ### The profile file
 A profile is a text file of lines, in the shapes the harness already reads, because that is what both ends have: the
@@ -143,13 +147,13 @@ client's reports and the stamp are lines (`client/src/report.h`, `tools/harness/
 can open says what a stutter was before any tool is run.
 
 - **What made it**, a part and its value per line, as a stamp's parts are: the build (the core's `BUILD_ID`, which is
-  the commit and the tree's changes), both content identities, the host, its CPU and thread count, the GPU that drew,
-  when it was taken and by what (the key, or quitting). These name the commit, the content and the machine. It is not
+  the commit and the tree's changes), both content identities, the host, its CPU and thread count, the GPU that drew
+  and the frames its figures trail by, when it was taken and by what (the key, or quitting). These name the commit, the content and the machine. It is not
   a stamp: it says nothing of the machine's load, governor or power, which a play session cannot answer for, and the
   reader says so.
 - **The summaries**, the `timing` lines the client prints on quit, for the run so far, from the same histograms.
-- **The rows**, a line naming the columns and then a line per frame, oldest first. The columns are named by the
-  core's timing names, so a timing added later is a column, not a new format, and a reader refuses a column it does
+- **The rows**, a line naming the columns and then a line per frame, oldest first, each saying whether a profile was
+  written in it. The columns are every timing, named by the core's timing names, so a timing added later is a column, not a new format, and a reader refuses a column it does
   not know as it refuses a misspelt timing today (`tools/harness/src/trial/logs.rs#TIMINGS`).
 
 It goes to `profiles/` in the player folder, named by when it was taken; the folder keeps the newest few and the core

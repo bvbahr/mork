@@ -55,7 +55,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's task 2, every timing in a row. Until task 4 applies the owner's answers the profile key is F9, fixed in
+PLAN.md's task 3, the heap's counts. Until task 4 applies the owner's answers the profile key is F9, fixed in
 C, and the line is recomputed every frame.
 
 ## Evidence
@@ -74,6 +74,15 @@ C, and the line is recomputed every frame.
   Run 48607515243 at 035fdfce failed on linux on the known flake B-NX7QXJ3SLDLTOPVP and
   `eight_players_opening_their_view_distances_at_once_keep_the_tick_rate` (the sim waited for loads), both server
   timing on the runner; both passed locally and on the rerun.
+- Task 2, the rows: `capi/src/timings.rs`'s tests (jobs finished between two boundaries land in that row and no
+  other; a measured window that opens leaves no row and no job from before it; the rows count what every recorded
+  timing's histogram counts, the pumps, the jobs and the edits shown included; the frame a profile is written in is
+  marked and passed over by the recent figures); `core/src/metrics.rs`'s running totals; `capi/tests/c_api.rs`'s
+  profile has a column for every timing, its trail, and its last row marked.
+- Task 2, a play run (`scripts/window-play.sh`, base set, software render): the quit's profile names `gpu-trail 4`,
+  has 247 rows and a column for all 20 timings, and each column that counted sums to its summary's count (pump 247,
+  worker-job and worker-latency 300, mesh-job 125, column-job 49, light-job 1, frame 247, gpu 242); its row under
+  way alone is marked the capture's.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -93,6 +102,15 @@ C, and the line is recomputed every frame.
   takes an array), reading of each row in the window its start and the three timings' cells, some three cache lines
   of its 168 bytes: at 60 fps and the base set's 1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the
   bounds (65536 rows) some 12 MB, all of it in `draw`; until task 4 it is read every frame
+- [ ] perf: task 2, the frame's boundary (`frame_boundary::bench`, release, build host, one run): 61 ns p50, 77 ns
+  p99 a boundary on the thread's CPU, six histograms' totals read and differenced and a row begun; the row grows to
+  176 bytes with the capture's mark, the process block to 1303424 bytes with 3600 rows kept
+- [ ] decision: a timing counted off the frame's calls (the workers' jobs, the edit shown) enters the rows as its
+  histogram's running totals' growth between boundaries, so a job lands in the frame it finished in; a histogram
+  keeps its count beside its buckets for it
+- [ ] decision: the frame a profile is written in is marked in its row, and the debug text's figures pass it over
+- [ ] decision: the profile's GPU trail is the GPU timer's ring depth (`GPU_TIMER_RING`), which the client hands to
+  `mork_core_write_profile`: a frame's times are read as its query comes round, that many frames later
 - [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
   profiles a player's folder keeps, so no figure of the ring or the folder is a literal
 - [ ] backlog: a row's cell holds some 71 minutes (u32 microseconds) where the histogram keeps 2^40 us, so a frame
@@ -121,3 +139,5 @@ C, and the line is recomputed every frame.
 - 2026-12-10 task 1's review fixed: every Should and Nit in code or docs, N3 to the Harvest; the profile's rows read
   `columns:`, `whole` and `under-way`, the key's profile is written as the next frame begins, the client's timing
   line is the core's (`mork_core_timing_line`), and the frames line is one call
+- 2026-12-10 task 2 done: every timing in a row, the jobs and the edits shown by their running totals at the frame's
+  boundary; the profile names the GPU's trail and marks the capture's row

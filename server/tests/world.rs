@@ -2031,3 +2031,53 @@ mod mesh_job {
         ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)
     }
 }
+
+/// The frame's boundary alone, as the client calls it once a frame (`mork_core_frame_begin`): the
+/// workers' running totals read and differenced into the row that ends, and the next row begun over
+/// the oldest. Too small for a frame run to see beside a frame's work, so it is timed here, in
+/// batches on the thread's CPU, of a core holding its content, its ring full. One run a process, by
+/// name through `scripts/world.sh`: `--ignored --exact frame_boundary::bench`.
+mod frame_boundary {
+    use mork_capi::state::MorkResult;
+    use mork_core::thread_cpu;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    /// Boundaries a timed batch, so the clock's own reading is a small part of a batch.
+    const BATCH: u32 = 1000;
+    /// Batches timed, after untimed ones that fill the base content's ring.
+    const BATCHES: usize = 200;
+    const UNTIMED: u32 = 4;
+    /// The frame interval the boundaries are stamped at.
+    const INTERVAL_NS: u64 = 16_666_667;
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let mut client = ScriptedClient::start(None);
+        let core = client.core();
+        let mut start_ns = 0;
+        let mut boundaries = |count: u32| {
+            for _ in 0..count {
+                start_ns += INTERVAL_NS;
+                assert_eq!(core.begin_frame(start_ns), MorkResult::Ok);
+            }
+        };
+        boundaries(BATCH * UNTIMED);
+        let mut each: Vec<Duration> = (0..BATCHES)
+            .map(|_| {
+                let started = thread_cpu::used();
+                boundaries(BATCH);
+                thread_cpu::since(started).expect("the system tells the thread's CPU") / BATCH
+            })
+            .collect();
+        each.sort_unstable();
+        println!(
+            "frame-boundary bench [{}]: {BATCHES} batches of {BATCH} boundaries; a boundary p50 {} p99 {} ns",
+            thread_cpu::CLOCK,
+            percentile(&each, 0.5).as_nanos(),
+            percentile(&each, 0.99).as_nanos()
+        );
+    }
+}

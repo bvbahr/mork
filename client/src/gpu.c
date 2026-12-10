@@ -4,9 +4,6 @@
 
 #include "platform.h"
 
-/* Frames a timer query has to come back before its query is used again. A frame's result is
-   usually in one or two frames later; four leaves room for a driver that queues more. */
-constexpr int GPU_TIMER_RING = 4;
 /* A span is timed by a timestamp at its start and one at its end, so spans may nest. */
 constexpr int GPU_STAMPS = 2 * GPU_SPANS;
 

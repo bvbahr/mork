@@ -1470,9 +1470,10 @@ pub unsafe extern "C" fn mork_core_recent_frames(
 }
 
 /// Writes a play profile to the player's folder: what made it (this build, the content held, the
-/// machine, `gpu`, the GPU that drew as the client names it, when, and `cause`, a
-/// `MorkProfileCause` code), the timings' summaries for the run so far, and the rows of the frames
-/// kept, oldest first. It removes the oldest profiles past those the client's content keeps. On
+/// machine, `gpu`, the GPU that drew as the client names it, `gpu_trail`, the frames after its own
+/// that a frame's GPU times are recorded in, when, and `cause`, a `MorkProfileCause` code), the
+/// timings' summaries for the run so far, and the rows of the frames kept, oldest first, the frame
+/// under way marked as the one the profile is written in. It removes the oldest profiles past those the client's content keeps. On
 /// `MorkResult_Ok` the file's path is written to `path`, NUL-terminated. `gpu` is taken as UTF-8,
 /// what is not read as the replacement character. `MorkResult_BadArgument`, with nothing written,
 /// for a code no cause has, a null `gpu`, or a `path` null or with too little `capacity` for the
@@ -1491,6 +1492,7 @@ pub unsafe extern "C" fn mork_core_write_profile(
     core: *mut MorkCore,
     cause: u32,
     gpu: *const c_char,
+    gpu_trail: u32,
     path: *mut c_char,
     capacity: usize,
     why: *mut c_char,
@@ -1516,7 +1518,7 @@ pub unsafe extern "C" fn mork_core_write_profile(
             let Some(file_text) = file.to_str().filter(|text| text.len() < capacity) else {
                 return MorkResult::BadArgument;
             };
-            let text = api.profile(cause, &gpu, taken);
+            let text = api.profile(cause, &gpu, gpu_trail, taken);
             // SAFETY (each call below): from the caller.
             match api.write_profile(&file, &text) {
                 Ok(untidy) => {

@@ -660,7 +660,7 @@ static void write_profile(MorkProfileCause cause)
     char path[PROFILE_PATH_CAPACITY];
     char why[PROFILE_WHY_BYTES];
     MorkResult result =
-        mork_core_write_profile(app.host.core, (uint32_t)cause, gpu, path, sizeof path, why, sizeof why);
+        mork_core_write_profile(app.host.core, (uint32_t)cause, gpu, GPU_TIMER_RING, path, sizeof path, why, sizeof why);
     if (result != MorkResult_Ok) {
         fprintf(stderr, "no profile was written (result %u): %s\n", (unsigned)result, why);
         return;

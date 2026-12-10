@@ -4,19 +4,19 @@
 //! mechanism serves both languages and lives in the process block.
 //!
 //! Beside the histograms, a ring of the newest frames keeps what each timing counted in each frame,
-//! filled by the same calls, so that the debug text's recent figures, a profile's rows and the
-//! reports' summaries are three readings of one recording and cannot disagree about a frame shorter
-//! than a row's cell holds (`FrameRow::add`).
+//! filled by the same calls or from the same histograms' running totals, so that the debug text's
+//! recent figures, a profile's rows and the reports' summaries are three readings of one recording
+//! and cannot disagree about a frame shorter than a row's cell holds (`FrameRow::add`).
 
 // The timings are made in their place in the process block.
 #![allow(unsafe_code)]
 
 use std::fmt;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::time::Duration;
 
-use mork_core::metrics::{self, Histogram, MorkSummary};
+use mork_core::metrics::{self, Histogram, MorkSummary, Totals};
 use mork_core::workers::Pool;
 use mork_core::{clock, thread_cpu};
 
@@ -33,6 +33,8 @@ const GPU_TIMER: &str = "gpu timer";
 const COLUMNS: &str = "columns:";
 const WHOLE: &str = "whole";
 const UNDER_WAY: &str = "under-way";
+/// The column that says whether a profile was written in the frame.
+const CAPTURE: &str = "capture";
 
 /// What a timing measures. The core measures some itself and the client records the rest, as
 /// `Timings::record_clients` says; `MorkTiming::clock` says which clock each is read on.
@@ -183,7 +185,8 @@ pub struct MorkRecent {
     /// under way, which is not whole yet and is not among them.
     pub frames: u32,
     /// Of those, the frames in which the timing counted anything: the GPU's timed frames, as its
-    /// timer drops a result that is late.
+    /// timer drops a result that is late. A frame a profile was written in is never counted: its
+    /// stall is the capture's.
     pub counted: u32,
     /// From the first of the frames beginning to the frame under way beginning, in microseconds: the
     /// wall time the frames took, which `frames` over it is the frame rate of.
@@ -204,6 +207,8 @@ pub struct FrameRow {
     /// and how many durations made them.
     micros: [AtomicU32; MORK_TIMINGS],
     counts: [AtomicU32; MORK_TIMINGS],
+    /// Whether a profile was written in the frame: its stall is the capture's, not the game's.
+    capture: AtomicBool,
 }
 
 impl FrameRow {
@@ -212,17 +217,19 @@ impl FrameRow {
         for cell in self.micros.iter().chain(&self.counts) {
             cell.store(0, Relaxed);
         }
+        self.capture.store(false, Relaxed);
     }
 
-    /// Adds a duration of `micros` to the timing's cell; one that will not fit holds the most it can,
-    /// some 71 minutes, where the histogram keeps days: only a frame across a suspend gets there, and
-    /// its row then holds less than the summary counted.
-    fn add(&self, timing: MorkTiming, micros: u64) {
+    /// Adds `count` durations of `micros` in all to the timing's cell; a sum that will not fit holds
+    /// the most it can, some 71 minutes, where the histogram keeps days: only a frame across a suspend
+    /// gets there, and its row then holds less than the summary counted.
+    fn add(&self, timing: MorkTiming, micros: u64, count: u64) {
         let code = timing as usize;
         let micros = u32::try_from(micros).unwrap_or(u32::MAX);
+        let count = u32::try_from(count).unwrap_or(u32::MAX);
         // One thread writes the ring, so a load and a store are the whole add.
         self.micros[code].store(self.micros[code].load(Relaxed).saturating_add(micros), Relaxed);
-        self.counts[code].store(self.counts[code].load(Relaxed).saturating_add(1), Relaxed);
+        self.counts[code].store(self.counts[code].load(Relaxed).saturating_add(count), Relaxed);
     }
 
     /// The microseconds the timing counted in the frame and how many durations made them.
@@ -273,11 +280,22 @@ impl FrameRing {
         self.begun.store(frame + 1, Relaxed);
     }
 
-    /// Counts a duration of `micros` for the timing in the frame under way; nothing before the first
-    /// frame begins.
-    fn add(&self, timing: MorkTiming, micros: u64) {
-        if let Some(frame) = self.begun().checked_sub(1) {
-            self.row(frame).add(timing, micros);
+    /// The row of the frame under way; none before the first frame begins.
+    fn under_way(&self) -> Option<&FrameRow> {
+        self.begun().checked_sub(1).map(|frame| self.row(frame))
+    }
+
+    /// Counts `count` durations of `micros` in all for the timing in the frame under way.
+    fn add(&self, timing: MorkTiming, micros: u64, count: u64) {
+        if let Some(row) = self.under_way() {
+            row.add(timing, micros, count);
+        }
+    }
+
+    /// Marks the frame under way as the one a profile is written in.
+    fn mark_capture(&self) {
+        if let Some(row) = self.under_way() {
+            row.capture.store(true, Relaxed);
         }
     }
 
@@ -314,6 +332,9 @@ impl FrameRing {
             }
             frames += 1;
             span_us = since;
+            if row.capture.load(Relaxed) {
+                continue;
+            }
             for ((recent, total), timing) in out.iter_mut().zip(&mut totals).zip(timings) {
                 let (micros, count) = row.cell(*timing);
                 if count > 0 {
@@ -328,6 +349,33 @@ impl FrameRing {
             recent.span_us = span_us;
             recent.mean_us = total.checked_div(u64::from(recent.counted)).unwrap_or(0);
         }
+    }
+}
+
+/// The timings counted off the frame's own calls, by the workers' threads or by the replica into a
+/// histogram it holds: each enters a row as what its histogram's running totals grew by between the
+/// frame's boundary and the next (`Timings::begin_frame`), so a job lands in the row of the frame it
+/// finished in, and no other.
+const BETWEEN_FRAMES: [MorkTiming; 6] = [
+    MorkTiming::WorkerJob,
+    MorkTiming::WorkerLatency,
+    MorkTiming::MeshJob,
+    MorkTiming::ColumnJob,
+    MorkTiming::LightJob,
+    MorkTiming::EditShown,
+];
+
+/// A histogram's running totals as the last boundary read them.
+#[derive(Default)]
+struct Taken {
+    micros: AtomicU64,
+    count: AtomicU64,
+}
+
+impl Taken {
+    /// Keeps `now` and returns what was kept before.
+    fn swap(&self, now: Totals) -> Totals {
+        Totals { micros: self.micros.swap(now.micros, Relaxed), count: self.count.swap(now.count, Relaxed) }
     }
 }
 
@@ -352,6 +400,8 @@ pub struct Timings {
     ui_script: Histogram,
     edits_shown: Histogram,
     frames: FrameRing,
+    /// By place in `BETWEEN_FRAMES`: the running totals at the last frame's boundary.
+    taken: [Taken; BETWEEN_FRAMES.len()],
 }
 
 impl Timings {
@@ -360,17 +410,25 @@ impl Timings {
     /// # Safety
     /// `at` must be valid for a write of a `Timings` and aligned for one.
     pub unsafe fn init_in_place(at: *mut Self, rows: &'static [FrameRow]) {
-        // SAFETY: the caller guarantees the place. Every field but the ring is a histogram of atomic
-        // counters only, and all of them at zero is an empty histogram; the ring is written whole.
+        // SAFETY: the caller guarantees the place. Every field but the ring is atomic counters only,
+        // and all of them at zero is an empty histogram or no totals taken; the ring is written whole.
         unsafe {
             at.write_bytes(0, 1);
             std::ptr::addr_of_mut!((*at).frames).write(FrameRing::new(rows));
         }
     }
 
-    /// Begins the row of a frame that began at `start_ns`: what is counted from here on is the new
-    /// frame's.
-    pub fn begin_frame(&self, start_ns: u64) {
+    /// Ends the frame under way with what the timings counted between frames since its boundary
+    /// (`BETWEEN_FRAMES`), and begins the row of a frame that began at `start_ns`: what is counted
+    /// from here on is the new frame's.
+    pub fn begin_frame(&self, start_ns: u64, pool: &Pool) {
+        for (timing, taken) in BETWEEN_FRAMES.into_iter().zip(&self.taken) {
+            let now = self.histogram(timing, pool).totals();
+            let counted = now.since(taken.swap(now));
+            if counted.count > 0 {
+                self.frames.add(timing, counted.micros, counted.count);
+            }
+        }
         self.frames.begin(start_ns / 1000);
     }
 
@@ -379,27 +437,29 @@ impl Timings {
         self.frames.recent(timings, u64::from(window_ms) * 1000, out);
     }
 
-    /// The timings the ring keeps a column of: those recorded through `record_clients`, the client's.
-    fn in_rows(&self) -> impl Iterator<Item = MorkTiming> {
-        MorkTiming::ALL.into_iter().filter(|timing| self.clients(*timing).is_some())
+    /// Marks the frame under way as the one a profile is written in, so that its stall is read as the
+    /// capture's: the rows keep the mark, and the recent figures pass the frame over.
+    pub fn mark_capture(&self) {
+        self.frames.mark_capture();
     }
 
     /// The ring's rows, oldest first, as a profile holds them: a line naming the columns, the frame's
-    /// start and then each timing kept by its name, and a line a frame, each timing's cell its
-    /// microseconds and the durations counted, `micros/count`. A row says whether its frame is whole
-    /// or the one under way, the last, which has not counted all of it yet: its interval to the next
-    /// frame, at least.
+    /// start, whether a profile was written in it, and then every timing by its name; and a line a
+    /// frame, each timing's cell its microseconds and the durations counted, `micros/count`. A row
+    /// says whether its frame is whole or the one under way, the last, which has not counted all of
+    /// it yet: its interval to the next frame and the jobs finished before the next, at least.
     pub fn write_rows(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        write!(out, "{COLUMNS} start-us")?;
-        for timing in self.in_rows() {
+        write!(out, "{COLUMNS} start-us {CAPTURE}")?;
+        for timing in MorkTiming::ALL {
             write!(out, " {}", timing.name())?;
         }
         writeln!(out)?;
         let mut rows = self.frames.kept().peekable();
         while let Some(row) = rows.next() {
             let frame = if rows.peek().is_some() { WHOLE } else { UNDER_WAY };
-            write!(out, "{frame} {}", row.start_us.load(Relaxed))?;
-            for timing in self.in_rows() {
+            let capture = if row.capture.load(Relaxed) { "yes" } else { "no" };
+            write!(out, "{frame} {} {capture}", row.start_us.load(Relaxed))?;
+            for timing in MorkTiming::ALL {
                 let (micros, count) = row.cell(timing);
                 write!(out, " {micros}/{count}")?;
             }
@@ -408,14 +468,22 @@ impl Timings {
         Ok(())
     }
 
-    /// Counts the core's own pump, on the API thread's CPU.
+    /// Counts the core's own pump, on the API thread's CPU, in its histogram and in the frame under
+    /// way.
     pub fn record_pump(&self, duration: Duration) {
-        self.pump.record(duration);
+        self.record(MorkTiming::Pump, &self.pump, duration);
     }
 
-    /// Counts the core's own actors' pump, on the API thread's CPU.
+    /// Counts the core's own actors' pump, on the API thread's CPU, in its histogram and in the frame
+    /// under way.
     pub fn record_actors_pump(&self, duration: Duration) {
-        self.actors_pump.record(duration);
+        self.record(MorkTiming::ActorsPump, &self.actors_pump, duration);
+    }
+
+    /// Counts a duration the API thread measured in the timing's histogram and in the frame under way.
+    fn record(&self, timing: MorkTiming, histogram: &Histogram, duration: Duration) {
+        histogram.record(duration);
+        self.frames.add(timing, metrics::micros(duration), 1);
     }
 
     /// Where the replica counts how soon its edits show.
@@ -429,8 +497,7 @@ impl Timings {
         let Some(histogram) = self.clients(timing) else {
             return false;
         };
-        histogram.record(duration);
-        self.frames.add(timing, metrics::micros(duration));
+        self.record(timing, histogram, duration);
         true
     }
 
@@ -468,52 +535,43 @@ impl Timings {
     /// its rows and its summaries cover the same frames.
     pub fn clear(&self, pool: &Pool) {
         self.frames.clear();
-        let histograms = [
-            &self.pump,
-            &self.frame,
-            &self.frame_interval,
-            &self.visit,
-            &self.draw,
-            &self.gpu,
-            &self.actors_pump,
-            &self.actors_script,
-            &self.gpu_actors,
-            &self.gpu_upload,
-            &self.gpu_terrain,
-            &self.terrain_upload,
-            &self.ui,
-            &self.ui_script,
-            &self.edits_shown,
-        ];
-        for histogram in histograms {
-            histogram.clear();
+        for timing in MorkTiming::ALL {
+            self.histogram(timing, pool).clear();
         }
-        pool.clear_timings();
+        for taken in &self.taken {
+            taken.swap(Totals::default());
+        }
     }
 
     /// What a timing has counted so far, read in place.
     pub fn summary(&self, timing: MorkTiming, pool: &Pool) -> MorkSummary {
+        self.histogram(timing, pool).summary()
+    }
+
+    /// The histogram a timing is counted in, the API thread's or the workers'.
+    fn histogram<'a>(&'a self, timing: MorkTiming, pool: &'a Pool) -> &'a Histogram {
+        let jobs = pool.jobs();
         match timing {
-            MorkTiming::Pump => self.pump.summary(),
-            MorkTiming::Frame => self.frame.summary(),
-            MorkTiming::FrameInterval => self.frame_interval.summary(),
-            MorkTiming::Visit => self.visit.summary(),
-            MorkTiming::Draw => self.draw.summary(),
-            MorkTiming::Gpu => self.gpu.summary(),
-            MorkTiming::ActorsPump => self.actors_pump.summary(),
-            MorkTiming::ActorsScript => self.actors_script.summary(),
-            MorkTiming::GpuActors => self.gpu_actors.summary(),
-            MorkTiming::GpuUpload => self.gpu_upload.summary(),
-            MorkTiming::GpuTerrain => self.gpu_terrain.summary(),
-            MorkTiming::TerrainUpload => self.terrain_upload.summary(),
-            MorkTiming::Ui => self.ui.summary(),
-            MorkTiming::UiScript => self.ui_script.summary(),
-            MorkTiming::MeshJob => pool.meshing(),
-            MorkTiming::ColumnJob => pool.topping(),
-            MorkTiming::WorkerJob => pool.summaries().0,
-            MorkTiming::WorkerLatency => pool.summaries().1,
-            MorkTiming::EditShown => self.edits_shown.summary(),
-            MorkTiming::LightJob => pool.lighting(),
+            MorkTiming::Pump => &self.pump,
+            MorkTiming::Frame => &self.frame,
+            MorkTiming::FrameInterval => &self.frame_interval,
+            MorkTiming::Visit => &self.visit,
+            MorkTiming::Draw => &self.draw,
+            MorkTiming::Gpu => &self.gpu,
+            MorkTiming::ActorsPump => &self.actors_pump,
+            MorkTiming::ActorsScript => &self.actors_script,
+            MorkTiming::GpuActors => &self.gpu_actors,
+            MorkTiming::GpuUpload => &self.gpu_upload,
+            MorkTiming::GpuTerrain => &self.gpu_terrain,
+            MorkTiming::TerrainUpload => &self.terrain_upload,
+            MorkTiming::Ui => &self.ui,
+            MorkTiming::UiScript => &self.ui_script,
+            MorkTiming::EditShown => &self.edits_shown,
+            MorkTiming::MeshJob => jobs.meshing,
+            MorkTiming::ColumnJob => jobs.topping,
+            MorkTiming::WorkerJob => jobs.service,
+            MorkTiming::WorkerLatency => jobs.latency,
+            MorkTiming::LightJob => jobs.lighting,
         }
     }
 
@@ -649,10 +707,11 @@ mod tests {
     #[test]
     fn a_frame_has_a_row_of_what_it_counted_and_the_oldest_row_is_taken_over() {
         let timings = keeping(3);
+        let pool = Pool::new();
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(1));
         assert_eq!(column(&timings, MorkTiming::Frame), [], "no frame has begun");
         for frame in 1..=5 {
-            timings.begin_frame(frame * 1_000_000);
+            timings.begin_frame(frame * 1_000_000, &pool);
             timings.record_clients(MorkTiming::Frame, Duration::from_micros(frame * 100));
             timings.record_clients(MorkTiming::Gpu, Duration::from_micros(frame));
             timings.record_clients(MorkTiming::Gpu, Duration::from_micros(frame));
@@ -667,33 +726,111 @@ mod tests {
         let timings = keeping(64);
         let pool = Pool::new();
         for frame in 0..40_u64 {
-            timings.begin_frame(frame * 16_666_667);
+            timings.begin_frame(frame * 16_666_667, &pool);
             timings.record_clients(MorkTiming::Frame, Duration::from_nanos(frame * 123_456 + 999));
             timings.record_clients(MorkTiming::FrameInterval, Duration::from_nanos(16_666_667));
+            timings.record_pump(Duration::from_nanos(frame * 7_777 + 1));
+            timings.record_actors_pump(Duration::from_nanos(frame * 3_333));
+            pool.jobs().meshing.record(Duration::from_nanos(frame * 55_555));
+            timings.edits_shown().record(Duration::from_nanos(frame * 11_111));
         }
-        for timing in [MorkTiming::Frame, MorkTiming::FrameInterval] {
+        // The jobs of the frame under way are counted into its row as the next frame begins.
+        timings.begin_frame(40 * 16_666_667, &pool);
+        let timings_in_rows = [
+            MorkTiming::Frame,
+            MorkTiming::FrameInterval,
+            MorkTiming::Pump,
+            MorkTiming::ActorsPump,
+            MorkTiming::MeshJob,
+            MorkTiming::EditShown,
+        ];
+        for timing in timings_in_rows {
             let (micros, counts) = column(&timings, timing)
                 .into_iter()
                 .fold((0, 0), |(micros, counts), (cell, count)| (micros + cell, counts + u64::from(count)));
-            let histogram = timings.clients(timing).expect("the client's").snapshot();
+            let histogram = timings.histogram(timing, &pool).snapshot();
             assert_eq!(Duration::from_micros(micros), histogram.total(), "{timing:?}");
             assert_eq!(counts, timings.summary(timing, &pool).count, "{timing:?}");
         }
     }
 
     #[test]
+    fn jobs_finished_between_two_boundaries_land_in_that_row_and_no_other() {
+        let timings = keeping(8);
+        let pool = Pool::new();
+        let jobs = pool.jobs();
+        jobs.meshing.record(Duration::from_micros(1));
+        timings.begin_frame(1000, &pool);
+        jobs.meshing.record(Duration::from_micros(5));
+        jobs.meshing.record(Duration::from_micros(6));
+        jobs.latency.record(Duration::from_micros(40));
+        timings.begin_frame(2000, &pool);
+        timings.begin_frame(3000, &pool);
+        jobs.meshing.record(Duration::from_micros(7));
+        timings.edits_shown().record(Duration::from_micros(9));
+        timings.begin_frame(4000, &pool);
+        assert_eq!(column(&timings, MorkTiming::MeshJob), [(11, 2), (0, 0), (7, 1), (0, 0)], "none before the first");
+        assert_eq!(column(&timings, MorkTiming::WorkerLatency), [(40, 1), (0, 0), (0, 0), (0, 0)]);
+        assert_eq!(column(&timings, MorkTiming::EditShown), [(0, 0), (0, 0), (9, 1), (0, 0)]);
+        assert_eq!(column(&timings, MorkTiming::LightJob), [(0, 0); 4]);
+    }
+
+    #[test]
     fn clearing_the_timings_clears_the_rows() {
         let timings = keeping(4);
         let pool = Pool::new();
-        timings.begin_frame(1000);
+        timings.begin_frame(1000, &pool);
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(5));
-        timings.begin_frame(2000);
+        timings.begin_frame(2000, &pool);
         timings.clear(&pool);
         assert_eq!(column(&timings, MorkTiming::Frame), []);
         assert_eq!(recent(&timings, MorkTiming::Frame, 1000), MorkRecent::default());
-        timings.begin_frame(3000);
+        timings.begin_frame(3000, &pool);
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(7));
         assert_eq!(column(&timings, MorkTiming::Frame), [(7, 1)], "a frame after the clear starts afresh");
+    }
+
+    #[test]
+    fn a_measured_window_that_opens_leaves_no_row_and_no_job_from_before_it() {
+        let timings = keeping(4);
+        let pool = Pool::new();
+        let jobs = pool.jobs();
+        timings.begin_frame(1000, &pool);
+        jobs.meshing.record(Duration::from_micros(50));
+        timings.begin_frame(2000, &pool);
+        jobs.meshing.record(Duration::from_micros(30));
+        timings.clear(&pool);
+        timings.begin_frame(3000, &pool);
+        jobs.meshing.record(Duration::from_micros(7));
+        timings.begin_frame(4000, &pool);
+        assert_eq!(
+            column(&timings, MorkTiming::MeshJob),
+            [(7, 1), (0, 0)],
+            "a job before the window is in none of its rows, and one in it is not taken for one before"
+        );
+    }
+
+    #[test]
+    fn the_frame_a_profile_is_written_in_is_marked_and_passed_over_by_the_recent_figures() {
+        let timings = keeping(8);
+        let pool = Pool::new();
+        for frame in 0..4_u64 {
+            timings.begin_frame(frame * 10_000_000, &pool);
+            if frame == 1 {
+                timings.mark_capture();
+            }
+            let stall = if frame == 1 { 900 } else { 0 };
+            timings.record_clients(MorkTiming::Frame, Duration::from_micros(100 + stall));
+        }
+        assert_eq!(
+            recent(&timings, MorkTiming::Frame, 1000),
+            MorkRecent { frames: 3, counted: 2, span_us: 30_000, mean_us: 100, worst_us: 100 },
+            "the capture's frame is in the window, but its stall is not the game's"
+        );
+        let mut text = String::new();
+        timings.write_rows(&mut text).expect("a string takes it");
+        let marks: Vec<&str> = text.lines().skip(1).map(|line| line.split(' ').nth(2).expect("a mark")).collect();
+        assert_eq!(marks, ["no", "yes", "no", "no"]);
     }
 
     #[test]
@@ -702,9 +839,9 @@ mod tests {
         // Frames 10 ms apart; the GPU timed every third.
         for frame in 0..6_u64 {
             timings.frames.begin(frame * 10_000);
-            timings.frames.add(MorkTiming::Frame, 1000 + frame * 100);
+            timings.frames.add(MorkTiming::Frame, 1000 + frame * 100, 1);
             if frame % 3 == 0 {
-                timings.frames.add(MorkTiming::Gpu, 2000 + frame);
+                timings.frames.add(MorkTiming::Gpu, 2000 + frame, 1);
             }
         }
         // The frame under way began at 50 ms; within 30 ms of it began those of 20, 30 and 40 ms.
@@ -727,9 +864,9 @@ mod tests {
         let timings = keeping(8);
         for frame in 0..6_u64 {
             timings.frames.begin(frame * 10_000);
-            timings.frames.add(MorkTiming::Frame, 1000 + frame * 100);
+            timings.frames.add(MorkTiming::Frame, 1000 + frame * 100, 1);
             if frame % 3 == 0 {
-                timings.frames.add(MorkTiming::Gpu, 2000 + frame);
+                timings.frames.add(MorkTiming::Gpu, 2000 + frame, 1);
             }
         }
         let asked = [MorkTiming::Gpu, MorkTiming::Draw, MorkTiming::Frame];
@@ -745,7 +882,7 @@ mod tests {
         let timings = keeping(3);
         for frame in 0..10_u64 {
             timings.frames.begin(frame);
-            timings.frames.add(MorkTiming::Frame, frame);
+            timings.frames.add(MorkTiming::Frame, frame, 1);
         }
         let window = recent(&timings, MorkTiming::Frame, 1000);
         assert_eq!((window.frames, window.worst_us, window.span_us), (2, 8, 2), "the frame under way and two whole");
@@ -753,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_are_written_with_a_column_for_each_of_the_clients_timings() {
+    fn the_rows_are_written_with_a_column_for_each_timing() {
         let timings = keeping(4);
         timings.frames.begin(10);
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(5));
@@ -762,11 +899,9 @@ mod tests {
         timings.write_rows(&mut text).expect("a string takes it");
         let mut lines = text.lines();
         let columns: Vec<&str> = lines.next().expect("the columns").split(' ').collect();
-        assert_eq!(columns[..2], ["columns:", "start-us"]);
-        let names: Vec<&str> = timings.in_rows().map(MorkTiming::name).collect();
-        assert_eq!(columns[2..], names);
-        assert!(!names.contains(&"pump") && names.contains(&"frame"));
-        let frame = names.iter().position(|name| *name == "frame").expect("a column") + 2;
+        assert_eq!(columns[..3], ["columns:", "start-us", "capture"]);
+        assert_eq!(columns[3..], MorkTiming::ALL.map(MorkTiming::name));
+        let frame = MorkTiming::Frame as usize + 3;
         let rows: Vec<Vec<&str>> = lines.map(|line| line.split(' ').collect()).collect();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0][0], rows[0][1], rows[0][frame]), ("whole", "10", "5/1"));

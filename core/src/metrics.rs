@@ -120,6 +120,8 @@ pub struct Histogram {
     buckets: [AtomicU64; BUCKETS],
     total_micros: AtomicU64,
     max_micros: AtomicU64,
+    /// The durations counted, beside their buckets' sum, so that the running totals are two loads.
+    count: AtomicU64,
 }
 
 impl Default for Histogram {
@@ -128,7 +130,26 @@ impl Default for Histogram {
             buckets: std::array::from_fn(|_| AtomicU64::new(0)),
             total_micros: AtomicU64::new(0),
             max_micros: AtomicU64::new(0),
+            count: AtomicU64::new(0),
         }
+    }
+}
+
+/// What a histogram has counted in all since it was made or cleared: the microseconds and the
+/// durations. Two reads' difference is what was counted between them, which a reader per frame takes
+/// without summing the buckets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub micros: u64,
+    pub count: u64,
+}
+
+impl Totals {
+    /// What was counted between `earlier` and this read of the same histogram; nothing when it was
+    /// cleared between them.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Self {
+        Self { micros: self.micros.saturating_sub(earlier.micros), count: self.count.saturating_sub(earlier.count) }
     }
 }
 
@@ -145,6 +166,13 @@ impl Histogram {
         self.buckets[bucket_of(micros)].fetch_add(1, Relaxed);
         self.total_micros.fetch_add(micros, Relaxed);
         self.max_micros.fetch_max(micros, Relaxed);
+        self.count.fetch_add(1, Relaxed);
+    }
+
+    /// The running totals, read in place: two loads. A duration another thread is recording may be
+    /// in one and not yet the other.
+    pub fn totals(&self) -> Totals {
+        Totals { micros: self.total_micros.load(Relaxed), count: self.count.load(Relaxed) }
     }
 
     pub fn snapshot(&self) -> Distribution {
@@ -171,6 +199,7 @@ impl Histogram {
         }
         self.total_micros.store(0, Relaxed);
         self.max_micros.store(0, Relaxed);
+        self.count.store(0, Relaxed);
     }
 }
 
@@ -258,6 +287,23 @@ mod tests {
         for bucket in 1..BUCKETS {
             assert_eq!(bounds_of(bucket - 1).1 + 1, bounds_of(bucket).0, "a gap or an overlap before bucket {bucket}");
         }
+    }
+
+    #[test]
+    fn the_running_totals_are_what_the_summary_counts_and_their_difference_what_came_between() {
+        let histogram = Histogram::default();
+        histogram.record(Duration::from_micros(7));
+        let earlier = histogram.totals();
+        for micros in [5, 1_000_000, 12] {
+            histogram.record(Duration::from_micros(micros));
+        }
+        let totals = histogram.totals();
+        let summary = histogram.summary();
+        assert_eq!(totals, Totals { micros: 1_000_024, count: summary.count });
+        assert_eq!(totals.since(earlier), Totals { micros: 1_000_017, count: 3 });
+        histogram.clear();
+        assert_eq!(histogram.totals(), Totals::default());
+        assert_eq!(histogram.totals().since(totals), Totals::default(), "a clear between two reads counts nothing");
     }
 
     #[test]

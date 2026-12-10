@@ -58,6 +58,9 @@ pub struct Maker<'a> {
     pub cause: MorkProfileCause,
     /// The GPU that drew, as the client's graphics backend names it.
     pub gpu: &'a str,
+    /// The frames the GPU's figures trail by: a row holds the GPU's times of the frame this many
+    /// rows before it, as they arrive.
+    pub gpu_trail: u32,
     /// The content held, `None` while none is.
     pub content: Option<MorkContentIdentity>,
     /// When it was taken, since the Unix epoch.
@@ -86,6 +89,7 @@ fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) 
     // A part is a line: a line break in the driver's name would make one of its own.
     let gpu: String = maker.gpu.chars().map(|char| if char.is_control() { ' ' } else { char }).collect();
     writeln!(text, "gpu {gpu}")?;
+    writeln!(text, "gpu-trail {}", maker.gpu_trail)?;
     writeln!(text, "taken {}.{:09}", maker.taken.as_secs(), maker.taken.subsec_nanos())?;
     writeln!(text, "cause {}", maker.cause.name())?;
     timings.write_summaries(pool, text)?;
@@ -191,6 +195,7 @@ mod tests {
         let maker = Maker {
             cause: MorkProfileCause::Key,
             gpu: "a\nGPU",
+            gpu_trail: 4,
             content: Some(MorkContentIdentity { structural: 1, full: 0xab }),
             taken: Duration::new(1_765_000_000, 5),
         };
@@ -199,9 +204,10 @@ mod tests {
         assert_eq!(lines[0], "profile play, no measurement");
         assert!(lines.contains(&"content 0000000000000001 00000000000000ab"));
         assert!(lines.contains(&"gpu a GPU"), "a line break in the GPU's name is no line of its own");
+        assert!(lines.contains(&"gpu-trail 4"));
         assert!(lines.contains(&"taken 1765000000.000000005"));
         assert!(lines.contains(&"cause key"));
-        for part in ["build ", "host ", "cpu-model ", "threads ", "columns: start-us "] {
+        for part in ["build ", "host ", "cpu-model ", "threads ", "columns: start-us capture "] {
             assert!(lines.iter().any(|line| line.starts_with(part)), "no {part:?} in {text}");
         }
     }

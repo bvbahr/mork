@@ -23,6 +23,12 @@ void gpu_report(void);
    never waited for, so the timer never stalls the frame. One timer per process: there is one
    frame loop. */
 
+/* Frames a timer query has to come back before its query is used again. A frame's result is
+   usually in one or two frames later; four leaves room for a driver that queues more. A frame's
+   times are read as the frame this many after it begins (gpu_timer_begin): the frames the GPU's
+   figures trail the frame they are reported in by, which a profile names. */
+constexpr int GPU_TIMER_RING = 4;
+
 /* Call once the graphics context exists. False, after saying why, when the queries cannot be made;
    the other calls then do nothing. */
 bool gpu_timer_init(void);

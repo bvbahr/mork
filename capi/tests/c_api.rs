@@ -1931,6 +1931,7 @@ fn write_profile_by(core: *mut MorkCore, cause: u32, capacity: usize, gpu: &[u8]
             core,
             cause,
             gpu.as_ptr(),
+            4,
             path.as_mut_ptr(),
             capacity.min(path.len()),
             why.as_mut_ptr(),
@@ -1971,13 +1972,20 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     let path = std::path::PathBuf::from(path);
     assert_eq!(path.parent(), Some(profiles.as_path()));
     let text = std::fs::read_to_string(&path).expect("the profile is written");
-    assert!(text.lines().any(|line| line == "cause key") && text.lines().any(|line| line == "gpu a test's GPU"));
+    for part in ["cause key", "gpu a test's GPU", "gpu-trail 4"] {
+        assert!(text.lines().any(|line| line == part), "no {part:?} in {text}");
+    }
     let columns: Vec<&str> =
         text.lines().find_map(|line| line.strip_prefix("columns: ")).expect("the rows' columns").split(' ').collect();
+    assert_eq!(columns[..2], ["start-us", "capture"]);
+    assert_eq!(columns.len(), 2 + MORK_TIMINGS, "a column for every timing, the core's and the workers' too");
     let at = columns.iter().position(|column| *column == "frame").expect("a column of the frame's CPU");
     let rows: Vec<&str> =
         text.lines().filter(|line| line.starts_with("whole ") || line.starts_with("under-way ")).collect();
     assert!(rows.last().is_some_and(|row| row.starts_with("under-way ")), "the last frame is under way: {text}");
+    let marked: Vec<&str> = rows.iter().filter_map(|row| row.split(' ').nth(2)).collect();
+    assert_eq!(marked.last(), Some(&"yes"), "the frame the profile is written in is the capture's: {text}");
+    assert!(marked[..marked.len() - 1].iter().all(|mark| *mark == "no"), "{text}");
     let cells: Vec<(u64, u64)> = rows
         .iter()
         .filter_map(|line| line.split_once(' ').map(|(_, row)| row))

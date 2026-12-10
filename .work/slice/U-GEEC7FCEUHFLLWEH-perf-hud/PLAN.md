@@ -20,17 +20,18 @@ churn).
   - Perf: the frame run's `frame` and `draw` timings with this build, beside main's, as a data point on the build
     host; the block's footprint line before and after.
 
-- [ ] **2. Every timing in a row: the core's own and the workers'.**
+- [x] **2. Every timing in a row: the core's own and the workers'.**
   - Changes: the pump's and the actors' pump's durations fill the row as they are recorded; the workers' job timings
-    (worker, mesh, column, light, and the two latencies) enter it as the difference of their running totals between
-    frames (`core/src/metrics.rs`, `core/src/workers.rs`), read without summing a histogram's buckets; the file names
-    how many frames the GPU's figures trail by (`client/src/gpu.c`) and marks the row after a capture, the frame
-    the key's profile is written in as it begins.
+    (worker, mesh, column, light, and the two latencies, the worker's and the edit shown's) enter it as the difference
+    of their running totals between frames (`core/src/metrics.rs`, `core/src/workers.rs`), read without summing a
+    histogram's buckets; the file names how many frames the GPU's figures trail by (`client/src/gpu.h`, the timer's
+    ring) and marks the row after a capture, the frame the key's profile is written in as it begins, which the recent
+    figures pass over.
   - Shown by: a core test that jobs finished between two boundaries land in that row and no other; a test that a
     measured window's open leaves no row from before it; the profile of a play run has a column for every timing
     that counted.
-  - Perf: the boundary call's own cost, timed in a bench beside `mesh_job::bench`'s kind (L-VVX6UCWSC4IZLENN), since
-    it is too small for a frame run to see.
+  - Perf: the boundary call's own cost, timed in a bench beside `mesh_job::bench`'s kind (L-VVX6UCWSC4IZLENN,
+    `frame_boundary::bench`), since it is too small for a frame run to see.
 
 - [ ] **3. The heap's counts.**
   - Changes: the counting allocator's process totals in a place the client's library and `test-support` both reach,
