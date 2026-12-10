@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - Input carries hand (a kit slot); the server applies it at the tick boundary; an empty slot empties the hand; the actor's wielded follows and every client sees it (a hand change seen by the other client)
   - a hand past kit_slots is refused by the C API (MorkResult_BadArgument) and, from a raw peer, ends the session as a malformed input with the field, value, bound and peer in the server log (a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log)
@@ -30,8 +31,7 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Held for the owner: choosing a slot in play and the second light's look, on the sheet drive-calls/2026-12-10-eyeball-hand (dert shelf), played on the demo at 10.11.1.21:7777 (main). Merged to main after review (fable) and its fixes; suite green on the merge but for B-NX7QXJ3SLDLTOPVP's known flake. On the answers: apply, harvest, close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -63,3 +63,4 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 check, suite and CI green; night PLAN step 4 ticked
+- 2026-12-10 merged to main after review and fixes (162981ee, cb3d9c84); held for the owner's eyeball sheet

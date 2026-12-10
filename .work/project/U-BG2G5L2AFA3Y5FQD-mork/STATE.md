@@ -319,3 +319,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: harness census (three merged 2026-12-07 worktrees pruned); task/locomotion closed on the owner's accept; test-shape's decision D-XZPKTZAKR3B25SHE recorded with its amendments; step-ease's aim to B-F72HWL3DLI2HOHJE; started test-shape step 2, night step 4 (hand), cache finalize
 - 2026-12-10 drive: task/grid-gpu held on the owner: the build host has no MORK_DEPLOY_LOCK, so no deploy to the reference machine runs (also holds every measured run)
 - 2026-12-10 drive: night's tracer on the demo server (6737cff7, 10.11.1.21:7777), the client manual and the milestone's note; grid-gpu released; GitHub push now to bvbahr/mork (was roobie/mork)
+- 2026-12-10 drive: task/hand merged, held for the owner's play; slice/perf-hud designed and merged (sheet drive-calls/2026-12-10-perf-hud); test-shape step 2 back for wall-check fixes
