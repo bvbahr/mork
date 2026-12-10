@@ -44,7 +44,7 @@ From task/content-fetch. A sibling of B-Y3PR7WZVAVYG7LW5 (the fixtures' fetch ra
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The full `mise run test` on the branch tip, then CI on both jobs (the lead's, after push).
+Ready for review and CI on both jobs (the lead's, after push); then merge, and the stray target/ folders go.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -69,6 +69,15 @@ The full `mise run test` on the branch tip, then CI on both jobs (the lead's, af
   after, no target/ made. TERM mid-run: exit 143, its folder gone.
 - Time, main's glue and this one alternated, 5 rounds after a warm-up, on a host at load 12 to 19: main
   4.78 4.41 4.37 4.76 4.67 s (median 4.67), this 4.70 4.01 5.07 4.75 4.61 s (median 4.70): no worse.
+- `mise run check` passes (the commit hook of ce0039c3, 22 s of 60 on a quiet host; two earlier tries ran over
+  its budget at load 19, every analysis clean).
+- `mise run test` at ce0039c3 (unmeasured; other coders' suites on the host): the first two runs, at load 21,
+  failed only world timing tests in rust tests (1: a_tick_full_of_edits_to_fresh_chunks_holds_the_budget,
+  eight_walking_players_hold_the_tick_budget_and_the_steady_rate, a_join_among_seven_idle_players_misses_no_tick;
+  2: those two SIGABRTs and eight_players_opening_their_view_distances_at_once_keep_the_tick_rate), each three
+  passing rerun alone; the glue passed in both (7 s, 9 s). The third, at load 6 to 14, passed every step: rust
+  tests 702 passed, glue 4 s, the suite 141 s, time not judged (not a measured run).
+- CI on both jobs: the lead's, after push.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
