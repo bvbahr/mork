@@ -13,9 +13,11 @@
 //!
 //! What the client draws is the lights merged (DESIGN part 3, "Merging"): carried lights of one
 //! colour whose lit voxels fit one grid are drawn as one, the brightest of their grids voxel by
-//! voxel in a grid centred on what they light, so that the GPU shades fewer. Each pump that
-//! published or withdrew a light merges them again on this thread, into the lead's merged buffer
-//! (`session::MERGED_BUFFER`); the slots it draws for are not drawn themselves.
+//! voxel in a grid centred on what they light, so that the GPU shades fewer. The picture is never
+//! darker than the lights drawn apart, and can be slightly brighter between voxels where two
+//! overlap, since a face interpolates after the brightest is taken (D-DM4OXZNMGQ7R2LQA). Each
+//! pump that published or withdrew a light merges them again on this thread, into the lead's
+//! merged buffer (`session::MERGED_BUFFER`); the slots it draws for are not drawn themselves.
 
 // A box's sides and chunk counts are a few dozen: every cast between them and voxel coordinates
 // is exact.

@@ -16,11 +16,12 @@ refs:
 Seven glowsticks carried in view cost terrain 9.3 to 10.1 ms and the frame 18 to 19 ms at p99 on the reference machine, against 7 and 14 (task/glow-shade). The owner chose merge-on-cpu over GPU binning (crowd-fix).
 
 ## Decision
-Lights of exactly one colour merge when the box of voxels they light fits one grid, grouped greedily from a crowd's edge, the merged grid centred on that box and voxel-wise the brightest of its lights, so the picture is exactly the lights drawn apart while the GPU shades fewer grids. It is done on the API thread at the end of a pump that changed a light, into a third buffer per slot.
+Lights of exactly one colour merge when the box of voxels they light fits one grid, grouped greedily from a crowd's edge, the merged grid centred on that box and voxel-wise the brightest of its lights, so the GPU shades fewer grids and the picture is never darker than the lights drawn apart: the same at every voxel and on coarse faces, and at most slightly brighter between voxels where two lights overlap, since a fine face interpolates after the maximum is taken. It is done on the API thread at the end of a pump that changed a light, into a third buffer per slot.
 
 ## Why
-A grid covering the view costs terrain about the same whatever it holds, so fewer grids is what the GPU feels; merging on the CPU keeps the shader unchanged and the result exact, where binning would add a pass and its memory on the GPU.
+A grid covering the view costs terrain about the same whatever it holds, so fewer grids is what the GPU feels; merging on the CPU keeps the shader unchanged and never darkens the picture, where binning would add a pass and its memory on the GPU.
 
 ## Consequences
 - The session block is 876 KB larger (owner, session-876k: accept).
 - Seven carriers sit at the budgets rather than inside them; making a view-covering grid cheaper on the GPU is B-WW25B7AYDF52GNDP (owner, seven-at-line: merge-then-gpu).
+- Whether the slight brightening between overlapping lights' voxels is acceptable is the owner's call (drive-calls/2026-12-10-review-31, merge-brighter); a test that the merged picture is never darker is B-63OB62Q6TRLYZ7JJ.

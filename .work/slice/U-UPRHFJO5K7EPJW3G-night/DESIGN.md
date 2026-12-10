@@ -331,9 +331,13 @@ drawn as one, merged on the CPU, so the GPU shades fewer grids where carriers cr
   less half the spare voxels on each axis, rounded down), in the shared colour, at the brightest level of its lights.
   Its grid is, voxel by voxel, the brightest of the lights' grids, each shifted from its own corner to the merged
   one, and its pooled copies are pooled from that grid as a job pools its own. Within one colour
-  the picture already takes the brightest of the lights' levels at each voxel, so the merged grid draws exactly the
-  picture its lights drawn apart draw: nothing darker, nothing brighter, and a light that overlaps none is drawn as
-  before.
+  the picture already takes the brightest of the lights' levels at each voxel, so at every voxel, and on a coarse
+  face, which only takes maxima, the merged grid draws what its lights drawn apart draw. A fine face also
+  interpolates between voxels, and the brightest taken before interpolating is never below the brightest of the
+  lights interpolated apart: the merged picture is never darker, and can be slightly brighter between voxels where two
+  lights overlap. A light that overlaps none is drawn as before. Whether that brightening is acceptable is the
+  owner's call (drive-calls/2026-12-10-review-31, merge-brighter); a test sampling a merged grid against its lights
+  apart is B-63OB62Q6TRLYZ7JJ.
 - **When**: at the end of each pump that published or withdrew a light, on the API thread, into a third buffer of the
   lead's slot (`session::MERGED_BUFFER`) that no job writes. A lead is merged again when its lights changed, or any of
   them was published anew; a slot whose drawing changed is marked changed for the client. The C API's slots are the
