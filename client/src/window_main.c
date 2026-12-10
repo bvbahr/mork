@@ -102,6 +102,8 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
+    /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
+    Turn asked_turn;
     Dig dig;
     bool content_failed;
     bool world_failed;
@@ -378,8 +380,8 @@ static void walk_event(const sapp_event *event)
 constexpr sapp_keycode FREE_POINTER_KEY = SAPP_KEYCODE_ESCAPE;
 
 /* The pointer in a run for play. A click takes it for the world, and does nothing else, so that the
-   click that takes it breaks nothing; held, it is hidden and its movement turns the player through
-   the keys' walk_turn, until the free key frees it or the window's focus goes elsewhere, which frees
+   click that takes it breaks nothing; held, it is hidden and its movement asks for a turn, which
+   the frame hands the walk with its turn keys' (play_step), until the free key frees it or the window's focus goes elsewhere, which frees
    it for good rather than until the focus comes back; a screen with buttons frees it too
    (free_pointer_for_ui). True when the event was the pointer's alone. */
 static bool pointer_event(const sapp_event *event)
@@ -396,8 +398,8 @@ static bool pointer_event(const sapp_event *event)
         return true;
     case SAPP_EVENTTYPE_MOUSE_MOVE:
         if (sapp_mouse_locked()) {
-            MouseTurn turn = mouse_turn(&app.settings.mouse, event->mouse_dx, event->mouse_dy);
-            walk_turn(&app.walk, turn.turns, turn.pitch_turns);
+            app.asked_turn =
+                turn_add(app.asked_turn, mouse_turn(&app.settings.mouse, event->mouse_dx, event->mouse_dy));
         }
         return true;
     case SAPP_EVENTTYPE_KEY_DOWN:
@@ -454,7 +456,8 @@ static void dig_event(const sapp_event *event)
     }
 }
 
-/* The player's part of the frame: the build it asked for, then the input that carries it. */
+/* The player's part of the frame: the build it asked for, then the input that carries it, the walk
+   having spent the turn the mouse asked for since the last frame, as the turn keys' is spent. */
 static bool play_step(MorkCore *core, const MorkView *view)
 {
     if (!playing(view)) {
@@ -469,7 +472,9 @@ static bool play_step(MorkCore *core, const MorkView *view)
             app.built_ms = now_ms();
         }
     }
-    return walk_step(&app.walk, core, view, app.host.content, (float)sapp_frame_duration());
+    Turn turn = app.asked_turn;
+    app.asked_turn = (Turn){};
+    return walk_step(&app.walk, core, view, app.host.content, turn, (float)sapp_frame_duration());
 }
 
 /* The world target's width over its height. */
