@@ -335,3 +335,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: merged slice/perf-hud tasks 1-4 (pi verify, no Must; check 50 s, suite 78 s); D-GFA2 and D-NBON edits from the branch accepted (their refs moved with mork_core_timing_line); criterion 3's draw cost to the owner; merge 2 of 3 since review 33
 - 2026-12-10 drive: merged slice/perf-hud task 5 (pi review and two verifies; check 25 s, suite 110 s under load 37); merge 3 of 3 since review 33, an overarching review is due
 - 2026-12-10 drive: merged task/night-tune (pi final review applied; check 36 s, suite 76 s; unlit-black's wording revised in the milestone, slice/night and D-DN5S); merge 1 of 3 since review 34, which runs on f4058807..2d673a31
+- 2026-12-10 drive: merged close/night-tune (task closed; L-RJ3X, L-FH5G, L-T5XY, B-FTZB, B-DO4C); started slice/night step 5 (the GPU never-darker check) and fix/review-34
