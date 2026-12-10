@@ -137,7 +137,8 @@ pub struct UiColourContent {
 /// The colours of the parts of a UI window besides its backing: its text; its border and the line a
 /// separator node draws; its title bar, and that of the window the player last used; a button at
 /// rest, under the pointer and held down; the grip that resizes a window the script sized, likewise;
-/// and the scrollbar of a sized window whose contents overflow it, its track and its grip at rest,
+/// the edge of such a window, which resizes it too, under the pointer and held down (at rest it is
+/// the border); and the scrollbar of a sized window whose contents overflow it, its track and its grip at rest,
 /// under the pointer and held down.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -153,6 +154,8 @@ pub struct WindowColoursContent {
     pub resize_grip: UiColourContent,
     pub resize_grip_hovered: UiColourContent,
     pub resize_grip_pressed: UiColourContent,
+    pub resize_edge_hovered: UiColourContent,
+    pub resize_edge_pressed: UiColourContent,
     pub scrollbar: UiColourContent,
     pub scrollbar_grab: UiColourContent,
     pub scrollbar_grab_hovered: UiColourContent,
@@ -161,7 +164,7 @@ pub struct WindowColoursContent {
 
 impl WindowColoursContent {
     /// Each part's name, as its key in the file, and its colour.
-    pub fn named(&self) -> [(&'static str, UiColourContent); 15] {
+    pub fn named(&self) -> [(&'static str, UiColourContent); 17] {
         [
             ("text", self.text),
             ("border", self.border),
@@ -174,6 +177,8 @@ impl WindowColoursContent {
             ("resize_grip", self.resize_grip),
             ("resize_grip_hovered", self.resize_grip_hovered),
             ("resize_grip_pressed", self.resize_grip_pressed),
+            ("resize_edge_hovered", self.resize_edge_hovered),
+            ("resize_edge_pressed", self.resize_edge_pressed),
             ("scrollbar", self.scrollbar),
             ("scrollbar_grab", self.scrollbar_grab),
             ("scrollbar_grab_hovered", self.scrollbar_grab_hovered),

@@ -32,6 +32,8 @@ local edge = { colour: [110, 110, 128], opacity_percent: 50 };
     resize_grip: { colour: blue, opacity_percent: 20 },
     resize_grip_hovered: { colour: blue, opacity_percent: 67 },
     resize_grip_pressed: { colour: blue, opacity_percent: 95 },
+    resize_edge_hovered: { colour: [26, 102, 191], opacity_percent: 78 },
+    resize_edge_pressed: opaque([26, 102, 191]),
     scrollbar: { colour: [5, 5, 5], opacity_percent: 53 },
     scrollbar_grab: opaque([79, 79, 79]),
     scrollbar_grab_hovered: opaque([105, 105, 105]),

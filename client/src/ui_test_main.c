@@ -1,17 +1,20 @@
 /* The UI host's tests, headless, in every build:
-     ui-test <content dir> <crosshair-off dir> <crosshair-shape dir> <Luau's Compiler/src/Builtins.cpp>
-             <case.luau>...
+     ui-test <content dir> <crosshair-off dir> <crosshair-shape dir> <window-colours dir>
+             <Luau's Compiler/src/Builtins.cpp> <case.luau>...
    - first, that the core carries this test's C API digest;
    - the parts on their own: the pool, the triple buffer, the tree's lowering;
    - the script's environment: no global but `require`, and every built-in the compiler has a fast
      call for refused;
    - the base UI mod at every stage, drawn through Dear ImGui, its buttons clicked;
    - the crosshair drawn from the base look, and from the compiled sets of two mods that change it;
+   - the windows' style from the compiled set of a mod that colours every part of a window;
    - each case script, run by the host on its thread under the base limits until it does what
      its `-- expect:` line says (run_case);
    - under ASan, that nothing allocates outside the UI's block once it has started. */
 
+#include <float.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -629,6 +632,126 @@ static void test_crosshair(const char *off_dir, const char *shape_dir)
           "the off mod's crosshair is not drawn, aimed or not");
 }
 
+static ImVec4 style_colour_of(const float colour[4])
+{
+    return (ImVec4){ colour[0], colour[1], colour[2], colour[3] };
+}
+
+/* A part of a window as the look names it, and the style colour Dear ImGui draws it in. */
+typedef struct WindowPart {
+    const char *name;
+    ImGuiCol slot;
+    size_t offset;
+} WindowPart;
+
+#define WINDOW_PART(field, imgui_slot) { #field, imgui_slot, offsetof(MorkWindowColours, field) }
+static const WindowPart WINDOW_PARTS[] = {
+    WINDOW_PART(text, ImGuiCol_Text),
+    WINDOW_PART(border, ImGuiCol_Border),
+    WINDOW_PART(separator, ImGuiCol_Separator),
+    WINDOW_PART(title_bar, ImGuiCol_TitleBg),
+    WINDOW_PART(title_bar_focused, ImGuiCol_TitleBgActive),
+    WINDOW_PART(button, ImGuiCol_Button),
+    WINDOW_PART(button_hovered, ImGuiCol_ButtonHovered),
+    WINDOW_PART(button_pressed, ImGuiCol_ButtonActive),
+    WINDOW_PART(resize_grip, ImGuiCol_ResizeGrip),
+    WINDOW_PART(resize_grip_hovered, ImGuiCol_ResizeGripHovered),
+    WINDOW_PART(resize_grip_pressed, ImGuiCol_ResizeGripActive),
+    WINDOW_PART(resize_edge_hovered, ImGuiCol_SeparatorHovered),
+    WINDOW_PART(resize_edge_pressed, ImGuiCol_SeparatorActive),
+    WINDOW_PART(scrollbar, ImGuiCol_ScrollbarBg),
+    WINDOW_PART(scrollbar_grab, ImGuiCol_ScrollbarGrab),
+    WINDOW_PART(scrollbar_grab_hovered, ImGuiCol_ScrollbarGrabHovered),
+    WINDOW_PART(scrollbar_grab_pressed, ImGuiCol_ScrollbarGrabActive),
+};
+#undef WINDOW_PART
+constexpr size_t WINDOW_PART_COUNT = sizeof WINDOW_PARTS / sizeof WINDOW_PARTS[0];
+static_assert(WINDOW_PART_COUNT * sizeof(float[4]) == sizeof(MorkWindowColours), "every part of a window is listed");
+
+static const float *part_colour(const MorkUiLook *look, const WindowPart *part)
+{
+    return (const float *)((const char *)&look->window_colours + part->offset);
+}
+
+static bool same_colour(const float a[4], ImVec4 b)
+{
+    return a[0] == b.x && a[1] == b.y && a[2] == b.z && a[3] == b.w;
+}
+
+/* The window the edge test drags, and where its right edge is. */
+constexpr float EDGE_WINDOW_AT = 100.0f;
+constexpr float EDGE_WINDOW_SIDE = 300.0f;
+/* Frames enough for Dear ImGui to show a hovered edge, which it does after 0.04 s. */
+constexpr int EDGE_FRAMES = 8;
+
+/* One frame of a sized window with the mouse at its right edge, pressed or not: whether the
+   window's drawing holds `colour`. */
+static bool edge_frame(bool pressed, const float colour[4])
+{
+    ImGuiIO *io = igGetIO();
+    ImGuiIO_AddMousePosEvent(io, EDGE_WINDOW_AT + EDGE_WINDOW_SIDE, EDGE_WINDOW_AT + EDGE_WINDOW_SIDE * 0.5f);
+    ImGuiIO_AddMouseButtonEvent(io, 0, pressed);
+    igNewFrame();
+    igSetNextWindowPosEx((ImVec2){ EDGE_WINDOW_AT, EDGE_WINDOW_AT }, ImGuiCond_Always, (ImVec2){});
+    igSetNextWindowSize((ImVec2){ EDGE_WINDOW_SIDE, EDGE_WINDOW_SIDE }, ImGuiCond_Always);
+    igBegin("edge###edge-test", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+    ImU32 wanted = igColorConvertFloat4ToU32(style_colour_of(colour));
+    const ImVector_ImDrawVert *vertices = &igGetWindowDrawList()->VtxBuffer;
+    bool found = false;
+    for (int i = 0; i < vertices->Size && !found; i++) {
+        found = vertices->Data[i].col == wanted;
+    }
+    igEnd();
+    igRender();
+    imgui_take_textures();
+    return found;
+}
+
+/* A mod that colours every part of a window, none as the base does, reaches every style colour
+   the windows draw with: each slot holds the mod's colour once its look is the style, and a
+   window's edge is drawn in the mod's resize edge colours while hovered and while dragged. */
+static void test_window_colours(const char *mod_dir)
+{
+    MorkUiLook mod;
+    if (!load_look(mod_dir, &mod)) {
+        return;
+    }
+    for (size_t i = 0; i < WINDOW_PART_COUNT; i++) {
+        const float *ours = part_colour(&mod, &WINDOW_PARTS[i]);
+        check(!same_colour(ours, style_colour_of(part_colour(&base.look, &WINDOW_PARTS[i]))),
+              "the window colours mod gives the %s a colour of its own", WINDOW_PARTS[i].name);
+    }
+    ui_render_style(&mod);
+    ImGuiStyle *style = igGetStyle();
+    for (size_t i = 0; i < WINDOW_PART_COUNT; i++) {
+        check(same_colour(part_colour(&mod, &WINDOW_PARTS[i]), style->Colors[WINDOW_PARTS[i].slot]),
+              "the mod's %s colour is the style's", WINDOW_PARTS[i].name);
+    }
+    check(same_colour(mod.window_backing, style->Colors[ImGuiCol_WindowBg]), "the mod's backing is the style's");
+    check(style->DisabledAlpha == mod.disabled_opacity && mod.disabled_opacity != base.look.disabled_opacity,
+          "the mod's disabled opacity is the style's");
+    const float *hovered = mod.window_colours.resize_edge_hovered;
+    const float *pressed = mod.window_colours.resize_edge_pressed;
+    bool hover_drawn = false;
+    for (int frame = 0; frame < EDGE_FRAMES; frame++) {
+        hover_drawn = edge_frame(false, hovered);
+    }
+    check(hover_drawn, "a window's edge under the pointer is drawn in the mod's resize edge hovered colour");
+    bool press_drawn = false;
+    for (int frame = 0; frame < EDGE_FRAMES; frame++) {
+        press_drawn = edge_frame(true, pressed);
+    }
+    check(press_drawn, "a window's edge held down is drawn in the mod's resize edge pressed colour");
+    /* The mouse is let go away from any window, and the base look is the style again. */
+    ImGuiIO *io = igGetIO();
+    ImGuiIO_AddMouseButtonEvent(io, 0, false);
+    ImGuiIO_AddMousePosEvent(io, -FLT_MAX, -FLT_MAX);
+    igNewFrame();
+    igRender();
+    imgui_take_textures();
+    ui_render_style(&base.look);
+}
+
 /* Presses the button of `intent` the way the player's mouse would; what the frames asked for. */
 static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
 {
@@ -1064,11 +1187,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "the arguments are not text\n");
         return 2;
     }
-    constexpr int FIRST_CASE = 5;
+    constexpr int FIRST_CASE = 6;
     if (argc < FIRST_CASE) {
         fprintf(stderr,
-                "usage: %s <content dir> <crosshair-off dir> <crosshair-shape dir> <Luau's Compiler/src/Builtins.cpp> "
-                "<case.luau>...\n",
+                "usage: %s <content dir> <crosshair-off dir> <crosshair-shape dir> <window-colours dir> "
+                "<Luau's Compiler/src/Builtins.cpp> <case.luau>...\n",
                 argv[0]);
         return 2;
     }
@@ -1085,7 +1208,7 @@ int main(int argc, char **argv)
     }
     test_tree();
     test_globals();
-    test_builtins(argv[4]);
+    test_builtins(argv[5]);
     test_types(argv[1]);
     test_base_mod();
     for (int i = FIRST_CASE; i < argc; i++) {
@@ -1093,6 +1216,7 @@ int main(int argc, char **argv)
     }
     test_screen_text_backing();
     test_crosshair(argv[2], argv[3]);
+    test_window_colours(argv[4]);
     test_no_allocation_after_start();
     test_draw_heap_floor();
     char more[LINE_BYTES];

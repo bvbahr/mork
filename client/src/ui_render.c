@@ -46,10 +46,9 @@ static ImVec4 style_colour(const float colour[4])
     return (ImVec4){ colour[0], colour[1], colour[2], colour[3] };
 }
 
-/* The windows' look, the look's alone: the backing, whose colour each line of the window's own
-   text has too at its own opacity (screen_text.h), the colours of every part a window of the
-   script's draws, and the opacity of what cannot be pressed. */
-static void set_style(const MorkUiLook *look)
+/* The look's alone: the backing's colour is each line of the window's own text's too, at its own
+   opacity (screen_text.h). */
+void ui_render_style(const MorkUiLook *look)
 {
     ImGuiStyle *style = igGetStyle();
     ImVec4 *colours = style->Colors;
@@ -66,6 +65,10 @@ static void set_style(const MorkUiLook *look)
     colours[ImGuiCol_ResizeGrip] = style_colour(parts->resize_grip);
     colours[ImGuiCol_ResizeGripHovered] = style_colour(parts->resize_grip_hovered);
     colours[ImGuiCol_ResizeGripActive] = style_colour(parts->resize_grip_pressed);
+    /* Dear ImGui draws a window's edge in its separator's hovered and held colours while the edge
+       resizes it; a separator node is never dragged, so these are the edge's alone. */
+    colours[ImGuiCol_SeparatorHovered] = style_colour(parts->resize_edge_hovered);
+    colours[ImGuiCol_SeparatorActive] = style_colour(parts->resize_edge_pressed);
     colours[ImGuiCol_ScrollbarBg] = style_colour(parts->scrollbar);
     colours[ImGuiCol_ScrollbarGrab] = style_colour(parts->scrollbar_grab);
     colours[ImGuiCol_ScrollbarGrabHovered] = style_colour(parts->scrollbar_grab_hovered);
@@ -100,7 +103,7 @@ bool ui_render_configure(const MorkUiLook *look)
         return false;
     }
     io->FontDefault = font;
-    set_style(look);
+    ui_render_style(look);
     /* Every glyph is baked now, at the one size and density the text is drawn at (the window is not
        high-DPI, so its density is 1), so the atlas is whole before the first frame and never grows
        in play, whatever a script writes: a codepoint outside the set marks the glyph index, which
