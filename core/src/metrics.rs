@@ -7,7 +7,7 @@
 //! lies between them, and a budget is judged on the upper one.
 
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::time::Duration;
 
 /// Buckets per doubling of the value, as a power of two: a bucket spans at most 1/64 of the values
@@ -166,13 +166,16 @@ impl Histogram {
         self.buckets[bucket_of(micros)].fetch_add(1, Relaxed);
         self.total_micros.fetch_add(micros, Relaxed);
         self.max_micros.fetch_max(micros, Relaxed);
-        self.count.fetch_add(1, Relaxed);
+        // Last, and releasing the adds before it: a reader that sees the count sees its micros.
+        self.count.fetch_add(1, Release);
     }
 
     /// The running totals, read in place: two loads. A duration another thread is recording may be
-    /// in one and not yet the other.
+    /// in the micros and not yet the count, never the reverse, so a reader that waits for the count
+    /// to grow takes every duration's micros with it or before it.
     pub fn totals(&self) -> Totals {
-        Totals { micros: self.total_micros.load(Relaxed), count: self.count.load(Relaxed) }
+        let count = self.count.load(Acquire);
+        Totals { micros: self.total_micros.load(Relaxed), count }
     }
 
     pub fn snapshot(&self) -> Distribution {
@@ -191,8 +194,9 @@ impl Histogram {
 
     /// Forgets everything counted, so that what follows is counted on its own: a measured window's
     /// start. It allocates nothing and takes no lock, so a duration recorded by another thread while
-    /// it runs may be kept in part (its bucket but not its total, or the reverse); the thread that
-    /// clears records nothing meanwhile, and a window of hundreds of durations does not feel one.
+    /// it runs may be kept in part (any of its bucket, its total and its count, and not the others),
+    /// and the count stay one off the buckets' sum for the window; the thread that clears records
+    /// nothing meanwhile, and a window of hundreds of durations does not feel one.
     pub fn clear(&self) {
         for bucket in &self.buckets {
             bucket.store(0, Relaxed);

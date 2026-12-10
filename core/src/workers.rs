@@ -237,8 +237,10 @@ impl Pool {
         }
     }
 
-    /// Forgets how long jobs have run so far, so that a measured window counts its own
-    /// (`Histogram::clear`).
+    /// Forgets how long jobs have run so far, so that a test's measurement counts its own
+    /// (`Histogram::clear`). A live core clears its timings through `Timings::clear`, which takes the
+    /// frames' running totals again with them.
+    #[cfg(test)]
     pub fn clear_timings(&self) {
         for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting] {
             histogram.clear();

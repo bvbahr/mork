@@ -1409,10 +1409,14 @@ impl CoreApi {
         (taken, self.profiles.path(taken))
     }
 
-    /// What the profile taken at `taken` says, made by `cause` with `gpu` drawing, its figures
-    /// `gpu_trail` frames late. The frame under way is marked as the one the profile is written in.
-    pub fn profile(&self, cause: MorkProfileCause, gpu: &str, gpu_trail: u32, taken: Duration) -> String {
+    /// Marks the frame under way as the one a profile is written in (`Timings::mark_capture`).
+    pub fn mark_capture(&self) {
         self.timings.mark_capture();
+    }
+
+    /// What the profile taken at `taken` says, made by `cause` with `gpu` drawing, its figures
+    /// `gpu_trail` frames late.
+    pub fn profile(&self, cause: MorkProfileCause, gpu: &str, gpu_trail: u32, taken: Duration) -> String {
         let content = self.actors.held().map(|(identity, _)| identity);
         let maker = profile::Maker { cause, gpu, gpu_trail, content, taken };
         profile::text(&maker, self.timings, self.pool)

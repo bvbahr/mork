@@ -187,14 +187,14 @@ impl MorkTiming {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkRecent {
     /// The whole frames in the window: each that began at most the window's length before the frame
-    /// under way, which is not whole yet and is not among them.
+    /// under way, which is not whole yet and is not among them. A frame a profile was written in is
+    /// left out, here and in every figure below: its stall is the capture's, not the game's.
     pub frames: u32,
     /// Of those, the frames in which the timing counted anything: the GPU's timed frames, as its
-    /// timer drops a result that is late. A frame a profile was written in is never counted: its
-    /// stall is the capture's.
+    /// timer drops a result that is late.
     pub counted: u32,
-    /// From the first of the frames beginning to the frame under way beginning, in microseconds: the
-    /// wall time the frames took, which `frames` over it is the frame rate of.
+    /// The wall time the frames took, in microseconds: from the first of them beginning to the frame
+    /// under way beginning, less the time of the frames left out. `frames` over it is the frame rate.
     pub span_us: u64,
     /// The microseconds the timing counted in a counted frame, on average and at most.
     pub mean_us: u64,
@@ -202,12 +202,16 @@ pub struct MorkRecent {
 }
 
 /// One frame's row: when the frame began, and what each timing counted in it. All zero is an empty
-/// row, as the process block is zeroed before the rows are placed in it.
+/// row, as the process block is zeroed before the rows are placed in it. In C's order, what the
+/// recent figures walk each frame first, so the walk reads the fewest cache lines it can.
+#[repr(C)]
 #[derive(Debug, Default)]
 pub struct FrameRow {
     /// When the frame began, in microseconds on the client's monotonic clock: the reading its frame
     /// interval is measured from.
     start_us: AtomicU64,
+    /// Whether a profile was written in the frame: its stall is the capture's, not the game's.
+    capture: AtomicBool,
     /// By timing code: the microseconds counted, as its histogram counts them (`metrics::micros`),
     /// and how many durations made them.
     micros: [AtomicU32; MORK_TIMINGS],
@@ -220,8 +224,6 @@ pub struct FrameRow {
     live_bytes: AtomicI64,
     /// The process's resident bytes as the client last read them, in this frame or one before it.
     resident_bytes: AtomicU64,
-    /// Whether a profile was written in the frame: its stall is the capture's, not the game's.
-    capture: AtomicBool,
 }
 
 impl FrameRow {
@@ -374,18 +376,24 @@ impl FrameRing {
         let now = self.row(under_way).start_us.load(Relaxed);
         let whole = under_way.min(self.rows.len() as u64 - 1);
         let mut totals = [0; MORK_TIMINGS];
-        let (mut frames, mut span_us) = (0, 0);
+        let (mut frames, mut span_us, mut captured_us) = (0, 0, 0);
+        // The start of the frame after the one read: a frame lasts until it.
+        let mut next_us = now;
         for frame in (under_way - whole..under_way).rev() {
             let row = self.row(frame);
-            let since = now.saturating_sub(row.start_us.load(Relaxed));
+            let start_us = row.start_us.load(Relaxed);
+            let since = now.saturating_sub(start_us);
             if since > window_us {
                 break;
             }
-            frames += 1;
-            span_us = since;
+            let lasted = next_us.saturating_sub(start_us);
+            next_us = start_us;
             if row.capture.load(Relaxed) {
+                captured_us += lasted;
                 continue;
             }
+            frames += 1;
+            span_us = since - captured_us;
             for ((recent, total), timing) in out.iter_mut().zip(&mut totals).zip(timings) {
                 let (micros, count) = row.cell(*timing);
                 if count > 0 {
@@ -424,9 +432,21 @@ struct Taken {
 }
 
 impl Taken {
-    /// Keeps `now` and returns what was kept before.
-    fn swap(&self, now: Totals) -> Totals {
-        Totals { micros: self.micros.swap(now.micros, Relaxed), count: self.count.swap(now.count, Relaxed) }
+    /// What the totals `now` grew by since they were last taken, taken in turn only when their count
+    /// grew: micros read ahead of their count (`Histogram::totals`) wait for it, so every duration
+    /// enters a row whole, its micros at worst a frame before its count.
+    fn take(&self, now: Totals) -> Option<Totals> {
+        let earlier = Totals { micros: self.micros.load(Relaxed), count: self.count.load(Relaxed) };
+        let grown = now.since(earlier);
+        (grown.count > 0).then(|| {
+            self.store(now);
+            grown
+        })
+    }
+
+    fn store(&self, now: Totals) {
+        self.micros.store(now.micros, Relaxed);
+        self.count.store(now.count, Relaxed);
     }
 }
 
@@ -496,9 +516,7 @@ impl Timings {
     /// began at `start_ns`: what is counted from here on is the new frame's.
     pub fn begin_frame(&self, start_ns: u64, pool: &Pool) {
         for (timing, taken) in BETWEEN_FRAMES.into_iter().zip(&self.taken) {
-            let now = self.histogram(timing, pool).totals();
-            let counted = now.since(taken.swap(now));
-            if counted.count > 0 {
+            if let Some(counted) = taken.take(self.histogram(timing, pool).totals()) {
                 self.frames.add(timing, counted.micros, counted.count);
             }
         }
@@ -619,14 +637,15 @@ impl Timings {
 
     /// Forgets everything every timing has counted, the workers' and the frames' rows too, so that
     /// what follows is counted on its own: a measured window opens (`mork_core_timings_clear`), and
-    /// its rows and its summaries cover the same frames.
+    /// its rows and its summaries cover the same frames. A worker's job that finishes while it clears,
+    /// or before the window's first frame begins, may be in the summaries and in no row.
     pub fn clear(&self, pool: &Pool) {
         self.frames.clear();
         for timing in MorkTiming::ALL {
             self.histogram(timing, pool).clear();
         }
         for taken in &self.taken {
-            taken.swap(Totals::default());
+            taken.store(Totals::default());
         }
         // The process's heap is never cleared: the window's first row counts from here.
         self.heap_taken.swap(HeapCounts::now());
@@ -844,6 +863,61 @@ mod tests {
     }
 
     #[test]
+    fn the_rows_count_every_job_a_worker_finishes_while_the_frames_begin() {
+        const FRAMES: u64 = 20_000;
+        let timings = keeping(usize::try_from(FRAMES).expect("a usize") + 1);
+        let pool = Pool::new();
+        let meshing = pool.jobs().meshing;
+        let done = std::sync::atomic::AtomicBool::new(false);
+        // A job before the first frame is in no row, so the first begins before the worker.
+        timings.begin_frame(0, &pool);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut job = 0_u64;
+                while !done.load(Relaxed) {
+                    meshing.record(Duration::from_micros(job % 97 + 1));
+                    job += 1;
+                }
+            });
+            // The boundaries are some nanoseconds each: they begin once the worker is recording.
+            while meshing.totals().count == 0 {
+                std::hint::spin_loop();
+            }
+            for frame in 1..FRAMES {
+                timings.begin_frame(frame * 1000, &pool);
+            }
+            done.store(true, Relaxed);
+        });
+        // The worker has stopped: the last boundary takes all it counted.
+        timings.begin_frame(FRAMES * 1000, &pool);
+        let (micros, counts) = column(&timings, MorkTiming::MeshJob)
+            .into_iter()
+            .fold((0, 0), |(micros, counts), (cell, count)| (micros + cell, counts + u64::from(count)));
+        assert!(counts > 0, "the worker finished jobs while the frames began");
+        assert_eq!((micros, counts), (meshing.totals().micros, meshing.totals().count));
+    }
+
+    #[test]
+    fn every_timing_reaches_the_rows_one_way() {
+        let timings = Timings::default();
+        // The timings the core counts itself on the API thread (`record_pump`, `record_actors_pump`).
+        let cores_own = [MorkTiming::Pump, MorkTiming::ActorsPump];
+        for timing in MorkTiming::ALL {
+            let ways =
+                [timings.clients(timing).is_some(), cores_own.contains(&timing), BETWEEN_FRAMES.contains(&timing)];
+            assert_eq!(ways.into_iter().filter(|way| *way).count(), 1, "{timing:?}: {ways:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
+        // DESIGN.md's Memory states the rows' bytes from this.
+        assert_eq!(size_of::<FrameRow>(), 208);
+        assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
+        assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));
+    }
+
+    #[test]
     fn jobs_finished_between_two_boundaries_land_in_that_row_and_no_other() {
         let timings = keeping(8);
         let pool = Pool::new();
@@ -941,8 +1015,9 @@ mod tests {
     fn the_frame_a_profile_is_written_in_is_marked_and_passed_over_by_the_recent_figures() {
         let timings = keeping(8);
         let pool = Pool::new();
-        for frame in 0..4_u64 {
-            timings.begin_frame(frame * 10_000_000, &pool);
+        // Frames of 10 ms but the capture's, which stalls for another 10.
+        for (frame, start_ms) in [0_u64, 10, 30, 40].into_iter().enumerate() {
+            timings.begin_frame(start_ms * 1_000_000, &pool);
             if frame == 1 {
                 timings.mark_capture();
             }
@@ -951,8 +1026,8 @@ mod tests {
         }
         assert_eq!(
             recent(&timings, MorkTiming::Frame, 1000),
-            MorkRecent { frames: 3, counted: 2, span_us: 30_000, mean_us: 100, worst_us: 100 },
-            "the capture's frame is in the window, but its stall is not the game's"
+            MorkRecent { frames: 2, counted: 2, span_us: 20_000, mean_us: 100, worst_us: 100 },
+            "the capture's frame is in the window, but neither its stall nor its time is the game's"
         );
         let mut text = String::new();
         timings.write_rows(&mut text).expect("a string takes it");

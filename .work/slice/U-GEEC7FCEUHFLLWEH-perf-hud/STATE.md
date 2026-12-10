@@ -81,8 +81,14 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   profile has a column for every timing, its trail, and its last row marked.
 - Task 2, a play run (`scripts/window-play.sh`, base set, software render): the quit's profile names `gpu-trail 4`,
   has 247 rows and a column for all 20 timings, and each column that counted sums to its summary's count (pump 247,
-  worker-job and worker-latency 300, mesh-job 125, column-job 49, light-job 1, frame 247, gpu 242); its row under
-  way alone is marked the capture's.
+  worker-job and worker-latency 300, mesh-job 125, column-job 49, light-job 1, frame 247, gpu 242), as no job
+  finished after the last boundary: a quit's row under way holds none of those, which its summaries do; its row
+  under way alone is marked the capture's.
+- Task 2's review fixed: a worker's job recorded across a boundary enters the rows whole
+  (`the_rows_count_every_job_a_worker_finishes_while_the_frames_begin`, two threads, 20000 boundaries; the old boundary failed it in one run of three, the
+  fixed one in none of eight); every timing
+  reaches the rows one way (`every_timing_reaches_the_rows_one_way`); the capture's frame and its time are out of the
+  recent window's frames and span.
 - Task 3, the heap: `heap/src/lib.rs`'s test (an allocation and its free counted in the process);
   `capi/src/timings.rs`'s tests (an allocation shows in its frame's row and its free in the frame it is freed in; the
   resident bytes stay in the rows until the next reading); `capi/tests/c_api.rs`'s profile has the five heap columns
@@ -107,8 +113,8 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   us (p99 58368..58879) and `draw` mean 41469 us beside main a98ece9c's 47402 us (p99 70656..71679) and 46367 us;
   the process block 669568 bytes on main, 1274368 with 3600 rows kept
 - [ ] perf: the frames line walks the recent window once a frame for its three timings (`mork_core_recent_frames`
-  takes an array), reading of each row in the window its start and the three timings' cells, some three cache lines
-  of its 168 bytes: at 60 fps and the base set's 1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the
+  takes an array), reading of each row in the window its start, the capture's mark beside it, and the three timings'
+  cells, some three cache lines of its 208 bytes, the heap's counts last and not read: at 60 fps and the base set's 1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the
   bounds (65536 rows) some 12 MB, all of it in `draw`; until task 4 it is read every frame
 - [ ] perf: task 2, the frame's boundary (`frame_boundary::bench`, release, build host, one run): 61 ns p50, 77 ns
   p99 a boundary on the thread's CPU, six histograms' totals read and differenced and a row begun; the row grows to
@@ -116,7 +122,10 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
 - [ ] decision: a timing counted off the frame's calls (the workers' jobs, the edit shown) enters the rows as its
   histogram's running totals' growth between boundaries, so a job lands in the frame it finished in; a histogram
   keeps its count beside its buckets for it
-- [ ] decision: the frame a profile is written in is marked in its row, and the debug text's figures pass it over
+- [ ] decision: the frame a profile is written in is marked in its row, and the debug text's figures pass it over,
+  its time included, so the frame rate is the game's
+- [ ] decision: a histogram's count is its last write, released, and its running totals read the count first, so a
+  boundary that waits for the count to grow takes every job whole (review task 2, S1)
 - [ ] decision: the profile's GPU trail is the GPU timer's ring depth (`GPU_TIMER_RING`), which the client hands to
   `mork_core_write_profile`: a frame's times are read as its query comes round, that many frames later
 - [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
@@ -161,3 +170,5 @@ fixed in C, the line is recomputed every frame, and the resident bytes are read 
   boundary; the profile names the GPU's trail and marks the capture's row
 - 2026-12-10 task 3 done: the shipped client counts the Rust heap through `mork-heap`, each row holding the frame's
   allocations, frees and bytes, the live bytes and the resident bytes
+- 2026-12-10 task 2's review fixed (findings in the lead's scratchpad): S1 to S3, N1, N3 to N5 and N7 in code or
+  docs; N2 and N6 said where they hold; N8's figures are task 3's
