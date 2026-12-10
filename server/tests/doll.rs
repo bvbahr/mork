@@ -20,7 +20,7 @@ use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 use mork_core::world::coords::{ChunkPos, VOXEL_METRES};
 use mork_server::Server;
-use support::{ScriptedClient, start_server, wait_for};
+use support::{ScriptedClient, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
@@ -107,7 +107,7 @@ fn strike(
 #[test]
 fn two_watchers_see_a_place_and_a_break_start_on_the_tick_the_edit_lands_and_alike() {
     support::choose_content("test-doll");
-    let server = start_server(TICK_HZ, None);
+    let server = start_server_with(TICK_HZ, None, support::laying_desk);
     let mut builder = join(&server);
     let mut left = join(&server);
     let mut right = join(&server);
@@ -190,15 +190,16 @@ const ACROSS: std::ops::RangeInclusive<i32> = -2..=5;
 const AHEAD: std::ops::RangeInclusive<i32> = -6..=28;
 const HEADROOM: std::ops::RangeInclusive<i32> = 1..=4;
 
-/// Lays the floor; the top face of the floor voxel under the walker, where it stands.
+/// Lays the floor, on a server started on the laying desk (`support::laying_desk`); the top face of the
+/// floor voxel under the walker, where it stands.
 fn lay_floor(server: &Server, walker: &mut ScriptedClient) -> MorkPosition {
     let feet = walker.player().position.moved([0.0, -VOXEL_METRES / 2.0, 0.0]).expect("a short move");
     let [x, y, z] = feet.voxel();
     let layer = |up: i32| -> Vec<VoxelPos> {
         ACROSS.flat_map(|across| AHEAD.map(move |ahead| VoxelPos::new(x + across, y + up, z + ahead))).collect()
     };
-    support::fill(server, &layer(0), support::rock());
-    support::fill(server, &HEADROOM.flat_map(layer).collect::<Vec<_>>(), AIR);
+    support::lay(server, &layer(0), support::rock());
+    support::lay(server, &HEADROOM.flat_map(layer).collect::<Vec<_>>(), AIR);
     MorkPosition::of_voxel_centre([x, y, z]).moved([0.0, VOXEL_METRES / 2.0, 0.0]).expect("a short move")
 }
 
@@ -214,7 +215,7 @@ const HEIGHT_SLACK_METRES: f32 = 0.05;
 #[test]
 fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box() {
     support::choose_content("test-doll");
-    let server = start_server(TICK_HZ, None);
+    let server = start_server_with(TICK_HZ, None, support::laying_desk);
     let mut walker = join(&server);
     let mut watcher = join(&server);
     let floor = lay_floor(&server, &mut walker);
@@ -246,7 +247,7 @@ fn a_watcher_draws_the_standing_walkers_doll_on_its_floor_as_tall_as_its_box() {
 #[allow(clippy::float_cmp)] // a held phase and a full fade are exact, not near
 fn a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch() {
     support::choose_content("test-doll");
-    let server = start_server(TICK_HZ, None);
+    let server = start_server_with(TICK_HZ, None, support::laying_desk);
     let mut walker = join(&server);
     let mut watcher = join(&server);
     lay_floor(&server, &mut walker);

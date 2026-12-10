@@ -939,20 +939,52 @@ pub fn desk_requests_per_tick() -> u32 {
     server_content().world.desk_requests_per_tick
 }
 
-/// Sets every voxel of `voxels` to `block` on `server`, and returns once all of them are set. An edit is
-/// answered once the sim has applied it, so a caller waits a tick for each; the desk takes
-/// `desk_requests_per_tick` a tick, so that many callers at once fill each tick it has.
-pub fn fill(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
-    let callers = desk_requests_per_tick() as usize;
+/// What `ask` answers for each of `items`, in their order, asked of the desk by `callers` threads at
+/// once, each asking its share in turn. A request is answered at the sim's next tick, so a caller
+/// waits a tick for each; as many callers as the desk takes in a tick fill each tick it has.
+fn ask_together<T: Sync, R: Send>(callers: u32, items: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let share = items.len().div_ceil(callers as usize).max(1);
+    let ask = &ask;
     std::thread::scope(|scope| {
-        for part in voxels.chunks(voxels.len().div_ceil(callers).max(1)) {
-            scope.spawn(move || {
-                for &at in part {
-                    let _ = server.edit(at, block).expect("the edit is allowed");
-                }
-            });
-        }
+        let callers: Vec<_> =
+            items.chunks(share).map(|part| scope.spawn(move || part.iter().map(ask).collect::<Vec<_>>())).collect();
+        callers.into_iter().flat_map(|caller| caller.join().expect("a caller does not panic")).collect()
+    })
+}
+
+/// Sets every voxel of `voxels` to `block` on `server`, and returns once all of them are set, at
+/// the content's `desk_requests_per_tick` a tick.
+pub fn fill(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
+    ask_together(desk_requests_per_tick(), voxels, |&at| server.edit(at, block).expect("the edit is allowed"));
+}
+
+/// How many times the content's requests a tick the desk of a server started on `laying_desk`
+/// takes. A scenario that lays more voxels than what it judges needs paced at the content's desk,
+/// as a floor laid before a walk or a roof between the reads of the light under it, lays them in
+/// that fraction of the ticks; its ticks take as many more edits each, so the tick budget it holds
+/// is held under more work, not less. Twice, not more: more outran the clean roof's column
+/// deltas, which its client then fetched again as whole columns (the roof asserts it does not).
+const LAYING_DESK_FACTOR: u32 = 2;
+
+/// `content` with a desk that takes `LAYING_DESK_FACTOR` times its requests a tick, and room for
+/// them, for a server whose voxels are laid with `lay`.
+pub fn laying_desk(mut content: ServerContent) -> ServerContent {
+    content.world.desk_requests_per_tick *= LAYING_DESK_FACTOR;
+    content.capacity.operator_requests = content.capacity.operator_requests.max(content.world.desk_requests_per_tick);
+    content
+}
+
+/// `fill` on a server started on `laying_desk`, at the requests a tick its desk takes.
+pub fn lay(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
+    ask_together(desk_requests_per_tick() * LAYING_DESK_FACTOR, voxels, |&at| {
+        server.edit(at, block).expect("the edit is allowed")
     });
+}
+
+/// What `read` says of each of `items`, in their order, read as `fill` edits: a read of the
+/// server's state is a desk request too, so one read after another would cost a tick each.
+pub fn read_together<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    ask_together(desk_requests_per_tick(), items, read)
 }
 
 /// Makes the ground of the voxel columns `xs` by `zs` flat at `floor` on `server`, whose world no

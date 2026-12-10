@@ -29,10 +29,13 @@ base=$(content_dir base)
 # see a short one.
 short_view_distance=$(content_dir short-view-distance)
 
-# A scenario that fails must not leave its server, or the client it is to kill, behind.
+# A scenario that fails must not leave its server, the full server's that ends after the others
+# (below), or the client it is to kill, behind.
 server_pid=""
+full_pid=""
 killed_pid=""
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
+      [ -z "$full_pid" ] || kill "$full_pid" 2> /dev/null || true
       [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true' EXIT
 
 # Each client plays a player of its own, who trusts each new server it meets: a second session of
@@ -113,8 +116,9 @@ said=$(tr -d '\r' < "$mismatch_log")
 echo "ok: another digest stops the client first"
 
 # player_join (env.sh) returns once its player has joined, not on a `joined:` line an earlier run
-# left in the log: the log holds a join, and the player, a stand-in for the client, starts a second
-# late, as its path is found then, which the background command expands before it opens the log.
+# left in the log: the log holds a join, and the player, a stand-in for the client, starts late, after
+# player_join's first looks at the log, as its path is found then, which the background command
+# expands before it opens the log.
 # Run once, on Linux, as player_join starts the Linux client.
 if [ "$variant" = linux ]; then
     stale_log=$run_dir/client-stale.log
@@ -126,7 +130,7 @@ if [ "$variant" = linux ]; then
     # stopped as it exits.
     # shellcheck disable=SC2329,SC2034 # player_join calls client_binary and reads address
     (
-        client_binary() { sleep 1; echo "$late_player"; }
+        client_binary() { sleep 0.3; echo "$late_player"; }
         address=127.0.0.1:9
         player_join "$stale_log" 60 "$base"
         [ "$(cat "$stale_log")" = "joined: late" ] \
@@ -167,11 +171,13 @@ fi
 # A server of other content than the client's own is joined all the same: the client fetches the
 # server's shared content once, holds it, and plays on it; a second visit finds it in the client's
 # cache under that server's key and fetches nothing. This client loads no asset folder, so the
-# asset pack the content names that the client lacks is no reason to decline (cache task 5).
+# asset pack the content names that the client lacks is no reason to decline (cache task 5). Its
+# own content is the short view distance's, as the session scenarios', so a visit waits for few
+# chunks: the view distance is the client's own, not the server's.
 start_server fetched 2 "$(content_dir skewed)"
 for visit in first second; do
     # shellcheck disable=SC2086
-    timeout 60 $runner "$client" --content "$base" --player "$(player fetched)" --ticks 10 "$server_addr" \
+    timeout 60 $runner "$client" --content "$short_view_distance" --player "$(player fetched)" --ticks 10 "$server_addr" \
         > "$run_dir/client-fetched-$visit.log" 2>&1 \
         || { echo "FAIL: the $visit visit to a server of other content:" >&2; cat "$run_dir/client-fetched-$visit.log" >&2; exit 1; }
     grep -q '^visit-result OK' "$run_dir/client-fetched-$visit.log" \
@@ -187,7 +193,8 @@ grep -q '^content: sent 1 ' "$server_log" \
 echo "ok: a server of other content, fetched once"
 
 # A full server declines a second player while the first plays, and both logs say which capacity
-# was full, in the same words. The first then ends abruptly, as nothing else would end it.
+# was full, in the same words. The first then ends abruptly, as nothing else would end it. This
+# server's `timeout 60` (start_server's) spans the scenarios after this one too: it is stopped last.
 start_server full 2 "$(content_dir one-seat)"
 seated_log=$run_dir/client-seated.log
 # shellcheck disable=SC2086
@@ -210,10 +217,10 @@ killed_pid=""
 detail="every seat is taken: capacity.players is 1"
 grep -qF "decline detail: $detail" "$run_dir/client-full.log" \
     || { echo "FAIL: the client did not log which capacity was full:" >&2; cat "$run_dir/client-full.log" >&2; exit 1; }
-stop_server 2 0 1 1
-grep -qF "declined by the server for server_full: $detail" "$server_log" \
-    || { echo "FAIL: the server did not log which capacity was full:" >&2; cat "$server_log" >&2; exit 1; }
-echo "ok: full server"
+# The server ends once it counts the first's session lost, after the content's idle timeout: the
+# scenarios below run while it waits, and it is stopped and its log read after them.
+full_pid=$server_pid full_log=$server_log full_detail=$detail
+server_pid=""
 
 # Another server on the address of one the player trusted, with a key of its own: the client must
 # refuse it before joining, and tell the player both keys, in the very text each server's log gives
@@ -286,3 +293,11 @@ killed_pid=""
 run_client survivor --ticks 10
 stop_server 3 1 0 2
 echo "ok: abrupt ends"
+
+# The full server, which counted its first player's session lost while the scenarios above ran.
+server_pid=$full_pid server_log=$full_log
+full_pid=""
+stop_server 2 0 1 1
+grep -qF "declined by the server for server_full: $full_detail" "$server_log" \
+    || { echo "FAIL: the server did not log which capacity was full:" >&2; cat "$server_log" >&2; exit 1; }
+echo "ok: full server"

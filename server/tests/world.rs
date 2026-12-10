@@ -109,9 +109,8 @@ impl Scenario {
                 client.want(pos);
             }
         }
-        for pos in held_volume() {
-            self.truth.insert(pos, self.server.chunk_state(pos));
-        }
+        let server = &self.server;
+        self.truth.extend(support::read_together(&held_volume(), |&pos| (pos, server.chunk_state(pos))));
     }
 
     /// Pumps every client until each holds every chunk of the held volume as the server has it, and
@@ -190,8 +189,10 @@ impl Scenario {
         self.settle("the second edits");
         edits += self.edit_chunk_in_one_tick(held_volume()[0], 2);
         self.settle("the edits made within one tick");
-        for (pos, state) in &self.truth {
-            assert_eq!(self.server.chunk_state(*pos), *state, "the scenario's own books and the server disagree");
+        let books: Vec<_> = self.truth.iter().map(|(&pos, &state)| (pos, state)).collect();
+        let server = &self.server;
+        for (held, booked) in support::read_together(&books, |&(pos, booked)| (server.chunk_state(pos), booked)) {
+            assert_eq!(held, booked, "the scenario's own books and the server disagree");
         }
         let steady = self.steady_kbit();
         let (mut applied, mut refetches, mut differing) = (0, 0, 0);
@@ -673,12 +674,12 @@ mod roof {
         span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(x, z)))
     }
 
-    /// Sets the roof's layer to `block`, as many voxels a tick as the desk takes.
+    /// Sets the roof's layer to `block`, as many voxels a tick as the server's laying desk takes.
     fn lay_roof(server: &Server, block: u16) {
         let (first, last) = (-16 * RADIUS - ROOF_REACH, 16 * RADIUS + 15 + ROOF_REACH);
         let voxels: Vec<VoxelPos> =
             (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(x, ROOF_Y, z))).collect();
-        support::fill(server, &voxels, block);
+        support::lay(server, &voxels, block);
     }
 
     /// Pumps until the client holds the server's heights for every column it lights from, has drawn
@@ -693,8 +694,10 @@ mod roof {
         since: Instant,
         expected: Option<u64>,
     ) -> (u64, Duration) {
-        // Read once: each read waits for the sim's next tick, and the edits are all made by now.
-        let truth: Vec<_> = lit_from().map(|column| (column, server.column_state(column))).collect();
+        // Read once, together: each read waits for the sim's next tick, and the edits are all made
+        // by now.
+        let columns: Vec<_> = lit_from().collect();
+        let truth = support::read_together(&columns, |&column| (column, server.column_state(column)));
         let started = Instant::now();
         let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
         loop {
@@ -722,7 +725,7 @@ mod roof {
     }
 
     fn scenario(link: Option<LinkConditions>) {
-        let server = start_server(TICK_HZ, link);
+        let server = start_server_with(TICK_HZ, link, support::laying_desk);
         let mut client = ScriptedClient::start(link);
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
@@ -800,6 +803,15 @@ mod roof {
         );
         assert_tick_budget(&stats, TICK_HZ);
         assert!(kbit <= BURST_KBIT_LIMIT, "the roof streamed at {kbit} kbit/s");
+        if link.is_none() {
+            // A clean link loses nothing, so every edit reaches the client as its column's delta, and
+            // no column is fetched again: the laying desk lays no faster than the deltas keep up.
+            assert_eq!(world.column_refetches, 0, "a clean link's client fetched columns again");
+            assert_eq!(
+                world.column_edits_applied, stats.edits_applied,
+                "a clean link's client applied a delta for every edit"
+            );
+        }
         assert!(steady <= STEADY_KBIT_LIMIT, "a standing roof costs {steady} kbit/s");
     }
 
@@ -1586,9 +1598,9 @@ mod dig {
     /// and the heights of their columns. The server changes nothing meanwhile.
     fn settle(clients: &mut [ScriptedClient], server: &Server, touched: &BTreeSet<[i32; 3]>, what: &str) {
         let chunks: Vec<_> = touched.iter().map(|&[x, y, z]| ChunkPos::new(x, y, z)).collect();
-        // Read once: each read waits for the sim's next tick.
-        let truth: Vec<_> =
-            chunks.iter().map(|&pos| (pos, server.chunk_state(pos), server.column_state(pos.column()))).collect();
+        // Read once, together: each read waits for the sim's next tick.
+        let truth =
+            support::read_together(&chunks, |&pos| (pos, server.chunk_state(pos), server.column_state(pos.column())));
         let started = Instant::now();
         loop {
             let agreed = clients.iter_mut().all(|client| {
