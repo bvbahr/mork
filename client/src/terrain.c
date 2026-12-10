@@ -106,11 +106,15 @@ static const char *const TERRAIN_VS =
    (D-DN5S2O3ILYK6OQWP). Sky light is drawn at its level scaled by the sky's, in the sky light's hue,
    block light at its own in white, and the picture takes the brighter channel by channel: under
    white sky light that is the brighter level's, and a light colour of full value never darkens the
-   level. Where block light is at least the sky's level, no channel of the sky's can pass it, so its
-   brightness alone is drawn and the curve is evaluated once. Occlusion and the face's share then
-   scale the brightness by content's factors, which shade the face without changing the level. A
-   place of no light is black, and fog leaves it black (SKY_GLSL's `fade`). Colours are given in
-   linear terms, converted once (`light_of`, `sky_uniforms`); the target is sRGB. */
+   level. The curve is evaluated once where it can be: where block light is at least the sky's
+   level, no channel of the sky's can pass it, so its brightness alone is drawn in white; where
+   there is no block light, as nearly everywhere outdoors, the sky's alone in its hue; only between
+   the two are both drawn and compared. Real branches, as whole stretches of a frame take one way,
+   which a select would not spare the work of the other (measured, task/day). Occlusion and the
+   face's share then scale the brightness by content's factors, which shade the face without
+   changing the level. A place of no light is black, and fog leaves it black (SKY_GLSL's `fade`).
+   Colours are given in linear terms, converted once (`light_of`, `sky_uniforms`); the target is
+   sRGB. */
 static const char *const TERRAIN_FS =
     "#version 430\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
@@ -130,9 +134,13 @@ static const char *const TERRAIN_FS =
     "  float sky_level = v_light.x * sky.w;\n"
     "  float level = max(sky_level, v_light.y);\n"
     "  float bright = brightness(curve, level);\n"
-    "  vec3 light = v_light.y >= sky_level\n"
-    "    ? vec3(bright)\n"
-    "    : max(bright * sky_light.rgb, vec3(brightness(curve, v_light.y)));\n"
+    "  vec3 light = vec3(bright);\n"
+    "  if (v_light.y < sky_level) {\n"
+    "    light = bright * sky_light.rgb;\n"
+    "    if (v_light.y > 0.0) {\n"
+    "      light = max(light, vec3(brightness(curve, v_light.y)));\n"
+    "    }\n"
+    "  }\n"
     "  float open = mix(curve.z, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block, KINDS - 1u)].rgb;\n"
