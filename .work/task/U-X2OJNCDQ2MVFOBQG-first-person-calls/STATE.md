@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
@@ -52,3 +52,4 @@ Lead: run CI on the branch, merge, and take the Harvest records. The owner judge
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 the three calls implemented and tested; shots taken
+- 2026-12-10 phase execute → finalize
