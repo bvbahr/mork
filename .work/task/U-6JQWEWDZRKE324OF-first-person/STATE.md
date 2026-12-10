@@ -33,12 +33,13 @@ echo, so its strike runs from the click. The own row's feet are the server's; th
 
 
 ## Next
-the full suite, then CI on the branch (the lead pushes)
+CI on the branch (the lead pushes); then the owner's calls in Harvest
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - core/tests/first_person.rs sweeps pitch -90..90 by 5 degrees x idle, walk 1.5, run 4, 5 m/s, strafe, diagonal, backward, jump x no strike, break, place (52688 frames): nearest unhidden vertex 0.110 m (strafe, 20 degrees up, break frame 5) > FIRST_PERSON_CLEARANCE_METRES 0.1; the posed eye within 1e-4 m of the camera's vertical every frame; grounded idle soles within 3 cm of the ground at every pitch. Without a strike the nearest is 0.223 m (level). A strike aimed above 20 degrees up comes to 0.006 m (85 degrees): swept and reported, not held, an owner question
 - scripts/first-person.sh (in bundle-run and CI's Scenarios) draws the windowed client in software from the own eyes with --eyes PATH while the session holds: ahead (no body), down at -0.2 turns (both feet), walking at -0.22 forward (a stepping leg and the belly), digging and placing (the striking arm, shot 150-250 ms after a scripted build); shots http://10.11.1.15:8765/_/s/2iwyjgc4wu
+- mise run test at c65cab9e: 638 of 641 passed; mork-content::dolls' two cases lacked first_person in their dolls fixture (fixed, 2/2 pass), and mork-server::world a_join_among_seven_idle_players_misses_no_tick aborted under the host's load (the view distance did not open in time) and passes alone (6.9 s)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
