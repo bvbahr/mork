@@ -58,7 +58,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
     - `scenario::world` (ignored) printing every figure DESIGN lists.
     - `Traffic::sent_kbit_per_s_since` goes with the tests that compare its `u64`, so no rate over wall time is left to compare.
-    - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest).
+    - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest). The session's end waiting for its aborted reader is held by a core test of its own (`client.rs` `a_reader_aborted_while_it_runs_has_its_buffer_freed`), not by this one.
     - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its pinned target.
     - The `world` nextest override; the priority-10 override revisited.
     - The allowlist down to its "4a, then 6" section, which step 6 empties.
@@ -83,7 +83,8 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 - [ ] **7. Close-out.**
   - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it (recommended: judged by task/suite-stamp's first measured run of main after this slice's merges, and the close says the judgement is still pending if that run does not exist yet; a miss on deb15's first counted run goes to the owner's existing review (C4b); the other answers keep the slice open until a judged run of the final suite exists, which waits on the owner's powersave step; C4); `dev-proc check` passing with the decision's full set of refs; the step cues ("slice/test-shape's step N", "its PLAN.md") removed from the decisions, D-XZPKTZAKR3B25SHE's Context line on the state after step 6 with them, as the slice's PLAN goes at finalize.
   - Work (overarching review 33): once step 6 has landed, the "slice/test-shape's step N" cues go from D-XZPKTZAKR3B25SHE, D-CBCY4M2MH23FPM7A, D-NQZOY45L24TQMRQ7, D-4DCUEZRCVRYPM5K4, D-RST3TMLDWCF77PJZ and D-N7G7P7MV55V2NHX2, each sentence left in its state after step 6. The report gives the lead each sentence as it becomes, and the lead edits the records on main.
-  - Done when: none of those decisions names a test-shape step any more.
+  - Work (fix2-verify Nit 3): scripts/wall-check.sh's header says how the allowlist's entries go in the state step 6 leaves it, without "the step of slice/test-shape that removes it".
+  - Done when: none of those decisions, and no code, names a test-shape step any more.
 
 ## Risk to the suite budget, and how main stays green
 

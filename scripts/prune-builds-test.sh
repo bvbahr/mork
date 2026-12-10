@@ -165,14 +165,15 @@ fi
 # A dead output that a process still works in. The process says on one FIFO whether it got into its
 # folder, then reads another, which the script holds open and never writes, so it stays there until
 # the script stops it. The script opens both FIFOs both ways, which waits for no other end, and
-# gives up on the answer after a minute, so a process that never starts leaves nothing blocked.
+# gives up on the answer after a minute, so a process that never starts leaves nothing blocked. The
+# process keeps neither of the script's ends, so its read ends with the script, however it ends.
 busy=$(output "$work/busy" "$work/busy")
 in_busy=$work/in-busy
 busy_hold=$work/busy-hold
 mkfifo "$in_busy" "$busy_hold"
-# shellcheck disable=SC2034 # busy_hold_fd is only held open, as the hold
 exec {in_busy_fd}<> "$in_busy" {busy_hold_fd}<> "$busy_hold"
 (
+    exec {in_busy_fd}>&- {busy_hold_fd}>&-
     cd "$busy/cargo" || { echo out > "$in_busy"; exit 1; }
     echo in > "$in_busy"
     exec cat "$busy_hold"
