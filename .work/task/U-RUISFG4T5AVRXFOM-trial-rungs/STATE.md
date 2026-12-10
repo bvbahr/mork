@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -36,6 +36,7 @@ Criterion 3: the lead pushes the branch, runs CI and a pi review, marks review 2
 - Players trial on the reference machine, `mise run deploy U-X5SCOV2KF2G6VDXU trial-players` at ae0d0e23, exit 0 in 653 s, 11 rung runs, none void, others 0.3 to 1.1 %, every rung's figures read from world.sh's log: **the server limit holds at 24 players and not at 32, settled, bound by steady** (the steady send rate to the busiest player: 256 kbit/s at 24, at the budget; 271 to 280 at 32); tick p99 1.2 to 1.4 ms at 24 and 1.8 to 2.0 at 32 of 8, no load overruns or missed ticks; the report's join reads 4.9 to 5.3 s at every rung, one player included, not judged by this trial (owner, report).
 - Trials' logs: /tmp/claude-1002/s/904752232464/scratchpad/U-RUISFG4T5AVRXFOM/trials-ae0d0e23 on the build host (report.md under each run/trials/<trial>).
 - Suite at ae0d0e23: `mise run check` passes; the whole `mise run test` (unmeasured) passes, rust tests 626 passed, 2 skipped, measurement glue among its steps, 104 s of its 120 s, time not judged; measure-test.sh alone failed once in its deploy stand-in (a broken pipe in budget_run_measures, Harvest) and passed on rerun.
+- Merged to main f245969e (CI 48484772626 green; measure-test.sh passes on the merged tree). Review 24's sheet marked applied (both answers in).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -44,11 +45,11 @@ Criterion 3: the lead pushes the branch, runs CI and a pi review, marks review 2
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: drop B-TC6CGWP5ON2TKPVY (the unsynced frame gate fails trials at very high frame rates): the presenting allowance (D-5Z5Q2DZOX7OJWKY5) covers the 32 m misses it records (719 against 718.5 us)
-- [ ] learning: presenting a frame on the reference machine is a fixed cost per frame the GPU timer and the main thread's CPU leave out, about 1.1 ms on its Radeon through DRI_PRIME (the same at 32 m and 48 m) and about 310 us on its HD 530, so at high frame rates the frame interval is not a multiple of the work
-- [ ] backlog: budget_run_measures (scripts/budget.sh) pipes `bundle-run.sh --list` into `grep -q` under pipefail, so a producer that writes after grep has matched and exited takes SIGPIPE and the run is refused as not one of bundle-run.sh's runs (exit 2); seen once in measure-test.sh's deploy stand-in (bundle-run.sh line 29, printf: write error: Broken pipe), passed on rerun. A defect on main that can fail a real deploy
-- [ ] backlog (perf): the client reports 0 bytes of GPU memory on the reference machine's Radeon (radeonsi through DRI_PRIME; the view trial at every rung), so the gpu-memory budget is judged on a reading that measures nothing there
-- [ ] backlog (perf): the players trial's join reads 4.9 to 5.3 s at every rung on the reference machine, one player included, against the 5 s join budget, which that trial does not judge; whether the scenario's join is the budget's join is to be established
+- [x] backlog (dropped): drop B-TC6CGWP5ON2TKPVY (the unsynced frame gate fails trials at very high frame rates): the presenting allowance (D-5Z5Q2DZOX7OJWKY5) covers the 32 m misses it records (719 against 718.5 us)
+- [x] learning (L-OZNIB5CZTFPYQMXY): presenting a frame on the reference machine is a fixed cost per frame the GPU timer and the main thread's CPU leave out, about 1.1 ms on its Radeon through DRI_PRIME (the same at 32 m and 48 m) and about 310 us on its HD 530, so at high frame rates the frame interval is not a multiple of the work
+- [x] backlog (already fixed on main by fe34accd, budget_run_listed reads the list whole): budget_run_measures (scripts/budget.sh) pipes `bundle-run.sh --list` into `grep -q` under pipefail, so a producer that writes after grep has matched and exited takes SIGPIPE and the run is refused as not one of bundle-run.sh's runs (exit 2); seen once in measure-test.sh's deploy stand-in (bundle-run.sh line 29, printf: write error: Broken pipe), passed on rerun. A defect on main that can fail a real deploy
+- [x] backlog (perf, B-FMXAUQXJ4VPGVLQ7): the client reports 0 bytes of GPU memory on the reference machine's Radeon (radeonsi through DRI_PRIME; the view trial at every rung), so the gpu-memory budget is judged on a reading that measures nothing there
+- [x] backlog (perf, B-QXMC4MREPKVBUYV4): the players trial's join reads 4.9 to 5.3 s at every rung on the reference machine, one player included, against the 5 s join budget, which that trial does not judge; whether the scenario's join is the budget's join is to be established
 - perf: the gate that judges throughput runs, not the game: the presenting cost measured on the reference machine (Evidence) and the allowance set from it; no gap left in this unit
 
 ## Log
@@ -58,3 +59,4 @@ Criterion 3: the lead pushes the branch, runs CI and a pi review, marks review 2
 - 2026-12-10 review (pi): the refresh alone passes a frame limiter above the refresh; the frames.sh change withdrawn, the light-work gate held for the owner's call
 - 2026-12-10 owner (review 24, light-frame-gate = measured-allowance): presenting cost measured on the Radeon; frames.sh's unsynced gates take a 2,000 us presenting allowance (D-5Z5Q2DZOX7OJWKY5), proven by measure-test.sh
 - 2026-12-10 view and players trials on the reference machine's Radeon at ae0d0e23: view holds at 128 m (160 m unsettled, terrain-upload's worst frame), its 32 m rung passing; players holds at 24 (steady)
+- 2026-12-10 phase execute → finalize
