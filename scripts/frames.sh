@@ -21,8 +21,8 @@
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
-# refresh to judge by, its frames are judged against the work in them, which a throttled screen
-# would leave far behind.
+# refresh to judge by, its frames are judged against the work in them and what presenting adds,
+# which a throttled screen would leave far behind.
 #
 # A run on a real display needs MORK_DISPLAY; a run without one falls back to a software renderer,
 # which measures nothing of the GPU, so it is refused unless MORK_SOFTWARE_RENDER=1 asks for it
@@ -57,6 +57,11 @@ frames_untimed_percent_limit=5
 # How much slower than the refresh, or than the work in them, the frames may come at their median,
 # in tenths.
 frames_interval_tenths_limit=15
+# What presenting an unsynced frame may add to its interval beyond that, in microseconds: a cost per
+# frame that neither the GPU's timer nor the main thread's CPU counts, and that light work leaves larger
+# than the gate's share of it; set from the reference machine's measured cost with margin, and far
+# below the interval of a 120 fps frame limiter's cap (D-5Z5Q2DZOX7OJWKY5).
+frames_present_allowance_us=2000
 # An unsynced run whose work takes at most this much of a refresh, in tenths, must bring its frames
 # in at most this much of one: a wait on the refresh would hold them to a whole one.
 frames_unsynced_work_tenths=8
@@ -276,21 +281,28 @@ $frames_reported_on_work"
             frames_interval_us=$(frames_p50 frame-interval | awk '{ print $2 }')
             # The slower of the GPU's frame, its uploads included, and the main thread's.
             frames_work_us=$({ frames_p50 gpu; frames_p50 frame; } | awk '$2 > most { most = $2 } END { print most }')
-            awk -v us="$frames_interval_us" -v work="$frames_work_us" -v tenths="$frames_interval_tenths_limit" \
-                'BEGIN { exit !(us * 10 <= work * tenths) }' \
-                || frames_fail "frames came every $frames_interval_us us at their median, slower than $frames_interval_tenths_limit tenths of the $frames_work_us us of work in them"
-            # Work that leaves a refresh room for the wait shows whether the wait was off: the frames
-            # must then beat the refresh. Heavier work hides it, and the run says so.
-            if awk -v work="$frames_work_us" -v hz="$frames_refresh_hz" -v tenths="$frames_unsynced_work_tenths" \
-                'BEGIN { exit !(work * hz * 10 <= 1e6 * tenths) }'; then
-                awk -v us="$frames_interval_us" -v hz="$frames_refresh_hz" -v tenths="$frames_unsynced_interval_tenths" \
-                    'BEGIN { exit !(us * hz * 10 <= 1e6 * tenths) }' \
-                    || frames_fail "frames came every $frames_interval_us us at their median, not faster than a $frames_refresh_hz Hz refresh: the wait on it was not turned off"
-                echo "unsynced: frames beat the $frames_refresh_hz Hz refresh"
-            else
-                echo "unsynced: the $frames_work_us us of work fills most of a $frames_refresh_hz Hz refresh, so the frames cannot show the wait was off"
-            fi
+            frames_unsynced_gates "$frames_interval_us" "$frames_work_us" "$frames_refresh_hz"
         fi
     fi
     frames_held
+}
+
+# frames_unsynced_gates <interval us> <work us> <refresh Hz>: the gates an unsynced run's frames pass on
+# a real display, given the median frame interval and the work in a frame; each that does not fails the
+# run (frames_fail). The frames come within frames_interval_tenths_limit of their work plus what
+# presenting a frame may add (frames_present_allowance_us), so that a throttle, a frame limiter among
+# them, is caught however light the work; and work that leaves a refresh room for the wait must bring
+# them in faster than the refresh, which shows the wait was off.
+frames_unsynced_gates() {
+    awk -v us="$1" -v work="$2" -v tenths="$frames_interval_tenths_limit" -v present="$frames_present_allowance_us" \
+        'BEGIN { exit !(us * 10 <= work * tenths + present * 10) }' \
+        || frames_fail "frames came every $1 us at their median, slower than $frames_interval_tenths_limit tenths of the $2 us of work in them and $frames_present_allowance_us us of presenting"
+    # Heavier work hides the wait, and the run says so.
+    if awk -v work="$2" -v hz="$3" -v tenths="$frames_unsynced_work_tenths" 'BEGIN { exit !(work * hz * 10 <= 1e6 * tenths) }'; then
+        awk -v us="$1" -v hz="$3" -v tenths="$frames_unsynced_interval_tenths" 'BEGIN { exit !(us * hz * 10 <= 1e6 * tenths) }' \
+            || frames_fail "frames came every $1 us at their median, not faster than a $3 Hz refresh: the wait on it was not turned off"
+        echo "unsynced: frames beat the $3 Hz refresh"
+    else
+        echo "unsynced: the $2 us of work fills most of a $3 Hz refresh, so the frames cannot show the wait was off"
+    fi
 }
