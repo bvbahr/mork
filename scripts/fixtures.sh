@@ -37,9 +37,11 @@ export MORK_CONTENT
 MORK_ASSETS=$assets_dir
 export MORK_ASSETS
 # What made a set besides the pinned commits: every module of the generator, by name in byte order, then
-# the content naming the kinds, the pinned release the dolls come from, the pin itself, whose labels the
-# manifest records beside the commits, and node, whose floating point the expected values come from.
-# gen.mjs records them all.
+# the content naming the kinds, the pinned release the dolls come from, the pin itself, whose labels (each
+# line's tag) the manifest records beside the commits, and node, whose floating point the expected values
+# come from. gen.mjs records them all. The pin is hashed whole, so any edit to it, a comment or a space
+# included, remakes the set: on purpose, as a pin edit is rare and a rule that tells which edits count
+# would be one more place for the key to miss one.
 generator=$(cd "$here" && { find tools/fixtures -maxdepth 1 -name '*.mjs' -print0 | LC_ALL=C sort -z \
     | xargs -0 cat; cat "$MORK_CONTENT/actors.json" assets/skelly-release.json "$pin"; } \
     | sha256sum | cut -d' ' -f1)
