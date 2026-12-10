@@ -9,6 +9,7 @@ success_criteria:
   - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and tools/harness through scripts/env.sh#harness rather than adding a second way'
   - The fixtures run from a bundle on the reference machine (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
   - A first report from the reference machine and one from the owner's machine, side by side
+awaiting: owner
 ---
 
 # slice/limits
@@ -28,7 +29,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Left for the criteria: the owner's machine, by hand from mise run bundle's archive through a dert link, its results archive sent back and held by harness trial hold; harness trial compare on the two reports; the owner's answers on drive-calls/2026-12-10-trials. The reference machine's actors trial is in (Evidence).
+Awaiting the owner: run the actors trial (and trial-view; trial-players needs no display) on your Linux desktop from the bundle /home/agent2/scratch/mork/build/a2d3871ce67c/mork-bundle-85ccf750cb.tar.gz on deb15 (scp it; dert serves no .gz, B-DESVNV74LLHNZ2MQ): tar -xzf it, cd in, MORK_DISPLAY=:0 scripts/bundle-run.sh trial-actors; send back out/trials-<host>-<name>.tar.gz. Then: harness trial hold, harness trial compare against the reference machine's report, and the answers on drive-calls/2026-12-10-trials.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
