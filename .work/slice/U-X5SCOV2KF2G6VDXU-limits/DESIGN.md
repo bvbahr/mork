@@ -66,7 +66,8 @@ Why this order:
 - **view** second: it sets what "a stronger machine sees farther" means (D-CBCY's memory clause) and exercises
   memory, join time, meshing and terrain GPU together; every input exists.
 - **players** third: the shared-world milestone's tick and bandwidth; headless; the scenario machinery exists
-  (`walk_for`, `join_and_open`, `residency_settled`, `sent_kbit_per_s_since`, `tick_busy`).
+  (`support::world`'s `Crowd` phases, `join_and_open`, `residency_settled`, `support::busiest` for a connection's
+  bytes as a `Kbit`, `tick_busy`).
 
 Per trial, what is held steady and what the limit is:
 

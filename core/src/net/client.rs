@@ -75,7 +75,7 @@ async fn forget(shared: &Shared, link: &Link, address: SocketAddr) -> Result<(),
 /// What a server answers to a hello that claims `protocol_digest`, for a test to stand in for a
 /// client of another protocol: this core can speak no protocol but its own. It trusts any server,
 /// as a player of its own with no pins, so no shipped build has it.
-#[cfg(feature = "test-peers")]
+#[cfg(feature = "test-hooks")]
 pub async fn hello_with_digest(address: SocketAddr, protocol_digest: u64) -> Result<Message, Failure> {
     let endpoint = open_endpoint(
         &Link {
@@ -599,7 +599,10 @@ mod tests {
     use mork_test_support::{Scratch, thread_live_bytes};
 
     use super::*;
+    use crate::inbox::INBOX_BUFFERS;
     use crate::protocol::encode_shared_content_header;
+    use crate::world::ChunkPos;
+    use crate::world::store::ChunkState;
 
     /// A `SharedContent` frame of `payload`, as `fetch` reads it into its scratch.
     fn frame(payload: &[u8]) -> Vec<u8> {
@@ -652,5 +655,46 @@ mod tests {
         }
         let mut notes = CacheNotes::default();
         assert!(cache.load(announced, Some(server), &mut notes).is_ok(), "the content that loads is placed");
+    }
+
+    /// A reader aborted while it runs goes on to its next await, sending what it holds on the way.
+    /// The end of the session waits for it, so the answer it sends after the abort is in the channel
+    /// the end empties, and its inbox buffer comes back.
+    #[test]
+    fn a_reader_aborted_while_it_runs_has_its_buffer_freed() {
+        use std::future::Future;
+        use std::sync::Barrier;
+        use std::task::Poll;
+
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+        let (running, release) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+        let (to_session, events) = mpsc::channel(ANSWERS_AHEAD);
+        let reader = {
+            let (running, release) = (Arc::clone(&running), Arc::clone(&release));
+            async move {
+                let slot = to_session.reserve().await.expect("the session holds the channel");
+                // Blocked here, the reader is mid-poll when it is aborted, past any await.
+                running.wait();
+                release.wait();
+                let parcel = shared.inbox.put(&[1]);
+                assert!(parcel.is_some(), "a buffer is free");
+                let state = ChunkState { version: 1, hash: 0 };
+                slot.send(Event::ChunkState { pos: ChunkPos::new(0, 0, 0), state, parcel });
+                std::future::pending::<Result<(), Failure>>().await
+            }
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).build().expect("a runtime");
+        runtime.block_on(async {
+            let answers = Answers { task: Some(tokio::spawn(reader)), events };
+            running.wait();
+            let mut ending = std::pin::pin!(answers.end(shared));
+            let first = std::future::poll_fn(|context| Poll::Ready(ending.as_mut().poll(context))).await;
+            // Let go first, so that a failure leaves no reader blocked.
+            release.wait();
+            assert!(first.is_pending(), "the end waits for the aborted reader to end");
+            ending.await;
+        });
+        let free = std::iter::from_fn(|| shared.inbox.put(&[0])).count();
+        assert_eq!(free, INBOX_BUFFERS, "every buffer is free once the session has ended");
     }
 }

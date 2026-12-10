@@ -262,7 +262,7 @@ fn owned_threads_allocations() -> (u64, u64) {
 }
 
 #[test]
-fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads_and_grow_no_network_heap() {
+fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     name_server_groups();
     registers(Group::Sim, threads::SIM);
     registers(Group::Generation, threads::GENERATION);
@@ -497,7 +497,7 @@ const FETCHES_A_ROUND: usize = 4;
 /// connection adds to the client's net runtime is printed, as no event orders quinn's frees
 /// (D-NQZOY45L24TQMRQ7).
 #[test]
-fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
+fn a_join_fetches_the_content_once_and_the_joins_after_take_it_from_the_cache() {
     name_server_groups();
     let server = start_server_of(FETCHED, |content| content);
     let payload = server.served.payload().len();
@@ -547,7 +547,7 @@ fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
 /// kept per fetch, far above what those frees leave over, so that the payload stays shared, never
 /// copied, until a measured run compares the figure.
 #[test]
-fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap() {
+fn serving_content_allocates_nothing_on_the_sim_and_generation_threads() {
     name_server_groups();
     let server = start_server_of(FETCHED, |content| content);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");

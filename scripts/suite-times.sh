@@ -2,7 +2,8 @@
 # The Rust tests' times of a suite run against main's (D-XZPKTZAKR3B25SHE):
 # `suite-times.sh <junit>`, the report test.sh's rust tests step wrote, held against those of main's
 # last CI runs that passed, up to five, as Markdown on stdout (`harness suite-times`), which ci.yml
-# writes to its job summary and its log.
+# writes to its job summary and its log. The shared world's tests show against their pinned targets
+# too, which test.sh holds them to on CI.
 # Main's reports are the `junit-linux` artifacts ci.yml keeps; a run that kept none, as runs before
 # the artifact did not, or whose artifact expired, is left out and said so in the log. Any other
 # failure to read main's runs leaves them out too, and is said in the summary as well, and fails the
@@ -52,7 +53,7 @@ for run in $runs; do
         unread+=("main's run $run, which gh could not download: $(<"$said")")
     fi
 done
-harness suite-times "$junit" "${against[@]}"
+harness suite-times .config/test-targets.txt "$junit" "${against[@]}"
 [ "${#unread[@]}" -gt 0 ] || exit 0
 printf '\nLeft out, unread:\n\n'
 for what in "${unread[@]}"; do

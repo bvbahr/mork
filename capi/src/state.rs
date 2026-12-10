@@ -1181,13 +1181,6 @@ impl CoreApi {
         self.shared.ignore_ticks(ignore);
     }
 
-    /// How many answers have waited for an inbox buffer, so that a test can wait for the reader to
-    /// have filled the inbox (`Shared::parks_waited`).
-    #[cfg(feature = "test-inputs")]
-    pub fn parks_waited(&self) -> u64 {
-        self.shared.parks_waited()
-    }
-
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)

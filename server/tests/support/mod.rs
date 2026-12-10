@@ -53,6 +53,7 @@ use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
 mod ledger;
+pub mod world;
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
@@ -782,11 +783,6 @@ impl ScriptedClient {
         self.core().ignore_ticks(ignore);
     }
 
-    /// How many answers have waited for a buffer of the core's inbox, read without a pump.
-    pub fn parks_waited(&mut self) -> u64 {
-        self.core().parks_waited()
-    }
-
     pub fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
         unsafe { CoreApi::of(self.core) }
@@ -1181,29 +1177,44 @@ pub fn generation_work(stats: &ServerStats) -> String {
 /// The wall clock of the tick's work is reported, not judged: beside the scenario's own clients it
 /// counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6).
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
-    assert_eq!(
-        stats.busy_cpu.count(),
-        stats.ticks,
-        "the sim thread's CPU went unread on some ticks: {}",
-        tick_busy(stats)
-    );
-    let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
-    assert!(p99 <= limit, "tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats));
-    if cfg!(not(debug_assertions)) {
-        assert_sim_never_waited(stats);
-    }
+    let broken = tick_budget_broken(stats, tick_hz);
+    assert!(broken.is_empty(), "{}", broken.join("; "));
 }
 
-/// No load the sim waited for and no tick skipped (owner, 2026-12-08). The threads keep ahead of the
-/// loads: the content's loads a tick across its generation threads, each a chunk's generation,
-/// well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer
-/// (`Queue::push`), though it may wait for an answer a thread is already building. The generation
-/// queue's lock, when the sim sends a load (`Jobs::push`), has no bound of its own: `missed_ticks`
-/// catches it only when a tick ends a whole period late. The desk never makes the sim wait:
-/// `Desk::serve` takes it with a `try_lock` and replies under that hold.
-fn assert_sim_never_waited(stats: &ServerStats) {
-    assert_eq!(stats.load_overruns, 0, "the sim waited for loads the threads had not finished: {}", tick_busy(stats));
-    assert_eq!(stats.missed_ticks, 0, "the sim skipped ticks: {}", tick_busy(stats));
+/// What of the tick budget (`assert_tick_budget`) the ticks of a server ticking at `tick_hz` broke,
+/// each said whole.
+pub fn tick_budget_broken(stats: &ServerStats, tick_hz: u32) -> Vec<String> {
+    let mut broken = Vec::new();
+    if stats.busy_cpu.count() != stats.ticks {
+        broken.push(format!("the sim thread's CPU went unread on some ticks: {}", tick_busy(stats)));
+    }
+    let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
+    if p99 > limit {
+        broken.push(format!("tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats)));
+    }
+    if cfg!(not(debug_assertions)) {
+        broken.extend(sim_waited(stats));
+    }
+    broken
+}
+
+/// Each load the sim waited for and each tick skipped, which no tick may have (owner, 2026-12-08).
+/// The threads keep ahead of the loads: the content's loads a tick across its generation threads,
+/// each a chunk's generation, well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes
+/// before every answer (`Queue::push`), though it may wait for an answer a thread is already
+/// building. The generation queue's lock, when the sim sends a load (`Jobs::push`), has no bound of
+/// its own: `missed_ticks` catches it only when a tick ends a whole period late. The desk never makes
+/// the sim wait: `Desk::serve` takes it with a `try_lock` and replies under that hold.
+fn sim_waited(stats: &ServerStats) -> Vec<String> {
+    let waited = [
+        (stats.load_overruns, "loads the sim waited for, which the threads had not finished"),
+        (stats.missed_ticks, "ticks the sim skipped"),
+    ];
+    waited
+        .into_iter()
+        .filter(|&(count, _)| count > 0)
+        .map(|(count, what)| format!("{count} {what}: {}", tick_busy(stats)))
+        .collect()
 }
 
 /// A server on a free local port with the given tick rate and link conditions.

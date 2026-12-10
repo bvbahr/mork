@@ -30,6 +30,7 @@
 # - On CI (MORK_CI=1, which ci.yml sets), every step but the drawn ones is held to
 #   CI_TEST_BUDGET_SECONDS. A shared runner's speed swings the software-drawn steps most, by half a
 #   minute, and a budget that trips on that blocks merges without saying anything about the suite.
+#   The shared world's suite tests are held each to its own target too (.config/test-targets.txt).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -147,7 +148,7 @@ harness stamp begin "$run_dir/rust-tests.stamp" test $$
 rust_tests() {
     local status=0
     cargo nextest run --workspace --cargo-quiet --profile suite --tool-config-file "mork:$nextest_config" || status=$?
-    [ ! -s "$junit" ] || harness suite-times "$junit"
+    [ ! -s "$junit" ] || harness suite-times .config/test-targets.txt "$junit"
     return "$status"
 }
 step "rust tests" rust_tests
@@ -173,5 +174,7 @@ if [ "${MORK_CI:-0}" = 1 ]; then
     echo "the suite took $budget_spent s of the $whole_budget s it is held to on the build host"
     budget_hold "the suite but its drawn steps" "$budget_spent_undrawn" \
         "${CI_TEST_BUDGET_SECONDS:?CI_TEST_BUDGET_SECONDS is set in mise.toml}"
+    # The shared world's tests, each against its target, which is in seconds of CI's runner.
+    harness suite-targets .config/test-targets.txt "$junit"
 fi
 # Off CI, the run is judged when it exits (suite_judge).

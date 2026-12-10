@@ -52,15 +52,16 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
 - [x] **4c. Races.** Terrain waits on the server having sent every answer the centre's want is owed (`chunks_served`), which is stronger than the conditioner's count DESIGN named and needs no link latency: the answers and the refusals share one ordered stream. The inbox test waits on the core's count of answers that waited for a buffer (`Shared::parks_waited`, test builds only).
   - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the server's served count; `leaving_while_answers_…` on the core's `parks_waited`; prune-builds-test.sh's FIFO.
   - Done when: they leave the allowlist.
-- [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**
+- [x] **5. `support::world`, `world::crowd` and `world::viewer`.** Each done-when has its evidence in STATE; the release smoke run was first at bb63ffdb, and again at b2a132e6 after the review's fixes changed the scenario's walk check and figures. The dig's clean and lossy tests stay: the crowd's build phase holds neither the clients' agreement on every chunk, nor a settle per round, nor a lossy link. The targets are held by `harness suite-targets` in test.sh on CI, beside the 105 s hold, as the summary step fails no job (`continue-on-error`, step 3); `suite-times` shows them. The inbox test went: its one leak a plant could reach, the reader's channel left unfreed, it did not see, and the core test above it does.
   - Work:
     - First, a prototype of the two tests run on CI. Their time target is set from that run, 1.5 × its time, pinned in a tracked file `suite-times` reads and written here; it moves only in a reviewed commit with its reason (C4). The median of main's last 5 runs is shown beside it, not gated.
     - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
     - `scenario::world` (ignored) printing every figure DESIGN lists.
-    - `Traffic::sent_kbit_per_s_since` goes with the tests that compare its `u64`, so no rate over wall time is left to compare.
-    - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest).
-    - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its pinned target.
-    - The `world` nextest override; the priority-10 override revisited.
+    - `Traffic::sent_kbit_per_s_since` goes with the tests that compare its `u64`, so no rate over wall time is left to compare outside `measure`: `players_trial::steady_kbit`, slice/limits' trial, still computes its own from `Traffic`'s bytes and `.age`, marked `measure`, beside the core's `Traffic::sent_kbit_per_s`.
+    - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest). The session's end waiting for its aborted reader is held by a core test of its own (`client.rs` `a_reader_aborted_while_it_runs_has_its_buffer_freed`), not by this one.
+    - `suite-times` printing the phases and crowd's and viewer's targets, and `suite-targets` failing CI's run when either is over its pinned target (.config/test-targets.txt).
+    - The `world` nextest override; the priority-10 override revisited: it stays, as without it core's tests started beside the viewer's join on CI. Crowd and viewer start first, one at a time (STATE, Evidence).
+    - The three allocation tests renamed for what they hold, the lead's word (STATE, Harvest).
     - The allowlist down to its "4a, then 6" section, which step 6 empties.
     - The `measure` marker in the wall check (the owner's answer on drive-calls/2026-12-10-test-shape-markers), with its plant in wall-check-test.sh: put on `players_limit`'s nine lines as comments with no change to the trial, which leave the allowlist's heading of their own, and on `scenario::world`'s readings.
     - The decision gains the ref `server/tests/support/world.rs`.
@@ -82,8 +83,9 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
   - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded; the timer's first run is in Evidence.
 - [ ] **7. Close-out.**
   - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it (recommended: judged by task/suite-stamp's first measured run of main after this slice's merges, and the close says the judgement is still pending if that run does not exist yet; a miss on deb15's first counted run goes to the owner's existing review (C4b); the other answers keep the slice open until a judged run of the final suite exists, which waits on the owner's powersave step; C4); `dev-proc check` passing with the decision's full set of refs; the step cues ("slice/test-shape's step N", "its PLAN.md") removed from the decisions, D-XZPKTZAKR3B25SHE's Context line on the state after step 6 with them, as the slice's PLAN goes at finalize.
-  - Work (overarching review 33): once step 6 has landed, the "slice/test-shape's step N" cues go from D-XZPKTZAKR3B25SHE, D-CBCY4M2MH23FPM7A, D-NQZOY45L24TQMRQ7, D-4DCUEZRCVRYPM5K4, D-RST3TMLDWCF77PJZ and D-N7G7P7MV55V2NHX2, each sentence left in its state after step 6. The report gives the lead each sentence as it becomes, and the lead edits the records on main.
-  - Done when: none of those decisions names a test-shape step any more.
+  - Work (overarching review 33): once step 6 has landed, the "slice/test-shape's step N" cues go from D-XZPKTZAKR3B25SHE, D-CBCY4M2MH23FPM7A, D-NQZOY45L24TQMRQ7, D-4DCUEZRCVRYPM5K4, D-RST3TMLDWCF77PJZ and D-N7G7P7MV55V2NHX2, each sentence left in its state after step 6. The report gives the lead each sentence as it becomes, and the lead edits the records on main. The branch's own cues go with them (overarching review 34, finding 11): `scripts/wall-check.sh`'s header ("until the step of slice/test-shape that removes it") and `.config/wall-windows.txt`'s ("its PLAN.md"), which, once step 6 has emptied the list, name what the list is for without the slice.
+  - Work (fix2-verify Nit 3): scripts/wall-check.sh's header says how the allowlist's entries go in the state step 6 leaves it, without "the step of slice/test-shape that removes it".
+  - Done when: none of those decisions, and no code, names a test-shape step any more.
 
 ## Risk to the suite budget, and how main stays green
 
@@ -93,13 +95,15 @@ On CI the undrawn steps take 77 to 80 s of their 105 s hold, and the whole suite
 |---|---|
 | 2 | none |
 | 3 | adds only the junit write and the summary, read in the counted rust tests step in milliseconds |
-| 4a to 4c | shorten spans and remove sleeps (2 s, 1.1 s, 150 ms), so they lower it |
+| 4a to 4c | shorten spans and remove sleeps (2 s, 1.1 s, 150 ms); on CI the rust tests still rose 8 s, two meshing tests slower beside busier neighbours (STATE, Evidence) |
 | 5 | replaces five eight-client setups with two setups (about 55 test-seconds over seven tests today) |
 | 6 | runs outside the suite |
 
-The one risk is step 5's tests becoming the Rust step's critical path. The prototype on CI sets their target before the merge, the two tests run side by side, and a test that misses its target splits again before it merges. CI's 105 s hold stays as the tripwire throughout.
+The one risk is step 5's tests becoming the Rust step's critical path. The prototype on CI sets their target before the merge, the two tests run one at a time, and a test that misses its target splits again before it merges. CI's 105 s hold stays as the tripwire throughout.
 
-No budget loses its check: the release limits stay asserted, in the existing tests from 4a and in `world::crowd` and `world::viewer` from step 5, until step 6 judges them as figures. They hold when `world` is deployed, as today; nothing runs them per merge (R2-9).
+The release limits stay asserted, in the existing tests from 4a and in `world::crowd` and `world::viewer` from step 5, until step 6 judges them as figures. They hold when `world` is deployed, as today; nothing runs them per merge (R2-9).
+
+One budget loses its check for a while: the rate ceilings, steady 256 and burst 8,000 kbit/s. Until step 5 the tests it replaces compared `sent_kbit_per_s_since`'s `u64` against them in every build; from step 5 a rate over wall time is a `Kbit`, which nothing compares, so `world::crowd`, `world::viewer` and `scenario::world` print them as figures that nothing judges until step 6's `scenarios judge` holds them. Keeping them asserted would take a comparable rate back, the one thing the decision's type rules out, for a span of one step. A stream that grows past its ceiling in that span shows in the printed figures, and step 6's first judged run catches it.
 
 Main stays green because each step merges only on a green dispatched CI run. Steps 2 and 4 remove the known flakes before step 5's larger change.
 

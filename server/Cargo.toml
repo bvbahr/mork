@@ -14,7 +14,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"
 
 [dev-dependencies]
 # The clients that misbehave, which the scenarios hold the server against.
-mork-core = { path = "../core", features = ["test-peers"] }
+mork-core = { path = "../core", features = ["test-hooks"] }
 # The scenario tests drive the client's core through the same calls the C client makes, and read
 # what each drawn figure is composed from.
 mork-capi = { path = "../capi", features = ["test-inputs"] }
