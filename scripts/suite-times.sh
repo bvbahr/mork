@@ -14,8 +14,18 @@ shopt -s inherit_errexit
 [ "$#" -eq 1 ] || { echo "usage: suite-times.sh <junit>" >&2; exit 2; }
 [ -s "$1" ] || { echo "suite-times: no report at $1: the rust tests did not run" >&2; exit 1; }
 junit=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-# gh names the repository after the checkout's remote.
 cd "$here"
+# gh names the repository after a remote that fetches from GitHub, which a clone that fetches from
+# elsewhere and only pushes there (a pushurl) has none of: GH_REPO, when the host does not set it,
+# names the first GitHub repository among the remotes' URLs, push URLs included.
+if [ -z "${GH_REPO:-}" ]; then
+    while read -r _ url; do
+        if [[ $url =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
+            export GH_REPO=${BASH_REMATCH[1]%.git}
+            break
+        fi
+    done < <(git config --get-regexp '^remote\..*\.(push)?url$' || true)
+fi
 main_reports=$run_dir/main-junit
 rm -rf "$main_reports"
 mkdir -p "$main_reports"
