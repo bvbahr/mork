@@ -41,6 +41,7 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 - CI run 48594637170 on d1c4a121 (task/hand): linux success, windows success
 - review fixes, keys: unit-test kit_keys_checks (a key past the joined kit, the code 0 and an unbound key choose nothing; 29 checks, 0 failed); client-test.sh hand-past-the-kit (--hand 8 against the base kit of 4: the client logs 'walk: slot 8 is past this world's kit of 4 slots: the hand stays' and reports OK, the server counts the session clean)
 - review fixes, server: pilot.rs a_refused_input_chooses_no_hand_as_it_makes_no_build (no room and too far: the choice is not kept); the sim asserts a seat holds its actor and character together instead of dropping a hand; protocol encode and keys.rs state why a hand never overflows and what guards the key codes
+- after the review fixes: mise run check passes; mise run test passes (726 tests, 726 passed, 5 skipped; unit-test 29 checks 0 failed; client-test hand-past-the-kit ok; 72 s of 120 s); CI run 48598444534 on cb3d9c84: linux success, windows success
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
