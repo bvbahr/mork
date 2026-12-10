@@ -20,8 +20,9 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 
 - [ ] A review of the revised DESIGN.md; the owner's sheet: day-length, unlit-black, cone-shadows, criteria-wording
 - [x] 1. day (tracer); merges once day-length and unlit-black are answered
-- [ ] 2. kit (tracer)
-- [ ] 3. glow (tracer); then the demo, the client manual, the note and the direction review
+- [x] 2. kit (tracer); merged a2437ca4 (CI 48488545529), closed ab7c37a9
+- [ ] 3. glow (tracer), in two child units: task/glow (U-5DWCWPASYBQVMSTS, the core half, in review) and task/glow-draw
+  (U-RPLKHXZCGF4SVGVI, the draw half); then the demo, the client manual, the note and the direction review
 - [ ] 4. hand
 - [ ] 5. check
 - [ ] 6. beam (once cone-shadows is answered)
