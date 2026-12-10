@@ -1426,17 +1426,19 @@ pub unsafe extern "C" fn mork_core_timings_clear(core: *mut MorkCore) -> MorkRes
     unsafe { enter(core, |api| api.clear_timings()) }
 }
 
-/// Begins a frame: what the timings count from here on is the new frame's row, the oldest row kept
-/// being taken over, until the next call. A client calls it once a frame, after it records the frame
-/// interval that ends the frame before, so a row holds its frame's interval to the next.
+/// Begins a frame that began at `start_ns`, in nanoseconds on the client's monotonic clock: what the
+/// timings count from here on is the new frame's row, the oldest row kept being taken over, until the
+/// next call. A client calls it once a frame, after it records the frame interval that ends the
+/// frame before, and passes the reading that interval ends at, so a row holds its frame's interval
+/// to the next and the rows' starts are the intervals' own.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
 #[must_use = "an error means the frame's timings are counted in the frame before"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_frame_begin(core: *mut MorkCore) -> MorkResult {
+pub unsafe extern "C" fn mork_core_frame_begin(core: *mut MorkCore, start_ns: u64) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.begin_frame()) }
+    unsafe { enter(core, |api| api.begin_frame(start_ns)) }
 }
 
 /// What each of the `count` timings whose `MorkTiming` codes are in `timings` counted over the whole

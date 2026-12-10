@@ -1882,17 +1882,19 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     let block = Block::new();
     let (result, core) = block.init();
     assert_eq!(result, MorkResult::Ok);
+    // Frames begun 10 ms apart on the client's clock.
     for frame in 1..=3_u64 {
         // SAFETY: the handle is live.
-        assert_eq!(unsafe { mork_core_frame_begin(core) }, MorkResult::Ok);
+        assert_eq!(unsafe { mork_core_frame_begin(core, frame * 10_000_000) }, MorkResult::Ok);
         // SAFETY: the handle is live.
         assert_eq!(unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, frame * 1000) }, MorkResult::Ok);
     }
     // SAFETY: the handle is live.
-    assert_eq!(unsafe { mork_core_frame_begin(core) }, MorkResult::Ok);
+    assert_eq!(unsafe { mork_core_frame_begin(core, 40_000_000) }, MorkResult::Ok);
     let (result, frames) = recent(core, MorkTiming::Frame, 60_000);
     assert_eq!(result, MorkResult::Ok);
     assert_eq!((frames.frames, frames.counted, frames.mean_us, frames.worst_us), (3, 3, 2, 3));
+    assert_eq!(frames.span_us, 30_000, "the frames' starts are those the client gave");
     assert_eq!(recent(core, MorkTiming::Gpu, 60_000).1.counted, 0, "nothing was timed on the GPU");
     let (result, untouched) = recent(core, MorkTiming::Frame, 60_000);
     assert_eq!(result, MorkResult::Ok);
@@ -1907,17 +1909,15 @@ fn the_frames_are_counted_a_row_each_and_summed_up_over_a_recent_window() {
     assert_eq!(recent_of(core, &[], 1000).0, MorkResult::BadArgument, "none");
     let asked = MorkTiming::Frame as u32;
     // SAFETY: a null `out` is the error under test.
-    assert_eq!(
-        unsafe { mork_core_recent_frames(core, &raw const asked, 1, 1000, null_mut()) },
-        MorkResult::BadArgument
-    );
+    let unwritable = unsafe { mork_core_recent_frames(core, &raw const asked, 1, 1000, null_mut()) };
+    assert_eq!(unwritable, MorkResult::BadArgument);
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_timings_clear(core) }, MorkResult::Ok);
     assert_eq!(recent(core, MorkTiming::Frame, 60_000).1, MorkRecent::default(), "cleared with the timings");
     assert_eq!(shutdown(core), MorkResult::Ok);
     assert_eq!(recent(core, MorkTiming::Frame, 1000).0, MorkResult::BadArgument, "a core shut down");
     // SAFETY: a handle shut down is the error under test.
-    assert_eq!(unsafe { mork_core_frame_begin(core) }, MorkResult::BadArgument);
+    assert_eq!(unsafe { mork_core_frame_begin(core, 50_000_000) }, MorkResult::BadArgument);
 }
 
 /// `mork_core_write_profile` for `cause` into a path buffer of `capacity`: its result, the path and
@@ -1953,7 +1953,7 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     let frames = 5_u64;
     for frame in 1..=frames {
         // SAFETY: the handle is live.
-        assert_eq!(unsafe { mork_core_frame_begin(core) }, MorkResult::Ok);
+        assert_eq!(unsafe { mork_core_frame_begin(core, frame * 16_666_667) }, MorkResult::Ok);
         // SAFETY: the handle is live.
         let recorded = unsafe { mork_core_record_timing(core, MorkTiming::Frame as u32, frame * 1_234_000) };
         assert_eq!(recorded, MorkResult::Ok);

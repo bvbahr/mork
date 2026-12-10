@@ -1364,9 +1364,9 @@ impl CoreApi {
         Ok(self.timings.summary(timing, self.pool))
     }
 
-    /// Begins a frame: what is counted from here on is its row's.
-    pub fn begin_frame(&self) -> MorkResult {
-        self.timings.begin_frame();
+    /// Begins a frame that began at `start_ns`: what is counted from here on is its row's.
+    pub fn begin_frame(&self, start_ns: u64) -> MorkResult {
+        self.timings.begin_frame(start_ns);
         MorkResult::Ok
     }
 

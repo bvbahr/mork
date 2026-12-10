@@ -206,7 +206,8 @@ pub struct MorkRecent {
 /// row, as the process block is zeroed before the rows are placed in it.
 #[derive(Debug, Default)]
 pub struct FrameRow {
-    /// When the frame began, in microseconds on the core's clock (`clock::now_ns`).
+    /// When the frame began, in microseconds on the client's monotonic clock: the reading its frame
+    /// interval is measured from.
     start_us: AtomicU64,
     /// By timing code: the microseconds counted, as its histogram counts them (`metrics::micros`),
     /// and how many durations made them.
@@ -374,9 +375,10 @@ impl Timings {
         }
     }
 
-    /// Begins a frame's row: what is counted from here on is the new frame's.
-    pub fn begin_frame(&self) {
-        self.frames.begin(clock::now_ns() / 1000);
+    /// Begins the row of a frame that began at `start_ns`: what is counted from here on is the new
+    /// frame's.
+    pub fn begin_frame(&self, start_ns: u64) {
+        self.frames.begin(start_ns / 1000);
     }
 
     /// What each of `timings` counted over the recent window, frame by frame, into `out` by place.
@@ -640,7 +642,7 @@ mod tests {
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(1));
         assert_eq!(column(&timings, MorkTiming::Frame), [], "no frame has begun");
         for frame in 1..=5 {
-            timings.begin_frame();
+            timings.begin_frame(frame * 1_000_000);
             timings.record_clients(MorkTiming::Frame, Duration::from_micros(frame * 100));
             timings.record_clients(MorkTiming::Gpu, Duration::from_micros(frame));
             timings.record_clients(MorkTiming::Gpu, Duration::from_micros(frame));
@@ -655,7 +657,7 @@ mod tests {
         let timings = keeping(64);
         let pool = Pool::new();
         for frame in 0..40_u64 {
-            timings.begin_frame();
+            timings.begin_frame(frame * 16_666_667);
             timings.record_clients(MorkTiming::Frame, Duration::from_nanos(frame * 123_456 + 999));
             timings.record_clients(MorkTiming::FrameInterval, Duration::from_nanos(16_666_667));
         }
@@ -673,13 +675,13 @@ mod tests {
     fn clearing_the_timings_clears_the_rows() {
         let timings = keeping(4);
         let pool = Pool::new();
-        timings.begin_frame();
+        timings.begin_frame(1000);
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(5));
-        timings.begin_frame();
+        timings.begin_frame(2000);
         timings.clear(&pool);
         assert_eq!(column(&timings, MorkTiming::Frame), []);
         assert_eq!(recent(&timings, MorkTiming::Frame, 1000), MorkRecent::default());
-        timings.begin_frame();
+        timings.begin_frame(3000);
         timings.record_clients(MorkTiming::Frame, Duration::from_micros(7));
         assert_eq!(column(&timings, MorkTiming::Frame), [(7, 1)], "a frame after the clear starts afresh");
     }

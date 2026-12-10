@@ -780,8 +780,9 @@ static void frame(void)
     }
     app.frames++;
     app.frame_start_ns = start;
-    /* After the interval, so a frame's row holds its interval to the next. */
-    if (mork_core_frame_begin(core) != MorkResult_Ok) {
+    /* After the interval, so a frame's row holds its interval to the next, and from the interval's
+       own reading, so the rows' starts and the intervals are one clock's. */
+    if (mork_core_frame_begin(core, start) != MorkResult_Ok) {
         fprintf(stderr, "the core would not begin a frame\n");
         app.core_failed = true;
         sapp_request_quit();
