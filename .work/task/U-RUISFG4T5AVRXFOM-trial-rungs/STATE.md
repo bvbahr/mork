@@ -26,20 +26,14 @@ Out: running the trials on the reference machine (the lead's, after merge); the 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held on criterion 2 for the owner's call on the light-work gate. The players fix (criterion 1) is in; left for it: CI on the branch (the lead's), then the players trial on the reference machine after merge.
-The call: the view trial's 32 m rung failed frames.sh's unsynced gate on the reference machine's HD 530, frames every 887 us at their median against 575 us of work, over the 15 tenths (862 us) the gate allows, though every budget held. Judging such light work by the refresh alone (frames beating 9 tenths of it) was tried and withdrawn on review: a run of 575 us of work capped by a driver limiter at 120 fps on a 60 Hz screen (about 8,333 us a frame) would pass it, which the ratio gate fails; not every throttle holds frames to a refresh or past.
-Options, the recommendation first:
-1. (recommended) A bounded, measured allowance for presenting a frame beside the ratio: frames within 15 tenths of their work plus a fixed allowance in microseconds, set from the presenting cost measured on the reference machine (about 310 us at 32 m on the HD 530; about 240 us, 719 against 479, on the earlier one) with margin, and kept as a number of record. It passes the 32 m rung and still fails the 120 fps cap by thousands of microseconds; it holds for the standing frame scenario and the trials alike, one rule.
-2. The view trial's rungs start higher on this machine, where the work outgrows the presenting cost. It changes no gate, but it moves the trial's rungs by the machine, and how high is itself a guess per GPU: a faster GPU meets the same miss at its own floor rung, so the trial would not find its floor there.
-3. Accept beating the refresh as the throughput rule for light work (what this branch first did): simplest, and true to D-NBONQOCRU2UWE2FN's throughput bullet as written, but a frame limiter above the refresh would pass as valid throughput.
+Criterion 2, the owner's answer (2026-12-10, review 24's sheet drive-calls/2026-12-10-review-24.ask.json, light-frame-gate = measured-allowance): frames.sh's unsynced gate passes frames within 15 tenths of their work plus a bounded presenting allowance in microseconds, measured on the reference machine's Radeon (DRI_PRIME=1, the GPU the budgets are judged on) with margin and kept as a number of record; a test shows a 120 fps driver cap on a 60 Hz screen still fails it. Then the view and players trials on rob1 (mise run deploy U-X5SCOV2KF2G6VDXU trial-view, trial-players), then mark the sheet applied. The players fix is merged (49003f7c).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1 (players): world.sh pipes world-test through env.sh's `libtest_lines`, which ends libtest's `test <name> ... ` announcement where a test's output (or its result) follows it. logs.rs `a_players_rung_reads_from_the_log_world_sh_writes` reads the reference machine's own players line from that log shape (tick p99 73, steady 79, join 5.28 s, verdict holds, judged Holds) and shows the unended shape is not read; measure-test.sh proves `libtest_lines` on libtest's shape, a quiet test's result and the summary left alone. Locally, the release world-test (`build.sh linux --bundle`) run with `--nocapture --test-threads 1 --ignored players_limit`, MORK_TRIAL_PLAYERS=1, through `libtest_lines`: exit 0, `test players_limit ...`, then `players: 1 seated, ...` and `trial: holds` each at their line's start (world.sh itself waited on a host other agents held at 93 % CPU, so the binary ran through the same pipe without the wait).
 - Criterion 2 (view): held for the owner's call (Next); nothing changed for it here.
 - Suite: `mise run check` and scripts/measure-test.sh pass on this commit (the players fix alone); the whole `mise run test` (unmeasured) passed on the earlier tree that also held the withdrawn frames.sh change: rust tests 584 passed, 2 skipped, the suite 101 s of its 120 s, time not judged.
+- Criterion 1 merged to main 49003f7c (CI 48477382437 green on the branch merged with the reconciled main, linux and windows; pi reviewed).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
