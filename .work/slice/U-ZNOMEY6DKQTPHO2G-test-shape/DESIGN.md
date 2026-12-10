@@ -82,8 +82,9 @@ The owner's concern (chat, 2026-12-10) is that a rule alone won't hold, because 
   | `synthetic` | an `Instant::now()` used only as the origin of synthetic instants |
   | `count` | a count no clock decides, read after the event that ends it: a wall statistic's samples (link.rs's `busy_wall.count() == ticks`), or events of a stepped run (sim.rs's `load_overruns`, the loads the sim waited for) |
   | `report` | C only, which has no `Wall`: a reading that is only printed |
+  | `measure` | from step 5: a reading of a measurement, which judges on the reference machine and asserts nothing in the suite: `players_limit`'s nine lines (as comments, the trial unchanged) and `scenario::world`'s figures |
 
-  The owner chose pacer-check for question 7, so there is no `ceiling`. Rust has no marker yet for a wall statistic that is only printed (support's `tick_busy`, step 5's `scenario::world`): the owner's open question on `players_limit` (a `measure` marker or not) decides it, in step 5.
+  The owner chose pacer-check for question 7, so there is no `ceiling`, and the `measure` marker for `players_limit` (drive-calls/2026-12-10-test-shape-markers), which step 5 adds to the check and uses for its own measured scenario. Support's printed `tick_busy` takes whichever of `measure` or a helper's exemption step 5 finds fits.
 
   Until steps 4 and 5 remove them, the known outcome-deciding windows are listed in `.config/wall-windows.txt`, which the check accepts. Criterion 2 includes that list being empty (R1-15).
 
