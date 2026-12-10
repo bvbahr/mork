@@ -33,6 +33,9 @@
       // jab's 90 ms wind-up and out over as long at the end of its recovery. The jab strikes with the left
       // fist, so the left shoulder takes the pitch the spine leaves.
       action: { bone: 'spine', fade_ms: 90, aim: { breaking: 'upperArm.L', placing: 'upperArm.L' } },
+      // Seen from its own eyes the doll draws no neck and no head, which the eye sits in; the chest, the arms
+      // and the legs stay in view below the eye.
+      first_person: { hides: ['neck', 'head'] },
     },
   },
   actors: {

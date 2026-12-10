@@ -15,8 +15,8 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub use crate::content::{
-    ActionAimContent, ActionContent, Airborne, ClipName, DollContent, LowerBodyContent, PITCH_SHARES_PERCENT,
-    PitchContent, PitchSharesContent, RoleMap, RoleMapFields,
+    ActionAimContent, ActionContent, Airborne, ClipName, DollContent, FirstPersonContent, LowerBodyContent,
+    PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap, RoleMapFields,
 };
 
 use super::arena::Arena;
@@ -228,6 +228,13 @@ impl Action<'_> {
     }
 }
 
+/// How the doll is drawn seen from its own eyes (`FirstPersonContent`): for each bone of the rig, whether it is
+/// collapsed to its joint, the eye's bone and every bone below a hidden one among them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FirstPerson<'a> {
+    pub hidden: &'a [bool],
+}
+
 #[derive(Clone, Copy)]
 pub struct Doll<'a> {
     pub name: &'a str,
@@ -242,6 +249,8 @@ pub struct Doll<'a> {
     pub pitch: Pitch<'a>,
     /// How a build plays over the walk.
     pub action: Action<'a>,
+    /// How it is drawn seen from its own eyes.
+    pub first_person: FirstPerson<'a>,
 }
 
 impl<'a> Doll<'a> {
@@ -256,6 +265,7 @@ impl<'a> Doll<'a> {
         let lower_body = read_lower_body(files, &resolved.body, &doll_content.lower_body)?;
         let pitch = read_pitch(arena, files, &resolved.body, &doll_content.pitch)?;
         let action = read_action(arena, files, &resolved.body, &clips, &doll_content.action)?;
+        let first_person = read_first_person(arena, files, &resolved.body, eye, &doll_content.first_person)?;
         Ok(Self {
             name: arena.str(&files.name)?,
             parts,
@@ -266,6 +276,7 @@ impl<'a> Doll<'a> {
             lower_body,
             pitch,
             action,
+            first_person,
         })
     }
 
@@ -299,9 +310,28 @@ impl<'a> Doll<'a> {
     /// Where the eye is in `pose`, `bones` being room for the rig's bone transforms.
     pub fn eye_in(&self, pose: PoseRef<'_>, bones: &mut [BoneXform]) -> Vec3 {
         forward_kinematics(&self.rig.body, pose.root, pose.rot, bones);
-        let BoneXform { r, t } = bones[self.eye.bone];
-        let at = mul_mv(&r, &self.eye.at);
-        [at[0] + t[0], at[1] + t[1], at[2] + t[2]]
+        self.posed_eye(bones)
+    }
+
+    /// Where the eye is in the doll's frame, posed by `bones`, its bones' transforms.
+    pub fn posed_eye(&self, bones: &[BoneXform]) -> Vec3 {
+        bones[self.eye.bone].apply(&self.eye.at)
+    }
+
+    /// Collapses each bone the first person hides to its joint as `bones` pose it: every point it carries lands on
+    /// that one point, so its triangles have no area and nothing of it is drawn.
+    pub fn hide_for_first_person(&self, bones: &mut [BoneXform]) {
+        for ((bone, xform), _) in self
+            .rig
+            .body
+            .bones
+            .iter()
+            .zip(bones.iter_mut())
+            .zip(self.first_person.hidden)
+            .filter(|(_, hidden)| **hidden)
+        {
+            *xform = BoneXform { r: [0.0; 9], t: xform.apply(&bone.head) };
+        }
     }
 }
 
@@ -509,6 +539,40 @@ fn read_action<'a>(
         aim_breaking: aim("breaking", breaking)?,
         aim_placing: aim("placing", placing)?,
     })
+}
+
+/// The first person's hidden bones found in the rig: each named a bone of it, the eye's bone among them, and every
+/// bone below a hidden one hidden too, as a bone left drawn under a collapsed one would hang in the air.
+fn read_first_person<'a>(
+    arena: &Arena<'a>,
+    files: &DollFiles,
+    body: &Body<'_>,
+    eye: Eye,
+    content: &FirstPersonContent,
+) -> Result<FirstPerson<'a>, LoadError> {
+    let fault =
+        |why: fmt::Arguments<'_>| at(&files.rig, format_args!("doll {}: first_person.hides: {why}", files.name));
+    let mut named = Vec::with_capacity(content.hides.len());
+    for name in &content.hides {
+        let Some(bone) = body.bone_index(name) else {
+            return Err(fault(format_args!("{name} is no bone of the rig")));
+        };
+        named.push(bone);
+    }
+    let hidden = arena.collect(0..body.bones.len(), |bone| Ok::<_, LoadError>(named.contains(&bone)))?;
+    if !hidden[eye.bone] {
+        let name = body.names[eye.bone];
+        return Err(fault(format_args!("the eye's bone {name} is not among them, so the eye would look out of it")));
+    }
+    if let Some((bone, parent)) =
+        body.bones.iter().enumerate().find_map(|(bone, of)| {
+            of.parent.filter(|parent| hidden[*parent] && !hidden[bone]).map(|parent| (bone, parent))
+        })
+    {
+        let (bone, parent) = (body.names[bone], body.names[parent]);
+        return Err(fault(format_args!("{bone} is not among them, below {parent}, which is")));
+    }
+    Ok(FirstPerson { hidden })
 }
 
 /// A motions file a role names, read once.

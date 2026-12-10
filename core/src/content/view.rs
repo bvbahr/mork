@@ -25,6 +25,13 @@ const MIN_NEAR_METRES: f32 = 0.01;
 /// The farthest the camera's near plane may be, in metres: past a quarter of a voxel an eye that
 /// stands against a wall sees through it.
 const MAX_NEAR_METRES: f32 = 0.125;
+/// How near the eye the player's own body comes in first person, in metres, at the least: over the pitch range, the
+/// gaits, and the strikes aimed up to 25 degrees above level, no face of the base doll that its first-person
+/// collapse leaves drawn comes nearer (`core/tests/first_person.rs`). A view whose near plane reaches past it, at a
+/// corner of the picture, would cut the body open, so content may not ask for one. A strike aimed more steeply up is
+/// the exception: its arm crosses the eye (1.4 mm at 85 degrees), which no near plane clears, so it is cut open
+/// until the owner settles how it is seen, by capping the strike's upward aim in content, say.
+pub const FIRST_PERSON_CLEARANCE_METRES: f32 = 0.1;
 /// The longest a measured viewpoint may hold the camera, in milliseconds: `longest_ms` for the view
 /// to be whole, the warm-up, and `longest_ms` for the window. The scripts that run a measured visit
 /// end it past this (scripts/frames.sh, `frames_window_guard_seconds`).
@@ -131,6 +138,18 @@ pub struct MeasureContent {
     pub longest_ms: u32,
 }
 
+impl ViewContent {
+    /// How far the near plane reaches from the eye at the picture's corners, in metres:
+    /// `near·√(1 + tan²(fovy/2)(1 + aspect²))`, the aspect being the render's.
+    #[must_use]
+    pub fn near_corner_metres(&self) -> f32 {
+        let half = (self.fov_y_degrees.to_radians() / 2.0).tan();
+        #[expect(clippy::cast_precision_loss, reason = "window edges are exact in an f32")]
+        let aspect = self.render.width as f32 / self.render.height as f32;
+        self.camera.near_m * (1.0 + half * half * (1.0 + aspect * aspect)).sqrt()
+    }
+}
+
 impl Content for ViewContent {
     const FILE: &'static str = "view.json";
     type Kind = LocalFile;
@@ -147,6 +166,15 @@ impl Content for ViewContent {
             ));
         }
         between("camera.near_m", self.camera.near_m, MIN_NEAR_METRES, MAX_NEAR_METRES)?;
+        let corner = self.near_corner_metres();
+        if corner > FIRST_PERSON_CLEARANCE_METRES {
+            return Err(format!(
+                "camera.near_m {} at fov_y_degrees {} and render {}x{} reaches {corner} m from the eye at the \
+                 picture's corners, past the {FIRST_PERSON_CLEARANCE_METRES} m the player's own body keeps clear \
+                 in first person",
+                self.camera.near_m, self.fov_y_degrees, self.render.width, self.render.height
+            ));
+        }
         if self.actor_light.sun_direction().is_none() {
             return Err(format!("actor_light.sun_from {:?} is not a direction", self.actor_light.sun_from));
         }
@@ -298,7 +326,18 @@ mod tests {
         assert!(near(1.0).validate().is_err());
         let fov = |fov_y_degrees| ViewContent { fov_y_degrees, ..base.clone() };
         assert_eq!(fov(10.0).validate(), Err("fov_y_degrees 10 is outside 20..=120".to_owned()));
-        assert!(fov(120.0).validate().is_ok() && fov(f32::NAN).validate().is_err());
+        assert!(fov(f32::NAN).validate().is_err());
+        assert!(fov(120.0).validate().is_err_and(|why| why.contains("first person")), "the base near plane, so wide");
+        let wide = |near_m| ViewContent { fov_y_degrees: 120.0, ..near(near_m) };
+        assert!(wide(0.025).validate().is_ok(), "{:?}", wide(0.025).validate());
+        // The base view keeps the clearance at its corners, and the corner radius is the one DESIGN §4 names.
+        assert!(base.near_corner_metres() <= FIRST_PERSON_CLEARANCE_METRES);
+        let named = ViewContent {
+            fov_y_degrees: 70.0,
+            render: super::super::WindowContent { width: 1280, height: 720 },
+            ..near(0.1)
+        };
+        assert!((named.near_corner_metres() - 0.174).abs() < 0.001, "{}", named.near_corner_metres());
         let sun_from =
             |sun_from| ViewContent { actor_light: ActorLightContent { sun_from, ..base.actor_light }, ..base.clone() };
         assert!(sun_from([0.0; 3]).validate().is_err() && sun_from([f32::NAN, 1.0, 0.0]).validate().is_err());

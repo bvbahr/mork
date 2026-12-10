@@ -2,8 +2,10 @@
    actors. With neither --shot nor --ticks a player plays it: they see from their eyes once they are
    in the world, break and place the block they look at, and the visit stays until they quit. Any
    other run is a scenario's, seen from the camera content scripts, and so is any run of a content
-   whose last viewpoint is measured: its window's close ends the visit (measure.h). One core pump per
-   frame.
+   whose last viewpoint is measured: its window's close ends the visit (measure.h). A scenario's run
+   given --eyes sees from the player's eyes all the same, walked and building as --pitch, --hold,
+   --pace, --break-every and --place-every say, and shoots the world from them once it has heard its
+   ticks. One core pump per frame.
    With --shot PATH it saves a screenshot once the visit is done, then quits.
    It exits 2 on a command line it cannot read, and 1 when the game did not start, as the headless
    client does: at once when the client's content is unusable, else once the player quits the
@@ -102,6 +104,11 @@ static struct {
     uint64_t frames;
     uint64_t frame_start_ns;
     int frames_after_done;
+    /* Whether the shot --eyes asks for is saved, and when the player last asked for a build, in ms. */
+    bool eyes_shot;
+    uint64_t built_ms;
+    /* When a shot from the eyes was first due but for a strike, in ms; 0 before. */
+    uint64_t heard_ms;
     bool shot_failed;
     bool core_failed;
 } app;
@@ -177,7 +184,15 @@ static void init(void)
     }
     walk_init(&app.walk, app.settings.turn_rate);
     dig_script(&app.dig, &app.walk, app.options.break_every, app.options.place_every);
-    /* The session's table holds the crowd and the other players. */
+    /* As the headless client's: a pitch given holds over a builder's, and keys are held from once
+       the player stands. */
+    bool builds = app.options.break_every != 0 || app.options.place_every != 0;
+    if (app.options.pitch_given || !builds) {
+        walk_pitch(&app.walk, app.options.pitch_turns);
+    }
+    walk_pace(&app.walk, app.options.pace);
+    walk_script(&app.walk, app.options.held_keys);
+    /* The session's table holds the crowd and the players, this one among them. */
     app.settings.session.actors = crowd + remotes;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings, true);
@@ -227,6 +242,13 @@ static bool for_play(void)
     return options_for_play(&app.options) && !app.settings.view.measured;
 }
 
+/* Whether the camera is the player's eyes once the player is in the world: in a run for play, and in
+   a scenario's given --eyes, unless the content measures a viewpoint. */
+static bool sees_from_eyes(void)
+{
+    return (options_for_play(&app.options) || app.options.eyes_shot_path != nullptr) && !app.settings.view.measured;
+}
+
 /* Whether the camera holds the content's last viewpoint, where it stays. */
 static bool at_last_viewpoint(void)
 {
@@ -253,7 +275,7 @@ static void draw_crosshair(void)
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
-    if (for_play() && view->player.tick > 0) {
+    if (sees_from_eyes() && view->player.tick > 0) {
         if (!app.in_eyes) {
             app.in_eyes = true;
             printf("camera: the player's eyes\n");
@@ -264,7 +286,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
-    if (!for_play() && app.visit.playable && !app.path.started) {
+    if (!sees_from_eyes() && app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
@@ -280,15 +302,22 @@ static bool stays_for_path(void)
         && !camera_path_done(&app.path);
 }
 
-/* The actors while the visit's session holds them, standing on the visit's centre chunk. */
-static bool update_actors(void)
+/* The actors while the visit's session holds them, standing on the visit's centre chunk. With the
+   camera in the player's eyes, the player's own is drawn as seen from them: its body below the
+   camera, facing and looking as the camera does. */
+static bool update_actors(const MorkView *view)
 {
     if (app.settings.session.actors == 0 || app.visit.stage != VISIT_LISTEN) {
         return true;
     }
     MorkPosition corner = { .chunk = { app.settings.visit_centre[0], app.settings.visit_centre[1],
                                        app.settings.visit_centre[2] } };
-    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye);
+    bool in_eyes = app.world && sees_from_eyes() && view->player.tick > 0;
+    MorkFirstPersonEye eye = { .position = app.camera.eye,
+                               .yaw = view->player.heading_radians,
+                               .pitch = walk_pitch_radians(&app.walk) };
+    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye,
+                               in_eyes ? &eye : nullptr);
 }
 
 static const struct {
@@ -333,9 +362,15 @@ static bool play_step(MorkCore *core, const MorkView *view)
 {
     if (!playing(view)) {
         dig_rest(&app.dig);
-    } else if (!dig_step(&app.dig, &app.walk, core, view, app.host.content)) {
-        fprintf(stderr, "the core gave an error for the player's aim\n");
-        return false;
+    } else {
+        uint64_t asked = app.dig.asked;
+        if (!dig_step(&app.dig, &app.walk, core, view, app.host.content)) {
+            fprintf(stderr, "the core gave an error for the player's aim\n");
+            return false;
+        }
+        if (app.dig.asked != asked) {
+            app.built_ms = now_ms();
+        }
     }
     return walk_step(&app.walk, core, view, (float)sapp_frame_duration());
 }
@@ -429,6 +464,57 @@ static bool save_ui_shot(void)
     return true;
 }
 
+/* Whether the visit keeps its session for the shot from the eyes --eyes asks for, which it takes once the visit has
+   heard its ticks: the own body is placed about the eye by the session's pump. */
+static bool stays_for_eyes(void)
+{
+    return app.options.eyes_shot_path != nullptr && !app.eyes_shot && app.visit.ok;
+}
+
+/* How long after a scripted build the shot from the eyes is taken, in ms: the own strike starts as the build is
+   asked for, and its arm is in view, looking down at the ground it builds on, for some 0.3 s of the base doll's
+   jab (doll_melee/unarmed_strike_jab, as frames drawn from the eyes through it showed). A player
+   that has asked for no build for EYES_SHOT_BUILDLESS_MS, as one whose aim finds nothing to build at, is shot as
+   it is, and the shot says how long since its last build. */
+constexpr uint64_t EYES_SHOT_AFTER_BUILD_MS = 150;
+constexpr uint64_t EYES_SHOT_AFTER_BUILD_UNTIL_MS = 250;
+constexpr uint64_t EYES_SHOT_BUILDLESS_MS = 2000;
+
+/* Whether this frame is the one for the shot from the eyes: the visit has heard its ticks with the camera in them,
+   and a player that builds is a strike's arm's way into its latest strike. */
+static bool eyes_shot_due(void)
+{
+    if (!stays_for_eyes() || !app.visit.heard || !app.in_eyes || app.visit.stage != VISIT_LISTEN) {
+        return false;
+    }
+    if (app.options.break_every == 0 && app.options.place_every == 0) {
+        return true;
+    }
+    uint64_t now = now_ms();
+    if (app.heard_ms == 0) {
+        app.heard_ms = now;
+    }
+    uint64_t since = now - app.built_ms;
+    bool striking = app.built_ms > 0 && since >= EYES_SHOT_AFTER_BUILD_MS && since < EYES_SHOT_AFTER_BUILD_UNTIL_MS;
+    return striking || (now - app.heard_ms >= EYES_SHOT_BUILDLESS_MS && since >= EYES_SHOT_BUILDLESS_MS);
+}
+
+/* The world from the player's eyes, saved where --eyes says, while the session holds it. */
+static bool save_eyes_shot(void)
+{
+    if (!terrain_culled_for(&app.terrain, &app.camera, world_aspect())
+        || !shot_save_image(app.options.eyes_shot_path, app.target.colour, app.target.width, app.target.height)) {
+        fprintf(stderr, "the shot from the eyes failed\n");
+        return false;
+    }
+    printf("shot: eyes, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " builds asked, the last %" PRIu64
+           " ms before, session %s\n",
+           app.terrain.drawn_count, MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
+           app.visit.stage == VISIT_LISTEN ? "held" : "ended");
+    fflush(stdout);
+    return true;
+}
+
 /* Whether the client has shown all it was asked to: the visit, and every viewpoint when their
    shots are wanted and the visit came to them; or why it did not start, when it did not. */
 static bool shown(void)
@@ -500,6 +586,13 @@ static void take_shots(int32_t viewpoint_ended)
     if (app.ui.pressing && app.options.ui_shots_dir != nullptr && !save_ui_shot()) {
         app.shot_failed = true;
         sapp_request_quit();
+    }
+    if (eyes_shot_due()) {
+        app.eyes_shot = true;
+        if (!save_eyes_shot()) {
+            app.shot_failed = true;
+            sapp_request_quit();
+        }
     }
     if (shown() && ++app.frames_after_done == FRAMES_AFTER_DONE && app.options.shot_path != nullptr) {
         if (!shot_save(app.options.shot_path, sapp_width(), sapp_height())) {
@@ -580,7 +673,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path();
+    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes();
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -603,7 +696,7 @@ static void frame(void)
     if (app.world) {
         visit_look_from(&app.visit, app.camera.eye.chunk);
     }
-    if (!update_actors()) {
+    if (!update_actors(view)) {
         app.actors_failed = true;
         sapp_request_quit();
     }
@@ -627,7 +720,7 @@ static void frame(void)
         draw_world(view);
     }
     draw_text(view);
-    if (for_play() && playing(view)) {
+    if (sees_from_eyes() && playing(view)) {
         draw_crosshair();
     }
     ui_window_flush(&app.ui);
@@ -699,9 +792,10 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }
-    /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost. */
-    if (app.options.walks) {
-        fprintf(stderr, "--pitch, --hold and --pace are the headless client's\n");
+    /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost,
+       but for a run seen from the eyes, which a script walks. */
+    if (app.options.walks && app.options.eyes_shot_path == nullptr) {
+        fprintf(stderr, "--pitch, --hold and --pace are the headless client's, or need --eyes\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

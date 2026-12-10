@@ -15,7 +15,8 @@ fn dolls() -> serde_json::Value {
         "up": {"share_percent": {"spine": 20, "neck": 40, "head": 40}},
         "down": {"share_percent": {"spine": 30, "neck": 30, "head": 40}}
     },
-    "action": {"bone": "spine", "fade_ms": 80, "aim": {"breaking": "upperArm.L", "placing": "upperArm.L"}}
+    "action": {"bone": "spine", "fade_ms": 80, "aim": {"breaking": "upperArm.L", "placing": "upperArm.L"}},
+    "first_person": {"hides": ["neck", "head"]}
     }}})
 }
 
@@ -175,4 +176,20 @@ fn selections_are_named_nonempty_and_unique() {
     let entry = value["kinds"]["test:player"].take();
     value["kinds"] = json!({"player": entry});
     assert!(parse_alone::<DollsContent>(&value.to_string()).is_err());
+}
+
+#[test]
+fn first_person_hides_some_bones_each_once() {
+    let value = dolls();
+    for (hides, error) in
+        [(json!([]), "first_person.hides 0"), (json!(["neck", "head", "neck"]), "hides names neck twice")]
+    {
+        let mut changed = value.clone();
+        changed["kinds"]["test:player"]["first_person"]["hides"] = hides;
+        let why = parse_alone::<DollsContent>(&changed.to_string()).expect_err("hides refused");
+        assert!(why.contains(error), "{why}");
+    }
+    let mut missing = value;
+    missing["kinds"]["test:player"].as_object_mut().expect("a doll entry").remove("first_person");
+    assert!(parse_alone::<DollsContent>(&missing.to_string()).expect_err("no first person").contains("first_person"));
 }

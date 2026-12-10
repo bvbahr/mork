@@ -98,7 +98,8 @@ jobs:
       # renderer its measured window may close short, which a software run reports and does not
       # judge), three players' dolls looking up, level and down, scripted walkers standing,
       # strafing, walking, backing, jumping and running as a second client sees them, and two
-      # players' dolls striking as they break and place beside one standing by. A failed draw
+      # players' dolls striking as they break and place beside one standing by, and a player's own
+      # doll seen from its eyes, looking ahead and down, walking, breaking and placing. A failed draw
       # fails the job. The step is the named run outside the suite and its 120 s (D-4DCUEZRCVRYPM5K4):
       # the drawn scenarios do not fit the suite's budget, so they stay here; B-ZMJ5UBTQ43G7MLIE adds
       # the frame scenario. Under the software renderer frames.sh judges no refresh, but its check
@@ -115,6 +116,7 @@ jobs:
           mise exec -- scripts/pitch.sh
           mise exec -- scripts/walkers.sh
           mise exec -- scripts/action.sh
+          mise exec -- scripts/first-person.sh
         env:
           MORK_SOFTWARE_RENDER: "1"
       # Every shot the job drew, a failed run's too: each PNG under the run folder, laid out as there,

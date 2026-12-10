@@ -20,8 +20,11 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::LoadError;
 use mork_core::actors::rigs::{Kind, Rigs};
 use mork_core::actors::stamp::Stamp;
-use mork_core::actors::table::{ActorError, MorkActorHandle, MorkActorMesh, MorkActorsView, Table};
+use mork_core::actors::table::{
+    ActorError, FirstPerson, MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye, Table,
+};
 use mork_core::announcement::MorkAnnouncement;
+use mork_core::build::BuildKind;
 use mork_core::content::{
     CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin, Local, MorkHabitusTable, SharedContent,
 };
@@ -454,16 +457,32 @@ impl Actors {
         self.with_table(|table| table.set_head_yaw(handle, radians))
     }
 
-    pub fn pump(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
+    /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given.
+    pub fn pump(&mut self, dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> MorkResult {
+        if eye.is_some_and(|eye| !eye.is_valid()) {
+            return MorkResult::BadArgument;
+        }
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
         match (rigs, &mut self.table) {
             (Some(rigs), Some(table)) => {
-                if let Some(remotes) = self.remotes.as_mut().filter(|_| dt.is_finite() && dt >= 0.0) {
-                    remotes.advance(table, dt);
+                let mut first_person = None;
+                if let Some(remotes) = self.remotes.as_mut() {
+                    if dt.is_finite() && dt >= 0.0 {
+                        remotes.advance(table, dt, eye.is_some());
+                    }
+                    first_person = eye.zip(remotes.own()).map(|(eye, actor)| FirstPerson { actor, eye });
                 }
-                table.pump(rigs, dt, camera).map_or_else(MorkResult::from, |()| MorkResult::Ok)
+                table.pump(rigs, dt, camera, first_person).map_or_else(MorkResult::from, |()| MorkResult::Ok)
             }
             _ => MorkResult::BadState,
+        }
+    }
+
+    /// The player asked for a build of `kind`: its own actor plays it from now, before the server says it took
+    /// effect, or that it was denied.
+    pub fn start_own_action(&mut self, kind: BuildKind) {
+        if let (Some(remotes), Some(table)) = (&self.remotes, &mut self.table) {
+            remotes.start_own_action(table, kind);
         }
     }
 
@@ -494,6 +513,12 @@ impl Actors {
         let (Some(rigs), Some(table)) = (self.rigs(), &self.table) else { return Err(MorkResult::BadState) };
         let handle = *table.row_handles().get(row).ok_or(MorkResult::BadArgument)?;
         table.input_of(rigs, handle).map_err(MorkResult::from)
+    }
+
+    /// The player's own actor in the table, as a scripted client tells its row from the others'.
+    #[cfg(feature = "test-inputs")]
+    pub fn own(&self) -> Option<MorkActorHandle> {
+        self.remotes.as_ref().and_then(Remotes::own)
     }
 
     fn with_table(&mut self, call: impl FnOnce(&mut Table<'static>) -> Result<(), ActorError>) -> MorkResult {

@@ -311,6 +311,31 @@ fn the_lower_body_counter_bone_is_the_roots_child_and_twists_as_far_as_the_turn(
 }
 
 #[test]
+fn first_person_hides_the_eye_s_bone_and_all_below_what_it_hides() {
+    let files = files();
+    let base = fixtures::player_doll();
+    let hidden = load_with(&files, &base, |doll| {
+        let names = &doll.rig.body.names;
+        let hidden = doll.first_person.hidden;
+        (0..hidden.len()).filter(|bone| hidden[*bone]).map(|bone| names[bone].to_owned()).collect::<Vec<_>>()
+    })
+    .expect("the base doll loads");
+    assert_eq!(hidden, ["neck", "head"], "the base player hides its neck and head");
+    let with = |hides: &[&str]| {
+        let mut doll_content = base.clone();
+        doll_content.first_person.hides = hides.iter().map(|name| (*name).to_owned()).collect();
+        load_with(&files, &doll_content, |_| ()).expect_err("refused")
+    };
+    assert_names(&with(&["neck", "head", "tail"]), &files.rig, "first_person.hides: tail is no bone of the rig");
+    assert_names(
+        &with(&["upperArm.L", "forearm.L"]),
+        &files.rig,
+        "first_person.hides: the eye's bone head is not among them",
+    );
+    assert_names(&with(&["neck", "head", "upperArm.L"]), &files.rig, "is not among them, below upperArm.L, which is");
+}
+
+#[test]
 fn the_pitch_bones_are_joints_their_limits_hold_and_take_their_shares() {
     fn named(doll: &Doll<'_>, shares: &[PitchShare]) -> Vec<(String, f64)> {
         shares.iter().map(|share| (doll.rig.body.names[share.bone].to_owned(), share.share)).collect()
