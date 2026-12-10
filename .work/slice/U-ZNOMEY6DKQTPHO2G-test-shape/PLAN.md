@@ -81,6 +81,8 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
   - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded; the timer's first run is in Evidence.
 - [ ] **7. Close-out.**
   - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it (recommended: judged by task/suite-stamp's first measured run of main after this slice's merges, and the close says the judgement is still pending if that run does not exist yet; a miss on deb15's first counted run goes to the owner's existing review (C4b); the other answers keep the slice open until a judged run of the final suite exists, which waits on the owner's powersave step; C4); `dev-proc check` passing with the decision's full set of refs; the step cues ("slice/test-shape's step N", "its PLAN.md") removed from the decisions, D-XZPKTZAKR3B25SHE's Context line on the state after step 6 with them, as the slice's PLAN goes at finalize.
+  - Work (overarching review 33): once step 6 has landed, the "slice/test-shape's step N" cues go from D-XZPKTZAKR3B25SHE, D-CBCY4M2MH23FPM7A, D-NQZOY45L24TQMRQ7, D-4DCUEZRCVRYPM5K4, D-RST3TMLDWCF77PJZ and D-N7G7P7MV55V2NHX2, each sentence left in its state after step 6. The report gives the lead each sentence as it becomes, and the lead edits the records on main.
+  - Done when: none of those decisions names a test-shape step any more.
 
 ## Risk to the suite budget, and how main stays green
 
