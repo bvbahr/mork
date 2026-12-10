@@ -34,7 +34,6 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 
 
 ## Next
-Task 1 (day), the tracer's first step: the owner's gates on it are answered. Starts when the owner says go (weekly usage near its cap, 2026-12-10).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
