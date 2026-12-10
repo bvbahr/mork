@@ -13,4 +13,9 @@ case "${1:-}" in
     *) echo "usage: glow.sh glow|glow-unlit|glow-cave|glow-cave-unlit" >&2; exit 2 ;;
 esac
 frames_watched=1
+# A player stands where it spawns, under the open sky: in the cave sets the watched player walks forward into
+# a tunnel until the rock stops it (content/sets/glow-cave.jsonnet).
+case "$1" in
+    glow-cave | glow-cave-unlit) frames_watched_args=(--hold forward --pace 0.3) ;;
+esac
 frames_run "$1" "$1" 300 synced
