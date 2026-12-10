@@ -1,0 +1,29 @@
+# mork
+
+A platform for voxel survival games: an authoritative Rust server, a C and sokol client, a shared Rust core between
+them (`PILLARS.md` says why, `AGENTS.md` how the work runs).
+
+## Playing on a server
+
+A client joins only a server built from the same commit: a join is declined when the protocol, the worldgen version or
+the content differs, and the decline says which. So build the client from the commit the server names.
+
+```sh
+git clone git@github.com:bvbahr/mork.git && cd mork     # or: git fetch
+git checkout <the server's commit>
+mise install && mise run setup      # lists any system packages to install
+mise run build                      # the content sets, then the release: core, server, both clients
+O=$(mise exec -- sh -c 'echo $MORK_OUT')
+cargo run --release -p mork-assets -- unpack "$O/content/base" "$O/assets"
+"$O/linux/client-window" --assets "$O/assets" --content "$O/content/base" --player <a folder of your own> <host:port>
+```
+
+The client's flags and their defaults are in its usage line (`client/src/launch.c`).
+
+- **The server's key.** On the first join you are asked to trust the server's key, which is then pinned in the
+  `--player` folder. A server whose key changed is declined and leads to Known servers, where you can forget it; the
+  next join asks again.
+- **Play.** A window started for play stays until you close it, and you see through your player's eyes once you are in
+  the world. The keys are mapped to controls in `client/src/window_main.c`.
+
+`mise run build` names where it put the server, `mork-server`; its flags are read in `server/src/main.rs#options`.
