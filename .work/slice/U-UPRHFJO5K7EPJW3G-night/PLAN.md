@@ -1,7 +1,7 @@
 # Plan
 
 Each task is a child unit on its own branch (`task/<name>`), validated on GitHub Actions, and leaves main a game two
-players can play. Tasks 1 to 3 are the tracer (CLAUDE.local.md's Drive): narrow in scope, final in quality; once 3
+players can play. Tasks 1 to 3 are the tracer (AGENTS.md's Drive): narrow in scope, final in quality; once 3
 merges the tracer goes on the demo server, the client manual is updated, a note on what it taught goes beside the
 milestone and a direction review runs. Tasks 4 to 7 deepen the slice to its criteria. DESIGN.md's parts say what and
 why; this says what each task changes, how it is shown, and its perf line (D-N7G7P7MV55V2NHX2).
@@ -13,13 +13,13 @@ Owner gates (DESIGN.md, Calls for the owner), on one sheet: `day-length` and `un
 may be built with their recommended values, which are content and one line of the curve, but does not merge on an
 unanswered call); `cone-shadows` gates task 6's start, and its amendment of D-ZS43UVPNS5JBWJAV waits on task 6's
 measurement; `criteria-wording` gates nothing in code and is the lead's to apply to STATE.md after the answer. The
-reference machine's frame, GPU and memory budgets stay open on the owner's earlier call (D-CBCY4M2MH23FPM7A,
-D-I3IQ65MTM54VNXKW): task 7 measures and reports against rob1's figures and accepts nothing.
+reference machine's frame, GPU and memory budgets are confirmed on rob1's Radeon (owner, 2026-12-10,
+D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
 
 ## Steps
 
 - [ ] A review of the revised DESIGN.md; the owner's sheet: day-length, unlit-black, cone-shadows, criteria-wording
-- [ ] 1. day (tracer); merges once day-length and unlit-black are answered
+- [x] 1. day (tracer); merges once day-length and unlit-black are answered
 - [ ] 2. kit (tracer)
 - [ ] 3. glow (tracer); then the demo, the client manual, the note and the direction review
 - [ ] 4. hand
@@ -75,7 +75,8 @@ Changes:
 - `server/src/actors.rs`: `Actor::wielded`, set as the character's actor enters the world.
 - `core/src/protocol.rs`: `ActorWire::wielded` (`ACTOR_BYTES` 33, `MAX_ACTORS` 34); the golden pin re-pinned.
 - `capi`: each actor row carries `wielded`; `MorkPlayer` says the item in its hand.
-Holds: kits are plain data in the server's block; no allocation in steady ticks.
+Holds: kits are plain data in the server's block; no allocation in steady ticks. Terrain keeps its 7 ms GPU share on rob1 (D-CBCY4M2MH23FPM7A, confirmed): after task 1 it sits at 6.59 to 6.66 ms
+  p99, so the lights' cost to terrain is measured before merge, interleaved with main as task 1's was.
 Shown by: content tests (refusals with their detail; names and `kit_slots` move the structural identity, light
 values and the spawn kit only the full digest; round trips); `characters.rs` unit tests for the kit table, a
 replacement included; `night.rs`'s spawn-kit, reconnect and replacement tests and the wire half of

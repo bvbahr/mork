@@ -179,6 +179,10 @@ Changes:
   task/decline-detail's mechanism (U-AOFUG2QT6VNTECGN), which task 5 starts from once it is on main; the one load's
   error for `ContentUnusable`, both identities for `ContentMismatch`, the pack and both digests for
   `AssetPackMissing`, the folder and the system's error for `MorkFailure::Cache`. No logging path of task 5's own.
+  The detail a decline sends is the core's, kept from the load apart from its `why` (which names the client's
+  paths, `capi/src/actors.rs#kind_files`) and sent by `mork_core_decline_join`; the C client passes only the
+  `MorkDecline`. Tests read the detail from both logs and check the server's log holds no client path
+  (B-OJRN6UC4H47BCUOS, absorbed here).
 - `core/src/net/mod.rs#MorkFailure`: `Cache`; `content/ui/base.luau`: its own stage and plain words, as for the
   known servers file (`client/src/ui_window.c`, `ui_view_model.h`).
 - `core/src/session.rs#Session::init`: the palette's kinds come from the held content, not the announcement.

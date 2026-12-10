@@ -68,7 +68,7 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 11] = [
+const PROTOCOL_SOURCES: [&[u8]; 12] = [
     include_bytes!("protocol.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
@@ -79,6 +79,7 @@ const PROTOCOL_SOURCES: [&[u8]; 11] = [
     include_bytes!("content/assets.rs"),
     include_bytes!("content/blocks.rs"),
     include_bytes!("content/dolls.rs"),
+    include_bytes!("content/time.rs"),
     include_bytes!("content/worldgen.rs"),
 ];
 
@@ -438,6 +439,9 @@ pub enum Message {
         actor: u16,
         /// How many ticks past the server's an input may be stamped.
         input_lead_ticks: u32,
+        /// The game time at the sim's tick 0, in game milliseconds since the world began: with the
+        /// shared content's day (`world::day`), the time and the sky of every tick.
+        game_time_at_start_ms: u64,
     },
     /// What the player wants for one tick: `seq` counts the client's inputs from 1, and `tick` is
     /// the server tick it is made for. The sim applies it at that tick's start, or at the next
@@ -592,7 +596,7 @@ impl Tag {
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
-            Self::Welcome => 4 + 8 + 8 + 2 + 4,
+            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 8,
             Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
@@ -1073,12 +1077,13 @@ impl Message {
                 put_pos(out, *pos);
                 out.put_u8(u8::from(*full));
             }
-            Self::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks } => {
+            Self::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms } => {
                 out.put_u32_le(*tick_hz);
                 out.put_u64_le(*tick);
                 out.put_u64_le(*terrain_seed);
                 out.put_u16_le(*actor);
                 out.put_u32_le(*input_lead_ticks);
+                out.put_u64_le(*game_time_at_start_ms);
             }
             Self::ChunkState { pos, state, payload } => {
                 put_pos(out, *pos);
@@ -1132,6 +1137,7 @@ impl Message {
                 terrain_seed: reader.u64()?,
                 actor: reader.u16()?,
                 input_lead_ticks: reader.u32()?,
+                game_time_at_start_ms: reader.u64()?,
             },
             Tag::Input => Self::Input {
                 seq: reader.u32()?,
@@ -1299,7 +1305,14 @@ mod tests {
                 ..announcement()
             }),
             Message::Join,
-            Message::Welcome { tick_hz: 30, tick: u64::MAX, terrain_seed: 7, actor: 3, input_lead_ticks: 15 },
+            Message::Welcome {
+                tick_hz: 30,
+                tick: u64::MAX,
+                terrain_seed: 7,
+                actor: 3,
+                input_lead_ticks: 15,
+                game_time_at_start_ms: u64::MAX,
+            },
             Message::Input {
                 seq: u32::MAX,
                 tick: u64::MAX,
@@ -1776,7 +1789,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 4_287_167_412_656_407_845, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 4_201_155_946_318_337_629, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

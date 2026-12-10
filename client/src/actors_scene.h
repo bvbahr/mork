@@ -51,7 +51,7 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 void actors_scene_upload(ActorsScene *scene);
 
 /* Inside the world's pass: the actors last uploaded, once there are any. */
-void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect);
+void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky);
 
 /* Prints the load the last upload drew, as `actors: <n> drawn, <t> triangles, <b> bones`, when the
    scene has started. */

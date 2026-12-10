@@ -94,3 +94,4 @@ the strike in play and in the shots.
 - 2026-12-10 shots (scripts/action.sh, the headless client builds), the 8-player in-view bandwidth scenario
 - 2026-12-10 the 8-player bandwidth measured on the reference machine
 - 2026-12-10 review: the age widened to u16 and long action clips refused at load; the fade test made independent
+- 2026-12-10 main merged in (game time on the wire, the sky); PROTOCOL_DIGEST re-pinned over both changes

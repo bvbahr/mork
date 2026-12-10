@@ -16,9 +16,10 @@ set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch action dig ui-screen shot client-test world trial-actors trial-view trial-players"
+runs="bench frame frame-unsynced crowd doll-close doll-grounded pitch action sky-day sky-night sky-day-enclosed sky-night-enclosed dig ui-screen shot client-test world trial-actors trial-view trial-players"
 # doll-close, doll-grounded, pitch and action are evidence of the doll (its assembly, gait, pitch and strike; its size
-# against the world), not measurements.
+# against the world), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
+# sky-night-enclosed of an unlit tunnel then, not measurements.
 measurements="bench frame frame-unsynced crowd dig ui-screen shot world trial-actors trial-view trial-players"
 # The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
 # without either they are refused (env.sh's display_needed).
@@ -65,6 +66,7 @@ case "$run" in
     doll-grounded) no_arguments "$@"; script=doll-grounded.sh ;;
     pitch) no_arguments "$@"; script=pitch.sh ;;
     action) no_arguments "$@"; script=action.sh ;;
+    sky-day | sky-night | sky-day-enclosed | sky-night-enclosed) no_arguments "$@"; script=sky.sh; set -- "${run#sky-}" ;;
     dig) script=dig.sh ;;
     ui-screen) script=ui-screen.sh ;;
     shot) no_arguments "$@"; script=play.sh; set -- "$MORK_OUT/shots/visit.png" ;;

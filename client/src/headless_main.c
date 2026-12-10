@@ -43,7 +43,7 @@ int main(int argc, char **argv)
     if (!host_open(&host, &options, &settings, &failure)) {
         return 1;
     }
-    if (!host_load_content(&host, &options, nullptr)) {
+    if (!host_load_content(&host, &options, nullptr, &failure)) {
         host_close(&host);
         return 1;
     }

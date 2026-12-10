@@ -11,7 +11,8 @@
 use std::path::Path;
 
 use super::{
-    ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, WorldgenContent,
+    ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, TimeContent,
+    WorldgenContent,
 };
 use crate::world::block::MorkBlockTable;
 use crate::world::worldgen::MorkWorldgen;
@@ -25,8 +26,14 @@ pub const MAX_SHARED_CONTENT_BYTES: usize = 256 * 1024;
 const LENGTH_BYTES: usize = size_of::<u32>();
 
 /// The shared files, in the payload's order.
-const FILES: [&str; 5] =
-    [BlocksContent::FILE, WorldgenContent::FILE, ActorsContent::FILE, AssetsContent::FILE, DollsContent::FILE];
+pub(super) const FILES: [&str; 6] = [
+    BlocksContent::FILE,
+    WorldgenContent::FILE,
+    ActorsContent::FILE,
+    AssetsContent::FILE,
+    DollsContent::FILE,
+    TimeContent::FILE,
+];
 
 /// The content a server and its clients share, one field per `Identified` file, every rule between
 /// them held. Made only by the one load, so whatever holds one holds content that was judged whole.
@@ -38,6 +45,7 @@ pub struct SharedContent {
     pub(crate) actors: ActorsContent,
     pub(crate) assets: AssetsContent,
     pub(crate) dolls: DollsContent,
+    pub(crate) time: TimeContent,
     /// The bytes it was loaded from, which a server sends and a cache keeps as they are.
     pub(crate) payload: Vec<u8>,
 }
@@ -48,6 +56,7 @@ in_load!(SharedContent {
     actors: ActorsContent,
     assets: AssetsContent,
     dolls: DollsContent,
+    time: TimeContent,
 });
 
 /// The next shared file of the payload's `rest`, parsed and validated, its errors named by its file.
@@ -95,6 +104,7 @@ impl SharedContent {
         let actors: ActorsContent = next(&mut rest)?;
         let assets: AssetsContent = next(&mut rest)?;
         let dolls: DollsContent = next(&mut rest)?;
+        let time: TimeContent = next(&mut rest)?;
         if !rest.is_empty() {
             return Err(ContentError::Invalid(format!("{} bytes follow the shared files", rest.len())));
         }
@@ -103,7 +113,7 @@ impl SharedContent {
         rule(WorldgenContent::FILE, worldgen.resolve(&blocks).map(|_| ()))?;
         rule(ActorsContent::FILE, actors.validate_against_assets(&assets))?;
         rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
-        Ok(Self { blocks, worldgen, actors, assets, dolls, payload: payload.to_vec() })
+        Ok(Self { blocks, worldgen, actors, assets, dolls, time, payload: payload.to_vec() })
     }
 
     /// Reads the shared files of the content folder `folder` into a payload, and loads that
@@ -146,6 +156,10 @@ impl SharedContent {
 
     pub fn dolls(&self) -> &DollsContent {
         &self.dolls
+    }
+
+    pub fn time(&self) -> &TimeContent {
+        &self.time
     }
 
     /// The palette by id.

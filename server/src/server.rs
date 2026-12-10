@@ -45,6 +45,10 @@ pub struct ServerOptions {
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
+    /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
+    /// welcome tells (`Message::Welcome`): the content's day start (`Day::start_ms`) until a save
+    /// keeps the game time (slice 11b).
+    pub game_time_at_start_ms: u64,
     /// Impairs what the server sends, for tests and playtests of a bad link.
     pub link: Option<LinkConditions>,
     /// Stops the server once this many sessions have ended.
