@@ -1,8 +1,9 @@
 //! mork's test harness: the measurement law. The stamp every measurement carries (stamp.rs, with the
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
-//! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), and the
+//! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), the
 //! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), a play
-//! profile read back (profile.rs), and the suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
+//! profile read back (profile.rs), both reading the client's timing lines (timing.rs), and the
+//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
@@ -15,6 +16,7 @@ mod profile;
 mod stamp;
 mod suite_times;
 mod sys;
+mod timing;
 mod trial;
 mod verdict;
 mod wait;

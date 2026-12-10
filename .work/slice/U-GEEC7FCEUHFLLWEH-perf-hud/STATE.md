@@ -135,6 +135,17 @@ shown-by; then task 6, close out.
   refused; rows counting more than their summary disagree; the frames that stand out are found (an interval, a GPU
   time moved back), the capture's passed over, and past ten the worst shown in order. The heap's columns are checked
   against the writer's list (`capi/src/timings.rs`).
+- Task 5's review fixed (review-ph5), in the same tests over a made-up profile written for each cause, its last row
+  `under-way` and marked the capture's as the writer marks it: a quit's last frame is read as the game's, its CPU and
+  the GPU's times arrived in it counted and eligible to stand out; a key's is passed over as the stall and no GPU time
+  arrived in it, so the frames whose times would have are said not arrived; a GPU result arrived as none is said
+  untimed. The parts are read in their order before the summaries, and a cause other than key or quit fails the read.
+  The timing line, `TIMINGS` and the broken-line message are one module both readers use
+  (`tools/harness/src/timing.rs`), and a timing the code names that `TIMINGS` does not hold panics
+  (`a_name_the_code_holds_that_is_no_timing_fails_loudly`). Read on the suite's quit profile (build 5a3ac8eede): 198
+  frames, none passed over, the join's first frame the one that stood out, said untimed on the GPU.
+- Task 5's review fixes, check (22 s of 60) and the suite (86 s of 120) green at this commit's tree; the play step 4 s,
+  as before; `window ui` 25 s against 15 s the run before, the host's load at 17 from other worktrees' builds.
 - Task 5, the play step: `scripts/window-play.sh` has the harness read the quit's profile into
   `window-play-profile.txt` and fails unless it reads and its whole frames counted an allocation, so the client's
   file and the harness's reader must agree. Read on a task 4 play profile (build b69f9deb03, software render): 243
@@ -198,7 +209,11 @@ shown-by; then task 6, close out.
 - [ ] decision: a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
   written in a frame, and a data point needs no player's keys' durability (verify of task 1's review, nits)
 - [x] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
-  interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Frame`)
+  interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Cause`: a
+  quit's last row is shown as the game's frame, its capture mark set aside; a key's stays the stall)
+- [ ] decision: the reader reads the frame under way by the profile's cause: a quit's profile is written after its
+  last frame ran whole, so that frame is the game's though the writer marks it the capture's; a key's is written as
+  the frame begins, so its row is the capture's stall and holds none of the GPU's times (`profile.rs#Cause`)
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] decision: the debug text's levels are a cycle in the client content, the base content's the owner's four
   (`drive-calls/2026-12-10-debug-text`): the state lines with the compact figures, with the table, the compact
@@ -279,3 +294,6 @@ shown-by; then task 6, close out.
 - 2026-12-10 owner (drive-calls/2026-12-10-night-floor, debug-text-cost): accept the draw cost, provided the figures are inactive when hidden
 - 2026-12-10 task 5 in code: `harness profile` reads a play profile and shows the frames that stood out; the
   suite's play step reads the quit's profile through it; the manual says how a profile is sent back
+- 2026-12-10 task 5's review fixed (review-ph5, S1 to S4 and the nits): the frame under way read by the cause, the
+  GPU's arrival by it and an untimed result said, the timing line one module, a renamed timing a loud failure, the
+  parts in their order, the reader private, the manual's data folder `$XDG_DATA_HOME` first

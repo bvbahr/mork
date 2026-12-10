@@ -5,20 +5,21 @@
 //! so nothing here judges a figure against a budget (PILLARS.md, One reference machine).
 //!
 //! The harness links nothing of the workspace, so the writer and this reader are two files that must
-//! agree: a line that does not read as its kind, a column this reader does not know and rows that
-//! count more than their summaries fail the read as a broken instrument, and the suite's play run
-//! (scripts/window-play.sh) has the client write a profile and this read it.
+//! agree: a line that does not read as its kind or comes out of its order, a column this reader does
+//! not know and rows that count more than their summaries fail the read as a broken instrument, and
+//! the suite's play run (scripts/window-play.sh) has the client write a profile and this read it.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use crate::trial::logs::{self, TIMINGS, Timing};
+use crate::timing::{TIMINGS, broken, place, timing};
 use crate::{Done, Exit};
 
 /// A play profile's first line.
 const PLAY: &str = "profile play, no measurement";
 
-/// What made a profile, a part and its value a line, in the order the client writes them.
+/// What made a profile, a part and its value a line, in the order the client writes them and this
+/// reads them, after the first line and before the summaries.
 const PARTS: [&str; 9] = ["build", "content", "host", "cpu-model", "threads", "gpu", "gpu-trail", "taken", "cause"];
 
 /// What the rows' lines begin with (capi/src/timings.rs): the line naming the columns, whose first
@@ -43,6 +44,20 @@ const STANDS_OUT: u64 = 2;
 /// How many of the frames that stood out are shown: the worst, by how far they stood out.
 const SHOWN: usize = 10;
 
+/// Why a profile was written, as its `cause` part says (capi/src/profile.rs `MorkProfileCause`),
+/// which decides what its last row, the frame under way, holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cause {
+    /// The player pressed the key: the profile is written as the frame under way begins, before its
+    /// work and before the GPU's times arrive in it, so its row is the capture's stall and holds no
+    /// GPU time.
+    Key,
+    /// A run for play quit: the profile is written once the last frame ran whole, so the frame under
+    /// way is the game's, its CPU and the GPU's times arrived in it counted as in any other; the mark
+    /// the writer gives it stalls no other frame.
+    Quit,
+}
+
 /// A column of the rows, after the first two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Column {
@@ -55,7 +70,7 @@ enum Column {
     Bytes,
     /// The Rust heap's bytes live at the frame's end.
     LiveBytes,
-    /// The process's resident bytes as last read.
+    /// The process's resident bytes as last read; 0 before the first reading.
     ResidentBytes,
 }
 
@@ -85,25 +100,37 @@ struct Heap {
     resident_bytes: u64,
 }
 
+/// What the rows say of a frame's GPU times.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Gpu {
+    /// Its times arrived, or the session timed no GPU, so none were awaited.
+    Arrived,
+    /// Its result arrived as none: the timer drops a result that is late.
+    Untimed,
+    /// Its times had not arrived when the profile was written.
+    #[default]
+    NotArrived,
+}
+
 /// A frame's row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Frame {
     /// When it began, in microseconds on the client's monotonic clock.
     start_us: u64,
-    /// A profile was written in it: its stall is the capture's, not the game's.
+    /// A profile was written in it: its stall is the capture's, not the game's. A quit's frame under
+    /// way is not, whatever its row says (`Cause::Quit`).
     capture: bool,
-    /// The frame under way as the profile was written, the last: its CPU is counted, but not its
-    /// interval, the jobs finished after its boundary, nor its heap.
+    /// The frame under way as the profile was written, the last: its interval, the jobs finished
+    /// after its boundary and its heap are not counted.
     under_way: bool,
     /// By place in `TIMINGS`, the GPU's moved back to the frame they timed (`Profile::read`).
     cells: [Cell; TIMINGS.len()],
-    /// Whether the GPU's times of the frame arrived in the rows, which the trail's last frames' did not.
-    gpu_arrived: bool,
+    gpu: Gpu,
     heap: Heap,
 }
 
 impl Frame {
-    /// Whether it tells the game's frames: whole, and no profile written in it.
+    /// Whether it tells the game's usual frames: whole, and no profile written in it.
     fn steady(&self) -> bool {
         !self.under_way && !self.capture
     }
@@ -111,10 +138,11 @@ impl Frame {
 
 /// A play profile, read.
 #[derive(Debug)]
-pub struct Profile {
-    /// By place in `PARTS`.
+struct Profile {
+    /// Each part's value, by place in `PARTS`.
     made: Vec<String>,
     gpu_trail: usize,
+    cause: Cause,
     frames: Vec<Frame>,
 }
 
@@ -123,7 +151,7 @@ pub struct Profile {
 fn columns(line: &str) -> Result<Vec<Column>, String> {
     let words: Vec<&str> = line.split(' ').collect();
     if words.get(..3) != Some(&[COLUMNS, FIRST_COLUMNS[0], FIRST_COLUMNS[1]]) {
-        return Err(format!("the line '{line}' does not read as its kind"));
+        return Err(broken(line));
     }
     let timings = TIMINGS.iter().enumerate().map(|(at, name)| (*name, Column::Timing(at)));
     let known: Vec<(&str, Column)> = timings.chain(HEAP_COLUMNS).collect();
@@ -195,75 +223,93 @@ fn times(figure: u64, usual: u64) -> String {
 }
 
 impl Profile {
-    /// The profile in `text`; refused, saying why, when a line does not read as its kind, a part or
-    /// the rows' columns are missing or given twice, or the rows count more than the summaries do.
-    pub fn read(text: &str) -> Result<Self, String> {
-        let mut lines = text.lines();
+    /// The profile in `text`; refused, saying why, when a line does not read as its kind or comes out
+    /// of its order, or the rows count more than the summaries do.
+    fn read(text: &str) -> Result<Self, String> {
+        let mut lines = text.lines().peekable();
         if lines.next() != Some(PLAY) {
             return Err(format!("its first line is not '{PLAY}': it is no play profile"));
         }
-        let broken = |line: &str| format!("the line '{line}' does not read as its kind");
-        let mut made: [Option<String>; PARTS.len()] = Default::default();
+        let mut made = Vec::with_capacity(PARTS.len());
+        let (mut gpu_trail, mut cause) = (None, None);
+        for part in PARTS {
+            let line = lines.next().ok_or_else(|| format!("it ends before its part {part}"))?;
+            let value = line
+                .strip_prefix(part)
+                .and_then(|rest| rest.strip_prefix(' '))
+                .ok_or_else(|| format!("the line '{line}' is not the part {part}, which comes there"))?;
+            match part {
+                "gpu-trail" => gpu_trail = Some(value.parse().map_err(|_| broken(line))?),
+                "cause" => {
+                    cause = Some(match value {
+                        "key" => Cause::Key,
+                        "quit" => Cause::Quit,
+                        _ => return Err(broken(line)),
+                    });
+                }
+                _ => {}
+            }
+            made.push(value.to_owned());
+        }
         let mut summaries = BTreeMap::new();
-        let mut clocks = BTreeMap::new();
-        let mut columns_read: Option<Vec<Column>> = None;
-        let mut frames: Vec<Frame> = Vec::new();
-        for line in lines {
-            if let Some(columns) = &columns_read {
-                let frame = row(line, columns).ok_or_else(|| broken(line))?;
-                if frames.last().is_some_and(|last| last.under_way || last.start_us >= frame.start_us) {
-                    return Err(format!("the row '{line}' follows the frame under way, or one that began after it"));
-                }
-                frames.push(frame);
-            } else if line.starts_with("timing ") {
-                let (name, clock, summary) = logs::timing(line).ok_or_else(|| broken(line))?;
-                if !TIMINGS.contains(&name) {
-                    return Err(format!("the timing '{name}' is none the harness knows"));
-                }
-                if summaries.insert(name.to_owned(), summary).is_some() {
-                    return Err(format!("the timing '{name}' is summed up twice"));
-                }
-                clocks.insert(name, clock);
-            } else if line.split(' ').next() == Some(COLUMNS) {
-                columns_read = Some(columns(line)?);
-            } else {
-                let (part, value) = line.split_once(' ').ok_or_else(|| broken(line))?;
-                let at = PARTS.iter().position(|known| *known == part).ok_or_else(|| broken(line))?;
-                if made[at].replace(value.to_owned()).is_some() {
-                    return Err(format!("the part '{part}' is given twice"));
-                }
+        while let Some(line) = lines.next_if(|line| line.starts_with("timing ")) {
+            let (name, clock, summary) = timing(line).ok_or_else(|| broken(line))?;
+            if !TIMINGS.contains(&name) {
+                return Err(format!("the timing '{name}' is none the harness knows"));
+            }
+            if summaries.insert(name, (clock, summary.counted)).is_some() {
+                return Err(format!("the timing '{name}' is summed up twice"));
             }
         }
-        if columns_read.is_none() {
-            return Err("it has no line naming the rows' columns".into());
+        let columns = columns(lines.next().ok_or("it has no line naming the rows' columns")?)?;
+        let mut frames: Vec<Frame> = Vec::new();
+        for line in lines {
+            let frame = row(line, &columns).ok_or_else(|| broken(line))?;
+            if frames.last().is_some_and(|last| last.under_way || last.start_us >= frame.start_us) {
+                return Err(format!(
+                    "the row '{line}' follows the frame under way, or one that began no earlier than it"
+                ));
+            }
+            frames.push(frame);
         }
-        let made: Vec<String> = made
-            .into_iter()
-            .zip(PARTS)
-            .map(|(value, part)| value.ok_or_else(|| format!("it names no {part}")))
-            .collect::<Result<_, _>>()?;
         for (at, name) in TIMINGS.iter().enumerate() {
             let counted: u64 = frames.iter().map(|frame| frame.cells[at].count).sum();
-            let summed = summaries.get(*name).map_or(0, |summary: &Timing| summary.counted);
+            let summed = summaries.get(name).map_or(0, |(_, counted)| *counted);
             if counted > summed {
                 return Err(format!("its rows count {counted} of {name}, which its summary counts {summed} of"));
             }
         }
-        let trail = &made[PARTS.iter().position(|part| *part == "gpu-trail").expect("one of PARTS")];
-        let gpu_trail = trail.parse().map_err(|_| broken(&format!("gpu-trail {trail}")))?;
-        let mut profile = Self { made, gpu_trail, frames };
-        let gpu: Vec<usize> = (0..TIMINGS.len()).filter(|at| clocks.get(TIMINGS[*at]) == Some(&GPU_TIMER)).collect();
+        let cause = cause.expect("PARTS holds the cause");
+        if cause == Cause::Quit
+            && let Some(last) = frames.last_mut().filter(|last| last.under_way)
+        {
+            last.capture = false;
+        }
+        let gpu: Vec<usize> = (0..TIMINGS.len())
+            .filter(|at| summaries.get(TIMINGS[*at]).map(|(clock, _)| *clock) == Some(GPU_TIMER))
+            .collect();
+        let mut profile = Self { made, gpu_trail: gpu_trail.expect("PARTS holds the trail"), cause, frames };
         profile.move_gpu_back(&gpu);
         Ok(profile)
     }
 
     /// Moves the cells of the GPU's timings, `gpu` by place in `TIMINGS`, back by the trail, to the
-    /// frames they timed; the trail's last frames have none.
+    /// frames they timed, and says of each frame whether its times arrived: a key's frame under way
+    /// holds none yet (`Cause::Key`), so the frames whose times would arrive in it or after have none.
     fn move_gpu_back(&mut self, gpu: &[usize]) {
+        let key_under_way = self.cause == Cause::Key && self.frames.last().is_some_and(|last| last.under_way);
+        let arrivals = self.frames.len() - usize::from(key_under_way);
+        let frame_gpu = place("gpu");
+        let timed = gpu.contains(&frame_gpu);
         for at in 0..self.frames.len() {
-            let arrived = self.frames.get(at + self.gpu_trail).map(|later| later.cells);
+            let arrived = Some(at + self.gpu_trail).filter(|row| *row < arrivals).map(|row| self.frames[row].cells);
             let frame = &mut self.frames[at];
-            frame.gpu_arrived = arrived.is_some();
+            frame.gpu = match arrived {
+                _ if !timed => Gpu::Arrived,
+                Some(cells) if cells[frame_gpu].count > 0 => Gpu::Arrived,
+                Some(_) => Gpu::Untimed,
+                None => Gpu::NotArrived,
+            };
             for timing in gpu {
                 frame.cells[*timing] = arrived.map_or_else(Cell::default, |cells| cells[*timing]);
             }
@@ -283,8 +329,7 @@ impl Profile {
     /// usual, in thousandths, where that is at least `STANDS_OUT` times. A frame a profile was written
     /// in is passed over, as its stall is the capture's.
     fn stood_out(&self, usual: &[Option<u64>; TIMINGS.len()]) -> Vec<(usize, u64)> {
-        let by: Vec<usize> =
-            STANDS_OUT_BY.iter().filter_map(|name| TIMINGS.iter().position(|known| known == name)).collect();
+        let by = STANDS_OUT_BY.map(place);
         self.frames
             .iter()
             .enumerate()
@@ -323,8 +368,8 @@ impl Profile {
         let captured = self.frames.iter().filter(|frame| frame.capture).count();
         writeln!(
             out,
-            "frames: {} over {:.1} ms{}; {captured} a profile was written in, passed over; the GPU's times moved \
-             back {} frames, to the frames they timed",
+            "frames: {} over {:.1} ms{}; {captured} in which a profile was written, passed over; the GPU's times \
+             moved back {} frames, to the frames they timed",
             self.frames.len(),
             since(last),
             if last.under_way { ", the last under way" } else { "" },
@@ -366,7 +411,7 @@ impl Profile {
             writeln!(out, "  systems: {}", systems.join(", "))?;
             let Heap { allocations, frees, bytes, live_bytes, resident_bytes } = frame.heap;
             if frame.under_way {
-                writeln!(out, "  heap: not yet counted; resident {resident_bytes} bytes")?;
+                writeln!(out, "  heap: not counted; resident {resident_bytes} bytes")?;
             } else {
                 writeln!(
                     out,
@@ -378,32 +423,39 @@ impl Profile {
         Ok(())
     }
 
-    /// What a frame's row does not say: the frame under way's interval, jobs and heap, and the GPU's
-    /// times that had not arrived.
-    fn unsaid(frame: &Frame) -> &'static str {
-        match (frame.under_way, frame.gpu_arrived) {
-            (true, true) => ", under way: its interval, the jobs after its boundary and its heap not yet counted",
-            (true, false) => {
-                ", under way: its interval, the jobs after its boundary and its heap not yet counted, nor the GPU's \
-                 times arrived"
-            }
-            (false, false) => ", the GPU's times not arrived",
-            (false, true) => "",
+    /// What a frame's row does not say: a quit's last frame's interval, jobs and heap, and the GPU's
+    /// times that had not arrived or arrived as none.
+    fn unsaid(frame: &Frame) -> String {
+        let mut unsaid = String::new();
+        if frame.under_way {
+            unsaid.push_str(
+                ", the last as the run quit: its interval, the jobs after its boundary and its heap not counted",
+            );
         }
+        unsaid.push_str(match frame.gpu {
+            Gpu::Arrived => "",
+            Gpu::Untimed => ", untimed on the GPU, its result late",
+            Gpu::NotArrived => ", its GPU's times not arrived",
+        });
+        unsaid
     }
 
-    /// The heap over the whole frames: what was allocated, freed and asked for, and how the live and
-    /// resident bytes went, and the usual a steady frame.
+    /// The heap over the whole frames: what was allocated, freed and asked for, how the live and
+    /// resident bytes went, the resident from its first reading, and the usual a steady frame.
     fn show_heap(&self, out: &mut dyn Write) -> Done {
         let whole: Vec<&Heap> = self.frames.iter().filter(|frame| !frame.under_way).map(|frame| &frame.heap).collect();
         let (Some(first), Some(last)) = (whole.first(), whole.last()) else {
             return Ok(writeln!(out, "heap: no whole frame")?);
         };
+        let resident = match whole.iter().map(|heap| heap.resident_bytes).find(|bytes| *bytes > 0) {
+            Some(read) => format!("resident {read} to {} bytes", last.resident_bytes),
+            None => "resident not read".to_owned(),
+        };
         let steady = || self.frames.iter().filter(|frame| frame.steady()).map(|frame| frame.heap);
         writeln!(
             out,
             "heap: {} allocations, {} frees, {} bytes over the whole frames, usual {} allocations and {} bytes a frame; \
-             live {} to {} bytes, resident {} to {} bytes",
+             live {} to {} bytes, {resident}",
             whole.iter().map(|heap| heap.allocations).sum::<u64>(),
             whole.iter().map(|heap| heap.frees).sum::<u64>(),
             whole.iter().map(|heap| heap.bytes).sum::<u64>(),
@@ -411,8 +463,6 @@ impl Profile {
             median(steady().map(|heap| heap.bytes).collect()).unwrap_or(0),
             first.live_bytes,
             last.live_bytes,
-            first.resident_bytes,
-            last.resident_bytes,
         )?;
         Ok(())
     }
@@ -430,9 +480,9 @@ mod tests {
     use super::*;
     use std::fmt::Write as _;
 
-    /// What made the made-up profile, as the client writes it.
+    /// What made the made-up profile, as the client writes it, but its cause.
     const MADE: &str = "build 0123456789-abcdef01\ncontent 0000000000000001 00000000000000ab\nhost a-host\n\
-                        cpu-model a CPU\nthreads 16\ngpu a GPU\ngpu-trail 2\ntaken 1765000000.000000005\ncause quit\n";
+                        cpu-model a CPU\nthreads 16\ngpu a GPU\ngpu-trail 2\ntaken 1765000000.000000005\n";
 
     /// A row: each timing in `cells` counted one duration of its microseconds, every other nothing;
     /// then the heap's columns.
@@ -453,12 +503,15 @@ mod tests {
         format!("{COLUMNS} start-us capture {} {}", TIMINGS.join(" "), heap.join(" "))
     }
 
-    /// A profile of 20 frames 10 ms apart, each 3 ms on the main thread and 8 ms on the GPU, whose
-    /// times arrive two rows later. The sixth frame took 25 ms; the eleventh frame's GPU took 20 ms,
-    /// in the thirteenth row; the sixteenth, in which a profile was written, took 40 ms; the last is
-    /// under way. The first frame allocated 50 times, each other once.
-    fn made_up() -> String {
-        let mut text = format!("{PLAY}\n{MADE}");
+    /// A profile written for `cause`, of 20 frames 10 ms apart, each 3 ms on the main thread and 8 ms
+    /// on the GPU, whose times arrive two rows later. The sixth frame took 25 ms; the eighth's GPU
+    /// result arrived as none, in the tenth row; the eleventh frame's GPU took 20 ms, in the thirteenth
+    /// row; the sixteenth is an earlier key's capture, 40 ms; the last is under way and marked the
+    /// capture's, as the writer marks it: for a key it is the stall and holds nothing yet, for a quit
+    /// the last frame whole, of 30 ms on the main thread. The first frame allocated 50 times before
+    /// the first resident reading, each other once.
+    fn made_up(cause: &str) -> String {
+        let mut text = format!("{PLAY}\n{MADE}cause {cause}\n");
         for (name, clock) in [("frame-interval", "wall"), ("frame", "thread cpu"), ("gpu", GPU_TIMER)] {
             writeln!(text, "timing {name} [{clock}]: p50 1..1 p95 1..1 p99 1..1 max 1 mean 1 us, 20 counted").unwrap();
         }
@@ -470,11 +523,17 @@ mod tests {
                 _ => 10_000,
             };
             let gpu = if at == 12 { 20_000 } else { 8000 };
-            let heap = if at == 0 { "50 2 4000 5000 90000" } else { "1 1 100 5000 90000" };
-            let line = if at == 19 {
-                row(UNDER_WAY, at * 10_000, false, &[("frame", 3000), ("gpu", gpu)], "0 0 0 0 90000")
+            let heap = if at == 0 { "50 2 4000 5000 0" } else { "1 1 100 5000 90000" };
+            let line = if at < 19 {
+                let mut cells = vec![("frame-interval", interval), ("frame", 3000)];
+                if at != 9 {
+                    cells.push(("gpu", gpu));
+                }
+                row(WHOLE, at * 10_000, at == 15, &cells, heap)
+            } else if cause == "key" {
+                row(UNDER_WAY, at * 10_000, true, &[], "0 0 0 0 90000")
             } else {
-                row(WHOLE, at * 10_000, at == 15, &[("frame-interval", interval), ("frame", 3000), ("gpu", gpu)], heap)
+                row(UNDER_WAY, at * 10_000, true, &[("frame", 30_000), ("gpu", gpu)], "0 0 0 0 90000")
             };
             writeln!(text, "{line}").unwrap();
         }
@@ -485,10 +544,6 @@ mod tests {
         let mut out = Vec::new();
         show("made-up.txt", text, &mut out).unwrap();
         String::from_utf8(out).unwrap()
-    }
-
-    fn at(name: &str) -> usize {
-        TIMINGS.iter().position(|known| *known == name).unwrap()
     }
 
     /// The heap's columns are the ones the writer names, read from its own list.
@@ -502,42 +557,61 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_reads_as_what_made_it_and_its_frames_the_gpus_moved_back_by_the_trail() {
-        let profile = Profile::read(&made_up()).unwrap();
-        assert_eq!(profile.made[0], "0123456789-abcdef01");
-        assert_eq!(profile.made[8], "quit");
-        assert_eq!(profile.gpu_trail, 2);
-        assert_eq!(profile.frames.len(), 20);
-        let gpu = |frame: usize| profile.frames[frame].cells[at("gpu")].micros;
+    fn a_quits_profile_reads_its_last_frame_as_the_games_and_the_gpus_times_moved_back_by_the_trail() {
+        let profile = Profile::read(&made_up("quit")).unwrap();
+        assert_eq!((profile.cause, profile.gpu_trail, profile.frames.len()), (Cause::Quit, 2, 20));
+        let gpu = |frame: usize| profile.frames[frame].cells[place("gpu")].micros;
         assert_eq!((gpu(10), gpu(12)), (20_000, 8000), "the thirteenth row's GPU time is the eleventh frame's");
-        assert!(profile.frames[17].gpu_arrived && !profile.frames[18].gpu_arrived && !profile.frames[19].gpu_arrived);
-        assert_eq!(profile.frames[18].cells[at("gpu")], Cell::default(), "no GPU time had arrived for it");
-        assert_eq!(profile.frames[5].cells[at("frame-interval")], Cell { micros: 25_000, count: 1 });
-        assert!(profile.frames[15].capture && profile.frames[19].under_way);
+        assert_eq!(gpu(17), 8000, "the quit's frame under way holds the GPU's times arrived in it");
+        let said: Vec<Gpu> = profile.frames.iter().map(|frame| frame.gpu).collect();
+        assert_eq!(
+            (said[7], said[17], said[18], said[19]),
+            (Gpu::Untimed, Gpu::Arrived, Gpu::NotArrived, Gpu::NotArrived)
+        );
+        assert_eq!(profile.frames[18].cells[place("gpu")], Cell::default());
+        let last = &profile.frames[19];
+        assert!(last.under_way && !last.capture, "a quit's last frame stalls no other");
+        assert!(profile.frames[15].capture, "an earlier key's capture stays one");
         assert_eq!(
             profile.frames[0].heap,
-            Heap { allocations: 50, frees: 2, bytes: 4000, live_bytes: 5000, resident_bytes: 90_000 }
+            Heap { allocations: 50, frees: 2, bytes: 4000, live_bytes: 5000, resident_bytes: 0 }
         );
     }
 
     #[test]
-    fn the_frames_that_stand_out_are_found_and_the_one_a_profile_was_written_in_passed_over() {
-        let said = shown(&made_up());
+    fn a_keys_profile_passes_its_frame_under_way_over_and_no_gpu_time_arrived_in_it() {
+        let profile = Profile::read(&made_up("key")).unwrap();
+        assert_eq!(profile.cause, Cause::Key);
+        assert!(profile.frames[19].capture, "the key's stall");
+        let said: Vec<Gpu> = profile.frames.iter().map(|frame| frame.gpu).collect();
+        assert_eq!((said[16], said[17]), (Gpu::Arrived, Gpu::NotArrived), "the eighteenth's would arrive in the last");
+        let said = shown(&made_up("key"));
+        assert!(said.contains("; 2 in which a profile was written, passed over;"), "{said}");
+        assert!(said.contains("stood out: 2 frames whose"), "{said}");
+        assert!(!said.contains("frame 19 at") && !said.contains("frame 15 at"), "the captures' stalls: {said}");
+    }
+
+    #[test]
+    fn the_frames_that_stand_out_are_found_the_quits_last_among_them_and_a_capture_passed_over() {
+        let said = shown(&made_up("quit"));
         assert!(
             said.starts_with(&format!("{PLAY}: a play session's frames, data points judged against no budget")),
             "{said}"
         );
-        assert!(said.contains(MADE), "what made it, as the file says it: {said}");
-        assert!(said.contains("frames: 20 over 190.0 ms, the last under way; 1 a profile was written in"), "{said}");
+        assert!(said.contains(&format!("{MADE}cause quit\n")), "what made it, as the file says it: {said}");
+        assert!(
+            said.contains("frames: 20 over 190.0 ms, the last under way; 1 in which a profile was written"),
+            "{said}"
+        );
         assert!(
             said.contains(
                 "usual, the median a frame that counted it: frame 3000 us, frame-interval 10000 us, gpu 8000 us\n"
             ),
             "{said}"
         );
-        assert!(said.contains("heap: 68 allocations, 20 frees, 5800 bytes over the whole frames, usual 1 allocations and 100 bytes a frame"), "{said}");
+        assert!(said.contains("heap: 68 allocations, 20 frees, 5800 bytes over the whole frames, usual 1 allocations and 100 bytes a frame; live 5000 to 5000 bytes, resident 90000 to 90000 bytes\n"), "{said}");
         assert!(
-            said.contains("stood out: 2 frames whose frame-interval, frame, gpu took 2 times its usual or more\n"),
+            said.contains("stood out: 3 frames whose frame-interval, frame, gpu took 2 times its usual or more\n"),
             "{said}"
         );
         assert!(
@@ -554,12 +628,13 @@ mod tests {
             said.contains("  heap: 1 allocations, 1 frees, 100 bytes; live 5000 bytes, resident 90000 bytes\n"),
             "{said}"
         );
+        assert!(said.contains("frame 19 at 190.0 ms, the last as the run quit: its interval, the jobs after its boundary and its heap not counted, its GPU's times not arrived\n  systems: frame 30000 us 10.0x\n  heap: not counted; resident 90000 bytes\n"), "{said}");
         assert!(!said.contains("frame 15 at"), "the capture's stall is not the game's: {said}");
     }
 
     #[test]
     fn only_the_worst_frames_are_shown_in_the_order_they_came() {
-        let mut text = format!("{PLAY}\n{MADE}");
+        let mut text = format!("{PLAY}\n{MADE}cause quit\n");
         writeln!(text, "timing frame-interval [wall]: p50 1..1 p95 1..1 p99 1..1 max 1 mean 1 us, 100 counted")
             .unwrap();
         writeln!(text, "{}", columns_line()).unwrap();
@@ -576,20 +651,24 @@ mod tests {
             .map(|line| line.split(' ').nth(1).unwrap())
             .collect();
         assert_eq!(frames, ["54", "59", "64", "69", "74", "79", "84", "89", "94", "99"]);
-        assert!(said.contains(", the GPU's times not arrived"), "the trail's last frames: {said}");
+        assert!(said.contains("frame 99 at 990.0 ms\n"), "a session that timed no GPU awaited none: {said}");
+        assert!(said.contains("resident not read"), "{said}");
     }
 
     #[test]
-    fn a_line_that_does_not_read_as_its_kind_fails_the_read() {
-        let text = made_up();
+    fn a_line_that_does_not_read_as_its_kind_or_comes_out_of_its_order_fails_the_read() {
+        let text = made_up("quit");
         let last_row = text.lines().last().unwrap();
         let broken = [
             text.replacen(PLAY, "profile measured", 1),
             text.replacen("cause quit\n", "", 1),
             text.replacen("cause quit\n", "cause quit\ncause key\n", 1),
+            text.replacen("cause quit", "cause boredom", 1),
             text.replacen("host a-host\n", "host a-host\nweather fine\n", 1),
+            text.replacen("host a-host\ncpu-model a CPU\n", "cpu-model a CPU\nhost a-host\n", 1),
             text.replacen("gpu-trail 2", "gpu-trail two", 1),
             text.replacen("timing frame [thread cpu]", "timing frames [thread cpu]", 1),
+            text.replacen("timing frame [thread cpu]", "timing frame-interval [thread cpu]", 1),
             text.replacen("mean 1 us, 20 counted", "mean 1 us", 1),
             text.replacen(last_row, &last_row[..last_row.rfind(' ').unwrap()], 1),
             text.replacen(" 3000/1 ", " 3000 ", 1),
@@ -598,16 +677,17 @@ mod tests {
             text.replacen("whole 20000 ", "whole 10000 ", 1),
             format!("{text}{}\n", row(WHOLE, 200_000, false, &[], "0 0 0 0 0")),
             text.replacen(&columns_line(), "", 1),
+            text.replacen(&format!("{}\n", columns_line()), "", 1),
         ];
         for text in broken {
             assert!(Profile::read(&text).is_err(), "{text}");
         }
-        assert!(Profile::read(&made_up()).is_ok());
+        assert!(Profile::read(&made_up("quit")).is_ok());
     }
 
     #[test]
     fn a_column_the_harness_does_not_know_is_refused_and_so_is_one_missing_or_twice() {
-        let text = made_up();
+        let text = made_up("quit");
         let columns = columns_line();
         let refused = |from: &str, to: &str| {
             Profile::read(&text.replacen(&columns, &columns.replacen(from, to, 1), 1)).unwrap_err()
@@ -619,7 +699,7 @@ mod tests {
 
     #[test]
     fn rows_that_count_more_than_their_summary_disagree_with_it() {
-        let text = made_up().replacen("mean 1 us, 20 counted", "mean 1 us, 18 counted", 1);
+        let text = made_up("quit").replacen("mean 1 us, 20 counted", "mean 1 us, 18 counted", 1);
         assert_eq!(
             Profile::read(&text).unwrap_err(),
             "its rows count 19 of frame-interval, which its summary counts 18 of"
