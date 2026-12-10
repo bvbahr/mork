@@ -24,5 +24,5 @@ A grid covering the view costs terrain about the same whatever it holds, so fewe
 
 ## Consequences
 - The session block is 876 KB larger (owner, session-876k: accept).
-- Seven carriers sit at the budgets rather than inside them; making a view-covering grid cheaper on the GPU is B-WW25B7AYDF52GNDP (owner, seven-at-line: merge-then-gpu).
-- Whether the slight brightening between overlapping lights' voxels is acceptable is the owner's call (drive-calls/2026-12-10-review-31, merge-brighter); a test that the merged picture is never darker is B-63OB62Q6TRLYZ7JJ.
+- Merging left seven carriers at the budgets rather than inside them, so a view-covering grid had to get cheaper on the GPU (owner, seven-at-line: merge-then-gpu); met by D-U7L7SO3U36QOEKYE.
+- The slight brightening between overlapping lights' voxels is accepted by the owner (drive-calls/2026-12-10-review-31, merge-brighter, 2026-12-10); a test that the merged picture is never darker is B-63OB62Q6TRLYZ7JJ.

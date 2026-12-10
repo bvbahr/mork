@@ -1,10 +1,109 @@
 # Plan
 
-## Steps
-- [ ] TODO
+Round 1 is design only. Round 2 implements these steps once the owner accepts the decision (DESIGN.md, Draft decision) and answers its questions.
 
-## Children
-<!-- For units above task: the child units this one will spawn, in order or by wave. -->
+Each step from 2 on:
+- merges to main by itself;
+- keeps the suite green and no slower;
+- passes `mise run check`;
+- is proved by a dispatched CI run.
+
+The order is: stop the flakes, then make growth visible and gated, then the proxies, then the shared scenario, then the measured run (R1-15).
+
+Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 60 s, as a hang guard only, after the join among seven aborted three times in five main CI runs. Step 2 builds on it.
+
+## Steps
+
+- [x] **1. The decision.** Recorded on main as D-XZPKTZAKR3B25SHE (f0651579), with its five amendments and slice/limits' line, after the owner's acceptance and answers (2026-12-10, all as recommended; STATE Log). The owner's comment on regressions is B-6CKU3HWAWI3IKXAE, for step 6.
+  - Work: a second review if the lead wants one; then the owner's acceptance and answers on one sheet; then the lead records the decision, with only the refs that resolve today (DESIGN, Draft decision), and its five amendments on main, rewords criteria 1, 2 and 5 per owner questions 7 and 5 (DESIGN, Open questions; C4), and adds the line to slice/limits' STATE.
+- [x] **2. Guards and the wall check.** `HANG_GUARD`, `Wall`, `Stopwatch`, `HangGuard`, `Spread` and `report` live in test-support/src/wall.rs, so core, capi and server share them; the wall check is scripts/wall-check.sh, which reads test code as code through an awk reader of its own (comments and strings left out, a test item to its end, the modules test code declares followed, support included), proven by scripts/wall-check-test.sh and `Wall`'s `compile_fail` doctests. Two markers beyond DESIGN's: `count` (a count no clock decides: link.rs's `busy_wall.count`, sim.rs's overruns of a stepped walk) and `report` (C only: a reading only printed, as C has no `Wall`). The allowlist names each window once per line that reads it, `assert_tick_budget`'s wall half among them (4a, then 6). It also holds `players_limit`'s window, slice/limits' and unchanged by the inventory, under a heading of its own (the owner's call, STATE Next).
+  - Work:
+    - `STEP_LIMIT` renamed `HANG_GUARD`, its panic giving the phase, the progress and the time since it last changed; `pump_until_with(progress, done)` beside the predicate-only form, used by the long waits (meshing, joining, walking). The step first counts the call sites it moves and writes the count here. Counted: 13 waits moved to progress, 3 through `pump_until_with` and `stand_until_with` (support) and 10 hand-written loops through `HangGuard::saw` (world.rs 8, interest.rs 1, allocation.rs 1).
+    - The decision's ref `#STEP_LIMIT` becomes `#HANG_GUARD`, and `#Wall` is added.
+    - The other **G** rows at `HANG_GUARD`.
+    - The test content's `join_patience_ms` and `idle_timeout_ms` at 30 s, set in `start_server_on` before the test's own `change`, so the patience tests (cache.rs:379) keep theirs; the Listener's idle at `HANG_GUARD`; `STOP_WAIT_MS` at 10 s.
+    - The `Wall` newtype on every helper that returns a Duration, which removes walk.rs:172's assertion (it wouldn't compile).
+    - `report`.
+    - The wall check in scripts/check.sh: clock reads and the product's wall statistics, in test files and in every src `*.rs` from its `#[cfg(test)]` line, with `.config/wall-windows.txt` listing today's outcome-deciding windows (link.rs:82's lateness among them).
+  - Done when: check passes; a planted `assert!(t.elapsed() < …)` in a test file, a planted `stats.lateness` comparison in a src test module, and a `Wall` comparison all fail, as the step's test of the check shows; the allowlist names every window steps 4 and 5 remove.
+  - Suite time: unchanged.
+- [ ] **3. Growth gated and visible, and the rule.**
+  - Work:
+    - The ledger `server/tests/servers.txt`, compiled in with `include_str!`, keyed `<CARGO_CRATE_NAME>::<test path>`, enforced in support's `start_server*` and `ScriptedClient::start*`; today's tests, ignored ones included, seeded under "before 2026-12-10, not judged" without reasons. The decision gains the ref `server/tests/servers.txt`.
+    - nextest's JUnit output; `harness suite-times`; CI uploading the junit and writing the job summary against the median of main's last 5 runs (the phase lines and the targets arrive with step 5); test.sh's local summary.
+    - AGENTS.md's "Adding a test" section, the overarching review's fifth item, and the unit review brief's line on the ledger's diff.
+  - Done when: a dispatched CI run's summary shows the slowest tests, the added and removed tests, and the change against main; a test missing from the ledger fails with the message DESIGN gives; the release world-test from a bundle runs `players_limit` with no checkout beside it (the ledger is in the binary).
+  - Why it comes this early: from here on, three parallel agents' new tests show at merge, and steps 4 and 5 can show their own effect.
+- [ ] **4a. Tick split, rates and CPU limits.**
+  - Work:
+    - The debug CPU figures recorded from CI and deb15-under-load logs, each labelled with its statistic (p99 or batch mean), and each limit set per call site at `max(today, 3 × worst)` (per owner question 4: in effect the tick and generation limits stay, the desk's share goes from 1.39 to about 1.56 ms, unless the loaded figures raise one); the pump's debug limit dropped. The limits' doc calls them coarse empirical guards, not portable guarantees (C4).
+    - `assert_tick_budget` split. The wall half is kept as an assertion under `cfg!(not(debug_assertions))` until step 6, so release runs of `world` keep it when it is deployed.
+    - Per owner question 7 (recommended, pacer-check; C4, C4b): the low-rate stream's timing smoke check, with its clock started and the served-bytes count read before the first want, and both read again when every chunk is resident; the bound derived from pacer.rs (grain, `time_of`'s rounding, `observe`'s pull bounded by the transport's send window) and written in the test's doc, marked `guard`; `elapsed > 2 × WINDOW` replaced by it; a mutation with the pacer bypassed shown to fail on the build host, as evidence there, not a guarantee. If no bound derives tight enough to fail that mutation, a charge-count invariant instead, or the question back to the owner; every wire-rate ceiling, whole-phase and peak (20 ms, 500 ms), printed with `report`. If the owner picks keep-phase instead, the ceilings are judged over a stated interval with the allowances DESIGN names, marked `ceiling`. link.rs:62's rate line removed, since link.rs:55-57 hold the bytes per tick.
+    - The pushed-back inputs stamped at `lead − 1`.
+    - The edit-cost test's idle ticks counted; the roof's settle on counters.
+- [ ] **4b. Allocation.**
+  - Work:
+    - The fetch stage's synchronous section (core/src/net/client.rs:326-347) moved into `load_fetched`, with no change in behaviour, and its doc saying it must stay free of `.await`. The decision gains the ref `core/src/net/client.rs#load_fetched`.
+    - A core test of it with the counting allocator: the thread's live bytes fall by at least the scratch's capacity and `scratch.capacity() == 0`, for a payload that loads, one that doesn't, and one whose identity differs.
+    - The fetch test keeps its events and `report`s its `ClientNetwork` growth; `serving_content_…` and `steady_ticks_…` `report` their network floors, keep their sim and generation counts, and run on tick-counted spans.
+    - The leave-and-join test on events.
+    - `settled` removed.
+  - Done when: the windows leave the allowlist; the `load_fetched` test fails when a planted line keeps the parse or the scratch; the allocation tests pass 20 runs in a row on deb15 under load (`cargo nextest run --test allocation` repeated). This closes the lead's backlog item on CI run 48548226154.
+- [ ] **4c. Races.**
+  - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the conditioner's count; `leaving_while_answers_…` on a counter; prune-builds-test.sh's FIFO.
+  - Done when: they leave the allowlist.
+- [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**
+  - Work:
+    - First, a prototype of the two tests run on CI. Their time target is set from that run, 1.5 × its time, pinned in a tracked file `suite-times` reads and written here; it moves only in a reviewed commit with its reason (C4). The median of main's last 5 runs is shown beside it, not gated.
+    - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
+    - `scenario::world` (ignored) printing every figure DESIGN lists.
+    - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its pinned target.
+    - The `world` nextest override; the priority-10 override revisited.
+    - The allowlist emptied.
+    - The decision gains the ref `server/tests/support/world.rs`.
+  - Done when:
+    - CI green;
+    - `suite-times` shows the test count and world.rs's test-seconds down against main;
+    - a release `world.sh --ignored --exact scenario::world` on the build host prints every figure, as a smoke run, not a measurement;
+    - the dig clean and lossy tests are either folded into the build phase with every assertion they hold, or stay, and the step says which.
+- [ ] **6. The measured run.**
+  - Work:
+    - `scenarios` in bundle-run.sh and scripts/scenarios.sh, listed as drawn and measured; `scenario-world`, `world` alone, undrawn.
+    - `harness scenarios judge|record|compare` with the baseline, the anchor, the fixed shares and the zero counts' allowance (C4): `judge` runs only on a valid run (void first); a valid run over budget is recorded failed at once, `load_overruns` or `missed_ticks` above 0 included; `compare` records the run ids of the references it used, and a confirming run is compared with those same ids; an unconfirmed run enters no baseline.
+    - The results store (owner question 1), one immutable entry per run with its report, stamp, logs and kind (main, branch, bisect); void runs recorded as void; a coverage cursor per scenario (C4b).
+    - The server's budgets added to trials.json's `budgets`, as agreed with slice/limits.
+    - bench leaving the run lists.
+    - The release-only wall assertions kept in 4a and 5 deleted, in the same merge that makes `judge` hold their budgets.
+    - The daily run: a systemd user timer on the build host (`mork-scenarios.timer`) that skips a day only when no void retry or confirmation is outstanding and every commit since each scenario's coverage cursor (its last valid main-line measurement; void, branch and bisect runs never move it) changed only `.work/` or Markdown outside `content/` (DESIGN's exclusion list; `Cargo.toml`, `Cargo.lock`, build config, asset pins, `.github/`, `.githooks/` and `.claude/` count; C4b), the cap of 4 scenario runs a day with void attempts that held the lock counted, the order of a day's runs (units' claims, confirmations, bisect midpoints), and the confirming rerun before filing, written into AGENTS.md's Drive (per owner question 6; C4). AGENTS.md's "Adding a test" says a unit's claim uses the smallest existing measured run that answers it.
+    - The decision gains the refs `scripts/scenarios.sh` and `tools/harness/src/scenarios.rs`.
+  - Done when: two `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios` runs on the reference machine, judged, recorded and compared, are in Evidence, with the first pinned as the anchor and the run's cost recorded; the timer's first run is in Evidence.
+- [ ] **7. Close-out.**
+  - Work: a fresh review of the implementation, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the 120 s as owner question 5 settles it (recommended: judged by task/suite-stamp's first measured run of main after this slice's merges, and the close says the judgement is still pending if that run does not exist yet; a miss on deb15's first counted run goes to the owner's existing review (C4b); the other answers keep the slice open until a judged run of the final suite exists, which waits on the owner's powersave step; C4); `dev-proc check` passing with the decision's full set of refs.
+
+## Risk to the suite budget, and how main stays green
+
+On CI the undrawn steps take 77 to 80 s of their 105 s hold, and the whole suite takes 119 to 122 s. On deb15, at load about 2, the suite took 97 s (this design's run). Each step's effect on that:
+
+| Step | Effect on suite time |
+|---|---|
+| 2 | none |
+| 3 | adds only the junit write and a summary outside the counted steps |
+| 4a to 4c | shorten spans and remove sleeps (2 s, 1.1 s, 150 ms), so they lower it |
+| 5 | replaces five eight-client setups with two setups (about 55 test-seconds over seven tests today) |
+| 6 | runs outside the suite |
+
+The one risk is step 5's tests becoming the Rust step's critical path. The prototype on CI sets their target before the merge, the two tests run side by side, and a test that misses its target splits again before it merges. CI's 105 s hold stays as the tripwire throughout.
+
+No budget loses its check: the release limits stay asserted, in the existing tests from 4a and in `world::crowd` and `world::viewer` from step 5, until step 6 judges them as figures. They hold when `world` is deployed, as today; nothing runs them per merge (R2-9).
+
+Main stays green because each step merges only on a green dispatched CI run. Steps 2 and 4 remove the known flakes before step 5's larger change.
 
 ## Verification
-TODO: how each success criterion will be shown to hold.
+
+| Criterion | Shown by |
+|---|---|
+| 1 | The decision recorded on main after the owner's acceptance, the criterion reworded per owner question 7 (step 1) |
+| 2 | DESIGN.md's inventory; the wall check passing with `.config/wall-windows.txt` empty (steps 2, 4 and 5); as owner question 7 rewords it |
+| 3 | Two judged, recorded and compared `scenarios` runs in Evidence (step 6) |
+| 4 | A CI job summary with the slowest tests and the change against main; the ledger; AGENTS.md's rule and the review item (step 3); crowd's and viewer's phases and targets (step 5) |
+| 5 | As owner question 5 rewords it (step 7) |

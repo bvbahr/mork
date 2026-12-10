@@ -20,6 +20,7 @@ use mork_core::world::block::AIR;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{Server, threads};
+use mork_test_support::wall::HangGuard;
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
 };
@@ -66,7 +67,6 @@ const MESHED_EDGE: i32 = 3;
 /// meshes an edit asks for find no room in one pump and wait for the next.
 const MESHED_SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 27, spare_slots: 4, actors: 0, columns: 25, mesh_pages: 256 };
-const MESHED_WITHIN: Duration = Duration::from_secs(20);
 /// Pumps after the edited chunk is meshed again, ample for its neighbours to be too.
 const REMESH_PUMPS: u32 = 100;
 
@@ -231,7 +231,7 @@ fn pump_for(clients: &mut [ScriptedClient], span: Duration, mut each: impl FnMut
             each(client);
             assert_eq!(client.view().state, MorkConnState::Connected);
         }
-        std::thread::sleep(PUMP_INTERVAL);
+        std::thread::sleep(PUMP_INTERVAL); // wall: pace
     }
 }
 
@@ -353,11 +353,16 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
         client.view();
         allocations += thread_allocations() - before;
         pumped += 1;
-        std::thread::sleep(PUMP_INTERVAL);
+        std::thread::sleep(PUMP_INTERVAL); // wall: pace
     };
-    let started = Instant::now();
-    while !held.iter().all(|&pos| client.mesh_version(pos).is_some()) {
-        assert!(started.elapsed() < MESHED_WITHIN, "the held volume was not meshed");
+    let mut guard = HangGuard::start();
+    loop {
+        let meshed = held.iter().filter(|&&pos| client.mesh_version(pos).is_some()).count();
+        if meshed == held.len() {
+            break;
+        }
+        guard.saw((meshed as u64, held.len() as u64));
+        guard.check("the held volume to be meshed");
         pump(&mut client);
     }
     let centre = ChunkPos::new(1, 1, 1);
@@ -365,8 +370,9 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
         .edit(VoxelPos::new(21, 21, 21), support::lamp())
         .expect("the edit is allowed")
         .expect("the voxel changes");
+    let guard = HangGuard::start();
     while client.mesh_version(centre).is_none_or(|version| version < edit.version) {
-        assert!(started.elapsed() < MESHED_WITHIN, "the edit was not meshed");
+        guard.check("the edit to be meshed");
         pump(&mut client);
     }
     // A stone above the ground raises a height, which the client applies and lights its chunks
@@ -375,8 +381,9 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), support::rock()).expect("the edit is allowed");
     let raised = server.column_state(column);
     assert_ne!(raised, UNTOUCHED, "a stone above the ground moved a height");
+    let guard = HangGuard::start();
     while client.column_state(column) != Some(raised) {
-        assert!(started.elapsed() < MESHED_WITHIN, "the raised height was not applied");
+        guard.check("the raised height to be applied");
         pump(&mut client);
     }
     // The neighbours the edit's light may reach are meshed again after it.
@@ -386,8 +393,9 @@ fn the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed() {
     // Taking the stone away lowers the height again, which is applied the same way.
     server.edit(VoxelPos::new(21, ABOVE_GROUND + 16, 21), AIR).expect("the edit is allowed");
     let lowered = server.column_state(column);
+    let guard = HangGuard::start();
     while client.column_state(column) != Some(lowered) {
-        assert!(started.elapsed() < MESHED_WITHIN, "the lowered height was not applied");
+        guard.check("the lowered height to be applied");
         pump(&mut client);
     }
     for _ in 0..REMESH_PUMPS {

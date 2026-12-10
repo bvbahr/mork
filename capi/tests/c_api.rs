@@ -9,7 +9,7 @@ use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
@@ -57,6 +57,7 @@ use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_test_support::Scratch;
+use mork_test_support::wall::{HANG_GUARD, HangGuard};
 use tokio::runtime::{Builder, Runtime};
 
 /// What an out-param holds before a call, to see whether the call wrote it.
@@ -381,7 +382,7 @@ impl StubServer {
         let credential = Credential::generate();
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind(([127, 0, 0, 1], 0).into(), &credential, None, Duration::from_secs(10)).expect("a port")
+            Listener::bind(([127, 0, 0, 1], 0).into(), &credential, None, HANG_GUARD).expect("a port")
         };
         let address = CString::new(listener.local_addr().to_string()).expect("no NUL in an address");
         runtime.spawn(async move {
@@ -583,7 +584,7 @@ fn a_release_is_refused_throughout_ending_and_not_while_closing_without_a_sessio
         endings += 1;
         assert!(endings < 20_000, "gave up waiting for the block to come back");
         assert_eq!(pump(core), MorkResult::Ok);
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
     }
     assert!(endings >= 1, "the release was tried while the session was ending");
 
@@ -727,10 +728,10 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
         unsafe { &*mork_core_view(core) }
     };
     let until = |what: &str, done: &dyn Fn(&MorkView) -> bool| {
-        let started = Instant::now();
+        let guard = HangGuard::start();
         while !done(view()) {
-            assert!(started.elapsed() < Duration::from_secs(20), "gave up waiting for {what}");
-            std::thread::sleep(Duration::from_millis(1));
+            guard.check(what);
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
         }
     };
 
@@ -877,10 +878,10 @@ fn connect_leaves_the_session_to_the_client() {
         unsafe { &*mork_core_view(core) }
     };
     let until = |what: &str, done: &dyn Fn(&MorkView) -> bool| {
-        let started = Instant::now();
+        let guard = HangGuard::start();
         while !done(view()) {
-            assert!(started.elapsed() < Duration::from_secs(20), "gave up waiting for {what}");
-            std::thread::sleep(Duration::from_millis(1));
+            guard.check(what);
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
         }
     };
     server.join(core);
@@ -1231,15 +1232,15 @@ fn content_dir() -> CString {
 
 /// Pumps until `done` holds of the view.
 fn pump_until(core: *mut MorkCore, what: &str, done: impl Fn(&MorkView) -> bool) {
-    let started = Instant::now();
+    let guard = HangGuard::start();
     loop {
         assert_eq!(pump(core), MorkResult::Ok);
         // SAFETY: the live core's view, read at once.
         if done(unsafe { &*mork_core_view(core) }) {
             return;
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "gave up waiting for {what}");
-        std::thread::sleep(Duration::from_millis(1));
+        guard.check(what);
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
     }
 }
 

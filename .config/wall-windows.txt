@@ -1,0 +1,101 @@
+# Wall-clock windows that still decide a test's outcome (scripts/wall-check.sh), each until the step of
+# slice/test-shape that removes it (its PLAN.md). `<path>: <the line, trimmed>`, once for each line of
+# the file that reads so: a line more fails the check, and so does an entry no line uses, so this list
+# only shrinks.
+
+# 4a: rates and CPU limits. The 20 ms burst peaks, the steady spans, the low-rate stream's 500 ms
+# windows and its 2 × WINDOW, the edit cost's idle sleep, the roof's settle and roof rate, link's rate
+# and lateness.
+server/tests/scenarios/link.rs: let rate = now.sent_kbit_per_s_since(&then);
+server/tests/scenarios/link.rs: assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
+server/tests/world.rs: let mut last = (Instant::now(), self.server.stats().connections);
+server/tests/world.rs: if last.0.elapsed() >= SAMPLE_EVERY {
+server/tests/world.rs: self.peak_kbit = self.peak_kbit.max(after.sent_kbit_per_s_since(before));
+server/tests/world.rs: last = (Instant::now(), now);
+server/tests/world.rs: let until = Instant::now() + STEADY_SPAN;
+server/tests/world.rs: while Instant::now() < until {
+server/tests/world.rs: before.iter().zip(&after).map(|(before, after)| after.sent_kbit_per_s_since(before)).max().unwrap_or(0)
+server/tests/world.rs: let started = Instant::now();
+server/tests/world.rs: let mut window_started = Instant::now();
+server/tests/world.rs: if window_started.elapsed() >= WINDOW {
+server/tests/world.rs: peak = peak.max(after.sent_kbit_per_s_since(before));
+server/tests/world.rs: (last, window_started) = (now, Instant::now());
+server/tests/world.rs: println!("streamed {} chunks in {:?} at a peak of {peak} kbit/s", chunks.len(), started.elapsed());
+server/tests/world.rs: assert!(started.elapsed() > 2 * WINDOW, "the stream was too short to be paced: {:?}", started.elapsed());
+server/tests/world.rs: std::thread::sleep(Duration::from_secs(2));
+server/tests/world.rs: let ((before, ticks_before), started) = (read(&server), Instant::now());
+server/tests/world.rs: let ((after, ticks_after), took) = (read(&server), started.elapsed());
+server/tests/world.rs: let (mut still, mut last, mut changed) = (0, client.sky_light(), Instant::now());
+server/tests/world.rs: (still, changed) = (0, Instant::now());
+server/tests/world.rs: return (light.0, changed.duration_since(since));
+server/tests/world.rs: let (open, _) = settled_light(&mut client, &server, "the open sky", Instant::now(), None);
+server/tests/world.rs: let (before, started) = (sent(&server), Instant::now());
+server/tests/world.rs: let edited = started.elapsed();
+server/tests/world.rs: let until = Instant::now() + STEADY_SPAN;
+server/tests/world.rs: while Instant::now() < until {
+server/tests/world.rs: let steady = server.stats().connections[0].sent_kbit_per_s_since(&steady_before);
+server/tests/world.rs: let started = Instant::now();
+server/tests/world.rs: let started = Instant::now();
+
+# 4a, then 6: `assert_tick_budget`'s wall half, `load_overruns` and `missed_ticks` held to none, which
+# 4a splits off and keeps for release runs until the measured run judges them, and the wall clock of
+# the tick's work printed beside it, in support and in the tests that print it.
+server/tests/support/mod.rs: format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
+server/tests/support/mod.rs: assert_eq!(stats.load_overruns, 0, "the sim waited for loads the threads had not finished: {}", tick_busy(stats));
+server/tests/support/mod.rs: assert_eq!(stats.missed_ticks, 0, "the sim skipped ticks: {}", tick_busy(stats));
+server/tests/world.rs: println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
+server/tests/world.rs: stats.missed_ticks
+server/tests/world.rs: stats.missed_ticks
+
+# 4b: allocation. `pump_for`'s wall spans and `settled`.
+server/tests/allocation.rs: let until = Instant::now() + span;
+server/tests/allocation.rs: while Instant::now() < until {
+server/tests/allocation.rs: let started = Instant::now();
+server/tests/allocation.rs: std::thread::sleep(SETTLED_FOR);
+server/tests/allocation.rs: assert!(started.elapsed() < SETTLE_WITHIN, "the {group:?} heap never held still");
+
+# 4c: races. The inbox's 150 ms, terrain's ordering sleep, the harness's real clock and its orphan.
+server/tests/world.rs: std::thread::sleep(Duration::from_millis(150));
+server/tests/scenarios/terrain.rs: std::thread::sleep(2 * WANT_LATENCY);
+tools/harness/src/wait.rs: std::thread::sleep(self.takes);
+tools/harness/tests/supervise.rs: let started = Instant::now();
+tools/harness/tests/supervise.rs: while !left.is_file() && started.elapsed() < Duration::from_secs(5) {
+tools/harness/tests/supervise.rs: std::thread::sleep(Duration::from_millis(10));
+tools/harness/tests/supervise.rs: std::thread::sleep(Duration::from_millis(100));
+
+# 5: the tests `world::crowd` and `world::viewer` replace. The walk's span, steady rate and overruns,
+# the viewer's burst peak, the joins' JOIN_LIMIT, the dig's building span, busiest rate and missed
+# ticks, and the ignored building-in-view measure.
+server/tests/world.rs: let until = Instant::now() + span;
+server/tests/world.rs: while Instant::now() < until {
+server/tests/world.rs: .map(|(before, after)| after.sent_kbit_per_s_since(before))
+server/tests/world.rs: let overruns_walking = after.load_overruns - before.load_overruns;
+server/tests/world.rs: let mut last = (Instant::now(), server.stats().connections);
+server/tests/world.rs: if last.0.elapsed() >= SAMPLE_EVERY {
+server/tests/world.rs: peak_kbit = peak_kbit.max(after.sent_kbit_per_s_since(before));
+server/tests/world.rs: last = (Instant::now(), now);
+server/tests/world.rs: let started = Instant::now();
+server/tests/world.rs: welcomed[n] = welcomed[n].or_else(|| Some(started.elapsed()));
+server/tests/world.rs: Some(seq) if applied >= seq => stepping[n] = stepping[n].or_else(|| Some(started.elapsed())),
+server/tests/world.rs: let (before, until, mut sent) = (server.stats(), Instant::now() + BUILDING, 0u64);
+server/tests/world.rs: while Instant::now() < until {
+server/tests/world.rs: stats.missed_ticks
+server/tests/world.rs: .map(|(before, after)| after.sent_kbit_per_s_since(before))
+server/tests/world.rs: let until = Instant::now() + SPAN;
+server/tests/world.rs: while Instant::now() < until {
+server/tests/world.rs: let (until, mut sent, mut turns) = (Instant::now() + SPAN, 0u64, [0usize; PLAYERS]);
+server/tests/world.rs: while Instant::now() < until {
+server/tests/world.rs: stats.missed_ticks
+
+# Not this slice's: `players_limit`, the players trial's rung, which slice/limits owns and the
+# inventory leaves unchanged (R1-17). Its window is the trial's measure, and it fails on nothing the
+# host's speed decides.
+server/tests/world.rs: while gathered < all && circle.started.elapsed() < GATHER_LIMIT {
+server/tests/world.rs: let window = Instant::now();
+server/tests/world.rs: while window.elapsed() < WINDOW {
+server/tests/world.rs: let (busy_cpu, busy_wall) = (after.busy_cpu.since(&before.busy_cpu), after.busy_wall.since(&before.busy_wall));
+server/tests/world.rs: .map(|(before, after)| after.sent_kbit_per_s_since(before))
+server/tests/world.rs: let (missed, overruns) = (after.missed_ticks - before.missed_ticks, after.load_overruns - before.load_overruns);
+server/tests/world.rs: after.lateness.since(&before.lateness),
+server/tests/world.rs: let mut circle = Self { origin, centre: [0.0; 2], walkers: seated.len(), started: Instant::now() };
+server/tests/world.rs: + ROUND_M_PER_S / RADIUS_M * self.started.elapsed().as_secs_f32();

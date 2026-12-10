@@ -7,13 +7,14 @@
 mod support;
 
 use std::sync::Once;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mork_capi::timings::MorkTiming;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::{Server, threads};
+use mork_test_support::wall::{HangGuard, Stopwatch};
 use mork_test_support::{CountingAllocator, Group, GroupNames, group_allocations, name_groups, thread_allocations};
 use support::{ScriptedClient, start_server, wait_for};
 
@@ -22,7 +23,6 @@ static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
-const STEP_LIMIT: Duration = Duration::from_secs(30);
 
 /// How many chunks each way the walked view distance reaches, and the chunks and columns within
 /// it.
@@ -99,19 +99,20 @@ impl Pumped {
             columns: self.most.columns.max(world.columns_held),
             pages: self.most.pages.max(world.pages_live),
         };
-        std::thread::sleep(PUMP_INTERVAL);
+        std::thread::sleep(PUMP_INTERVAL); // wall: pace
         world
     }
 
     /// Pumps until the client holds, and has meshed, all within its view distance.
     fn until_the_view_distance_is_there(&mut self, what: &str) -> MorkWorldStats {
-        let started = Instant::now();
+        let mut guard = HangGuard::start();
         loop {
             let world = self.pump();
             if world.view_distance_chunks > 0 && world.view_distance_meshed == world.view_distance_chunks {
                 return world;
             }
-            assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {what}: {world:?}");
+            guard.saw((world.view_distance_meshed.into(), world.view_distance_chunks.into()));
+            guard.check(format_args!("{what}: {world:?}"));
         }
     }
 }
@@ -178,14 +179,15 @@ fn a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_alloca
     (walker.pumps, walker.allocations) = (0, 0);
     let owners_before = (group_allocations(Group::Sim), group_allocations(Group::Generation));
     let served_before = server.stats().chunks_served;
-    let started = Instant::now();
+    let walking = Stopwatch::start();
 
     // A walk: each step waits for all within the view distance.
     for step in 1..=WALKED_CHUNKS {
         walker.client.look_from(ChunkPos::new(START.x + step, START.y, START.z), VIEW_DISTANCE);
         walker.until_the_view_distance_is_there("a step of the walk");
     }
-    let walk_took = started.elapsed();
+    let walk_took = walking.wall();
+    walk_took.report("interest.walk.seconds");
     let let_go_walking = walker.client.view().world.chunks_let_go;
     // A run: the held volume is centred anew before its chunks arrive, so chunks are let go while
     // they are on their way, and their answers arrive for nobody.

@@ -7,7 +7,8 @@ read_if:
   - you judge a performance figure or a regression
   - you add a phase to a shared scenario, or a server test
 refs:
-  - server/tests/support/mod.rs#STEP_LIMIT
+  - test-support/src/wall.rs#HANG_GUARD
+  - test-support/src/wall.rs#Wall
   - scripts/check.sh
   - tools/harness/trials.json
   - .config/nextest.toml
@@ -18,7 +19,7 @@ refs:
 # D-XZPKTZAKR3B25SHE The suite asserts no host's speed, past a few named margins; performance is judged in shared scenarios on the reference machine; a feature extends a scenario before it adds a test
 
 ## Context
-The suite did three jobs: the correctness gate, a performance gate through wall-clock bounds, and each unit's proof by a new test. The bounds failed on the shared build host (3 to 7 failures a suite at load 11 to 34) and on CI (the join among seven, three aborts in five runs; a heap total read at a moment), while a pass proved nothing about the reference machine (D-RU5OXNOXJ2EKDEIZ). A test per unit grew test code by 19 k lines in ten days (owner, 2026-12-10). Designed, reviewed twice and checked in slice/test-shape (U-ZNOMEY6DKQTPHO2G); accepted by the owner on drive-calls/2026-12-10-test-shape, "as long as we're pre-pre-alpha".
+The suite did three jobs: the correctness gate, a performance gate through wall-clock bounds, and each unit's proof by a new test. The bounds failed on the shared build host (3 to 7 failures a suite at load 11 to 34) and on CI (the join among seven, three aborts in five runs; a heap total read at a moment), while a pass proved nothing about the reference machine (D-RU5OXNOXJ2EKDEIZ). A test per unit grew test code by 19 k lines in ten days (owner, 2026-12-10). Designed, reviewed twice and checked in slice/test-shape (U-ZNOMEY6DKQTPHO2G); accepted by the owner on drive-calls/2026-12-10-test-shape, "as long as we're pre-pre-alpha". The slice delivers it in steps (its PLAN.md); a sentence here or in a decision it amends that an open step makes true names that step, and `.config/wall-windows.txt` lists the wall windows that still stand meanwhile.
 
 ## Decision
 - The suite asserts counts read after an event the code emits, outcomes in simulated time, and lower bounds on timers the code owns, which load only makes safer. Other wall readings are hang guards or printed figures.
@@ -34,8 +35,8 @@ A bound that measures the scheduler fails on load the test does not own and teac
 ## Consequences
 - Most budget breaches show after the merge, in the daily run on main.
 - The network runtime's heap growth is measured evidence, compared run to run, not a merge-time assertion, because no event orders quinn's frees; a free the code orders is asserted on the thread that does it.
-- The release limits leave the debug suite.
+- The release limits leave the debug suite, at slice/test-shape's steps 4a and 5.
 - The stream-rate ceilings are `world` figures; the suite keeps a timing smoke check of the pacer with a derived lower bound.
 - A limit is not a fixed truth: whether a budget itself should move needs its own evidence (owner, 2026-12-10, B-6CKU3HWAWI3IKXAE); a breach never moves it.
-- The trials stay slice/limits' own. How to add a test is AGENTS.md's.
+- The trials stay slice/limits' own. How to add a test is AGENTS.md's, from slice/test-shape's step 3, which writes it.
 - Amends D-4DCUEZRCVRYPM5K4, D-CBCY4M2MH23FPM7A, D-RST3TMLDWCF77PJZ, D-N7G7P7MV55V2NHX2 and D-NQZOY45L24TQMRQ7. Supersedes nothing; touches no cornerstone. Revisited when mork leaves pre-pre-alpha (the owner's condition).

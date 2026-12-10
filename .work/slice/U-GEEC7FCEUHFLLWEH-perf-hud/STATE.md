@@ -111,3 +111,4 @@ C, and the line is recomputed every frame.
 - 2026-12-10 owner, chat: the debug text shows the in-game time, to judge darkness by; the `time` line (day, hour and
   minute, sky level, from `MorkView::sky`) is already among the state lines, and task 4 keeps it at the play-start level in both
   layouts, the compact one included; no new clock work
+- 2026-12-10 drive: task 1's pi review (review-task1.md: 0 Must, 6 Should, 10 Nit) waits for fixes on slice/perf-hud when a coder slot frees; then task 1 merges.

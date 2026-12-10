@@ -320,3 +320,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: task/grid-gpu held on the owner: the build host has no MORK_DEPLOY_LOCK, so no deploy to the reference machine runs (also holds every measured run)
 - 2026-12-10 drive: night's tracer on the demo server (6737cff7, 10.11.1.21:7777), the client manual and the milestone's note; grid-gpu released; GitHub push now to bvbahr/mork (was roobie/mork)
 - 2026-12-10 drive: task/hand merged, held for the owner's play; slice/perf-hud designed and merged (sheet drive-calls/2026-12-10-perf-hud); test-shape step 2 back for wall-check fixes
+- 2026-12-10 drive: slice/test-shape step 2 merged (hang guards, Wall, wall check); the owner's marker calls on drive-calls/2026-12-10-test-shape-markers
+- 2026-12-10 drive: task/grid-gpu merged and closed (merge 3 of 3 since the review at 2cc113dd's era: overarching review due)
+- 2026-12-10 drive: overarching review 32 (hand, step-ease, test-shape step 2, grid-gpu): 1 Must (a key with no content held crashes the client), 3 Should, 4 Nit; fixes go to fix/review-32
+- 2026-12-10 drive: fix/review-32 merged (da34cb75): a key with no content held no longer crashes the windowed client; its pi review (review-fix-32.md) passes the crash fix; record faults go to slice/test-shape, the wording nits fixed on main. Review counter: 1 of 3 since review 32.

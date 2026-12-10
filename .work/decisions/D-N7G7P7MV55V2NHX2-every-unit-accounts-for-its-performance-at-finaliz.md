@@ -20,7 +20,7 @@ mork must hold its frame, tick and bandwidth budgets on modest hardware for its 
 - A unit with no performance surface says so in one line, with the reason.
 - A parent reviews its children's performance backlog at its own finalize, so gaps are judged together and not only one by one.
 - The closing commit carries the summary, so history keeps it after the unit's documents are gone.
-- A breach or regression found after a unit closed, and confirmed by a second valid run on the same commit against the same references, is a performance backlog item the lead files, naming the commit or range; the breach's first run stays recorded as failed meanwhile (D-XZPKTZAKR3B25SHE).
+- A breach or regression found after a unit closed, and confirmed by a second valid run on the same commit against the same references, is a performance backlog item the lead files, naming the commit or range; the breach's first run stays recorded as failed meanwhile (D-XZPKTZAKR3B25SHE), in the results store slice/test-shape's step 6 makes.
 - A unit claiming a performance effect evidences it with the smallest existing measured run that answers it (AGENTS.md).
 
 ## Why

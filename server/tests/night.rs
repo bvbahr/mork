@@ -26,6 +26,7 @@ use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
+use mork_test_support::wall::HANG_GUARD;
 use mork_test_support::{CountingAllocator, thread_allocations};
 use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
 
@@ -208,9 +209,8 @@ fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
             build: None,
         };
         hostile.send(&input).await.expect("sent");
-        tokio::time::timeout(Duration::from_secs(20), hostile.closed_with())
-            .await
-            .expect("the server closed the session")
+        let closed = tokio::time::timeout(HANG_GUARD, hostile.closed_with()).await; // wall: guard
+        closed.expect("the server closed the session")
     });
     assert_eq!(closed, Some(CloseCode::Violation), "the client was told it broke the protocol");
     let fingerprint = key.fingerprint().to_string();
@@ -387,7 +387,7 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
         let before = thread_allocations();
         let slots = watcher.light_frame();
         allocations += thread_allocations() - before;
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5)); // wall: pace
         slots
     };
     let published = frame(&mut watcher).sequence;

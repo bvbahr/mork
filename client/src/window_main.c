@@ -416,14 +416,15 @@ static void walk_event(const sapp_event *event)
 static_assert(SAPP_KEYCODE_0 == '0' && SAPP_KEYCODE_9 == '9' && SAPP_KEYCODE_A == 'A' && SAPP_KEYCODE_Z == 'Z',
               "a digit's and a letter's key code is the character it types");
 
-/* A kit slot's key takes the slot into the hand, if the kit of the world played has the slot. */
+/* A kit slot's key takes the slot into the hand; walk_step drops it if the kit of the world played lacks
+   the slot. No content is read here: a key may come while none is held. */
 static void hand_event(const sapp_event *event)
 {
     if (event->type != SAPP_EVENTTYPE_KEY_DOWN || event->key_repeat) {
         return;
     }
     uint8_t slot = 0;
-    if (kit_key_slot(app.settings.kit_slot_keys, app.host.content->kit_slots, (uint32_t)event->key_code, &slot)) {
+    if (kit_key_slot(app.settings.kit_slot_keys, (uint32_t)event->key_code, &slot)) {
         walk_hand(&app.walk, slot);
     }
 }
@@ -484,17 +485,20 @@ static bool upload_world(MorkCore *core)
 }
 
 /* The world under the sky of `view`'s clock: its backdrop, fog and light, and the carried lights
-   this frame's camera may see. */
+   this frame's camera may see. The actors go first, as they stand in front of the terrain far more
+   often than behind it, so that the depth test hides the terrain behind them before its fragments,
+   the dearer ones under a carried light, are shaded; the terrain's depth test keeps the actors in
+   front where the two meet, as drawing them last did. */
 static void draw_world(const MorkView *view)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried);
     gpu_span_end(GPU_SPAN_TERRAIN);
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
     sg_end_pass();
 }
 

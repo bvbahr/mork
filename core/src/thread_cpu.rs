@@ -73,11 +73,12 @@ mod tests {
             later.checked_sub(earlier).expect("a thread's CPU clock does not run back")
         };
         let before = read();
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20)); // wall: pace
         let asleep = read();
         // Spin until the wall clock has moved well past a scheduler tick, so that a coarse clock moves too.
-        let spun = std::time::Instant::now();
+        let spun = std::time::Instant::now(); // wall: pace
         let mut sum = 0_u64;
+        // wall: pace
         while spun.elapsed() < Duration::from_millis(40) {
             sum = std::hint::black_box(sum.wrapping_add(1));
         }

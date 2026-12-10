@@ -2,18 +2,14 @@
 //! that client's session as a breach, and no other's; what a stream of inputs can be, however out
 //! of order its numbers and ticks, is judged input by input and the session goes on.
 
-use std::time::Duration;
-
 use crate::support::{Player, ScriptedClient, start_server, wait_for};
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{InputWriter, join_with_inputs};
 use mork_core::protocol::{CloseCode, Message, Tag};
 use mork_core::world::ChunkPos;
+use mork_test_support::wall::HANG_GUARD;
 
 const TICK_HZ: u32 = 30;
-
-/// Longer than any session takes to answer, short of the step limit the scenarios give up at.
-const PATIENCE: Duration = Duration::from_secs(20);
 
 fn input(seq: u32, tick: u64) -> Message {
     Message::Input { seq, tick, input: MoveInput::default(), hand: None, build: None }
@@ -30,7 +26,8 @@ fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
     let closed = runtime.block_on(async {
         let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key()).await.expect("joined");
         misbehave(&mut hostile).await;
-        tokio::time::timeout(PATIENCE, hostile.closed_with()).await.expect("the server closed the session")
+        // wall: guard
+        tokio::time::timeout(HANG_GUARD, hostile.closed_with()).await.expect("the server closed the session")
     });
     assert_eq!(closed, Some(CloseCode::Violation), "the hostile client was not told it broke the protocol");
     // The hostile client's seat is freed, and only its seat.
@@ -120,9 +117,11 @@ fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_o
         for message in [input(5, tick + 2), input(3, tick + 3), input(6, tick), input(7, tick + 1_000_000)] {
             hostile.send(&message).await.expect("sent");
         }
-        let mut heard = tokio::time::timeout(PATIENCE, applied_until(&hostile, 6)).await.expect("6 applied");
+        // wall: guard
+        let mut heard = tokio::time::timeout(HANG_GUARD, applied_until(&hostile, 6)).await.expect("6 applied");
         hostile.send(&input(8, tick)).await.expect("sent");
-        heard.extend(tokio::time::timeout(PATIENCE, applied_until(&hostile, 8)).await.expect("8 applied"));
+        // wall: guard
+        heard.extend(tokio::time::timeout(HANG_GUARD, applied_until(&hostile, 8)).await.expect("8 applied"));
         // Read while the hostile client is still connected: dropping it leaves without a goodbye,
         // which the server counts as a session lost.
         (heard, server.stats())

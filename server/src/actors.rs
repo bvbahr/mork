@@ -245,7 +245,7 @@ impl Interest {
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss)] // small counts and heights
 mod tests {
-    use std::time::Instant;
+    use mork_test_support::wall::Stopwatch;
 
     use mork_core::content::{MAX_BODY_METRES, ServerLocal, SharedContent};
     use mork_core::world::store::generated_chunk;
@@ -449,9 +449,9 @@ mod tests {
         let cases: [(Vec<_>, i32); 2] = [(covered(habitus, x, z).collect(), x + clear), (vec![(x + 1, z)], x - 1)];
         for (columns, moved) in cases {
             let (_, world) = pillars(columns.iter().copied());
-            let started = Instant::now();
+            let started = Stopwatch::start();
             let state = spawn_state(players, habitus, 0, &world, &table).expect("room in the search");
-            let took = started.elapsed();
+            let took = started.wall();
             println!("pillars over {columns:?} to the top of the world: found column {moved} in {took:?}");
             assert_eq!(state.position, open(moved).position, "on the ground of column {moved}, as if unbuilt");
             assert!(state.grounded && state.position.is_valid());
@@ -469,9 +469,9 @@ mod tests {
         let (x, z) = (players.spawn_x, players.spawn_z);
         let span = search_columns(players.spawn_spacing_voxels, habitus) + reach_columns(habitus);
         let (_, world) = pillars((x - span..=x + span).map(|x| (x, z)));
-        let started = Instant::now();
+        let started = Stopwatch::start();
         let none = spawn_state(players, habitus, 0, &world, &table);
-        println!("pillars over columns {} to {} along z {z}: searched in {:?}", x - span, x + span, started.elapsed());
+        println!("pillars over columns {} to {} along z {z}: searched in {}", x - span, x + span, started.wall());
         assert_eq!(none, None);
         let next = spawn_state(players, habitus, 1, &world, &table).expect("the next seat's column is open");
         assert_eq!(next.position.voxel()[0], x + players.spawn_spacing_voxels, "in its own column");

@@ -5,7 +5,8 @@
 mod fixtures;
 
 use std::path::Path;
-use std::time::Instant;
+
+use mork_test_support::wall::Stopwatch;
 
 use mork_core::actors::arena::{Arena, OwnedBlock};
 use mork_core::actors::doll::{
@@ -79,9 +80,9 @@ fn load_with<T>(
 #[test]
 fn the_player_doll_loads_its_rig_eye_and_named_clips() {
     let (files, roles) = (files(), roles());
-    let started = Instant::now();
+    let started = Stopwatch::start();
     let bytes = Doll::footprint(&files, &doll_content_with(&roles)).expect("the player doll loads");
-    println!("the player doll measured in {:?}: {bytes} bytes", started.elapsed());
+    println!("the player doll measured in {}: {bytes} bytes", started.wall());
     load(&files, &roles, |doll| {
         assert_eq!(doll.name, "player");
         assert_eq!(doll.rig.body.bones.len(), 50);
@@ -497,9 +498,9 @@ const STANDING_EYE: f64 = 1.7079;
 /// faces the way its vertices' normals do, a mirrored copy's too.
 #[test]
 fn every_assembled_vertex_lies_in_its_bones_shipped_bind_box() {
-    let started = Instant::now();
+    let started = Stopwatch::start();
     load_kinds(&[kind_files(STANDING_EYE)], |rigs| {
-        println!("the player kind loaded in {:?}", started.elapsed());
+        println!("the player kind loaded in {}", started.wall());
         let kind = rigs.kinds[0];
         let Figure::Doll(doll) = kind.figure else { panic!("the player is a doll") };
         let mesh = kind.mesh;
@@ -731,9 +732,9 @@ fn the_base_set_loads() {
     let actors = shared.actors();
     let manifest = Manifest::load(&assets).expect("the placed manifest loads");
     let files = manifest.kind_files(&assets, &shared).expect("every base kind is in the release");
-    let started = Instant::now();
+    let started = Stopwatch::start();
     let bytes = Rigs::footprint(&files).expect("the base kinds load");
-    println!("the base kinds measured in {:?}: {bytes} bytes", started.elapsed());
+    println!("the base kinds measured in {}: {bytes} bytes", started.wall());
     let player = usize::from(actors.player_kind());
     load_kinds(&files, |rigs| {
         let Figure::Doll(doll) = rigs.kinds[player].figure else { panic!("the player is drawn as the doll") };

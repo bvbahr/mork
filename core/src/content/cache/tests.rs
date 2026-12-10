@@ -66,17 +66,14 @@ impl Drop for Quiet {
     }
 }
 
-/// How long a writer of the two-process test waits for the other at the start line.
-const START_LINE_WAIT: Duration = Duration::from_secs(30);
-
 /// Marks `scratch`'s `mine` file and waits for its `theirs`: both writers of the two-process test
 /// start their placings together.
 fn start_line(scratch: &Path, mine: &str, theirs: &str) {
     std::fs::write(scratch.join(mine), b"").expect("the start line is marked");
-    let since = std::time::Instant::now();
+    let guard = mork_test_support::wall::HangGuard::start();
     while !scratch.join(theirs).exists() {
-        assert!(since.elapsed() < START_LINE_WAIT, "the other writer never came to the start line");
-        std::thread::sleep(Duration::from_millis(1));
+        guard.check("the other writer to come to the start line");
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
     }
 }
 
@@ -107,7 +104,7 @@ fn partials(cache: &ContentCache) -> usize {
 /// Sets the time of `path` to `ago` before now.
 fn age(path: &Path, ago: Duration) {
     let file = OpenOptions::new().write(true).open(path).expect("the file is there");
-    file.set_modified(SystemTime::now() - ago).expect("its time is set");
+    file.set_modified(SystemTime::now() - ago).expect("its time is set"); // wall: synthetic
 }
 
 /// The `n`th temporary file of `entry` of a process 1, which no test's process is.

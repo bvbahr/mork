@@ -445,6 +445,7 @@ mod tests {
         let ticker = Ticker { meter: Meter::new(server.clone()), connection: server };
         let datagram = Bytes::from(vec![7; MAX_DATAGRAM_BYTES]);
         assert!(ticker.send(datagram.clone()), "the connection is gone");
+        // wall: guard
         let heard = timeout(IDLE, client.read_datagram()).await.expect("in time").expect("the datagram");
         assert_eq!(heard, datagram);
     }

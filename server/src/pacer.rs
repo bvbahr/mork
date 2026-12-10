@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn answers_are_spaced_by_their_time_on_the_wire() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         // A megabyte a second at 8 Mbit/s: a thousand bytes take a millisecond.
         pacer.charge(start, 1000);
@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn answers_smaller_than_the_timers_grain_go_out_together_and_keep_the_rate() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         // A hundred bytes take a tenth of a millisecond: the ten due within the grain go out with the
         // one due now, before a sleep is worth it.
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn what_the_wire_carried_beyond_the_charge_is_paid_for_once() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         pacer.charge(start, 1000);
         // Once its millisecond is over, the wire has carried the answer and 500 bytes of headers.
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn the_wire_is_not_read_while_the_time_charged_is_not_over() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         // Answers due within the grain go out at once, before the wire has carried any of them.
         while pacer.is_due(start) {
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn a_reading_that_lags_is_made_good_by_the_next() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         pacer.charge(start, 1000);
         let paid = start + Duration::from_millis(1);
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_pacer_that_has_caught_up_does_not_owe_the_quiet_time() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         pacer.charge(start, 1000);
         let later = start + Duration::from_secs(60);
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_pacer_still_paying_keeps_what_it_owes() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut pacer = Pacer::new(8000, start);
         pacer.charge(start, 10_000);
         pacer.rest(start + Duration::from_millis(1), 10_000);
