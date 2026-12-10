@@ -81,3 +81,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-08 avatar motion-input increment integrated; third-merge overarching inline review in review-overarching-2026-12-08d.md. Avatar added to this milestone's plan; locomotion remains open.
 - 2026-12-08 overarching review 4 at 5bafd87: the avatar slice appears once in PLAN.md (Wave D); the avatar, doll-mesh and locomotion docs brought up to main; findings in review-overarching-2026-12-08e.md
 - 2026-12-09 owner (tandem sheet, 2026-12-09): frontier order night, zombie, persist, predict-walk, predict-build, playable; each a tracer first, slice criteria unchanged; the glowstick does not wait for 5c
+- 2026-12-10 task/spawn-standing (U-Z3VAZUHHATLVFN25) merged at 743e76eb (CI 48506088381): a player spawns standing on its seat's column, with headroom; held for the owner's calls spawn-no-wait, spawn-highest and pillar-fallback on drive-calls/2026-12-10-spawn-fetch (logged at overarching review 28)

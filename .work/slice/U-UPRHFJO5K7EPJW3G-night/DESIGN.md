@@ -29,14 +29,14 @@ owner's play before the slice deepens.
 | The sim's tick: numbered wall-clock periods since the sim began, skipped periods numbered too | `server/src/sim.rs#Clock` (sim.rs:43–81) | Game time can be a function of the tick number alone. Nothing reads it as time of day. |
 | The tick on the wire | `protocol::Message::Welcome { tick_hz, tick }`, `ActorsHeader::tick`, `Message::Tick` | Every client knows the server's tick rate and hears its ticks; `MorkView::last_server_tick` is the highest heard (capi/src/state.rs:489–490). |
 | The client's clock | `client/src/walk.c:54` | The client stamps an input for `last_server_tick + 1`, the highest `Tick` datagram heard: it has no clock of its own, and the `Tick`s travel apart from the actors frames (core/src/net/client.rs:357–369). |
-| The light model: sky and block light, 0..=15 a channel, falling one per open voxel | `core/src/world/light.rs#LightVolume` | Lights one chunk's neighbourhood in a mesh job; a chunk not held is what its column tops make it (light.rs:121–142); light is never stored or sent (D-X64KZJS6PXJEYSZI). |
+| The light model: sky and block light, 0..=15 a channel, falling one per open voxel | `core/src/world/light.rs#LightVolume` | Lights one chunk's neighbourhood in a mesh job; a chunk not held is what its column tops make it (`LightVolume::begin`); light is never stored or sent (D-X64KZJS6PXJEYSZI). |
 | Perception's arithmetic | `core/src/world/light.rs#perceived` (light.rs:36) | Already takes a sky level: sky scaled by it, rounded down, the brighter channel. Nothing calls it with anything but full sky. |
 | The sky's level and colour | `content/local/view.libsonnet` `sky.level`, `sky.colour` (`ViewContent`, local) | A constant, and local: each client may set its own sky level, so a client can draw darker than the sim (see Records). |
 | The picture's light curve | `client/src/terrain.c#TERRAIN_FS`, `view.json` `light` | `max(falloff^(15 - level), floor)`: level 0 draws at `floor` (4 %), a grey, not black. |
-| How a drawn piece follows the replica | `core/src/replica.rs` (replica.rs:7–17, 1698–1745) | A mesh is made on a worker from the chunk slots it pins and is drawn until its successor is done: the picture is always of a state the replica had, a job behind the newest. |
+| How a drawn piece follows the replica | `core/src/replica.rs` (its module doc, `Replica::complete_mesh`) | A mesh is made on a worker from the chunk slots it pins and is drawn until its successor is done: the picture is always of a state the replica had, a job behind the newest. |
 | The never-darker check | `core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it` | A CPU test of mesh corners against the sim; the GPU check is backlog (B-3KNEWSGNVUHM32VD), the spike's at 06f11ca. |
 | Actors' light | `client/src/actors_render.c`, `view.json` `actor_light` | Lit by a fixed sun and sky, not by the light levels; drawn the same by day, by night and in a cave. |
-| The actors a client is told of | `server/src/actors.rs#Interest`, `protocol::MAX_ACTORS` | Those within the server's interest (96 m by 48 m in the local set), nearest first, at most `MAX_ACTORS` (31 at 36 bytes an actor), its own always. |
+| The actors a client is told of | `server/src/actors.rs#Interest`, `protocol::MAX_ACTORS` | Those within the server's interest (the content's `interest` extent), nearest first, at most `MAX_ACTORS` (31 at 36 bytes an actor), its own always. |
 | The actors a client draws | `capi/src/remotes.rs#Remotes` | At most `remote_actors`, its own among them, and only of kinds it has: an actor told of may be left undrawn (`Remotes::entry_for`). |
 | The kit | `server/src/characters.rs#Kits`, `Kit` | A row of the kit table in the server's block for every character, with its wielded slot (D-P4LVRTC4GUFM4IHU); a character may be replaced by a stranger's (`Characters::create`). |
 | Items | `core/src/content/items.rs#ItemsContent`, `LightShape` | Item kinds numbered as D-KXNRJ3JUHPPXMNEZ says, their lights, `kit_slots` and the spawn kit; a light is a point only until task 6 (B-7HLZBAHHXMOUANL6). |
@@ -232,15 +232,21 @@ wherever the actor can be, where a hand point pushed into a wall would put the l
 difference does not show. The flood is the one that lights blocks today, made generic over the box it floods
 (`LightVolume`'s chunk neighbourhood, a carried light's grid and an actor light's box), so there is one
 implementation of the rule. A chunk the replica does not hold is what its column tops make it, as in a mesh
-(light.rs:121–142), so a grid and the mesh it lights read the same world.
+(`LightVolume::begin`, `ActorBox::begin`), so a grid and the mesh it lights read the same world.
 
 **The grid.** A point light of level `L` reaches `L - 1` voxels, so its levels fit a cube of side `2 × (MAX_LIGHT -
-1) + 1` (29) around its source: `CARRIED_GRID_SIDE`, a bound of the mechanism (24,389 bytes). A grid spans at most
-three chunks a side, so its job reads at most the 27 chunk slots and nine columns a mesh job reads.
+1) + 1` (29) around its source: `CARRIED_GRID_SIDE`, a bound of the mechanism (24,389 bytes). As built, a slot's one
+job floods the actor's box (`world::light::ActorBox`, `ACTOR_BOX_SIDE` a side: the largest body, `MAX_BODY_VOXELS`,
+grown by `CARRIED_REACH` each way), which holds both the body and the grid around its eye; it reads and pins at most
+`ACTOR_BOX_CHUNKS` chunk slots and `ACTOR_BOX_COLUMNS` columns, more than a mesh job's neighbourhood, and up to
+`LIGHT_SLOTS` such jobs are out at once. No chunk slots are reserved for them, as they are for cone jobs (Part 4): a
+chunk replaced under a pinned job keeps its slot until the job is done (`Replica::retire`), and a chunk's build that
+finds no free slot waits and is tried again (`Replica::request`). Whether the box keeps that size, and whether its
+pins then need a reserve, is the owner's box-size call (drive-calls/2026-12-10-glow).
 
 **Actor light.** An actor is drawn by the sim's light where it stands, not by a fixed sun: the core keeps, for each
-actor it draws, the brightest sky light and the brightest block light over the voxels its body spans, from a flood of
-its body's box grown by `MAX_LIGHT - 1` (the same generic flood, the same reads). Its fragments are drawn at
+actor the frame tells of, the brightest sky light and the brightest block light over the voxels its body spans, from a flood of
+its body's box grown by `MAX_LIGHT - 1` (the same generic flood, in the same `ActorBox` as its grid). Its fragments are drawn at
 `max(sky × the picture's sky level / 15, block, each carried light's level at the fragment's voxel)`: never below the
 sim at any voxel of the body, so an actor in a cave by day is as dark as the cave, one under the moon is moonlit, and
 one beside a glowstick is lit by it. `actor_light`'s sun and sky shares stay, as a shading of that light by the
@@ -251,35 +257,35 @@ slots, one per actor the server can tell of in a frame, its own included: every 
 a light gets its grid, whether or not the client draws its model (an actor of a kind the client lacks, or past
 `remote_actors`, is undrawn, `Remotes::entry_for`, and its light still lights the ground). The slots follow the actors
 frame, not `Remotes`' entries. Light interest is actor interest: the server tells of every actor within its interest
-(96 m by 48 m), and every light told of is kept whatever the camera faces; a grid is drawn when its box meets the view,
+(the content's `interest` extent), and every light told of is kept whatever the camera faces; a grid is drawn when its box meets the view,
 so a carrier behind the camera lights the ground in front of it. An actor beyond the server's interest is not told
 of, and neither its body nor its light is shown, by day or by night, as today.
 
 **Jobs and publication.** A slot's grid, or a drawn actor's actor light, is made by a worker job, on the contract the
-replica's meshes follow (replica.rs:7–17):
+replica's meshes follow (`core/src/replica.rs`'s module doc):
 
 - **Inputs are fixed when the job is listed**: the slot's identity (actor id, incarnation, item), the source voxel
   (or the body's box), the item's level, the chunk slots it reads, pinned as a mesh job pins them, and the columns'
-  tops, which are not found again while a job reads them (replica.rs:13–17). The job writes only into its slot's
+  tops, which are not found again while a job reads them (the same module doc). The job writes only into its slot's
   second buffer, never into the published one.
 - **Publication is whole**: when the pump takes the job back, and the slot still holds the identity the job was made
   for, the second buffer becomes the published one with its origin, its identity and the versions it was made from,
   in one swap on the API thread. A borrowed view (valid until the next pump, D-WAITJHUJJGGWCIPM) never sees a write.
 - **At most one job a slot is out.** What changes while it is out marks the slot due; the job's completion lists the
-  next. A job taken back for an identity the slot no longer holds is an orphan and is dropped (as replica.rs:1707–1712
+  next. A job taken back for an identity the slot no longer holds is an orphan and is dropped (as `Replica::complete`
   drops one for a chunk let go).
 - **A slot is due** when its carrier's eye voxel (or body box) changes, a chunk under its box is built anew (an
   edit, an install, a repair), let go or first held, a column under it changes its tops, or the item changes level.
 - **Withdrawn at once**, not kept until a successor: when the actor leaves the frame, its incarnation changes, or its
   item has no light any more. The slot's grid stops being drawn in that pump.
-- **Session release** cancels every job in flight as the session's end does today (session.rs:390, 766): each
+- **Session release** cancels every job in flight as the session's end does today (`Replica::begin_end`, `Session::cancel_all`): each
   finishes as cancelled and gives back its pins.
 
 What the picture agrees with: every published grid and actor light names the replica's state it was made from, and
 the picture is never darker than the sim over that state. The CPU tests judge a publication against the state it
 names by keeping that state in the test; the GPU check judges only frames whose publications are all of the current
 state (Part 5), so it needs no past state kept.
-That is the contract terrain has today: a mesh is drawn until its successor is built (replica.rs:1698–1745), and a
+That is the contract terrain has today: a mesh is drawn until its successor is built (`Replica::complete_mesh`), and a
 remote actor is eased toward where it was told (`Remotes::advance`), so no picture equals the replica of this instant.
 Between a change and its job's publication the picture shows the state before: a carrier's light a voxel behind it,
 or for a pump a new wall lit from the side it now shuts off, which is brighter, never darker, than that state. A
@@ -292,8 +298,8 @@ changed_through)` (the contract is in Storage and API, below). The C client only
 
 **The picture.** The terrain's fragment stage takes, for each published grid whose box meets the view, the level
 of the voxel in front of the face and the blend of the levels around the point, and uses the brighter: smooth, and
-never below the sim's level in front of the face. On a coarse mesh (D-ZNEPML7YU2PGJMU4, past 48 m in the local
-set), a face takes the brightest level in its cell and in front of it, as `mesh_coarse` lights it (mesh.rs:244–245),
+never below the sim's level in front of the face. On a coarse mesh (D-ZNEPML7YU2PGJMU4, past the distance content
+sets for fine meshes), a face takes the brightest level in its cell and in front of it, as `mesh_coarse` lights it (mesh.rs:244–245),
 from a max-pooled copy of the grid at that cell size, made by the same job (one level for each coarse step). Each
 source (sky, block and every carried light) is drawn at its own level in its own colour, and the picture takes the
 brightest channel by channel: with white light it is today's picture, and since every colour has a full channel the
@@ -341,7 +347,7 @@ tables of 343 slot references with their versions and 49 column references, and 
 make it, as in a mesh; a column the client does not follow is open air (brighter, never darker, and over terrain the
 client neither holds nor draws); a followed column whose tops are not yet known keeps the job unlisted until they
 are, as a mesh waits for them. A chunk replaced under a pinned job keeps its slot until the job is done
-(replica.rs:1747–1760), so the session's chunk slots gain a reserve of `MAX_CONE_JOBS_OUT × 343` at freeze, stated
+(`Replica::retire`), so the session's chunk slots gain a reserve of `MAX_CONE_JOBS_OUT × 343` at freeze, stated
 in its footprint: a cone job never takes a slot streaming needs.
 
 **The picture: how a beam is shadowed (call `cone-shadows`).** Whatever the answer, every beam drawn is occluded as
@@ -413,7 +419,7 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | Light slots: identity, origin, versions, due, a job out | the session block | `MAX_ACTORS` × a header | session freeze (D-VJ4AJBXXRDPTBKNA) |
 | A slot's light, published and second buffer | the session block | 2 × the slot's bytes: 24,389 for a point grid with its pooled copies (≈ 28 KB); 71,474 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
 | Actor lights | the session block | `MAX_ACTORS` × 2 levels, published and second | session freeze |
-| A flood's scratch | each worker's scratch, beside `LightVolume`'s | the largest box flooded (a body's box: at most 31 × 33 × 31 for the base set's body) | worker start |
+| A flood's scratch | each worker's scratch, beside `LightVolume`'s | the largest box flooded: an `ActorBox`, `ACTOR_BOX_SIDE` a side (B-YPZKNWQ6F4WOIWVI) | worker start |
 | The check's samples, sorted by chunk | the process block, only when the client is started for checks | the render target's pixels × (a 16-byte sample + a 4-byte index): 18.4 MB at 1280 × 720 | process init |
 | The check's oracle | the same | one `LightVolume` (a neighbourhood at a time, the samples sorted by chunk), `MAX_ACTORS` grids flooded afresh (829 KB), the settle epoch | process init |
 | Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references and versions, 49 column references), ≈ 11 KB; the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |

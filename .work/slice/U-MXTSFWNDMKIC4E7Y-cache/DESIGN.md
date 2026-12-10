@@ -458,11 +458,11 @@ serving content allocates nothing past what a connection already does.
 within 1 000 to 120 000 ms: long enough for a fetch at the bandwidth budget and a client's load, short enough that a
 client that never joins frees its place. `join_patience_ms` stays what its doc says, from asking for a seat to the
 sim's answer. Today nothing bounds that wait but QUIC's idle timeout, which a client that keeps the connection
-alive never trips. `server.json`'s `capacity` also gains `joins_in_flight`, how many connections may be between
-Announce and admission at once (each may ask for the content), named and bounded as its other capacities are
-(`capacity.pending_joins` stays the joins waiting for the next tick, which come after); the server accepts no
-further connection until one of those is admitted, declined or out of patience, and a waiting client sees its own
-connect time out.
+alive never trips. `server.json`'s `capacity` also gains `joins_in_flight`, how many connections may be joining at
+once (each may ask for the content), named and bounded as its other capacities are (`capacity.pending_joins` stays
+the joins waiting for the next tick, which come after); the server accepts no further connection until one of those
+is admitted, declined or given up, and a waiting client sees its own connect time out. As built, a place is held
+from the connection's arrival, and the content patience bounds the hello too (D-KYR4DJWGXA6T6D4N).
 
 **Declines.** `Decline::StructuralContent` and `Decline::FullContent` are retired: a client no longer declines
 content for differing, it takes the server's, and schema skew is now a `ProtocolDigest`. Their numbers stay unused,

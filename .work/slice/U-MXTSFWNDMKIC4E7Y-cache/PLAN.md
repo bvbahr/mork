@@ -13,8 +13,8 @@ Owner gates: answered 2026-12-09 on drive-calls/2026-12-09-cache.ask.json: asset
 - [x] 1. one-load
 - [x] 2. asset-packs
 - [x] 3. content-block
-- [ ] 4. content-cache (per-server layout)
-- [ ] 5. content-fetch (own-install: a missing asset pack declines; starts from main once task/decline-detail, U-AOFUG2QT6VNTECGN, is merged, whose mechanism logs its failures' detail)
+- [x] 4. content-cache (per-server layout): merged at 694ac49c (CI 48464133393)
+- [x] 5. content-fetch (own-install: a missing asset pack declines; started from main once task/decline-detail, U-AOFUG2QT6VNTECGN, was merged, whose mechanism logs its failures' detail): merged at 98427bad (CI 48511617673); held for the owner's hello-patience on drive-calls/2026-12-10-spawn-fetch (D-KYR4DJWGXA6T6D4N)
 - [ ] Slice close: evidence per criterion, the perf lines, the amendments harvested
 
 ## Children
@@ -190,8 +190,8 @@ Changes:
   block, beside `ServerOptions`, which stays `Copy`; `server/src/session.rs#join` answers `ContentWant` from it,
   once a connection, holding no seat before Join; `server/src/stats.rs` counts the content sent and its bytes.
 - `core/src/content/server.rs`, `content/local/server.libsonnet`: `content_patience_ms` (1 000 to 120 000 ms), from
-  Announce to Join or Declined, and `capacity.joins_in_flight`, the connections between Announce and admission at
-  once.
+  Announce to Join or Declined, and `capacity.joins_in_flight`, the connections joining at once. (As built, a place
+  is held from the connection's arrival, and the patience bounds the hello too: D-KYR4DJWGXA6T6D4N.)
 - `capi`: the `AwaitingContent` connection state and the view's `held_content_matches` (the held content is the
   announced identity from `install` or this server's fingerprint); `mork_core_join(core)`, `BadState` unless the
   held content matches by identity and origin; `mork_core_decline_join(core, decline)`; `mork_core_connect` needs
