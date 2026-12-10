@@ -28,7 +28,9 @@ two copies of it that drift apart (owner, 2026-12-08).
   read,grep,find,ls @<brief>` from the repo top or the branch's worktree, with the review model the host's
   `CLAUDE.local.md` sets, its stdout saved as the findings. Those tools cannot run git, so the brief carries what git
   would say (the diff, the log, the files changed), and names the review's output: findings for a review, a verdict per
-  finding for a verify, a verdict per recommendation for a check before the owner's sheet
+  finding for a verify, a verdict per recommendation for a check before the owner's sheet. A unit review's brief also
+  carries its dispatched CI run's test times (Adding a test, item 5) and the diff of `server/tests/servers.txt`, and asks
+  whether each new entry's reason holds (Adding a test, below)
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
   `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
   times several agents, spends GitHub's API limit); its linux and windows jobs are the suite a merge needs (check and
@@ -81,6 +83,9 @@ It checks:
 3. code against itself: the codebase is homogeneous: the same term for the same thing everywhere (code, comments, docs,
    content), one way of doing one thing, patterns that diverged between slices, shortcuts that became tech debt
 4. docs against code: PILLARS.md, AGENTS.md, open units' docs and code comments against what the code does
+5. the suite against the rule for adding a test (below): the test times of the merges' CI runs since the last review
+   (`scripts/suite-times.sh`) and the entries `server/tests/servers.txt` gained since, each reason judged against the
+   shared scenarios that could have held the test
 
 Either side can be wrong. A mismatch is not settled by assuming the docs are right: sometimes the code is wrong,
 sometimes the docs rest on an incorrect assumption. Each finding says which side is wrong and why.
@@ -90,6 +95,23 @@ flagged to the owner, not changed.
 
 Output: a report beside the milestone; each finding a backlog item, plain record or doc errors fixed directly; calls
 for the owner on one sheet. Read-only, nothing built or run.
+
+## Adding a test
+
+A test per feature is the easy thing, and it grows the suite until it is run less; extending what exists is made the
+cheaper path, and skipping it shows at the merge (D-XZPKTZAKR3B25SHE).
+1. A module's behaviour is tested in the module first, with no server.
+2. Behaviour that needs a server and players extends a shared scenario, a test that already sets up the server and
+   players it needs, before it becomes a test of its own.
+3. A test that starts a server or a scripted client is listed in `server/tests/servers.txt` with the reason no shared
+   scenario holds it, and the unit review judges the reason. Support's start functions refuse a test that is not
+   listed; a test that starts a server around them, or outside `server/tests`, is not refused, and the review catches
+   it.
+4. No assertion on wall time but a hang guard or a lower bound on a timer the code owns; performance is a printed
+   figure, judged on the reference machine (`scripts/wall-check.sh` holds the line).
+5. The suite's growth shows at every merge against main (`scripts/suite-times.sh`), and the lead reads it before
+   merging, in the linux job's summary or, as no API gives a summary, its "Test times against main" step's log
+   (`gh run view <run> --log`).
 
 ## Performance is accounted for in every unit
 

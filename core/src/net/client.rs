@@ -120,10 +120,13 @@ impl Answers {
     /// Ends the reader and gives back the inbox buffers of the answers it never delivered. The
     /// reader claims a buffer only once it holds a channel slot and sends the answer in the same
     /// step, so each buffer is either in the channel, which this empties, or already an event on
-    /// the ring, which the API thread frees.
-    fn end(mut self, shared: &Shared) {
+    /// the ring, which the API thread frees. The reader has ended before the channel is emptied:
+    /// one aborted while it ran goes on to its next await, and could send after it otherwise.
+    async fn end(mut self, shared: &Shared) {
         if let Some(task) = self.task.take() {
             task.abort();
+            // Its result is the session's to judge while it lives (`serve`); here it only ends.
+            let _ = task.await;
         }
         self.events.close();
         while let Ok(event) = self.events.try_recv() {
@@ -219,8 +222,9 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
     };
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
-    answers.end(shared);
-    outcome
+    answers.end(shared).await;
+    shared.emit(outcome?).await;
+    Ok(())
 }
 
 async fn disconnect_asked(shared: &Shared) {
@@ -306,7 +310,7 @@ async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Resu
 /// in this build, or loads as other content than announced, is a reason to decline the join, and
 /// nothing is placed; a placing that fails is the cache's own failure, not the server's, and its
 /// detail names the file and the system's error. The payload and what it loaded as are freed
-/// before this returns.
+/// before this returns (`load_fetched`).
 async fn fetch(
     shared: &Shared,
     cache: &ContentCache,
@@ -317,35 +321,51 @@ async fn fetch(
     server: Fingerprint,
 ) -> Result<Option<(Decline, MorkDeclineDetail)>, Failure> {
     // What the cache could not tidy here goes untold: the net thread has no log of its own.
-    let mut notes = CacheNotes::default();
-    if cache.load(announced, Some(server), &mut notes).is_ok() {
+    if cache.load(announced, Some(server), &mut CacheNotes::default()).is_ok() {
         return Ok(None);
     }
     write_message(send, &Message::ContentWant, scratch).await?;
     read_frame_if(recv, scratch, |tag| tag == Tag::SharedContent).await?;
-    let payload = shared_content_in(scratch).ok_or(Failure(MorkFailure::Protocol))?;
-    let refused = match SharedContent::from_payload(payload) {
-        Err(why) => Some((Decline::ContentUnusable, MorkDeclineDetail::of(format_args!("{why}")))),
-        Ok(loaded) => {
-            let identity = MorkContentIdentity::of(&loaded);
-            if identity == announced {
-                if let Err(error) = cache.place(ContentOrigin::Server(server), &loaded, &mut notes) {
-                    shared.tell_detail(MorkDeclineDetail::of(format_args!("{error}")));
-                    return Err(Failure(MorkFailure::Cache));
+    load_fetched(shared, cache, scratch, announced, server)
+}
+
+/// The fetch's payload, read into `scratch`, loaded and placed in the cache under `server`'s key
+/// when it is the `announced` content, as `fetch` says; `scratch` and what the payload loaded as
+/// are freed on every way out.
+///
+/// It must stay free of `.await`: with none, it runs on one thread from start to end, so that
+/// thread's own live bytes show the payload freed (D-NQZOY45L24TQMRQ7), which no event of quinn's
+/// orders on a shared runtime.
+fn load_fetched(
+    shared: &Shared,
+    cache: &ContentCache,
+    scratch: &mut Vec<u8>,
+    announced: MorkContentIdentity,
+    server: Fingerprint,
+) -> Result<Option<(Decline, MorkDeclineDetail)>, Failure> {
+    let refused = shared_content_in(scratch).ok_or(Failure(MorkFailure::Protocol)).and_then(|payload| {
+        match SharedContent::from_payload(payload) {
+            Err(why) => Ok(Some((Decline::ContentUnusable, MorkDeclineDetail::of(format_args!("{why}"))))),
+            Ok(loaded) => {
+                let identity = MorkContentIdentity::of(&loaded);
+                if identity != announced {
+                    let detail = MorkDeclineDetail::of(format_args!(
+                        "the content: announced structural {:#018x} full {:#018x}, sent structural {:#018x} full {:#018x}",
+                        announced.structural, announced.full, identity.structural, identity.full
+                    ));
+                    return Ok(Some((Decline::ContentMismatch, detail)));
                 }
-                None
-            } else {
-                let detail = MorkDeclineDetail::of(format_args!(
-                    "the content: announced structural {:#018x} full {:#018x}, sent structural {:#018x} full {:#018x}",
-                    announced.structural, announced.full, identity.structural, identity.full
-                ));
-                Some((Decline::ContentMismatch, detail))
+                let mut notes = CacheNotes::default();
+                cache.place(ContentOrigin::Server(server), &loaded, &mut notes).map(|_| None).map_err(|error| {
+                    shared.tell_detail(MorkDeclineDetail::of(format_args!("{error}")));
+                    Failure(MorkFailure::Cache)
+                })
             }
         }
-    };
+    });
     // Its room is the payload's, up to the bound: none of it is kept past the stage.
     *scratch = Vec::new();
-    Ok(refused)
+    refused
 }
 
 /// Tells the client the content is in the cache, and waits for its answer: a `Join` once it holds
@@ -489,6 +509,8 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], newest_actors: &mut u64) -> 
     Ok(())
 }
 
+/// Serves a joined session until it ends, and gives back the event that says it ended well, for
+/// the caller to send once the reader has ended: what the session says last, it says last.
 async fn serve(
     shared: &'static Shared,
     connection: &quinn::Connection,
@@ -496,7 +518,7 @@ async fn serve(
     inputs: &mut quinn::SendStream,
     answers: &mut Answers,
     scratch: &mut Vec<u8>,
-) -> Result<(), Failure> {
+) -> Result<Event, Failure> {
     let mut newest_actors = 0;
     loop {
         select! {
@@ -504,14 +526,8 @@ async fn serve(
                 Ok(bytes) => on_datagram(shared, &bytes, &mut newest_actors).await?,
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
-                        Some(CloseCode::Done) => {
-                            shared.emit(Event::Closed).await;
-                            Ok(())
-                        }
-                        Some(CloseCode::Replaced) => {
-                            shared.emit(Event::Replaced).await;
-                            Ok(())
-                        }
+                        Some(CloseCode::Done) => Ok(Event::Closed),
+                        Some(CloseCode::Replaced) => Ok(Event::Replaced),
                         Some(CloseCode::Violation) | None => Err(Failure(MorkFailure::Protocol)),
                     };
                 }
@@ -530,8 +546,7 @@ async fn serve(
             command = shared.next_command() => match command {
                 Command::Disconnect => {
                     say_goodbye(connection, send, scratch).await;
-                    shared.emit(Event::Closed).await;
-                    return Ok(());
+                    return Ok(Event::Closed);
                 }
                 Command::Want { pos, full } => {
                     write_message(send, &Message::Want { pos, full }, scratch).await?;
@@ -576,4 +591,66 @@ async fn leave(
         let _ = timeout(GOODBYE_TIMEOUT, send.stopped()).await;
     }
     close(connection, CloseCode::Done);
+}
+
+#[cfg(test)]
+mod tests {
+    use mork_test_support::content::compiled;
+    use mork_test_support::{Scratch, thread_live_bytes};
+
+    use super::*;
+    use crate::protocol::encode_shared_content_header;
+
+    /// A `SharedContent` frame of `payload`, as `fetch` reads it into its scratch.
+    fn frame(payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        encode_shared_content_header(&mut frame, payload.len());
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    /// What a load of a fetched payload comes to: a decline, or none, or a failure.
+    type Ended = Result<Option<Decline>, MorkFailure>;
+
+    /// The fetch's payload and what it loaded as are freed on the thread that loads it, whether it
+    /// is placed, refused, not a frame at all or cannot be placed: the thread's own live bytes fall
+    /// by the scratch's room at least.
+    #[test]
+    fn a_fetched_payload_is_freed_whether_it_loads_or_not() {
+        let content = SharedContent::load(&compiled("test")).expect("the test content pack loads");
+        let announced = MorkContentIdentity::of(&content);
+        let other = MorkContentIdentity { structural: !announced.structural, full: !announced.full };
+        let (shared, folder, server) = (Shared::new(), Scratch::new("fetched-content"), Fingerprint([7; 32]));
+        let cache = ContentCache::new(&folder.path().join("cache"), 4);
+        // A cache whose folder is a file, where nothing can be placed.
+        let blocked = folder.path().join("blocked");
+        std::fs::write(&blocked, "").expect("the file is written");
+        let unplaceable = ContentCache::new(&blocked, 4);
+        let content_frame = frame(content.payload());
+        let cases: [(&str, &ContentCache, Vec<u8>, MorkContentIdentity, Ended); 5] = [
+            ("content that loads", &cache, content_frame.clone(), announced, Ok(None)),
+            (
+                "content that does not load",
+                &cache,
+                frame(b"not content"),
+                announced,
+                Ok(Some(Decline::ContentUnusable)),
+            ),
+            ("other content than announced", &cache, content_frame.clone(), other, Ok(Some(Decline::ContentMismatch))),
+            ("no frame", &cache, b"x".to_vec(), announced, Err(MorkFailure::Protocol)),
+            ("content that cannot be placed", &unplaceable, content_frame, announced, Err(MorkFailure::Cache)),
+        ];
+        for (what, cache, mut scratch, announced, ended) in cases {
+            let (before, room) = (thread_live_bytes(), i64::try_from(scratch.capacity()).expect("a small payload"));
+            let refused = load_fetched(&shared, cache, &mut scratch, announced, server);
+            let fell = before - thread_live_bytes();
+            let refused =
+                refused.map(|refused| refused.map(|(decline, _)| decline)).map_err(|Failure(failure)| failure);
+            assert_eq!(refused, ended, "{what}");
+            assert_eq!(scratch.capacity(), 0, "{what}: the scratch keeps its room");
+            assert!(fell >= room, "{what}: the thread's live bytes fell by {fell}, less than the scratch's {room}");
+        }
+        let mut notes = CacheNotes::default();
+        assert!(cache.load(announced, Some(server), &mut notes).is_ok(), "the content that loads is placed");
+    }
 }

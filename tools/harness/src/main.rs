@@ -1,20 +1,24 @@
 //! mork's test harness: the measurement law. The stamp every measurement carries (stamp.rs, with the
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
 //! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), and the
-//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/). The
+//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), and the
+//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
 
 mod identity;
+mod ledger;
 mod lock;
 mod machine;
 mod stamp;
+mod suite_times;
 mod sys;
 mod trial;
 mod verdict;
 mod wait;
 
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -82,7 +86,12 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                a rung run's supervisor, which trial run starts: runs the script, adopts
                                and reaps all it leaves, and says how the script ended in the file
   trial compare <report.json>...
-                               the reports of one trial from several machines, side by side";
+                               the reports of one trial from several machines, side by side
+  ledger <servers.txt>         fails unless the ledger of server tests keeps its form and names only tests
+                               that `cargo nextest list --message-format json`, on stdin, listed
+  suite-times <junit> [<main's junit>...]
+                               the Rust tests' count, test-seconds, slowest tests and the tests added and
+                               removed, from nextest's junit report, against main's, newest first";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -203,6 +212,11 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["trial", "hold", folder] => trial::hold(Path::new(folder)),
         ["trial", "supervise", ended, script, arguments @ ..] => trial::supervise(Path::new(ended), script, arguments),
         ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
+        ["ledger", file] => ledger::check(file, &fs::read_to_string(file)?, &io::read_to_string(io::stdin())?, out),
+        ["suite-times", run, main @ ..] => {
+            let main: Vec<String> = main.iter().map(fs::read_to_string).collect::<Result<_, _>>()?;
+            suite_times::show(&fs::read_to_string(run)?, &main, out)
+        }
         _ => Err(Exit::usage()),
     }
 }

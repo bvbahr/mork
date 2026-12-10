@@ -17,8 +17,9 @@ mork-core = { path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [features]
-# What a figure is composed from, read per drawn row, and a client that drops its `Tick` datagrams, for a
-# server's scenario tests; no release build has them.
+# What a figure is composed from, read per drawn row, a client that drops its `Tick` datagrams, and
+# what the core's `test-peers` lets a test wait on, for a server's scenario tests; no release build
+# has them.
 test-inputs = ["mork-core/test-peers"]
 
 [dev-dependencies]

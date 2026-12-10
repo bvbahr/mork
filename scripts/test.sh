@@ -126,9 +126,31 @@ fi
 step "measurement glue" scripts/measure-test.sh
 step "prune builds" scripts/prune-builds-test.sh
 step "wall check" scripts/wall-check-test.sh
+# The ledger of the tests that start a server names only tests there are (D-XZPKTZAKR3B25SHE).
+server_ledger() {
+    cargo nextest list --workspace --cargo-quiet -E 'package(mork-server) & kind(test)' --run-ignored all \
+        --message-format json | harness ledger server/tests/servers.txt
+}
+step "server ledger" server_ledger
+# nextest keeps its store, where the suite's profile writes each test's time, in the checkout unless a
+# tool config names another place; the suite's goes into its run folder, as its other reports do.
+nextest_store=$run_dir/nextest
+case $nextest_store in *"'"*) die "nextest's store cannot be $nextest_store: its config quotes it in ''" ;; esac
+nextest_config=$run_dir/nextest-store.toml
+printf "[store]\ndir = '%s'\n" "$nextest_store" > "$nextest_config"
+junit=$nextest_store/suite/junit.xml
+rm -f "$junit"
 # The measurements of the Rust tests carry a stamp too, in the folder of the suite's runs.
 harness stamp begin "$run_dir/rust-tests.stamp" test $$
-step "rust tests" cargo nextest run --workspace --cargo-quiet
+# The tests' times are shown after them, of a failed run too, when the slowest matter most;
+# scripts/suite-times.sh shows them against main's CI runs, as CI's job summary does at every merge.
+rust_tests() {
+    local status=0
+    cargo nextest run --workspace --cargo-quiet --profile suite --tool-config-file "mork:$nextest_config" || status=$?
+    [ ! -s "$junit" ] || harness suite-times "$junit"
+    return "$status"
+}
+step "rust tests" rust_tests
 # Ended as the suite's is: a governor or power line that changed is recorded, and fails nothing here.
 harness stamp-end "$run_dir/rust-tests.stamp" $$ 0 || exit $?
 # nextest runs no doc tests; these are the code that must not compile (`content::Content`'s).

@@ -9,9 +9,9 @@ use std::io::Write;
 use std::os::fd::RawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::wait::Host;
 use crate::{Done, Exit, sys, verdict};
 
 /// The descriptor a script holds the measurement lock on, and opens on it (`exec 9>> <lock file>`)
@@ -96,9 +96,9 @@ pub fn check_descriptor(file: &Path) -> Done {
 }
 
 /// The wait for the lock, exclusive and on `fd`: it waits for the builds and runs that hold it to let
-/// go of it, and says so, for no longer than the seconds left of the run's longest wait; a lock not
-/// free by then leaves the run void.
-pub fn take(what: &str, seconds_left: i64, file: &Path, fd: RawFd, out: &mut dyn Write) -> Done {
+/// go of it, and says so, for no longer than the seconds left of the run's longest wait on the host's
+/// clock; a lock not free by then leaves the run void.
+pub fn take(what: &str, seconds_left: i64, file: &Path, fd: RawFd, host: &mut dyn Host, out: &mut dyn Write) -> Done {
     if sys::try_lock_exclusive(fd)? {
         return Ok(());
     }
@@ -116,9 +116,9 @@ pub fn take(what: &str, seconds_left: i64, file: &Path, fd: RawFd, out: &mut dyn
     }
     // The wait asks again and again without blocking, so that nothing can take the lock once the
     // time is up and the run is void.
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    while Instant::now() < deadline {
-        thread::sleep(TAKE_EVERY);
+    let deadline = host.clock() + Duration::from_secs(seconds);
+    while host.clock() < deadline {
+        host.pause(TAKE_EVERY);
         if sys::try_lock_exclusive(fd)? {
             return Ok(());
         }
@@ -133,6 +133,7 @@ const TAKE_EVERY: Duration = Duration::from_millis(100);
 mod tests {
     use super::*;
     use crate::stamp::tests::work;
+    use crate::wait::tests::made;
     use std::os::fd::AsRawFd;
 
     #[test]
@@ -159,14 +160,15 @@ mod tests {
         let others = fs::File::options().append(true).open(&lock).unwrap();
         others.lock_shared().unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
-        let mut said = Vec::new();
-        let exit = take("the run", 1, &lock, mine.as_raw_fd(), &mut said).unwrap_err();
+        let (mut said, mut host) = (Vec::new(), made("powersave", &[0.0]));
+        let exit = take("the run", 1, &lock, mine.as_raw_fd(), &mut host, &mut said).unwrap_err();
+        assert_eq!(host.clock, Duration::from_secs(1), "the lock is asked for until the time left is up");
         assert_eq!(exit.status, verdict::VOID);
         let said = String::from_utf8(said).unwrap();
         assert!(said.contains("the run waits for the builds and runs that hold "));
         assert!(said.ends_with(" was not free within its longest wait to start; run it again\n"), "{said}");
         others.unlock().unwrap();
-        take("the run", 0, &lock, mine.as_raw_fd(), &mut Vec::new()).unwrap();
+        take("the run", 0, &lock, mine.as_raw_fd(), &mut host, &mut Vec::new()).unwrap();
         assert_eq!(held(&lock), Held::Exclusive);
     }
 }

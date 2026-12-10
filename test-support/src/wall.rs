@@ -1,7 +1,8 @@
 //! Wall time in tests (D-XZPKTZAKR3B25SHE): a test asserts nothing a host's speed decides, so the
-//! wall time it measures is a `Wall`, which prints and cannot be compared, and the default limit
-//! it puts on a wait is `HANG_GUARD`, which tells a hang from a slow host. A clock read anywhere
-//! else in test code, a shorter guard among them, says why on its line (`scripts/wall-check.sh`).
+//! wall time it measures is a `Wall`, and a rate over it a `Kbit`, which print and cannot be
+//! compared, and the default limit it puts on a wait is `HANG_GUARD`, which tells a hang from a
+//! slow host. A clock read anywhere else in test code, a shorter guard among them, says why on its
+//! line (`scripts/wall-check.sh`).
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -60,6 +61,44 @@ impl fmt::Display for Wall {
 impl fmt::Debug for Wall {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
+    }
+}
+
+/// A rate a test measured over wall time, in kilobits a second: bytes over a stretch of wall time
+/// follow the host's speed as the stretch does, so like a `Wall` it prints and reports, and nothing
+/// compares it. A few tests still compare the core's own rate (`Traffic::sent_kbit_per_s_since`),
+/// which goes when they are replaced.
+///
+/// ```compile_fail
+/// let rate = mork_test_support::wall::Kbit::of(1000, mork_test_support::wall::Stopwatch::start().wall());
+/// assert!(rate < rate);
+/// ```
+#[derive(Clone, Copy, Default)]
+pub struct Kbit(u64);
+
+impl Kbit {
+    /// `bytes` carried over `over`; none over a stretch too short to read.
+    pub fn of(bytes: u64, over: Wall) -> Self {
+        // Bits per millisecond are kilobits per second.
+        let millis = u64::try_from(over.0.as_millis()).unwrap_or(u64::MAX);
+        Self((bytes * 8).checked_div(millis).unwrap_or(0))
+    }
+
+    /// The higher of the two: the peak of rates sampled one after another.
+    #[must_use]
+    pub fn peak(self, other: Self) -> Self {
+        Self(self.0.max(other.0))
+    }
+
+    /// Prints the rate as the figure `name`.
+    pub fn report(self, name: &str) {
+        report(name, self.0, "kbit/s");
+    }
+}
+
+impl fmt::Display for Kbit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} kbit/s", self.0)
     }
 }
 
@@ -197,5 +236,14 @@ mod tests {
     fn a_spread_orders_its_walls() {
         let walls = [3, 1, 2].map(|ms| Wall(Duration::from_millis(ms)));
         assert_eq!(Spread::of(walls).to_string(), "p50 2.00ms p99 2.00ms max 3.00ms of 3");
+    }
+
+    #[test]
+    fn a_rate_is_the_bits_a_millisecond_and_a_peak_the_higher() {
+        let second = Wall(Duration::from_secs(1));
+        let (low, high) = (Kbit::of(1000, second), Kbit::of(4000, second));
+        assert_eq!(low.to_string(), "8 kbit/s");
+        assert_eq!(low.peak(high).to_string(), "32 kbit/s");
+        assert_eq!(Kbit::of(1000, Wall(Duration::ZERO)).to_string(), "0 kbit/s", "too short to read");
     }
 }
