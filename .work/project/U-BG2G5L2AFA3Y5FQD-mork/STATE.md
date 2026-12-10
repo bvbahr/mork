@@ -275,3 +275,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: overarching review 25 (694ac49c..7f13c00d, pi): five findings, all fixed directly; report beside shared-world (review-overarching-2026-12-10c.md); merge 0 of 3 since the review at 7f13c00d
 - 2026-12-10 drive: merged task/budget-labels (4b9f75ec, CI 48477458438 green, suite green on the merged tree), harvested and closed; B-QBEDHTUZT6FDNUK2 done; merge 1 of 3 since the review at 63594f01
 - 2026-12-10 drive: merged task/hud-look (f548f3bc, CI 48481531231 green, pi verified), D-3UEHKHOBQGEXZVHF recorded, harvested and closed; merge 2 of 3 since the review at 63594f01
+- 2026-12-10 drive: opened task/first-person (U-6JQWEWDZRKE324OF, avatar step 6) from task/action's tip; a coder started
+- 2026-12-10 drive: merged task/action (f828c217, CI 48484090323 green), its decisions recorded; held for the owner's sheet 2026-12-10-action; merge 3 of 3 since the review at 63594f01 — overarching review 26 due
+- 2026-12-10 drive: overarching review 26 (63594f01..3d209102, report review-overarching-2026-12-10d.md beside shared-world): five findings, four fixed, one backlog (B-FAVMUAPB7MRZ6YTC); merge 0 of 3 since the review at this commit
+- 2026-12-10 drive: task/kit's coder reported (terrain p99 at most 5.44 of 7 ms on rob1); pushed, CI 48488545529 and pi's review running; opened task/glow (U-5DWCWPASYBQVMSTS, night task 3) from task/kit's tip, a coder started
