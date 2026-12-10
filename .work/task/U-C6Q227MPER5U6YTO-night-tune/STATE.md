@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - Options for a smoother night look with a carried light are shown to the owner as shots on a dert sheet (recommendations checked through pi)
   - The owner's chosen look is built, held by the night tests, and inside the GPU and terrain budgets on the reference machine
@@ -25,8 +26,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Waiting on the owner's answers on /opt/coding/share/mork/drive-calls/2026-12-10-night-tune/2026-12-10-night-tune.ask.json (look, dim-end, blend-cost); branch task/night-tune 41914627
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
