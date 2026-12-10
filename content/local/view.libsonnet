@@ -14,6 +14,5 @@
       { "name": "horizon", "eye_m": [0, 44, 24], "target_m": [128, 20, 40], "hold_ms": 1500 },
       { "name": "cave", "eye_m": [4, -31.5, -16], "target_m": [12, -32, -16], "hold_ms": 1500 }
     ]
-  },
-  "crosshair": { "aimed": [255, 255, 255], "unaimed": [150, 150, 150] }
+  }
 }

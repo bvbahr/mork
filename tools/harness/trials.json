@@ -2,15 +2,15 @@
   "schema": 1,
   "memory_cap_percent": 80,
   "budgets": [
-    { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" },
+    { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "frame.p99", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A" },
     {
       "kpi": "system.max", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A",
       "systems": ["pump", "actors-pump", "actors-script", "draw", "ui", "ui-script", "terrain-upload"]
     },
-    { "kpi": "actors.gpu-share", "limit_us": 4000, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" },
-    { "kpi": "resident", "limit_bytes": 2147483648, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" },
-    { "kpi": "gpu-memory", "limit_bytes": 1073741824, "ref": "D-CBCY4M2MH23FPM7A", "deferred_by": "D-I3IQ65MTM54VNXKW" },
+    { "kpi": "actors.gpu-share", "limit_us": 4000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "resident", "limit_bytes": 2147483648, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "gpu-memory", "limit_bytes": 1073741824, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A" }
   ],
   "trials": {
