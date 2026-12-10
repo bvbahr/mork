@@ -4,6 +4,7 @@ parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
   - claude
+awaiting: owner
 created: 2026-12-10
 success_criteria:
   - 'night''s PLAN.md task 1 (day) done as written: its Changes, Holds and Shown by, each with evidence'
@@ -30,6 +31,7 @@ static allocation (phases a fixed array of 16, the Day placed in the content blo
 D-DN5S2O3ILYK6OQWP holds: tested in mesh.rs, the pictured light is never darker than the simmed one.
 
 ## Next
+awaiting the owner: terrain's GPU residual, sheet drive-calls/2026-12-10-terrain-residual.ask.json (pi verify: Must 2 needs the owner's acceptance)
 The lead: review and merge task/day; the owner judges how night looks (the shots below) and terrain's
 residual at p99 (perf, below).
 
