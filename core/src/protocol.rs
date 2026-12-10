@@ -486,7 +486,8 @@ pub enum Message {
     /// if that has passed, or refuses it when it is too far ahead. `hand` is the kit slot the
     /// player takes into the hand as that tick begins, sent only when the player chooses, so that
     /// the hand a character keeps is the server's and no client has to know it; which slots there
-    /// are is the content's to say. `build` is the block the player breaks or places as that tick
+    /// are is the content's to say. A sender holds it below `u8::MAX`, the one slot the wire has no
+    /// byte for, which no kit comes near (`content::MAX_KIT_SLOTS`). `build` is the block the player breaks or places as that tick
     /// begins, which the server makes of the world or ignores.
     Input {
         seq: u32,
@@ -1132,7 +1133,10 @@ impl Message {
                 out.put_u16_le(input.yaw);
                 out.put_i16_le(input.pitch);
                 out.put_u8(u8::from(input.jump));
-                out.put_u8(hand.map_or(NO_HAND, |slot| slot.checked_add(1).expect("a kit slot is below u8::MAX")));
+                // The C API refuses a slot past the content's kit before an input is made, and no
+                // kit has u8::MAX slots: a slot the wire cannot carry is a sender's bug.
+                let byte = |slot: u8| slot.checked_add(1).expect("a sent hand is a kit slot, below MAX_KIT_SLOTS");
+                out.put_u8(hand.map_or(NO_HAND, byte));
                 put_build(out, *build);
             }
             Self::Announce { announcement } => put_announcement(out, announcement),

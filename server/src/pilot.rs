@@ -5,6 +5,8 @@
 //! the latest applied stays the player's intent until another replaces it. An input may carry a
 //! build, which happens once, when the input applies, and a hand, which the player keeps until
 //! another input chooses again: inputs that fold together keep the last hand any of them chose.
+//! A refused input's build and hand are dropped with it: the client hears the refusal
+//! (`Acknowledgement::refused_seq`), and choosing again is the player's, as building again is.
 
 use mork_core::build::Build;
 use mork_core::movement::MoveInput;
@@ -111,6 +113,7 @@ impl Pilot {
                 self.len += 1;
                 waiting
             }
+            // Its build and its hand go with it (the module's doc).
             _ => {
                 self.refused_seq = input.seq;
                 Received::Refused
@@ -329,6 +332,17 @@ mod tests {
         assert_eq!(pilot.apply_due(11, LEAD).hand, None);
         assert_eq!(pilot.apply_due(12, LEAD).hand, Some(2));
         assert_eq!(pilot.apply_due(13, LEAD).hand, None, "the hand is the sim's to keep, not chosen again");
+    }
+
+    #[test]
+    fn a_refused_input_chooses_no_hand_as_it_makes_no_build() {
+        let mut pilot = Pilot::new(1);
+        pilot.receive(forward(1, 11), 10, LEAD);
+        assert_eq!(pilot.receive(choosing(2, 11, 2), 10, LEAD), Received::Refused, "no room");
+        assert_eq!(pilot.receive(choosing(3, 10 + u64::from(LEAD) + 1, 1), 10, LEAD), Received::Refused, "too far");
+        assert_eq!(pilot.acknowledgement().refused_seq, 3);
+        assert_eq!(pilot.apply_due(11, LEAD).hand, None);
+        assert_eq!(pilot.apply_due(12, LEAD).hand, None, "the refused choices are not kept for later");
     }
 
     #[test]

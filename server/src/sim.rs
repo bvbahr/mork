@@ -692,7 +692,8 @@ impl Sim {
             return;
         }
         let due = client.pilot.apply_due(tick, shared.options.content.players.stale_after_ticks);
-        let wielded = client.character.zip(due.hand).map(|(character, slot)| {
+        let wielded = due.hand.map(|slot| {
+            let character = client.character.expect("a seat holds its actor and its character together (admit)");
             self.characters.wield(character, slot);
             self.characters.kit(character).wielded()
         });

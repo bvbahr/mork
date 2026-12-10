@@ -1,6 +1,6 @@
-//! The keys content binds to controls, by name. A key's code is the one `sokol_app` gives it, as GLFW
-//! does; for the keys named here that is the character the key types on a US layout, so the name
-//! is the code and the two cannot drift apart.
+//! The keys content binds to controls, by name. A key's code is the one `sokol_app` gives it, which
+//! for the keys named here is the name's character, as the windowed client's `static_assert` holds
+//! (`client/src/window_main.c`).
 
 /// What the names a control may be bound to are, for a refusal to tell.
 pub const KEY_NAMES: &str = "a digit 0 to 9 or a capital letter A to Z";
@@ -17,7 +17,7 @@ pub fn key_code(name: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
-    /// The codes `sokol_app` and GLFW give these keys, by value.
+    /// The codes `sokol_app` gives these keys, by value.
     #[test]
     fn a_key_s_code_is_sokol_s() {
         assert_eq!(key_code("0"), Some(48));

@@ -349,12 +349,16 @@ point it judges, over the chunks of the sim's reach, which cover a light's 7 m a
 
 ### Part 4. The flashlight: a cone light, and choosing the hand
 
-**Choosing the hand.** `Message::Input` gains `hand: u8`, the kit slot the player wants to wield, applied at the
-tick boundary like the rest of the input (D-NQZOY45L24TQMRQ7). An empty slot is an empty hand, a choice a player may
-make like any other, not a failure. A slot past `kit_slots` is never sent: the API refuses it
-(`MorkResult_BadArgument`, as a pitch past straight up is), and a server that receives one treats it as the malformed
-input it is (Reporting). The client's controls (`client.json`) bind a key to each slot; the client manual names
-them.
+**Choosing the hand.** `Message::Input` gains `hand: Option<u8>`, the kit slot the player wants to wield, sent only
+in the input made when the player chooses, so the hand a character keeps is the server's and outlives a session with
+no client knowing it. It is applied at the tick boundary like the rest of the input (D-NQZOY45L24TQMRQ7); a refused
+input's choice goes with it, as its build does. An empty slot is an empty hand, a choice a player may make like any
+other, not a failure. A slot past `kit_slots` is never sent: the API refuses it (`MorkResult_BadArgument`, as a pitch
+past straight up is), and a server that receives one treats it as the malformed input it is (Reporting). The
+client's controls (`client.json`) bind a key to each slot, up to the most slots any kit has, as they are the client's
+and the kit is each world's: a key past the joined world's kit chooses nothing, and a choice made before the join
+that the joined kit lacks is dropped, never ending the run. Naming the keys in the client manual is left to a
+backlog item task/hand harvests.
 
 **The model.** A cone light is the spike's (06f11ca, `sim.rs#Cone`), in the core: from the carrier's eye along its
 look (yaw and pitch, already on the wire), a point within the cone's half angle and range is lit at a level that falls
@@ -496,7 +500,8 @@ The C API (D-WAITJHUJJGGWCIPM):
   connected is `MorkResult_NotConnected`; either leaves `*out` untouched. On `MorkResult_Ok`, `*out` says whether
   the frame was settled, and if it was, the counts (judged, lit, skipped at an edge, outside what is held), the worst
   shortfall and its voxel.
-- `mork_core_send_input` gains `hand`; a slot past `kit_slots` is `MorkResult_BadArgument`.
+- `mork_core_send_input` gains `const uint8_t *hand`, null for no choice; a slot past `kit_slots` is
+  `MorkResult_BadArgument`.
 
 ### Where each value and mechanism lives
 
