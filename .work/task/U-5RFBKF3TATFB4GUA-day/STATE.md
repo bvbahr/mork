@@ -31,7 +31,7 @@ D-DN5S2O3ILYK6OQWP holds: tested in mesh.rs, the pictured light is never darker 
 
 ## Next
 The lead: review and merge task/day; the owner judges how night looks (the shots below) and terrain's
-residual at p99 (perf, below). CI on 0fb89a88 is run 48460580067.
+residual at p99 (perf, below).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -69,9 +69,11 @@ residual at p99 (perf, below). CI on 0fb89a88 is run 48460580067.
     linearised once in `light_of`, the curve's log2 once in `light_curve`, 7fda0c2a); the curve evaluated
     once where one light decides (097ba907); the light kept one brightness, the sky light's hue (sRGB, as
     given) laid on the encoded colour, which a power allows (0fb89a88). The nonlinear brightness stays per
-    fragment. 0fb89a88's night shots against CI's earlier ones, local software render: horizon and cave
-    equal within one level; near and far differ in about 200 of 921600 pixels (up to 46 levels), not
-    located; the hue's move is exact algebra (pow(x·h^2.2) = pow(x)·h), so the lead may want them looked at.
+    fragment; the hue's move is exact algebra (pow(x·h^2.2) = pow(x)·h). CI run 48460580067 (0fb89a88),
+    linux and windows green; its shots against 30f30166's: horizon, cave and both enclosed equal within
+    one level, near and far differ in a few hundred pixels inside one actor's box, as two CI runs of
+    unchanged lit code differ too (run to run). Its every shot http://rob1.lan:8765/_/s/k5wjenfjhd,
+    day-enclosed http://rob1.lan:8765/_/s/cw7vptkdcg, night-enclosed http://rob1.lan:8765/_/s/pxal7k2uax.
   - Start-up: not the sky. Launch to first frame swings on main itself (322, 1443, 1649 ms) as on the
     branch (288 to 1944 ms); launch-to-init is 166–200 ms on either side; the swing is after init.
 - Perf, the standing frame run (`mise run deploy U-5RFBKF3TATFB4GUA frame`) on the reference machine,
@@ -126,3 +128,4 @@ residual at p99 (perf, below). CI on 0fb89a88 is run 48460580067.
 - 2026-12-10 day built: core day, time.json, Welcome's game time, capi clock and sky, client sky uniforms, scenarios
 - 2026-12-10 CI green (48446926801); day and night shots in CI (48450095747); perf measured on rob1, before and after
 - 2026-12-10 pi's review answered: unlit black through fog, enclosed shots (48455942005), hours, terrain's cost cut to main's spread, start-up found to be noise on main too
+- 2026-12-10 CI green on 0fb89a88 (48460580067), its shots as before
