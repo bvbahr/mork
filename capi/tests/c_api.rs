@@ -1971,11 +1971,14 @@ fn a_profile_is_written_to_the_players_folder_with_a_row_a_frame_that_sum_to_the
     let text = std::fs::read_to_string(&path).expect("the profile is written");
     assert!(text.lines().any(|line| line == "cause key") && text.lines().any(|line| line == "gpu a test's GPU"));
     let columns: Vec<&str> =
-        text.lines().find_map(|line| line.strip_prefix("frames: ")).expect("the rows' columns").split(' ').collect();
+        text.lines().find_map(|line| line.strip_prefix("columns: ")).expect("the rows' columns").split(' ').collect();
     let at = columns.iter().position(|column| *column == "frame").expect("a column of the frame's CPU");
-    let cells: Vec<(u64, u64)> = text
-        .lines()
-        .filter_map(|line| line.strip_prefix("frame "))
+    let rows: Vec<&str> =
+        text.lines().filter(|line| line.starts_with("whole ") || line.starts_with("under-way ")).collect();
+    assert!(rows.last().is_some_and(|row| row.starts_with("under-way ")), "the last frame is under way: {text}");
+    let cells: Vec<(u64, u64)> = rows
+        .iter()
+        .filter_map(|line| line.split_once(' ').map(|(_, row)| row))
         .map(|row| {
             let cell = row.split(' ').nth(at).expect("a cell a column");
             let (micros, count) = cell.split_once('/').expect("micros/count");

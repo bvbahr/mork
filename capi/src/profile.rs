@@ -199,7 +199,7 @@ mod tests {
         assert!(lines.contains(&"gpu a GPU"));
         assert!(lines.contains(&"taken 1765000000.000000005"));
         assert!(lines.contains(&"cause key"));
-        for part in ["build ", "host ", "cpu-model ", "threads ", "frames: start-us "] {
+        for part in ["build ", "host ", "cpu-model ", "threads ", "columns: start-us "] {
             assert!(lines.iter().any(|line| line.starts_with(part)), "no {part:?} in {text}");
         }
     }

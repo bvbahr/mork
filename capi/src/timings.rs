@@ -29,6 +29,12 @@ pub const MORK_TIMINGS: usize = 20;
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
 
+/// What a profile's rows begin with: the line naming the columns, a whole frame's row, and the row
+/// of the frame under way. No one is the start of another, nor of a timing's name.
+const COLUMNS: &str = "columns:";
+const WHOLE: &str = "whole";
+const UNDER_WAY: &str = "under-way";
+
 /// A timing's name and the clock it is read on, as a report prints them: the core's words, so that
 /// every client's report names a timing and a clock as the server's does (D-GFA2WEPZTFD5MWA7).
 #[repr(C)]
@@ -391,17 +397,21 @@ impl Timings {
         MorkTiming::ALL.into_iter().filter(|timing| self.clients(*timing).is_some())
     }
 
-    /// The ring's rows, oldest first and the frame under way last, as a profile holds them: a line
-    /// naming the columns, the frame's start and then each timing kept by its name, and a line a
-    /// frame, each timing's cell its microseconds and the durations counted, `micros/count`.
+    /// The ring's rows, oldest first, as a profile holds them: a line naming the columns, the frame's
+    /// start and then each timing kept by its name, and a line a frame, each timing's cell its
+    /// microseconds and the durations counted, `micros/count`. A row says whether its frame is whole
+    /// or the one under way, the last, which has not counted all of it yet: its interval to the next
+    /// frame, at least.
     pub fn write_rows(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        write!(out, "frames: start-us")?;
+        write!(out, "{COLUMNS} start-us")?;
         for timing in self.in_rows() {
             write!(out, " {}", timing.name())?;
         }
         writeln!(out)?;
-        for row in self.frames.kept() {
-            write!(out, "frame {}", row.start_us.load(Relaxed))?;
+        let mut rows = self.frames.kept().peekable();
+        while let Some(row) = rows.next() {
+            let frame = if rows.peek().is_some() { WHOLE } else { UNDER_WAY };
+            write!(out, "{frame} {}", row.start_us.load(Relaxed))?;
             for timing in self.in_rows() {
                 let (micros, count) = row.cell(timing);
                 write!(out, " {micros}/{count}")?;
@@ -752,16 +762,27 @@ mod tests {
         timings.write_rows(&mut text).expect("a string takes it");
         let mut lines = text.lines();
         let columns: Vec<&str> = lines.next().expect("the columns").split(' ').collect();
-        assert_eq!(columns[..2], ["frames:", "start-us"]);
+        assert_eq!(columns[..2], ["columns:", "start-us"]);
         let names: Vec<&str> = timings.in_rows().map(MorkTiming::name).collect();
         assert_eq!(columns[2..], names);
         assert!(!names.contains(&"pump") && names.contains(&"frame"));
         let frame = names.iter().position(|name| *name == "frame").expect("a column") + 2;
         let rows: Vec<Vec<&str>> = lines.map(|line| line.split(' ').collect()).collect();
         assert_eq!(rows.len(), 2);
-        assert_eq!((rows[0][0], rows[0][1], rows[0][frame]), ("frame", "10", "5/1"));
-        assert_eq!((rows[1][1], rows[1][frame]), ("20", "0/0"));
+        assert_eq!((rows[0][0], rows[0][1], rows[0][frame]), ("whole", "10", "5/1"));
+        assert_eq!((rows[1][0], rows[1][1], rows[1][frame]), ("under-way", "20", "0/0"), "the last row is under way");
         assert!(rows.iter().all(|row| row.len() == columns.len()));
+    }
+
+    #[test]
+    fn what_a_profiles_line_begins_with_begins_no_other() {
+        let names = MorkTiming::ALL.map(MorkTiming::name);
+        let starts = [COLUMNS, WHOLE, UNDER_WAY];
+        for (at, start) in starts.iter().enumerate() {
+            for other in names.iter().chain(&starts[..at]).chain(&starts[at + 1..]) {
+                assert!(!other.starts_with(start) && !start.starts_with(other), "{start} and {other}");
+            }
+        }
     }
 
     #[test]
