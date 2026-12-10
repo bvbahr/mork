@@ -44,7 +44,7 @@ The owner (2026-12-09, judging play-in-eyes): a player spawns a few metres up an
 
 
 ## Next
-Lead: push the branch for CI, judge the owner questions in the report (spawning on a roof or rock over the spawn column; no join wait), then merge
+Main merged again (314a4c6b, task/first-person); the coder reran the suite and shots. Lead: push for CI, then merge. Owner calls spawn-no-wait and spawn-highest on drive-calls/2026-12-10-spawn-fetch (dert shelf). Until the owner answers, a spawn column walled by a pillar to the top of the world keeps the world's floor (recommended instead: the next column along x).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,6 +55,7 @@ Lead: push the branch for CI, judge the owner questions in the report (spawning 
 - criterion 4: doll-grounded, pitch, walkers, action and crowd 30 run in software (MORK_SOFTWARE_RENDER=1) at 6989cffe, exit 0; shots (downscaled) in the scratch folder shots/: players stand on the roof, the pitch and the pad where the server put them. CI on the branch is the lead's to run (no push from the coder)
 - at 1fe94e81 (lead's merge): mise run test passed, 652 tests, 116 s of 120 (not measured); its undrawn steps took 66 s (measurement glue 4, prune 1, rust tests 42, doc 0, client linux 8, unit 0, ui analyze 0, ui 1, client asan 7, unit asan 0, ui asan 3)
 - review fixes at 5e7f3e4a: the full suite under load ~15-33 failed only a_join_among_seven_idle_players_misses_no_tick (the view distance did not open within STEP_LIMIT), which passed alone twice; at 2d0be81c the six other wall-clock world tests that failed under load ~33 passed alone; scenarios 35/35; allocation's steady_ticks 5/5 with the stepping wait; pitch and walkers in software exit 0, players standing where placed; a pillar from the ground to the world's top beside the spawn found in 0.26 ms (release)
+- Main merged again (314a4c6b): content rebuilt; the full suite twice under load 15-22 on 8 cores: Rust 660/662 then 658/662, the failures all world wall-clock tests (eight walking players' budget, a join among seven idle, eight opening view distances, roof darkens), each passing alone (one needed a second lone run); the steps after the Rust tests (doc tests, client/unit/ui linux, ui analyze, window smoke/ui/play, client/unit/ui asan) run one by one, all pass; walkers.sh and pitch.sh in software exit 0, players standing (shots3/).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -78,3 +79,4 @@ Lead: push the branch for CI, judge the owner questions in the report (spawning 
 - 2026-12-10 the suite failed 12 tests: the test world floats a rock a few voxels across over the origin, which seat 0 (and seats 4 and 6 at 32 apart) now stood on and walked off; the test set's spawn row moves to z 9, where no rock floats over any seat's ground at the tests' spacings
 - 2026-12-10 the scenarios that need held ground wait for the player to step (ScriptedClient::stepping, an input stamped inside the lead, not late on a busy host); the ledge walk levels its ground (support::level), as the test world is nowhere flat for long
 - 2026-12-10 review fixes: stand searches down for room for the box inside the world (a roof at the top puts the player under it; a pillar to the top in a covered column, the world's floor), spawn_state caches each column's search and goes no lower than the seed's ground (pillar case 0.26 ms release); the headless client and the tests that need a stepping player wait for an applied input; the test spawn row moves to z -24, where every seat at 32, 4 and 2 apart stands on ground, tested; an ignored test prints the shipped seats' heights
+- 2026-12-10 Merged main (314a4c6b, task/first-person): the scripted key hold moved into walk_script/walk_step on main; it now also waits for the first input applied, so headless_main's own hold went.

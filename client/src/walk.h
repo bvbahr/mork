@@ -44,6 +44,10 @@ typedef struct Walk {
     /* The sequence number of the first input sent, 0 until one is: once the server says it applied
        it, the server steps the player. */
     uint32_t first_seq;
+    /* The keys a scripted player holds, a bit for each WalkKey, from once the server steps it
+       and it stands (walk_script), while `script_waits`. */
+    uint32_t scripted_keys;
+    bool script_waits;
     /* The block to break or place that the next input carries, while `building`. */
     MorkBuild build;
     bool building;
@@ -67,6 +71,13 @@ void walk_pitch(Walk *walk, float turns);
 
 /* How far above level the player looks, in radians. */
 float walk_pitch_radians(const Walk *walk);
+
+/* Has a scripted player hold `keys`, a bit for each WalkKey, from once the server steps it, which an
+   input of its applied says, and it stands: a new player stands where it is put from the first word
+   of it and is stepped once the chunks around it are held, and one whose character was left in the
+   air stands once down, so that it walks from the ground, not on its way down, and its first keys
+   are not spent while it waits for its chunks. No keys leaves the keys as a player holds them. */
+void walk_script(Walk *walk, uint32_t keys);
 
 /* Has the next input carry `build`, in place of one still waiting: an input goes once a tick, and
    a tick takes one build. */

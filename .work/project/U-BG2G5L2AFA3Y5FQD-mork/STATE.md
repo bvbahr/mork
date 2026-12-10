@@ -283,3 +283,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: first-person's coder reported, branch pushed, CI 48491484068 and pi's review running; opened task/spawn-standing (U-Z3VAZUHHATLVFN25) from B-BERSMNCMPEO32DWV, a coder started; B-LCRKFUSRH743OFQ5 gated on the sheet drive-calls/2026-12-10-world-bounds
 - 2026-12-10 drive: task/glow split at its step 2: the core half finishes on task/glow (A/B of the mesh jobs on rob1, the no-allocation test), steps 3 to 6 are task/glow-draw (U-RPLKHXZCGF4SVGVI); four owner calls on drive-calls/2026-12-10-glow
 - 2026-12-10 drive: task/kit merged (a2437ca4) and closed; review by a fallback reviewer, pi timing out on this host
+- 2026-12-10 drive: task/first-person merged (e23a2c42) and harvested, held on drive-calls/2026-12-10-first-person; B-CL5LKDCO7HXV6JC7 filed (CI's margin gone)

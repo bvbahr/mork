@@ -52,11 +52,7 @@ int main(int argc, char **argv)
        StrictHostKeyChecking=accept-new` does; a changed key is refused all the same. */
     visit_init(&visit, host.core, options.address, visit_ticks(&options, &settings), &settings, false);
     /* A player given a walk holds its pitch from the start, and its keys from once the server steps
-       it, which an input of its applied says, and tells it stands: a new player stands where it is
-       put from the first word of it and is stepped once the chunks around it are held, and one whose
-       character was left in the air stands once down, so that it walks from the ground, not on its
-       way down, and its first keys are not spent while it waits for its chunks. A player
-       given builds makes them from where it stands, looking down at the ground ahead unless given a
+       it and it stands (walk_script). A player given builds makes them from where it stands, looking down at the ground ahead unless given a
        pitch, which a builder aims along. */
     Walk walk;
     walk_init(&walk, settings.turn_rate);
@@ -67,7 +63,7 @@ int main(int argc, char **argv)
         walk_pitch(&walk, options.pitch_turns);
     }
     walk_pace(&walk, options.pace);
-    bool keys_held = false;
+    walk_script(&walk, options.held_keys);
     uint64_t stepped_ns = now_ns();
     bool pumped = true;
     bool walked = true;
@@ -86,13 +82,6 @@ int main(int argc, char **argv)
         stepped_ns = now;
         if ((options.walks || builds) && visit.stage == VISIT_LISTEN) {
             const MorkView *view = mork_core_view(host.core);
-            bool stepped = walk.first_seq != 0 && view->player.applied_seq >= walk.first_seq;
-            if (!keys_held && stepped && view->player.grounded != 0) {
-                for (int key = 0; key < WALK_KEYS; key++) {
-                    walk_key(&walk, (WalkKey)key, (options.held_keys & (1u << key)) != 0);
-                }
-                keys_held = true;
-            }
             if (view->player.tick == 0) {
                 dig_rest(&dig);
             } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {

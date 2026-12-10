@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
+use mork_core::actors::table::MorkFirstPersonEye;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::content::{
@@ -889,14 +890,15 @@ impl CoreApi {
         Ok(&mut self.actors)
     }
 
-    /// Advances and composes the actors relative to `camera`, timed as the actors' pump on this
+    /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is
+    /// given, timed as the actors' pump on this
     /// thread's CPU. A pump is timed when it is done, as the actors' view counts it
     /// (`MorkActorsView::pumps`), and left uncounted when the system will not tell the CPU
     /// (`thread_cpu::since`).
-    pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition) -> MorkResult {
+    pub fn pump_actors(&mut self, dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> MorkResult {
         let started = thread_cpu::used();
         let pumped = match self.actors() {
-            Ok(actors) => actors.pump(dt, camera),
+            Ok(actors) => actors.pump(dt, camera, eye),
             Err(error) => return error,
         };
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
@@ -1010,8 +1012,9 @@ impl CoreApi {
 
     /// Tells the server what the player wants for `tick`, and returns the input's sequence number,
     /// by which the view's player says what became of it.
-    /// `build` is the block the player breaks or places as that tick begins, if it does; placing
-    /// a block this world's players cannot place is a `BadArgument`.
+    /// `build` is the block the player breaks or places as that tick begins, if it does, which the
+    /// player's own actor plays from now on; placing a block this world's players cannot place is a
+    /// `BadArgument`.
     pub fn send_input(&mut self, tick: u64, input: MoveInput, build: Option<Build>) -> Result<u32, MorkResult> {
         // A placing is judged by the held palette, which connect needed and the client may since have let go.
         let content = self.actors.content().filter(|_| self.view.state == MorkConnState::Connected);
@@ -1026,6 +1029,10 @@ impl CoreApi {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
+        // The player's own build plays as it is asked for, not when the server's word on it comes back.
+        if let Some(build) = build {
+            self.actors.start_own_action(build.kind());
+        }
         Ok(seq)
     }
 

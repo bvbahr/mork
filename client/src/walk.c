@@ -48,6 +48,12 @@ float walk_pitch_radians(const Walk *walk)
     return walk->pitch_turns * RADIANS_PER_TURN;
 }
 
+void walk_script(Walk *walk, uint32_t keys)
+{
+    walk->scripted_keys = keys;
+    walk->script_waits = keys != 0;
+}
+
 void walk_build(Walk *walk, const MorkBuild *build)
 {
     walk->build = *build;
@@ -78,6 +84,13 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     if (view->state != MorkConnState_Connected || view->player.tick == 0) {
         walk->building = false;
         return true;
+    }
+    bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;
+    if (walk->script_waits && stepped && view->player.grounded != 0) {
+        for (int key = 0; key < WALK_KEYS; key++) {
+            walk->held[key] = (walk->scripted_keys & (1u << key)) != 0;
+        }
+        walk->script_waits = false;
     }
     uint64_t tick = view->clock_tick + 1;
     if (tick <= walk->sent_for) {

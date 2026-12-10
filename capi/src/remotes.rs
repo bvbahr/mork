@@ -1,9 +1,14 @@
-//! The other players as the client draws them: the server's last word on each, and the actor in
-//! the table that shows it. The server tells of an actor at tick rate; between its words the
-//! actor carries on at the velocity it was last told, and every frame it is eased toward where
-//! that puts it, so that a step of the server is never seen as a jump. Its last build is anchored
-//! alike: each word says how many ticks ago it took effect, and the table plays it on from there
-//! by frame time until the next word.
+//! The players as the client draws them, its own among them: the server's last word on each, and
+//! the actor in the table that shows it. The server tells of an actor at tick rate; between its
+//! words the actor carries on at the velocity it was last told, and every frame it is eased toward
+//! where that puts it, so that a step of the server is never seen as a jump. Its last build is
+//! anchored alike: each word says how many ticks ago it took effect, and the table plays it on from
+//! there by frame time until the next word.
+//!
+//! The player's own actor is told alike, but for two things. Its build plays from the moment the
+//! player asked for it (`start_own_action`), so the server's word on it is not heard, which would
+//! play it again. Seen from its eyes, it stands each frame where the server last said, as the camera
+//! over it does, neither eased nor carried on.
 //!
 //! The entries are made once, with the session, and never grow past the table's capacity.
 
@@ -11,6 +16,7 @@ use mork_core::actors::compose::Action;
 use mork_core::actors::motion::Motion;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, Table};
+use mork_core::build::BuildKind;
 use mork_core::content::{MS_PER_SECOND, MorkRemoteEasing};
 use mork_core::movement::{ActorState, heading_radians};
 use mork_core::protocol::{ActorWire, LastBuild};
@@ -47,6 +53,8 @@ struct Remote {
     age: f32,
     /// Whether the frame being read has named it.
     named: bool,
+    /// Whether it is the player's own.
+    own: bool,
 }
 
 impl Remote {
@@ -82,7 +90,7 @@ impl Remotes {
         }
     }
 
-    /// One actor of the frame, the player's own being `own`: it is returned and not drawn.
+    /// One actor of the frame, the player's own being `own`: its state is returned, and it is drawn as the others.
     pub fn on_actor(
         &mut self,
         rigs: &Rigs<'_>,
@@ -94,14 +102,25 @@ impl Remotes {
             return None;
         }
         self.expecting -= 1;
-        let own = (wire.id == own).then_some(wire.state);
-        if own.is_none() {
-            self.tell(rigs, table, wire);
-        }
+        let own = wire.id == own;
+        self.tell(rigs, table, wire, own);
         if self.expecting == 0 {
             self.end_frame(table);
         }
-        own
+        own.then_some(wire.state)
+    }
+
+    /// The player's own actor in the table, once the server has told of it and it has room there.
+    pub fn own(&self) -> Option<MorkActorHandle> {
+        self.entries.iter().find(|remote| remote.own).map(|remote| remote.handle)
+    }
+
+    /// The player's own actor plays a build of `kind` from its start, as the player asks for it.
+    pub fn start_own_action(&self, table: &mut Table<'_>, kind: BuildKind) {
+        if let Some(handle) = self.own() {
+            // The handle is the table's own, and the start is a finite time.
+            let _ = table.set_action(handle, Some(Action { kind, seconds: 0.0 }));
+        }
     }
 
     /// The entry of the actor `wire` tells of, made if it has none. `None` for one that is left
@@ -118,23 +137,29 @@ impl Remotes {
         let heading = heading_radians(wire.state.yaw);
         let handle = table.spawn(rigs, u32::from(wire.kind), u32::from(wire.id), wire.state.position, heading).ok()?;
         let (id, incarnation, kind) = (wire.id, wire.incarnation, wire.kind);
-        self.entries.push(Remote { id, incarnation, kind, handle, told: wire.state, age: 0.0, named: true });
+        let told = wire.state;
+        self.entries.push(Remote { id, incarnation, kind, handle, told, age: 0.0, named: true, own: false });
         Some(self.entries.len() - 1)
     }
 
-    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire) {
+    /// What `wire` tells of its actor, which is the player's own when `own` says so: its build is not heard.
+    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, own: bool) {
         let Some(at) = self.entry_for(rigs, table, wire) else { return };
         let remote = &mut self.entries[at];
         remote.told = wire.state;
         remote.age = 0.0;
         remote.named = true;
+        remote.own = own;
         let motion = Motion::from_state(&wire.state);
+        // The handle is the table's own and the numbers are finite: the wire decoded them.
+        let _ = table.set_motion(remote.handle, motion);
+        if own {
+            return;
+        }
         // A build whose age saturated is long past, and plays nothing.
         let action = wire.last_build.and_then(|last: LastBuild| {
             Some(Action { kind: last.kind, seconds: f64::from(last.ticks()?) * self.tick_seconds })
         });
-        // The handle is the table's own and the numbers are finite: the wire decoded them.
-        let _ = table.set_motion(remote.handle, motion);
         let _ = table.set_action(remote.handle, action);
         let _ = table.set_wielded(remote.handle, wire.wielded);
     }
@@ -149,11 +174,16 @@ impl Remotes {
         });
     }
 
-    /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds.
-    pub fn advance(&mut self, table: &mut Table<'_>, dt: f32) {
+    /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds; the player's
+    /// own, when it is seen `from_its_eyes`, goes where the server last said.
+    pub fn advance(&mut self, table: &mut Table<'_>, dt: f32, from_its_eyes: bool) {
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         for remote in &mut self.entries {
             remote.age = (remote.age + dt).min(self.easing.carry_seconds);
+            if remote.own && from_its_eyes {
+                let _ = table.place(remote.handle, remote.told.position);
+                continue;
+            }
             let ahead = remote.told.velocity.map(|speed| speed * remote.age);
             let Some(goal) = remote.told.position.moved(ahead) else { continue };
             let Ok(here) = table.position_of(remote.handle) else { continue };

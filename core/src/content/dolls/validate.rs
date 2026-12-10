@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{
-    Airborne, ClipName, DollContent, DollsContent, MAX_FADE_MS, MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
-    MAX_LOWER_BODY_YAW_LIMIT_DEGREES, PITCH_SHARES_PERCENT, PitchContent, PitchSharesContent, RoleMap, RoleMapFields,
+    Airborne, ClipName, DollContent, DollsContent, FirstPersonContent, MAX_FADE_MS,
+    MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND, MAX_LOWER_BODY_YAW_LIMIT_DEGREES, PITCH_SHARES_PERCENT, PitchContent,
+    PitchSharesContent, RoleMap, RoleMapFields,
 };
 use crate::content::{
     ActorsContent, Content, MORK_MAX_ACTOR_KINDS, SharedFile, at_least, between, validate_entry_key, within,
@@ -41,7 +42,20 @@ impl DollContent {
             MAX_LOWER_BODY_TURN_RATE_DEGREES_PER_SECOND,
         )?;
         self.pitch.validate().map_err(|why| format!("pitch.{why}"))?;
-        within("action.fade_ms", self.action.fade_ms, MAX_FADE_MS)
+        within("action.fade_ms", self.action.fade_ms, MAX_FADE_MS)?;
+        self.first_person.validate().map_err(|why| format!("first_person.{why}"))
+    }
+}
+
+impl FirstPersonContent {
+    /// The eye's bone must be among the hides, which asset resolution checks, so there is always one.
+    fn validate(&self) -> Result<(), String> {
+        at_least("hides", self.hides.len(), 1)?;
+        let mut named = BTreeSet::new();
+        match self.hides.iter().find(|bone| !named.insert(*bone)) {
+            Some(bone) => Err(format!("hides names {bone} twice")),
+            None => Ok(()),
+        }
     }
 }
 
