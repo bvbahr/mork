@@ -34,7 +34,7 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   the mouse's speed are content, `controls.kit_slot_keys` and `controls.mouse` (`content/local/client.libsonnet`); the
   walking keys are mapped in `client/src/window_main.c`.
 - **The debug text.** F3 steps the text over the world: the state lines, the in-game time among them, with the
-  frame's figures in two lines, then the figures' table alone, then nothing. F9 writes a profile of the recent
+  frame's figures in two lines, then with the figures' table, then the two lines alone, then nothing. F9 writes a profile of the recent
   frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a run for play
   writes one as it quits too. Both keys, the steps and the one play starts at are content, `controls` and
   `debug_text` (`content/local/client.libsonnet`).

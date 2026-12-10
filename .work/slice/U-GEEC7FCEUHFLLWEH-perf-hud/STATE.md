@@ -56,11 +56,8 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 Task 4's criterion 3, the frame run's interleaved rounds on the reference machine with the text shown and hidden
-(`mise run deploy <unit> frame 600 figures-shown`, then `figures-hidden`, in ABBA order), and the owner's answer
-on the levels' sheet (`drive-calls/2026-12-10-debug-text`), whose reading goes into the base content's
-`debug_text.cycle`; then PLAN.md's task 5, the harness reads a profile. The rounds wait for the reference machine's
-display: on 2026-12-10 its `:0` was not the active VT (a greeter on `:1` held tty8), and the synced client blocked
-presenting until the run's timeout.
+(`mise run deploy <unit> frame 600 figures-shown`, then `figures-hidden`, in ABBA order, eight rounds), now that
+the owner has the reference machine's display on screen; then PLAN.md's task 5, the harness reads a profile.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -171,12 +168,11 @@ presenting until the run's timeout.
 - [ ] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
   interval and none of the jobs after its boundary, not as an empty row
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
-- [ ] decision: (pending the owner's answer on `drive-calls/2026-12-10-debug-text`) the debug text's levels are a
-  cycle in the client content, play starting with the state lines and the compact figures and a scripted run with
-  the state lines alone; which cycle is the owner's: the table alone as "figures alone", three steps (the base
-  content until the answer), or the table beside the state lines and the compact lines alone, four
+- [ ] decision: the debug text's levels are a cycle in the client content, the base content's the owner's four
+  (`drive-calls/2026-12-10-debug-text`): the state lines with the compact figures, with the table, the compact
+  figures alone, nothing; play starts at the first, a scripted run at the state lines alone
 - [ ] decision: the visit's log gives way while the table shows beside the state lines, so the text fits a 720-line
-  window (pending the same sheet, if the table stays a step beside the state lines)
+  window (the owner, the same sheet)
 - [ ] decision: no two controls share a key: the kit slot keys, the debug text's key and the profile's are checked
   together when the content loads, and against the keys the client holds for the walk and for freeing the pointer
   (Escape), which the core lists (`MorkHeldKey`) and the client asserts are its own; they move into content with
@@ -234,3 +230,6 @@ presenting until the run's timeout.
   beside it
 - 2026-12-10 main merged (mouse look, test-shape 4a to 4c): the controls hold the mouse beside the slice's keys,
   and Escape, the pointer's freeing key, is a held key content's controls are refused
+- 2026-12-10 owner, debug-text sheet: levels four steps, the table beside the state lines and the compact figures
+  alone (four-table-beside-state); the log gives way to the table (log-gives-way); the reference machine's display
+  is on screen

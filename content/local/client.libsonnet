@@ -42,9 +42,9 @@ local ids = import '../packs.libsonnet';
     "profiles_kept": 8
   },
   "debug_text": {
-    // Three steps: the state lines with the compact figures for play, the table alone for a closer
-    // look, then nothing.
-    "cycle": ["state-and-figures", "table", "hidden"],
+    // The owner's four steps: the state lines with the compact figures for play, the table in their
+    // place for a closer look with the world beside it, the compact figures alone, then nothing.
+    "cycle": ["state-and-figures", "state-and-table", "figures", "hidden"],
     // Play shows the state lines and the figures; a scripted run keeps its state lines alone, so
     // its shots hold still.
     "play_start": "state-and-figures",

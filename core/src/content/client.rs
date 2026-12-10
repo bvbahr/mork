@@ -791,6 +791,7 @@ mod tests {
         let base = ClientContent::load(&base()).expect("the base client content loads");
         let shown = |debug_text: DebugTextContent| ClientContent { debug_text, ..base.clone() }.validate();
         let text = &base.debug_text;
+        assert_eq!(text.cycle, [StateAndFigures, StateAndTable, Figures, Hidden], "the owner's four steps");
         assert_eq!(text.play_start, MorkDebugLevel::StateAndFigures, "play starts with the figures");
         assert_eq!(text.scripted_start, MorkDebugLevel::State, "a scripted run keeps its text");
         let cycled = |cycle: &[MorkDebugLevel]| shown(DebugTextContent { cycle: cycle.to_vec(), ..text.clone() });

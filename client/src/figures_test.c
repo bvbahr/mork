@@ -138,7 +138,7 @@ static void level_checks(void)
         .cycle_length = 4,
     };
     cycle_checks(&four);
-    check(debug_level_next(&three, MorkDebugLevel_State) == MorkDebugLevel_StateAndFigures,
+    check(debug_level_next(&four, MorkDebugLevel_State) == MorkDebugLevel_StateAndFigures,
           "a scripted run's state lines, outside the cycle, step to its first level");
     const MorkDebugText one = { .cycle = { MorkDebugLevel_Hidden }, .cycle_length = 1 };
     check(debug_level_next(&one, MorkDebugLevel_Hidden) == MorkDebugLevel_Hidden, "a cycle of one stays");
