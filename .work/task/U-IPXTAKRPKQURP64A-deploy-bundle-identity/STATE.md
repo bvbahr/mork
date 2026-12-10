@@ -35,13 +35,13 @@ deploy.sh builds, then bundles, in two calls that each take build_lock; bundle.s
 
 
 ## Next
-CI on the branch, then hand back for review and merge.
+Criteria hold on the branch; hand back for review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1: scripts/bundle.sh takes `<identity>` and, under build_lock, refuses a build whose `bundle_identity` differs ("bundle: the build is <name>, not <name>, the build this bundle is of: another build ran since; build again"); scripts/deploy.sh and scripts/bundle-archive.sh pass `$(bundle_identity)` sampled right after `build.sh linux --bundle`.
 - Criterion 2: scripts/measure-test.sh `bundled` runs the real bundle.sh on a test folder whose identities name `moved`: given that identity (the unchanged case) it passes the identity check and is refused only by `stamp unmoved`; given the checkout's (a build of other code since) it is refused with the new message; neither leaves a bundle folder. The deploy stand-in's bundle refuses any identity but the one the stand-in build recorded, so every `deployed_with` case shows deploy passing its sample. `mise x -- scripts/measure-test.sh` exit 0. Negative controls, run again after main's merge: with bundle.sh's comparison disabled the between case fails ("a bundle of a build that ran after the caller's was made, or refused for another reason"); with deploy passing a mangled identity every deploy case fails (exit 1, "a deploy whose logs came back whole exited 1, not 0"); restored, exit 0.
-- Criterion 3: D-PWALBU6IOERJVPIA's Decision and Why, and env.sh's build_lock comment, reworded. After main's merge: `mise run check` exit 0 (28 s of 60 s); `mise run test` exit 0 (76 s of 120 s, unmeasured; measurement glue passed).
+- Criterion 3: D-PWALBU6IOERJVPIA's Decision and Why, and env.sh's build_lock comment, reworded. After main's merge: `mise run check` exit 0 (28 s of 60 s); `mise run test` exit 0 (76 s of 120 s, unmeasured; measurement glue passed). CI run 48613510719 on fe92167d: linux and windows success.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
