@@ -249,3 +249,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: parallel 2 (owner, 2026-12-10); depth: slice/cache's design folded with the owner's answers (asset-source own-install, content-reach per-server) before task 4
 - 2026-12-10 drive: depth: task/decline-detail (U-AOFUG2QT6VNTECGN, from B-UOVBSSBHBHYQDJST) started while pi reviews slice/cache's folded design
 - 2026-12-10 drive: slice/cache's folded design merged after pi's review and verifies; task 4 (content-cache) next in the depth slot when one frees
+- 2026-12-10 drive: depth: task/content-cache (U-5WU43LBYFG2INPNX), slice/cache's task 4, started
