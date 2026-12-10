@@ -44,6 +44,7 @@ CI on task/mouse-look, then the lead's review and merge; the owner judges the fe
 - Content (criterion 2): `controls.mouse` in `content/local/client.libsonnet`, bounded at load by `MIN_MOUSE_FULL_TURN_COUNTS`..`MAX_MOUSE_FULL_TURN_COUNTS` (`core/src/content/client.rs`, test `a_mouse_turns_the_player_once_around_within_its_bounds_of_counts`); crosses as `MorkMouseSettings`, the flag a byte (`capi/src/settings.rs`, test `a_mouse_turns_a_full_turn_over_its_counts_and_its_flag_crosses_as_a_byte`).
 - Same path, no allocation, test (criterion 3): the mouse's `Turn` and the turn keys' are spent together by `walk_step`'s one `spend_turn`; the frame's turn is a value in `app`, no allocation. unit-test's `mouse_checks` (37 checks, 0 failed); a negative control flipping the pitch's sign fails 3 of them.
 - check 0 (23 s of 60 s); suite 0 (77 s of 120 s, unmeasured), on the seam commit. On the first commit the suite failed twice on `a_join_with_a_fetch_leaves_no_net_heap_on_the_client` alone under load (avg 8-10) and passed the third time; alone it failed 1 of 5 then passed 12 of 12 as the load fell, as main passed 8 of 8.
+- CI 48621560046 on c6b841b6: linux (check and test) and windows green. 48619859103, on a130f25a, had its linux job cancelled by that dispatch's concurrency group.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
