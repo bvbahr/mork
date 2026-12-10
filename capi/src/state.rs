@@ -52,6 +52,9 @@ use crate::timings::{MorkTiming, Timings};
 pub const MORK_MAX_QUEUED_TASKS: u64 = 16384;
 const _: () = assert!(MORK_MAX_QUEUED_TASKS == workers::MAX_QUEUED_TASKS as u64);
 
+/// The name of the core's net runtime threads, which a test tells apart by it.
+pub const NET_THREADS: &str = "mork-net";
+
 /// The digest of what crosses the C API: the checksum of the header the build generated beside this
 /// library (`capi/build.rs`), so that a client whose header carries a different digest gets an
 /// error (`check_digest`). 0 when the build was not stamped. Not a literal, so cbindgen leaves it
@@ -683,7 +686,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     let cache = ContentCache::new(&cache_dir, config.content_cache_entries);
     let runtime = Builder::new_multi_thread()
         .worker_threads(config.net_threads as usize)
-        .thread_name("mork-net")
+        .thread_name(NET_THREADS)
         .enable_all()
         .build()
         .map_err(|_| MorkResult::StartFailed)?;

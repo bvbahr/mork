@@ -95,12 +95,19 @@ async fn join_and_leave_unread(
 pub struct AtContentStage {
     connection: Connection,
     _streams: (SendStream, RecvStream),
-    _endpoint: Endpoint,
+    endpoint: Endpoint,
     /// The bytes of each payload the server sent.
     pub payloads: Vec<usize>,
 }
 
 impl AtContentStage {
+    /// Leaves as a client does that gives the join up, closing the connection at once rather than
+    /// letting the server wait out its idle timeout.
+    pub async fn leave(self) {
+        super::close(&self.connection, CloseCode::Done);
+        self.endpoint.wait_idle().await;
+    }
+
     /// Waits for the server to close the connection, and says how, if by a code of the protocol's.
     pub async fn closed(&self) -> Option<CloseCode> {
         match self.connection.closed().await {
@@ -130,7 +137,7 @@ pub async fn want_content(address: SocketAddr, player: &Credential, wants: usize
             Err(_) => break,
         }
     }
-    Ok(AtContentStage { connection, _streams: (send, recv), _endpoint: endpoint, payloads })
+    Ok(AtContentStage { connection, _streams: (send, recv), endpoint, payloads })
 }
 
 /// Says hello to the server at `address` as `player` and declines what it announces for `reason`,

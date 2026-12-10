@@ -42,9 +42,8 @@ PROTOCOL_DIGEST too, and whoever merges second re-pins again.
 The content stage runs end to end: the Rust side and the C client (visit's content stage through a hold
 callback, `host_hold_content`, the terrain re-coloured and the crowd re-kinded, the base UI's cache-unusable
 stage), and DESIGN part 5's scenarios run against a real server (`server/tests/scenarios/cache.rs`, on the
-`test-skewed` set); the C API's task-5 tests and the decline-text test pass. Next: the allocation tests (a join
-with a fetch on the client, the server's steady state while it serves content), then the full check and suite,
-and the perf line.
+`test-skewed` set); the C API's task-5 tests, the decline-text test and the allocation tests on both ends pass.
+Next: the full check and suite, the perf line on the reference machine, a pi review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -64,6 +63,12 @@ and the perf line.
   and release while `Connecting` (`a_join_no_server_answers_can_be_given_up`).
 - The decline-text test: `capi/src/settings.rs#every_live_decline_code_indexes_its_own_nul_terminated_text_and_every_retired_one_none`
   (codes 0, 3 and 4 have no text, every live one its own).
+- Allocation on both ends (`server/tests/allocation.rs`): `a_join_with_a_fetch_leaves_no_net_heap_on_the_client`
+  (a client's net runtime, a group of its own now, grows by 3 060 064..3 060 090 bytes from a drained heap to the
+  content stage of a join that fetched 3 126 bytes, and by 3 059 779..3 061 517 for joins from the cache, over
+  three runs: the payload and its parse are gone before `Join`);
+  `serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap` (28 fetches:
+  the sim and generation threads 0 allocations, the network floor flat round after round).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -89,3 +94,5 @@ and the perf line.
   peer
 - 2026-12-10 closed fetch with the server's own local files and UI script; the C API's task-5 tests; the
   decline-text test
+- 2026-12-10 the allocation tests of a fetch on both ends; test-support counts the client's net runtime as a
+  group
