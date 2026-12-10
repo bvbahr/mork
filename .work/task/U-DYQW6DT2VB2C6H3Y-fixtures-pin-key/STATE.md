@@ -39,6 +39,7 @@ Add reference.pin to the generator digest in scripts/fixtures.sh; a label-only c
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - fixtures.sh's generator digest now reads reference.pin: --key was f12907f4…, a label-only edit to the pin (a comment line) made it 7941d5fc…, restoring the pin made it f12907f4… again. mise run check passes.
+- CI 48539173480 green (79 of 105 s); the new key remade the fixtures once on CI (198 s, cached after). Merged c4c57fa5.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

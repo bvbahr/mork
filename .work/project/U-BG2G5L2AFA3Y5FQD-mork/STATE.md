@@ -45,6 +45,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - task/ci-margin (U-G4R6FGL2KAJZFM7K, from B-CL5LKDCO7HXV6JC7): CI's non-drawn steps cut from 94-108 s to 76-77 s of 105, no assertion weakened (L-UFLJ4CIJEFEELKTO); merged 2168117e.
 - task/glue-folder (U-3HS6YEHTWSZJPBCL, from B-3IAUGL2CP436LRAN): two measurement-glue runs of one checkout no longer clash, and no stray harness build outside the build folder (L-OWVC7D42TOTTMAQK); merged 92b90761.
 - task/prune-keyless (U-Q4GLD5TD6B5DEI3W, from B-3K5I5CQLJCEBRXZW): a build folder with no record is judged by the checkout its build names (D-KMHXC6H3SEWTS7QP amended); merged 8d107564.
+- task/fixtures-pin-key (U-DYQW6DT2VB2C6H3Y, from B-5HU4C6VACFLMA4PG): reference.pin keys the fixtures, so a label-only change remakes them; merged c4c57fa5.
 
 ## Harvest
 - [x] process: the founding riff lived in dert shelf files before the repo existed. Owner ruled: relevant shelf material moves into the owning unit's folder in .work, so git tracks it, and is deleted once its spikes or questions settle
@@ -306,3 +307,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-10 drive: glow-shade's crowd still over budget after the cheap cut and binning (7 carriers: GPU 18-19 ms of 14); the fix (merge on CPU, cap, or accept) asked on drive-calls/2026-12-10-glow-crowd.ask.json, with the stray target/ folders and the demo branch; coder on the unblocked rest
 - 2026-12-10 drive: main green at 83ddd762 (CI 48532762613, both jobs, 79 of 105 s) with review 29's fixes; limits' actors trial on the reference machine in, the slice held for the owner's machine (bundle built); prune-keyless on CI
 - 2026-12-10 drive: task/prune-keyless merged (8d107564) and closed; merge 2 of 3 since review 29
+- 2026-12-10 drive: task/fixtures-pin-key merged (c4c57fa5) and closed; merge 3 of 3 since review 29: overarching review due
