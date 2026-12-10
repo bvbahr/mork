@@ -469,6 +469,8 @@ mod tests {
                         let mut generator = Generator::new();
                         while let Some(Job::Load { slot }) = jobs.take() {
                             if slow {
+                                // A slow build, which load on the host only slows more.
+                                // wall: pace
                                 thread::sleep(std::time::Duration::from_millis(5));
                             }
                             loads.build(slot as usize, &mut generator, worldgen(), SEED);

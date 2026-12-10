@@ -282,7 +282,7 @@ fn a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_
         let before = thread_allocations();
         let slots = watcher.light_frame();
         allocations += thread_allocations() - before;
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5)); // wall: pace
         slots
     };
     let published = frame(&mut watcher).sequence;

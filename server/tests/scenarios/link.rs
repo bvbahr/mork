@@ -2,7 +2,7 @@
 //! link conditioner in the core's transport making the link bad where a scenario asks for it. The
 //! assertions read the server's tick and bandwidth counters and the client's view.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::support::{ScriptedClient, assert_tick_budget, start_server, wait_for};
 use mork_capi::state::{MorkConnState, MorkView};
@@ -70,6 +70,8 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     assert!(stats.link.bytes_received > 0 && stats.link.datagrams_received > 0);
     assert_eq!(stats.ended.connections, 1);
     assert!(stats.ended.sent_bytes >= tick_payload_bytes() as u64 * heard);
+    // A connection's age only grows, so load can only make this safer.
+    // wall: guard
     assert!(stats.ended.age >= now.age.saturating_sub(then.age), "the connection ended younger than it was measured");
 
     // The tick budget is a percentile: the loop's work fits it at p99 on the sim thread's CPU, and
@@ -78,7 +80,7 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     // waited for and no tick skipped. Every tick's work is counted by the wall clock too.
     let last = server.stop();
     assert_tick_budget(&last, TICK_HZ);
-    assert_eq!(last.busy_wall.count(), last.ticks);
+    assert_eq!(last.busy_wall.count(), last.ticks); // wall: count
     assert!(last.lateness.percentile(0.5) < tick_period(), "median tick lateness is {}", last.lateness);
 }
 
@@ -89,9 +91,12 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     let server = start_server(TICK_HZ, link(1));
     let mut client = ScriptedClient::start(link(2));
 
-    let joined_after = client.enter(server.local_addr());
+    let joining = Instant::now(); // wall: guard
+    client.enter(server.local_addr());
     // The handshake and the hello each cross the link twice, and each crossing costs the sender's
-    // latency; a first join pays the handshake once more, after the player trusts the server.
+    // latency; a first join pays the handshake once more, after the player trusts the server. A
+    // delay the link conditioner owns, so load only lengthens the join.
+    let joined_after = joining.elapsed(); // wall: guard
     assert!(joined_after >= latency * 3, "joined in {joined_after:?} over a link of {latency:?} each way");
 
     client.pump_until("the server to tick on", |view| ticks_sent(view) >= TICKS_TO_SPAN);

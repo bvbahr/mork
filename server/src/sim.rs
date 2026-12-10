@@ -1067,6 +1067,8 @@ mod tests {
                     while !stop.load(Relaxed) {
                         match shared.jobs.take() {
                             Some(Job::Load { slot }) => {
+                                // A slow load, which load on the host only slows more.
+                                // wall: pace
                                 thread::sleep(build_time);
                                 shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
                             }
@@ -1293,9 +1295,9 @@ mod tests {
 
         // Every vacant seat is walled now.
         assert!(shared.gates[1].claim(Fingerprint([2; 32])));
-        let started = Instant::now();
+        let started = mork_test_support::wall::Stopwatch::start();
         sim.run_tick(&shared, 2);
-        println!("a join with two vacant seats, both walled: declined in a tick of {:?}", started.elapsed());
+        println!("a join with two vacant seats, both walled: declined in a tick of {}", started.wall());
         assert_eq!(answer(&shared.gates[1]), Poll::Ready(Outcome::Full(Full::Walled)));
         assert!(vacant(&sim, 0) && vacant(&sim, 1), "the walled seats stay vacant");
         assert_eq!(sim.actors.iter().count(), 1, "no actor spawned for the declined join");
@@ -1576,7 +1578,7 @@ mod tests {
 
     #[test]
     fn a_period_the_work_ran_past_is_skipped_and_still_numbered() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut clock = Clock::new(start, PERIOD);
         assert!(!clock.is_due(start));
 
@@ -1594,7 +1596,7 @@ mod tests {
 
     #[test]
     fn work_that_fits_its_period_skips_none() {
-        let start = Instant::now();
+        let start = Instant::now(); // wall: synthetic
         let mut clock = Clock::new(start, PERIOD);
         for number in 1..=5 {
             let at = start + PERIOD * number;

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mork_capi::actors::ContentFailure;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
@@ -49,13 +49,9 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
+use mork_test_support::wall::{HANG_GUARD, HangGuard, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
-/// Longest any scenario step may take; a step that needs more is a hang, not a slow link. It is a
-/// hang guard, far above any step's time on a loaded host or a shared runner, never a bound on how
-/// fast a step is (slice/test-shape, which replaces it with the suite's one hang guard; at 20 s it
-/// was twice the join among seven's 10 to 11 s on CI and aborted it).
-pub const STEP_LIMIT: Duration = Duration::from_secs(60);
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
 /// Where this process's scenarios keep their crash log. The hook aborts the process after writing
@@ -175,10 +171,10 @@ pub struct ScriptedClient {
     assets: Option<PathBuf>,
     last_input_tick: u64,
     /// The inputs sent that the server has not yet said it applied, with when each was sent.
-    unapplied: VecDeque<(u32, Instant)>,
+    unapplied: VecDeque<(u32, Stopwatch)>,
     /// How long each input took from being sent to the server saying it applied it, as seen at
     /// the pump that heard it.
-    applied_after: Vec<Duration>,
+    applied_after: Vec<Wall>,
 }
 
 /// The view distance the client opens a session with: the session's spec, the chunk it looks from
@@ -486,7 +482,7 @@ impl ScriptedClient {
         loop {
             match self.core().send_input(tick, input, build) {
                 Ok(seq) => {
-                    self.unapplied.push_back((seq, Instant::now()));
+                    self.unapplied.push_back((seq, Stopwatch::start()));
                     return seq;
                 }
                 Err(MorkResult::QueueFull) => self.core().pump(),
@@ -779,21 +775,35 @@ impl ScriptedClient {
         self.core().pump();
         let applied = self.core().view().player.applied_seq;
         while let Some((_, sent)) = self.unapplied.pop_front_if(|(seq, _)| *seq <= applied) {
-            self.applied_after.push(sent.elapsed());
+            self.applied_after.push(sent.wall());
         }
         self.core().view()
     }
 
     /// How long the inputs the server has applied since the last call took to apply, from being
     /// sent to the pump that heard so.
-    pub fn take_input_latency(&mut self) -> Vec<Duration> {
+    pub fn take_input_latency(&mut self) -> Vec<Wall> {
         std::mem::take(&mut self.applied_after)
     }
 
     /// `pump_until`, saying at every tick that the player stands still, as a player's client does
     /// whatever else it is doing.
-    pub fn stand_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Duration {
-        self.pump_doing(what, |client| client.walk_once_a_tick(MoveInput::default()), done)
+    pub fn stand_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Wall {
+        self.pump_doing(what, Self::stand, |_| None, done)
+    }
+
+    /// `pump_until_with`, standing as `stand_until` does.
+    pub fn stand_until_with(
+        &mut self,
+        what: &str,
+        progress: impl Fn(&MorkView) -> (u64, u64),
+        done: impl Fn(&MorkView) -> bool,
+    ) -> Wall {
+        self.pump_doing(what, Self::stand, |view| Some(progress(view)), done)
+    }
+
+    fn stand(&mut self) {
+        self.walk_once_a_tick(MoveInput::default());
     }
 
     pub fn connect(&mut self, address: SocketAddr) {
@@ -808,8 +818,8 @@ impl ScriptedClient {
     /// Joins the server at `address` as a player who trusts a server new to them, holds the
     /// content it announces (`answer_content_stage`), and waits for the server's answer, a welcome
     /// or a decline; how long that took.
-    pub fn join(&mut self, address: SocketAddr) -> Duration {
-        let started = Instant::now();
+    pub fn join(&mut self, address: SocketAddr) -> Wall {
+        let started = Stopwatch::start();
         self.connect(address);
         self.pump_until("the server's key, its content or its answer", |view| {
             answered(view) || matches!(view.state, MorkConnState::Trusting | MorkConnState::AwaitingContent)
@@ -824,7 +834,7 @@ impl ScriptedClient {
             self.answer_content_stage();
         }
         self.pump_until("the answer to the join", answered);
-        started.elapsed()
+        started.wall()
     }
 
     /// Goes on with a join under way, the player's trust answered: holds the content the server
@@ -853,18 +863,19 @@ impl ScriptedClient {
 
     /// Pumps until the view shows `state`, a failure among them, which `pump_until` takes for an error.
     pub fn pump_to(&mut self, state: MorkConnState) -> &MorkView {
-        let started = Instant::now();
+        let guard = HangGuard::start();
         loop {
-            if self.view().state == state {
+            let now = self.view().state;
+            if now == state {
                 return self.view();
             }
-            assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {state:?}: {:?}", self.view().state);
+            guard.check(format_args!("{state:?}, at {now:?}"));
             std::thread::sleep(PUMP_INTERVAL);
         }
     }
 
     /// `join`, for a scenario that needs the server to welcome the player.
-    pub fn enter(&mut self, address: SocketAddr) -> Duration {
+    pub fn enter(&mut self, address: SocketAddr) -> Wall {
         let took = self.join(address);
         let view = self.view();
         assert_eq!(view.state, MorkConnState::Connected, "the server declined the join: {:?}", view.decline);
@@ -876,8 +887,19 @@ impl ScriptedClient {
     }
 
     /// Pumps until `done` holds of the view, and returns how long that took.
-    pub fn pump_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Duration {
-        self.pump_doing(what, |_| {}, done)
+    pub fn pump_until(&mut self, what: &str, done: impl Fn(&MorkView) -> bool) -> Wall {
+        self.pump_doing(what, |_| {}, |_| None, done)
+    }
+
+    /// `pump_until`, for a long wait: `progress` says how far it has come, as done of all, so that
+    /// a wait that gives up says where it stood and for how long.
+    pub fn pump_until_with(
+        &mut self,
+        what: &str,
+        progress: impl Fn(&MorkView) -> (u64, u64),
+        done: impl Fn(&MorkView) -> bool,
+    ) -> Wall {
+        self.pump_doing(what, |_| {}, |view| Some(progress(view)), done)
     }
 
     /// Pumps a frame of `frame` at a time until `done`, and says how many frames that took.
@@ -892,14 +914,15 @@ impl ScriptedClient {
         panic!("not done within {limit} frames");
     }
 
-    /// `pump_until`, doing `each` before every pump.
+    /// `pump_until`, doing `each` before every pump, noting the wait's `progress` if it has one.
     fn pump_doing(
         &mut self,
         what: &str,
         mut each: impl FnMut(&mut Self),
+        progress: impl Fn(&MorkView) -> Option<(u64, u64)>,
         done: impl Fn(&MorkView) -> bool,
-    ) -> Duration {
-        let started = Instant::now();
+    ) -> Wall {
+        let mut guard = HangGuard::start();
         loop {
             each(self);
             let view = self.view();
@@ -909,9 +932,12 @@ impl ScriptedClient {
                 view.failure
             );
             if done(view) {
-                return started.elapsed();
+                return guard.wall();
             }
-            assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {what}");
+            if let Some(progress) = progress(view) {
+                guard.saw(progress);
+            }
+            guard.check(what);
             std::thread::sleep(PUMP_INTERVAL);
         }
     }
@@ -961,45 +987,23 @@ impl Drop for ScriptedClient {
     }
 }
 
-/// How long a run of inputs took to apply, from being sent to the pump that heard so.
-pub struct Latency {
-    count: usize,
-    p50: Duration,
-    p99: Duration,
-    max: Duration,
-}
-
-impl Latency {
-    pub fn of(mut times: Vec<Duration>) -> Self {
-        times.sort_unstable();
-        Self {
-            count: times.len(),
-            p50: percentile(&times, 0.5),
-            p99: percentile(&times, 0.99),
-            max: times.last().copied().unwrap_or_default(),
-        }
-    }
-}
-
-/// The duration at `share` of the way through `sorted`, which is in ascending order; zero for none.
-pub fn percentile(sorted: &[Duration], share: f64) -> Duration {
-    // A share of a short list's length, rounded down to an index in it.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-    let index = ((sorted.len() as f64 - 1.0) * share).floor() as usize;
-    sorted.get(index).copied().unwrap_or_default()
-}
-
-impl std::fmt::Display for Latency {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} inputs: p50 {:?} p99 {:?} max {:?}", self.count, self.p50, self.p99, self.max)
-    }
-}
-
 /// The secret seed the scenarios' servers run on; no scenario depends on its value.
 const TEST_SECRET_SEED: u64 = 0x5eed;
 
 pub fn server_content() -> ServerContent {
-    ServerContent::load(&content_folder()).expect("the server content loads")
+    load_server_content(&content_folder())
+}
+
+/// How long a test server waits for a join's seat, and for a silent session, before it gives up on
+/// the client: half of `HANG_GUARD`, so that a client starved on a loaded host is not let go by a
+/// timer, and a wait the timer decides still ends before the guard gives up.
+const TEST_PATIENCE_MS: u32 = 30_000;
+
+/// The server content in `folder`, with the test's patience: a test that is about a patience sets
+/// its own over it.
+fn load_server_content(folder: &Path) -> ServerContent {
+    let content = ServerContent::load(folder).expect("the server content loads");
+    ServerContent { join_patience_ms: TEST_PATIENCE_MS, idle_timeout_ms: TEST_PATIENCE_MS, ..content }
 }
 
 /// How many of the operators' requests the content has a server take in a tick.
@@ -1146,23 +1150,20 @@ pub fn start_server_with(
     link: Option<LinkConditions>,
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
-    let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    let content = change(ServerContent { tick_hz, ..content });
+    let content = change(ServerContent { tick_hz, ..server_content() });
     start_server_on(content, link, shared(), &content_announcement(), &Credential::generate(), ANY_PORT)
 }
 
 /// A server on the content that announces `announcement` instead of what it is, to be
 /// joined by clients it does not agree with; it sends its own content to a client that asks.
 pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
-    let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(content, None, shared(), announcement, &Credential::generate(), ANY_PORT)
+    start_server_on(server_content(), None, shared(), announcement, &Credential::generate(), ANY_PORT)
 }
 
 /// A server that proves it holds `key`, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
 pub fn start_server_keyed(tick_hz: u32, key: &Credential, listen: SocketAddr) -> Server {
-    let content = ServerContent::load(&content_folder()).expect("the server content loads");
-    start_server_on(ServerContent { tick_hz, ..content }, None, shared(), &content_announcement(), key, listen)
+    start_server_on(ServerContent { tick_hz, ..server_content() }, None, shared(), &content_announcement(), key, listen)
 }
 
 /// A server of a compiled content set other than the scenarios' own: what it sends, and the key it
@@ -1195,7 +1196,7 @@ pub fn start_server_in(folder: &Path, change: impl FnOnce(ServerContent) -> Serv
     // Loaded for each server and kept as long as the process, as the server's own `main` keeps it.
     let shared_files: &'static SharedContent =
         Box::leak(Box::new(SharedContent::load(folder).expect("the set's shared content loads")));
-    let content = change(ServerContent::load(folder).expect("the set's server content loads"));
+    let content = change(load_server_content(folder));
     let credential = Credential::generate();
     let announcement = MorkAnnouncement::of_this_build(shared_files);
     let server = start_server_on(content, None, shared_files, &announcement, &credential, ANY_PORT);
@@ -1229,7 +1230,7 @@ impl ScriptedServer {
         let credential = Credential::generate();
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &credential, None, Duration::from_secs(10)).expect("a port")
+            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &credential, None, HANG_GUARD).expect("a port")
         };
         let address = listener.local_addr();
         let said = Arc::new(Mutex::new(Vec::new()));
@@ -1371,13 +1372,13 @@ pub fn server_log_line(words: &[&str]) -> String {
 
 /// Polls `read` until `done` holds of it, for the server's side of a step.
 pub fn wait_for<T>(what: &str, mut read: impl FnMut() -> T, done: impl Fn(&T) -> bool) -> T {
-    let started = Instant::now();
+    let guard = HangGuard::start();
     loop {
         let value = read();
         if done(&value) {
             return value;
         }
-        assert!(started.elapsed() < STEP_LIMIT, "gave up waiting for {what}");
+        guard.check(what);
         std::thread::sleep(PUMP_INTERVAL);
     }
 }

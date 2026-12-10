@@ -68,7 +68,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-PLAN step 2, guards and the wall check, on this branch. Step 6 must also answer the owner's regression comment, a way to judge whether a limit itself needs to move (B-6CKU3HWAWI3IKXAE).
+PLAN step 3, growth gated and visible. Two calls for the lead and owner from step 2: the wall check's two added markers (`count`, `report`; PLAN step 2), and `players_limit`'s window in the allowlist, which criterion 2 needs empty but the inventory leaves to slice/limits unchanged: a `measure` marker for an ignored trial rung, or slice/limits moving it. Step 6 must also answer the owner's regression comment, a way to judge whether a limit itself needs to move (B-6CKU3HWAWI3IKXAE).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -79,6 +79,10 @@ PLAN step 2, guards and the wall check, on this branch. Step 6 must also answer 
   - Log: /tmp/claude-1002/s/904752232464/scratchpad/test-shape-suite.log (scratch).
 - CI baselines: run 48545518480 (suite 119 of 120 s, undrawn 78 of 105, nextest 57.5 s); 48542600823 (122 s); 48535547901 (121 s); 48538913471 (SIGABRT at world.rs:968, `STEP_LIMIT`); 48548226154 (the no-net-heap-after-fetch failure).
 - Stopgap merged aa3f2b2a: STEP_LIMIT 60 s (a hang guard). CI 48551232365 green, 91 of 105 s (the join among seven ran past 20 s and finished instead of aborting). Main's runs at db722032 had failed on it and once on the fetch heap test (B-NX7QXJ3SLDLTOPVP).
+
+- Step 2, 2026-12-10, on deb15 (not judged, no lock): `mise run check` passes (wall check 0 s of check's 18 s); `mise run test` passes, the suite 82 s of 120, rust tests 20 s, 719 passed and 5 skipped, slowest the view distance walked at 14.1 s and the join among seven at 12.6 s. Suite time unchanged against the baseline above (97 s, rust tests 38 s, under more load).
+  - The wall check's own test (scripts/wall-check-test.sh, a test.sh step) fails a planted `assert!(t.elapsed() < Duration::from_secs(5))` in a tests file, a planted `stats.lateness.percentile(0.5) < PERIOD` in a src test module (and not the same read before `#[cfg(test)]`), a test module in a file not named tests, and a stale allowlist entry; it passes marked reads, listed windows and support. `Wall`'s comparisons with itself and with a Duration, and taking its Duration out, are `compile_fail` doctests (test-support/src/wall.rs), run by the doc tests step.
+  - .config/wall-windows.txt lists 4a's, 4b's, 4c's and 5's windows by step, link.rs:62 and :82 among them, and `players_limit`'s under a heading of its own.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -119,3 +123,4 @@ PLAN step 2, guards and the wall check, on this branch. Step 6 must also answer 
 - 2026-12-10 design pass 4: an independent check of the owner sheet's recommendations (1 agree, 6 with changes, 1 disagree), each point verified against the code: rate ceilings leave the suite for a pacer lower bound (pacer.rs charges after sending, so no whole-phase invariant), crowd and viewer targets pinned, breaches recorded failed at once with frozen references, the cadence's skip rule by exclusion and its costs stated, the CPU limits labelled as provisional coarse guards, the "any host" exceptions named; the sheet rewritten to match
 - 2026-12-10 design pass 4b: a second check of the sheet (4 agree, 4 with changes): the pacer check named a timing smoke check with matched events and a derived bound, coverage cursors per scenario that void, branch and bisect runs never move, the skip's exclusions narrowed to records and docs, a miss on deb15's first counted run left to the owner's review; the sheet rewritten to match
 - 2026-12-10 owner's answers (drive-calls/2026-12-10-test-shape, all as recommended): decision accept ("this works as long as we're pre-pre-alpha"); results-store shelf ("tracked": the dert shelf's git repo, synced to its origin); ci-105 keep; regression flag-rerun ("but we must also have a mechanism to evaluate if we actually need to move the limits"); cpu-limits max-3x; criterion-5 reword; cadence daily; rate-ceilings pacer-check. Criteria 1, 2 and 5 reworded to match; hold released; the lead records the decision and its amendments on main
+- 2026-12-10 PLAN step 2 done: the guards at `HANG_GUARD` with progress in 13 waits, `Wall` on every measuring helper (walk.rs:172's assertion gone), the test servers' join and idle patience at 30 s, the wall check in check.sh with its allowlist; the decision's refs move to test-support/src/wall.rs (`#HANG_GUARD`, `#Wall`), for the lead to apply on main

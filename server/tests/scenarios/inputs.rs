@@ -30,6 +30,7 @@ fn refused_as_a_breach(misbehave: impl AsyncFnOnce(&mut InputWriter)) {
     let closed = runtime.block_on(async {
         let mut hostile = join_with_inputs(server.local_addr(), &Player::new().key()).await.expect("joined");
         misbehave(&mut hostile).await;
+        // wall: guard
         tokio::time::timeout(PATIENCE, hostile.closed_with()).await.expect("the server closed the session")
     });
     assert_eq!(closed, Some(CloseCode::Violation), "the hostile client was not told it broke the protocol");
@@ -120,8 +121,10 @@ fn inputs_out_of_order_or_far_ahead_are_judged_one_by_one_and_the_session_goes_o
         for message in [input(5, tick + 2), input(3, tick + 3), input(6, tick), input(7, tick + 1_000_000)] {
             hostile.send(&message).await.expect("sent");
         }
+        // wall: guard
         let mut heard = tokio::time::timeout(PATIENCE, applied_until(&hostile, 6)).await.expect("6 applied");
         hostile.send(&input(8, tick)).await.expect("sent");
+        // wall: guard
         heard.extend(tokio::time::timeout(PATIENCE, applied_until(&hostile, 8)).await.expect("8 applied"));
         // Read while the hostile client is still connected: dropping it leaves without a goodbye,
         // which the server counts as a session lost.

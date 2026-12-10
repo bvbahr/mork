@@ -1822,6 +1822,8 @@ impl Replica {
 
 #[cfg(test)]
 mod tests {
+    use mork_test_support::wall::HangGuard;
+
     use super::*;
     use crate::content::tests_support::base_pump;
     use crate::session::{
@@ -2341,10 +2343,10 @@ mod tests {
 
     /// Advances until `done`, while a worker serves the replica's jobs.
     fn advance_until(replica: &mut Replica, what: &str, done: impl Fn(&Replica) -> bool) {
-        let started = std::time::Instant::now();
+        let guard = HangGuard::start();
         while !done(replica) {
-            assert!(started.elapsed() < std::time::Duration::from_secs(20), "gave up waiting for {what}");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            guard.check(what);
+            std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
             replica.advance();
         }
     }
@@ -2870,10 +2872,10 @@ mod tests {
         frame(&mut replica, &[a, b]);
         replica.advance();
         let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
-        let started = std::time::Instant::now();
+        let guard = HangGuard::start();
         while !pool.is_quiet() {
-            assert!(started.elapsed() < std::time::Duration::from_secs(20), "the jobs were not done");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            guard.check("the jobs to be done");
+            std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
         }
         // Taken back as a pump would, but the later first.
         let done: Vec<_> = std::iter::from_fn(|| pool.next_done()).collect();
@@ -3073,10 +3075,10 @@ mod tests {
         replica.advance();
         assert_eq!(jobs_out(&replica), 1);
         // Done by the worker, its completion not yet taken.
-        let started = std::time::Instant::now();
+        let guard = HangGuard::start();
         while !pool.is_quiet() {
-            assert!(started.elapsed() < std::time::Duration::from_secs(20), "the job was not done");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            guard.check("the job to be done");
+            std::thread::sleep(std::time::Duration::from_millis(1)); // wall: pace
         }
         // Gone and back, into the same slot, before the completion is taken.
         frame(&mut replica, &[]);

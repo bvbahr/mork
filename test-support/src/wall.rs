@@ -1,0 +1,201 @@
+//! Wall time in tests (D-XZPKTZAKR3B25SHE): a test asserts nothing a host's speed decides, so the
+//! wall time it measures is a `Wall`, which prints and cannot be compared, and the one limit it
+//! puts on wall time is `HANG_GUARD`, which tells a hang from a slow host. A clock read anywhere
+//! else in test code says why on its line (`scripts/wall-check.sh`).
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+/// The longest one wait of a test may take: past it the wait is a hang, not a slow host. It is
+/// several times the slowest step seen on a loaded host or a shared runner, never a bound on how
+/// fast a step is: at about twice a step's time, a guard of 20 s aborted the join among seven idle
+/// players on CI. nextest's `terminate-after` guards the whole process beyond it
+/// (`.config/nextest.toml`).
+pub const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// A stretch of wall time a test measured, for its output: it prints and reports, and nothing
+/// compares it, so no assertion can hold a host's speed.
+///
+/// ```
+/// let took = mork_test_support::wall::Stopwatch::start().wall();
+/// took.report("join.seconds");
+/// println!("joined in {took}");
+/// ```
+///
+/// Comparing two fails to compile:
+///
+/// ```compile_fail
+/// let took = mork_test_support::wall::Stopwatch::start().wall();
+/// assert!(took < took);
+/// ```
+///
+/// So does comparing one with a `Duration`:
+///
+/// ```compile_fail
+/// let took = mork_test_support::wall::Stopwatch::start().wall();
+/// assert!(took < std::time::Duration::from_secs(5));
+/// ```
+///
+/// And taking the `Duration` back out of it:
+///
+/// ```compile_fail
+/// let took: std::time::Duration = mork_test_support::wall::Stopwatch::start().wall().into();
+/// ```
+#[derive(Clone, Copy)]
+pub struct Wall(Duration);
+
+impl Wall {
+    /// Prints the time as the figure `name`, in seconds.
+    pub fn report(self, name: &str) {
+        report(name, self.0.as_secs_f64(), "s");
+    }
+}
+
+impl fmt::Display for Wall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.2?}", self.0)
+    }
+}
+
+impl fmt::Debug for Wall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+/// Prints `value` as the figure `name` in `unit`, on a line of its own that a measured run reads
+/// (`figure <name> <value> <unit>`). It asserts nothing.
+pub fn report(name: &str, value: impl fmt::Display, unit: &str) {
+    println!("figure {name} {value} {unit}");
+}
+
+/// Measures wall time from when it was started.
+pub struct Stopwatch(Instant);
+
+impl Stopwatch {
+    pub fn start() -> Self {
+        Self(Instant::now())
+    }
+
+    /// The wall time since the start.
+    pub fn wall(&self) -> Wall {
+        Wall(self.0.elapsed())
+    }
+}
+
+/// How a run of measured wall times spread: how many, their median, their 99th percentile and the
+/// most, for a test's output.
+pub struct Spread {
+    count: usize,
+    p50: Duration,
+    p99: Duration,
+    max: Duration,
+}
+
+impl Spread {
+    pub fn of(walls: impl IntoIterator<Item = Wall>) -> Self {
+        let mut times: Vec<Duration> = walls.into_iter().map(|wall| wall.0).collect();
+        times.sort_unstable();
+        Self {
+            count: times.len(),
+            p50: percentile(&times, 0.5),
+            p99: percentile(&times, 0.99),
+            max: times.last().copied().unwrap_or_default(),
+        }
+    }
+}
+
+/// The duration at `share` of the way through `sorted`, which is in ascending order; zero for none.
+#[must_use]
+pub fn percentile(sorted: &[Duration], share: f64) -> Duration {
+    // A share of a short list's length, rounded down to an index in it.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let index = ((sorted.len() as f64 - 1.0) * share).floor() as usize;
+    sorted.get(index).copied().unwrap_or_default()
+}
+
+impl fmt::Display for Spread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "p50 {:.2?} p99 {:.2?} max {:.2?} of {}", self.p50, self.p99, self.max, self.count)
+    }
+}
+
+/// A wait's guard: the wait panics once it has taken `HANG_GUARD`, saying what it waited for and,
+/// when the wait tells it, how far it came and how long ago that last moved, so that a hang reads
+/// apart from slowness.
+pub struct HangGuard {
+    started: Instant,
+    progress: Option<Progress>,
+}
+
+/// How far a wait has come: `done` of `of`, last changed at `changed`.
+struct Progress {
+    done: u64,
+    of: u64,
+    changed: Instant,
+}
+
+impl HangGuard {
+    pub fn start() -> Self {
+        Self { started: Instant::now(), progress: None }
+    }
+
+    /// Notes that the wait has come to `done` of `of`.
+    pub fn saw(&mut self, (done, of): (u64, u64)) {
+        match &mut self.progress {
+            Some(progress) if (progress.done, progress.of) == (done, of) => {}
+            progress => *progress = Some(Progress { done, of, changed: Instant::now() }),
+        }
+    }
+
+    /// Panics if the wait for `what` has taken `HANG_GUARD`.
+    pub fn check(&self, what: impl fmt::Display) {
+        let took = self.started.elapsed();
+        if took < HANG_GUARD {
+            return;
+        }
+        match &self.progress {
+            Some(Progress { done, of, changed }) => panic!(
+                "gave up waiting for {what} after {took:.1?}: {done} of {of}, unchanged for {:.1?}",
+                changed.elapsed()
+            ),
+            None => panic!("gave up waiting for {what} after {took:.1?}"),
+        }
+    }
+
+    /// The wall time since the wait began.
+    pub fn wall(&self) -> Wall {
+        Wall(self.started.elapsed())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_guard_names_the_wait_its_progress_and_how_long_that_stood_still() {
+        let long_ago = Instant::now().checked_sub(HANG_GUARD).expect("the clock reaches back a guard"); // wall: synthetic
+        let guard = HangGuard { started: long_ago, progress: Some(Progress { done: 3, of: 27, changed: long_ago }) };
+        let said = std::panic::catch_unwind(|| guard.check("the chunks meshed")).expect_err("the guard gives up");
+        let said = said.downcast_ref::<String>().expect("a formatted message");
+        assert!(said.starts_with("gave up waiting for the chunks meshed after "), "{said}");
+        assert!(said.contains(": 3 of 27, unchanged for "), "{said}");
+    }
+
+    #[test]
+    fn only_progress_that_moves_restarts_its_stillness() {
+        let long_ago = Instant::now().checked_sub(HANG_GUARD).expect("the clock reaches back a guard"); // wall: synthetic
+        let mut guard = HangGuard { started: long_ago, progress: Some(Progress { done: 1, of: 2, changed: long_ago }) };
+        guard.saw((1, 2));
+        assert_eq!(guard.progress.as_ref().expect("noted").changed, long_ago, "the same progress is no change");
+        guard.saw((2, 2));
+        assert!(guard.progress.as_ref().expect("noted").changed > long_ago, "moved progress is a change");
+    }
+
+    #[test]
+    fn a_spread_orders_its_walls() {
+        let walls = [3, 1, 2].map(|ms| Wall(Duration::from_millis(ms)));
+        assert_eq!(Spread::of(walls).to_string(), "p50 2.00ms p99 2.00ms max 3.00ms of 3");
+    }
+}
