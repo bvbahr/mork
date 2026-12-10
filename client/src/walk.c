@@ -78,7 +78,7 @@ static float turned(const Walk *walk, WalkKey more, WalkKey less, float dt)
     return walk->turn_rate * dt * (float)((int)walk->held[more] - (int)walk->held[less]);
 }
 
-bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
+bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, float dt)
 {
     /* Looking along +z, +x is on the left: the facing turns from +z toward +x, so turning right is
        the way it decreases. */
@@ -101,6 +101,11 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, float dt)
     uint64_t tick = view->clock_tick + 1;
     if (tick <= walk->sent_for) {
         return true;
+    }
+    if (walk->choosing && walk->hand >= content->kit_slots) {
+        fprintf(stderr, "walk: slot %u is past this world's kit of %u slots: the hand stays\n", (unsigned)walk->hand,
+                (unsigned)content->kit_slots);
+        walk->choosing = false;
     }
     /* A turn lands exactly on a whole turn of steps, which the facing wraps to 0. */
     uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * (float)MORK_YAW_STEPS);

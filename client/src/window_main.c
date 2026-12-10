@@ -23,6 +23,7 @@
 #include "dig.h"
 #include "display.h"
 #include "gpu.h"
+#include "kit_keys.h"
 #include "launch.h"
 #include "measure.h"
 #include "mork_core.h"
@@ -380,10 +381,9 @@ static void hand_event(const sapp_event *event)
     if (event->type != SAPP_EVENTTYPE_KEY_DOWN || event->key_repeat) {
         return;
     }
-    for (uint8_t slot = 0; slot < app.host.content->kit_slots; slot++) {
-        if (app.settings.kit_slot_keys[slot] == (uint32_t)event->key_code) {
-            walk_hand(&app.walk, slot);
-        }
+    uint8_t slot = 0;
+    if (kit_key_slot(app.settings.kit_slot_keys, app.host.content->kit_slots, (uint32_t)event->key_code, &slot)) {
+        walk_hand(&app.walk, slot);
     }
 }
 
@@ -415,7 +415,7 @@ static bool play_step(MorkCore *core, const MorkView *view)
             app.built_ms = now_ms();
         }
     }
-    return walk_step(&app.walk, core, view, (float)sapp_frame_duration());
+    return walk_step(&app.walk, core, view, app.host.content, (float)sapp_frame_duration());
 }
 
 /* The world target's width over its height. */
@@ -842,7 +842,7 @@ sapp_desc sokol_main(int argc, char *argv[])
     /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost,
        but for a run seen from the eyes, which a script walks. */
     if (app.options.walks && app.options.eyes_shot_path == nullptr) {
-        fprintf(stderr, "--pitch, --hold and --pace are the headless client's, or need --eyes\n");
+        fprintf(stderr, "--pitch, --hold, --pace and --hand are the headless client's, or need --eyes\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

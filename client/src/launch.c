@@ -106,8 +106,8 @@ static bool pace_flag(int argc, char **argv, int *i, float *out)
     return true;
 }
 
-/* A kit slot, as --hand takes it: one any kit may have. Whether the world's kit has it is the
-   core's to say when the input is sent. */
+/* A kit slot, as --hand takes it: one any kit may have. The world joined may have a smaller kit, which
+   walk_step drops the choice for. */
 static bool hand_flag(int argc, char **argv, int *i, uint8_t *out)
 {
     const char *flag = argv[*i];

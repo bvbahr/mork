@@ -39,6 +39,7 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 - shots, software-rendered under Xvfb (glow.sh, MORK_SOFTWARE_RENDER=1), the watched player seen from the corner viewpoint: glow, the spawn glowstick's green pad http://10.11.1.21:8765/_/s/syzy74ti5e; glow-hand, the same player after --hand 1 takes the kit's second slot, a dimmer amber glowstick (level 6, against glow's 8) http://10.11.1.21:8765/_/s/dvvazcqvt7; glow-unlit, no light http://10.11.1.21:8765/_/s/7kq3f3g3mm; all six shots http://10.11.1.21:8765/_/s/sv75mxnyxt
 - mise run check passes; mise run test passes: 725 tests run, 725 passed, 5 skipped, ui-test 572 checks 0 failed, 72 s of its 120 s budget (identity.rs's kit-slots case now moves the test pack's 3 slots to 4)
 - CI run 48594637170 on d1c4a121 (task/hand): linux success, windows success
+- review fixes, keys: unit-test kit_keys_checks (a key past the joined kit, the code 0 and an unbound key choose nothing; 29 checks, 0 failed); client-test.sh hand-past-the-kit (--hand 8 against the base kit of 4: the client logs 'walk: slot 8 is past this world's kit of 4 slots: the hand stays' and reports OK, the server counts the session clean)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,6 +54,7 @@ The kit and wielded slot are the character's (task 2, D-P4LVRTC4GUFM4IHU) and ou
 - [ ] learning: the capi and server test binaries run one core per process; plain cargo test runs them on threads, and the first panic cascades into AlreadyLive in every later test, so run them through cargo nextest as scripts/test.sh does
 - [ ] backlog: the client's manual should name the kit slot keys (controls.kit_slot_keys, 1 to 9 by default); until a kit UI exists a change of hand shows only in the light carried
 - [ ] perf: the encoded input message (tag and body) grows by one byte, 41 to 42 bytes; the server adds one bound check an input; the pilot's queued input (net::server::Input) gains an Option<u8>
+- [ ] decision: the client binds slot keys up to MAX_KIT_SLOTS, not the kit's slots, and ignores a key past the joined kit (client/src/kit_keys.c#kit_key_slot) and drops a pending choice past it at send (client/src/walk.c#walk_step): client.json is the client's own and the kit is each world's, known only at the join, so a choice past it is the player's stale idea, never a reason to end the run
 
 ## Log
 - 2026-12-10 initialized

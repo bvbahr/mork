@@ -108,7 +108,7 @@ int main(int argc, char **argv)
                 walked = false;
                 break;
             }
-            if (!walk_step(&walk, host.core, view, dt)) {
+            if (!walk_step(&walk, host.core, view, host.content, dt)) {
                 walked = false;
                 break;
             }

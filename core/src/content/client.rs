@@ -244,7 +244,9 @@ pub struct ControlsContent {
     pub place_block: String,
     /// The key that takes each slot of the kit into the hand, by name (`key_code`), slot by slot from
     /// the first: at most `MAX_KIT_SLOTS` and no key twice. A slot past them, or past the kit of the
-    /// world played, no key chooses.
+    /// world played, no key chooses. They are bound up to the most slots any kit has, not the kit's
+    /// own: they are this client's, and the kit is each world's, which the client learns only as it
+    /// joins one.
     pub kit_slot_keys: Vec<String>,
 }
 
