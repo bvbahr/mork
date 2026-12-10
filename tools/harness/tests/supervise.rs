@@ -4,17 +4,26 @@
 //! trial.rs.
 
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
-/// A run's work folder, with the two FIFOs the test holds the run by, removed with it.
+/// How long the run may take to say what it must: past it, it is stuck, not slow.
+const HANG: Duration = Duration::from_secs(60);
+
+/// A run's work folder, with the two FIFOs the test holds the run by, removed with it. Every open
+/// of a FIFO, the test's and the run's, is one that does not wait for the other end, so a test that
+/// fails at any point leaves nothing blocked: the orphan's read ends as the test's end of `hold`
+/// closes, and the script writes to `told` whether or not the test still reads it.
 struct Work {
     folder: PathBuf,
     /// The orphan the run leaves reads this until the test lets go of its end.
     hold: PathBuf,
-    /// The script holds this open from once its orphan is the supervisor's until it ends.
-    script: PathBuf,
+    /// Where the orphan says its pid and the script says it goes on, which the script and the
+    /// children it starts then hold open until they end.
+    told: PathBuf,
 }
 
 impl Work {
@@ -22,8 +31,8 @@ impl Work {
         let folder = std::env::temp_dir().join(format!("mork-harness-{}-supervise-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("the work folder is made");
-        let work = Self { hold: folder.join("hold"), script: folder.join("script"), folder };
-        let made = Command::new("mkfifo").arg(&work.hold).arg(&work.script).status().expect("mkfifo runs");
+        let work = Self { hold: folder.join("hold"), told: folder.join("told"), folder };
+        let made = Command::new("mkfifo").arg(&work.hold).arg(&work.told).status().expect("mkfifo runs");
         assert!(made.success(), "the FIFOs are made");
         work
     }
@@ -32,21 +41,19 @@ impl Work {
         self.folder.join(name)
     }
 
-    /// A line that leaves an orphan, holds the script FIFO open from then on, and goes on with `rest`.
-    /// The orphan clears its environment, leaves its session, sends its output elsewhere, so the
-    /// captured pipes close with the supervisor, writes its pid to `left` and blocks reading the hold
-    /// FIFO; let go, it writes its parent to `parent`. The subshell it starts from has ended before
-    /// the script goes on, so it is the supervisor's from then.
+    /// A line that leaves an orphan, holds `told` open from then on, says so on it, and goes on with
+    /// `rest`. The orphan clears its environment, leaves its session, sends its output elsewhere, so
+    /// the captured pipes close with the supervisor, says its pid on `told` and blocks reading
+    /// `hold`; let go, it writes its parent to `parent`. The subshell it starts from has ended
+    /// before the script goes on, so it is the supervisor's from then.
     fn leaving(&self, rest: &str) -> String {
+        let (hold, told) = (self.hold.display(), self.told.display());
         let orphan = format!(
-            "echo $$ > {}; read x < {}; read pid name state up rest < /proc/$$/stat; echo $up > {}",
-            self.file("left").display(),
-            self.hold.display(),
+            "echo orphan $$ 1<> {told}; read x < {hold}; read pid name state up rest < /proc/$$/stat; echo $up > {}",
             self.file("parent").display()
         );
         format!(
-            "(env -i setsid sh -c '{orphan}' >/dev/null 2>&1 </dev/null &); exec 3> {}; {rest}",
-            self.script.display()
+            "(env -i setsid sh -c '{orphan}' >/dev/null 2>&1 </dev/null &); exec 3<> {told}; echo script >&3; {rest}"
         )
     }
 }
@@ -57,11 +64,40 @@ impl Drop for Work {
     }
 }
 
+/// The orphan's pid, read from `told` once the orphan and the script have both spoken and every
+/// writer has closed it: the script, and the children it started with it open, have ended then.
+fn told(told: &mut fs::File) -> String {
+    let (mut said, mut read) = (String::new(), [0; 64]);
+    let started = Instant::now(); // wall: guard
+    loop {
+        match told.read(&mut read) {
+            // Read before both have spoken, an end only says no writer has it open yet.
+            Ok(0) if said.lines().count() == 2 => break,
+            Ok(count) => said.push_str(std::str::from_utf8(&read[..count]).expect("the run says text")),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => panic!("the run's FIFO cannot be read: {error}"),
+        }
+        assert!(started.elapsed() < HANG, "the run said {said:?} and did not end within {HANG:?}"); // wall: guard
+        std::thread::sleep(Duration::from_millis(10)); // wall: pace
+    }
+    said.lines().find_map(|line| line.strip_prefix("orphan ")).expect("the orphan says its pid").to_owned()
+}
+
 /// The supervisor over `sh -c <line>` for a line of `Work::leaving`, saying how the script ended in
 /// `ended`, run to its end. The test holds the orphan the run leaves alive until the script has
-/// ended, so the supervisor must live then; the orphan's parent when it is let go must be the
-/// supervisor, and the orphan is gone once the supervisor has ended.
+/// ended; the orphan's parent when it is let go must be the supervisor, and the orphan is gone once
+/// the supervisor has ended.
+///
+/// The check is one-sided. A correct supervisor never fails it, as it is the orphan's parent until
+/// it reaps it. A supervisor that wrongly ends with its script can still pass, rarely: when the
+/// test asks after it, lets the orphan go and the orphan reads its parent, all before that
+/// supervisor has exited. No event marks a supervisor that has not ended, so none is waited for.
 fn supervise(work: &Work, ended: &Path, line: &str) -> Output {
+    // Opened before the run starts, and read and written, `hold` has the test as a writer until it
+    // lets go; `told`, opened to read alone and without waiting, ends once the run's writers have.
+    let hold = fs::File::options().read(true).write(true).open(&work.hold).expect("the hold FIFO opens");
+    let mut told_fifo =
+        fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(&work.told).expect("the told FIFO opens");
     let mut supervisor = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
         .args(["trial", "supervise"])
         .arg(ended)
@@ -70,14 +106,8 @@ fn supervise(work: &Work, ended: &Path, line: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the harness runs");
-    // Opening the hold FIFO returns once the orphan reads it, which it does after writing its pid.
-    let hold = fs::File::options().write(true).open(&work.hold).expect("the orphan reads the hold FIFO");
-    let pid = fs::read_to_string(work.file("left")).expect("the run says what it left").trim().to_owned();
+    let pid = told(&mut told_fifo);
     let process = PathBuf::from("/proc").join(&pid);
-    // The script FIFO reads to its end once the script and the children it started with it open
-    // have ended.
-    let mut script = fs::File::open(&work.script).expect("the script goes on past its orphan");
-    script.read_to_end(&mut Vec::new()).expect("the script's end is read");
     assert!(process.exists(), "the process the run left, {pid}, is held by the test");
     assert!(
         supervisor.try_wait().expect("the supervisor can be asked").is_none(),

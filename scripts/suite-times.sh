@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# The Rust tests' times of a suite run against main's (D-XZPKTZAKR3B25SHE): `suite-times.sh <junit>`,
-# the report test.sh's rust tests step wrote, held against those of main's last CI runs that passed,
-# up to five, as Markdown on stdout (`harness suite-times`), which ci.yml writes to its job summary
-# and its log.
+# The Rust tests' times of a suite run against main's (D-XZPKTZAKR3B25SHE):
+# `suite-times.sh <junit>`, the report test.sh's rust tests step wrote, held against those of main's
+# last CI runs that passed, up to five, as Markdown on stdout (`harness suite-times`), which ci.yml
+# writes to its job summary and its log.
 # Main's reports are the `junit-linux` artifacts ci.yml keeps; a run that kept none, as runs before
 # the artifact did not, or whose artifact expired, is left out and said so in the log. Any other
 # failure to read main's runs leaves them out too, and is said in the summary as well, and fails the
-# script once the summary is out, so that a comparison gone dark shows. Needs gh, signed in to the repository's GitHub.
+# script once the summary is out, so that a comparison gone dark shows. Needs gh, signed in to the
+# repository's GitHub.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

@@ -1164,7 +1164,8 @@ impl CoreApi {
         self.shared.ignore_ticks(ignore);
     }
 
-    /// How many answers have waited for an inbox buffer, which the C API does not offer.
+    /// How many answers have waited for an inbox buffer, so that a test can wait for the reader to
+    /// have filled the inbox (`Shared::parks_waited`).
     #[cfg(feature = "test-inputs")]
     pub fn parks_waited(&self) -> u64 {
         self.shared.parks_waited()

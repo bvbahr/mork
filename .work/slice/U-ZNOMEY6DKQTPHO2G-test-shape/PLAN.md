@@ -50,7 +50,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - `settled` removed.
   - Done when: the windows leave the allowlist; the `load_fetched` test fails when a planted line keeps the parse or the scratch; the allocation tests pass 20 runs in a row on deb15 under load (`cargo nextest run --test allocation` repeated). This closes the lead's backlog item on CI run 48548226154.
 - [x] **4c. Races.** Terrain waits on the server having sent every answer the centre's want is owed (`chunks_served`), which is stronger than the conditioner's count DESIGN named and needs no link latency: the answers and the refusals share one ordered stream. The inbox test waits on the core's count of answers that waited for a buffer (`Shared::parks_waited`, test builds only).
-  - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the conditioner's count; `leaving_while_answers_…` on a counter; prune-builds-test.sh's FIFO.
+  - Work: supervise.rs's FIFO; wait.rs's injected clock; terrain.rs's wait on the server's served count; `leaving_while_answers_…` on the core's `parks_waited`; prune-builds-test.sh's FIFO.
   - Done when: they leave the allowlist.
 - [ ] **5. `support::world`, `world::crowd` and `world::viewer`.**
   - Work:
@@ -58,6 +58,7 @@ Already landed ahead of the plan: fix/step-limit (40fd45d2) set `STEP_LIMIT` to 
     - Then, in one commit, the shared setup, the two tests with `phase.<name>.seconds` per phase and the release-only asserts of the tests they replace under `cfg!(not(debug_assertions))`, and the deletion of the seven tests they merge (DESIGN's world.rs table, "merged"), with their ledger entries going.
     - `scenario::world` (ignored) printing every figure DESIGN lists.
     - `Traffic::sent_kbit_per_s_since` goes with the tests that compare its `u64`, so no rate over wall time is left to compare.
+    - `leaving_while_answers_wait_for_inbox_buffers_leaks_none` settled (fix-verify S3): either it fails on a planted leak of a buffer at a session's end, or it goes, its leak shown impossible by construction where the code says so. It passed with four plants (STATE, Harvest).
     - `suite-times` printing the phases and failing the summary step when crowd or viewer is over its pinned target.
     - The `world` nextest override; the priority-10 override revisited.
     - The allowlist down to its "4a, then 6" section, which step 6 empties.

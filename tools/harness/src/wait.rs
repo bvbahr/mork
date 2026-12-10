@@ -29,23 +29,29 @@ pub trait Host {
     fn share_over(&mut self, sample: Duration) -> Result<f64, Exit>;
     /// The time on its monotonic clock, from an origin of its own.
     fn clock(&mut self) -> Duration;
+    /// Lets `span` of its clock pass.
+    fn pause(&mut self, span: Duration);
 }
 
 /// The machine the harness runs on.
 pub struct Machine;
 
 impl Host for Machine {
-    fn clock(&mut self) -> Duration {
-        static ORIGIN: OnceLock<Instant> = OnceLock::new();
-        ORIGIN.get_or_init(Instant::now).elapsed()
-    }
-
     fn governor(&mut self) -> String {
         machine::governor(&machine::sys_root())
     }
 
     fn share_over(&mut self, sample: Duration) -> Result<f64, Exit> {
         stamp::share_over(sample.as_secs_f64())
+    }
+
+    fn clock(&mut self) -> Duration {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed()
+    }
+
+    fn pause(&mut self, span: Duration) {
+        std::thread::sleep(span);
     }
 }
 
@@ -113,7 +119,7 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
                 return verdict::share_said(out, share, limit, &when);
             };
             let left = i64::try_from(longest).unwrap_or(i64::MAX) - i64::try_from(waited(host)).unwrap_or(i64::MAX);
-            lock::take(what, left, file, fd, out)?;
+            lock::take(what, left, file, fd, host, out)?;
             waited_now = waited(host);
             let share = host.share_over(sample)?;
             let file = file.display();
@@ -171,7 +177,7 @@ pub fn run_wait(what: &str, lock: Option<&Path>, out: &mut dyn Write) -> Done {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::machine::NOT_POWERSAVE;
     use crate::stamp::tests::work;
@@ -179,13 +185,13 @@ mod tests {
     use std::os::fd::AsRawFd;
 
     /// A made-up machine: its governor, and the shares its samples read, in turn, the last one for
-    /// ever after, each sample moving its clock on by `takes`; whether a lock was free at each sample
-    /// is noted.
-    struct Made {
+    /// ever after, each sample moving its clock on by `takes` and a pause by its span; whether a lock
+    /// was free at each sample is noted.
+    pub(crate) struct Made {
         governor: String,
         shares: Vec<f64>,
         takes: Duration,
-        clock: Duration,
+        pub(crate) clock: Duration,
         lock: Option<std::path::PathBuf>,
         samples: Vec<&'static str>,
     }
@@ -193,10 +199,6 @@ mod tests {
     impl Host for Made {
         fn governor(&mut self) -> String {
             self.governor.clone()
-        }
-
-        fn clock(&mut self) -> Duration {
-            self.clock
         }
 
         fn share_over(&mut self, _: Duration) -> Result<f64, Exit> {
@@ -207,9 +209,17 @@ mod tests {
             }
             Ok(if self.shares.len() > 1 { self.shares.remove(0) } else { self.shares[0] })
         }
+
+        fn clock(&mut self) -> Duration {
+            self.clock
+        }
+
+        fn pause(&mut self, span: Duration) {
+            self.clock += span;
+        }
     }
 
-    fn made(governor: &str, shares: &[f64]) -> Made {
+    pub(crate) fn made(governor: &str, shares: &[f64]) -> Made {
         Made {
             governor: format!("governor {governor}"),
             shares: shares.to_vec(),

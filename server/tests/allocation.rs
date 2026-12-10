@@ -545,7 +545,7 @@ fn a_join_with_a_fetch_leaves_no_net_heap_on_the_client() {
 /// each connection's buffers while it lasts, moves round after round of fetches is printed, as no
 /// event orders quinn's frees (D-NQZOY45L24TQMRQ7). It is held only below a copy of the payload
 /// kept per fetch, far above what those frees leave over, so that the payload stays shared, never
-/// copied, until the figure is compared (step 6 of test-shape).
+/// copied, until a measured run compares the figure.
 #[test]
 fn serving_content_allocates_nothing_on_the_sim_and_generation_threads_and_grows_no_network_heap() {
     name_server_groups();
