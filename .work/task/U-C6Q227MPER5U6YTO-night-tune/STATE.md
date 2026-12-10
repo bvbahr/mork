@@ -25,7 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-Build the owner's choice: look D (C plus a moonlit floor: pitch black only without ambient light or a source), perception threshold decision now, measure the prototype on the reference machine first
+Owner answered (drive-calls/2026-12-10-night-floor): floor 2, ship the shader blend. The worker finishes on task/night-tune; then review and merge
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,3 +42,4 @@ Build the owner's choice: look D (C plus a moonlit floor: pitch black only witho
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 owner (sheet drive-calls/2026-12-10-night-tune, dert shelf): look D, 'moonlight is not unlit … pitch black is only when there are no ambient light nor light sources' (NVGs later show shadows at night); dim-end perception-threshold; blend-cost measure-prototype
+- 2026-12-10 2026-12-10 owner (drive-calls/2026-12-10-night-floor): floor-2; blend ship-blend (over the corner grid recommended)

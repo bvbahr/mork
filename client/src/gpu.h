@@ -1,11 +1,19 @@
 #ifndef MORK_CLIENT_GPU_H
 #define MORK_CLIENT_GPU_H
 
+#include <stddef.h>
 #include <stdint.h>
 
-/* Prints the one line, starting `gpu `, that names the GPU that draws, for the stamp of the run to
-   pick up (tools/harness/src/stamp.rs). Call once the graphics context exists. Where the adapter cannot be
-   asked for, the line says unknown instead of guessing. */
+/* Room for gpu_describe's text: the adapter's description is the longest part, and Direct3D's is at
+   most 128 wide characters, three bytes each in UTF-8. */
+constexpr size_t GPU_DESCRIPTION_BYTES = 512;
+
+/* Writes into `out` what names the GPU that draws, its vendor, renderer and version, cut to
+   `capacity`. Call once the graphics context exists. Where the adapter cannot be asked for, it says
+   unknown instead of guessing. */
+void gpu_describe(char *out, size_t capacity);
+/* Prints the one line, starting `gpu `, that names the GPU that draws (gpu_describe), for the stamp
+   of the run to pick up (tools/harness/src/stamp.rs). */
 void gpu_report(void);
 
 /* The GPU's time on each frame, and on named spans inside it, from the graphics API's timestamp
@@ -14,6 +22,12 @@ void gpu_report(void);
    finds it missing; a result not in when its query comes round again is dropped and counted,
    never waited for, so the timer never stalls the frame. One timer per process: there is one
    frame loop. */
+
+/* Frames a timer query has to come back before its query is used again. A frame's result is
+   usually in one or two frames later; four leaves room for a driver that queues more. A frame's
+   times are read as the frame this many after it begins (gpu_timer_begin): the frames the GPU's
+   figures trail the frame they are reported in by, which a profile names. */
+constexpr int GPU_TIMER_RING = 4;
 
 /* Call once the graphics context exists. False, after saying why, when the queries cannot be made;
    the other calls then do nothing. */

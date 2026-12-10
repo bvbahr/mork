@@ -10,6 +10,9 @@ cd "$here"
 
 step "rust format" cargo fmt --all --check
 step "rust clippy" cargo clippy --workspace --all-targets --quiet -- -D warnings
+# The C client's library as build.sh builds it, alone: its counting allocator, which no workspace
+# target installs, as it would clash with theirs, and none of the test builds' features.
+step "rust clippy, the client's library" cargo clippy -p mork-capi --lib --features heap-counts --quiet -- -D warnings
 step "c analysis" scripts/lint-c.sh
 step "shell analysis" scripts/lint-shell.sh
 step "actionlint" jactionlint

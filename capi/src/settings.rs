@@ -2,12 +2,14 @@
 //! asks the core, which validates it once (PILLARS.md, "Typed moddability").
 
 use std::ffi::c_char;
+use std::fmt;
 use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkPumpLimits, MorkRemoteEasing,
-    MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
+    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkDebugText, MorkProfiling, MorkPumpLimits,
+    MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent,
+    WindowColoursContent,
 };
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
@@ -38,6 +40,10 @@ pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 pub const MORK_MAX_KIT_SLOTS: usize = 9;
+pub const MORK_DEBUG_LEVELS: usize = 6;
+/// How many keys the client holds for its own controls (`MorkHeldKey`): the walk's table of them and
+/// the key that frees the pointer are as many.
+pub const MORK_HELD_KEYS: usize = 10;
 /// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
 /// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
 pub const MORK_CACHE_WHY_BYTES: usize = 16384;
@@ -58,6 +64,8 @@ const _: () = {
     assert!(MORK_UI_SCRIPT_NAME_BYTES == mork_core::content::MORK_UI_SCRIPT_NAME_BYTES);
     assert!(MORK_CROSSHAIR_GLYPH_BYTES == mork_core::content::MORK_CROSSHAIR_GLYPH_BYTES);
     assert!(MORK_MAX_KIT_SLOTS == mork_core::content::MAX_KIT_SLOTS);
+    assert!(MORK_DEBUG_LEVELS == mork_core::content::MORK_DEBUG_LEVELS);
+    assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
@@ -115,7 +123,29 @@ pub struct MorkText {
 }
 
 impl MorkText {
-    const EMPTY: Self = Self { chars: [0; MORK_TEXT_BYTES] };
+    pub(crate) const EMPTY: Self = Self { chars: [0; MORK_TEXT_BYTES] };
+
+    /// `text`, written out, and its NUL, with no allocation; the test of each text written so bounds
+    /// it to fit.
+    pub(crate) fn written(text: impl fmt::Display) -> Self {
+        /// Writes into the text's bytes, leaving the last its NUL.
+        struct Writer {
+            text: MorkText,
+            len: usize,
+        }
+        impl fmt::Write for Writer {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                for byte in text.bytes().take(MORK_TEXT_BYTES - 1 - self.len) {
+                    self.text.chars[self.len] = c_char::from_ne_bytes([byte]);
+                    self.len += 1;
+                }
+                Ok(())
+            }
+        }
+        let mut writer = Writer { text: Self::EMPTY, len: 0 };
+        fmt::write(&mut writer, format_args!("{text}")).expect("the writer takes any text");
+        writer.text
+    }
 
     /// `text` and its NUL; the content check, or the test of the core's own labels, has bounded it
     /// to fit.
@@ -150,6 +180,10 @@ pub struct MorkSettings {
     /// The key code, as `sokol_app` numbers keys, that takes each slot of the kit into the hand, 0 for a
     /// slot no key chooses; the slots past `MorkContent::kit_slots` are no kit's.
     pub kit_slot_keys: [u32; MORK_MAX_KIT_SLOTS],
+    /// The key codes that step the debug text through its levels and write a profile; no kit slot
+    /// has either, and the client holds neither for the walk or the pointer.
+    pub debug_text_key: u32,
+    pub profile_key: u32,
     /// How the mouse turns the player while the window holds the pointer.
     pub mouse: MorkMouseSettings,
     pub window_width: u32,
@@ -170,6 +204,11 @@ pub struct MorkSettings {
     pub view: MorkViewSettings,
     /// How much of each kind of work a pump does: goes into `MorkConfig::pump`.
     pub pump: MorkPumpLimits,
+    /// What the client keeps of its recent frames, shows of them and writes: goes into
+    /// `MorkConfig::profiling`, and its `window_ms` into `mork_core_recent_frames`.
+    pub profiling: MorkProfiling,
+    /// How the debug text starts and how often its figures are made anew.
+    pub debug_text: MorkDebugText,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
 }
@@ -330,6 +369,8 @@ impl MorkSettings {
             #[allow(clippy::cast_precision_loss)]
             turn_rate: MS_PER_SECOND as f32 / content.controls.full_turn_ms as f32,
             kit_slot_keys: content.controls.kit_slot_key_codes(),
+            debug_text_key: content.controls.debug_text_key_code(),
+            profile_key: content.controls.profile_key_code(),
             mouse: MorkMouseSettings::from_content(content.controls.mouse),
             window_width: content.window.width,
             window_height: content.window.height,
@@ -341,6 +382,8 @@ impl MorkSettings {
             start_failure_texts,
             view: MorkViewSettings::from_content(view),
             pump: content.pump,
+            profiling: content.profiling,
+            debug_text: content.debug_text.settings(),
             content_cache_entries: content.content_cache_entries,
         }
     }
@@ -572,6 +615,13 @@ mod tests {
 
     fn glyph(crosshair: &MorkCrosshair) -> Vec<u8> {
         crosshair.glyph.iter().map(|char| char.to_ne_bytes()[0]).take_while(|byte| *byte != 0).collect()
+    }
+
+    #[test]
+    fn a_text_written_past_its_room_is_cut_before_its_nul() {
+        let text = MorkText::written(format_args!("{}{}", "a".repeat(MORK_TEXT_BYTES), "b"));
+        assert!(text.chars[..MORK_TEXT_BYTES - 1].iter().all(|char| char.to_ne_bytes() == *b"a"));
+        assert_eq!(text.chars[MORK_TEXT_BYTES - 1], 0);
     }
 
     #[test]

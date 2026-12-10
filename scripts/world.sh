@@ -4,11 +4,13 @@
 # checkout, `build.sh linux --bundle` builds them.
 # `world.sh [world-test arguments...]`: the arguments go to the test binary after its own, so that a
 # run may name the scenarios it runs, `--ignored players_limit` runs the players trial's rung,
-# whose count MORK_TRIAL_PLAYERS gives, and `--ignored --exact mesh_job::bench` times the mesh job
-# alone over a fixed set of chunks. The scenarios print the figures they judge, which are reported
-# under the run's stamp. When it measures, as budget.sh's budget_run_measures says by its name, it
-# waits for a quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate,
-# budget_run_wait and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
+# whose count MORK_TRIAL_PLAYERS gives, `--ignored --exact mesh_job::bench` times the mesh job
+# alone over a fixed set of chunks, `--ignored --exact frame_boundary::bench` the frame's
+# boundary alone, and `--ignored --exact heap::bench` the client's counting allocator. The
+# scenarios print the figures they judge, which are reported under the run's stamp. When it
+# measures, as budget.sh's budget_run_measures says by its name, it waits for a quiet host first
+# and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait and
+# budget_run_verdict; D-V5L3RY3OGNJDL3DT).
 # The binary runs as one process, so a panic, which aborts it, ends the scenarios after it too: the
 # log names the first failure only, and a run after its fix may find the next.
 set -euo pipefail

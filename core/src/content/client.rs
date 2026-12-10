@@ -2,8 +2,8 @@ use serde::Deserialize;
 
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
-    MAX_THREADS, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting, key_code,
-    reach_chunks, validate_entry_key, within,
+    MAX_THREADS, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting, held_key,
+    key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
@@ -248,6 +248,11 @@ pub struct ControlsContent {
     /// own: they are this client's, and the kit is each world's, which the client learns only as it
     /// joins one.
     pub kit_slot_keys: Vec<String>,
+    /// The key that steps the windowed client's debug text through its levels (`MorkDebugLevel`), by
+    /// name (`key_code`).
+    pub debug_text_key: String,
+    /// The key that writes a profile of the recent frames to the player's folder, by name.
+    pub profile_key: String,
     /// How the mouse turns the player while the window holds the pointer.
     pub mouse: MouseContent,
 }
@@ -278,15 +283,37 @@ impl ControlsContent {
         codes
     }
 
-    fn validate_kit_slot_keys(&self) -> Result<(), String> {
+    /// The code of the key that steps the debug text.
+    pub fn debug_text_key_code(&self) -> u32 {
+        key_code(&self.debug_text_key).expect("the content check named only keys")
+    }
+
+    /// The code of the key that writes a profile.
+    pub fn profile_key_code(&self) -> u32 {
+        key_code(&self.profile_key).expect("the content check named only keys")
+    }
+
+    /// Every key is a key, none does two things and none is one the client holds for the walk or the
+    /// pointer (`HELD_KEYS`): a key the client takes for the debug text or a profile reaches nothing
+    /// else.
+    fn validate_keys(&self) -> Result<(), String> {
         let keys = &self.kit_slot_keys;
         between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
-        for (slot, name) in keys.iter().enumerate() {
-            if key_code(name).is_none() {
-                return Err(format!("controls.kit_slot_keys[{slot}] {name:?} is no key: a key is {KEY_NAMES}"));
+        let slots = keys.iter().enumerate().map(|(slot, name)| (format!("controls.kit_slot_keys[{slot}]"), name));
+        let controls = [
+            ("controls.debug_text_key".to_owned(), &self.debug_text_key),
+            ("controls.profile_key".to_owned(), &self.profile_key),
+        ];
+        let named: Vec<(String, &String)> = slots.chain(controls).collect();
+        for (at, (control, name)) in named.iter().enumerate() {
+            let Some(code) = key_code(name) else {
+                return Err(format!("{control} {name:?} is no key: a key is {KEY_NAMES}"));
+            };
+            if let Some(held) = held_key(code) {
+                return Err(format!("{control} {name:?} is {} already", held.holder()));
             }
-            if keys[..slot].contains(name) {
-                return Err(format!("controls.kit_slot_keys[{slot}] {name:?} chooses an earlier slot already"));
+            if let Some((earlier, _)) = named[..at].iter().find(|(_, earlier)| *earlier == *name) {
+                return Err(format!("{control} {name:?} is {earlier}'s already"));
             }
         }
         Ok(())
@@ -344,6 +371,141 @@ impl MorkPumpLimits {
     }
 }
 
+/// The most frames the core keeps a row of: some eighteen minutes at 60 frames a second, past which
+/// a profile is no longer of a stutter just felt but a recording. It holds the rows, which the
+/// process block is sized to, to some 11 MB, and a profile's file to about as much.
+pub const MAX_FRAMES_KEPT: u32 = 1 << 16;
+/// The longest window the debug text's figures are over, in milliseconds: past it a figure answers
+/// for a minute of play and no longer for what the player just saw.
+const MAX_FIGURES_WINDOW_MS: u32 = 60_000;
+/// The most profiles the player's folder keeps.
+const MAX_PROFILES_KEPT: u32 = 1000;
+
+/// What the client keeps of its recent frames and how it shows and writes them: the rows of the
+/// frames' timings the core keeps in the process block, the window the debug text's figures are
+/// over, and the profiles of them the player's folder keeps. The client hands the core its content's
+/// (`MorkSettings::profiling` into `MorkConfig::profiling`), as it does `MorkPumpLimits`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkProfiling {
+    /// The newest frames the core keeps a row of, what a profile holds: one of them is the frame
+    /// under way, so at least two.
+    pub frames_kept: u32,
+    /// How far back from the frame under way the debug text's figures reach, in milliseconds.
+    pub window_ms: u32,
+    /// The newest profiles the player's folder keeps: the core removes the oldest as it writes one.
+    pub profiles_kept: u32,
+}
+
+impl MorkProfiling {
+    /// Fails with the reason when a value is outside what content allows, for the core to hold what
+    /// a client hands it to the same bounds as the content it came from.
+    pub fn validate(&self) -> Result<(), String> {
+        between("frames_kept", self.frames_kept, 2, MAX_FRAMES_KEPT)?;
+        between("window_ms", self.window_ms, 1, MAX_FIGURES_WINDOW_MS)?;
+        between("profiles_kept", self.profiles_kept, 1, MAX_PROFILES_KEPT)
+    }
+}
+
+/// What the windowed client's debug text shows at a level: the state lines, the figures in their
+/// compact lines or their table, both or nothing. Whatever it shows, the frames' rows are kept, a
+/// failed visit is said, and so is a profile just written. Content names the levels its key steps
+/// through (`DebugTextContent::cycle`).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MorkDebugLevel {
+    /// The visit's state lines and its log, without the figures: a scripted run's text, so that its
+    /// shots hold still.
+    State = 0,
+    /// The state lines, the recent window's figures in two compact lines, and the log: play's.
+    StateAndFigures = 1,
+    /// The state lines and the figures' table, a row a system, the log giving way to it.
+    StateAndTable = 2,
+    /// The two compact lines alone, the view left free.
+    Figures = 3,
+    /// Nothing but what is always said.
+    Hidden = 4,
+    /// The figures' table alone: a closer look.
+    Table = 5,
+}
+
+/// How many levels there are, the longest a cycle of them may be.
+pub const MORK_DEBUG_LEVELS: usize = 6;
+
+/// The longest a redraw of the debug text's figures may wait, and a written profile's path stay on
+/// screen, in milliseconds: past them the figures are no longer of what was just seen.
+const MAX_DEBUG_TEXT_MS: u32 = 60_000;
+
+/// How the windowed client's debug text starts, steps and how often its figures are drawn anew,
+/// as content has it; the client takes it as `MorkDebugText`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DebugTextContent {
+    /// The levels the key steps through, in order and round again, each once. A level outside them,
+    /// as a scripted run's may be, steps to the first.
+    pub cycle: Vec<MorkDebugLevel>,
+    /// The level a run for play starts at, one of the cycle's.
+    pub play_start: MorkDebugLevel,
+    /// The level any other run starts at: a scenario's, whose shots are compared, and a measured
+    /// run's, which two content sets show and hide the figures in.
+    pub scripted_start: MorkDebugLevel,
+    /// How often the figures are summed up and formatted anew, in milliseconds: between two, the
+    /// same lines are drawn again, so that their digits hold still long enough to read. At most the
+    /// figures' window (`MorkProfiling::window_ms`), or a window would pass between two readings of
+    /// the resident bytes and its change would read nothing.
+    pub redraw_ms: u32,
+    /// How long the path of a profile just written stays in the text, in milliseconds.
+    pub profile_shown_ms: u32,
+}
+
+impl DebugTextContent {
+    fn validate(&self, window_ms: u32) -> Result<(), String> {
+        between("the levels of cycle", self.cycle.len(), 1, MORK_DEBUG_LEVELS)?;
+        for (at, level) in self.cycle.iter().enumerate() {
+            if self.cycle[..at].contains(level) {
+                return Err(format!("cycle[{at}] {level:?} is in the cycle already"));
+            }
+        }
+        if !self.cycle.contains(&self.play_start) {
+            return Err(format!(
+                "play_start {:?} is not in the cycle, so play would never come back to it",
+                self.play_start
+            ));
+        }
+        between("redraw_ms", self.redraw_ms, 1, window_ms)?;
+        within("profile_shown_ms", self.profile_shown_ms, MAX_DEBUG_TEXT_MS)
+    }
+
+    /// The client's form: the cycle in a fixed array, its places past its length `Hidden`.
+    pub fn settings(&self) -> MorkDebugText {
+        let mut cycle = [MorkDebugLevel::Hidden; MORK_DEBUG_LEVELS];
+        cycle[..self.cycle.len()].copy_from_slice(&self.cycle);
+        MorkDebugText {
+            cycle,
+            cycle_length: u32::try_from(self.cycle.len()).expect("the content check bounds the cycle"),
+            play_start: self.play_start,
+            scripted_start: self.scripted_start,
+            redraw_ms: self.redraw_ms,
+            profile_shown_ms: self.profile_shown_ms,
+        }
+    }
+}
+
+/// The debug text as the client takes it (`DebugTextContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkDebugText {
+    /// The levels the key steps through, the first `cycle_length` of them.
+    pub cycle: [MorkDebugLevel; MORK_DEBUG_LEVELS],
+    pub cycle_length: u32,
+    pub play_start: MorkDebugLevel,
+    pub scripted_start: MorkDebugLevel,
+    pub redraw_ms: u32,
+    pub profile_shown_ms: u32,
+}
+
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -358,6 +520,8 @@ pub struct ClientContent {
     pub world: ClientWorldContent,
     pub controls: ControlsContent,
     pub pump: MorkPumpLimits,
+    pub profiling: MorkProfiling,
+    pub debug_text: DebugTextContent,
     /// The most the content block may take, in KiB: content whose block is larger is content this
     /// client cannot run. A server's content may name more and larger kinds than the client's own,
     /// so it leaves room past the block of the client's own content.
@@ -404,6 +568,8 @@ impl Content for ClientContent {
         between("world.remote_actors", self.world.remote_actors, 0, MAX_DRAWN_ACTORS - self.world.actors)?;
         self.world.remote_easing.validate().map_err(|why| format!("world.remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
+        self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
+        self.debug_text.validate(self.profiling.window_ms).map_err(|why| format!("debug_text.{why}"))?;
         between("controls.full_turn_ms", self.controls.full_turn_ms, MIN_FULL_TURN_MS, MAX_FULL_TURN_MS)?;
         between(
             "controls.mouse.full_turn_counts",
@@ -412,7 +578,7 @@ impl Content for ClientContent {
             MAX_MOUSE_FULL_TURN_COUNTS,
         )?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
-        self.controls.validate_kit_slot_keys()?;
+        self.controls.validate_keys()?;
         if let Some(kind) = &self.world.actor_kind {
             validate_entry_key("world.actor_kind", kind)?;
         }
@@ -475,8 +641,8 @@ impl ClientContent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Local;
     use super::super::tests_support::base;
+    use super::super::{Local, MorkHeldKey};
     use super::*;
     use crate::world::coords::WORLD_HEIGHT_METRES;
 
@@ -493,9 +659,13 @@ mod tests {
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
+                              "debug_text_key": "F3", "profile_key": "F9",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
+                "profiling": {{"frames_kept": 2, "window_ms": 1000, "profiles_kept": 1}},
+                "debug_text": {{"cycle": ["state-and-figures", "hidden"], "play_start": "state-and-figures",
+                                "scripted_start": "state", "redraw_ms": 250, "profile_shown_ms": 5000}},
                 "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
         ))
     }
@@ -561,12 +731,95 @@ mod tests {
         assert_eq!(keyed(&["1", "Q"]), Ok([49, 81, 0, 0, 0, 0, 0, 0, 0]), "the slots past the keys have none");
         assert_eq!(keyed(&[]), Ok([0; MAX_KIT_SLOTS]), "a client may choose no slot by key");
         let named = |keys: &[&str]| keyed(keys).expect_err("refused");
-        assert_eq!(named(&["1", "F1"]), format!("controls.kit_slot_keys[1] \"F1\" is no key: a key is {KEY_NAMES}"));
-        assert_eq!(named(&["1", "2", "1"]), "controls.kit_slot_keys[2] \"1\" chooses an earlier slot already");
+        assert_eq!(named(&["1", "f1"]), format!("controls.kit_slot_keys[1] \"f1\" is no key: a key is {KEY_NAMES}"));
+        assert_eq!(named(&["1", "2", "1"]), "controls.kit_slot_keys[2] \"1\" is controls.kit_slot_keys[0]'s already");
         assert_eq!(
             named(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
             format!("the keys of controls.kit_slot_keys 10 is outside 0..={MAX_KIT_SLOTS}")
         );
+    }
+
+    #[test]
+    fn the_debug_text_and_profile_keys_are_keys_no_other_control_has() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        assert_eq!((base.controls.debug_text_key_code(), base.controls.profile_key_code()), (292, 298), "F3 and F9");
+        let keyed = |debug_text_key: &str, profile_key: &str, kit: &[&str]| {
+            let controls = ControlsContent {
+                debug_text_key: debug_text_key.to_owned(),
+                profile_key: profile_key.to_owned(),
+                kit_slot_keys: kit.iter().map(|&key| key.to_owned()).collect(),
+                ..base.controls.clone()
+            };
+            ClientContent { controls, ..base.clone() }.validate()
+        };
+        assert_eq!(keyed("F3", "F9", &["F1"]), Ok(()), "a kit slot may have a function key");
+        assert_eq!(
+            keyed("F3", "F3", &[]),
+            Err("controls.profile_key \"F3\" is controls.debug_text_key's already".into())
+        );
+        assert_eq!(
+            keyed("1", "F9", &["1"]),
+            Err("controls.debug_text_key \"1\" is controls.kit_slot_keys[0]'s already".into())
+        );
+        assert_eq!(
+            keyed("F3", "F13", &[]),
+            Err(format!("controls.profile_key \"F13\" is no key: a key is {KEY_NAMES}"))
+        );
+        for walked in ["W", "A", "S", "D"] {
+            assert_eq!(
+                keyed(walked, "F9", &[]),
+                Err(format!("controls.debug_text_key \"{walked}\" is the walk's already")),
+                "the walk would stop on it"
+            );
+        }
+        assert_eq!(keyed("F3", "F9", &["1", "S"]), Err("controls.kit_slot_keys[1] \"S\" is the walk's already".into()));
+        // The key that frees the pointer is out of content's reach twice over: it has no name
+        // content may use, and a name that came to reach it would be refused as held.
+        assert_eq!(
+            keyed("F3", "Escape", &[]),
+            Err(format!("controls.profile_key \"Escape\" is no key: a key is {KEY_NAMES}"))
+        );
+        let escape = MorkHeldKey::Escape as u32;
+        let names = (b'0'..=b'9').chain(b'A'..=b'Z').map(|byte| char::from(byte).to_string());
+        let function_keys = (1..=12).map(|number| format!("F{number}"));
+        assert!(names.chain(function_keys).all(|name| key_code(&name) != Some(escape)), "no name is Escape's");
+    }
+
+    #[test]
+    fn the_debug_text_steps_through_a_cycle_of_its_levels_and_redraws_within_its_window() {
+        use MorkDebugLevel::{Figures, Hidden, State, StateAndFigures, StateAndTable, Table};
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let shown = |debug_text: DebugTextContent| ClientContent { debug_text, ..base.clone() }.validate();
+        let text = &base.debug_text;
+        assert_eq!(text.cycle, [StateAndFigures, StateAndTable, Figures, Hidden], "the owner's four steps");
+        assert_eq!(text.play_start, MorkDebugLevel::StateAndFigures, "play starts with the figures");
+        assert_eq!(text.scripted_start, MorkDebugLevel::State, "a scripted run keeps its text");
+        let cycled = |cycle: &[MorkDebugLevel]| shown(DebugTextContent { cycle: cycle.to_vec(), ..text.clone() });
+        assert_eq!(cycled(&[StateAndFigures, Table, Hidden]), Ok(()));
+        assert_eq!(cycled(&[StateAndFigures, StateAndTable, Figures, Hidden]), Ok(()));
+        assert_eq!(cycled(&[State, StateAndFigures, StateAndTable, Figures, Hidden, Table]), Ok(()), "every level");
+        assert_eq!(cycled(&[]), Err(format!("debug_text.the levels of cycle 0 is outside 1..={MORK_DEBUG_LEVELS}")));
+        assert_eq!(
+            cycled(&[StateAndFigures, Hidden, StateAndFigures]),
+            Err("debug_text.cycle[2] StateAndFigures is in the cycle already".into())
+        );
+        assert_eq!(
+            cycled(&[Table, Hidden]),
+            Err("debug_text.play_start StateAndFigures is not in the cycle, so play would never come back to it".into())
+        );
+        let window_ms = base.profiling.window_ms;
+        assert!(shown(DebugTextContent { redraw_ms: 0, ..text.clone() }).is_err(), "a redraw a frame is no cadence");
+        assert!(shown(DebugTextContent { redraw_ms: window_ms, ..text.clone() }).is_ok());
+        assert!(
+            shown(DebugTextContent { redraw_ms: window_ms + 1, ..text.clone() }).is_err(),
+            "a window would pass between two readings of the resident bytes"
+        );
+        assert!(shown(DebugTextContent { profile_shown_ms: 0, ..text.clone() }).is_err(), "a path never seen");
+        assert!(shown(DebugTextContent { profile_shown_ms: MAX_DEBUG_TEXT_MS, ..text.clone() }).is_ok());
+        let settings = DebugTextContent { cycle: vec![StateAndFigures, Table, Hidden], ..text.clone() }.settings();
+        assert_eq!(settings.cycle_length, 3);
+        assert_eq!(settings.cycle[..3], [StateAndFigures, Table, Hidden]);
+        assert_eq!((settings.play_start, settings.redraw_ms), (text.play_start, text.redraw_ms));
     }
 
     #[test]
@@ -665,5 +918,27 @@ mod tests {
         let few = entries(MIN_CONTENT_CACHE_ENTRIES - 1).expect_err("fewer than the floor");
         assert!(few.contains("content_cache_entries 3 is outside 4..=4096"), "{few}");
         assert!(entries(MAX_CONTENT_CACHE_ENTRIES + 1).is_err());
+    }
+
+    #[test]
+    fn profiling_keeps_a_frame_besides_the_one_under_way_a_window_and_a_profile_within_bounds() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        // Redrawn every millisecond, so that the shortest window is one the debug text's cadence fits.
+        let debug_text = DebugTextContent { redraw_ms: 1, ..base.debug_text.clone() };
+        let profiled = |profiling: MorkProfiling| {
+            let content = ClientContent { profiling, debug_text: debug_text.clone(), ..base.clone() };
+            content.validate()
+        };
+        let kept = base.profiling;
+        assert!(profiled(kept).is_ok());
+        assert!(profiled(MorkProfiling { frames_kept: 2, window_ms: 1, profiles_kept: 1 }).is_ok());
+        let one = profiled(MorkProfiling { frames_kept: 1, ..kept }).expect_err("the frame under way alone");
+        assert!(one.contains("profiling.frames_kept 1 is outside 2..="), "{one}");
+        assert!(profiled(MorkProfiling { frames_kept: MAX_FRAMES_KEPT, ..kept }).is_ok());
+        assert!(profiled(MorkProfiling { frames_kept: MAX_FRAMES_KEPT + 1, ..kept }).is_err());
+        assert!(profiled(MorkProfiling { window_ms: 0, ..kept }).is_err(), "a window of no time holds no frame");
+        assert!(profiled(MorkProfiling { window_ms: MAX_FIGURES_WINDOW_MS + 1, ..kept }).is_err());
+        assert!(profiled(MorkProfiling { profiles_kept: 0, ..kept }).is_err(), "the profile just written is kept");
+        assert!(profiled(MorkProfiling { profiles_kept: MAX_PROFILES_KEPT + 1, ..kept }).is_err());
     }
 }

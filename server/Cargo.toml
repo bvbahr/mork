@@ -18,6 +18,8 @@ mork-core = { path = "../core", features = ["test-hooks"] }
 # The scenario tests drive the client's core through the same calls the C client makes, and read
 # what each drawn figure is composed from.
 mork-capi = { path = "../capi", features = ["test-inputs"] }
+# The shipped client's counting allocator, which the world scenarios' bench times.
+mork-heap = { path = "../heap" }
 # The counting allocator the allocation tests install, and the folders the scenarios' players
 # keep their keys and pins in.
 mork-test-support = { path = "../test-support" }

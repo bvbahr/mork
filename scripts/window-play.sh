@@ -104,6 +104,14 @@ if grep -q '^FAIL: ' "$log"; then
 fi
 grep -q "^camera: the player's eyes" "$log" || fail "the played client's camera did not go to the player's eyes"
 client_end
+# A run for play writes a profile as it quits, and the shipped library counts the Rust heap into its
+# rows (build.sh's heap-counts): joining allocates, so some whole frame's row counted allocations.
+profile=$(sed -n 's/^profile written: //p' "$log" | tr -d '\r')
+[ -n "$profile" ] && [ -f "$profile" ] || fail "the played client wrote no profile as it quit"
+awk '$1 == "columns:" { for (i = 2; i <= NF; i++) if ($i == "allocations") column = i }
+     $1 == "whole" && column && $column > 0 { counted = 1 }
+     END { exit !counted }' "$profile" \
+    || fail "no row of the played client's profile $profile counted an allocation"
 
 # Both sessions ended with a goodbye: the scenario's as its visit left, the played one's as its
 # window closed. A close that said none would leave the server to count that session lost.

@@ -19,6 +19,9 @@ local ids = import '../packs.libsonnet';
     "full_turn_ms": 2850,
     "place_block": ids.buildingBlocks + ":brick",
     "kit_slot_keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    // Where block-game players look for the debug text; F9 sits clear of Alt+F4.
+    "debug_text_key": "F3",
+    "profile_key": "F9",
     // A tenth of a degree a count.
     "mouse": { "full_turn_counts": 3600, "invert_pitch": false }
   },
@@ -30,6 +33,25 @@ local ids = import '../packs.libsonnet';
     "held_checks": 4096,
     "mesh_checks": 512,
     "retries": 256
+  },
+  "profiling": {
+    // A minute of frames at 60 a second, so a profile taken after a stutter still holds it.
+    "frames_kept": 3600,
+    // Long enough for a figure to hold still, short enough to be of what was just seen.
+    "window_ms": 1000,
+    "profiles_kept": 8
+  },
+  "debug_text": {
+    // The owner's four steps: the state lines with the compact figures for play, the table in their
+    // place for a closer look with the world beside it, the compact figures alone, then nothing.
+    "cycle": ["state-and-figures", "state-and-table", "figures", "hidden"],
+    // Play shows the state lines and the figures; a scripted run keeps its state lines alone, so
+    // its shots hold still.
+    "play_start": "state-and-figures",
+    "scripted_start": "state",
+    // A few times a second: the digits hold still long enough to read.
+    "redraw_ms": 250,
+    "profile_shown_ms": 5000
   },
   // Room past the base content's block for a server's content with more and larger kinds.
   "content_block_budget_kib": 65536,

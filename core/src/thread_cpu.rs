@@ -2,7 +2,8 @@
 //! wall clock would also count its waits, for a CPU and for locks and other threads
 //! (D-CBCY4M2MH23FPM7A). It reads the clock the C
 //! client's `thread_cpu_ns` reads (client/src/platform.c), so a budget means the same on both sides;
-//! the client's report names it by `CLOCK`, which it asks for (`mork_core_timing_info`).
+//! the client's report names it by `CLOCK`, which the core writes into a timing's line
+//! (`mork_core_timing_line`).
 
 // The clock is the system's, read through its C interface.
 #![allow(unsafe_code)]

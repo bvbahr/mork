@@ -357,6 +357,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .cache_dir = options->cache_dir,
         .remote_easing = settings->remote_easing,
         .pump = settings->pump,
+        .profiling = settings->profiling,
         .content_cache_entries = settings->content_cache_entries,
     };
     MorkFootprint footprint = {};

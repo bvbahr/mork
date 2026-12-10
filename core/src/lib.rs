@@ -12,6 +12,7 @@ mod fifo;
 pub mod folders;
 pub mod identity;
 mod inbox;
+pub mod machine;
 pub mod metrics;
 pub mod movement;
 pub mod net;

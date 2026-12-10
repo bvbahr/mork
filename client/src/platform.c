@@ -16,6 +16,7 @@
 #include <shellapi.h>
 #else
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -35,6 +36,8 @@ static uint64_t filetime_units(FILETIME time)
 constexpr int STAT_FIELDS_BEFORE_START = 22 - 3;
 /* Enough for /proc/self/stat whole: a command name of at most 16 bytes, and 52 numbers. */
 constexpr size_t STAT_CAPACITY = 1024;
+/* Enough for /proc/self/statm whole: seven numbers. */
+constexpr size_t STATM_CAPACITY = 160;
 /* The DRM clients a process's descriptors may name that gpu_memory_bytes tells apart: a client has
    one or two render contexts, so a few is plenty; one past them is counted again. */
 constexpr size_t DRM_CLIENTS = 16;
@@ -290,16 +293,27 @@ bool resident_bytes(uint64_t *out)
     *out = (uint64_t)counters.WorkingSetSize;
     return true;
 #else
-    /* The second field of statm is the resident set, in pages. */
-    FILE *statm = fopen("/proc/self/statm", "r");
-    if (statm == nullptr) {
+    /* Read in play, so with a descriptor into the stack: a stdio stream would take a buffer from the
+       heap. The second field of statm is the resident set, in pages. */
+    int statm = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+    if (statm < 0) {
         return false;
     }
-    uint64_t pages = 0;
-    bool read = fscanf(statm, "%*s %" SCNu64, &pages) == 1;
-    fclose(statm);
+    char text[STATM_CAPACITY];
+    ssize_t length = read(statm, text, sizeof text - 1);
+    close(statm);
     long page_bytes = sysconf(_SC_PAGESIZE);
-    if (!read || page_bytes <= 0) {
+    if (length <= 0 || page_bytes <= 0) {
+        return false;
+    }
+    text[length] = '\0';
+    char *resident = strchr(text, ' ');
+    if (resident == nullptr) {
+        return false;
+    }
+    char *end = nullptr;
+    uint64_t pages = strtoull(resident + 1, &end, 10);
+    if (end == resident + 1) {
         return false;
     }
     *out = pages * (uint64_t)page_bytes;

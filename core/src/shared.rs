@@ -317,6 +317,7 @@ impl Shared {
     }
 
     /// Runtime: whether a `Tick` datagram is dropped as it arrives, as if lost; only a test asks for it.
+    #[cfg_attr(not(feature = "test-hooks"), allow(clippy::unused_self))] // the flag is a test build's
     fn ignores_ticks(&self) -> bool {
         #[cfg(feature = "test-hooks")]
         let ignores = self.ignore_ticks.load(Relaxed);
