@@ -1,7 +1,6 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
-awaiting: owner
 owner:
   - BR
   - claude
@@ -36,7 +35,6 @@ digest is derived from source (D-4Y4EBIKXBMFBDA77); the ALPN stays.
 
 
 ## Next
-Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet drive-calls/2026-12-10-action/2026-12-10-action.ask.json (dert shelf). Merged to main f828c217; then apply the answers (content/packs/mork.body.libsonnet for a rework) and close.
 
 ## Evidence
 - Two watchers see a place and a break start on the tick the edit lands, and alike:
@@ -77,7 +75,8 @@ Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet dri
   at MAX_TICK_HZ (65.535 s at 1000 Hz) is refused at load
 - [x] decision (D-I6VP3EWLJR2UUE7C): the bone a strike aims with is content per role (`action.aim.breaking/placing`),
   as the jab strikes with the left arm; the layer's bone and its fade are content too
-- [ ] process: owner judges in play the 90 ms fade in and out of the jab (content/packs/mork.body.libsonnet)
+- [x] process: owner judges in play the 90 ms fade in and out of the jab (content/packs/mork.body.libsonnet): kept, and
+  the strike's look accepted (action sheet, 2026-12-10)
 - perf: a striking doll costs one more clip sample and a slerp over the ~30 bones below the spine, and the actor record
   grows 3 B (35 B), 5.8 kbit/s a player with eight in view at 30 Hz; the 8-player rate on the reference machine is
   measured there with the 2 B record: 137 kbit/s standing, 174 building, to the busiest of eight in view (about 139
@@ -85,8 +84,8 @@ Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet dri
   no striking doll)
 - [x] backlog (folded into slice/avatar PLAN step 7): perf: time the posing of striking dolls on the client, eight builders striking in view, on the
   reference machine (fold into slice/avatar's planned eight-animated-player measurement)
-- [ ] process: owner judges the strike in the shots: a builder looking down at -0.1 turns bends its head and spine
-  forward over the jab, and the far builder's arm passes into the block it placed
+- [x] process: owner judges the strike in the shots: a builder looking down at -0.1 turns bends its head and spine
+  forward over the jab, and the far builder's arm passes into the block it placed: accepted (action sheet, strike-look)
 
 ## Log
 - 2026-12-10 initialized
@@ -97,3 +96,5 @@ Awaiting the owner: the strike's look and the jab's 90 ms fade, on the sheet dri
 - 2026-12-10 review: the age widened to u16 and long action clips refused at load; the fade test made independent
 - 2026-12-10 main merged in (game time on the wire, the sky); PROTOCOL_DIGEST re-pinned over both changes
 - 2026-12-10 main merged in (walkers, the headless client's walk): the headless client walks and builds
+- 2026-12-10 owner: the strike's look accepted, the jab's 90 ms fade kept (action sheet); closed
+- 2026-12-10 phase execute → finalize
