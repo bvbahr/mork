@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "light_check.h"
+
 /* One triangle that covers the screen, made from the vertex index alone. */
 static const char *const BLIT_VS = "#version 410\n"
                                    "out vec2 v_uv;\n"
@@ -44,7 +46,7 @@ bool world_target_supported(void)
     return sg_query_backend() == SG_BACKEND_GLCORE;
 }
 
-bool world_target_init(WorldTarget *target, int width, int height)
+bool world_target_init(WorldTarget *target, int width, int height, bool checked)
 {
     memset(target, 0, sizeof *target);
     target->width = width;
@@ -79,6 +81,21 @@ bool world_target_init(WorldTarget *target, int width, int height)
         fprintf(stderr, "world: the GPU refused the %dx%d target or its blit\n", width, height);
         return false;
     }
+    if (checked) {
+        target->checked = true;
+        target->check = sg_make_image(&(sg_image_desc){
+            .usage.color_attachment = true,
+            .width = width,
+            .height = height,
+            .pixel_format = LIGHT_CHECK_FORMAT,
+            .label = "world light check",
+        });
+        target->check_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = target->check });
+        if (sg_query_image_state(target->check) != SG_RESOURCESTATE_VALID) {
+            fprintf(stderr, "world: the GPU refused the %dx%d target of the light check\n", width, height);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -87,9 +104,13 @@ void world_target_begin(const WorldTarget *target, sg_color sky)
     sg_begin_pass(&(sg_pass){
         .action = {
             .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = sky },
+            .colors[1] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { LIGHT_CHECK_NOTHING, 0, 0, 0 } },
             .depth = { .load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f },
         },
-        .attachments = { .colors[0] = target->colour_attachment, .depth_stencil = target->depth_attachment },
+        .attachments = {
+            .colors = { target->colour_attachment, target->check_attachment },
+            .depth_stencil = target->depth_attachment,
+        },
         .label = "world pass",
     });
 }

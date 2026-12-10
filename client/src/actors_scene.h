@@ -15,6 +15,7 @@
 typedef struct ActorsScene {
     MorkCore *core;
     const MorkViewSettings *lit_as;
+    LightCheckShading check;
     /* Whether the crowd was spawned. */
     bool started;
     Crowd crowd;
@@ -36,10 +37,10 @@ typedef struct ActorsScene {
 bool actors_scene_assets(const Options *options, bool wanted, bool world, const char **assets_dir);
 
 /* Makes room for a crowd of `count`, of `kind` (crowd.h), and `remotes` players the server
-   tells of, lit and fogged as `view` says, which must outlive the scene. False, after saying why on
-   stderr, when there is no memory for it. */
+   tells of, lit and fogged as `view` says, which must outlive the scene, and drawn as `check` says for
+   the light check. False, after saying why on stderr, when there is no memory for it. */
 bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
-                       const MorkViewSettings *view);
+                       const MorkViewSettings *view, LightCheckShading check);
 
 /* Has the crowd, not yet spawned, be of `kind` (crowd.h) from now on, as once the client holds a
    server's content. */

@@ -20,6 +20,12 @@
 # Every viewpoint is shot while the session is held (frames_held): the windowed client keeps it while
 # its camera flies the path and it draws actors.
 #
+# frames_check=1, set before the call, makes it a check run: the client judges each viewpoint's shot
+# by the never-darker check (client/src/light_check.h) and fails on a pixel darker than the sim or a
+# viewpoint never settled; each shot's counts are reported, and a shot without them fails the run
+# (frames_checked). frames_check_darken=terrain|actors darkens that part's light on purpose, which
+# darkened.sh runs to see the check fail.
+#
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
 # refresh to judge by, its frames are judged against the work in them and what presenting adds,
@@ -195,6 +201,9 @@ frames_run() {
         unsynced) vblank_mode=0; export vblank_mode ;;
         *) echo "frames_run: '$frames_sync' is neither synced nor unsynced" >&2; exit 2 ;;
     esac
+    if [ "${frames_check:-0}" = 1 ]; then
+        set -- --check-light ${frames_check_darken:+--check-darken "$frames_check_darken"} "$@"
+    fi
     # The visit ends in a shot, which is what makes the windowed client quit on its own, once its
     # camera has flown content's viewpoints and shot each of them.
     frames_status=0
@@ -249,7 +258,7 @@ frames_judge() {
     fi
 
     cat "$2"
-    grep -E '^(display|window|actors): ' "$frames_client_log" || true
+    grep -E '^(display|window|actors|check): ' "$frames_client_log" || true
     grep -F -- "$frames_reported
 $frames_reported_on_work" "$frames_client_log" || true
     echo "server:"
@@ -304,6 +313,16 @@ $frames_reported_on_work"
         fi
     fi
     frames_held
+    [ "${frames_check:-0}" != 1 ] || frames_checked
+}
+
+# frames_checked: fails, saying why, unless the light check judged every viewpoint the client of the last
+# frames_shoot shot: a shot without its counts went unjudged.
+frames_checked() {
+    frames_shots=$(grep -c '^shot: viewpoint ' "$frames_client_log" || true)
+    frames_judged=$(grep -c '^check: viewpoint .* samples, ' "$frames_client_log" || true)
+    [ "$frames_judged" -eq "$frames_shots" ] \
+        || frames_fail "the light check judged $frames_judged of the $frames_shots viewpoints shot"
 }
 
 # frames_unsynced_gates <interval us> <work us> <refresh Hz>: the gates an unsynced run's frames pass on

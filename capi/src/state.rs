@@ -19,8 +19,9 @@ use mork_core::actors::table::MorkFirstPersonEye;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::content::{
-    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WORKER_THREADS,
-    MIN_CONTENT_CACHE_ENTRIES, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, SharedContent, between, within,
+    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WINDOW_EDGE,
+    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, SharedContent,
+    between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -30,7 +31,10 @@ use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::ActorWire;
 use mork_core::protocol::{Decline, MorkDeclineDetail};
-use mork_core::replica::{ChunkView, LitActor, MorkViewDistance, MorkWorldStats, Replica, TooWide, WantError};
+use mork_core::replica::{
+    BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
+    MorkWorldStats, Replica, TooWide, WantError,
+};
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
 };
@@ -121,6 +125,9 @@ pub struct MorkConfig {
     pub profiling: MorkProfiling,
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
+    /// The pixels of the render target a check run judges each frame of
+    /// (`mork_core_check_light`), whose storage init makes; 0 for a client that runs no check.
+    pub check_pixels: u32,
 }
 
 const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
@@ -134,6 +141,7 @@ impl MorkConfig {
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
         self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
+        between("check_pixels", self.check_pixels, 0, MAX_WINDOW_EDGE * MAX_WINDOW_EDGE)?;
         between(
             "content_cache_entries",
             self.content_cache_entries,
@@ -574,6 +582,11 @@ pub struct MorkView {
     /// this is `Absent`.
     pub session: MorkSessionState,
     pub world: MorkWorldStats,
+    /// The replica's settle epoch, which every change to what a frame draws moves, and 1 while what
+    /// a frame draws now is what it holds, nothing out or due: a check run judges a frame drawn
+    /// from a settled view at its epoch (`mork_core_check_light`). Both 0 while no session's world is held.
+    pub settle_epoch: u64,
+    pub settled: u8,
     pub workers: MorkWorkerStats,
     /// Everything the client's socket has carried since init.
     pub link: MorkLinkStats,
@@ -629,6 +642,8 @@ pub struct CoreApi {
     /// What the last content call that failed would tell a server, its client folders taken out;
     /// what `decline_join` sends.
     kept_detail: MorkDeclineDetail,
+    /// The never-darker check's storage, made at init for a client started for checks.
+    check: Option<LightCheck>,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -755,6 +770,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             cache: Some(cache.clone()),
             server: None,
             kept_detail: MorkDeclineDetail::NONE,
+            check: (config.check_pixels > 0).then(|| LightCheck::new(config.check_pixels)),
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
@@ -1143,6 +1159,23 @@ impl CoreApi {
         })
     }
 
+    /// Judges a check run's picture of `frame` (slice/night DESIGN part 5): `BadArgument` for a core
+    /// started without the check's storage or samples it cannot read, `BadState` while no connected
+    /// session's world is held.
+    pub fn check_light(
+        &mut self,
+        frame: &MorkLightFrame,
+        samples: &[MorkLightSample],
+    ) -> Result<MorkLightCheck, MorkResult> {
+        let check = self.check.as_mut().ok_or(MorkResult::BadArgument)?;
+        let connected = self.view.state == MorkConnState::Connected && self.view.server_tick_hz > 0;
+        let replica = self.replica.as_ref().filter(|replica| connected && !replica.is_ending());
+        let (Some(replica), Some(day)) = (replica, self.actors.day()) else { return Err(MorkResult::BadState) };
+        let time = day.time(self.game_time_at_start_ms, self.view.server_tick_hz, frame.clock_tick);
+        let sky = day.sky(time.ms_of_day).sim_levels();
+        replica.check_light(check, frame, samples, sky).map_err(|BadSamples| MorkResult::BadArgument)
+    }
+
     /// The light slots, until the next pump.
     pub fn light_slots(&self) -> Result<MorkLightSlots, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -1471,6 +1504,9 @@ impl CoreApi {
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
             self.view.world = replica.stats();
+            (self.view.settle_epoch, self.view.settled) = (replica.settle_epoch(), u8::from(replica.settled()));
+        } else {
+            (self.view.settle_epoch, self.view.settled) = (0, 0);
         }
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
@@ -1618,6 +1654,8 @@ impl MorkView {
             trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),
+            settle_epoch: 0,
+            settled: 0,
             workers: MorkWorkerStats::default(),
             link: MorkLinkStats::default(),
             pumps,

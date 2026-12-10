@@ -13,6 +13,13 @@ constexpr size_t CACHE_FOLDER_BYTES = 1024;
 /* A reason that names no path. */
 constexpr size_t REASON_CAPACITY = 256;
 
+/* The part of the world whose light a check run darkens on purpose (--check-darken). */
+typedef enum CheckDarken {
+    CHECK_DARKEN_NONE,
+    CHECK_DARKEN_TERRAIN,
+    CHECK_DARKEN_ACTORS,
+} CheckDarken;
+
 typedef struct Options {
     const char *address;
     /* The folder client.json is read from. */
@@ -90,6 +97,12 @@ typedef struct Options {
     /* Actors the session holds and the windowed client draws, when given, in place of the content's. */
     uint32_t actors;
     bool actors_given;
+    /* With --check-light the windowed client judges each viewpoint's shot by the never-darker check
+       (light_check.h), and fails the run where a pixel is darker than the sim or no frame at the
+       viewpoint settles; it needs --viewpoint-shots. --check-darken terrain|actors darkens that
+       part's light on purpose, so that a test sees the check fail. */
+    bool check_light;
+    CheckDarken check_darken;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */

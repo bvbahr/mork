@@ -30,7 +30,8 @@ use super::{NO_ENTRY, Replica};
 /// level and the sim's whole one, as the spike's check allowed.
 pub const LEVEL_TOLERANCE: f32 = 0.02;
 
-/// How near a voxel's side, in voxels, a point is too near to say which voxel it shows.
+/// How near a voxel's side, in voxels, a point is too near to say which voxel it shows; and how near
+/// a side's plane the eye is to see that side edge-on.
 pub const EDGE_MARGIN: f64 = 0.01;
 
 /// One pixel of a check run's picture: the brightest channel of the light its colour is built
@@ -178,7 +179,7 @@ impl Replica {
             if self.flood_neighbourhood(&mut check.volume, ChunkPos::new(chunk[0], chunk[1], chunk[2])) {
                 for at in from..to {
                     let sample = samples[check.order[at].index as usize];
-                    judge(check, &mut out, voxel_point(&frame.eye, sample.seen), sample.brightness, sky, exponent);
+                    judge(check, &mut out, &frame.eye, sample, sky, exponent);
                 }
             } else {
                 out.outside += (to - from) as u32;
@@ -256,25 +257,30 @@ impl Replica {
     }
 }
 
-/// Judges one pixel showing `point`, drawn at `brightness`, against the sim's light where it is: on
-/// a voxel's side, the open voxel in front of it, or the dimmer of two open ones, as a coarse face
-/// is drawn from the brightest of the cells on both sides (`Mesher::mesh_coarse`); inside a voxel,
-/// as an actor's surface is, that voxel's.
+/// Judges one pixel, `sample` seen from `eye`, against the sim's light where it is: on a voxel's
+/// side, the open voxel in front of it, or the dimmer of two open ones, as a coarse face is drawn
+/// from the brightest of the cells on both sides (`Mesher::mesh_coarse`); inside a voxel, as an
+/// actor's surface is, that voxel's. A side seen edge-on, its plane through the eye, is skipped: it
+/// has no area to draw, and the pixels a rasterizer still gives it carry its corners' values
+/// extrapolated, its point and its light alike, anywhere along its line.
 fn judge(
     check: &LightCheck,
     out: &mut MorkLightCheck,
-    point: [f64; 3],
-    brightness: f32,
+    eye: &MorkPosition,
+    sample: MorkLightSample,
     sky: SkyLevels,
     exponent: f32,
 ) {
+    let point = voxel_point(eye, sample.seen);
     let near = |at: f64| {
         let part = at - at.floor();
         part < EDGE_MARGIN || part > 1.0 - EDGE_MARGIN
     };
     let on: [bool; 3] = point.map(near);
     let across = on.iter().filter(|&&on| on).count();
-    if across > 1 {
+    let edge_on =
+        (0..3).any(|axis| on[axis] && f64::from(sample.seen[axis]).abs() * f64::from(VOXELS_PER_METRE) < EDGE_MARGIN);
+    if across > 1 || edge_on {
         out.skipped += 1;
         return;
     }
@@ -305,7 +311,7 @@ fn judge(
     };
     out.judged += 1;
     out.lit += u32::from(level > 0);
-    let shortfall = f32::from(level) - drawn_level(brightness, exponent);
+    let shortfall = f32::from(level) - drawn_level(sample.brightness, exponent);
     if shortfall > LEVEL_TOLERANCE {
         out.darker += 1;
     }

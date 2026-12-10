@@ -117,7 +117,8 @@ static const char *const TERRAIN_VS =
    the sky light's and the block light's share of the brightness, per channel. A vector light
    carried through the stage cost terrain about 0.5 ms at p99 on the reference machine (task/day,
    measured); this draws the same picture without it. Occlusion and the face's share then scale the
-   brightness by content's factors, which shade the face without changing the level. A place of no
+   brightness by content's factors, which shade the face without changing the level: the encoded light,
+   its hue laid on, is a factor of the colour of its own, which the light check reads (light_check.h). A place of no
    light is black, and fog leaves it black (SKY_GLSL's `fade`). Block colours are given in linear
    terms, converted once (`light_of`); the target is sRGB.
 
@@ -157,7 +158,7 @@ static const char *const TERRAIN_FS =
     "in vec3 v_seen;\n"
     "flat in uint v_block;\n"
     "flat in uint v_face;\n"
-    "out vec4 frag;\n"
+    "layout(location = 0) out vec4 frag;\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
     "  uint axis = v_face >> 1;\n"
@@ -241,18 +242,19 @@ static const char *const TERRAIN_FS =
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
-    "  vec3 lit = pow(albedo * (bright * open * face), vec3(1.0 / GAMMA));\n"
+    "  vec3 light = vec3(pow(bright, 1.0 / GAMMA));\n"
     "  if (carried > 0.0) {\n"
     "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
     "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
-    "    lit *= tint / most;\n"
+    "    light *= tint / most;\n"
     "  } else if (v_light.y < sky_level) {\n"
     "    vec3 hue = sky_light.rgb;\n"
     "    if (v_light.y > 0.0) {\n"
     "      hue = max(hue, vec3(pow(brightness(curve, v_light.y) / bright, 1.0 / GAMMA)));\n"
     "    }\n"
-    "    lit *= hue;\n"
+    "    light *= hue;\n"
     "  }\n"
+    "  vec3 lit = pow(albedo * (open * face), vec3(1.0 / GAMMA)) * checked_light(light, v_seen);\n"
     "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
     "  frag = vec4(fade(lit, level, fogged), 1.0);\n"
     "}\n";
@@ -267,10 +269,12 @@ typedef struct TerrainPlacement {
 /* Room for the fragment stage's source, joined at init (`carried_shader`). */
 constexpr size_t TERRAIN_FS_CAPACITY = 16384;
 
-static sg_pipeline make_pipeline(void)
+static sg_pipeline make_pipeline(LightCheckShading check)
 {
+    static char head[TERRAIN_FS_CAPACITY];
     static char fragment[TERRAIN_FS_CAPACITY];
-    const char *source = carried_shader(fragment, sizeof fragment, TERRAIN_FS_HEAD, TERRAIN_FS);
+    const char *checked = light_check_head(head, sizeof head, TERRAIN_FS_HEAD, check);
+    const char *source = checked == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, TERRAIN_FS);
     if (source == nullptr) {
         return (sg_pipeline){};
     }
@@ -323,7 +327,8 @@ static sg_pipeline make_pipeline(void)
        one depth, and its own faces never overlap at one. */
     return sg_make_pipeline(&(sg_pipeline_desc){
         .shader = shader,
-        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .color_count = check.on ? 2 : 1,
+        .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = 1,
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
@@ -381,7 +386,7 @@ bool terrain_supported(void)
 }
 
 bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view,
-                  const MorkContent *content)
+                  const MorkContent *content, LightCheckShading check)
 {
     memset(renderer, 0, sizeof *renderer);
     renderer->page_count = page_count;
@@ -416,7 +421,7 @@ bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkView
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
-    renderer->pipeline = make_pipeline();
+    renderer->pipeline = make_pipeline(check);
     const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->drawn,
                                   renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {

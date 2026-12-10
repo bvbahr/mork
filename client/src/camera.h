@@ -45,6 +45,8 @@ typedef struct CameraPath {
     bool travelling;
     bool started;
     bool done;
+    /* Whether the camera is kept at the viewpoint whose hold ended (camera_path_keep). */
+    bool kept;
     uint64_t since_ms;
 } CameraPath;
 
@@ -56,6 +58,10 @@ void camera_path_start(CameraPath *path, uint64_t now_ms);
    with this frame, which then still shows that viewpoint, or to -1. False when the core gives an
    error for the position arithmetic. */
 bool camera_path_step(CameraPath *path, uint64_t now_ms, Camera *camera, int32_t *ended);
+
+/* Keeps the camera at the viewpoint whose hold has just ended while `kept`, as a check run waits there
+   for a frame it can judge; let go, it travels on to the next from `now_ms`. */
+void camera_path_keep(CameraPath *path, bool kept, uint64_t now_ms);
 
 /* The unit vector the player looks along: facing `yaw` radians from +z toward +x, `pitch` radians
    above level. */

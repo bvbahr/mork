@@ -34,6 +34,9 @@ pub const FIRST_PERSON_CLEARANCE_METRES: f32 = 0.1;
 /// to be whole, the warm-up, and `longest_ms` for the window. The scripts that run a measured visit
 /// end it past this (scripts/frames.sh, `frames_window_guard_seconds`).
 pub const MAX_MEASURE_MS: u32 = 240_000;
+/// The most frames a check run's shot may wait for a settled view: a minute at 60 frames a second, far
+/// past what a standing viewpoint takes, and short of the scripts' guard on a visit.
+const MAX_CHECK_SETTLE_FRAMES: u32 = 3600;
 /// The fewest frames a measured window may count: below a hundred, a p99 is the window's slowest frame.
 const LEAST_MEASURED_FRAMES: u32 = 100;
 /// The steepest a viewpoint may look up or down, in degrees, at a viewpoint or on the way between
@@ -110,6 +113,9 @@ pub struct CameraContent {
     pub near_m: f32,
     /// How long the camera takes from one viewpoint to the next.
     pub travel_ms: u32,
+    /// In a check run, the frames a viewpoint's shot may wait at it for a frame drawn from a settled
+    /// view, which the never-darker check judges; a shot none of them settles fails as such.
+    pub check_settle_frames: u32,
     pub viewpoints: Vec<ViewpointContent>,
 }
 
@@ -194,6 +200,7 @@ impl Content for ViewContent {
         between("actor_light.sun", actor.sun, 0.0, 1.0)?;
         between("actor_light.sky_below", actor.sky_below, 0.0, 1.0)?;
         between("actor_light.sky_above", actor.sky_above, 0.0, 1.0)?;
+        within("camera.check_settle_frames", self.camera.check_settle_frames, MAX_CHECK_SETTLE_FRAMES)?;
         let viewpoints = &self.camera.viewpoints;
         within("camera.viewpoints", viewpoints.len(), MORK_MAX_VIEWPOINTS)?;
         let mut aims = Vec::with_capacity(viewpoints.len());

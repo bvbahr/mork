@@ -24,14 +24,14 @@ use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_cache_folder, mork_core_check_digest,
-    mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
-    mork_core_content_release, mork_core_content_seed, mork_core_decline_join, mork_core_disconnect,
-    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
-    mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
-    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line,
-    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
-    mork_position_moved, mork_position_to,
+    mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
+    mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_decline_join,
+    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
+    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
+    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
@@ -53,7 +53,7 @@ use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
-use mork_core::replica::MorkViewDistance;
+use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_test_support::Scratch;
@@ -130,8 +130,12 @@ fn config() -> MorkConfig {
         pump: client.pump,
         profiling: client.profiling,
         content_cache_entries: client.content_cache_entries,
+        check_pixels: CHECK_PIXELS,
     }
 }
+
+/// The pixels the tests' cores are started to check: a few, as the check's arguments are what they test.
+const CHECK_PIXELS: u32 = 4;
 
 /// The test content's shared content, loaded once.
 fn shared() -> &'static SharedContent {
@@ -855,6 +859,83 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
     assert_eq!(light_slots(core), Err(MorkResult::BadState), "a session ending holds no slots");
     assert_eq!(taken(0), MorkResult::BadState);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// What `mork_core_check_light` writes, or its error, for which it writes nothing.
+fn check_light(
+    core: *mut MorkCore,
+    frame: Option<&MorkLightFrame>,
+    samples: *const MorkLightSample,
+    count: u32,
+) -> Result<MorkLightCheck, MorkResult> {
+    let unwritten = MorkLightCheck { settled: 7, judged: 7, worst: 7.0, ..MorkLightCheck::default() };
+    let mut out = unwritten;
+    let frame = frame.map_or(null(), std::ptr::from_ref);
+    // SAFETY: the handle is live or one the API gives an error for, the frame a reference or null,
+    // `samples` valid for `count` or null, and `out` valid for a write.
+    match unsafe { mork_core_check_light(core, frame, samples, count, &raw mut out) } {
+        MorkResult::Ok => Ok(out),
+        error => {
+            assert_eq!(out, unwritten, "an error writes nothing");
+            Err(error)
+        }
+    }
+}
+
+/// The never-darker check judges only what the core was started to check and only while a
+/// connected session's world is held, refusing what is no pixel of a picture; its judging is the
+/// replica's tests' (core/src/replica.rs), and every shot's in the shot suite.
+#[test]
+fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let pixel = MorkLightSample { brightness: 1.0, seen: [0.0, 0.0, 1.0] };
+    let pixels = [pixel; CHECK_PIXELS as usize + 1];
+    let frame = MorkLightFrame { light_exponent: 1.5, ..MorkLightFrame::default() };
+    assert_eq!(check_light(null_mut(), Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no core");
+    assert_eq!(check_light(core, Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadState), "no session");
+    server.join(core);
+    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    assert_eq!(pump(core), MorkResult::Ok);
+
+    assert_eq!(check_light(core, None, pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no frame");
+    assert_eq!(check_light(core, Some(&frame), null(), 1), Err(MorkResult::BadArgument), "no pixels");
+    // SAFETY: the handle is live, and a null `out` is refused before it is written.
+    let no_out = unsafe { mork_core_check_light(core, &raw const frame, pixels.as_ptr(), 1, null_mut()) };
+    assert_eq!(no_out, MorkResult::BadArgument);
+    let past = check_light(core, Some(&frame), pixels.as_ptr(), CHECK_PIXELS + 1);
+    assert_eq!(past, Err(MorkResult::BadArgument), "more pixels than it was started for");
+    let unreadable = |sample: MorkLightSample| check_light(core, Some(&frame), &raw const sample, 1);
+    assert_eq!(unreadable(MorkLightSample { brightness: -0.1, ..pixel }), Err(MorkResult::BadArgument));
+    assert_eq!(unreadable(MorkLightSample { seen: [f32::NAN, 0.0, 0.0], ..pixel }), Err(MorkResult::BadArgument));
+    let far = MorkLightSample { seen: [0.0, 0.0, f32::from(u16::MAX)], ..pixel };
+    assert_eq!(unreadable(far), Err(MorkResult::BadArgument), "past the view distance");
+
+    // SAFETY: the handle is live; the view is valid until the next pump.
+    let view = unsafe { &*mork_core_view(core) };
+    let drawn = MorkLightFrame { settle_epoch: view.settle_epoch, clock_tick: view.clock_tick, ..frame };
+    let none = check_light(core, Some(&drawn), null(), 0).expect("no pixels is a picture of none");
+    assert_eq!((none.settled, none.judged), (view.settled, 0));
+    let moved = MorkLightFrame { settle_epoch: view.settle_epoch + 1, ..drawn };
+    assert_eq!(check_light(core, Some(&moved), pixels.as_ptr(), 1).map(|out| out.settled), Ok(0), "another epoch");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    assert_eq!(check_light(core, Some(&drawn), pixels.as_ptr(), 1), Err(MorkResult::BadState));
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    let unchecked = MorkConfig { player_dir: player.dir.as_ptr(), check_pixels: 0, ..config() };
+    let unchecked_block = Block::of(&footprint(&unchecked).expect("the config is accepted"));
+    let (result, core) = init(unchecked_block.0, unchecked_block.1.size(), &raw const unchecked);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(check_light(core, Some(&frame), null(), 0), Err(MorkResult::BadArgument), "not started to check");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

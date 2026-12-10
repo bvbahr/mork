@@ -2933,6 +2933,15 @@ mod tests {
         assert_eq!((sorted.judged, sorted.skipped, sorted.outside, sorted.darker), (1, 1, 1, 1));
         assert!((sorted.worst - 7.0).abs() < 0.01, "a side judged by the dimmer of its two open voxels");
 
+        // From an eye on the side between its voxel and the one beside it, that side is seen edge-on.
+        let mut on_plane = drawn;
+        on_plane.eye.offset[0] += 0.25;
+        let mut edge_on = pixel(&on_plane.eye, VoxelPos::new(beside.x, beside.y + 1, beside.z), 0.0);
+        edge_on.seen[0] = 0.0;
+        let unseen =
+            replica.check_light(&mut check, &on_plane, &[edge_on], MIDNIGHT).expect("a pixel the core can read");
+        assert_eq!((unseen.judged, unseen.skipped, unseen.darker), (0, 1, 0));
+
         pool.stop();
         worker.join().expect("the worker ends");
     }

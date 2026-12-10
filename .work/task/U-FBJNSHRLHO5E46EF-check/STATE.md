@@ -41,10 +41,15 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 
 
 ## Next
-capi: mork_core_check_light, the check's storage at init, settle_epoch and settled in the view; then the client's second target and the shot suite
+Read the GPU job's check lines into Evidence, from a dispatched run or, if dispatch is refused, main's push CI at merge
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Under llvmpipe (MORK_SOFTWARE_RENDER=1), every viewpoint of sky day, night, day-enclosed, night-enclosed and glow, glow-unlit, glow-cave, glow-cave-unlit, glow-hand: 0 darker, each shot's `check:` line with its counts; CI's GPU job not yet run
+- darkened.sh terrain: 868111 of 868111 judged darker in the cave shot, worst 7.5 levels; darkened.sh actors: 10167 darker, worst 4 levels; both runs fail, as they should
+- Core tests: an edit, a carrier's step, or a new epoch between drawing and readback leaves the frame unjudged; a side seen edge-on is skipped
+- Time per shot, judging included: 4–14 ms for open views, 60–143 ms for a full 1280x720 shot, on llvmpipe; check runs only. A standing run pays one scalar pow per terrain and actor fragment, unmeasured here (no display)
+- `env -u MORK_OUT mise run check` passes; `mise run test`: 800 passed
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,8 +58,14 @@ capi: mork_core_check_light, the check's storage at init, settle_epoch and settl
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the check judges the light a pixel's colour is built from, before the shading by facing and occlusion and before fog, as linear brightness inverted to a level; a side by the dimmer of its open voxels; a point within 0.01 voxel of two sides, or on a side seen edge-on, is skipped
+- [ ] decision: a check run holds the camera at each viewpoint until a settled frame is judged (content's camera.check_settle_frames, 120), and shoots that frame; a viewpoint never settled fails the run
+- [ ] decision: the oracle's storage is heap-allocated once at init, sized by MorkConfig.check_pixels, not in the process block: only check runs pay for it
+- [ ] learning: a face whose plane passes through the eye still gets fragments under llvmpipe, with its corners' point and light extrapolated anywhere along its line: glow-cave's "above" viewpoint (eye at x -156.0 m) gave two pixels drawn 0 on open air lit 2
+- [ ] backlog: an actor's surface is lit by its body's voxel; a fragment outside it may read darker than the sim there, which no shot shows yet
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-11 the core's half: the settle epoch, settled, and the check's oracle over the replica (core/src/replica/check.rs), with module tests
+- 2026-12-11 the client's half: mork_core_check_light, the check's second target in the terrain and actor shaders, the camera held at a viewpoint until a settled frame is judged, sky.sh and glow.sh as check runs, darkened.sh, and the glow and darkened runs in CI

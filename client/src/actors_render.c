@@ -25,7 +25,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    those eight is passed over unread. The sun's and the sky's shares shade that light by the
    surface's facing, as the terrain's faces and occlusion shade a face; where no light is, black, fogged or not, as unlit
    terrain is. Vertex colours are linear, the target is not; the hue, sRGB, is laid on the encoded
-   colour, as terrain lays it. */
+   light, as terrain lays it, which is a factor of the colour of its own that the light check reads
+   (light_check.h). */
 #define LIGHTING                                                                                                       \
     "uniform vec4 sun;\n"                                                                                             \
     "uniform vec4 fog;\n"                                                                                              \
@@ -77,10 +78,11 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
     "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                   \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
-    "  float light = brightness(curve, level) * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"              \
+    "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
-    "  return fade(pow(albedo * light, vec3(1.0 / GAMMA)) * hue, level, fogged);\n"                                    \
+    "  vec3 light = checked_light(pow(brightness(curve, level), 1.0 / GAMMA) * hue, seen);\n"                          \
+    "  return fade(pow(albedo * shade, vec3(1.0 / GAMMA)) * light, level, fogged);\n"                                  \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */
@@ -131,7 +133,7 @@ static const char *const ACTOR_FS = LIGHTING "in vec3 v_normal;\n"
                                     "in vec3 v_seen;\n"
                                     "flat in float v_sky;\n"
                                     "flat in float v_block;\n"
-                                    "out vec4 frag;\n"
+                                    "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
                                     "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
                                     "}\n";
@@ -145,10 +147,12 @@ typedef struct ActorUniforms {
 /* Room for the fragment stage's source, joined at init (`carried_shader`). */
 constexpr size_t ACTOR_FS_CAPACITY = 16384;
 
-static sg_pipeline make_actor_pipeline(void)
+static sg_pipeline make_actor_pipeline(LightCheckShading check)
 {
+    static char head[ACTOR_FS_CAPACITY];
     static char fragment[ACTOR_FS_CAPACITY];
-    const char *source = carried_shader(fragment, sizeof fragment, ACTOR_FS_HEAD, ACTOR_FS);
+    const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
+    const char *source = checked == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, ACTOR_FS);
     if (source == nullptr) {
         return (sg_pipeline){};
     }
@@ -226,7 +230,8 @@ static sg_pipeline make_actor_pipeline(void)
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
-        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .color_count = check.on ? 2 : 1,
+        .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
         .sample_count = 1,
         .cull_mode = SG_CULLMODE_BACK,
@@ -241,7 +246,7 @@ bool actors_render_supported(void)
 }
 
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
-                        const MorkViewSettings *view)
+                        const MorkViewSettings *view, LightCheckShading check)
 {
     memset(renderer, 0, sizeof *renderer);
     const float *sun = view->sun_direction;
@@ -305,7 +310,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(ActorLightLevels),
         .label = "actor lights",
     });
-    renderer->actor_pipeline = make_actor_pipeline();
+    renderer->actor_pipeline = make_actor_pipeline(check);
     if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused a pipeline\n");
         return false;
