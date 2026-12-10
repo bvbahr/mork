@@ -4,8 +4,8 @@
 //! Its results are held as deploy holds a run's logs (`hold`), and several machines' reports of one
 //! trial read side by side (`compare`).
 
-mod logs;
-mod plan;
+pub mod logs;
+pub mod plan;
 mod report;
 mod rung;
 mod walk;

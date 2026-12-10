@@ -218,6 +218,9 @@ pub enum Kpi {
     GpuMemory,
     /// From connect to a playable view.
     Join,
+    /// A `world.` KPI, read only from the world scenario's `figure` lines that its budget lists
+    /// (scenarios/), in the unit its limit is given in.
+    World,
 }
 
 /// What a ran rung's logs give for a KPI.
@@ -255,6 +258,7 @@ impl Kpi {
             "resident" => Self::Resident,
             "gpu-memory" => Self::GpuMemory,
             "join" => Self::Join,
+            _ if name.starts_with("world.") => Self::World,
             _ => {
                 let (timing, percentile) = name.rsplit_once('.').ok_or_else(|| format!("'{name}' is no KPI"))?;
                 let percentile = match percentile {
@@ -273,10 +277,12 @@ impl Kpi {
         }
     }
 
-    pub fn unit(&self) -> Unit {
+    /// The unit it is read in; a `world.` KPI's is its budget's.
+    pub fn unit(&self) -> Option<Unit> {
         match self {
-            Self::Resident | Self::GpuMemory => Unit::Bytes,
-            Self::Timing { .. } | Self::Systems(_) | Self::ActorsGpuShare | Self::Join => Unit::Micros,
+            Self::Resident | Self::GpuMemory => Some(Unit::Bytes),
+            Self::Timing { .. } | Self::Systems(_) | Self::ActorsGpuShare | Self::Join => Some(Unit::Micros),
+            Self::World => None,
         }
     }
 
@@ -316,6 +322,7 @@ impl Kpi {
                 None => (Figure::Missing, None),
             },
             Self::Join => (given(logs.join_us), None),
+            Self::World => (Figure::Missing, None),
         }
     }
 }
@@ -359,6 +366,8 @@ pub fn said(value: u64, unit: Unit) -> String {
     match unit {
         Unit::Micros => format!("{value} us"),
         Unit::Bytes => format!("{value} bytes"),
+        Unit::Kbit => format!("{value} kbit/s"),
+        Unit::Count => value.to_string(),
     }
 }
 
