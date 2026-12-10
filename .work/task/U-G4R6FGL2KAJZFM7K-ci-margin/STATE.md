@@ -34,7 +34,7 @@ Start from nextest's per-test times in a recent CI log (`gh run view <id> --log`
 
 
 ## Next
-Dispatch CI on the branch and read the non-drawn steps' time and nextest's slow tests from its log; if over 90 s, cut further (the dig builders' 8 s, the leave-and-join's two 4 s warm-ups) before the second run.
+A second CI run of the branch, to show the 90 s twice in a row; then the build host's full suite.
 
 ## Evidence
 
@@ -63,7 +63,11 @@ On the build host (nextest -j 4, as CI): the tests sum to 310 s, 183 s of it mor
 The build host was loaded throughout (load average 7-25 on 8 cores), so its whole-run sums are noise; the times above are of the cut tests, which wait on ticks.
 
 ### After: the branch on CI
-(pending)
+| run | commit | measurement glue | rust tests | doc | client linux | ui | client asan | ui asan | other | non-drawn |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 48508615787 | 96742981 | 2 | 64 | 0 | 5 | 1 | 5 | 2 | 0 | 79 |
+
+nextest's slow tests (over 10 s) on 48508615787, s: eight walking players 14.6, the allocation pair 11.6 and 12.8, eight builders 12.2, the view distance walked 12.1, the join among seven 10.8, the doll's walker 10.5, the lossy edits 10.2. Both roofs and the lossy dig fell under the 10 s mark (17.0-19.8 and 10.5-12.2 before).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
