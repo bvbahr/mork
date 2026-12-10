@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -42,3 +42,4 @@ Start from main (task/glow merged as 716e4523). The owner's four calls on drive-
 
 ## Log
 - 2026-12-10 initialized
+- 2026-12-10 phase initialize → execute
