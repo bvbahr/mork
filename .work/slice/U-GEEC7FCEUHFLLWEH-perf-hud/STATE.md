@@ -143,7 +143,9 @@ shown-by; then task 6, close out.
   The timing line, `TIMINGS` and the broken-line message are one module both readers use
   (`tools/harness/src/timing.rs`), and a timing the code names that `TIMINGS` does not hold panics
   (`a_name_the_code_holds_that_is_no_timing_fails_loudly`). Read on the suite's quit profile (build 5a3ac8eede): 198
-  frames, none passed over, the join's first frame the one that stood out, said untimed on the GPU.
+  frames, none passed over, the join's first frame the one that stood out, said untimed on the GPU (the session's
+  first frame never is timed). The verify's fixes (fix-verify): a quit whose last row counted no `frame`, a failure's,
+  reads it as cut short, no GPU time arrived in it (`a_failed_quits_last_frame_is_cut_short_and_no_gpu_time_arrived_in_it`).
 - Task 5's review fixes, check (22 s of 60) and the suite (86 s of 120) green at this commit's tree; the play step 4 s,
   as before; `window ui` 25 s against 15 s the run before, the host's load at 17 from other worktrees' builds.
 - Task 5, the play step: `scripts/window-play.sh` has the harness read the quit's profile into
@@ -212,8 +214,9 @@ shown-by; then task 6, close out.
   interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Cause`: a
   quit's last row is shown as the game's frame, its capture mark set aside; a key's stays the stall)
 - [ ] decision: the reader reads the frame under way by the profile's cause: a quit's profile is written after its
-  last frame ran whole, so that frame is the game's though the writer marks it the capture's; a key's is written as
-  the frame begins, so its row is the capture's stall and holds none of the GPU's times (`profile.rs#Cause`)
+  last frame, so that frame is the game's though the writer marks it the capture's, and cut short, holding none of
+  the GPU's times, when it counted no `frame`, the quit a failure's; a key's is written as the frame begins, so its
+  row is the capture's stall and holds none of the GPU's times (`profile.rs#Cause`)
 - [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
 - [ ] decision: the debug text's levels are a cycle in the client content, the base content's the owner's four
   (`drive-calls/2026-12-10-debug-text`): the state lines with the compact figures, with the table, the compact
@@ -297,3 +300,5 @@ shown-by; then task 6, close out.
 - 2026-12-10 task 5's review fixed (review-ph5, S1 to S4 and the nits): the frame under way read by the cause, the
   GPU's arrival by it and an untimed result said, the timing line one module, a renamed timing a loud failure, the
   parts in their order, the reader private, the manual's data folder `$XDG_DATA_HOME` first
+- 2026-12-10 task 5's fix verify answered (fix-verify): a failed quit's last frame cut short, untimed said plainly,
+  a key in the last frame named in `Cause::Quit`, the word helper local to each reader

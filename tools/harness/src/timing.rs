@@ -59,7 +59,7 @@ fn bounds(words: &[&str], word: &str) -> Option<[u64; 2]> {
 }
 
 /// The number after the word.
-pub fn after(words: &[&str], word: &str) -> Option<u64> {
+fn after(words: &[&str], word: &str) -> Option<u64> {
     let at = words.iter().position(|said| *said == word)?;
     words.get(at + 1)?.parse().ok()
 }

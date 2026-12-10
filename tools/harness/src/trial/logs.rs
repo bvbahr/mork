@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::timing::{TIMINGS, Timing, after, broken, summary, timing};
+use crate::timing::{TIMINGS, Timing, broken, summary, timing};
 use crate::trial::plan::{Judged, Limit, Plan, Unit};
 
 /// What the `window:` line says, of what is judged or reported.
@@ -130,12 +130,14 @@ fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
     let before = |word: &str| -> Option<u64> {
         words.get(words.iter().position(|said| *said == word)?.checked_sub(1)?)?.parse().ok()
     };
+    let after =
+        |word: &str| -> Option<u64> { words.get(words.iter().position(|said| *said == word)? + 1)?.parse().ok() };
     let drawn = words.iter().position(|said| *said == "drawn")?;
     let join = duration_us(words.get(drawn + 1)?)?;
     Some((
         Scenario {
             tick_p99: tick.p99[1],
-            steady_kbit: after(&words, "steady")?,
+            steady_kbit: after("steady")?,
             missed_ticks: before("ticks")?,
             load_overruns: before("loads")?,
         },

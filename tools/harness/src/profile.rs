@@ -52,9 +52,12 @@ enum Cause {
     /// work and before the GPU's times arrive in it, so its row is the capture's stall and holds no
     /// GPU time.
     Key,
-    /// A run for play quit: the profile is written once the last frame ran whole, so the frame under
-    /// way is the game's, its CPU and the GPU's times arrived in it counted as in any other; the mark
-    /// the writer gives it stalls no other frame.
+    /// A run for play quit: the profile is written after the last frame, so the frame under way is
+    /// the game's, its CPU and the GPU's times arrived in it counted as in any other; the mark the
+    /// writer gives it stalls no other frame. A quit on a failure cuts that frame short before its
+    /// `frame` timing ends and before the GPU's times arrive, so a last row that counted no `frame`
+    /// holds none of them, as a key's. A key pressed in the run's last frame marks the same row, and
+    /// its stall is read as the game's: the writer does not tell the two apart, and it is rare.
     Quit,
 }
 
@@ -105,7 +108,7 @@ struct Heap {
 enum Gpu {
     /// Its times arrived, or the session timed no GPU, so none were awaited.
     Arrived,
-    /// Its result arrived as none: the timer drops a result that is late.
+    /// Its result arrived as none: the GPU did not time it (the session's first frame never is).
     Untimed,
     /// Its times had not arrived when the profile was written.
     #[default]
@@ -294,11 +297,10 @@ impl Profile {
     }
 
     /// Moves the cells of the GPU's timings, `gpu` by place in `TIMINGS`, back by the trail, to the
-    /// frames they timed, and says of each frame whether its times arrived: a key's frame under way
-    /// holds none yet (`Cause::Key`), so the frames whose times would arrive in it or after have none.
+    /// frames they timed, and says of each frame whether its times arrived: a frame under way cut
+    /// short holds none (`Cause`), so the frames whose times would arrive in it have none.
     fn move_gpu_back(&mut self, gpu: &[usize]) {
-        let key_under_way = self.cause == Cause::Key && self.frames.last().is_some_and(|last| last.under_way);
-        let arrivals = self.frames.len() - usize::from(key_under_way);
+        let arrivals = self.frames.len() - usize::from(self.cut_short());
         let frame_gpu = place("gpu");
         let timed = gpu.contains(&frame_gpu);
         for at in 0..self.frames.len() {
@@ -314,6 +316,14 @@ impl Profile {
                 frame.cells[*timing] = arrived.map_or_else(Cell::default, |cells| cells[*timing]);
             }
         }
+    }
+
+    /// Whether the last row is a frame under way that did not reach its GPU's times: a key's always,
+    /// a quit's when it counted no `frame`, the quit a failure's (`Cause`).
+    fn cut_short(&self) -> bool {
+        self.frames
+            .last()
+            .is_some_and(|last| last.under_way && (self.cause == Cause::Key || last.cells[place("frame")].count == 0))
     }
 
     /// Each timing's usual figure, by place in `TIMINGS`: the median of what it counted in the steady
@@ -372,7 +382,11 @@ impl Profile {
              moved back {} frames, to the frames they timed",
             self.frames.len(),
             since(last),
-            if last.under_way { ", the last under way" } else { "" },
+            match (last.under_way, self.cut_short()) {
+                (false, _) => "",
+                (true, false) => ", the last under way",
+                (true, true) => ", the last under way, cut short",
+            },
             self.gpu_trail,
         )?;
         let usual = self.usual();
@@ -434,7 +448,7 @@ impl Profile {
         }
         unsaid.push_str(match frame.gpu {
             Gpu::Arrived => "",
-            Gpu::Untimed => ", untimed on the GPU, its result late",
+            Gpu::Untimed => ", untimed on the GPU",
             Gpu::NotArrived => ", its GPU's times not arrived",
         });
         unsaid
@@ -589,6 +603,18 @@ mod tests {
         assert!(said.contains("; 2 in which a profile was written, passed over;"), "{said}");
         assert!(said.contains("stood out: 2 frames whose"), "{said}");
         assert!(!said.contains("frame 19 at") && !said.contains("frame 15 at"), "the captures' stalls: {said}");
+    }
+
+    #[test]
+    fn a_failed_quits_last_frame_is_cut_short_and_no_gpu_time_arrived_in_it() {
+        // The key's last row, empty, is what a quit on a failure leaves: its `frame` never ended.
+        let text = made_up("key").replacen("cause key", "cause quit", 1);
+        let profile = Profile::read(&text).unwrap();
+        assert!(profile.cut_short() && !profile.frames[19].capture);
+        let said: Vec<Gpu> = profile.frames.iter().map(|frame| frame.gpu).collect();
+        assert_eq!((said[16], said[17]), (Gpu::Arrived, Gpu::NotArrived), "the eighteenth's would arrive in the last");
+        assert!(shown(&text).contains("frames: 20 over 190.0 ms, the last under way, cut short; 1 in which"));
+        assert!(!Profile::read(&made_up("quit")).unwrap().cut_short(), "a clean quit's last frame ran whole");
     }
 
     #[test]
