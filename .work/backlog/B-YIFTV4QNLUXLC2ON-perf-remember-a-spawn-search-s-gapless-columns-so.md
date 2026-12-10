@@ -9,3 +9,4 @@ task/spawn-next-column's search steps down a pillar one body-height at a time, s
 
 ## Notes
 Not measured on the reference machine. Judge in the world scenario once slice/test-shape lands it.
+- next-seat (owner, walled-seat-0) multiplies it: about 1.5 ms per walled vacant seat tried; with 8 players and seven walled vacant seats one join is about 10 ms, past the 8 ms tick. Options: remember gapless columns (this item), or cap the seats a tick searches and send the rest back to the gate for the next tick.
