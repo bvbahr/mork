@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Drives the headless C client against a real server: `client-test.sh [linux|asan|windows]`.
 # First, a client whose header carries another digest than its core's, which must stop before the
-# core writes anything. Then the scenarios, each for a player whose folder is named in more than
+# core writes anything. On Linux, env.sh's player_join, which must not take a join an earlier run
+# left in its log for its player's. Then the scenarios, each for a player whose folder is named in more than
 # ASCII: a clean visit, a visit over a slow and lossy link, on Windows one whose APPDATA is named so,
 # a join the server declines, a full server, a server whose key changed, which the client refuses, a player whose
 # key others may read, who is told how to mend it (not on Windows), and two abrupt ends that the
@@ -53,7 +54,7 @@ logged_key() { tr -d '\r' < "$1" | sed -n 's/^key //p'; }
 # server_log and server_addr.
 start_server() {
     server_log=$run_dir/server-$1.log
-    server_log_fresh "$server_log"
+    log_fresh "$server_log"
     server_key=$(server_data "$server_log")
     # shellcheck disable=SC2086 # the runner is a command line or empty
     timeout 60 $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
@@ -110,6 +111,29 @@ said=$(tr -d '\r' < "$mismatch_log")
 [ "$said" = "the core's header carries a different digest from this program's (result 8)" ] \
     || { echo "FAIL: a client with another digest did more than say so:" >&2; cat "$mismatch_log" >&2; exit 1; }
 echo "ok: another digest stops the client first"
+
+# player_join (env.sh) returns once its player has joined, not on a `joined:` line an earlier run
+# left in the log: the log holds a join, and the player, a stand-in for the client, starts a second
+# late, as its path is found then, which the background command expands before it opens the log.
+# Run once, on Linux, as player_join starts the Linux client.
+if [ "$variant" = linux ]; then
+    stale_log=$run_dir/client-stale.log
+    late_player=$run_dir/late-player
+    printf '%s\n' '#!/bin/sh' 'echo "joined: late"' 'exec sleep 30' > "$late_player"
+    chmod +x "$late_player"
+    echo "joined: stale" > "$stale_log"
+    # A subshell, so that its stand-in client and its address stay its own, and its player is
+    # stopped as it exits.
+    # shellcheck disable=SC2329,SC2034 # player_join calls client_binary and reads address
+    (
+        client_binary() { sleep 1; echo "$late_player"; }
+        address=127.0.0.1:9
+        player_join "$stale_log" 60 "$base"
+        [ "$(cat "$stale_log")" = "joined: late" ] \
+            || { echo "FAIL: player_join returned before its player joined:" >&2; cat "$stale_log" >&2; exit 1; }
+    )
+    echo "ok: a stale join is not a join"
+fi
 
 visit clean --ticks 10
 [ -s "$(player clean)/player.key" ] || { echo "FAIL: no key in $(player clean)" >&2; exit 1; }

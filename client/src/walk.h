@@ -1,6 +1,7 @@
 #ifndef MORK_CLIENT_WALK_H
 #define MORK_CLIENT_WALK_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "mork_core.h"
@@ -35,6 +36,9 @@ typedef struct Walk {
     float pitch_turns;
     /* How fast the keys turn the player, in turns a second; from the content. */
     float turn_rate;
+    /* How far the movement keys push, as a share of the way: 1 at the keyboard, which pushes them all
+       the way; less walks slower, as a scripted player that walks rather than runs is driven. */
+    float pace;
     /* The last server tick an input was sent for. */
     uint64_t sent_for;
     /* The block to break or place that the next input carries, while `building`. */
@@ -42,7 +46,18 @@ typedef struct Walk {
     bool building;
 } Walk;
 
+/* A walk with no key held, facing +z and looking level, turning at `turn_rate` turns a second and
+   pushing the movement keys all the way. */
+void walk_init(Walk *walk, float turn_rate);
+
 void walk_key(Walk *walk, WalkKey key, bool down);
+
+/* The key a name names, as a scripted player's keys are given: forward, back, left, right,
+   turn-left, turn-right, pitch-up, pitch-down, jump. False when it names none. */
+bool walk_key_named(const char *name, size_t length, WalkKey *key);
+
+/* Sets how far the movement keys push (`pace`) to `share` of the way, held within 0 to 1. */
+void walk_pace(Walk *walk, float share);
 
 /* Sets the pitch to `turns` above level, held within `WALK_PITCH_LIMIT_TURNS`. */
 void walk_pitch(Walk *walk, float turns);

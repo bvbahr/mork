@@ -175,7 +175,7 @@ static void init(void)
         sapp_quit();
         return;
     }
-    app.walk.turn_rate = app.settings.turn_rate;
+    walk_init(&app.walk, app.settings.turn_rate);
     dig_script(&app.dig, &app.walk, app.options.break_every, app.options.place_every);
     /* The session's table holds the crowd and the other players. */
     app.settings.session.actors = crowd + remotes;
@@ -701,9 +701,9 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (!options_parse(&app.options, argc, argv, DEFAULT_CRASH_LOG)) {
         exit(2);
     }
-    /* The window's player pitches by its keys, so a pitch given on the command line would be lost. */
-    if (app.options.pitch_given) {
-        fprintf(stderr, "--pitch is the headless client's\n");
+    /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost. */
+    if (app.options.walks) {
+        fprintf(stderr, "--pitch, --hold and --pace are the headless client's\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);
