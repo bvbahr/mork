@@ -39,6 +39,14 @@ fn voxel_of(at: &MorkPosition) -> [i32; 3] {
     metres(at).map(|metres| (metres / voxel()).floor() as i32)
 }
 
+/// The voxels over flat ground a scenario clears for a player, a few more than it is tall.
+fn headroom() -> i32 {
+    // A player is a few voxels tall.
+    #[allow(clippy::cast_possible_truncation)]
+    let tall = (f64::from(support::player_habitus().height) / voxel()).ceil() as i32;
+    tall + 2
+}
+
 fn join(server: &Server) -> ScriptedClient {
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
@@ -68,10 +76,12 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     assert_eq!(metres(&start.position), metres(&spawned.position), "the player moved from where it spawned");
     assert!(start.grounded != 0 && start.velocity[1] == 0.0, "a player on the ground has no vertical speed");
 
-    // A wall across the way ahead, a voxel thick, from below the feet to above the head.
+    // A wall across the way ahead, a voxel thick, from below the feet to above the head, over
+    // ground made flat up to it, so that the player meets its face rather than a slope past it.
     let radius = f64::from(support::player_habitus().radius);
     let [vx, vy, vz] = voxel_of(&start.position);
     let wall_z = vz + 8;
+    support::level(&server, vx + WALL_X.start()..=vx + WALL_X.end(), vz - 1..=wall_z, vy - 1, headroom());
     let wall: Vec<VoxelPos> = WALL_X.flat_map(|x| WALL_Y.map(move |y| VoxelPos::new(vx + x, vy + y, wall_z))).collect();
     support::fill(&server, &wall, support::lamp());
 
@@ -107,15 +117,12 @@ fn a_player_walks_up_a_ledge_of_a_voxel_and_stands_on_it() {
     // the step up is the slab's alone.
     let [vx, vy, vz] = voxel_of(&start.position);
     let face = vz + 8;
-    // A player is a few voxels tall.
-    #[allow(clippy::cast_possible_truncation)]
-    let headroom = (f64::from(support::player_habitus().height) / voxel()).ceil() as i32 + 2;
     support::level(
         &server,
         vx - LEDGE_SIDE - 1..=vx + LEDGE_SIDE + 1,
         vz - 1..=face + LEDGE_DEPTH + 1,
         vy - 1,
-        headroom,
+        headroom(),
     );
     let ledge: Vec<VoxelPos> = (vx - LEDGE_SIDE..=vx + LEDGE_SIDE)
         .flat_map(|x| (face..face + LEDGE_DEPTH).map(move |z| VoxelPos::new(x, vy, z)))
