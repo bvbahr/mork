@@ -11,6 +11,9 @@ refs:
   - core/src/movement.rs#stand
   - core/src/world/store.rs#ChunkStore::topmost_below_seeded
   - core/src/world/store.rs#ChunkStore::seed_top
+  - server/src/actors.rs#search_columns
+  - server/src/sim.rs#Sim::admit
+  - server/src/gate.rs#Full::Walled
 ---
 
 # D-2A5WZM4ZFZPHHUAU The eye height is shared body geometry, and seats spawn in spaced columns
@@ -19,12 +22,13 @@ refs:
 The client's camera reads the eye height, but it sits in the habitus that server and client must share.
 
 ## Decision
-The eye height is part of each actor kind's peer-shared habitus, and seats spawn in columns spaced by a content value along x (0 lets scenarios stack them).
+The eye height is part of each actor kind's peer-shared habitus, and seats spawn in columns spaced by a content value along x (0 lets scenarios stack them). A seat whose column has no room for the player's box over its ground stands in the nearest column along x with room, up x first, no farther than the box's width and short of half way to the next seat's column; a join that finds none tries the next vacant seat, and is declined only when none has room.
 
 ## Why
-The eye height is body geometry: the server measures dig and place reach from the eyes, and prediction needs one habitus on both sides. Spacing by seat is deterministic and needs no search for a column.
+The eye height is body geometry: the server measures dig and place reach from the eyes, and prediction needs one habitus on both sides. Spacing by seat is deterministic and needs no search for a column. The fallback search is bounded by content already there (the box, the spacing), so it costs a few columns at most and no two seats meet; trying the next vacant seat keeps one walled seat from closing the server to new players (owner 2026-12-10, walled-seat-0: next-seat); declining is the only answer that never places a player in rock (owner, pillar-fallback: next-column, "as long as we don't place them inside a block").
 
 ## Consequences
 - Changing the eye height changes the full digest, so server and client must agree on it.
-- A spawn column is a function of the seat, not of what stands there. Since task/spawn-standing (2026-12-10) a new player stands on the highest solid ground over the columns its box covers, buildings and edits included, with headroom for its box, found at the join: it never lands in solid ground nor falls to its first footing, except where no covered column has room for its box, as under a pillar to the world's top, where it stands on the world's floor whatever is there, pending the owner's pillar-fallback. Which surface to stand on, and what a column walled to the world's top does, are open owner calls (drive-calls/2026-12-10-spawn-fetch).
+- A spawn column is a function of the seat, not of what stands there. Since task/spawn-standing (2026-12-10) a new player stands on the highest solid ground over the columns its box covers, buildings and edits included, with headroom for its box, found at the join: it never lands in solid ground nor falls to its first footing. A spawn column is a function of the seat unless the seat's column is walled to the world's top: then the nearest column with room within the seat's search; a seat with none stays vacant and the join takes the next vacant seat with room, or is declined when no vacant seat has any (told as ServerFull), at most capacity.players searches (task/spawn-next-column). Which surface to stand on stays the highest (owner, spawn-fetch: keep-highest, revisit in a real world).
+- A walled seat costs a search per vacant seat tried, about 1.5 ms each in a loaded debug build; its bound under the tick budget is B-YIFTV4QNLUXLC2ON's.
 - The eye height is no longer free tuning for a kind drawn as a doll: it must lie within 1 cm of the doll's standing eye, or the kind fails at load (2026-12-08, slice/avatar).
