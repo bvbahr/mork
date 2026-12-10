@@ -551,7 +551,7 @@ mod tests {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).map(drop)

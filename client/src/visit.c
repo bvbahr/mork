@@ -380,6 +380,8 @@ void visit_step(Visit *visit)
     case VISIT_JOIN:
         if (view->state == MorkConnState_Connected) {
             visit->joined = true;
+            /* The join's time, its content stage and any fetch in it, less a question of trust's wait. */
+            report_mark("connect-to-joined", visit->connect_ns);
             visit_log_show(&visit->log, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; the ticks asked for take the time they take. */
             if (view->server_tick_hz > 0) {
