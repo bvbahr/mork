@@ -10,6 +10,7 @@ success_criteria:
   - the CPU never-darker test over fine and coarse faces and actors' bodies passes; by day a glowstick adds light only where brighter than the sky; actors in a cave are as dark as the cave
   - no heap across steady pumps while carriers move, nor across a load, a release and the workers' completions
   - shots by night with and without the glowstick, an actor in a cave among them, linked through dert; PLAN §3's perf line measured on the reference machine, interleaved with main (L-OKVYIDJNZLCOUX5O), the light jobs' worker share with carriers walking among it; CI green on both jobs
+awaiting: owner
 ---
 
 # task/glow-shade
@@ -29,9 +30,7 @@ Out: the C API over the slots (task/glow-draw, criterion 1); the GPU never-darke
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the lead: with seven carriers in view the light loop is still over terrain's share after the cheap cut, colour runs and tile binning (Evidence, "the light loop"), because in walkers every light's reach covers the whole picture: binning, as PLAN §3 names it, cannot shed lights a fragment is within reach of. What would: merging the lights of one colour that overlap into one grid on the CPU when a slot is published (one light's reads a fragment however many carry; the pooled copies merge by max as they pool), a change to DESIGN part 3's mirror that is the lead's or the owner's to call. Parked: tile binning on the local branch task/glow-shade-tiles (55e8af3c and an experiment on it), not merged here as it bought nothing measured. The fix for a crowd (merging, a cap, or the bound accepted for now) goes to the owner as a sheet: none of it is started. Done since: the cave sets' way in, the frame thread's gap traced, the third build, PLAN §3's other numbers and the suite (Evidence).
+Held for the owner: crowd-fix on drive-calls/2026-12-10-glow-crowd.ask.json (dert shelf): merge overlapping same-colour lights on the CPU, draw only the nearest few, or ship with the bound recorded. Seven carriers in view: GPU p99 18-19 ms of 14; one carrier: within main's spread. Tile binning parked on task/glow-shade-tiles. Everything else done (cave shots, frame-thread trace, PLAN §3 numbers, suite).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
