@@ -263,7 +263,7 @@ MORK_DISPLAY=:0 scripts/bundle-run.sh trial-actors     # likewise trial-view; tr
 ```
 
 After each trial trial.sh rewrites one archive, `out/trials-<host>-<name>.tar.gz`, holding `out/run/trials`
-and the bundle's `provenance`, and prints its path. The owner sends that file back (C6); on rob1
+and the bundle's `provenance`, and prints its path and size. The owner sends that file back (C6); on rob1
 `harness trial hold`, which deploy's `harness logs-hold` runs too, requires each counted rung run's stamp to be
 there and verify, and checks every other stamp but those the report says were void or capped by memory, which
 counted as no measurement (trial/mod.rs `evidence`); a malformed report is refused, and the provenance's checksums name the
@@ -431,6 +431,6 @@ Each with options and a recommendation; the lead Fable-checks them before they g
   stopping when the script falls behind the frame (its p99 above one refresh) or the main thread's UI passes
   3 ms. **Recommended: (a)**, with (b)'s rule proposed in B-XEFJ for when a screen works every frame.
 - **C6, how the owner's report comes back.** (a) Hand-run from a dert-linked bundle archive; after each trial the
-  driver rewrites the results archive and prints its path, and the owner sends it by scp to a folder on rob1
+  driver rewrites the results archive and prints its path and size, and the owner sends it by scp to a folder on rob1
   that the host's config names. (b) The owner gives agent1 ssh to their machine and it becomes a deploy target.
   **Recommended: (a)**, as the owner asked to run them; (b) later if repeated runs make it worth it.

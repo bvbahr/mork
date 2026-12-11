@@ -56,7 +56,7 @@ Awaiting the owner: whether the bundle archive's size and the results archive's 
 - The sheet, its recommendations checked by pi (anthropic/claude-fable-5-2; both held, with facts corrected: the debug share now measured, the archive's contents, the bound on the rung runs, the all-trials estimate): http://10.11.1.21:8765/_/s/4gvcswbn5k; the check's findings: http://10.11.1.21:8765/_/s/acelmbkrnk
 - measure-test.sh holds the size on the line (the trial-from-a-bundle case); `mise x -- scripts/measure-test.sh` passes.
 - At 2197ef79 on gpc21: env -u MORK_OUT mise run check exit 0 (21 s of 60); mise run test exit 0 (83 s of 151, unmeasured, the build host)
-- CI: the lead's run on this branch's tip (placeholder)
+- CI 48787745429 passed on the branch tip 597b4e79, linux and windows.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
