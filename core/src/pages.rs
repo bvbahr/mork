@@ -117,12 +117,8 @@ impl<'a> PageList<'a> {
         let mut after = NO_PAGE;
         for page in pages {
             let sector = self.sectors.get_mut(at);
-            let next = if after == NO_PAGE { sector.first } else { self.next[after as usize] };
-            if after == NO_PAGE {
-                sector.first = page;
-            } else {
-                self.next[after as usize] = page;
-            }
+            let link = if after == NO_PAGE { &mut sector.first } else { &mut self.next[after as usize] };
+            let next = std::mem::replace(link, page);
             sector.pages += 1;
             (self.previous[page as usize], self.next[page as usize]) = (after, next);
             if next != NO_PAGE {
@@ -171,7 +167,8 @@ impl<'a> PageList<'a> {
             if next != NO_PAGE {
                 self.previous[next as usize] = previous;
             }
-            sector.pages -= 1;
+            // A page hidden under another sector's chunk would otherwise unlink unseen.
+            sector.pages = sector.pages.checked_sub(1).expect("the pages hidden were live in their chunk's sector");
             self.live -= 1;
             // Its memory goes back to the workers; the client must not read it.
             if self.copy[page as usize] == Copying::Due {
@@ -275,10 +272,9 @@ mod tests {
     #[test]
     fn the_live_pages_stay_grouped_by_sector_through_churn() {
         const SESSION_PAGES: u32 = 512;
-        const SPAN: i32 = 10;
-        let chunks: Vec<ChunkPos> = (0..48)
-            .map(|at| ChunkPos::new(at % SPAN - SPAN / 2, (at / 3) % 7 - 4, (at * 7) % SPAN - SPAN / 2))
-            .collect();
+        // A grid of chunks 3 apart from -5 to 4, so that sectors hold one chunk or several.
+        let chunks: Vec<ChunkPos> =
+            (0..48).map(|at| ChunkPos::new(at % 4 * 3 - 5, at / 4 % 3 * 3 - 4, at / 12 * 3 - 5)).collect();
         let mut block = OwnedBlock::new(64 * 1024);
         let held = u32::try_from(chunks.len()).expect("small");
         let mut list = PageList::new(&block.arena(), SESSION_PAGES, held).expect("room");
@@ -364,5 +360,30 @@ mod tests {
                 assert_eq!(view.next_live[pair[0] as usize], pair[1], "a mesh's pages sit together");
             }
         }
+        let sectors = view.sectors.to_vec();
+        for (at, sector) in sectors.iter().enumerate() {
+            let place = u32::try_from(at).expect("small");
+            assert_eq!(list.sector_at.get(key_of(sector.low)), Some(place), "the table finds each sector's place");
+        }
+    }
+
+    /// As many sectors as chunks held fit, and emptying them in any order keeps the table's places.
+    #[test]
+    fn the_sectors_fill_to_the_chunks_held_and_empty_again() {
+        let mut block = OwnedBlock::new(ROOM);
+        let mut list = PageList::new(&block.arena(), PAGES, CHUNKS).expect("room");
+        let apart = |at: u32| ChunkPos::new(i32::try_from(at).expect("small") * SECTOR_CHUNKS - 8, -1, 5);
+        let mut chunk_of = vec![None; PAGES as usize];
+        for page in 0..CHUNKS {
+            list.show(apart(page), [page]);
+            chunk_of[page as usize] = Some(apart(page));
+        }
+        assert_eq!(list.view().sectors.len(), CHUNKS as usize);
+        for page in [1, 3, 0, 2] {
+            list.hide(apart(page), [page]);
+            chunk_of[page as usize] = None;
+            holds_the_contract(&mut list, &chunk_of, &[]);
+        }
+        assert_eq!(list.view().sectors, []);
     }
 }

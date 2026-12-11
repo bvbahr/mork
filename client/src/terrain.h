@@ -18,11 +18,10 @@
    and of the headers (terrain_cull.h), so the terrain last uploaded is still culled for a moving
    camera once the session has ended. What terrain costs the GPU follows the slots it lists, which
    is why it lists runs rather than pages, and the fragments it shades, which is why it lists the
-   nearest pages first. The
-   vertex shader makes each quad's four vertices from its packed words, placed relative to the
-   camera's chunk, so precision never falls off with distance from the world's origin; a page's
-   slots past its quad count draw nothing. GL only for now: the shaders are GLSL
-   4.3, which storage buffers need. */
+   nearest pages first. The vertex shader makes each quad's four vertices from its packed words,
+   placed relative to the camera's chunk, so precision never falls off with distance from the
+   world's origin; a page's slots past its quad count draw nothing. GL only for now: the shaders
+   are GLSL 4.3, which storage buffers need. */
 
 /* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms but the
    sky's (`SkyUniforms`), laid out as it takes them. */
@@ -38,7 +37,6 @@ typedef struct TerrainLight {
 } TerrainLight;
 
 typedef struct TerrainRenderer {
-    uint32_t page_count;
     /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
        written to and copied from. */
     sg_buffer quads;

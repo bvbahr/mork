@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-constexpr uint32_t FACINGS_MASK = (1u << MORK_FACES) - 1;
 constexpr float CHUNK_METRES = (float)MORK_CHUNK_EDGE_METRES;
 
 bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks)
@@ -60,6 +59,14 @@ bool terrain_cull_take(TerrainCull *cull, const MorkTerrain *terrain)
                 (unsigned)terrain->live_count);
         return false;
     }
+    /* The renderer copies the changed pages' quads by these numbers too (terrain_upload). */
+    for (uint32_t at = 0; at < terrain->dirty_count; at++) {
+        if (terrain->dirty[at] >= cull->page_count) {
+            fprintf(stderr, "terrain: the core lists page %u changed, past its %u\n", (unsigned)terrain->dirty[at],
+                    (unsigned)cull->page_count);
+            return false;
+        }
+    }
     for (uint32_t at = 0; at < terrain->dirty_count; at++) {
         size_t header = (size_t)terrain->dirty[at] * TERRAIN_HEADER_INTS;
         memcpy(&cull->page_headers[header], &terrain->page_headers[header], TERRAIN_HEADER_INTS * sizeof(int32_t));
@@ -75,10 +82,30 @@ bool terrain_cull_take(TerrainCull *cull, const MorkTerrain *terrain)
 
 /* Where the chunk `chunks` chunks along an axis from the eye's begins, from an eye `offset` metres
    into its own. The edge is a power of two, so the product is exact and the one rounding is the
-   subtraction's, fused or not: every box the cull tests has its corners from this one rounding. */
-static float chunk_start(int32_t chunks, float offset)
+   subtraction's, fused or not: every box the cull tests has its corners from this one rounding.
+   The chunks are counted in 64 bits, as a broken view's positions may lie anywhere. */
+static float chunk_start(int64_t chunks, float offset)
 {
     return (float)chunks * CHUNK_METRES - offset;
+}
+
+void terrain_chunk_box(const MorkPosition *eye, const int32_t chunk[3], float low[3], float high[3])
+{
+    for (int axis = 0; axis < 3; axis++) {
+        low[axis] = chunk_start((int64_t)chunk[axis] - eye->chunk[axis], eye->offset[axis]);
+        high[axis] = low[axis] + CHUNK_METRES;
+    }
+}
+
+/* The high corner is the last chunk's, as its box has it, never the low corner plus the sector's
+   edge, which rounds at another magnitude and can fall short of the last chunk's. */
+void terrain_sector_box(const MorkPosition *eye, const int32_t sector[3], float low[3], float high[3])
+{
+    for (int axis = 0; axis < 3; axis++) {
+        int64_t first = (int64_t)sector[axis] - eye->chunk[axis];
+        low[axis] = chunk_start(first, eye->offset[axis]);
+        high[axis] = chunk_start(first + MORK_SECTOR_CHUNKS - 1, eye->offset[axis]) + CHUNK_METRES;
+    }
 }
 
 /* The facings, as bits by face, of the faces in a box from `low` to `high` around the eye that may
@@ -112,7 +139,7 @@ static uint32_t list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERR
         const int32_t *header = &cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS];
         uint32_t facings = (uint32_t)header[3] >> MORK_PAGE_COUNT_BITS;
         for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
-            if ((facings >> (run * MORK_FACES) & FACINGS_MASK & facing) != 0) {
+            if ((facings >> (run * MORK_FACES) & TERRAIN_FACINGS_MASK & facing) != 0) {
                 cull->drawn_runs[count++] = page * TERRAIN_PAGE_RUNS + run;
             }
         }
@@ -129,9 +156,9 @@ static uint32_t list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERR
    A sector rejected must hold no page the page's own test would see, or terrain would go missing.
    The test of a box is monotone in its corners, so it is enough that every page's box lies inside
    its sector's as rounded: the sector's low corner is its lowest chunk's, and its high corner its
-   last chunk's, each by `chunk_start` as a page's is, never the low corner plus the sector's edge,
-   which rounds at another magnitude and can fall short of its last page's. Both boxes go through
-   the one `frustum_may_see`, so the two tests round alike. The core's word that each page's chunk
+   last chunk's, each by `chunk_start` as a page's is (terrain_sector_box). Both boxes go through
+   the one `frustum_may_see`, compiled apart in camera_view.c, so the two tests round alike; were it
+   inlined into both, each call could contract its arithmetic differently. The core's word that each page's chunk
    lies in its sector (MorkTerrain) is what makes this hold; the walk is bounded by the counts
    whatever the chains hold, so a core that broke it could list wrong runs but never write past the
    lists. */
@@ -139,19 +166,14 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
 {
     Frustum frustum;
     camera_frustum(camera, aspect, &frustum);
-    const int32_t *eye = camera->eye.chunk;
-    const float *offset = camera->eye.offset;
+    const MorkPosition *eye = &camera->eye;
     /* How many pages lie in the rings nearer than each, then where the next of each ring goes. */
     uint32_t starts[TERRAIN_RINGS + 1] = { 0 };
     uint32_t seen = 0, examined = 0;
     for (uint32_t at = 0; at < cull->sector_count; at++) {
         const MorkTerrainSector *sector = &cull->sectors[at];
         float low[3], high[3];
-        for (int axis = 0; axis < 3; axis++) {
-            int32_t first = sector->low[axis] - eye[axis];
-            low[axis] = chunk_start(first, offset[axis]);
-            high[axis] = chunk_start(first + MORK_SECTOR_CHUNKS - 1, offset[axis]) + CHUNK_METRES;
-        }
+        terrain_sector_box(eye, sector->low, low, high);
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
         }
@@ -167,17 +189,16 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
             const int32_t *header = &cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS];
             if (chunk == nullptr || memcmp(header, chunk, 3 * sizeof *header) != 0) {
                 chunk = header;
-                ring = 0;
-                for (int axis = 0; axis < 3; axis++) {
-                    int32_t chunks = header[axis] - eye[axis];
-                    low[axis] = chunk_start(chunks, offset[axis]);
-                    high[axis] = low[axis] + CHUNK_METRES;
-                    uint32_t across = (uint32_t)(chunks < 0 ? -chunks : chunks);
-                    ring = across > ring ? across : ring;
-                }
+                terrain_chunk_box(eye, header, low, high);
                 chunk_seen = frustum_may_see(&frustum, low, high);
+                uint64_t farthest = 0;
+                for (int axis = 0; axis < 3; axis++) {
+                    int64_t chunks = (int64_t)header[axis] - eye->chunk[axis];
+                    uint64_t across = (uint64_t)(chunks < 0 ? -chunks : chunks);
+                    farthest = across > farthest ? across : farthest;
+                }
                 /* The last ring catches every page past it (TERRAIN_RINGS). */
-                ring = ring < TERRAIN_RINGS ? ring : TERRAIN_RINGS - 1;
+                ring = farthest < TERRAIN_RINGS ? (uint32_t)farthest : TERRAIN_RINGS - 1;
                 facing = facing_eye(low, high);
             }
             if (chunk_seen) {

@@ -13,8 +13,12 @@
    terrain last taken is still culled for a moving camera once the session has ended. */
 
 /* The runs of a page, and the ints of its header: its chunk's position, and its quad count with its
-   runs' facings above it. */
-enum { TERRAIN_PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS, TERRAIN_HEADER_INTS = 4 };
+   runs' facings above it, a run's facings in the bits of this mask. */
+enum {
+    TERRAIN_PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS,
+    TERRAIN_HEADER_INTS = 4,
+    TERRAIN_FACINGS_MASK = (1 << MORK_FACES) - 1,
+};
 
 /* How many rings of chunks around the camera's own culling orders the pages by: ring n holds the
    chunks n chunks from the camera's along the axis they are farthest along. They reach as far as
@@ -62,6 +66,12 @@ void terrain_cull_shutdown(TerrainCull *cull);
    after saying why on stderr and copying nothing, when its counts are past what the copy was made
    for or do not add up. */
 bool terrain_cull_take(TerrainCull *cull, const MorkTerrain *terrain);
+
+/* The box around `eye` of the chunk `chunk`, and of the sector whose lowest chunk is `sector`, as
+   the cull tests them: every chunk's box lies inside its sector's as rounded, which the tests hold
+   it to. */
+void terrain_chunk_box(const MorkPosition *eye, const int32_t chunk[3], float low[3], float high[3]);
+void terrain_sector_box(const MorkPosition *eye, const int32_t sector[3], float low[3], float high[3]);
 
 /* Lists in `drawn_runs` the runs of the live pages whose chunk `camera` may see in a picture
    `aspect` times as wide as it is tall and that hold a face that may point at it, nearest ring of

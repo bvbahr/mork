@@ -1202,17 +1202,18 @@ impl CoreApi {
         let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         let (page_count, (headers, pages)) = (replica.page_count(), replica.page_regions());
         let view = replica.pages();
-        let count = |list: &[u32]| u32::try_from(list.len()).expect("pages are u32");
+        // Each count is at most the session's pages or chunks held, both u32.
+        let count = |count: usize| u32::try_from(count).expect("the session's capacities are u32");
         Ok(MorkTerrain {
             page_count,
             page_headers: headers.cast::<i32>(),
             pages: pages.cast::<u32>(),
             dirty: view.dirty.as_ptr(),
-            dirty_count: count(view.dirty),
+            dirty_count: count(view.dirty.len()),
             sectors: view.sectors.as_ptr(),
-            sector_count: u32::try_from(view.sectors.len()).expect("the chunks held are u32"),
+            sector_count: count(view.sectors.len()),
             next_live: view.next_live.as_ptr(),
-            live_count: u32::try_from(view.live_count).expect("pages are u32"),
+            live_count: count(view.live_count),
         })
     }
 
