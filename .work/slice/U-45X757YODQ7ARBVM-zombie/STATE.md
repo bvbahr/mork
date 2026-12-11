@@ -74,6 +74,7 @@ awaiting the owner's sheet drive-calls/2026-12-11-zombie/2026-12-11-zombie.ask.j
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Design reviewed in five rounds by the review model (verdicts in the session scratchpad, U-45X757YODQ7ARBVM-verify{,2..5}.md); the close-out check: ready to code task 1 once the owner answers questions 1-4
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
