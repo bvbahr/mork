@@ -10,3 +10,4 @@ Two ways of one thing: the scenarios store is named by host config (MORK_SCENARI
 
 ## Notes
 Options: (a) both through `dert shelf`, each in its folder, the variable only an override (recommended: no host config to keep in step with where dert puts the shelf); (b) both named by host config, failing when unset. For the next owner sheet (task/size-trend).
+- On the owner's sheet drive-calls/2026-12-11-limits-set (shelf-store).

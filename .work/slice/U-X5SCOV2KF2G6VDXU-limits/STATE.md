@@ -29,7 +29,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Held for the owner: the proposed limits (Evidence, the last line) are theirs to set, as D-CBCY4M2MH23FPM7A records the view distance and the players as the owner's; the evidence is the comparisons (/scratch/agent1/mork/U-X5SCOV2KF2G6VDXU/compare-*.md) and the 160 m runs. Then the lead deletes the bundle and the results archives from files.lan, and the slice's finalize
+Held for the owner: the proposed limits are on drive-calls/2026-12-11-limits-set (actors, view, players). Then the lead deletes the bundle and the results archives from files.lan, and the slice's finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
