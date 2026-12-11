@@ -32,8 +32,14 @@
       "kpi": "world.generation", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["generation.work.p99"],
       "each_phase": true
     },
-    { "kpi": "world.steady", "limit_kbit": 256, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["walk.steady", "stand.busiest"] },
-    { "kpi": "world.burst", "limit_kbit": 8000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["peak", "build.busiest"] },
+    {
+      "kpi": "world.steady", "limit_kbit": 256, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["walk.steady", "stand.busiest", "roof.clean.steady", "roof.lossy.steady"]
+    },
+    {
+      "kpi": "world.burst", "limit_kbit": 8000, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["peak", "build.busiest", "roof.clean.burst", "roof.lossy.burst"]
+    },
     { "kpi": "world.edit_drawn", "limit_count": 4, "ref": "D-RST3TMLDWCF77PJZ", "figures": ["viewer.edit_drawn.frames"] },
     { "kpi": "world.steps_stalled", "limit_count": 0, "ref": "D-4CXQJOFPTWSCCYRH", "figures": ["walk.steps_stalled"] }
   ],

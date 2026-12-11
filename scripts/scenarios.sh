@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The measured scenarios (D-XZPKTZAKR3B25SHE), `scenarios.sh <all|world>`: the world scenario, a server
-# and its crowd and viewer in one process (world.sh's `scenario::world`), then, for all, the drawn
+# and its crowd and viewer in one process, then the roof's worlds, a server each on a clean and a
+# lossy link (world.sh's `scenario::world`), then, for all, the drawn
 # pair, a whole visit's frames without the wait on the refresh (frame-unsynced.sh) and the UI's screen
 # (ui-screen.sh). Each part runs under a stamp of its own and goes through the gate as its script
 # does; a part that does not pass ends the run with its status, so a void part voids the run (exit 3)

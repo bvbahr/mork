@@ -514,7 +514,7 @@ Not reached into (R1-15, R1-17):
 - **The cap delays attribution and finalize.** A day's bisect takes about five midpoints, so attribution can take two or three days, and a unit's own measured run can wait a day. The lead orders units' claims first; if the delay bites, the owner raises the cap (question 6).
 - **`DECLINE_PATIENCE` fires on a starved runner.** It is a constant in core, so it moves to the content if it does.
 - **The daily run is skipped** (the lock busy past the quiet-wait, or the cap reached). The next day's run covers the range, since the cursors did not move, and the overarching review sees how far main's head is past each scenario's cursor.
-- **Budgets go unguarded between steps.** `world::crowd` and `world::viewer` carry the release-only asserts until step 6 judges the same budgets, so they hold whenever `world` is deployed, as today (R2-9). After step 6 the roof's rates are the one budget no measured run gives, as the scenario has no roof phase, until task/roof-phase (U-OA7MLCV5IOAJXYP6) adds one (the owner's call, PLAN, risks).
+- **Budgets go unguarded between steps.** `world::crowd` and `world::viewer` carry the release-only asserts until step 6 judges the same budgets, so they hold whenever `world` is deployed, as today (R2-9). Step 6 left the roof's rates to no measured run, as the scenario had no roof phase; task/roof-phase (U-OA7MLCV5IOAJXYP6) added one at the owner's call, and `roof.<link>.burst|steady` are judged in `scenario::world` (PLAN, risks).
 
 ## Open questions for the owner
 

@@ -436,6 +436,16 @@ pub mod tests {
         let said = judged_logs(&desk.replace("figure desk.missed_ticks 0 ticks\n", ""), &frame).unwrap_err();
         assert!(said.contains("phase desk gives none of world.missed_ticks's figures"), "{said}");
         assert!(judged_logs(&desk, &frame).is_ok(), "the desk's p95 holds its tick");
+        let roof = world_log(500, 0, 80) + "figure roof.clean.ticks 220 ticks\nfigure roof.clean.tick.cpu.p95 900 us\n";
+        let said = judged_logs(&roof, &frame).unwrap_err();
+        assert!(
+            said.contains("phase roof.clean gives none of world.missed_ticks's figures"),
+            "a phase named in two parts: {said}"
+        );
+        let roof = roof + "figure roof.clean.missed_ticks 0 ticks\n";
+        let held = judged_logs(&roof, &frame).unwrap().held;
+        let tick = held.iter().find(|held| held.kpi == "world.tick").unwrap();
+        assert!(tick.figures.contains_key("roof.clean.tick.cpu.p95"), "{tick:?}");
         let in_pages = world_log(500, 0, 80).replace("walk.missed_ticks 0 ticks", "walk.missed_ticks 0 pages");
         assert!(judged_logs(&in_pages, &frame).unwrap_err().contains("not judged in"), "no count but listed units");
     }

@@ -29,7 +29,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Awaiting the owner: run the actors trial (and trial-view; trial-players needs no display) on your Linux desktop from the bundle `mise run bundle` stamped with commit 85ccf750cb (mork-bundle-85ccf750cb.tar.gz, in the build host's build folder of that checkout; scp it; dert serves no .gz, B-DESVNV74LLHNZ2MQ): tar -xzf it, cd in, MORK_DISPLAY=:0 scripts/bundle-run.sh trial-actors; send back out/trials-<host>-<name>.tar.gz. Then: harness trial hold, harness trial compare against the reference machine's report, and the answers on drive-calls/2026-12-10-trials.
+Awaiting the owner: the actors trial (and trial-view, trial-players) on their Linux desktop from the bundle at 85ccf750cb, rebuilt 2026-12-11 and served at http://files.lan/gpc21/agent1/mork/mork-bundle-85ccf750cb.tar.gz (delete it once results are in); asked on drive-calls/2026-12-11-limits-trials (dert shelf), with the feel question. Then: harness trial hold, harness trial compare against the reference machine's report, and the answers on drive-calls/2026-12-10-trials.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
