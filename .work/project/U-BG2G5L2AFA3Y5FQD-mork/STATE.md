@@ -382,3 +382,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: slice/devtools opened from the owner's proposal (F12 devtools panel, flight and noclip, debug on until BETA but in playtest builds); queued for the next free slot after review 38
 - 2026-12-11 drive: overarching review 38 (cd11ae18..3a8cfb16): 0 Must, 5 Should, 5 Nit; review-overarching-2026-12-11d.md; fixes to fix/review-38, its counted suite run taken, one owner call (records-only merges and the count)
 - 2026-12-11 drive: slice/devtools' design merged (records); its sheet carries review 38's and first-frame's calls too (one sheet a pass); task/devtools-tracer opened, server half started
+- 2026-12-11 drive: review 38's counted suite run on the measuring host, 3a8cfb16: 130 s of 151, 3.7 % other CPU, powersave, lock held; review-overarching-2026-12-11d-suite-measured.md (finding 4 answered)
