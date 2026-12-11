@@ -1182,7 +1182,7 @@ mod tests {
         ];
         const GATHERED_TERRAIN_GLSL: [&str; 6] = [
             "float level = max(max(sky_level, v_light.y), carried);",
-            "light *= tint / most;",
+            "hue = tint / most;",
             "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
             "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
             "run = max(run, level);",
