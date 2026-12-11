@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-08
 read_if:
   - you add an actor kind, or a value of how an actor moves, how large it is, or where it sees and reaches from

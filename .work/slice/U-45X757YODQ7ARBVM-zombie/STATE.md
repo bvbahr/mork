@@ -63,7 +63,6 @@ Out:
 
 
 ## Next
-Task 1 steps 4-8 (server light inputs, mobs and hunt, night phases, hunt phase and client, play) to the coder as the next task unit, on main after 5dd55a9c.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
