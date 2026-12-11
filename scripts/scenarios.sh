@@ -4,7 +4,10 @@
 # lossy link (world.sh's `scenario::world`), then, for all, the drawn parts, a whole visit's frames
 # without the wait on the refresh (frame-unsynced.sh), the frames of the eight players the server is
 # sized for, all eight in view, then from the eyes of one of them with only its own body in view
-# (frame-players.sh), and the UI's screen (ui-screen.sh). Each part runs under a stamp of its own and
+# (frame-players.sh), and the UI's screen (ui-screen.sh). The unsynced frame part, which judges the
+# first frame, follows the world, which draws nothing, so its client meets the GPU cold, as that
+# budget counts it (D-CBCY4M2MH23FPM7A), where a part that follows a drawn one may meet it awake; each
+# client's log says how it met it (env.sh's gpu_power). Each part runs under a stamp of its own and
 # goes through the gate as its script does; a part that does not pass ends the run with its status, so
 # a void part voids the run (exit 3) and is run again. A run that measures, as budget.sh's
 # budget_run_measures says by its name, is then judged by the budgets trials.json names for each part

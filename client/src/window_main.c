@@ -251,6 +251,7 @@ static void init(void)
         crowd = 0;
         remotes = 0;
     }
+    uint64_t building_ns = now_ns();
     if (!open_world()) {
         app.world_failed = true;
         sapp_quit();
@@ -263,6 +264,8 @@ static void init(void)
         sapp_quit();
         return;
     }
+    /* The world's and the actors' targets, pipelines, shaders and assets, apart from the content. */
+    report_mark("scene-build", building_ns);
     walk_init(&app.walk, app.settings.turn_rate);
     dig_script(&app.dig, &app.walk, app.options.break_every, app.options.place_every);
     /* As the headless client's: a pitch given holds over a builder's, and keys are held from once
@@ -1269,6 +1272,8 @@ static void cleanup(void)
 
 sapp_desc sokol_main(int argc, char *argv[])
 {
+    /* What the process took before the client's own code ran: its loading and linking. */
+    report_launch_mark("launch-to-main");
     if (!core_agrees()) {
         exit(1);
     }
@@ -1296,6 +1301,9 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(2);
     }
     app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;
+    /* From here to launch-to-init is sokol's: the window and the graphics context, whose making waits
+       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). */
+    report_launch_mark("launch-to-main-end");
     return (sapp_desc){
         .init_cb = init,
         .frame_cb = frame,

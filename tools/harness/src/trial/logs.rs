@@ -1,6 +1,6 @@
 //! A rung run's figures, read from the lines its run already prints (the limits slice's DESIGN.md,
 //! KPIs): the client's `timing` lines (timing.rs), its `window:` line (client/src/measure.h), its
-//! `memory at exit:` line (client/src/report.h), its join mark and `queue:` line, the server's
+//! `memory at exit:` line (client/src/report.h), its marks and `queue:` line, the server's
 //! `tick busy` line (server/src/stats.rs), and the players scenario's `players:` and `trial:` lines
 //! (server/tests/world.rs).
 //! And the verdict on a ran rung against the budgets, on each limit the trial reports.
@@ -76,6 +76,9 @@ pub struct Logs {
     pub window_line: Option<String>,
     /// What the client held as it ended; `None` from a log with no such line.
     pub memory: Option<Memory>,
+    /// The client's marks by name, in microseconds; `None` for one it said it cannot time, as a span
+    /// from launch where the system does not say when the process started.
+    pub marks: BTreeMap<String, Option<u64>>,
     /// From connect to a playable view: the client's mark, or the players scenario's last joiner's.
     pub join_us: Option<u64>,
     /// The players scenario's own figures.
@@ -112,12 +115,21 @@ fn memory(line: &str) -> Option<Memory> {
     Some(Memory { resident: bytes(resident)?, gpu_memory: bytes(gpu_memory)? })
 }
 
-/// `mark connect-to-playable: <ms>.<thousandths> ms`, in microseconds.
-fn join_us(line: &str) -> Option<u64> {
-    let millis = line.strip_prefix("mark connect-to-playable: ")?.strip_suffix(" ms")?;
-    let (whole, thousandths) = millis.split_once('.')?;
+/// The mark the join is read from.
+const JOIN_MARK: &str = "connect-to-playable";
+/// The mark the first frame is read from: from the process's start to its first frame presented.
+const FIRST_FRAME_MARK: &str = "launch-to-first-frame";
+
+/// `mark <name>: <ms>.<thousandths> ms`, in microseconds, or `mark <name>: unknown, <why>` (client/src/
+/// report.h), as `None`.
+fn mark(line: &str) -> Option<(&str, Option<u64>)> {
+    let (name, said) = line.strip_prefix("mark ")?.split_once(": ")?;
+    if said.starts_with("unknown, ") {
+        return Some((name, None));
+    }
+    let (whole, thousandths) = said.strip_suffix(" ms")?.split_once('.')?;
     let (whole, part): (u64, u64) = (whole.parse().ok()?, thousandths.parse().ok()?);
-    (thousandths.len() == 3).then_some(whole * 1000 + part)
+    (thousandths.len() == 3).then_some((name, Some(whole * 1000 + part)))
 }
 
 /// The `players:` line's tick on the sim thread's CPU: `tick busy [<clock>] <summary>, [<clock>] ...`.
@@ -190,8 +202,13 @@ impl Logs {
                 logs.window_line = Some(line.to_owned());
             } else if line.starts_with("memory at exit: ") {
                 logs.memory = Some(memory(line).ok_or_else(|| broken(line))?);
-            } else if line.starts_with("mark connect-to-playable: ") {
-                logs.join_us = Some(join_us(line).ok_or_else(|| broken(line))?);
+            } else if line.starts_with("mark ") {
+                let (name, span) = mark(line).ok_or_else(|| broken(line))?;
+                // Through join_us, which the players scenario's line gives as well.
+                if name == JOIN_MARK {
+                    logs.join_us = Some(span.ok_or_else(|| broken(line))?);
+                }
+                logs.marks.insert(name.to_owned(), span);
             } else if let Some(verdict) = line.strip_prefix("trial: ") {
                 logs.verdict = Some(verdict.to_owned());
             } else if line.starts_with("players: ") {
@@ -236,6 +253,8 @@ pub enum Kpi {
     GpuMemory,
     /// From connect to a playable view.
     Join,
+    /// From the process's start to its first frame presented.
+    FirstFrame,
     /// A `world.` KPI, read only from the world scenario's `figure` lines that its budget lists
     /// (scenarios/), in the unit its limit is given in.
     World,
@@ -276,6 +295,7 @@ impl Kpi {
             "resident" => Self::Resident,
             "gpu-memory" => Self::GpuMemory,
             "join" => Self::Join,
+            "first-frame" => Self::FirstFrame,
             _ if name.starts_with("world.") => Self::World,
             _ => {
                 let (timing, percentile) = name.rsplit_once('.').ok_or_else(|| format!("'{name}' is no KPI"))?;
@@ -299,14 +319,25 @@ impl Kpi {
     pub fn unit(&self) -> Option<Unit> {
         match self {
             Self::Resident | Self::GpuMemory => Some(Unit::Bytes),
-            Self::Timing { .. } | Self::Systems(_) | Self::ActorsGpuShare | Self::Join => Some(Unit::Micros),
+            Self::Timing { .. } | Self::Systems(_) | Self::ActorsGpuShare | Self::Join | Self::FirstFrame => {
+                Some(Unit::Micros)
+            }
             Self::World => None,
+        }
+    }
+
+    /// The client's mark it is read from, if it is one.
+    pub fn mark(&self) -> Option<&'static str> {
+        match self {
+            Self::Join => Some(JOIN_MARK),
+            Self::FirstFrame => Some(FIRST_FRAME_MARK),
+            _ => None,
         }
     }
 
     /// Whether it is one span a run times once, as a join is, rather than a statistic over samples.
     pub fn once(&self) -> bool {
-        matches!(self, Self::Join)
+        matches!(self, Self::Join | Self::FirstFrame)
     }
 
     /// Whether its spread over a rung's runs is a p99's, which the report flags as noisy past 10 %.
@@ -346,6 +377,12 @@ impl Kpi {
                 None,
             ),
             Self::Join => (given(logs.join_us), None),
+            Self::FirstFrame => (
+                logs.marks
+                    .get(FIRST_FRAME_MARK)
+                    .map_or(Figure::Missing, |span| span.map_or(Figure::Unknown, Figure::Is)),
+                None,
+            ),
             Self::World => (Figure::Missing, None),
         }
     }
@@ -448,7 +485,9 @@ pub mod tests {
     /// A client log of a window run, its figures as given.
     pub fn client_log(gpu_p99_high: u64, resident: u64, gpu_memory: &str) -> String {
         format!(
-            "mark connect-to-playable: 2345.678 ms\n\
+            "mark launch-to-init: 210.500 ms\n\
+             mark launch-to-first-frame: 2876.543 ms\n\
+             mark connect-to-playable: 2345.678 ms\n\
              actors: 0 drawn\n\
              window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; view 100/100/100 chunks at open, \
              100/100/100 at close, 900 live pages, 300 runs drawn\n\
@@ -480,6 +519,8 @@ pub mod tests {
         assert_eq!(logs.window, Some(Window { frames: 1500, fps: 74.9 }));
         assert_eq!(logs.memory, Some(Memory { resident: Some(300_000_000), gpu_memory: Some(200_000_000) }));
         assert_eq!(logs.join_us, Some(2_345_678));
+        assert_eq!(logs.marks["launch-to-init"], Some(210_500));
+        assert_eq!(logs.marks.len(), 3);
         assert_eq!(logs.load, ["actors: 0 drawn"]);
         assert!(!logs.unopened());
         let unknown = Logs::read(&client_log(12_500, 1, "unknown")).unwrap();
@@ -513,6 +554,8 @@ pub mod tests {
             "memory at exit: resident many bytes; gpu memory unknown",
             "memory at exit: resident 5 bytes",
             "mark connect-to-playable: 2345.67 ms",
+            "mark connect-to-playable: unknown, the system does not say when the process started",
+            "mark launch-to-init 210.500 ms",
             "players: 4 seated, ...; window 10s of 300 ticks: tick busy [thread cpu] p50 1..2, [wall] p50 1..2",
         ] {
             assert!(Logs::read(broken).is_err(), "{broken}");
@@ -613,7 +656,11 @@ pub mod tests {
         assert_eq!(figure("gpu.p50", &logs), Figure::Is(9500));
         assert_eq!(figure("frame.p95", &logs), Figure::Is(4100));
         assert_eq!(figure("join", &logs), Figure::Is(2_345_678));
+        assert_eq!(figure("first-frame", &logs), Figure::Is(2_876_543));
         assert_eq!(figure("gpu-memory", &logs), Figure::Unknown, "the run says it does not know");
+        let unknown = "mark launch-to-first-frame: unknown, the system does not say when the process started\n";
+        assert_eq!(figure("first-frame", &Logs::read(unknown).unwrap()), Figure::Unknown, "not judged");
+        assert_eq!(figure("first-frame", &Logs::read("").unwrap()), Figure::Missing);
         assert_eq!(figure("actors.gpu-share", &logs), Figure::Missing, "no actors' timings");
         assert_eq!(figure("ui.p99", &logs), Figure::Missing);
         let share = |name: &str, high: u64| (name.to_owned(), Timing { p99: [high - 100, high], ..Timing::default() });

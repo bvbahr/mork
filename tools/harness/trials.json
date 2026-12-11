@@ -15,6 +15,7 @@
       "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A",
       "figures": ["viewer.join_to_playable", "stepping.slowest"]
     },
+    { "kpi": "first-frame", "limit_us": 3000000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["viewer.pump.p99_high"] },
     {
       "kpi": "world.tick", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A",
@@ -47,7 +48,9 @@
       "world.tick", "world.load_overruns", "world.missed_ticks", "world.generation", "world.steady", "world.burst",
       "world.edit_drawn", "join", "pump.p99"
     ],
-    "frame-unsynced": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join"],
+    "frame-unsynced": [
+      "gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join", "first-frame"
+    ],
     "frame-players": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
     "frame-eyes": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
     "ui-screen": ["frame.p99", "system.max"]
