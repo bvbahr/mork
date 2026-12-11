@@ -42,12 +42,19 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 
 ## Next
 - Read CI's Scenarios check lines into Evidence for criterion 1, from main's push CI at merge (dispatch is refused from this host); they are drawn in software, as the local runs are
-- Pending, criterion 1's GPU half: the sky and glow check runs on the reference machine (`mise run deploy U-FBJNSHRLHO5E46EF sky-day`, and the rest), with the frame run below; they measure nothing, so the compositor does not void them, but the order of measuring and merging is on the owner's sheet
 - Pending, criterion 5: the standing frame run on the reference machine, the branch's merge base against the branch, interleaved, p99 cited. Its display :0 has Xfwm4's compositor on, so a frame run there is void (exit 3, D-V5L3RY3OGNJDL3DT); the one tried, from the merge base, was. It needs the compositor off there (D-RU5OXNOXJ2EKDEIZ), the owner's machine to set
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Under llvmpipe (MORK_SOFTWARE_RENDER=1), every viewpoint of sky day, night, day-enclosed, night-enclosed and glow, glow-unlit, glow-cave, glow-cave-unlit, glow-hand passes: 0 darker, 0 outside, at most 5.0 % skipped, each shot's `check:` line with its counts; the glowstick sets judged carried pixels (glow corner 10814, glow-cave above 340367), the watched sets actor pixels (glow corner 9878); CI's software scenarios and the reference machine's GPU runs pending (Next)
+- Under llvmpipe (MORK_SOFTWARE_RENDER=1), every viewpoint of sky day, night, day-enclosed, night-enclosed and glow, glow-unlit, glow-cave, glow-cave-unlit, glow-hand passes: 0 darker, 0 outside, at most 5.0 % skipped, each shot's `check:` line with its counts; the glowstick sets judged carried pixels (glow corner 10814, glow-cave above 340367), the watched sets actor pixels (glow corner 9878); CI's software scenarios pending (Next)
+- Criterion 1's GPU half, on the reference machine (AMD VERDE, radeonsi, Mesa 25.0.7), branch tip 13a3d9a2, `mise run deploy U-FBJNSHRLHO5E46EF <run>`, every run exit 0 (judged, outside, darker per viewpoint):
+  - sky-day: near 44362, 0, 0; far 22035, 0, 0; horizon 5314, 0, 0; cave 868065, 0, 0. sky-night the same viewpoints: 44366, 22033, 5314, 868065 judged, 0 outside, 0 darker
+  - sky-day-enclosed and sky-night-enclosed: enclosed 875429, 0, 0 (0 lit, by design)
+  - glow: corner 887118, 0, 0 (10826 carried, 9883 actors); side 887222, 0, 0. glow-unlit: corner 887117, side 887222, 0 outside, 0 darker (0 carried)
+  - glow-cave: above 885947, 0, 0 (207894 carried); behind 886048, 0, 0 (628931 carried). glow-cave-unlit: above 885947, behind 886046, 0 outside, 0 darker
+  - glow-hand: corner 887117, 0, 0 (3973 carried); side 887221, 0, 0
+  - darkened-terrain: every viewpoint failed for darker pixels (cave 868065 of 868065, worst 7.5 levels); darkened-actors: corner 10165, side 3734 darker, worst 4 levels; both runs pass as the check's own test
+  - At most 5.0 % skipped; judging takes 31–58 ms a shot for open views and 133–231 ms for full ones there. Logs: $MORK_BUILD/324797ea12d6/deploy/U-FBJNSHRLHO5E46EF-13a3d9a281/
 - darkened.sh terrain: 868111 of 868111 judged darker in the cave shot, worst 7.5 levels; darkened.sh actors: 10174 darker, worst 4 levels; both runs fail for a darker pixel, as they should
 - Core tests: an edit, a carrier's step, or a new epoch between drawing and readback leaves the frame unjudged; a side seen edge-on is skipped; a side on a chunk's face is judged in the chunk in front of it; the capi footprint test asserts the check's storage in the process block (LightCheck::bytes over a full picture)
 - Time per shot, judging included: 3.8–17 ms for open views, 78–122 ms for a full 1280x720 shot, on llvmpipe; check runs only
@@ -76,3 +83,4 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 - 2026-12-11 the client's half: mork_core_check_light, the check's second target in the terrain and actor shaders, the camera held at a viewpoint until a settled frame is judged, sky.sh and glow.sh as check runs, darkened.sh, and the glow and darkened runs in CI
 - 2026-12-11 review-step5.md's fixes: the check's storage in the process block, counted in the footprint; the curve's exponent from the core's config; a frame or set that proves too little fails; the epoch raised where the change is; the pending columns counted; the frame run on the reference machine pending its compositor
 - 2026-12-11 review-step5-verify.md's fixes: a side on a chunk's face sorted by the near axis, grazing views tested; the check's size counted without filling its order; the check a named struct; criterion 1 says CI draws in software and the GPU half is the reference machine's
+- 2026-12-11 the sky, glow and darkened check runs on the reference machine's GPU, at 13a3d9a2: all pass, the darkened ones failing as they should
