@@ -1,11 +1,10 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - the client eases its eye and each doll's root over a step-up of up to one voxel, client-side only; the sim's and the wire's positions are unchanged, and a fall or teleport is not eased
   - an existing client or replica test is extended (no new server test, no wall-clock assertion) to show the eased height rises monotonically to the stepped height within the easing time in simulated frames, and that a teleport is not eased
@@ -74,21 +73,23 @@ Held for the owner: the rise's feel (200 ms), asked again with play instructions
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: a few float operations per own word and per frame, nothing per other actor beyond a decay; no
-  measurement needed, no gap left.
-- [ ] decision: the own actor seen from its eyes, and the eye, rise up a walked step over content's
+- [x] perf: a few float operations per own word and per frame, nothing per other actor beyond a decay; no
+  measurement needed, no gap left. → the closing commit
+- [x] decision: the own actor seen from its eyes, and the eye, rise up a walked step over content's
   `remote_easing.step_ms` (ease-out, lag shrinking as the square of the time left); a teleport ends the lag; the
-  others keep their blend. Closes D-4DJW22T654YXHX4K's "follow it over a few frames" consequence.
+  others keep their blend. Closes D-4DJW22T654YXHX4K's "follow it over a few frames" consequence. → D-BWD3ZZNLOFHRNKOO
 - [x] backlog: the aim (`build::aim_from`) is taken from the sim's eye while the drawn eye lags up to a step lower for
   step_ms, so the block under the crosshair can differ from the one aimed at for that long; the owner to say whether
   it matters. → B-F72HWL3DLI2HOHJE (owner, step-aim = backlog: accepted for now, a design for consistent aim)
-- [ ] backlog: the others' blend eases a teleport too (only a move past `MAX_MOVE_METRES` snaps), unlike the own
-  actor's step lag.
-- [ ] learning: frames of a windowed run can be taken under Xvfb with `xwd -name mork` (the client titles its window
-  mork) and converted as taken; raw dumps are 3.7 MB a frame, so never keep them, and never in /tmp (a tmpfs).
-- [ ] backlog: content's remote_easing.step_ms also holds the own actor's rise seen from its eyes, the one case that is not remote; rename it at this task's close (review 32, finding 6)
+- [x] backlog: the others' blend eases a teleport too (only a move past `MAX_MOVE_METRES` snaps), unlike the own
+  actor's step lag. → B-NOR756USZ5J22677
+- [x] learning: frames of a windowed run can be taken under Xvfb with `xwd -name mork` (the client titles its window
+  mork) and converted as taken; raw dumps are 3.7 MB a frame, so never keep them, and never in /tmp (a tmpfs). → L-7JCOVNHRXLVOQIBP
+- [x] backlog: content's remote_easing.step_ms also holds the own actor's rise seen from its eyes, the one case that is not remote; rename it at this task's close (review 32, finding 6) → B-NA72JVMCOOWWRCKT
 
 ## Log
 - 2026-12-10 initialized
 - 2026-12-10 phase initialize → execute
 - 2026-12-10 owner, step-ease sheet: step-aim = backlog (B-F72HWL3DLI2HOHJE); step-feel unanswered, "I need to eyeball it": how to build and play main given in the drive's message
+- 2026-12-11 owner: keep-200 on drive-calls/2026-12-11-open-calls (step-feel); harvested and closed
+- 2026-12-11 phase execute → finalize
