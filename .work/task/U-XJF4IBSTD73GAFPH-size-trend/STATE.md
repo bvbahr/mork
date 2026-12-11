@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -55,11 +55,11 @@ Ready for the lead's review and merge. One call for the owner, from the review: 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: measured what recording costs a merge on the build host (indicative): 24 s with the suite's build of the merge commit made, 48 s after a build of the commit before, 78 s cold, 10 s when already recorded; the measuring itself (unpack and walk) is a few seconds of it. Not done: a figure on a quiet host, as only the build host builds. Gaps: none; the size itself has no budget by the owner's answer (D-KYQJMLQT7PWN4AUQ).
-- [ ] decision: the size trend's form: one JSON-lines file on the shelf, sizes/sizes.jsonl, keyed (a bundle by commit, results by commit, host and trials), written only by `harness sizes record`, appended by `mise run sizes` at each merge commit before anything else is committed; packing kept over measuring the tree, as the build is the cost and the packed size the owner's figure; a line names its commit, not its branch, and is not refused off main, as that would ask the recording clone's `main`, which a worktree or an unfetched clone gets wrong, so a reader takes main's lines by ancestry and, of two lines of one key (clones merged by merge=union), the first (refs scripts/sizes.sh, tools/harness/src/sizes.rs, AGENTS.md)
-- [ ] backlog: measure-test's bundle-wait case polls 10 s for bundle.sh to reach its wait, and failed once at load 17 before bundle.sh got there; it should wait on the wait line through waitfor, with no fixed window
-- [ ] backlog: main's merges 4921649f (queue-counters) and dc20836f (gate-startup), since the decision, have no line; filled by DESIGN's Backfill when a bisect needs them, or by the lead at once (about 90 s each, cold)
-- [ ] decision (after the owner's answer, Next): how a store on the shelf is found, the scenarios store's and the size trend's alike
+- [x] perf (in the closing commit): measured what recording costs a merge on the build host (indicative): 24 s with the suite's build of the merge commit made, 48 s after a build of the commit before, 78 s cold, 10 s when already recorded; the measuring itself (unpack and walk) is a few seconds of it. Not done: a figure on a quiet host, as only the build host builds. Gaps: none; the size itself has no budget by the owner's answer (D-KYQJMLQT7PWN4AUQ).
+- [x] decision (D-L3PMIK2JVZ4MX2IP): the size trend's form: one JSON-lines file on the shelf, sizes/sizes.jsonl, keyed (a bundle by commit, results by commit, host and trials), written only by `harness sizes record`, appended by `mise run sizes` at each merge commit before anything else is committed; packing kept over measuring the tree, as the build is the cost and the packed size the owner's figure; a line names its commit, not its branch, and is not refused off main, as that would ask the recording clone's `main`, which a worktree or an unfetched clone gets wrong, so a reader takes main's lines by ancestry and, of two lines of one key (clones merged by merge=union), the first (refs scripts/sizes.sh, tools/harness/src/sizes.rs, AGENTS.md)
+- [x] backlog (B-3ODHKTMTDUC3GSKY): measure-test's bundle-wait case polls 10 s for bundle.sh to reach its wait, and failed once at load 17 before bundle.sh got there; it should wait on the wait line through waitfor, with no fixed window
+- [x] backlog (B-O7CSWEY2JLO2SPXX, with the merges since): main's merges 4921649f (queue-counters) and dc20836f (gate-startup), since the decision, have no line; filled by DESIGN's Backfill when a bisect needs them, or by the lead at once (about 90 s each, cold)
+- [x] decision, held for the owner as B-MXZFW26YZ7RGIIEP (needs: owner, for the next sheet): how a store on the shelf is found, the scenarios store's and the size trend's alike
 
 ## Log
 - 2026-12-11 initialized
@@ -68,3 +68,5 @@ Ready for the lead's review and merge. One call for the owner, from the review: 
 - 2026-12-11 review (pi): its Must and Should findings fixed, its Considers taken but two; the store's location put to the owner
 - 2026-12-11 the lead's review (pi): its Must, Should and Nit findings fixed; N9 to the owner's sheet
 - 2026-12-11 verify pass of the lead's review's fixes: D1 to D5 folded in
+- 2026-12-11 branch CI 48802450305 passed (linux, windows) on 88378448; merged as f6a99a69, whose sizes are the first a merge recorded (shelf ecc9322)
+- 2026-12-11 phase execute → finalize
