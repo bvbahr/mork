@@ -53,6 +53,8 @@ mode); a file whose last line is cut short is refused rather than appended to. T
 in the shelf and pushed, the way scenarios-store.sh keeps its store (now `shelf_keep` in
 scripts/shelf.sh, which both use), with the store's `.gitattributes`, `sizes.jsonl merge=union`: two
 clones that each add a line at the file's end would otherwise conflict, where both lines are wanted.
+The lock does not span clones, so two that record the same key at once keep both lines; a reader takes
+the first of a key.
 A store in no repository of its own (none, or the checkout's, as a test's store under the build folder
 is on CI) is not committed, and that is said; a repository git refuses fails with git's words, as the
 line would otherwise sit unpushed on the shelf unseen.
@@ -78,11 +80,13 @@ a checkout that moved during it (D-APOFYGVUKEGASUON), and the merge commit is th
 bisect walks. The bare form packs an archive only to measure it, and removes it after: kept, one a
 merge would pile up in main's build folder, which nothing prunes.
 
-Nothing in a line says it is main's: the bare form records any clean checkout's commit, and refusing a
-commit off main's first-parent line would refuse the real case, as the merge commit is not on main
-until it is pushed. So the lead alone runs it (AGENTS.md, integrate), `bundle <archive>` serves a
-bisect's commits, and a reader takes main's line by ancestry (`git merge-base --is-ancestor`, or the
-first-parent walk), leaving any other commit's line aside.
+Nothing in a line says it is main's: the bare form records any clean checkout's commit. A refusal of a
+commit off main's first-parent line would ask the recording clone's `main`, which in a worktree or a
+clone not yet fetched is not main's, and would hold the script to one branch's name; whether a commit
+is main's is a fact of the history a reader can always ask later, and a line off main costs one line.
+So the lead runs the bare form (AGENTS.md, integrate), `bundle <archive>` serves a bisect's commits, and
+a reader takes main's lines by ancestry (`git merge-base --is-ancestor`, or the first-parent walk),
+leaving any other commit's line aside (the rule is kept in sizes.rs's module doc).
 
 ## Re-run
 

@@ -2,6 +2,9 @@
 //! commit after the fact (D-KYQJMLQT7PWN4AUQ): one JSON line per archive in `sizes.jsonl`, in a store
 //! folder on the dert shelf (scripts/sizes.sh), never written over. A line is a bundle archive's or a
 //! results archive's, each keyed to the commit its provenance names; recording one again adds nothing.
+//! A line does not say it is main's, as any clean commit can be recorded (a bisect's among them): a
+//! reader takes main's lines by ancestry, and of two lines of one key, which two clones recording at
+//! once leave when their files merge, the first.
 //!
 //! The sizes are read from the archive as unpacked, so that they are what the owner downloads and what
 //! their disk holds: `packed`, `unpacked`, and `parts`, which sum to `unpacked` and each say where a

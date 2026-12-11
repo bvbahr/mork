@@ -10,7 +10,8 @@
 # (`dert shelf`) unless MORK_SIZES_STORE names another folder; each line added is committed there and
 # pushed (shelf.sh), with the store's .gitattributes, which has git merge two clones' lines by keeping
 # both. The bare form's archive is made to be measured, not kept, so it is removed once measured: one a
-# merge would otherwise pile up in main's build folder.
+# merge would otherwise pile up in main's build folder. An archive of that name already in the build
+# folder, made by `mise run bundle` at this commit, is the same archive and goes with it.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

@@ -14,7 +14,7 @@ shelf_keep() {
     shift 3
     if ! repository=$(LC_ALL=C git -C "$store" rev-parse --path-format=absolute --git-common-dir 2>&1); then
         case $repository in
-            *"not a git repository (or any of the parent directories)"*) repository="" ;;
+            *"not a git repository (or any "*) repository="" ;;
             *) echo "$who: $store's repository is refused, so \"$message\" is not committed: $repository" >&2; return 1 ;;
         esac
     fi
