@@ -405,7 +405,7 @@ and use this walk for the rest; the call lists them with what is measured and wh
 
 ### Part 5. The never-darker check on the GPU, and the night's measures
 
-**The check** returns (B-3KNEWSGNVUHM32VD, pulled by criterion 5): in a check run, the world pass and the actors'
+**The check** returns (pulled by criterion 5; task/check, D-YFHP4XFISQ2KNXGW): in a check run, the world pass and the actors'
 pass also write, for each pixel, the brightest channel of its light factor before the face's shading and its
 camera-relative point to a second target; the client reads both back and hands them to the core
 (`mork_core_check_light`), which judges each point against the curve of `perceived` over the replica (the view

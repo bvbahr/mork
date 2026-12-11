@@ -137,7 +137,7 @@ Shown by: `night.rs`'s `a_hand_of_an_empty_slot_empties_the_hand`,
 reconnect test extended to keep a changed hand; CI green.
 Perf: none beyond a byte an input; the encoded input message's size, stated.
 
-### 5. check: the never-darker check on the GPU (DESIGN part 5; B-3KNEWSGNVUHM32VD)
+### 5. check: the never-darker check on the GPU (DESIGN part 5; D-YFHP4XFISQ2KNXGW)
 Changes:
 - `client/src/terrain.c`, `actors_render.c`: in a check run, a second target of the lit colour's brightest channel
   before shading and the camera-relative point, for terrain and actors; read back after the pass.
@@ -148,7 +148,7 @@ Changes:
   walked), each point against the curve of `perceived`, skipping edge points, with a named tolerance.
 - The shot suite runs the check over every viewpoint, by day, by night, with and without the glowstick; a darker
   pixel fails the run with its voxel; a shot that does not settle within `camera.check_settle_frames` fails as such.
-- D-DN5S2O3ILYK6OQWP's consequence ("until a GPU check returns") is the lead's to update; B-3KNEWSGNVUHM32VD closes.
+- D-DN5S2O3ILYK6OQWP's consequence ("until a GPU check returns") is the lead's to update; B-3KNEWSGNVUHM32VD closes (dropped at review 37).
 Shown by: the check passing on every sky and glow shot in CI's scenarios, drawn in software, and on the reference machine's GPU; a test that a shader made darker on purpose fails it, one
 for terrain and one for actors; an edit and a carrier's move between drawing and readback giving `unsettled`; the counts (samples, lit, skipped, worst) in each shot's log.
 Perf: the check runs only in check runs; the standing frame run unchanged. Its own time per shot is stated.
