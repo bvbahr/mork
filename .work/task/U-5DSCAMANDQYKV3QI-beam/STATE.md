@@ -115,6 +115,24 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
   `mesh.rs` pins the carried grid's copy.
 - [ ] backlog: criterion 3 (the cone job's input tests: missing chunks and columns, contention with streaming) and
   criterion 4 (`the_flashlight_wielded_is_seen_by_every_client`) are not done.
+- [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
+  fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it
+  (code review, 2026-12-11).
+- [ ] backlog: the GLSL walk against the sim's beyond equal times: `beam_earlier` compares with `<` and `==` where
+  `Walk::earlier` uses `total_cmp` (NaN and signed zero differ), GLSL's division is not bound to round correctly, and
+  a point on an inner edge is nudged along its normal only, where `carried_light` nudges both ways; the pinning test
+  above settles it.
+- [ ] backlog: a `LitActor`'s beam is not checked as its other fields are (level, range against
+  `MAX_CONE_RANGE_VOXELS`, a finite eye and look, the eye voxel equal to `eye`), though the box's size and the walk
+  staying in its box rest on them.
+- [ ] backlog: tests not yet written: a beam's eye crossing a chunk face (the kept pose in the old frame), put away
+  and wielded again while a job is out, slot reuse with a cone job out, `mork_core_beams` and `MorkBeam`'s layout in
+  `capi/tests/c_api.rs`.
+- [ ] backlog: cleanups from the review: one slot mirror for `beams.c` and `carried.c`; the two-way dependency between
+  them (`carried_upload` uploads beams, the beams' GLSL uses `carried_tint` and `carried_eye`); `BeamLights` keeping
+  whole `MorkBeam`s with pointers past the pump; the third stringify pair; cone jobs folded into the light jobs'
+  counters and time; a box for a beam put away counted as orphaned; DESIGN part 4 behind the code (84 a side and
+  75,248 bytes, `shape: { cone }`, the pose in the tables, no versions in the job's inputs).
 - [ ] backlog: the glowstick-only frames ran 0.3 to 0.5 ms faster in the build with no walk in the shader (across
   sessions): whether the walk's code costs every frame (registers, occupancy) wants a same-session measurement.
 
@@ -127,3 +145,4 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
 - 2026-12-11 the beam in the replica (`replica::beams`): its pose told with the frame, its box built by cone jobs (two out at most, two buffers a light slot) around the eye's voxel and published with it; tested turning in place, moving within and across voxels, a late box dropped, a third beam waiting
 - 2026-12-11 the beam drawn: `mork_core_beams` (pose and box a slot, boxes new with the light slots' changes), the client's mirror of the boxes (`client/src/beams.c`) and the terrain's walk through them, ported from `OpacityBox::walk`; the measurement's set (`content/sets/beam.jsonnet`, the flashlight in the kit's second slot, not base's) and runs (`frame-beam`, `frame-beam-glow`)
 - 2026-12-11 the walk on real boxes measured on the reference machine (eight runs counterbalanced; probes of 8-voxel blocks, of no walk and of a 12 m range): beam terrain p99 7.49-7.74 ms of 7, glowstick 4.80-5.25; misses by 0.5-0.75 ms, gated awaiting owner (drive-calls/2026-12-11-beam-measured)
+- 2026-12-11 code review (pi, anthropic/claude-fable-5-2): a box built for a voxel the eye has gone back out of is dropped, tested; the walk's reciprocal `precise`; the rest to Harvest

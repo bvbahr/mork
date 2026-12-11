@@ -148,16 +148,14 @@ pub(super) struct Lights {
     /// Actors of the frame being read that found no slot free when told of: they take the slots of
     /// those the frame did not name when it ends, so that no actor named later loses its slot.
     waiting: [Option<LitActor>; LIGHT_SLOTS as usize],
-    /// How many times a carried light was published or withdrawn, and how many of those the client
-    /// has taken.
+    /// How many times a carried light or a beam's box was published or withdrawn, and how many of
+    /// those the client has taken.
     changes: u64,
     taken: u64,
     /// The change the lights were last merged at.
     merged_through: u64,
     /// The cone jobs out, by record.
     pub(super) cones: [Option<ConeOut>; MAX_CONE_JOBS_OUT as usize],
-    /// How many beam boxes have been published.
-    pub(super) boxes: u32,
 }
 
 /// A published carried light, for the client to mirror.
@@ -696,8 +694,8 @@ impl Replica {
         })
     }
 
-    /// How many times a carried light was published or withdrawn, and the slots that changed since
-    /// the client took the changes through `light_slots_taken`, a bit each.
+    /// How many times a carried light or a beam's box was published or withdrawn, and the slots that
+    /// changed since the client took the changes through `light_slots_taken`, a bit each.
     pub fn light_changes(&self) -> (u64, u64) {
         let taken = self.lights.taken;
         let mask = self

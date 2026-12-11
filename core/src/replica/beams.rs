@@ -40,8 +40,6 @@ pub struct BeamBox {
     pub buffer: u32,
     /// The voxel it is centred on.
     pub centre: VoxelPos,
-    /// Its number among every box published, so that a mirror knows a new one by it.
-    pub number: u32,
 }
 
 /// A light slot's beam, as the API thread keeps it.
@@ -220,7 +218,8 @@ impl Replica {
     }
 
     /// A cone job is done: what it pinned is given back, and its box published with the eye it was
-    /// asked for, unless the slot's actor left or put the beam away meanwhile.
+    /// asked for, unless the slot's actor left or put the beam away meanwhile, or its eye came back
+    /// into the published box's voxel.
     pub(super) fn complete_cone(&mut self, cone: u32) {
         let task = Task::Cone(cone);
         self.api.delivered(task);
@@ -248,9 +247,14 @@ impl Replica {
             return;
         }
         let asked = asked.expect("a job out was asked for a beam");
-        self.lights.boxes += 1;
-        let held = BeamBox { buffer: job.buffer, centre: job.centre, number: self.lights.boxes };
-        let eye = if wielded.beam.eye_voxel() == job.centre { wielded.beam } else { asked.beam };
+        let now = wielded.beam.eye_voxel();
+        if now != job.centre && slot.beam.published.is_some_and(|held| held.centre == now) {
+            // The eye came back into the published box's voxel while this one was built: the beam
+            // keeps the box it is in rather than step back to an eye it has left.
+            return;
+        }
+        let held = BeamBox { buffer: job.buffer, centre: job.centre };
+        let eye = if now == job.centre { wielded.beam } else { asked.beam };
         let beam = &mut self.tables.lights[at].beam;
         beam.published = Some(held);
         beam.pose = Some(BeamLight { beam: Beam { frame: eye.frame, eye: eye.eye, ..wielded.beam }, ..wielded });

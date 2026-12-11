@@ -3207,8 +3207,19 @@ mod tests {
         advance_until(&mut replica, "the step's box", |replica| beams(replica)[0].held.centre == stepped.eye);
         let moved = beams(&replica)[0];
         assert_ne!(moved.held.buffer, first.held.buffer, "built beside the one published");
-        assert!(moved.held.number > first.held.number);
         assert_eq!(moved.pose, stepped.beam.expect("a beam"), "the new box and the new eye together");
+
+        // A step back and forth again while the back step's box is built: the beam keeps the box
+        // its eye is in, never the one it left.
+        frame(&mut replica, &[turned]);
+        replica.advance();
+        assert!(replica.tables.lights[0].beam.asked.is_some(), "the back step's box is asked for");
+        frame(&mut replica, &[stepped]);
+        advance_until(&mut replica, "back and settled", |replica| {
+            let now = beams(replica)[0];
+            assert_eq!((now.held.centre, now.pose), (stepped.eye, stepped.beam.expect("a beam")));
+            replica.lights_settled()
+        });
 
         // Put away: withdrawn at once.
         frame(&mut replica, &[LitActor { beam: None, ..stepped }]);

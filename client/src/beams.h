@@ -70,9 +70,9 @@ typedef struct BeamUniforms {
     "bool beam_bit(uint at) {\n"                                                                                       \
     "  return (beams[at >> 5] >> (at & 31u) & 1u) != 0u;\n"                                                            \
     "}\n"                                                                                                              \
-    "float beam_time(vec3 eye, vec3 inverse, ivec3 sign_of, int axis, int at) {\n"                                     \
+    "float beam_time(vec3 eye, vec3 per_unit, ivec3 sign_of, int axis, int at) {\n"                                    \
     "  precise float face = float(at + (sign_of[axis] > 0 ? 1 : 0));\n"                                                \
-    "  precise float time = (face - eye[axis]) * inverse[axis];\n"                                                     \
+    "  precise float time = (face - eye[axis]) * per_unit[axis];\n"                                                    \
     "  return time;\n"                                                                                                 \
     "}\n"                                                                                                              \
     "bool beam_earlier(float a, int a_axis, float b, int b_axis) {\n"                                                  \
@@ -81,11 +81,11 @@ typedef struct BeamUniforms {
 #define BEAMS_GLSL_CLEAR                                                                                               \
     "bool beam_clear(int i, vec3 eye, vec3 point) {\n"                                                                 \
     "  ivec3 voxel = ivec3(floor(eye));\n"                                                                             \
-    "  vec3 inverse = vec3(0.0);\n"                                                                                    \
+    "  precise vec3 per_unit = vec3(0.0);\n"                                                                           \
     "  ivec3 sign_of = ivec3(0), left = ivec3(0);\n"                                                                   \
     "  for (int axis = 0; axis < 3; axis++) {\n"                                                                       \
     "    precise float delta = point[axis] - eye[axis];\n"                                                             \
-    "    inverse[axis] = 1.0 / delta;\n"                                                                               \
+    "    per_unit[axis] = 1.0 / delta;\n"                                                                              \
     "    if (delta > 0.0) {\n"                                                                                         \
     "      sign_of[axis] = 1;\n"                                                                                       \
     "      left[axis] = max(0, int(ceil(point[axis])) - 1 - voxel[axis]);\n"                                           \
@@ -113,7 +113,7 @@ typedef struct BeamUniforms {
     "      int next = -1;\n"                                                                                           \
     "      float when = 0.0;\n"                                                                                        \
     "      for (int axis = 0; axis < 3; axis++) {\n"                                                                   \
-    "        float time = beam_time(eye, inverse, sign_of, axis, voxel[axis]);\n"                                      \
+    "        float time = beam_time(eye, per_unit, sign_of, axis, voxel[axis]);\n"                                     \
     "        if (left[axis] > 0 && (next < 0 || beam_earlier(time, axis, when, next))) {\n"                            \
     "          next = axis;\n"                                                                                         \
     "          when = time;\n"                                                                                         \
@@ -136,7 +136,7 @@ typedef struct BeamUniforms {
     "      if (sign_of[axis] == 0 || to > left[axis]) {\n"                                                             \
     "        continue;\n"                                                                                              \
     "      }\n"                                                                                                        \
-    "      float time = beam_time(eye, inverse, sign_of, axis, voxel[axis] + (to - 1) * sign_of[axis]);\n"             \
+    "      float time = beam_time(eye, per_unit, sign_of, axis, voxel[axis] + (to - 1) * sign_of[axis]);\n"            \
     "      if (exit_axis < 0 || beam_earlier(time, axis, when, exit_axis)) {\n"                                        \
     "        exit_axis = axis;\n"                                                                                      \
     "        to_exit = to;\n"                                                                                          \
@@ -148,7 +148,7 @@ typedef struct BeamUniforms {
     "    }\n"                                                                                                          \
     "    for (int axis = 0; axis < 3; axis++) {\n"                                                                     \
     "      while (axis != exit_axis && left[axis] > 0\n"                                                               \
-    "             && beam_earlier(beam_time(eye, inverse, sign_of, axis, voxel[axis]), axis, when, exit_axis)) {\n"    \
+    "             && beam_earlier(beam_time(eye, per_unit, sign_of, axis, voxel[axis]), axis, when, exit_axis)) {\n"   \
     "        voxel[axis] += sign_of[axis];\n"                                                                          \
     "        left[axis] -= 1;\n"                                                                                       \
     "      }\n"                                                                                                        \
@@ -168,12 +168,12 @@ typedef struct BeamUniforms {
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
     "    precise vec3 point = p + normal * (1.0 / 256.0) - vec3(beam_frame[i].xyz);\n"                                 \
     "    vec3 to = point - beam_eye[i].xyz;\n"                                                                         \
-    "    float distance = length(to);\n"                                                                               \
+    "    float apart = length(to);\n"                                                                                  \
     "    float range = beam_colour[i].w;\n"                                                                            \
-    "    if (distance >= range || dot(to, beam_look[i].xyz) < distance * beam_look[i].w) {\n"                          \
+    "    if (apart >= range || dot(to, beam_look[i].xyz) < apart * beam_look[i].w) {\n"                                \
     "      continue;\n"                                                                                                \
     "    }\n"                                                                                                          \
-    "    float level = beam_eye[i].w * (1.0 - distance / range);\n"                                                    \
+    "    float level = beam_eye[i].w * (1.0 - apart / range);\n"                                                       \
     "    if (level > 0.0 && beam_clear(i, beam_eye[i].xyz, point)) {\n"                                                \
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);\n"                                              \
     "      brightest = max(brightest, level);\n"                                                                       \
