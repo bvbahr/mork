@@ -66,10 +66,10 @@ Reported to the lead; the Harvest items and the merge are theirs.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: no game performance surface: the change is the measurement glue's handling of a run that does not start, which moves no figure, so no measured run was taken. The suite gains seven script runs of stand-ins in measure-test.sh, about 1.3 s on the build host (Evidence); no gap left.
-- [ ] decision: D-V5L3RY3OGNJDL3DT's Consequences gain that nothing ends a stamped script between its stamp's begin and end: server_start, player_join and window_client fail rather than exit, and window_fresh leaves a run whose client never ran stamped as drawing nothing; refs env.sh#server_start, env.sh#window_fresh (the lead's edit on main).
-- [ ] learning: a bash function called where its failure is handled (`f || status=$?`) runs with errexit off throughout, under set -e and inherit_errexit alike, so a helper meant to return its failure guards each step itself (server_start's content_dir, frames_seat's player_join).
-- [ ] backlog: B-MAD5VM4UTP2MHXDP's one server helper: client-test.sh's start_server and window-ui.sh's serve still wait the full ten seconds on a server that died; server_log_address stops at once when given the server's pid, which the one helper would pass (a note on B-MAD5, the lead's).
+- [x] perf: no game performance surface: the change is the measurement glue's handling of a run that does not start, which moves no figure, so no measured run was taken. The suite gains seven script runs of stand-ins in measure-test.sh, about 1.3 s on the build host (Evidence); no gap left.
+- [x] decision (applied to D-V5L3RY3OGNJDL3DT on main): D-V5L3RY3OGNJDL3DT's Consequences gain that nothing ends a stamped script between its stamp's begin and end: server_start, player_join and window_client fail rather than exit, and window_fresh leaves a run whose client never ran stamped as drawing nothing; refs env.sh#server_start, env.sh#window_fresh (the lead's edit on main).
+- [x] learning (L-PSOF5UMZYB7BAXGD): a bash function called where its failure is handled (`f || status=$?`) runs with errexit off throughout, under set -e and inherit_errexit alike, so a helper meant to return its failure guards each step itself (server_start's content_dir, frames_seat's player_join).
+- [x] backlog (noted on B-MAD5VM4UTP2MHXDP): B-MAD5VM4UTP2MHXDP's one server helper: client-test.sh's start_server and window-ui.sh's serve still wait the full ten seconds on a server that died; server_log_address stops at once when given the server's pid, which the one helper would pass (a note on B-MAD5, the lead's).
 
 ## Log
 - 2026-12-11 initialized

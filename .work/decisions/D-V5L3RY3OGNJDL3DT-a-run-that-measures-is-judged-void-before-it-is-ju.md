@@ -13,6 +13,8 @@ refs:
   - tools/harness/src/verdict.rs#composited
   - tools/harness/src/verdict.rs#logs_hold
   - scripts/env.sh#display_needed
+  - scripts/env.sh#server_start
+  - scripts/env.sh#window_fresh
   - tools/harness/src/stamp.rs
 ---
 
@@ -28,4 +30,4 @@ Every run that measures (budget_run_measures: one of bundle-run.sh's measurement
 Void before failed keeps a host's noise from reading as the game's regression, which judging failures first would not. One gate, not a check per script, keeps the frame runs, ui-screen, world, the measured scenarios and the shot from drifting apart. The governor and compositor rules apply only under the exclusive lock since harness-step1 (a6870c67, 2026-12-09): a run that does not hold it is not a judged measurement on the reference machine, so its display and governor are the developer's own; this narrows D-I3IQ65MTM54VNXKW's wording, which voided any drawn measuring run on a composited display, and is kept on purpose. The power profile and supply are recorded on a laptop's stamp but not judged (B-AHDLGENGYCIIONZC); no profile is required of the reference machine.
 
 ## Consequences
-A new measured run joins bundle-run.sh's list and inherits the gate; a script that judges a measurement by its own exit is refused review. Deploy holds a run's logs to a complete stamp unless the target says the run measures nothing (logs_hold). Judging the power profile, or voiding unlocked composited runs, would be a change to this decision.
+A new measured run joins bundle-run.sh's list and inherits the gate; a script that judges a measurement by its own exit is refused review. Deploy holds a run's logs to a complete stamp unless the target says the run measures nothing (logs_hold). Nothing ends a stamped script between its stamp's begin and end: a server, player or window that fails to start returns its failure to the verdict, and a run whose client never ran is stamped as drawing nothing, so a start that fails on a loaded host is void, not failed (task/gate-startup). Judging the power profile, or voiding unlocked composited runs, would be a change to this decision.
