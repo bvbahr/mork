@@ -32,4 +32,4 @@ Keeping the reference machine keeps every measurement taken so far comparable wi
 
 ## Consequences
 - The new build host needs ssh access to rob1 for deploy, set up by the owner.
-- The suite's 120 s budget meets new hardware; its first counted run on the measuring host is its new baseline (D-P3OJF4OCK3VFPXCE), and a miss there is the owner's call.
+- The suite's budget meets new hardware; its first counted run on the measuring host is its new baseline (D-P3OJF4OCK3VFPXCE), and a miss there is the owner's call: 151 s since 2026-12-11 (D-4DCUEZRCVRYPM5K4).

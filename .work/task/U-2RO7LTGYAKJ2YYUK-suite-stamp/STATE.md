@@ -5,10 +5,9 @@ owner:
   - BR
   - claude
 created: 2026-12-08
-awaiting: owner
 success_criteria:
   - The stamp records the CPU governor (scaling_governor of every core; says when cores differ); a run whose governor is unknown is refused like an unknown GPU, one off powersave is flagged
-  - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of the 120 s', prints the other processes' share of the machine's CPU during it, the governor and whether it held the host's measurement lock exclusively; a run not under the lock held exclusively is unmeasured and its time left unjudged; a measured run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 % or the governor is unknown or not powersave
+  - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of its budget', prints the other processes' share of the machine's CPU during it, the governor and whether it held the host's measurement lock exclusively; a run not under the lock held exclusively is unmeasured and its time left unjudged; a measured run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 % or the governor is unknown or not powersave
   - The 7 % threshold lives in one place (mise.toml beside TEST_BUDGET_SECONDS) and the decision is cited where it is applied
   - A measured run on a governor other than powersave is void at once; any other waits, after the builds and before its stamp begins, without the measurement lock, until other processes' share of the machine's CPU keeps to the load rule, then takes the lock exclusively and keeps to the rule again under it, waiting again without it if not, for at most TEST_QUIET_WAIT_SECONDS in all (mise.toml), past which it is void (exit 3), not failed; then it is judged as before. It is judged on any exit but one by a signal, which is not judged; a failure under conditions that make a run void is void (exit 3), not failed, and says its failure is not judged, while a failure that counts says so. One function holds the load rule and one the governor rule, each used by the wait and the judgement (D-4DCUEZRCVRYPM5K4; owner, quiet-rob1 = wait-quiet; B-W5FFOKWP2UZURTDG)
   - CI green; one measured run of the whole suite on the measuring host by the lead (`mise run suite-measure` on the build host, which runs `mise run test --measured` there, bare; D-P3OJF4OCK3VFPXCE), its lines in Evidence
@@ -17,7 +16,7 @@ success_criteria:
 # task/suite-stamp
 
 ## Purpose
-Make a run of the whole suite on the measuring host (D-P3OJF4OCK3VFPXCE) judge itself against D-4DCUEZRCVRYPM5K4: stamp the whole suite (not only the Rust step), record the governor, and print beside the 120 s line whether the run counts (owner, 2026-12-08: other processes at most 7 % of the machine's CPU during the run).
+Make a run of the whole suite on the measuring host (D-P3OJF4OCK3VFPXCE) judge itself against D-4DCUEZRCVRYPM5K4: stamp the whole suite (not only the Rust step), record the governor, and print beside the budget line whether the run counts (owner, 2026-12-08: other processes at most 7 % of the machine's CPU during the run).
 
 ## Scope
 In: the measurement law (a `governor` part for every stamp, the others' share in the `others` line, online threads, a `suite` profile; the load and governor rules, the wait for a quiet host and the suite's judgement, its failures included), scripts/test.sh (the whole-suite stamp, the wait for a quiet host and the judgement on its exit off CI), D-4DCUEZRCVRYPM5K4 (the wait and the judgement of failures), B-LCRKFUSRH743OFQ5's note on the judgement half, mise.toml (`TEST_OTHERS_PERCENT`, `TEST_QUIET_WAIT_SECONDS`), scripts/env.sh (`xvfb_render_path`; the virtual X server started and waited for by window_client, not xvfb-run), mise-tasks/prerequisites.tsv (Xvfb), PILLARS.md's lean-cycle paragraph, AGENTS.md's test bullet; the measured run taken on the measuring host from the build host (D-P3OJF4OCK3VFPXCE: scripts/suite-measure.sh, `mise run suite-measure`, `MORK_SUITE_HOST`; env.sh's `quote`, `remote`, `remote_run` and `strip_cr`, shared with deploy.sh, which now calls them; measure-test.sh's suite-measure case against deploy's stand-in target), AGENTS.md's measuring-host bullet, the wording of D-P3OJF4OCK3VFPXCE, D-4DCUEZRCVRYPM5K4 and D-RU5OXNOXJ2EKDEIZ on where the suite is judged, ci.yml's comment.
@@ -44,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Awaiting the owner: the suite's budget on the measuring host (three counted runs, 130 to 131 s, against 120), asked as suite-budget on drive-calls/2026-12-11-review-36 (dert shelf). On measure-then-set: 151 s in mise.toml, D-4DCU's title, first bullet and Consequences, test.sh's header and closing line; on raise-150 or raise-180 the same with that figure; on keep-120 a task to cut judged time. Then one counted run under the new budget, and close.
+One counted run on the measuring host under the 151 s budget (`mise run suite-measure HEAD`), its lines in Evidence; then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -109,3 +108,4 @@ Awaiting the owner: the suite's budget on the measuring host (three counted runs
 - 2026-12-11 `mise run suite-measure [commit]` takes the measured run to the measuring host (MORK_SUITE_HOST); the measuring host set up but for the X and GL headers, which need root; the earlier candidate's setup for this unit undone
 - 2026-12-11 the measuring host's first counted run: 131 s of 120, every test passed (criterion 5); held for the owner's keep-then-review of the budget. Unit review and overarching review 36's finding 1: every record that judged the suite on the build host now says the measuring host; suite-measure's exit, dirty check, lock bound and push fixed, measure-test proves it
 - 2026-12-11 drive: merged after pi review and re-check (0 Must); check and test passed unmeasured (85 s); the budget call is on drive-calls/2026-12-11-review-36 (dert shelf); the lead takes the second and third counted runs with the merged script
+- 2026-12-11 owner (sheet review-36, suite-budget): measure-then-set. The budget is 151 s, 1.15 × the slowest of the three counted runs (131 s), rounded up: mise.toml, D-4DCUEZRCVRYPM5K4, and where D-P3OJF4OCK3VFPXCE, D-RU5OXNOXJ2EKDEIZ, ci.yml and the open units named the 120 s
