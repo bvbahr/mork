@@ -44,7 +44,7 @@ DESIGN.md and PLAN.md. What must stay true:
 The cornerstones D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC are kept, and no evaluator runs in a peer. Durable records and other units are edited on main by the lead (AGENTS.md).
 
 ## Next
-The design and plan are written and reviewed. Next, the lead puts DESIGN.md's owner calls on a sheet; calls 1 and 2 gate task/ts-tracer. Then `dp phase` to execute, and task/ts-tracer.
+Awaiting the owner: DESIGN's six calls on drive-calls/2026-12-11-ts-content (dert shelf), pi-checked; shape and timing gate task/ts-tracer. Then dp phase to execute, and task/ts-tracer.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
