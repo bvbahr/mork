@@ -26,7 +26,8 @@ jactionlint = "2.7.0"
 
 [env]
 # Every build writes under MORK_BUILD. It defaults to the checkout's ignored build/ folder; a host
-# that wants it elsewhere sets MORK_BUILD in its own mise config, so no repo file names a host path.
+# that wants it elsewhere sets MORK_BUILD in its global mise config, so no repo file names a host path;
+# MORK_OUT below reads it only from a config loaded before this file (L-VZFRS2LFXK5QTIMU).
 MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 # Checkouts share MORK_BUILD, so each keeps its artefacts (header, binaries, run logs, cargo output)
 # in a folder keyed by its own path (env.sh's checkout_key states the same rule; prune-builds-test.sh

@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -43,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-One counted run on the measuring host under the 151 s budget (`mise run suite-measure HEAD`), its lines in Evidence; then finalize.
+Finalized; the lead closes it after the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -63,6 +63,8 @@ One counted run on the measuring host under the 151 s budget (`mise run suite-me
 - suite-measure, enforced in measure-test.sh against deploy's stand-in target (a stand-in mise on the login shell's PATH): a void run's 3 comes back as 3, the suite at the pushed commit; a run behind the checkout's held lock says it waits, runs once the lock is let go and passes its 1 back; a checkout there with an untracked file says `suite-measure: not started: ... has changes of its own` and exits 2. Mutations caught: the run's status dropped (all three cases fail) and untracked files not counted (the last fails). Measurement glue 2 s; `env -u MORK_OUT mise run check` 21 s of 60, `mise run test` 92 s of 120, unmeasured, on the build host
 - Owner (drive-calls/2026-12-10-deb15-governor): deb15-governor answered with the comment 'dert a script that makes the change now and persistent between boots': drive-calls/deb15-powersave.sh on the dert shelf (intel_pstate active now and on the kernel command line through GRUB, powersave now and by a cpu-powersave.service oneshot), for the owner to run as root; deb15-suite-budget = keep-then-review (120 s kept, reviewed after the first counted run on deb15)
 - Counted runs 2 and 3 on the measuring host at main 3def85ec, with the merged mise run suite-measure, on the same checkout: 131 s and 130 s of 120, other processes 3.5 and 3.6 % (at most 7), governor powersave, lock held exclusively, 813 tests passed in each (rust tests 57.7 and 57.6 s); each failed on the budget alone, exit 1. A second run on a checkout already used went through the porcelain check. Spread of three: 130 to 131 s. Logs: scratchpad U-2RO7LTGYAKJ2YYUK-run2.log, -run3.log
+- Counted run 4, under the 151 s budget (2026-12-11, branch head c3605199, `mise run suite-measure HEAD` from the build host): `other processes used 4.3 % of the machine's CPU over the 10 s under <lock> before the run started, after it waited 30 s for a quiet host`; `the suite took 131 s of its 151 s budget`, `the run held <the host's measure.lock> exclusively`, `other processes used 4.1 % of the machine's CPU during the run; a run counts with at most 7 %`, `governor powersave`; 813 tests run, 813 passed, 7 skipped; `suite-measure: the run of c3605199 on <the measuring host> exited 0`. Steps: rust tests 59 s, window ui 29, window without assets 15, client linux 6, client asan 6, window play 5, measurement glue 5, the rest 2 s or less. On the build host at the same head, unmeasured: `env -u MORK_OUT mise run check` 36 s of 60; `mise run test` passed, 813 passed, 86 s, not judged. Log: scratchpad U-2RO7LTGYAKJ2YYUK-run4.log
+- Criteria against the Evidence: 1 (governor in the stamp, refused when unknown, flagged off powersave), 2 (the whole suite stamped and judged off CI with the share, governor and lock beside the budget line), 3 (TEST_OTHERS_PERCENT in mise.toml, cited to D-4DCUEZRCVRYPM5K4), 4 (the quiet wait, void rules and judgement on every exit but a signal, in the harness's tests and stamp-test) hold; 5: CI green at the earlier merges, and counted runs on the measuring host by suite-measure, the last within its 151 s budget
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -72,12 +74,12 @@ One counted run on the measuring host under the 151 s budget (`mise run suite-me
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [x] backlog: B-AHDLGENGYCIIONZC can judge every measurement by `stamp.sh share`, as budget_judge does the suite's (in B-AHDL's Notes)
-- [ ] backlog: servers that the window and client scripts kill without waiting for still count as other processes in the suite's stamp (Xvfb no longer does); if a rob1 run is voided by them, wait for them in the scripts
-- [ ] learning: a host's MORK_BUILD reaches MORK_OUT only from a mise config loaded before the checkout's mise.toml (the global one, ~/.config/mise/conf.d/): set in the checkout's mise.local.toml it moves the third-party store but leaves MORK_OUT in the checkout's build/; mise.toml's "its own mise config" does not say which
-- [ ] backlog: on suite-measure's terminal (ssh -tt) nextest draws its progress bar, so the measured run's log is 1.4 MB of redraws; the run there could tell nextest to hide it
-- [ ] learning: mawk reads `>` in a printf's argument list as an output redirection; a comparison there needs parentheses
+- [x] backlog: servers that the window and client scripts kill without waiting for still count as other processes in the suite's stamp (Xvfb no longer does); if a rob1 run is voided by them, wait for them in the scripts → B-T3TEPUFKCBJGZE7B
+- [x] learning: a host's MORK_BUILD reaches MORK_OUT only from a mise config loaded before the checkout's mise.toml (the global one, ~/.config/mise/conf.d/): set in the checkout's mise.local.toml it moves the third-party store but leaves MORK_OUT in the checkout's build/; mise.toml's "its own mise config" does not say which → added to L-VZFRS2LFXK5QTIMU, the learning on mise and the build folder; mise.toml's comment says the global config and cites it
+- [x] backlog: on suite-measure's terminal (ssh -tt) nextest draws its progress bar, so the measured run's log is 1.4 MB of redraws; the run there could tell nextest to hide it → B-LWY5EGXUKNF5F25H
+- [x] learning: mawk reads `>` in a printf's argument list as an output redirection; a comparison there needs parentheses → L-PE76LZZDMMLWXNWB
 - [x] decision: D-4DCUEZRCVRYPM5K4's refs gain scripts/stamp.sh, which computes the share and the governor it judges by (done in the decision)
-- [ ] perf: no runtime surface; the stamp adds a few sysfs reads and one more begin/end (two top samples, about a second) outside the counted steps' commands but inside the suite's wall time. Gap: the share counts the run's own unwaited servers as others (backlog above); Xvfb, 2.6 CPU-seconds a suite, is now the run's own. suite-measure adds nothing to the measured run: the push and the checkout come before it, outside its stamp
+- [x] perf (→ the closing commit message): no runtime surface; the stamp adds a few sysfs reads and one more begin/end (two top samples, about a second) outside the counted steps' commands but inside the suite's wall time. Gap: the share counts the run's own unwaited servers as others (backlog above); Xvfb, 2.6 CPU-seconds a suite, is now the run's own. suite-measure adds nothing to the measured run: the push and the checkout come before it, outside its stamp
 - [x] backlog: a measured run whose tests fail stops before its judgement, so a failure under heavy outside load reads as a plain fail; judge the load on every measured run's exit, failure included, and say a failure under more than the limit is not evidence against the code → B-W5FFOKWP2UZURTDG (overarching review 3, R3-D4)
 - [x] backlog: the rob1 lock covers only mork; other projects' agents on this host (skelly's vitest) load it during a measured run → owner, quiet-rob1 = wait-quiet: this task's remaining work (Next)
 - [x] backlog: a_join_among_seven_idle_players_misses_no_tick and the roof test's missed_ticks fail under a loaded host (load 11 on 8 threads); their wall-time asserts measure the scheduler (L-2F3F3OPZ7SQ2PKS6): in B-LCRKFUSRH743OFQ5, which absorbed B-YTLFD7BIR44M42EC
@@ -109,3 +111,5 @@ One counted run on the measuring host under the 151 s budget (`mise run suite-me
 - 2026-12-11 the measuring host's first counted run: 131 s of 120, every test passed (criterion 5); held for the owner's keep-then-review of the budget. Unit review and overarching review 36's finding 1: every record that judged the suite on the build host now says the measuring host; suite-measure's exit, dirty check, lock bound and push fixed, measure-test proves it
 - 2026-12-11 drive: merged after pi review and re-check (0 Must); check and test passed unmeasured (85 s); the budget call is on drive-calls/2026-12-11-review-36 (dert shelf); the lead takes the second and third counted runs with the merged script
 - 2026-12-11 owner (sheet review-36, suite-budget): measure-then-set. The budget is 151 s, 1.15 × the slowest of the three counted runs (131 s), rounded up: mise.toml, D-4DCUEZRCVRYPM5K4, and where D-P3OJF4OCK3VFPXCE, D-RU5OXNOXJ2EKDEIZ, ci.yml and the open units named the 120 s
+- 2026-12-11 counted run 4 at c3605199: 131 s of its 151 s budget, others 4.1 %, governor powersave, every test passed; Harvest harvested (B-T3TEPUFKCBJGZE7B, B-LWY5EGXUKNF5F25H, L-PE76LZZDMMLWXNWB, L-VZFRS2LFXK5QTIMU amended)
+- 2026-12-11 phase execute → finalize
