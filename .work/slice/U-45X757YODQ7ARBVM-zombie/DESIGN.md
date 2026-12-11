@@ -26,21 +26,22 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
   - **Cost.** Standing a mob searches seed tops and reads blocks on the tick, as standing a player does, never generating a chunk. A desk spawn searches as widely as a seat of spacing 0 does, the whole of `spawn_state`'s window: its own column, then neighbouring columns up x before down, each searched down under what is built over it to the seed top.
     - **What a tick can hold.** The desk serves up to 24 requests a tick, one after another (16 actors, 8 players, a desk cap of 24).
       - A spawn that finds no place takes no slot, so all 24 can be spawns that search the whole window and fail.
-      - A removal frees a slot for the next request, so a tick can hold 16 successful spawns: 8 into an empty room, then 8 remove-spawn pairs.
+      - A removal frees a slot for the next request in the same batch. A batch whose removals name handles known before it can therefore hold more than 8 successful spawns.
       - A spawn with no room replies before any search, and a removal is a slot write. Both are cheap.
-      - The costliest search is one that fails. A success ends at the window's last place, having searched every place before it, so it is no costlier than a failure plus one placing.
-    - **The bound.** The desk's tick is the sum of its requests, and no request makes a later one in its tick dearer: the fixture's chunks are already edited, and a fresh-chunk edit only adds a chunk. So 24 times the costliest single request bounds every mix. The costliest single request is either a fresh-chunk edit (the desk's existing worst) or a failed spawn search of the deepest fixture.
-    - **The fixture, deepest and widest.** Every voxel column of the window carries solid layers from the world's top down to the seed top, one box height apart.
-      - No layer leaves headroom for the box, so `movement::stand` never stands on the stack. It descends one layer per step, to the seed top, in every column, and every place of the window is tried. A stack of ordinary overhangs is not enough, because `stand` takes the highest surface with room.
-      - A module test lays the fixture into a store and asserts the search's own tally: every place of the window tried, steps equal to the layers, every column read down to its seed top, and no place found.
-      - The same test removes the room from the window's last place only and asserts the spawn stands there, which is the deepest success.
-    - **What is measured.** The world scenario's `desk` phase lays the fixture once through the desk, then runs full-cap rounds of each shape:
-      - 24 failed spawns;
-      - 16 successful spawns at the window's last place, with their 8 removals;
-      - 12 failed spawns interleaved with 12 fresh-chunk edits, which checks that costs add;
+    - **The fixture, deep and wide.** Every voxel column of the window carries solid layers from the world's top down to the seed top, spaced so that none leaves the box headroom.
+      - Then `movement::stand` never stands on the stack: it descends layer by layer to the seed top in every column, and every place of the window is tried. A stack of ordinary overhangs is not enough, because `stand` takes the highest surface with room.
+      - The spacing, the reach to the seed top and the opening at the last place are not assumed. A module test lays the fixture into a store and asserts the search's own tally: every place of the window tried, the steps taken, every column read down to its seed top, and no place found. With the room opened at the window's last place only, it asserts the spawn stands there.
+      - The running server has no bulk path for laying voxels, so the scenario lays the fixture through the desk. For a 1.8 m box of reach 1 (a 27-column window), that is about 250 layers over 27 columns, some 6,750 edits: at least 9.4 s at 24 a tick and 30 Hz. That setup is laid before the measured rounds and is not counted in them.
+    - **What is measured: stress shapes, not a bound.** The world scenario's `desk` phase runs rounds of each shape, its requests made together as the existing desk phase makes its edits, so that they share ticks:
+      - 24 spawns that fail at the fixture;
+      - 12 failing spawns together with 12 fresh-chunk edits;
       - beside the existing 24 fresh-chunk edits.
 
-      It reports each shape's full-tick CPU and its cost per request. The worst desk tick is claimed only from these: the costliest measured shape, set beside 24 times the costliest per-request figure.
+      It reports each shape's CPU per request over the phase, and that times 24, as the existing `desk.full_tick.cpu` is reported. These are what the named shapes cost on the reference machine. They are not a bound on every tick the desk admits, and they leave out:
+      - a successful placement at the window's end, and a batch of successful spawns with removals between them;
+      - edits whose cost depends on the world's state, such as an edit that changes the terrain a later spawn in its tick searches;
+      - the tick's work outside the desk, which the other phases measure.
+    - **A batch with removals between spawns.** A module test serves the sim one prearranged batch: 8 spawns, then 8 removal and spawn pairs whose handles follow from the table's first-free-slot and incarnation rules. It asserts each reply and the table after. The scenario cannot submit this batch, because `Desk::call` waits for each reply, so it does not measure it.
 - **Tick order.** Players step first. Then each mob, in actor-id order: perceive, think, step. Then the tell. Why: perception sees this tick's player positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). The tracer draws on no randomness. Wander, when it comes, draws from its own seeded stream.
 - **Every actor steps only where residency holds around it.** A mob outside every player's sim reach stalls, counted apart from the players' stalls. Why: residency is held only around players. D-4CXQJOFPTWSCCYRH's rule, widened from players to every actor, keeps a mob from stepping into ground the sim does not hold. The horde's abstract tier is what later moves mobs beyond reach.
 - **Perception is a pure function in core** (`mork_core`, beside the light it reads), held by module tests. The server only gathers its inputs. A viewer sees a target when some voxel of the target's body meets all four tests:
@@ -100,10 +101,10 @@ One availability policy covers every input perception reads.
   An entry is never cleared. One whose tick or incarnations do not match is simply not a verdict for that pair now.
 - **A read of perception for tests and the operator.** The desk gains one more state read, beside `EditedState` and `ColumnState`: `Server::perception(mob, target)`, where each of the two is an id with its incarnation.
   - It takes a place in the desk's queue and counts against `desk_requests_per_tick`, as the other reads do.
-  - The desk is served at the start of a tick, before any mob perceives. So the table holds the last completed tick's verdicts, and the read copies one entry. It never recomputes perception from the mob's current pose, which has moved since. The sim takes no lock and never waits for it.
+  - The desk is served at the start of a tick, before any mob perceives. So the table holds the last completed tick's verdicts, and the read copies one entry. It never recomputes perception from the mob's current pose, which has moved since. The read adds no lock and never makes the sim wait; it is answered under the desk's existing non-blocking `try_lock`, as every desk request is.
   - It replies with the last completed tick's number and one of:
-    - no such mob: the id is out of range, its slot is free or holds a player, or the incarnation differs;
-    - no such target: the same tests for the target;
+    - no such mob: the id is out of range, its slot is free or holds a player rather than a mob, or the incarnation differs;
+    - no such target: the id is out of range, its slot is free, or the incarnation differs. Any actor is a valid target, a player above all, since players are what mobs hunt;
     - not evaluated: the entry is from an earlier tick or for other incarnations;
     - the entry's verdict and lit count.
   - A reused slot answers for the incarnation asked: a stale handle gets "no such mob" or "no such target", never the new occupant's verdict. The incarnation's wrap is the same limit the desk's removal and the wire already accept.

@@ -94,8 +94,8 @@ awaiting the owner's sheet drive-calls/2026-12-11-zombie/2026-12-11-zombie.ask.j
 - [ ] decision: line of sight is the beam's `Walk` through a narrow public query beside it; `OpacityBox::walk` keeps using `Walk` directly
 - [ ] decision: one `Sim::spawn_mob`, called from server content's keyed `world.mobs` (sorted-key order) and from the operator desk; the desk's spawn and removal keep its queue contract and cap, return typed errors, remove only a mob of matching id and incarnation, and mobs hold at most `capacity.actors` less `capacity.players`
 - [ ] decision: `perception_lights` (successful evaluations) is published with `hunt_ticks` (every completed tick with a mob in the table) as one wrapping 32+32-bit atomic word, so a phase with a positive minimum of ticks can prove every tick lit every eligible player; unavailable attempts are counted apart
-- [ ] decision: the desk's perception read copies, under the desk's queue and cap, the verdict a mob actually reached for a target at the last completed tick, from a preallocated viewer-by-target table stamped with tick and both incarnations; a stale handle reads as no such mob or target. It is the authority tests judge lit and dark on, since a client's figure light lacks chunks and trails its relighting
-- [ ] decision: the desk's worst tick is bounded by 24 times its costliest request and claimed only from measured full-cap shapes (failed searches, successful searches with removals, a search-edit mix, fresh-chunk edits) over a verified deepest-and-widest search fixture
+- [ ] decision: the desk's perception read copies, under the desk's queue and cap, the verdict a mob actually reached for a target at the last completed tick, from a preallocated viewer-by-target table stamped with tick and both incarnations; any actor, a player above all, is a valid target, and a stale handle reads as no such mob or target; the read adds no lock beyond the desk's existing `try_lock`. It is the authority tests judge lit and dark on, since a client's figure light lacks chunks and trails its relighting
+- [ ] decision: the desk's mob requests are measured as named stress shapes (24 failed searches over a search fixture whose tally a module test verifies, a 12-12 search-edit mix, fresh-chunk edits), not as a bound on every admissible tick; successful placement at the window's end, state-dependent edits and the tick's other work are stated as not covered
 - [ ] decision: a voxel edit a test waits on is fenced by the desk edit's reply and then a perception read's completed tick, since no actors frame carries an edit
 - [ ] decision: the nightfall test set holds its night from 14:00 to 10:00 with a second night phase, so night tests have a window derived from `Day::sky_at` and the threshold
 - [ ] decision: the chase stance rides an idle bit of the last-build kind byte (amends D-WVI7RZ4E2DOVIKAN; task 2)
@@ -104,7 +104,7 @@ awaiting the owner's sheet drive-calls/2026-12-11-zombie/2026-12-11-zombie.ask.j
 - [ ] backlog: a developer spawn tool on the operator desk's `spawn_mob`
 - [ ] backlog: cache a box's sky and block flood across ticks until an edit or a load changes it, if the measured tick needs it
 - [ ] backlog: a shared voxel walk with the opacity box's coarse skip for both the beam and perception, if perception's line of sight shows in the measured tick
-- [ ] perf: task 1 measures the tick with perception lighting all eight players on every tick (the shared world's `hunt` phase against its eight-player `stand8` baseline, and the desk's full-cap shapes over the search fixture: 24 failed spawns, 16 successful spawns with removals, a 12-12 search-edit mix, beside 24 fresh-chunk edits) through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world` on the reference machine, against the standing 8 ms budget; task 4 measures the crowd bench's frame time before and after the same way
+- [ ] perf: task 1 measures the tick with perception lighting all eight players on every tick (the shared world's `hunt` phase against its eight-player `stand8` baseline, and the desk's stress shapes over the search fixture: 24 failed spawns and a 12-12 search-edit mix, beside 24 fresh-chunk edits) through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world` on the reference machine, against the standing 8 ms budget; task 4 measures the crowd bench's frame time before and after the same way
 
 ## Log
 - 2026-12-11 initialized
@@ -114,3 +114,4 @@ awaiting the owner's sheet drive-calls/2026-12-11-zombie/2026-12-11-zombie.ask.j
 - 2026-12-11 design revised after the verify pass (N1 to N5, findings 3 and 8, owner questions)
 - 2026-12-11 design revised after the re-verify (R1 to R4); awaiting the owner's sheet drive-calls/2026-12-11-zombie
 - 2026-12-11 design revised after the third verify (F1 to F4)
+- 2026-12-11 design revised after the fourth verify: desk shapes measured as stress shapes, player targets valid, lock wording

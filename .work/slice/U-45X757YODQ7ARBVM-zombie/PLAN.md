@@ -80,9 +80,12 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - the perception read:
          - each verdict (unavailable, hidden, dark with zero lit voxels, seen), at the tick it names, as the mob perceived it on that tick even after the mob has moved;
          - not evaluated for a pair the last tick did not evaluate;
-         - no such mob or no such target for an id out of range, a free slot, a player given as the mob, and a stale incarnation after the slot is reused;
+         - a player as the target is accepted and answered with its verdict;
+         - no such mob for an id out of range, a free slot, a player given as the mob, and a stale incarnation after the slot is reused;
+         - no such target for an id out of range, a free slot, and a stale incarnation after the slot is reused;
          - the read takes a desk place and counts against the cap;
-       - the search fixture: laid into a store, a spawn tries every place of the window, steps once per layer, reads every column down to its seed top and finds no place; with the room opened at the window's last place only, it stands there.
+       - the search fixture: laid into a store, a spawn tries every place of the window, reads every column down to its seed top and finds no place, its steps asserted from the tally; with the room opened at the window's last place only, it stands there;
+       - a prearranged batch served in one tick: 8 spawns, then 8 removal and spawn pairs whose handles follow from the first-free-slot and incarnation rules, each reply and the table after asserted.
   6. **The night phases.** These are phases appended to `night.rs`'s `every_client_sees_the_glowstick_wielded`, on its server and with its two players. The watcher becomes B and the carrier A; both start wielding the spawn kit's glowstick.
      - **The set's night.** `content/sets/test-nightfall.jsonnet` gains a second night phase at 10:00 at the night's level, so night holds from 14:00 to 10:00 (DESIGN, The night window). `night.rs`'s other tests still pass unchanged.
      - **Setup.**
@@ -121,13 +124,12 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - `perception_unavailable`, read before the spawn and after the removal, did not grow.
        - The hunter closed on the nearest player: the daylight control.
      - The tick CPU of `stand8` and `hunt` each comes from `busy_cpu.since`, as the other measured phases do.
-     - **The desk phase.** The measured `desk` phase lays the search fixture once through the desk, paced as `fill` paces, at a column away from the crowd (DESIGN, The fixture). Then it runs full-cap rounds (16 actors, 8 players, a desk cap of 24) of each shape:
+     - **The desk phase.** The measured `desk` phase lays the search fixture through the desk, paced as `fill` paces, at a column away from the crowd (DESIGN, The fixture). The running server has no bulk path, so this is some 6,750 edits for a 1.8 m box, at least 9.4 s of setup, which is not counted in the figures. Then it runs rounds of stress shapes, their requests made together as `fill` makes them:
        - 24 spawns that fail at the fixture;
-       - 16 spawns that stand at the window's last place, with the room opened there: 8 into the empty room, then 8 remove-spawn pairs;
-       - 12 failing spawns interleaved with 12 fresh-chunk edits;
+       - 12 failing spawns together with 12 fresh-chunk edits;
        - beside the existing 24 fresh-chunk edits.
-       - Each round checks every reply (no place, or the stand at the last place) and the search tally of one spawn, so the measured searches are the deepest and widest. The mobs are removed after each round.
-       - It reports each shape's full-tick CPU (`desk.spawn_fail.full_tick.cpu`, `desk.spawn_stand.full_tick.cpu`, `desk.spawn_edit_mix.full_tick.cpu`) and the CPU per failed and per successful spawn, apart from the existing per-edit figure.
+       - Each round checks every reply (no place, or the edit's), and the search tally of one spawn, so that the searches measured are the fixture's.
+       - It reports each shape's CPU per request and that times 24 (`desk.cpu_per_failed_spawn`, `desk.spawn_fail.full_tick.cpu`, `desk.spawn_edit_mix.full_tick.cpu`), apart from the existing per-edit figure. These are named stress shapes, not a bound (DESIGN, What is measured).
      - `server/tests/allocation.rs` asserts that ticks with a hunting mob allocate nothing.
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**
@@ -144,7 +146,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   **Measured run:**
   - `mise run deploy U-45X757YODQ7ARBVM scenario-world`, bare, on the reference machine.
   - It answers whether the tick holds the standing 8 ms budget with perception lighting eight eligible players on every tick. The hunt phase's tick p99 is set beside `stand8`'s, the same eight players with empty hands and no hunter.
-  - It also answers, from the `desk` phase, whether the worst desk tick holds the budget. That worst is claimed only from the measured shapes: the costliest of them, set beside 24 times the costliest per-request figure. A desk over budget is reported with those figures; how to cap it is then a decision for the lead.
+  - It also reports, from the `desk` phase, what the named desk stress shapes cost against the budget. It claims nothing about ticks they do not cover: successful placement at the window's end, state-dependent edits, and the tick's work outside the desk. A shape over budget is reported with its figures; how to cap the desk is then a decision for the lead.
   - Over budget, the next steps are DESIGN's in order: cache the box flood, then stagger.
 
 - [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; owner question 6).
