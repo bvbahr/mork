@@ -60,9 +60,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   commit to play and build there), after `scripts/content.sh` there, as `mork-server --listen 0.0.0.0:7777 --content
   <MORK_OUT>/content/base --data <the host's demo data folder>`; the owner's client is built from the same commit; the
   counters the server prints on stop go into the milestone's evidence
-- cadence: every third merge to main an overarching review is performed (below); each merge logs "drive: merge n of 3
-  since the review at <commit>" on the project unit; a merge that only fixes an overarching review's findings does not
-  count toward the three and logs no count, though the next review's range still covers it
+- cadence: every third merge to main an overarching review is performed (below); each merge logs its count and its CI
+  run on the project unit, "drive: <unit> merged, CI <run id>; merge n of 3 since the review at <commit>", so a line
+  missing either reads as incomplete; a merge that only fixes an overarching review's findings does not count toward
+  the three and logs no count, though the next review's range still covers it
 - slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot takes the
   milestone's next unmet criterion whose dependencies are met, in the milestone plan's order, and builds it first as a
   tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never quality: no

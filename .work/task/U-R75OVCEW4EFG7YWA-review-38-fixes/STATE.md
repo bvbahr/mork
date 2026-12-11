@@ -35,7 +35,8 @@ Make the fixes, one commit per finding or pair of findings, then the checks and 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- F2: L-VCVF's title, Observation and Why give de308a6e's queue as the present, 59ddab50's as replaced, and cite L-O4XV; B-6XLF's Why is past and its note gives the move; limits' Next names B-PHRG
+- F2: L-VCVF's title, Observation and Why give de308a6e's queue as the present, 59ddab50's as replaced, and cite L-O4XV; B-6XLF's Why is past and its note gives the move; limits' Next names B-PHRG (37a02892)
+- F3: gate-startup's merge line names CI 48793239372 (its branch CI at 96b0b31d, success); AGENTS.md's cadence bullet gives the merge line's form with its count and CI run id; B-PVB2 done and dropped
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
