@@ -61,6 +61,7 @@ Read less with the same coverage and cadence, e.g. walk only the supervisor's su
   Pairs 5 and 6 waited for a 1-minute load under 3 before their full scan (pairs 3 and 4's wait was broken and did not hold); the host's load rose during pair 5 all the same. In the two quiet pairs the walk costs 0.26 and 0.56 ms a pass against the full scan's 4.6 and 4.3; over all six, 0.25 to 0.58 ms against 4.3 to 8.4.
 - CPU a pass, the reference machine: a view trial deployed of 4335c5a0 (`mise run deploy U-3WTB5CTBAC2SBPKF trial-view`, measured, exit 0, 440 s; a rung run alone gives no `polls`, as only the driver polls), its report's `polls.cpu_us` over `polls.count`: 0.95 to 1.21 ms a run over its 9 rung runs (32 to 192 m, the real server and client below the supervisor), 1.08 ms over all 1125 passes, against L-VCVFIH5LDN32DY64's 7.4 to 9.6 ms for the full scan there. The report: /scratch/agent1/mork/5734970dbaa5/deploy/U-3WTB5CTBAC2SBPKF-4335c5a0e5/trial-view/run/trials/view/report.json.
 - `env -u MORK_OUT mise run check`: passed, 20 s of 60. `mise run test`: passed, 817 tests, the suite 84 s of its 151 s (unjudged on the build host); no known flake showed.
+- merged: check and test pass on the merge (/scratch/agent1/mork/merge-poll-check.log, merge-poll-test3.log; the suite 85 s of 151 on the build host); CI waived to main's run on the merge push
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
