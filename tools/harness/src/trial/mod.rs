@@ -91,8 +91,13 @@ pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
         }
     }
     use walk::Outcome;
-    let counted = [report::outcome_word(&Outcome::Ran(Vec::new())), report::outcome_word(&Outcome::CappedJoin)];
-    let excused = [report::outcome_word(&Outcome::Void), report::outcome_word(&Outcome::CappedMemory)];
+    // Every outcome but a failure, which counts neither way.
+    let outcomes =
+        [Outcome::Ran(Vec::new()), Outcome::CappedJoin, Outcome::CappedWhole, Outcome::Void, Outcome::CappedMemory];
+    let words = |counted: bool| -> Vec<&str> {
+        outcomes.iter().filter(|outcome| outcome.counted() == counted).map(report::outcome_word).collect()
+    };
+    let (counted, excused) = (words(true), words(false));
     let failed = report::outcome_word(&Outcome::Failed);
     let mut found = Vec::new();
     reports(folder, &mut found);
@@ -146,7 +151,7 @@ pub fn compare(files: &[&str], out: &mut dyn Write) -> Done {
 mod tests {
     use super::*;
 
-    /// A void rung run's stamp, and a capped one's, do not hold a trial's results back; every other
+    /// A void rung run's stamp, and one capped by memory, do not hold a trial's results back; every other
     /// rung run's stamp does, and each counted rung's must be there, however many others verify.
     #[test]
     fn a_trial_holds_on_each_counted_stamp_but_for_those_of_runs_it_did_not_count() {
@@ -159,7 +164,13 @@ mod tests {
         let write = |rungs: serde_json::Value| {
             fs::write(trial.join(REPORT_JSON), serde_json::json!({ "rungs": rungs }).to_string()).unwrap();
         };
-        write(serde_json::json!([rung(32, "void"), rung(48, "capped-memory"), rung(64, "ran"), rung(96, "ran")]));
+        // A rung the view capped counts as a ran one does: its run was measured on a quiet host.
+        write(serde_json::json!([
+            rung(32, "void"),
+            rung(48, "capped-memory"),
+            rung(64, "ran"),
+            rung(96, "capped-whole")
+        ]));
         // A judged scenarios run's report, beside its logs, lists no rungs and is not a trial's.
         fs::write(folder.join(REPORT_JSON), serde_json::json!({ "verdict": "passed" }).to_string()).unwrap();
         assert_eq!(

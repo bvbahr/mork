@@ -20,6 +20,18 @@ pub enum Outcome {
     /// The view never became whole in its window's longest wait, on a host that was quiet: below this
     /// rung, bound by the time the view takes to fill.
     CappedJoin,
+    /// The view was whole as its window opened and not as it closed, on a host that was quiet: below
+    /// this rung, bound by keeping the view whole.
+    CappedWhole,
+}
+
+impl Outcome {
+    /// Whether the run counts as a measurement, its stamp evidence the trial's results stand on: it ran,
+    /// or the view capped it on a host its own gate found quiet. A void run and one ended at the memory
+    /// cap are run again or cut short, and a failed one counts neither way.
+    pub fn counted(&self) -> bool {
+        matches!(self, Self::Ran(_) | Self::CappedJoin | Self::CappedWhole)
+    }
 }
 
 /// Runs a rung once, by its place among the trial's rungs.
@@ -40,6 +52,7 @@ pub enum State {
     HoldsAtCap,
     CappedMemory,
     CappedJoin,
+    CappedWhole,
     /// The upper rung broke mostly on wall-time counters alone (players).
     HostBound,
     Void,
@@ -55,6 +68,7 @@ impl State {
             Self::HoldsAtCap => "holds-at-cap",
             Self::CappedMemory => "capped-memory",
             Self::CappedJoin => "capped-join",
+            Self::CappedWhole => "capped-whole",
             Self::HostBound => "host-bound",
             Self::Void => "void",
             Self::Failed => "failed",
@@ -129,6 +143,7 @@ impl Walker<'_> {
             }),
             Outcome::CappedMemory => Some(Mark::Capped(State::CappedMemory)),
             Outcome::CappedJoin => Some(Mark::Capped(State::CappedJoin)),
+            Outcome::CappedWhole => Some(Mark::Capped(State::CappedWhole)),
             Outcome::Void | Outcome::Failed => None,
         }
     }
@@ -305,13 +320,15 @@ mod tests {
         assert_eq!(walk.found[1].state, State::HoldsAtCap);
     }
 
-    /// A first rung bound by memory, by the join or by the host is that, not a budget missed.
+    /// A first rung bound by memory, by the join, by keeping the view whole or by the host is that, not
+    /// a budget missed.
     #[test]
     fn a_first_rung_that_does_not_hold_without_breaking_keeps_its_own_state() {
         let host_bound = Outcome::Ran(vec![Verdict::HostBound("missed_ticks 1".into())]);
         for (first, state) in [
             (Outcome::CappedMemory, State::CappedMemory),
             (Outcome::CappedJoin, State::CappedJoin),
+            (Outcome::CappedWhole, State::CappedWhole),
             (host_bound, State::HostBound),
         ] {
             let walk = walked(5, &[4], vec![(0, first)]);
@@ -371,6 +388,12 @@ mod tests {
         let join = walked(3, &[2], vec![(1, Outcome::CappedJoin)]);
         assert_eq!(order(&join), [0, 2, 1]);
         assert_eq!(join.found[0], Found { state: State::CappedJoin, held: Some(1), broke: Some(2) });
+        // A view not kept whole at the top rungs bounds every limit there, where three voids would have
+        // ended the trial.
+        let whole = walked(9, &[8, 8], vec![(4, Outcome::CappedWhole)]);
+        assert_eq!(order(&whole), [0, 2, 4, 6, 8, 7]);
+        let found = Found { state: State::CappedWhole, held: Some(7), broke: Some(8) };
+        assert_eq!(whole.found, [found, found]);
     }
 
     #[test]

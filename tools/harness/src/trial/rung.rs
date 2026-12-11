@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::sys::{Ended, Signal};
-use crate::trial::logs::{self, Grounds, Logs, Verdict};
+use crate::trial::logs::{self, Grounds, Logs, Unwhole, Verdict};
 use crate::trial::plan::{Kind, Plan, Trial};
 use crate::trial::walk::{Outcome, Rungs};
 use crate::{Exit, machine, sys, verdict};
@@ -370,8 +370,9 @@ impl Runner<'_> {
     }
 
     /// The outcome of a run that exited: ran, judged; void; or failed, and why when its logs say. A view
-    /// rung's run that is void only because its window never opened, where the void rule finds nothing
-    /// else, is the view's cap: the view did not become whole in the window's longest wait.
+    /// rung's run that is void only because its view was not whole, where the void rule finds nothing
+    /// else, is the view's cap: the join's where the window never opened, as the view did not become
+    /// whole in its longest wait, and keeping the view whole's where the window closed with it not whole.
     fn outcome(
         &mut self,
         script: &Script,
@@ -393,12 +394,19 @@ impl Runner<'_> {
                 }
             }
             (Some(status), logs) if i32::from(verdict::VOID) == status => {
-                let unopened = self.trial.kind == Kind::View && logs.is_ok_and(Logs::unopened);
-                let capped = match stamp {
-                    Some(stamp) if unopened => verdict::join_capped(script.name, stamp, self.out)?,
-                    _ => false,
+                let unwhole = logs.ok().filter(|_| self.trial.kind == Kind::View).and_then(Logs::unwhole);
+                let capped = match (unwhole, stamp) {
+                    (Some(unwhole), Some(stamp)) => {
+                        verdict::view_capped(script.name, stamp, self.out)?.then_some(unwhole)
+                    }
+                    _ => None,
                 };
-                (if capped { Outcome::CappedJoin } else { Outcome::Void }, Vec::new(), None)
+                let outcome = match capped {
+                    Some(Unwhole::Unopened) => Outcome::CappedJoin,
+                    Some(Unwhole::AtClose) => Outcome::CappedWhole,
+                    None => Outcome::Void,
+                };
+                (outcome, Vec::new(), None)
             }
             _ => (Outcome::Failed, Vec::new(), None),
         })
@@ -411,6 +419,7 @@ impl Runner<'_> {
             Outcome::Failed => "failed".into(),
             Outcome::CappedMemory => "capped by memory".into(),
             Outcome::CappedJoin => "capped by the join".into(),
+            Outcome::CappedWhole => "capped by keeping the view whole".into(),
         }
     }
 }
