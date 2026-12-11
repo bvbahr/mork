@@ -19,15 +19,32 @@ success_criteria:
 Mork's content is designed and built in TypeScript and compiled to the same JSON the game reads, with Jsonnet gone (the owner, 2026-12-11; D-WCWESEXMPEBP7WGG), following skelly's move (its ADR 0011, roobie/skelly#2552).
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- a Node evaluator (tools/content/evaluate.mjs) that mork-content runs;
+- the port of all 67 Jsonnet sources to TypeScript, with output byte-identical to the Jsonnet build;
+- the overlay and pack libraries in TypeScript;
+- the content typecheck in `mise run check`, with typescript pinned in mise.toml;
+- the refusal of integers past 2^53 (B-KJRQ33AI66YYJGGH);
+- the names of sets in scripts, tests and docs.
+
+Out:
+- TypeScript types generated from the core's Rust types (a backlog candidate);
+- a formatter;
+- the playtest set, which is slice/devtools' and written after the port;
+- skelly's own Jsonnet, which tools/fixtures/reference.mjs runs in skelly's pinned checkout;
+- mod authoring.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+DESIGN.md and PLAN.md. What must stay true:
+- peers read only compiled JSON;
+- validation through the core's loads, and placing, stay in Rust;
+- identities are hashed from typed values;
+- scripts/content.sh is the one place content is compiled.
 
+The cornerstones D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC are kept, and no evaluator runs in a peer. Durable records and other units are edited on main by the lead (AGENTS.md).
 
 ## Next
-Design first, by a worker: how skelly compiles TypeScript content (its tools/content/evaluate.mjs, canonical.mjs, the lint profile and the library pairs; ADR 0011 and PR 2552) maps onto mork's Rust content tool (tools/content, rsjsonnet today; it validates through the core's types and places sets), the overlay rules of D-4YGMDV6C6WHJW46H in TypeScript, and whether to port all 67 sources at once or in steps. The design supersedes D-4YGMDV6C6WHJW46H. Starts at the next free worker slot.
+The design and plan are written and reviewed. Next, the lead puts DESIGN.md's owner calls on a sheet; calls 1 and 2 gate task/ts-tracer. Then `dp phase` to execute, and task/ts-tracer.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +56,15 @@ Design first, by a worker: how skelly compiles TypeScript content (its tools/con
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: content is compiled from TypeScript by a Node evaluator mork-content runs; peers read only compiled JSON (supersedes D-4YGMDV6C6WHJW46H; DESIGN.md section 7)
+- [ ] decision: the content module rules: purity, a module graph per set, the import roots, the refusals (local; tools/content/evaluate.mjs, content/tsconfig.json)
+- [ ] backlog: TypeScript types for content generated from the core's Rust types (PILLARS, typed moddability)
+- [ ] backlog: close B-KJRQ33AI66YYJGGH once the evaluator refuses unsafe integers; retitle B-TGJ3WLXDKC3CF33B's "Jsonnet style" to TypeScript
 
 ## Log
 - 2026-12-11 initialized
+- 2026-12-11 design and plan written. A probe in the worker's scratchpad confirmed, on Node 26.12.1:
+  - a module graph per set, through a URL query;
+  - `.luau` imported as text through a load hook;
+  - a set from outside the repository evaluated at a virtual location in content/sets;
+  - TypeScript 7.0.2's typecheck refusing process, console and fetch, in about 55 ms.
