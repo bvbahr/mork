@@ -26,8 +26,8 @@ void report_launch_mark(const char *name);
 void report_block_frozen(const char *block, uint64_t bytes);
 /* A block of `bytes` is the client's again. */
 void report_block_freed(uint64_t bytes);
-/* What the process holds resident and on the GPU as its visit ends, before any block is the client's
-   again: the memory a run is judged by, as each block was frozen long before. */
+/* Prints what the process holds resident and on the GPU as its visit ends, before any block is the
+   client's again (measure.h says why then). */
 void report_memory(void);
 
 /* Counts `nanos` for one of the client's own timings; an error is said on stderr. */

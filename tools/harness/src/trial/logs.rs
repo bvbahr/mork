@@ -22,9 +22,8 @@ pub struct Window {
     pub fps: f64,
 }
 
-/// What the client held as its visit ended, by its `memory at exit:` line: memory is frozen block by
-/// block (D-PSG42SGCEEZ762OS), not over a window, so a visit says it once, measured or not. Each is
-/// `None` where the client could not read it.
+/// What the client held as its visit ended, by its `memory at exit:` line, which every visit prints,
+/// measured or not (client/src/measure.h says why). Each is `None` where the client could not read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Memory {
     /// `None` is a broken read, as the system always says what a process holds.

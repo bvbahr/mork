@@ -20,8 +20,8 @@ Ordering) closed the first three, the trial driver (unit 2) the fourth.
    Closed: a `window` run reads its figures over the measured window; a run of ticks still reads the whole visit.
 2. **No p95, no fps, no process figures.** `MorkSummary` carried p50 and p99 only; fps was nowhere; memory was
    read only at each block's freeze; the client's whole-process CPU and its GPU memory were not read at all.
-   Closed: `MorkSummary` carries p95, the `window:` line fps and process CPU, and the `memory at exit:` line
-   resident and GPU memory, which every visit prints, as memory is frozen per block, not over a window.
+   Closed: `MorkSummary` carries p95, the `window:` line fps and process CPU, and the `memory at exit:` line,
+   which every visit prints (client/src/measure.h says why), resident and GPU memory.
 3. **No void verdict outside the suite.** `frames_run` and `world.sh` never exited 3: a run taken on a loaded
    host passed as evidence (B-AHDLGENGYCIIONZC). budget.sh was not in the bundle, and the 7 % limit
    (`TEST_OTHERS_PERCENT`) lived in mise.toml, which no bundle carried. Closed for every frame run that measures
