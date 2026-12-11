@@ -45,7 +45,8 @@ machine", never its host name, which AGENTS.md's Drive alone holds.
 Each rung run is one run of an existing script (or a small extension of one), stamped as today, which writes
 its logs and stamp into a rung folder and exits 0 (ran), 1 (failed), 2 (refused) or 3 (void). The void verdict
 is the rung run's own (Validity); the **driver** reads exit codes for it and never judges void itself (of a
-void view rung run it asks the run's own gate whether the join alone voided it, `capped-join`, below). The
+void view rung run it asks the run's own gate whether the view's not being whole alone voided it: `capped-join`,
+or, the third time in a row, `capped-whole`, below). The
 driver chooses the rungs, runs each, judges each ran rung against the budgets, and writes the report. This keeps
 one way per thing: the actors trial's rung run *is* the crowd run, so `crowd.sh`'s stress role is folded into
 the trial rather than duplicated (Reuse).
@@ -57,7 +58,7 @@ The slice ships three, in order of value. Edits and the UI script are out of sco
 | # | Trial (engine term) | Rung run | The rung's value comes from | Rungs | Cap |
 |---|---|---|---|---|---|
 | 1 | `actors`: skinned actors drawn | `crowd.sh` (frames_run, unsynced) on content set `trial-actors` | `--actors N` (exists) | 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 | the last rung, or memory (verdicts) |
-| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128, 160, 192, 224, 256 m horizontal (tools/harness/trials.json); vertical 48 m throughout (D-CBCY's), coarse rings scaled with it | the last rung, a join that does not finish inside the visit's timeout, or memory |
+| 2 | `view`: view distance held, meshed and drawn | `frame-unsynced.sh` on set `trial-view-<m>` | one precompiled content set per rung | 32, 48, 64, 96, 128, 160, 192, 224, 256 m horizontal (tools/harness/trials.json); vertical 48 m throughout (D-CBCY's), coarse rings scaled with it | the last rung, a view not whole in the measured window's longest wait, a view not kept whole over its window three runs in a row, or memory |
 | 3 | `players`: players seated and replicated | the world-test scenario `players_limit`, `#[ignore]`d, run by name through `world.sh`, one fresh process a rung | `MORK_TRIAL_PLAYERS` read by the scenario | 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 | the last rung (`MAX_PLAYERS`, 64; the scenario raises the set's seats to the rung) |
 
 Why this order:
@@ -112,8 +113,9 @@ Per trial, what is held steady and what the limit is:
 3. **Confirm.** Re-run those two adjacent rungs, alternated, until each has three runs. The limit is **settled**
    when the lower rung holds in all three and the upper breaks in at least two; otherwise **unsettled**, and the
    report says which way each run went.
-4. **Stop.** A void rung run (exit 3) is re-run, at most twice; a third void ends the trial as void. A failed rung
-   run (exit 1) ends it as failed, with its log.
+4. **Stop.** A void rung run (exit 3) is re-run, at most twice; a third void ends the trial as void, unless all
+   three were the view not kept whole over its window, each on a host its own gate found quiet, which caps the
+   trial there (`capped-whole`). A failed rung run (exit 1) ends it as failed, with its log.
 
 A ran rung's verdict is **holds** (every judged figure within its budget), **breaks** (names each figure over,
 its value and its budget) or **host-bound** (players only, above). Each limit's outcome, in the `state` of its
@@ -122,10 +124,11 @@ entry in `limit.limits`:
 | State | When |
 |---|---|
 | `settled` / `unsettled` | Confirm, above |
-| `breaks-at-floor` | the first rung breaks a budget (a first rung capped by memory or the join, or host-bound, takes that state instead): the machine misses the budget with the least load the trial has, which the reference machine's UHD 620 may do on D-CBCY's GPU budget; the report gives the first rung's figures and the budget missed |
+| `breaks-at-floor` | the first rung breaks a budget (a first rung capped by memory or the view, or host-bound, takes that state instead): the machine misses the budget with the least load the trial has, which the reference machine's UHD 620 may do on D-CBCY's GPU budget; the report gives the first rung's figures and the budget missed |
 | `holds-at-cap` | the last rung holds |
 | `capped-memory` | a rung run's process tree passed 80 % of the machine's `MemAvailable` as read when the rung run started; the driver polls the tree's resident memory live and ends the rung run there, before swap measures the disk; the limit is then "below this rung, bound by memory" |
-| `capped-join` | a view rung run whose measured window never opened (the view was not whole in the window's longest wait) where its own gate finds no other reason (verdict.rs `join_capped`); the limit is then "below this rung, bound by the join" |
+| `capped-join` | a view rung run whose measured window never opened (the view was not whole in the window's longest wait) where its own gate finds no other reason (verdict.rs `view_capped`); the limit is then "below this rung, bound by the join" |
+| `capped-whole` | the third view rung run in a row whose measured window opened with the view whole and closed with it not whole, not short of its frames, where its own gate finds no other reason (verdict.rs `view_capped`); the limit is then "below this rung, bound by keeping the view whole"; the first two show as `void-unwhole`. The join's cap is taken on one run, as its window waited the longest wait and a join past it breaks the join budget anyway; this one rests on one sample at the window's close, so it is confirmed by three in a row |
 | `host-bound` | the players trial's boundary rung broke only on wall-time counters |
 | `void` / `failed` | Stop, above |
 
@@ -295,7 +298,8 @@ there, thread CPU is coarse (D-NBONQOCRU2UWE2FN), and the D3D11 client draws no 
   (L-BPTSVAKYFEEHHH7C) stays out of them; drawn trials run unsynced, as the crowd does, so a load past the
   refresh shows how far past, and `frames_run`'s unsynced gates prove the wait was off.
 - **The view whole.** A view-distance or terrain figure counts only with its held and meshed counts beside it
-  (L-CXZSX7O7KT4JLZLZ); a rung run whose window opened short of them is void.
+  (L-CXZSX7O7KT4JLZLZ); a rung run whose window opened short of them, or closed with them short, is void; on the
+  view trial either may be the view's cap (`capped-join`, `capped-whole`).
 - **Repeats and spread.** The boundary rungs run three times each, alternated (Confirm); the report gives each
   judged KPI's spread over those runs, and flags a p99 spread above 10 % as noisy. Every rung run is a fresh
   process set, so it inherits no warm state but its machine's.

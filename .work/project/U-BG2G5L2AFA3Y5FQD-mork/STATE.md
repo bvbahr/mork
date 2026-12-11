@@ -371,3 +371,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/first-frame merged (the first frame judged against 3 s and split into its phases, CI 48780073753); held on the owner's first-frame sheet
 - 2026-12-11 drive: task/join-split merged (CI 48780129859), held on the owner's join-split sheet; task/beam's measurement merged, held on the beam sheet
 - 2026-12-11 drive: started task/bundle-cost from B-EUUGFBCFZL2CCRLN
+- 2026-12-11 drive: task/view-unwhole merged and closed (capped-whole on the third not-whole void in a row, D-ECQHIVSISCPWTPCY; B-NDUF6IGMNBTIMFDF, B-WE6BMSOP6SZZ4XLC filed; CI 48787805196 at 9ce648dc; suite 85 s unmeasured), merge 1 of 3 since the review at cd11ae18; task/gate-startup and task/queue-counters started

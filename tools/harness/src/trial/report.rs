@@ -25,9 +25,11 @@ pub fn outcome_word(outcome: &Outcome) -> &'static str {
     match outcome {
         Outcome::Ran(_) => "ran",
         Outcome::Void => "void",
+        Outcome::VoidUnwhole => "void-unwhole",
         Outcome::Failed => "failed",
         Outcome::CappedMemory => "capped-memory",
         Outcome::CappedJoin => "capped-join",
+        Outcome::CappedWhole => "capped-whole",
     }
 }
 
@@ -146,7 +148,7 @@ fn spread(kpis: &[(String, bool)], place: usize, value: Option<u32>, made: &[Mad
 fn pressure_at(value: Option<u32>, made: &[Made]) -> Value {
     let queues: Vec<Queue> = made
         .iter()
-        .filter(|made| Some(made.value) == value && matches!(made.outcome, Outcome::Ran(_) | Outcome::CappedJoin))
+        .filter(|made| Some(made.value) == value && made.outcome.stamp_counted())
         .filter_map(|made| made.logs.queue)
         .collect();
     if queues.is_empty() {

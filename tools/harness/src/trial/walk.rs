@@ -1,7 +1,8 @@
 //! Walking a trial's rungs, one rule for every trial (the limits slice's DESIGN.md, Walking the rungs):
 //! Ascend over every other rung, Narrow each limit by bisection to two adjacent rungs, Confirm those
-//! two with three runs each, alternated, and Stop on a third void in a row or a failure. The rule is
-//! here alone and knows nothing of how a rung runs (`Rungs`), so it is tested without one.
+//! two with three runs each, alternated, and Stop on a failure or on a third void in a row, which
+//! ends the trial as void, unless all three were the view not kept whole, which caps the trial there.
+//! The rule is here alone and knows nothing of how a rung runs (`Rungs`), so it is tested without one.
 
 use crate::Exit;
 use crate::trial::logs::Verdict;
@@ -13,6 +14,9 @@ pub enum Outcome {
     Ran(Vec<Verdict>),
     /// Its run said it is void (exit 3): run it again.
     Void,
+    /// Void only because its view, whole as its window opened, was not as it closed, on a host its
+    /// own gate found quiet: run it again, as any void; the third in a row is `CappedWhole`.
+    VoidUnwhole,
     /// It failed or was refused: the trial ends.
     Failed,
     /// Its process tree passed the memory cap and was ended there: below this rung, bound by memory.
@@ -20,11 +24,40 @@ pub enum Outcome {
     /// The view never became whole in its window's longest wait, on a host that was quiet: below this
     /// rung, bound by the time the view takes to fill.
     CappedJoin,
+    /// The third `VoidUnwhole` in a row at a rung, as the walk reads it: below this rung, bound by keeping
+    /// the view whole.
+    CappedWhole,
+}
+
+impl Outcome {
+    /// Every outcome, `Ran`'s with no verdicts.
+    pub const ALL: [Outcome; 7] = [
+        Self::Ran(Vec::new()),
+        Self::Void,
+        Self::VoidUnwhole,
+        Self::Failed,
+        Self::CappedMemory,
+        Self::CappedJoin,
+        Self::CappedWhole,
+    ];
+
+    /// Whether the run's stamp is evidence the trial's results stand on (`trial::hold`): it ran, or the
+    /// view capped it on a host its own gate found quiet. A void run is run again and one ended at the
+    /// memory cap was cut short, so their stamps are excused; a failed one's counts neither way.
+    pub fn stamp_counted(&self) -> bool {
+        match self {
+            Self::Ran(_) | Self::CappedJoin | Self::CappedWhole => true,
+            Self::Void | Self::VoidUnwhole | Self::CappedMemory | Self::Failed => false,
+        }
+    }
 }
 
 /// Runs a rung once, by its place among the trial's rungs.
 pub trait Rungs {
     fn run(&mut self, rung: usize) -> Result<Outcome, Exit>;
+    /// The walk reads the last run as `outcome`, not as the run said it: the third `VoidUnwhole` in a
+    /// row is `CappedWhole`.
+    fn reread(&mut self, outcome: &Outcome) -> Result<(), Exit>;
 }
 
 /// A limit's outcome (DESIGN.md's table of states).
@@ -40,6 +73,7 @@ pub enum State {
     HoldsAtCap,
     CappedMemory,
     CappedJoin,
+    CappedWhole,
     /// The upper rung broke mostly on wall-time counters alone (players).
     HostBound,
     Void,
@@ -55,6 +89,7 @@ impl State {
             Self::HoldsAtCap => "holds-at-cap",
             Self::CappedMemory => "capped-memory",
             Self::CappedJoin => "capped-join",
+            Self::CappedWhole => "capped-whole",
             Self::HostBound => "host-bound",
             Self::Void => "void",
             Self::Failed => "failed",
@@ -103,10 +138,20 @@ struct Walker<'a> {
 
 impl Walker<'_> {
     /// Runs the rung until it counts, `VOIDS` voids in a row at most; false once the trial has ended.
+    /// Where every one of them was the view not kept whole, the last is the view's cap and counts.
     fn attempt(&mut self, rung: usize) -> Result<bool, Exit> {
+        let mut unwhole = 0;
         for _ in 0..VOIDS {
-            let outcome = self.runner.run(rung)?;
-            let (void, failed) = (outcome == Outcome::Void, outcome == Outcome::Failed);
+            let mut outcome = self.runner.run(rung)?;
+            if outcome == Outcome::VoidUnwhole {
+                unwhole += 1;
+                if unwhole == VOIDS {
+                    outcome = Outcome::CappedWhole;
+                    self.runner.reread(&outcome)?;
+                }
+            }
+            let void = matches!(outcome, Outcome::Void | Outcome::VoidUnwhole);
+            let failed = outcome == Outcome::Failed;
             self.runs.push((rung, outcome));
             if failed {
                 self.ended = Some(State::Failed);
@@ -129,7 +174,8 @@ impl Walker<'_> {
             }),
             Outcome::CappedMemory => Some(Mark::Capped(State::CappedMemory)),
             Outcome::CappedJoin => Some(Mark::Capped(State::CappedJoin)),
-            Outcome::Void | Outcome::Failed => None,
+            Outcome::CappedWhole => Some(Mark::Capped(State::CappedWhole)),
+            Outcome::Void | Outcome::VoidUnwhole | Outcome::Failed => None,
         }
     }
 
@@ -255,6 +301,8 @@ mod tests {
         /// Outcomes given in place of the rule, by run number, counted from 0 over all runs.
         given: Vec<(usize, Outcome)>,
         made: usize,
+        /// What the walk read the runs as where it did not read them as they said, by run number.
+        reread: Vec<(usize, Outcome)>,
     }
 
     fn breaks() -> Verdict {
@@ -272,10 +320,24 @@ mod tests {
                 self.holds_to.iter().map(|&top| if rung <= top { Verdict::Holds } else { breaks() }).collect(),
             ))
         }
+
+        fn reread(&mut self, outcome: &Outcome) -> Result<(), Exit> {
+            self.reread.push((self.made - 1, outcome.clone()));
+            Ok(())
+        }
+    }
+
+    fn machine(holds_to: &[usize], given: Vec<(usize, Outcome)>) -> Machine {
+        Machine { holds_to: holds_to.to_vec(), given, made: 0, reread: Vec::new() }
     }
 
     fn walked(rungs: usize, holds_to: &[usize], given: Vec<(usize, Outcome)>) -> Walk {
-        walk(rungs, holds_to.len(), &mut Machine { holds_to: holds_to.to_vec(), given, made: 0 }).unwrap()
+        walk(rungs, holds_to.len(), &mut machine(holds_to, given)).unwrap()
+    }
+
+    /// The runs given, by number, each as the view not kept whole.
+    fn unwhole(runs: &[usize]) -> Vec<(usize, Outcome)> {
+        runs.iter().map(|&run| (run, Outcome::VoidUnwhole)).collect()
     }
 
     fn order(walk: &Walk) -> Vec<usize> {
@@ -305,7 +367,8 @@ mod tests {
         assert_eq!(walk.found[1].state, State::HoldsAtCap);
     }
 
-    /// A first rung bound by memory, by the join or by the host is that, not a budget missed.
+    /// A first rung bound by memory, by the join, by keeping the view whole or by the host is that, not
+    /// a budget missed.
     #[test]
     fn a_first_rung_that_does_not_hold_without_breaking_keeps_its_own_state() {
         let host_bound = Outcome::Ran(vec![Verdict::HostBound("missed_ticks 1".into())]);
@@ -317,6 +380,8 @@ mod tests {
             let walk = walked(5, &[4], vec![(0, first)]);
             assert_eq!(walk.found, [Found { state, held: None, broke: Some(0) }], "{state:?}");
         }
+        let whole = walked(5, &[4], unwhole(&[0, 1, 2]));
+        assert_eq!(whole.found, [Found { state: State::CappedWhole, held: None, broke: Some(0) }]);
     }
 
     #[test]
@@ -371,6 +436,69 @@ mod tests {
         let join = walked(3, &[2], vec![(1, Outcome::CappedJoin)]);
         assert_eq!(order(&join), [0, 2, 1]);
         assert_eq!(join.found[0], Found { state: State::CappedJoin, held: Some(1), broke: Some(2) });
+    }
+
+    /// A view not kept whole is void and run again, as any void; the third in a row at a rung is the
+    /// view's cap, which bounds every limit there where three voids would have ended the trial, and the
+    /// runner is told so of that run alone.
+    #[test]
+    fn the_third_view_not_kept_whole_in_a_row_caps_the_trial_there() {
+        // Once or twice, then a whole run: as before, the rung holds and the walk goes on.
+        for given in [unwhole(&[1]), unwhole(&[1, 2])] {
+            let mut machine = machine(&[2], given.clone());
+            let walk = walk(3, 1, &mut machine).unwrap();
+            assert_eq!(walk.found[0].state, State::HoldsAtCap, "{given:?}");
+            assert!(machine.reread.is_empty(), "{given:?}");
+        }
+        // Three in a row at the top of nine rungs: capped there, the run below it narrowed.
+        let mut machine = machine(&[8, 8], unwhole(&[4, 5, 6]));
+        let walk = walk(9, 2, &mut machine).unwrap();
+        assert_eq!(order(&walk), [0, 2, 4, 6, 8, 8, 8, 7]);
+        assert_eq!(walk.runs[6], (8, Outcome::CappedWhole));
+        assert_eq!(machine.reread, [(6, Outcome::CappedWhole)]);
+        let found = Found { state: State::CappedWhole, held: Some(7), broke: Some(8) };
+        assert_eq!(walk.found, [found, found]);
+        // Not all three the view's: the third void ends the trial void.
+        let mixed = walked(3, &[2], vec![(1, Outcome::VoidUnwhole), (2, Outcome::Void), (3, Outcome::VoidUnwhole)]);
+        assert_eq!(mixed.found[0].state, State::Void);
+    }
+
+    /// Among a boundary rung's Confirm runs, a view not kept whole is a void run again and leaves a
+    /// settled budget limit settled; three in a row there cap it.
+    #[test]
+    fn a_view_not_kept_whole_among_the_confirm_runs_caps_only_as_the_third_in_a_row() {
+        // Nine rungs holding to place 3: runs 0 to 3 are Ascend and Narrow (0, 2, 4, 3); Confirm's
+        // runs of the upper rung, 4, begin at run 5.
+        let once = walked(9, &[3], unwhole(&[5]));
+        assert_eq!(order(&once), [0, 2, 4, 3, 3, 4, 4, 3, 4]);
+        assert_eq!(once.found, [Found { state: State::Settled, held: Some(3), broke: Some(4) }]);
+        let thrice = walked(9, &[3], unwhole(&[5, 6, 7]));
+        assert_eq!(thrice.found, [Found { state: State::CappedWhole, held: Some(3), broke: Some(4) }]);
+    }
+
+    /// Today's rule, unstated elsewhere (B-WE6BMSOP6SZZ4XLC): a cap at the lower boundary rung
+    /// among Confirm's runs is not read as a cap, as only the upper rung is asked for one; the lower
+    /// rung did not hold in all its runs, so the limit is unsettled, for every kind of cap.
+    #[test]
+    fn a_cap_at_the_lower_boundary_rung_in_confirm_leaves_the_limit_unsettled() {
+        // Nine rungs holding to place 3: runs 0 to 3 are Ascend and Narrow (0, 2, 4, 3); Confirm's
+        // first run, of the lower rung, 3, is run 4.
+        let unsettled = Found { state: State::Unsettled, held: Some(3), broke: Some(4) };
+        for cap in [Outcome::CappedMemory, Outcome::CappedJoin] {
+            let walk = walked(9, &[3], vec![(4, cap.clone())]);
+            assert_eq!(order(&walk), [0, 2, 4, 3, 3, 4, 3, 4], "{cap:?}");
+            assert_eq!(walk.found, [unsettled], "{cap:?}");
+        }
+        let whole = walked(9, &[3], unwhole(&[4, 5, 6]));
+        assert_eq!(order(&whole), [0, 2, 4, 3, 3, 3, 3, 4, 3, 4]);
+        assert_eq!(whole.runs[6], (3, Outcome::CappedWhole));
+        assert_eq!(whole.found, [unsettled]);
+    }
+
+    #[test]
+    fn each_state_has_its_word() {
+        assert_eq!(State::CappedWhole.word(), "capped-whole");
+        assert_eq!(State::CappedJoin.word(), "capped-join");
     }
 
     #[test]
