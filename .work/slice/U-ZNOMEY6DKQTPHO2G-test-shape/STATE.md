@@ -11,7 +11,7 @@ success_criteria:
   - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its hang guards and its lower bounds on timers the code owns'
   - A measured scenario run exists (one command), runs the shared scenarios on the reference machine under the measurement lock, judges them against their budgets, records machine, load and code, and compares with the previous run; one run of it on the reference machine is in Evidence
   - The suite's output names its slowest tests and how its time changed against main, so growth shows at each merge; AGENTS.md states the rule for adding tests and the overarching review checks it
-  - Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the final suite's 120 s is judged by task/suite-stamp's first measured run of main after this slice's merges.
+  - Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the final suite's 120 s is judged by task/suite-stamp's first measured run of main on the measuring host (D-P3OJF4OCK3VFPXCE) after this slice's merges.
 ---
 
 # slice/test-shape
@@ -30,7 +30,7 @@ In:
 - AGENTS.md's rule for adding a test, and the overarching review's check of it.
 
 Out:
-- The suite's 120 s judgement on the build host (task/suite-stamp, kept as it is).
+- The suite's 120 s judgement on the measuring host (task/suite-stamp, D-P3OJF4OCK3VFPXCE).
 - The trials' walks (slice/limits).
 - New budgets: these stay the owner's, in D-CBCY4M2MH23FPM7A.
 - A stepped sim clock for tests (DESIGN.md, Alternatives).
@@ -40,7 +40,7 @@ What is already true, and must stay true:
 - Budgets are D-CBCY4M2MH23FPM7A's, judged on the reference machine (D-RU5OXNOXJ2EKDEIZ), which builds nothing.
 - Measured runs go through budget.sh's gate and are void under load (D-V5L3RY3OGNJDL3DT).
 - Every test runs in its own process (D-LBWFFPODJ6TRMWGB).
-- The whole suite gets 120 s on the build host (D-4DCUEZRCVRYPM5K4).
+- The whole suite gets 120 s, judged on the measuring host (D-4DCUEZRCVRYPM5K4, D-P3OJF4OCK3VFPXCE).
 
 Resources: deploy, bundle-run, the harness's stamp, verdict and trial code, which this slice reuses rather than replaces.
 
@@ -172,8 +172,8 @@ The walk's stalls are no longer failed anywhere: the suite's check is gone, and 
 - [ ] backlog: a whole-visit frame-unsynced run may breach `system.max` (single frames of the pump at 3,066 µs and the terrain upload at 3,055 µs seen), as the drawn budgets were set on shorter visits; the first measured run says, and the call is the owner's. 2026-12-11 on the reference machine: terrain-upload 3,368 µs in one frame of run 1, 2,720 µs in run 2; 3 ms stays (measure-then-ask), the figures for an owner sheet.
 - [ ] perf: the world scenario's viewer joins to playable in 5.43 and 5.51 s on the reference machine against the 5 s join budget, beside the crowd at its full view distance; the frame client alone joins in 3.2 to 3.4 s. Judged a breach in both judged runs (5.54 and 5.50 s), on the owner's breaches sheet with the system.max figures.
 - [ ] perf: `desk.tick.cpu.p95` read 6,897 to 7,281 µs of the tick's 8 ms in four runs on the reference machine, the closest any judged figure comes to its budget.
-- [ ] backlog: the walk's stalls are seen, not failed (Next). Two fixes, for the lead to file: make the walkers' paths reproducible, each seated and started at a fixed tick rather than when the host let it join and send, so a stall is the same on every host and can be asserted again; and the cause, a walker falling a chunk every 6 to 8 ticks outrunning the loads the base content allows when another walker loads too, its next face 25 chunks at 6 a tick plus `load_ticks` (Evidence, run 7 of the probes, 2 steps stalled), whose levers are `chunk_loads_per_tick` or the vertical reach for a falling walker (D-EPAZAW7B2F6GAWUE). `walk.steps_stalled` shows it in the store meanwhile.
-- [ ] perf: the GPU memory budget (1 GiB, `gpu-memory`) is judged by no run on the reference machine: its render GPU, a PRIME offload, is missing from the client's fdinfo, so every run reads it unknown. Its fix is to read the radeon driver's own figures; the lead files it and puts the call to the owner.
+- [x] backlog: the walk's stalls are seen, not failed (Next). Two fixes, for the lead to file: make the walkers' paths reproducible, each seated and started at a fixed tick rather than when the host let it join and send, so a stall is the same on every host and can be asserted again; and the cause, a walker falling a chunk every 6 to 8 ticks outrunning the loads the base content allows when another walker loads too, its next face 25 chunks at 6 a tick plus `load_ticks` (Evidence, run 7 of the probes, 2 steps stalled), whose levers are `chunk_loads_per_tick` or the vertical reach for a falling walker (D-EPAZAW7B2F6GAWUE). `walk.steps_stalled` shows it in the store meanwhile. Filed as B-T3QKKNJTFWB4FWHF.
+- [x] perf: the GPU memory budget (1 GiB, `gpu-memory`) is judged by no run on the reference machine: its render GPU, a PRIME offload, is missing from the client's fdinfo, so every run reads it unknown. Its fix is to read the radeon driver's own figures; the lead files it and puts the call to the owner. Filed as B-FOYAMUIRWG6ZJ7LT.
 - [ ] learning: on a PRIME offload the render GPU's DRM descriptor may not show in the process's fdinfo at all (the reference machine: its radeon renders, only the i915's descriptor is there, at 0 bytes), so a sum of `drm-total-*` keys can read 0 for a client that holds plenty; 0 is "not told" (platform.c `gpu_memory_bytes`).
 - [x] backlog: the roof's rates were judged by no measured run, as `scenario::world` had no roof phase, and one is no cheap addition (its own world, its settle and a lossy link). The owner chose to add the phase (2026-12-11, scenario-budgets sheet, add-phase); task/roof-phase (U-OA7MLCV5IOAJXYP6, on main at 1fd49180) did, and `roof.<link>.burst|steady` are judged in `scenario::world`.
 - [x] backlog: `world.generation` (generation's work p99 against 8 ms, the suite's former release bound) and `stand.busiest` (held to the steady 256 kbit/s) are budgets step 6's review added to the measured run. The owner kept both, and held `desk.full_tick.cpu` to the tick's 8 ms (2026-12-11, scenario-budgets sheet: keep-8, steady, tick-budget); D-CBCY4M2MH23FPM7A says so.
@@ -224,3 +224,4 @@ The walk's stalls are no longer failed anywhere: the suite's check is gone, and 
 - 2026-12-11 pi's review of the branch (0 Must) fixed at the coordinator's rulings: the walk's stalls reported and compared, judged by no budget, and D-4CXQJOFPTWSCCYRH left as it was; a resident the client could not read breaks the instrument; logs-hold skips the held folder's own report however it is spelled; every drawn visit fails without the memory line the harness reads; a compare refused names the report's schema; the memory's why in measure.h alone; PLAN step 6's Done-when settled. One run on the reference machine at d57773d0 (Evidence). gpc21 (not judged, no lock): `env -u MORK_OUT mise run check` passes (36 s of 60); `mise run test` passes, the suite 86 s of 120, rust tests 31 s, 812 passed and 7 skipped, 200.6 test-seconds, crowd 21.6 s, viewer 8.4 s
 - 2026-12-11 step 6's fixes merged at 418ca3fd after pi review (0 Must, 7 Should, all fixed; stalls reported not judged, resident unknown breaks the instrument, logs-hold by folder, the exit line checked on every drawn visit); test 813 passed, 103 s of 120 at load 41; latest run 20261211T085812Z failed on join alone; walk stalls → B-T3QKKNJTFWB4FWHF, GPU memory → B-FOYAMUIRWG6ZJ7LT
 - 2026-12-11 drive: held on the owner's breaches answer; step 6 is merged
+- 2026-12-11 overarching review 36 (findings 1, 5): the suite's 120 s named as judged on the measuring host (D-P3OJF4OCK3VFPXCE) in criterion 5, Scope and Context; the walk-stalls and GPU-memory Harvest lines ticked, filed as B-T3QKKNJTFWB4FWHF and B-FOYAMUIRWG6ZJ7LT

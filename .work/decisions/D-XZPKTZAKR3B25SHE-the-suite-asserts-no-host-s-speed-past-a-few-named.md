@@ -17,6 +17,7 @@ refs:
   - .config/test-targets.txt
   - scripts/scenarios.sh
   - tools/harness/src/scenarios/mod.rs
+  - tools/harness/src/scenarios/store.rs#headroom
   - scripts/check.sh
   - tools/harness/trials.json
   - .config/nextest.toml
@@ -45,6 +46,6 @@ A bound that measures the scheduler fails on load the test does not own and teac
 - The network runtime's heap growth is measured evidence, compared run to run, not a merge-time assertion, because no event orders quinn's frees; a free the code orders is asserted on the thread that does it.
 - The suite holds no release-only limit: the budgets its release limits held are the measured run's to judge.
 - The stream-rate ceilings are `world` figures; the suite keeps a timing smoke check of the pacer with a derived lower bound.
-- A limit is not a fixed truth: whether a budget itself should move needs its own evidence (owner, 2026-12-10, B-6CKU3HWAWI3IKXAE); a breach never moves it.
+- A limit is not a fixed truth: whether a budget itself should move needs its own evidence (owner, 2026-12-10), each budget's worst share over the last settled runs (tools/harness/src/scenarios/store.rs#headroom); a breach never moves it.
 - The trials stay slice/limits' own. How to add a test is AGENTS.md's.
 - Amends D-4DCUEZRCVRYPM5K4, D-CBCY4M2MH23FPM7A, D-RST3TMLDWCF77PJZ, D-N7G7P7MV55V2NHX2 and D-NQZOY45L24TQMRQ7. Supersedes nothing; touches no cornerstone. Revisited when mork leaves pre-pre-alpha (the owner's condition).
