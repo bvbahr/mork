@@ -65,13 +65,18 @@ fn own_share(kind: Kind, made: &Made) -> Option<u64> {
     }
 }
 
+/// The report's shape, which compare holds every report to: 2 since memory moved from a rung's
+/// window to the end of its visit.
+const REPORT_SCHEMA: u64 = 2;
+
 fn rung(folder: &Path, trial: &Trial, made: &Made) -> Result<Value, Exit> {
     let timings: Map<String, Value> =
         made.logs.timings.iter().map(|(name, timing)| (name.clone(), summary(timing))).collect();
-    let window = made.logs.window.as_ref().map(|window| {
-        json!({ "frames": window.frames, "fps": window.fps, "resident_bytes": window.resident,
-                "gpu_memory_bytes": window.gpu_memory })
-    });
+    let window = made.logs.window.as_ref().map(|window| json!({ "frames": window.frames, "fps": window.fps }));
+    let memory = made
+        .logs
+        .memory
+        .map(|memory| json!({ "resident_bytes": memory.resident, "gpu_memory_bytes": memory.gpu_memory }));
     let mut verdicts = Map::new();
     if let Outcome::Ran(said) = &made.outcome {
         for ((limit, verdict), grounds) in trial.limits.iter().zip(said).zip(&made.grounds) {
@@ -107,7 +112,7 @@ fn rung(folder: &Path, trial: &Trial, made: &Made) -> Result<Value, Exit> {
     Ok(json!({
         "value": made.value, "run": made.run, "exit": made.exit, "outcome": outcome_word(&made.outcome),
         "failure": made.failure, "verdicts": verdicts, "timings": timings, "window": window,
-        "window_line": made.logs.window_line, "join_us": made.logs.join_us,
+        "memory": memory, "window_line": made.logs.window_line, "join_us": made.logs.join_us,
         "tick": made.logs.tick.as_ref().map(summary), "own_share_us": own_share(trial.kind, made),
         "load": made.logs.load, "scenario": scenario, "queue": queue,
         "stamp": made.stamp.as_ref().map(|file| file.display().to_string()),
@@ -238,7 +243,7 @@ pub fn json(
         })
         .collect();
     Ok(json!({
-        "schema": 1, "trial": trial.kind.name(), "unit": trial.kind.unit(),
+        "schema": REPORT_SCHEMA, "trial": trial.kind.name(), "unit": trial.kind.unit(),
         "machine": machine(folder, made, measured, deploy_target)?,
         "memory_cap_percent": plan.memory_cap_percent,
         "budgets": budgets,
@@ -408,8 +413,8 @@ pub fn markdown(report: &Value) -> String {
             three(&rung["timings"]["gpu"]),
             ms_cell(&rung["own_share_us"]),
             bucket(&rung["tick"], "p99"),
-            mebibytes(&rung["window"]["resident_bytes"]),
-            mebibytes(&rung["window"]["gpu_memory_bytes"]),
+            mebibytes(&rung["memory"]["resident_bytes"]),
+            mebibytes(&rung["memory"]["gpu_memory_bytes"]),
             ms_cell(&rung["join_us"]),
             rung["others_percent"].as_f64().map_or_else(|| "-".into(), |share| format!("{share:.1}")),
             cell(&rung["scenario"]["steady"]),
@@ -480,7 +485,7 @@ fn columns(trial: &str) -> Vec<Column> {
     let gpu = Column { head: "GPU p99 ms", figure: |rung| p99(rung, "gpu"), said: ms, gpu: true };
     let resident = Column {
         head: "resident MiB",
-        figure: |rung| rung["window"]["resident_bytes"].as_u64(),
+        figure: |rung| rung["memory"]["resident_bytes"].as_u64(),
         said: mib,
         gpu: false,
     };
@@ -516,19 +521,27 @@ fn columns(trial: &str) -> Vec<Column> {
     }
 }
 
+/// The trial the reports are all of, in this schema; refused, naming the first that is not.
+fn one_trial(reports: &[Value]) -> Result<&Value, Exit> {
+    let trial = &reports.first().ok_or_else(|| Exit::fail("trial compare: give it reports"))?["trial"];
+    match reports.iter().find(|report| report["trial"] != *trial || report["schema"] != REPORT_SCHEMA) {
+        None => Ok(trial),
+        Some(other) => Err(Exit::fail(format!(
+            "trial compare: the reports are not all of schema {REPORT_SCHEMA} and trial {}; one is of schema {} \
+             and trial {}",
+            cell(trial),
+            cell(&other["schema"]),
+            cell(&other["trial"])
+        ))),
+    }
+}
+
 /// Several machines' reports of one trial side by side, one column group a machine: each limit with
 /// what qualifies it, then each rung's figures that bear on the trial over its ran runs, then the
 /// budgets where the machines' differ. A machine whose render path is composited has its GPU columns
-/// marked not comparable (L-HIBYQSNT77ESV437). Refused for reports of different trials.
+/// marked not comparable (L-HIBYQSNT77ESV437). Refused for reports of different trials or schemas.
 pub fn compare(reports: &[Value]) -> Result<String, Exit> {
-    let trial = &reports.first().ok_or_else(|| Exit::fail("trial compare: give it reports"))?["trial"];
-    if let Some(other) = reports.iter().find(|report| report["trial"] != *trial || report["schema"] != 1) {
-        return Err(Exit::fail(format!(
-            "trial compare: the reports are not all of schema 1 and trial {}; one is of trial {}",
-            cell(trial),
-            cell(&other["trial"])
-        )));
-    }
+    let trial = one_trial(reports)?;
     let mut text = format!("# Trial {} compared\n\n", cell(trial));
     for (at, report) in reports.iter().enumerate() {
         writeln!(text, "- machine {}: {}", at + 1, machine_said(&report["machine"])).expect("a String takes any text");
@@ -869,6 +882,10 @@ pub mod tests {
         let mut players = report(false, 15_000);
         players["trial"] = "players".into();
         assert!(compare(&[report(false, 15_000), players]).is_err(), "two trials");
+        let mut older = report(false, 15_000);
+        older["schema"] = 1.into();
+        let refused = compare(&[report(false, 15_000), older]).unwrap_err().said.unwrap_or_default();
+        assert!(refused.ends_with("one is of schema 1 and trial view"), "{refused}");
         assert!(compare(&[]).is_err());
     }
 }

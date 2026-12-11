@@ -126,13 +126,14 @@ bundled "a build of other code that ran after the caller's" "$work/other.identit
 # nothing.
 { without "$work/counts.stamp" '^power '; echo "power unknown: it changed during the run, from 'profile balanced, on AC' to 'profile performance, on battery'"; } \
     > "$work/frames-power-changed.stamp"
-# frames_log <window line> [<untimed>]: a window run's client log, every line it reports there, the GPU
-# leaving <untimed> of its 100 frames untimed, 50 unless given.
+# frames_log <window line> [<untimed>]: a window run's client log, every line it reports there and its
+# memory at exit, the GPU leaving <untimed> of its 100 frames untimed, 50 unless given.
 frames_log() {
     printf '%s\n' "$radeon" "$1"
     printf '%s\n' "$frames_reported" | without - '^timing gpu \[\|^untimed gpu frames:'
     echo "timing gpu [gpu timer]: p50 1..2 us, 10 counted"
     echo "untimed gpu frames: ${2:-50} of 100"
+    echo "memory at exit: resident 123 bytes; gpu memory unknown"
 }
 frames_log "window: 1200 frames over 20000 ms, 60 fps" > "$work/frames-whole.log"
 frames_log "window: 900 frames over 60000 ms, 15 fps; short of 300 frames" > "$work/frames-short.log"
@@ -205,6 +206,13 @@ frames_log "window: 1200 frames over 20000 ms, 60 fps" 2 > "$work/frames-unshot.
     > "$work/frames-ended.log"
 frames_judged 0 "a frame run whose every viewpoint was shot with its session held" "$work/counts.stamp" \
     "$work/frames-held.log" 0 "window: 1200 frames" doll-grounded ""
+# Nor does one pass whose client did not say its memory at exit as the harness reads it.
+without "$work/frames-held.log" '^memory at exit: ' > "$work/frames-silent.log"
+{ cat "$work/frames-silent.log"; echo "memory at exit: resident unknown; gpu memory 5 bytes"; } > "$work/frames-unread.log"
+frames_judged 1 "a frame run whose client did not say its memory at exit" "$work/counts.stamp" \
+    "$work/frames-silent.log" 0 "the client did not report its memory at exit" doll-grounded ""
+frames_judged 1 "a frame run whose client could not read its resident" "$work/counts.stamp" \
+    "$work/frames-unread.log" 0 "the client did not report its memory at exit" doll-grounded ""
 frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
     "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-grounded ""
 frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \

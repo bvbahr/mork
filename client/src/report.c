@@ -53,6 +53,24 @@ void report_block_freed(uint64_t bytes)
     footprints -= bytes;
 }
 
+void report_memory(void)
+{
+    uint64_t resident = 0;
+    uint64_t gpu_memory = 0;
+    printf("memory at exit: ");
+    if (resident_bytes(&resident)) {
+        printf("resident %" PRIu64 " bytes; ", resident);
+    } else {
+        printf("resident unknown; ");
+    }
+    if (gpu_memory_bytes(&gpu_memory)) {
+        printf("gpu memory %" PRIu64 " bytes\n", gpu_memory);
+    } else {
+        printf("gpu memory unknown\n");
+    }
+    fflush(stdout);
+}
+
 void report_timing(MorkCore *core, MorkTiming timing, uint64_t nanos)
 {
     MorkResult recorded = mork_core_record_timing(core, (uint32_t)timing, nanos);

@@ -423,6 +423,6 @@ bool gpu_memory_bytes(uint64_t *out)
     }
     closedir(descriptors);
     *out = total;
-    return any;
+    return any && total > 0;
 #endif
 }

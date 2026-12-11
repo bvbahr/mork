@@ -28,8 +28,9 @@ if [ "$metres" = 48 ] && [ ! -e "$MORK_RUN_DIR/../../void-once" ]; then
 fi
 p99=$((metres * 250))
 cat > "$MORK_RUN_DIR/frame-unsynced-client.log" <<EOF
-window: 1500 frames over 20000 ms, 75.0 fps; process cpu 1 ms; resident 1048576 bytes; gpu memory unknown; view 1/1/1 chunks at open, 1/1/1 at close, 1 live pages, 1 runs drawn
+window: 1500 frames over 20000 ms, 75.0 fps; process cpu 1 ms; view 1/1/1 chunks at open, 1/1/1 at close, 1 live pages, 1 runs drawn
 timing gpu [gpu timer]: p50 1000..1100 p95 2000..2100 p99 $((p99 - 100))..$p99 max $p99 mean 1000 us, 1500 counted
+memory at exit: resident 1048576 bytes; gpu memory unknown
 EOF
 echo "ran $metres m"
 "#;
