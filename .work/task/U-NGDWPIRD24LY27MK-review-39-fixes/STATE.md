@@ -43,6 +43,7 @@ Out:
 - Finding 5: B-NNFFWHQAEXZUY52L (perf: read review 39's 6 s suite rise by step). Finding 6: B-DK4T gains the size-trend failure at load 17 and the waitfor remedy; B-3ODH dropped.
 - Finding 7: limits STATE's Next (:32) and its owner's-desktop Evidence line (:51) name the unit's scratch folder on the build host (owner-desktop/trials), no path or host name; ts-content DESIGN's comparison roots likewise (in 4b2fa717); B-XWANJNOWSNDY73G7 records the check. task/beam's three lines skipped: they live on its unmerged branch.
 - Finding 8: devtools PLAN's sheet line is ticked; DESIGN's three headings lose their sheet parentheses and each Recommended reads Chosen (the owner, drive-calls/2026-12-11-devtools), debug mode's reach too; DESIGN and PLAN name the playtest set content/sets/playtest.content.ts, written after slice/ts-content's port; PLAN's tasks say each ruling rather than wait on the sheet; STATE's answers line loses its playtest.jsonnet clause. ts-content's call 2 keeps only the port's timing and its section 6 says the set is written after the port (in 4b2fa717).
+- Finding 9: avatar's STATE (:58) and PLAN (:7) say the startup gap closed with task/first-frame (content's load its own launch marks, the GPU's wake in no budget, D-CBCY); the dropped B-PYQW's motions-file parse-time note lives on as B-FWUTYJNYDQZABGEG (perf).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -62,3 +63,4 @@ Out:
 - 2026-12-11 findings 5 and 6 done
 - 2026-12-11 finding 7 done, beam's lines skipped
 - 2026-12-11 finding 8 done
+- 2026-12-11 finding 9 done
