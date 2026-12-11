@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="The suite's measured run on MORK_SUITE_HOST, the measuring host, of main or a named commit: mise run suite-measure [commit]"
+set -euo pipefail
+shopt -s inherit_errexit
+exec scripts/suite-measure.sh "$@"

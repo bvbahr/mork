@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="The suite, as scripts/test.sh runs it; --measured judges its time on the build host"
+#MISE description="The suite, as scripts/test.sh runs it; --measured judges its time on the measuring host (mise run suite-measure)"
 set -euo pipefail
 shopt -s inherit_errexit
 exec scripts/test.sh "$@"

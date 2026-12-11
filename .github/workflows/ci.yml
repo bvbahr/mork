@@ -87,7 +87,7 @@ jobs:
         run: mise run check
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
       # software-drawn ones, which a runner's speed swings most (scripts/test.sh); the whole suite's
-      # budget is judged on the build host (AGENTS.md, Drive).
+      # budget is judged on the measuring host (AGENTS.md, Drive).
       - name: Test
         id: test
         run: mise run test

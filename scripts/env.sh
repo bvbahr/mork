@@ -469,3 +469,27 @@ display_mode() {
 display_refresh_hz() {
     display_in_use | awk '{ print $2 }'
 }
+
+# quote <word>...: the words as one shell-safe string, for a command line another host's shell reads
+# (deploy.sh, suite-measure.sh).
+quote() {
+    quote_separator=""
+    for quote_word in "$@"; do
+        printf "%s'%s'" "$quote_separator" "$(printf %s "$quote_word" | sed "s/'/'\\\\''/g")"
+        quote_separator=" "
+    done
+}
+
+# remote <host> <command>: runs a command line, built and quoted here, in the shell there. It never
+# asks for a password and reads nothing from here, and a link that stays dead for a few minutes ends
+# it; its status is the command's, or ssh's 255. Its output passes as it is, a stream of files too.
+# shellcheck disable=SC2029 # the command is built and quoted here, so it expands here
+remote() { ssh -o BatchMode=yes -o ServerAliveInterval=60 -n "$1" "$2"; }
+# remote_run <host> <command>: the same on a terminal there, so that an interrupt here, or the dead
+# link, hangs up the run there. The terminal ends its lines with carriage returns, which strip_cr
+# takes off, and would garble a stream of files.
+# shellcheck disable=SC2029
+remote_run() { ssh -q -o BatchMode=yes -o ServerAliveInterval=60 -n -tt "$1" "$2"; }
+# strip_cr: its input with each line's carriage return taken off, line by line as the lines come; a
+# carriage return inside a line, a progress bar's redraw, stays, as the log then shows what was drawn.
+strip_cr() { sed -u 's/\r$//'; }

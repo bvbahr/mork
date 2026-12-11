@@ -107,7 +107,7 @@ digest (`tools/assets`), so a hit needs no network and one release never overwri
 
 A number means something only beside the machine it ran on, so every performance budget of the
 game is judged on one machine, the reference machine, and a measurement taken anywhere else is a
-data point, not a judgement; the suite's time is the cycle's, judged where the cycle runs
+data point, not a judgement; the suite's time is the cycle's, judged on the measuring host
 (below). Records, docs and code call it by that term and never by its name, which only
 `AGENTS.md`'s Drive and the machine's decision give, so that moving it is an edit there and a new
 decision, not a sweep. A measurement runs there from a bundle built on the build host
@@ -118,7 +118,8 @@ was doing (`tools/harness/src/stamp.rs`).
 
 A suite that is long is run less, so the suite has a budget that counts the tests and not the builds
 before them. A time means something only beside the load it ran under, so the whole suite is judged
-on the build host, where the cycle runs, at each overarching review and each milestone measure.
+on a quiet measuring host, not on the build host, whose load would void it, at each overarching
+review and each milestone measure.
 Only a measured run's time is judged. It waits for a quiet host before it starts, and one whose
 conditions make its time or its failure mean nothing is void and run again. A shared runner's
 speed swings the software-drawn steps most, so CI's budget leaves them out and holds the rest, and
