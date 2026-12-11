@@ -31,7 +31,7 @@ pub struct Window {
 pub enum Unwhole {
     /// It never opened: the view was not whole in the window's longest wait.
     Unopened,
-    /// It closed with its frames, the view no longer whole (`walk::Outcome::Unwhole`).
+    /// It closed with its frames, the view no longer whole (`walk::Outcome::VoidUnwhole`).
     AtClose,
 }
 

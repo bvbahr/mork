@@ -68,8 +68,9 @@ fn read_report(file: &Path) -> Result<Value, Exit> {
 
 /// What the trial reports under a folder say of its stamps: those of the rung runs they count, which
 /// must each be there and verify, and those of the runs they do not count as a measurement, which hold
-/// whatever they say: void runs, run again, and runs ended at the memory cap (`Outcome::stamp_counted`). A failed run counts
-/// neither way: its stamp, where it left one, is verified as any other under the folder.
+/// whatever they say: void runs, run again, and runs ended at the memory cap (`Outcome::stamp_counted`).
+/// A failed run counts neither way: its stamp, where it left one, is verified as any other under the
+/// folder.
 #[derive(Debug, Default, PartialEq)]
 pub struct Evidence {
     pub counted: Vec<PathBuf>,
@@ -166,8 +167,10 @@ mod tests {
         let write = |rungs: serde_json::Value| {
             fs::write(trial.join(REPORT_JSON), serde_json::json!({ "rungs": rungs }).to_string()).unwrap();
         };
-        // A rung the view capped counts as a ran one does: its run was measured on a quiet host.
+        // A rung the view capped counts as a ran one does: its run was measured on a quiet host; one the
+        // view left void is excused as any void.
         write(serde_json::json!([
+            rung(24, "void-unwhole"),
             rung(32, "void"),
             rung(48, "capped-memory"),
             rung(64, "ran"),
@@ -179,7 +182,7 @@ mod tests {
             evidence(&folder).unwrap(),
             Evidence {
                 counted: vec![trial.join(stamp(64)), trial.join(stamp(96))],
-                excused: vec![trial.join(stamp(32)), trial.join(stamp(48))]
+                excused: vec![trial.join(stamp(24)), trial.join(stamp(32)), trial.join(stamp(48))]
             }
         );
         // However the folder is spelled: relative to here, or as `trials/..`, as `hold .` from trials/ is.
@@ -188,9 +191,9 @@ mod tests {
             here.components().skip(1).map(|_| "..").collect::<PathBuf>().join(folder.strip_prefix("/").unwrap());
         for spelled in [relative.clone(), relative.join("trials/view/.."), folder.join("trials/..")] {
             let found = evidence(&spelled).unwrap();
-            assert_eq!((found.counted.len(), found.excused.len()), (2, 2), "{}", spelled.display());
+            assert_eq!((found.counted.len(), found.excused.len()), (2, 3), "{}", spelled.display());
         }
-        for value in [32, 48, 64, 96] {
+        for value in [24, 32, 48, 64, 96] {
             fs::create_dir_all(trial.join(format!("rungs/{value}-1"))).unwrap();
             fs::write(trial.join(stamp(value)), "broken\n").unwrap();
         }

@@ -1,8 +1,8 @@
 //! Walking a trial's rungs, one rule for every trial (the limits slice's DESIGN.md, Walking the rungs):
 //! Ascend over every other rung, Narrow each limit by bisection to two adjacent rungs, Confirm those
-//! two with three runs each, alternated, and Stop on a third void in a row or a failure, but where
-//! all three were the view not kept whole, which caps the trial there. The rule is here alone and
-//! knows nothing of how a rung runs (`Rungs`), so it is tested without one.
+//! two with three runs each, alternated, and Stop on a failure or on a third void in a row, which
+//! ends the trial as void, unless all three were the view not kept whole, which caps the trial there.
+//! The rule is here alone and knows nothing of how a rung runs (`Rungs`), so it is tested without one.
 
 use crate::Exit;
 use crate::trial::logs::Verdict;
@@ -16,7 +16,7 @@ pub enum Outcome {
     Void,
     /// Void only because its view, whole as its window opened, was not as it closed, on a host its
     /// own gate found quiet: run it again, as any void; the third in a row is `CappedWhole`.
-    Unwhole,
+    VoidUnwhole,
     /// It failed or was refused: the trial ends.
     Failed,
     /// Its process tree passed the memory cap and was ended there: below this rung, bound by memory.
@@ -24,7 +24,7 @@ pub enum Outcome {
     /// The view never became whole in its window's longest wait, on a host that was quiet: below this
     /// rung, bound by the time the view takes to fill.
     CappedJoin,
-    /// The third `Unwhole` in a row at a rung, as the walk reads it: below this rung, bound by keeping
+    /// The third `VoidUnwhole` in a row at a rung, as the walk reads it: below this rung, bound by keeping
     /// the view whole.
     CappedWhole,
 }
@@ -34,7 +34,7 @@ impl Outcome {
     pub const ALL: [Outcome; 7] = [
         Self::Ran(Vec::new()),
         Self::Void,
-        Self::Unwhole,
+        Self::VoidUnwhole,
         Self::Failed,
         Self::CappedMemory,
         Self::CappedJoin,
@@ -47,7 +47,7 @@ impl Outcome {
     pub fn stamp_counted(&self) -> bool {
         match self {
             Self::Ran(_) | Self::CappedJoin | Self::CappedWhole => true,
-            Self::Void | Self::Unwhole | Self::CappedMemory | Self::Failed => false,
+            Self::Void | Self::VoidUnwhole | Self::CappedMemory | Self::Failed => false,
         }
     }
 }
@@ -55,8 +55,8 @@ impl Outcome {
 /// Runs a rung once, by its place among the trial's rungs.
 pub trait Rungs {
     fn run(&mut self, rung: usize) -> Result<Outcome, Exit>;
-    /// The walk reads the last run as `outcome`, not as the run said it: the third `Unwhole` in a row
-    /// is `CappedWhole`.
+    /// The walk reads the last run as `outcome`, not as the run said it: the third `VoidUnwhole` in a
+    /// row is `CappedWhole`.
     fn reread(&mut self, outcome: &Outcome) -> Result<(), Exit>;
 }
 
@@ -143,14 +143,14 @@ impl Walker<'_> {
         let mut unwhole = 0;
         for _ in 0..VOIDS {
             let mut outcome = self.runner.run(rung)?;
-            if outcome == Outcome::Unwhole {
+            if outcome == Outcome::VoidUnwhole {
                 unwhole += 1;
                 if unwhole == VOIDS {
                     outcome = Outcome::CappedWhole;
                     self.runner.reread(&outcome)?;
                 }
             }
-            let void = matches!(outcome, Outcome::Void | Outcome::Unwhole);
+            let void = matches!(outcome, Outcome::Void | Outcome::VoidUnwhole);
             let failed = outcome == Outcome::Failed;
             self.runs.push((rung, outcome));
             if failed {
@@ -175,7 +175,7 @@ impl Walker<'_> {
             Outcome::CappedMemory => Some(Mark::Capped(State::CappedMemory)),
             Outcome::CappedJoin => Some(Mark::Capped(State::CappedJoin)),
             Outcome::CappedWhole => Some(Mark::Capped(State::CappedWhole)),
-            Outcome::Void | Outcome::Unwhole | Outcome::Failed => None,
+            Outcome::Void | Outcome::VoidUnwhole | Outcome::Failed => None,
         }
     }
 
@@ -337,7 +337,7 @@ mod tests {
 
     /// The runs given, by number, each as the view not kept whole.
     fn unwhole(runs: &[usize]) -> Vec<(usize, Outcome)> {
-        runs.iter().map(|&run| (run, Outcome::Unwhole)).collect()
+        runs.iter().map(|&run| (run, Outcome::VoidUnwhole)).collect()
     }
 
     fn order(walk: &Walk) -> Vec<usize> {
@@ -459,7 +459,7 @@ mod tests {
         let found = Found { state: State::CappedWhole, held: Some(7), broke: Some(8) };
         assert_eq!(walk.found, [found, found]);
         // Not all three the view's: the third void ends the trial void.
-        let mixed = walked(3, &[2], vec![(1, Outcome::Unwhole), (2, Outcome::Void), (3, Outcome::Unwhole)]);
+        let mixed = walked(3, &[2], vec![(1, Outcome::VoidUnwhole), (2, Outcome::Void), (3, Outcome::VoidUnwhole)]);
         assert_eq!(mixed.found[0].state, State::Void);
     }
 
@@ -474,6 +474,25 @@ mod tests {
         assert_eq!(once.found, [Found { state: State::Settled, held: Some(3), broke: Some(4) }]);
         let thrice = walked(9, &[3], unwhole(&[5, 6, 7]));
         assert_eq!(thrice.found, [Found { state: State::CappedWhole, held: Some(3), broke: Some(4) }]);
+    }
+
+    /// Today's rule, unstated elsewhere (B-WE6BMSOP6SZZ4XLC): a cap at the lower boundary rung
+    /// among Confirm's runs is not read as a cap, as only the upper rung is asked for one; the lower
+    /// rung did not hold in all its runs, so the limit is unsettled, for every kind of cap.
+    #[test]
+    fn a_cap_at_the_lower_boundary_rung_in_confirm_leaves_the_limit_unsettled() {
+        // Nine rungs holding to place 3: runs 0 to 3 are Ascend and Narrow (0, 2, 4, 3); Confirm's
+        // first run, of the lower rung, 3, is run 4.
+        let unsettled = Found { state: State::Unsettled, held: Some(3), broke: Some(4) };
+        for cap in [Outcome::CappedMemory, Outcome::CappedJoin] {
+            let walk = walked(9, &[3], vec![(4, cap.clone())]);
+            assert_eq!(order(&walk), [0, 2, 4, 3, 3, 4, 3, 4], "{cap:?}");
+            assert_eq!(walk.found, [unsettled], "{cap:?}");
+        }
+        let whole = walked(9, &[3], unwhole(&[4, 5, 6]));
+        assert_eq!(order(&whole), [0, 2, 4, 3, 3, 3, 3, 4, 3, 4]);
+        assert_eq!(whole.runs[6], (3, Outcome::CappedWhole));
+        assert_eq!(whole.found, [unsettled]);
     }
 
     #[test]
