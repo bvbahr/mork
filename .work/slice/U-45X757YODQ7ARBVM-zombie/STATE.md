@@ -19,11 +19,11 @@ Milestone criterion 6 (PLAN slice 12), as the frontier's tracer while night wait
 ## Scope
 In:
 - a zombie kind in shared content that selects sight and hunt mechanisms, with a shared `seen_from_level`;
-- perception in core, from the client's own light code (sky, block, carried, cone);
-- residency's column tops;
-- a server mobs table stepped after players;
-- mob spawns from server content;
-- the hunt scenario;
+- perception in core, from the client's own light code (sky, block, carried; cone in code and module tests only);
+- residency's column tops, and one availability policy for perception's inputs;
+- a server mobs table stepped after players, with a bounded per-tick light table;
+- mob spawns from server content (a keyed map) and from the operator desk;
+- the night scenario's hunt phases and the shared world's measured hunt phase;
 - the chase stance on the wire;
 - wander and climbing when blocked;
 - retiring the direct mob calls from the public header (B-TMKXP2T44GQ4IJ27, unless the lead splits it out);
@@ -32,7 +32,8 @@ In:
 Out:
 - contact, attack and damage (survival-loop);
 - flow fields, activity tiers and abstract hordes (horde);
-- a game spawn rule;
+- a game spawn rule (backlog);
+- playable cone hunting and a flashlight in content (gated on task/beam's actor lighting and never-darker work, and its owner gate);
 - persisting mobs (11b);
 - smarter stalkers (D-T5XZ24HUDQ6WR2KP).
 
@@ -55,16 +56,16 @@ Out:
   - the C API as a contract.
 - **Resources:**
   - the pinned bestiary's `shambler` model;
-  - task/beam's `Beam::light_at` and its walk;
-  - the shared scenario binary and the world scenario;
-  - deb19 for the measured run.
+  - task/beam's `Beam::light_at` and its walk (merged; beam is held only for the owner's call);
+  - the shared world scenario, and the nightfall set's clock;
+  - the reference machine for the measured run, through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`.
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The design and plan await the lead's review and the owner's answers (DESIGN.md, Owner questions). PLAN task 1 is next, starting with its content step. Its line-of-sight step waits on task/beam's merge.
+Held for the owner's answers to DESIGN's questions 1 to 3, which block task 1's coding. The design is revised after review. Questions 4 and 5 are needed before play, and question 6 before task 2. Then PLAN task 1, starting with its content step.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -76,23 +77,27 @@ The design and plan await the lead's review and the owner's answers (DESIGN.md, 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: perception is a pure core function over the client's own light code (an ActorBox flood under residency's tops, carried point lights as flood sources, cone beams through `Beam::light_at`), so that the sim and the picture cannot drift (D-DN5S2O3ILYK6OQWP)
-- [ ] decision: a target is seen iff one voxel of its body is within range and field of view, in line of sight, and lit at or above `seen_from_level`; a chunk the sim does not hold counts as opaque
-- [ ] decision: `seen_from_level` is one shared level for every viewer, at the top of actors.json, at 5 against the shipped curve (pending owner question 2)
+- [ ] decision: perception is a pure core function over the client's own light code (an ActorBox flood under residency's tops, carried point lights as sources of one flood, cone beams through `Beam::light_at`), so that the sim and the picture cannot drift (D-DN5S2O3ILYK6OQWP); cone perception is played only once beam's actor lighting and never-darker work land
+- [ ] decision: a target is seen iff one voxel of its body is within range and field of view, in line of sight, and lit at or above `seen_from_level`
+- [ ] decision: what the sim does not hold it neither sees through nor lights: a target whose box chunk or column tops are not held is unseen for the tick and counted, never guessed as open sky or generated on the tick; chunks beyond the world's vertical span are laid from tops as the client lays them
+- [ ] decision: `seen_from_level` is one shared level for every viewer, at the top of actors.json, chosen against the shipped curve (owner question 1)
 - [ ] decision: a kind selects mechanisms by optional content entries (`sight`, `hunt`); hunt requires sight; their values are tuning
 - [ ] decision: mobs are actors stepped by the same `step` from a `MoveInput` their brain writes, after the players and in id order, with their extra state in a server mobs table keyed by actor slot
-- [ ] decision: every actor steps only where residency holds around it (D-4CXQJOFPTWSCCYRH widened), so mobs beyond players' reach stall until horde's tiers
-- [ ] decision: residency holds its columns' seed tops, built on the generation pool, so the sim never generates to light
-- [ ] decision: line of sight and the beam share one voxel walk (`world::sight`)
-- [ ] decision: mob spawns are server content (`world.mobs`) until the game has a spawn rule
+- [ ] decision: each target's light is computed at most once a tick into a bounded table of lit-voxel bits keyed by actor slot, with tick and incarnation, from one perception scratch made at start
+- [ ] decision: every actor steps only where residency holds around it (D-4CXQJOFPTWSCCYRH widened), so mobs beyond players' reach stall until horde's tiers (owner question 3)
+- [ ] decision: residency holds its columns' seed tops, built on the generation pool with the column's load and published under residency's deterministic contract, so perception adds no generation on the tick
+- [ ] decision: line of sight is the beam's `Walk` through a narrow public query beside it; `OpacityBox::walk` keeps using `Walk` directly
+- [ ] decision: one `Sim::spawn_mob`, called from server content's keyed `world.mobs` (sorted-key order) and from the operator desk
 - [ ] decision: the chase stance rides an idle bit of the last-build kind byte (amends D-WVI7RZ4E2DOVIKAN; task 2)
 - [ ] backlog: a game spawn rule for zombies (seeded places, night risers, count per player), from `secret_seed`
 - [ ] backlog: a zombie that reaches a player: contact, attack and damage (survival-loop)
-- [ ] backlog: a developer spawn tool through the operator desk
+- [ ] backlog: a developer spawn tool on the operator desk's `spawn_mob`
 - [ ] backlog: cache a box's sky and block flood across ticks until an edit or a load changes it, if the measured tick needs it
-- [ ] perf: task 1 measures the sim tick's CPU in the world scenario on deb19 with a hunter among 8 lit players, against the 8 ms tick; task 4 measures the crowd bench's frame time before and after
+- [ ] backlog: a shared voxel walk with the opacity box's coarse skip for both the beam and perception, if perception's line of sight shows in the measured tick
+- [ ] perf: task 1 measures the tick with perception lighting all eight players on every tick (the shared world's hunt phase against its stand phase) through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world` on the reference machine, against the standing 8 ms budget; task 4 measures the crowd bench's frame time before and after the same way
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 design and plan written, for review
+- 2026-12-11 design revised after review (5 Must, 4 Should, 1 Nit)
