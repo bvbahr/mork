@@ -39,6 +39,7 @@ Measure `mise run sizes` cold, after a new commit and again; backfill main's mer
 - The measuring against the known figures (gpc21, task/bundle-cost's archive mork-bundle-a66d82effe.tar.gz, into a scratch store): unpacked 253,206,647, task/bundle-cost's figure to the byte; debug 191,828,696, the same to the byte as readelf -SW's .debug*/.zdebug* PROGBITS sections summed over every ELF file; parts binaries 230,934,440, assets 20,843,333, content 1,101,109, other 327,765. Recorded twice: the second said 'is recorded … already, so nothing was added' and the file kept one line. The view trial's results archive (4335c5a0e5, named as trial.sh names it, trials-rob1-4335c5a0e5.tar.gz): packed 5,258,826, shots 49,784,364 of 49,940,251 unpacked; under its renamed copy trials-view.tar.gz it is refused, the name not giving its host.
 - `mise run sizes` on gpc21 (the build host, indicative, load 2.4 to 5.5), into a scratch store: cold (this worktree's build folder empty) 78.2 s wall, 310 s CPU, recording 954452f3af: 61.8 MB packed, 253.5 MB unpacked; again at the same commit 9.8 s, adding nothing ('is recorded … already').
 - After a new commit with the build of the one before made (b5de8a35, a commit of AGENTS.md alone): 47.5 s wall, 124 s CPU, the release crates rebuilt for the new build id (15 s and 19 s of cargo), then the bundle and its tar; the line recorded.
+- The lead's case, the suite's build made at the merge commit (`scripts/build.sh linux` at 421b76d3, as test.sh builds it, then `mise run sizes`): 24.2 s wall, 63 s CPU, of it 14 s the release world-test the suite does not build. Logs (gpc21:/scratch/agent1/mork/U-XJF4IBSTD73GAFPH): sizes-cold.log, sizes-again.log, sizes-new-commit.log, sizes-after-test-build.log.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,6 +48,9 @@ Measure `mise run sizes` cold, after a new commit and again; backfill main's mer
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] - [ ] perf: measured what recording costs a merge on the build host (indicative): 24 s with the suite's build of the merge commit made, 48 s after a build of the commit before, 78 s cold, 10 s when already recorded; the measuring itself (unpack and walk) is a few seconds of it. Not done: a figure on a quiet host, as only the build host builds. Gaps: none; the size itself has no budget by the owner's answer (D-KYQJMLQT7PWN4AUQ).
+- [ ] - [ ] decision: the size trend's form: one JSON-lines file on the shelf, sizes/sizes.jsonl, keyed (a bundle by commit, results by commit, host and trials), written only by `harness sizes record`, appended by `mise run sizes` at each merge commit before anything else is committed; packing kept over measuring the tree, as the build is the cost and the packed size the owner's figure (refs scripts/sizes.sh, tools/harness/src/sizes.rs)
+- [ ] - [ ] backlog: the scenarios store is named by host config (MORK_SCENARIOS_STORE), the size trend's found through `dert shelf` (MORK_SIZES_STORE overriding): two ways to find a store on the shelf; one of them for both is the lead's or the owner's call
 
 ## Log
 - 2026-12-11 initialized

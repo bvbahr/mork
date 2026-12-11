@@ -60,7 +60,15 @@ included, and could not be the lead's choice of commit).
 It builds or reuses the build and packs the bundle (scripts/bundle-archive.sh), unpacks it into a
 scratch folder and records it. Packing, against only measuring the bundle tree: the packed size is the
 figure the owner pays (the download), and the packed-to-unpacked ratio moves with the debug info; the
-tar's 6 s is small beside the merge's check and test. Its cost after a merge is measured in Evidence.
+tar's 6 s is small beside the merge's check and test. Nor does measuring the tree spare the build,
+which is most of the cost: the suite builds no `world-test` nor release harness, which the bundle
+ships, and a new commit is a new build id, which rebuilds the release crates. Measured on the build
+host (Evidence): about 24 s when the suite has built the merge commit, about 48 s when the last build
+was of the commit before, 78 s cold, 10 s to find the line already there.
+
+It runs at the merge commit before anything else is committed in the main checkout: the bundle refuses
+a checkout that moved during it (D-APOFYGVUKEGASUON), and the merge commit is the one a first-parent
+bisect walks.
 
 ## Re-run
 
@@ -72,5 +80,9 @@ changes is refused, as its sizes are no commit's.
 
 `mise run sizes bundle <archive>` records a bundle archive made earlier (by `mise run bundle` at another
 commit), so a gap is filled the way a bisect would fill it: check the commit out in a scratch worktree,
-`mise run bundle` there, record its archive from a checkout that has this script. Main's merges since the
-decision were backfilled so (Evidence).
+`mise run bundle` there, record its archive from a checkout that has this script; about 80 s a commit,
+cold. Main's merges since the decision are three: 4921649f (queue-counters), dc20836f (gate-startup) and
+dd73b059, which joined them and holds main's code as it stands; dd73b059 was recorded so, the one line
+this unit writes on the real shelf. The other two are a gap the lead may fill the same way; a bisect over
+the trend needs a line at each end of a growth, not every merge, so one left is filled when a bisect
+reaches it.
