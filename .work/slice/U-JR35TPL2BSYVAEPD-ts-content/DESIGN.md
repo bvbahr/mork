@@ -13,53 +13,92 @@ D-4YGMDV6C6WHJW46H sets the rules this rests on:
 - `scripts/content.sh` is the one place content is compiled;
 - an integer past 2^53 is "carried as a string or refused", which nothing enforces yet (B-KJRQ33AI66YYJGGH).
 
-All of that has to carry over with only the authoring side changed. Skelly made the same move (its ADR 0011, roobie/skelly#2541, #2544, #2552), which this design follows where it fits.
+All of that has to carry over with only the authoring side changed. Skelly made the same move (its ADR 0011, roobie/skelly#2541, #2544, #2552), which this design follows where it fits, and departs from where it says why.
 
-Two cornerstones bound the design, and it changes neither:
+Two cornerstones bound the design, and it changes neither in substance:
 - D-KLDRXVXUNT5YLWRL: sim surfaces are JSON and CEL, and a server sends only data. What reaches the sim stays compiled JSON.
 - D-EXHBTKQYWWCHTYMC: C client, Rust server and Rust core. Node runs only in the checkout's build tooling, as it already does for the fixtures, and never in a peer.
+
+Both records' wording names Jsonnet, which goes to the owner (call 5).
 
 ## Approach
 
 ### 1. Where TypeScript is evaluated, and how the result reaches mork-content
 **A Node evaluator run by mork-content as a child.** Rust keeps its parsing, printing, validation and placing.
-- **The evaluator.** `tools/content/evaluate.mjs` runs as `node evaluate.mjs <repository> <set file>...`. It evaluates every set given in one Node process, which runs TypeScript by stripping its types (Node 26, pinned in `mise.toml`), so no transpiler or bundler sits between a source and its value. It prints one JSON array to stdout, holding either each set's document or its error, with Node's stack.
-- **mork-content's side.** `compile_sets` lists `content/sets/*.content.ts` and runs the evaluator once for all of them, with `node` from the PATH, which mise sets. It then reads the array with serde_json. From there it does exactly what it does today: each field of a set is a file, a string is written as it is and anything else as `serde_json::to_string_pretty`; `validate_folder` judges the folder; `place` puts it in, and `withdraw` and `prune` remove what they remove today. A set that fails, in the evaluator or in validation, fails the run in sorted order as now and loses its folder. `compile` (one set) runs the evaluator for that set alone.
-- **Finding the evaluator.** The evaluator and the repository root are found from the crate's manifest directory, as the tests find `content/` today. mork-content is a checkout tool and never ships: a bundle carries compiled sets only.
+
+- **mork-content's interface.**
+  - The binary is `mork-content <out>`, and `scripts/content.sh` passes `"$content_root"`. The sets compiled are always the binary's own checkout's: `content/sets/*.content.ts`, found from the crate's manifest directory, as the tests find `content/` today. A sets folder can no longer be named, so a folder outside the checkout cannot be compiled against its libraries by accident. mork-content is a checkout tool and never ships: a bundle carries compiled sets only.
+  - The library has two entry points:
+    - `compile_sets(sets: &Sets, out)`, where `Sets` is either the checkout's `content/sets` or, for tests only, a list of `(name, source text)`;
+    - `compile(set)`, the same for one set.
+
+    The `folders` parameter (Jsonnet's library path) goes.
+- **The evaluator.** `tools/content/evaluate.mjs` runs as `node evaluate.mjs <repository>`. It reads the list of sets from stdin: a path in `content/sets`, or a name and source text for a test's set. It evaluates each set in a `worker_threads` Worker of its own, so each set has a fresh realm, globals and module cache. Node runs TypeScript by stripping its types (Node 26, pinned in `mise.toml`), so no transpiler or bundler sits between a source and its value. The Workers run in parallel.
+
+  The evaluator prints one line per set, in the order given: the set's document, or its error. An error carries Node's stack; for a test's set, the stack names the set as `content/sets/<name>.content.ts (given)`, never the internal URL.
+- **The rest is today's.** mork-content reads each line with serde_json. From there it does exactly what it does today: each field of a set is a file, a string is written as it is and anything else as `serde_json::to_string_pretty`; `validate_folder` judges the folder; `place` puts it in. A set that fails, in its Worker or in validation, fails the run in sorted order and loses its folder (`withdraw`), as now.
+- **When the evaluator itself fails.** This covers failures that leave no line for every set: `node` missing from the PATH, Node older than the type stripping and hooks need, a non-zero exit, truncated or unparseable output.
+  - The run fails with Node's stderr, places nothing, withdraws nothing and prunes nothing.
+  - That leaves every folder as the last good run left it, each validated then. It is today's state after a run that stops at its first failing set, where the later sets keep their folders and nothing is pruned. A failure of the toolchain is not a failure of any set, so no set's folder is blamed for it.
+  - The evaluator checks `process.versions.node` against the major version it needs before anything else and says so plainly. A bare `cargo test` outside mise then names its cause.
+  - A Worker that dies (out of memory, a top-level await that never settles, a throw) is that set's error, since the main thread knows which Worker it was.
+  - `tools/content/tests/sets.rs` gains a test where a set that fails in its Worker loses its folder while the others are placed.
 - **Identities.** The core hashes them from the typed values it loads out of the placed files (D-2SMYAVH65PNJUJ37, D-FTP7PMJWZJPWGMXM), so the evaluator can move an identity only by moving a value. The comparison (section 4) shows that no value moves.
-- **Key order and printing.** There is still one printer, Rust's. serde_json's `Map` is a `BTreeMap` while no crate enables `preserve_order`, which none does. Its keys therefore print in byte order of their UTF-8, which is code point order, the order Jsonnet prints in. A set's output does not depend on the order a module builds its objects in. Two sets of equal values print the same bytes, so the comparison can demand byte identity, which is stronger than criterion 2's "values match".
+- **Key order and printing.** There is still one printer, Rust's.
+  - serde_json's `Map` is a `BTreeMap` while `preserve_order` is off, and no crate turns it on: `Cargo.lock`'s serde_json has no `indexmap`. Its keys therefore print in byte order of their UTF-8, which is code point order, the order Jsonnet prints in. A set's output does not depend on the order a module builds its objects in.
+  - Two sets of equal values print the same bytes, so the comparison demands byte identity, which is stronger than criterion 2's "values match".
   - Mork differs from skelly here: skelly's `canonical.mjs` prints because Node writes skelly's outputs, while mork's are written by Rust, which already prints them canonically. Mork takes skelly's refusals but not its printer.
-- **What the evaluator refuses.** Before printing, the evaluator walks each document and refuses, naming the path, anything JSON cannot hold as written:
+- **What the evaluator refuses.** Before a document leaves its Worker, the evaluator walks it and refuses, naming the path, anything JSON cannot hold as written:
   - an undefined field or array hole;
   - a function, symbol or bigint;
-  - a non-finite number;
-  - an object that is not plain data, such as a class instance, `Map` or `Date`;
+  - a non-finite number, or `-0`, whose sign `JSON.stringify` drops, so that no value changes silently on its way out;
+  - an object that is not plain data: a class instance, `Map`, `Date`, an `added` marker left outside `change`, or an object given another prototype by a `__proto__` key;
   - a default export that is a function, since no set takes arguments.
-- **Numbers.** TypeScript numbers are doubles, as Jsonnet's are. The evaluator refuses an integer-valued number past `Number.MAX_SAFE_INTEGER` (`Number.isSafeInteger`), so the caveat of D-4YGMDV6C6WHJW46H becomes an enforced refusal and B-KJRQ33AI66YYJGGH closes with it. A source cannot even write such an integer exactly, since its literal rounds at parse. A field that needs a u64 past 2^53 carries it as a string by its type; none does today (the terrain seed is about 1.6e12).
-  - Other doubles reach Rust as Node's shortest round-trip text. serde_json reads that text the same way it reads rsjsonnet's text today, so the path a value takes from text into Rust is unchanged.
-- **One module graph per set.** The evaluator gives each set its own module instances: its resolve hook carries a `?set=<n>` query onto every file URL in that set's import graph. A set that mutates a value a shared library exported therefore cannot change another set's output. Jsonnet's immutable values guaranteed this, and a TypeScript object does not.
-  - Skelly shares one module cache across its sources. Mork's sets are few and small: the probe evaluated a set in 1 to 5 ms and a whole run in under 0.1 s.
-  - Globals are still shared within the process. The evaluator freezes the intrinsic prototypes and `globalThis`'s own properties after its own setup, if Node tolerates that, which the tracer tries. If Node does not, that one gap is left to review (Risks).
-- **Sets written outside the repository (tests).** Such a set is evaluated as a module of `content/sets`. Its file URL is the one it would have there, with a query that keeps it apart from a real set of the same name, and the evaluator's load hook serves its source. Its relative imports (`./test.content.ts`, `../lib/overlay.ts`) therefore name the repository's files exactly as a set in the repository would, and no host path is written into a source. This replaces Jsonnet's library path, and the `folders` parameter of `compile` and `compile_sets` goes. The probe proved the mechanism.
+- **Numbers.** TypeScript numbers are doubles, as Jsonnet's are.
+  - The evaluator refuses an integer-valued number whose magnitude is past `Number.MAX_SAFE_INTEGER` (`Number.isSafeInteger`). That refuses every double at or past 2^53, integral floats such as `1e16` included. No content field holds such a value, and a field that needs a u64 past 2^53 carries it as a string by its type; none does today (the terrain seed is about 1.6e12). The caveat of D-4YGMDV6C6WHJW46H thus becomes an enforced refusal, and B-KJRQ33AI66YYJGGH closes with it.
+  - Other doubles reach Rust as Node's shortest round-trip text. serde_json's default float parse is not guaranteed correctly rounded. Where Node's text and rsjsonnet's text for one double differ, they could parse one unit in the last place apart.
+  - The byte comparison shows any such case. A difference fails criterion 2 and goes to the lead with the value, both texts and the source line; neither side is assumed right (Risks).
+- **Isolation.** A Worker per set gives each set its own realm. A set that mutates a value a library exported, assigns to a global or patches a prototype changes only its own output, as Jsonnet's immutable values guaranteed. The evaluator installs its denials (section 3) in each Worker before importing the set.
+  - Skelly shares one module cache across its sources. Mork chooses isolation over a little speed: the probe ran 45 Workers in parallel in about 0.67 s wall on the loaded build host, against about 0.1 s for one shared process. The tracer measures it on mork's real sets.
 - **Naming.** A set is `content/sets/<name>.content.ts`, skelly's suffix for a module whose default export is an output document; its name is the file name without the suffix. Every other `.ts` file is a library, the libraries that sit in `content/sets` today included (`common`, `trial`, `players`, `enclosed`). The rule that no set's name ends in `.partial` stays.
+- **Test sets.** A test's set, given by name and source, is evaluated as a module of `content/sets`. Its URL is the one it would have there, with a query that keeps it apart from a real set of that name, and the evaluator's load hook serves its source. Its relative imports (`./test.content.ts`, `../lib/overlay.ts`) therefore name the repository's files exactly as a set in the repository would, and no host path is written into a source. The probe proved the mechanism.
 - **Text and JSON imports.**
   - The UI scripts, `importstr` today, are imported as text (`import base from '../ui/base.luau'`). The load hook serves each as a module whose default export is the file's text, and `content/lib/text.d.ts` declares `*.luau` for the typecheck.
-  - The asset pin is imported as JSON (`with { type: 'json' }`).
-- **Output on the console.** A content module has no `console` in its types (section 3). If one logs anyway, the evaluator sends it to stderr, so nothing but the result reaches stdout.
+  - The asset pin is imported as JSON (`with { type: 'json' }`). tsc follows the import to `assets/skelly-release.json` through `resolveJsonModule`, so `include` need not name it.
+- **Output on the console.** A content module has no `console` in its types (section 3). If one logs anyway, its Worker's stdout is not the result channel, so nothing but results reaches mork-content.
 
 ### 2. Overlays
-`content/lib/overlay.ts` exports `change(base, changes)` and `added(value)`; Jsonnet's `new` is `added`, since `new` is a reserved word. The rules are today's, enforced at run time in `change`, which throws with the path:
-- a change naming a key the base lacks is refused, as it would change nothing;
-- an addition must be marked `added(…)`, and is refused where the key is already there;
-- an object recurses, while anything else (an array, `null`, a scalar) replaces.
+`content/lib/overlay.ts` exports `change(base, changes)` and `added(value)`; Jsonnet's `new` is `added`, since `new` is a reserved word.
 
-`change` returns a new object and never mutates `base`. `added` returns an instance of a private class. One left outside a `change`, written straight into a document, therefore fails the evaluator's plain-data check rather than leaking a marker into JSON.
+**Today's four rules**, enforced at run time in `change`, which throws with the path:
+1. A change naming a key the base lacks is refused, as it would change nothing.
+2. An addition must be marked `added(…)`, and is refused where the key is already there.
+3. A change that is a plain object recurses into the base's value at that key, and is refused when that value is not a plain object ("the overlay changes <path>, which is not an object").
+4. Any other change (an array, `null`, a scalar) replaces.
 
-The types catch the same mistakes earlier where they can. `change<T>(base: T, changes: Changes<T>)` maps `T` so that an object literal naming a key the base's type lacks fails the typecheck. The run-time check remains the authority, because inferred types widen: `keyed` returns a record, and the typecheck cannot see the record's keys.
+**What TypeScript adds:**
+- A key is "there" only as an own property (`Object.hasOwn`), so `toString` and the like are never taken for the base's.
+- A "plain object" is one whose prototype is `Object.prototype` or `null`, so arrays and `null` never recurse.
+- A change whose value is `undefined` is refused.
+- An `added` nested inside an added or replacing value is refused by the evaluator's plain-data walk.
+- `change` returns a new object and never mutates `base`.
+- Checks are eager. Jsonnet's lazy evaluation never reported a bad change under a subtree a later overlay replaced; TypeScript reports it. This is stricter, and no current set relies on the laziness, which the comparison shows.
 
-The tests are `tools/content/tests/overlay.rs`'s three cases, ported, plus a stray `added` refused. They run through mork-content, so they cover the library and the evaluator together.
+**Types, best effort.** `change<T>(base: T, changes: Changes<T>)` maps `T` so that an object literal naming a key the base's type has not got fails the typecheck. It gives up where `T` has an index signature, as every record `keyed` returns does. There, and for `added` at a new key, only the run-time check holds. Criterion 3 rests on the run-time tests, not on the types.
 
-As today, whether a set is an overlay is not enforced. The base and test sets assemble packs, and the other sets overlay one of them by convention and review. Nothing new is lost.
+**Tests.** `tools/content/tests/overlay.rs` holds a case per rule and per TypeScript addition above:
+- a change of what the base has;
+- a missing key, refused;
+- an `added` at a new key;
+- an `added` at a taken key, refused;
+- an object over a non-object, refused;
+- an inherited key, refused;
+- `undefined`, refused;
+- a stray `added`, refused.
+
+They run through mork-content, so they cover the library and the evaluator together.
+
+As today, whether a set is an overlay is not enforced. The base and test sets assemble packs, and the other sets overlay one of them by convention and review.
 
 ### 3. Purity
 The rules are skelly ADR 0011's content module rules:
@@ -70,51 +109,72 @@ The rules are skelly ADR 0011's content module rules:
 - it uses erasable syntax only;
 - one typecheck covers all content.
 
-Two things enforce them, with no lint tool.
-- **The typecheck.** `content/tsconfig.json` uses skelly's strict options, `erasableSyntaxOnly` and `verbatimModuleSyntax`, with `lib: ["ES2024"]` and `types: []`. Neither Node's nor the DOM's names exist in content, so `process`, `fetch`, `console`, `require` and timers fail the typecheck; the probe showed this.
-  - That is why mork needs no lint profile, where skelly uses Biome's profile and `content-purity.grit`. The ES library leaves only `Date`, `Math.random` and `Intl` typed, and the evaluator denies those.
-  - `content/package.json` holds `{"type": "module", "private": true}` and no dependencies, so that tsc and Node both read `.ts` as ES modules.
-  - `mise run check` gains a step "content typecheck", `tsc -p content`. The probe took about 55 ms, well inside `CHECK_BUDGET_SECONDS`.
-- **The evaluator.** Its `denyOutsideReads` is skelly's: the clock, randomness, the locale, `crypto`, `performance`, `process` and `fetch` throw, and `TZ` is UTC. Its resolve hook refuses:
+**The typecheck.** `content/tsconfig.json` sets:
+- `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`;
+- `noEmit`, `module: "nodenext"`, `target: "es2024"`, `lib: ["ES2024"]`, `types: []`;
+- `allowImportingTsExtensions`, `resolveJsonModule`, `erasableSyntaxOnly`, `verbatimModuleSyntax`;
+- `include: ["**/*.ts"]`.
+
+With no Node or DOM declarations, `process`, `fetch`, `console`, `require` and timers fail the typecheck; the probe showed this. `content/package.json` holds `{"type": "module", "private": true}` and no dependencies, so that tsc and Node both read `.ts` as ES modules.
+
+`mise run check` gains two steps:
+- "content typecheck", `tsc -p content`, which took about 55 ms in the probe;
+- a standing negative check: `tsc -p tools/content/impure` on a fixture whose tsconfig extends `content/tsconfig.json` and whose module names `process` and `fetch`. The step passes only when tsc fails with those two errors, so a regression of `types` or `lib` fails check rather than going unseen.
+
+**The evaluator.** In each Worker, before the set is imported:
+- **Denied, as skelly's `denyOutsideReads`:** the clock (`Date()`, `new Date()` with no arguments, `Date.now`), `Math.random`, `crypto`, `performance`, `Intl`, the locale methods (`toLocaleString` and its kin, `localeCompare`, `toLocale{Lower,Upper}Case`), `process` and `fetch`. `TZ` is set to UTC.
+- **Denied beyond skelly:** `WeakRef` and `FinalizationRegistry`, whose results depend on garbage collection, and code built from strings (`eval`, `Function`). The latter is turned off by `--disallow-code-generation-from-strings` on the evaluator's `node` command line, a V8 flag that holds in every Worker; the probe showed a Worker's `eval` refused, and type stripping unaffected.
+- **Refused by the resolve hook:**
   - a specifier that is not relative, Node's builtins included;
   - a `.ts` file outside `content/`;
   - JSON outside `content/` and `assets/`;
   - a `.luau` file outside `content/ui/`;
   - anything else.
 
-  This is skelly's `RUNNABLE_ROOTS`, with mork's roots.
-- **Tests.** `tools/content/tests/purity.rs` holds a failing set for each refusal.
+  This is skelly's `RUNNABLE_ROOTS` with mork's roots.
+- **Left to review:** `Error().stack` stays typed and readable, since the evaluator's own error reports need stacks. A set that writes a stack into its output would carry host paths (Risks).
+
+`tools/content/tests/purity.rs` gives each denial and refusal a failing set. All of them go in one evaluator run, so one Node start covers the lot (AGENTS.md, Adding a test), and the test asserts each set's error. The evaluator itself is plain JavaScript, typed by nothing, as `tools/fixtures/*.mjs` is today. Typing it would need `@types/node`, an npm package beyond typescript, so the evaluator is held by these tests and by tools/content's others.
 
 Skelly's import closures and compile cache are not ported. Mork compiles every set on every run (D-4YGMDV6C6WHJW46H) and has no cache to key. Purity still matters, because it is what makes a compile repeatable, and it is what a cache would rest on later.
 
 ### 4. The migration: all at once
-All 67 sources move in one change on the slice branch, so main never holds Jsonnet and TypeScript copies of one library. Skelly migrates in steps for two reasons, neither of which holds here:
+All 67 sources move on one slice branch, which merges once, so main never holds Jsonnet and TypeScript copies of one library. Skelly migrates in steps for two reasons, neither of which holds here:
 - hundreds of sources and many open PRs: mork has 67 small sources and two open branches that touch content;
 - a 42-second compile to cut, source by source: mork's whole compile is short.
 
-So there are no registered pairs, no pair test and no `checkCompileOrder`. The tracer (PLAN.md) proves the path on the test set first, on the same branch.
-- **Comparison (criterion 2).** At the last Jsonnet commit (the port's base), `scripts/content.sh` compiles every set into scratch content root A, using that commit's mork-content. At the port's tip, every set is compiled into B. `diff -r A B` must be empty: the same set names and byte-identical files, markers included. Because Rust prints both, byte identity is the bar, not value equality. The command and its result go in the task's Evidence. The tracer runs the same comparison for the test set alone.
-- **Timing.**
-  - "Cold" is `scripts/content.sh` run with the content root removed and mork-content already built, so every set is evaluated, validated and placed. The median of five runs is taken on the measuring host, at the port's base and at its tip.
-  - A second figure is the cold build of mork-content alone, since rsjsonnet leaves the dependency graph.
-  - Both figures go into Evidence, measured rather than claimed, whichever way they fall: validation, not evaluation, may dominate today.
+So there are no registered pairs, no pair test and no `checkCompileOrder`. The tracer (PLAN.md) proves the path on the test set and its six overlays first, on the same branch.
+
+**The comparison (criterion 2).** It runs in two worktrees, one at the port's base (the last Jsonnet commit) and one at its tip. Each compiles every set with its own mork-content into a scratch root, under `/scratch/agent1/mork/U-JR35TPL2BSYVAEPD-compare/{jsonnet,ts}`:
+- at the base, `cargo run -p mork-content -- content/sets <root>`;
+- at the tip, `cargo run -p mork-content -- <root>`.
+
+`scripts/content.sh` cannot target a scratch root, since `env.sh` fixes `content_root`. `diff -r` of the two roots must be empty: the same set names and byte-identical files, markers included. The command and its output go in the task's Evidence. The tracer runs the same comparison for the sets it ports.
+
+**Timing (criterion 5).** "Cold" is mork-content already built, run on an empty output root, so every set is evaluated, validated and placed. The figure is the median of five runs of the binary, at the base and at the tip, with a second figure for the cold build of mork-content alone, since rsjsonnet leaves the dependency graph.
+- The runs are taken on the build host, its load noted beside the figures. It is a build-step figure, not a game budget or the suite's time. The measuring host is reached only through `suite-measure`, which times the suite, and the suite's time there already includes the compile. This is the reading of criterion 5's "timed".
+- Both figures go into Evidence, measured rather than claimed, whichever way they fall: a Worker per set may cost more than rsjsonnet saved, and validation may dominate.
 
 ### 5. The build and CI
-- **Build.** `scripts/content.sh` keeps its one line: mork-content runs Node itself. Every caller (fixtures.sh, the build task, the bundle, the assets task) is unchanged, and content.sh remains the one place content is compiled.
-- **npm packages.** The only package is `typescript`, used only by the typecheck. It is pinned exactly in `mise.toml` as `"npm:typescript" = "7.0.2"`, mise's npm backend; the probe installed it in 1.4 s. There is no `package-lock.json` and no `node_modules` in the repository.
+- **Build.** `scripts/content.sh` keeps one line, `cargo run --quiet -p mork-content -- "$content_root"`, and mork-content runs Node itself. Every caller (fixtures.sh, the build task, the bundle, the assets task) is unchanged, and content.sh remains the one place content is compiled.
+- **npm packages.** The only package is `typescript`, used only by check. It is pinned exactly in `mise.toml` as `"npm:typescript" = "7.0.2"`, mise's npm backend; the probe installed it in 1.4 s. There is no `package-lock.json` and no `node_modules` in the repository.
 - **Fixtures.** `scripts/fixtures.sh --key` hashes the compiled `actors.json` and the Node version. Both are unchanged by a byte-identical port, so the CI fixture cache stays valid.
 - **Windows CI.** The windows job only cross-builds (`mise run build-windows`) and compiles no content. Its mise step now also installs typescript, which takes seconds. A Windows bundle's content is compiled on the Linux host that bundles it. No Windows host compiles content, and the evaluator uses `node:path` and `node:url` anyway.
 - **The bundle.** It carries compiled sets as before; neither the evaluator nor TypeScript ships.
-- **Out of scope.** `tools/fixtures/reference.mjs` compiles skelly's own Jsonnet inside skelly's pinned checkout to make reference fixtures. That is skelly's content and skelly's evaluator, run in skelly's checkout: it is neither mork content nor part of mork's build, so criterion 1 does not reach it.
-- **Names to update.** Sets named by their `.jsonnet` file move to `.content.ts`:
+- **Out of scope.** `tools/fixtures/reference.mjs` compiles skelly's own Jsonnet inside skelly's pinned checkout to make reference fixtures. That is skelly's content and skelly's evaluator, in skelly's checkout: it is neither mork content nor part of mork's build, so criterion 1 does not reach it.
+- **Names to update.** Sets named by their `.jsonnet` file move to `.content.ts`. The places, all on the port's branch:
   - `scripts/env.sh#content_dir`'s comment, the scenario scripts' comments, `test-support/src/content.rs`, the server and capi tests' comments;
   - `tools/harness/src/trial/plan.rs`'s rung test, which strips `.jsonnet` from set names;
-  - `PILLARS.md`'s content paragraph and `README.md`.
+  - `tools/content/src/lib.rs`'s and `main.rs`'s doc comments;
+  - the Jsonnet embedded in tools/content's tests (`identity.rs`, `rules.rs`, `dolls.rs`, `actors.rs`, `new_block.rs`, `support/mod.rs`), rewritten as TypeScript;
+  - `mise.toml`'s comment on `node` and `mise-tasks/prerequisites.tsv`, which say Node is there for the fixtures only;
+  - `PILLARS.md`'s content paragraph and its static-analysis paragraph, which gains TypeScript (`content/tsconfig.json`);
+  - `README.md`.
 
-  The durable records whose refs name a `.libsonnet` or `.jsonnet` file are edited on main by the lead, at the port's merge (AGENTS.md, where unit records are edited).
+  The durable records whose refs or text name a `.libsonnet` or `.jsonnet` file are edited on main by the lead, at the merge (AGENTS.md, where unit records are edited).
 
 ### 6. The playtest content set of slice/devtools
-The set is `content/sets/playtest.content.ts`, an overlay of `base.content.ts` that turns the client's panel off and sets the server's grant to `nobody` (the devtools design). It is written by slice/devtools' task/devtools-playtest after this port lands. Until then, devtools edits only the Jsonnet it already has in flight. If devtools reaches its playtest task first, it waits for the port: a Jsonnet playtest set would just be ported again.
+The set is `content/sets/playtest.content.ts`, an overlay of `base.content.ts` that turns the client's panel off and sets the server's grant to `nobody` (the devtools design). Whether devtools' playtest task waits for this port, and so is written in TypeScript once, is part of owner call 2.
 
 ### 7. The decision at the slice's end
 A new structural decision supersedes D-4YGMDV6C6WHJW46H: "Content is compiled from TypeScript at build time by a Node evaluator mork-content runs, and both peers read only compiled JSON".
@@ -130,38 +190,52 @@ What carries over unchanged:
 - no evaluator in a peer.
 
 What changes:
-- the evaluator: Node, run by mork-content;
+- the evaluator: Node, a Worker per set, run by mork-content;
 - an integer past 2^53 is refused, no longer "carried or refused";
-- a set is `*.content.ts`.
+- a set is `*.content.ts`;
+- mork-content compiles only its own checkout's sets;
+- a failure of the evaluator as a whole places and removes nothing.
 
-A second, local record holds the content module rules: purity, a graph per set, the import roots and the refusals, cued at `tools/content/evaluate.mjs` and `content/tsconfig.json`. D-WCWESEXMPEBP7WGG stands as the direction.
+A second, local record holds the content module rules: purity, isolation, the import roots, the denials and refusals, cued at `tools/content/evaluate.mjs` and `content/tsconfig.json`. D-WCWESEXMPEBP7WGG stands as the direction.
 
 ## Alternatives considered
-- **The evaluator writes canonical JSON files, and mork-content validates and places them (skelly's shape).** This needs a second printer (`canonical.mjs`) beside serde_json's, or files written twice, an intermediate folder that can go stale between the two steps, and a content.sh with two commands. It gains nothing, because Rust already prints canonically. Rejected.
+- **The evaluator writes canonical JSON files, and mork-content validates and places them (skelly's shape).** This needs a second printer (`canonical.mjs`) beside serde_json's, an intermediate folder that can go stale between the two steps, and a content.sh with two commands. It gains nothing, because Rust already prints canonically. Rejected.
 - **A JavaScript engine embedded in Rust** (rquickjs or boa, with oxc or swc to strip types). It would keep one binary and no child process. But it is a second runtime and transpiler to pin and vet, it can disagree with Node, which the typecheck and skelly target, and it adds large dependencies. That is the "evaluator of its own to pin" that D-WCWESEXMPEBP7WGG's reasons count against Jsonnet. Rejected.
 - **Node does everything, and Rust only validates** (`mork-content validate <folder>`). This moves the tested placing code (lock, partial, prune, withdraw) into JavaScript for no gain. Rejected.
 - **In steps, with registered library pairs (skelly's migration).** Its reasons do not hold at mork's size, as section 4 says. It would add a pair test and a compile order, and main would carry two copies of `local/*` while the steps ran. Rejected.
-- **One shared module cache across sets (skelly).** It is slightly faster, but one set's mutation of a library value would reach the sets evaluated after it, an order dependence Jsonnet never had. Rejected for a graph per set.
-- **One Node process per set.** This also isolates globals, at about 45 Node starts a run. It is the fallback if the tracer finds that Node will not let the evaluator freeze its intrinsics.
-- **A lint profile (Biome with a Grit rule, as skelly does).** It needs npm packages beyond typescript. The typecheck's `lib` and `types` already leave the outside world's names undeclared, and the evaluator denies what the ES library leaves. Rejected.
-- **Hand-written TypeScript types for the content schema.** These would drift from the core's Rust types. PILLARS.md, "Typed moddability", keeps types in one place per language and generates the other language's from Rust, as the C header is generated. Generating TypeScript types from the core is deferred, as a backlog candidate.
+- **One shared process and module cache (skelly).** This is the fastest, at about 0.1 s for a run. But one set's mutation of a library value, a global or a prototype would reach the sets evaluated after it, an order dependence Jsonnet never had.
+  - A query per set on every module URL gives each set its own module instances but leaves globals shared.
+  - `--frozen-intrinsics` would close the prototypes, but it freezes them before the evaluator can install its denials, and it is experimental.
+  - Rejected for a Worker per set. The query mechanism is kept only for test sets' virtual location.
+- **One Node process per set.** This isolates as well as a Worker, at about 45 Node starts a run. Rejected for Workers, which isolate the same things for less.
+- **A lint profile (Biome with a Grit rule, as skelly does).** It needs npm packages beyond typescript. The typecheck's `lib` and `types` already leave the outside world's names undeclared, and the evaluator denies what the ES library leaves typed. Rejected (owner call 6).
+- **Hand-written TypeScript types for the content schema.** These would drift from the core's Rust types. PILLARS.md, "Typed moddability", keeps types in one place per language and generates the other language's from Rust, as the C header is generated. Generating TypeScript types from the core is deferred (owner call 3).
 - **Tests writing their sets inside `content/`, or importing the repository by a computed relative path.** The first writes into the source tree during parallel tests. The second puts a host path into source, which the Jsonnet library path existed to avoid. Rejected for the virtual location of section 1.
-- **Tests stating changes as JSON with a marker for additions.** That would not exercise the TypeScript overlay at all. Rejected.
+- **Tests stating changes as JSON with a marker for additions.** That would not exercise the TypeScript overlay. Rejected.
 
 ## Risks & open questions
-- **Float parsing.** serde_json's default float parse is not guaranteed correctly rounded (its `float_roundtrip` feature is off). Node's text is read the same way rsjsonnet's is today, and the byte comparison proves today's content. If a later value trips over it, the fix is `float_roundtrip` for every reader, the peers included, which is a decision of its own.
-- **Globals shared within one process.** A set that assigns to a global or a prototype could change a later set. The tracer tries freezing them; if Node will not allow it, the per-process fallback or review covers it.
-- **Open branches editing Jsonnet.** task/devtools-tracer edits `local/server.libsonnet`, `packs/mork.body.libsonnet` and `packs/mork.test.libsonnet`, and task/beam adds `sets/beam.jsonnet`. A branch that merges after the port translates its own edits (owner call 2). The edits are small.
-- **Records with Jsonnet refs.** About 14 decisions and learnings cite `.libsonnet` or `.jsonnet` paths. `dp check` on the port's branch flags them until the lead edits them on main at the merge. The port's report lists each one with its new path.
-- **TypeScript 7 is the native compiler.** If it rejects an option skelly's tsconfig uses, the pin falls back to the last 5.x or 6.x release, which the tracer settles.
-- **Test time.** Each tools/content test that compiles a set starts Node, about 0.1 s. The tracer reports the crate's test time against the suite's budget.
-- **The cornerstones' wording.** D-KLDRXVXUNT5YLWRL's decision says "Jsonnet compiled to JSON for data", and D-EXHBTKQYWWCHTYMC's reasons cite "native jrsonnet". This design needs neither changed: what reaches the sim is still compiled JSON, and no evaluator runs in a peer. Whether to restate their wording is the owner's (owner call 5). The worker does not edit a cornerstone.
+- **Float text.** Node's and rsjsonnet's text for one double could parse one unit in the last place apart under serde_json's default parse. The comparison catches it. The remedy, serde_json's `float_roundtrip` for every reader, the peers included, would be a decision of its own, and the lead takes it to the owner if it arises.
+- **`Error().stack`.** A set that writes a stack into its output carries host paths, and with them an output that differs by checkout. Review is the only guard; the comparison across two worktrees at different paths would show it.
+- **The cost of Workers.** A Worker per set may make the compile slower than rsjsonnet. The tracer measures it on the real sets. If it costs too much, the fallback is one shared process with a query per set, which gives up isolating globals and says so in the module rules.
+- **Open branches editing Jsonnet.** task/devtools-tracer edits `local/server.libsonnet`, `packs/mork.body.libsonnet` and `packs/mork.test.libsonnet`, and task/beam adds `sets/beam.jsonnet`. The edits are small (owner call 2).
+- **Records with Jsonnet refs.** About 14 decisions and learnings cite `.libsonnet` or `.jsonnet` paths. `dp check` on the slice branch flags them until the lead edits them on main at the merge. The port's report lists each one with its new path.
+- **TypeScript 7 is the native compiler.** If it rejects an option section 3 names, the pin falls back to the last 6.x release, and the tracer records why.
+- **Test time.** Each tools/content test that compiles through `support::overlaid` starts Node, about 0.1 s. `purity.rs` starts it once. The tracer reports the crate's test time against the suite's budget.
 
 ### Owner calls (each with a recommendation)
-1. **Migration shape.** Recommended: all at once, on one branch, after a tracer on the test set on the same branch; the tracer is reviewed and run in CI but not merged alone, so main never holds two copies of a library. Steps with pairs are the alternative.
-2. **When the port lands relative to the branches editing Jsonnet** (devtools-tracer, task/beam). Recommended: the port starts once both have merged, or at a point the lead picks; any branch merging after the port translates its own Jsonnet edits.
+1. **Migration shape.** Recommended: all at once, on one branch, after a tracer on the test set and its six overlays on the same branch. The tracer is reviewed and run in CI but not merged alone, so main never holds two copies of a library. This departs from AGENTS.md's "a tracer merges" for that reason. Steps with registered pairs, as skelly does, are the alternative.
+2. **When the port lands relative to the branches editing Jsonnet** (task/devtools-tracer, task/beam), and devtools' playtest set. Recommended:
+   - the port starts once both branches have merged, or at a point the lead picks, and any branch merging after the port translates its own Jsonnet edits;
+   - devtools' playtest task waits for the port, so that the set is written once, in TypeScript.
 3. **TypeScript types for content generated from the core's Rust types.** Recommended: out of this slice, as a backlog item. The slice keeps the output byte-identical and adds no schema mirror.
 4. **A formatter for TypeScript content.** Recommended: none now, since it would be an npm package beyond typescript. Style is held by review, and a backlog item follows if drift shows. B-TGJ3WLXDKC3CF33B's "one Jsonnet style" becomes one TypeScript style, which the port writes.
-5. **Restating D-KLDRXVXUNT5YLWRL's "Jsonnet compiled to JSON for data".** Recommended: restate it as "data compiled to JSON", with no change of substance. Leaving it as written is harmless, since D-WCWESEXMPEBP7WGG already reads it that way.
-6. **The TypeScript pin.** Recommended: 7.0.2, the current release and the native compiler.
-7. **Integers past 2^53.** Recommended: refuse them, with a string type for a field that needs one. Accepting bigint and printing it exactly is the alternative, but no content needs it, and it would make the evaluator's printing depart from `JSON.stringify`.
+5. **The cornerstones' wording.** D-KLDRXVXUNT5YLWRL's Decision says "Jsonnet compiled to JSON for data" and its Context "typed Jsonnet envelopes", and D-EXHBTKQYWWCHTYMC's reasons cite "native jrsonnet". Recommended: the owner restates both in words only, landing with the port: "data compiled to JSON", and the jrsonnet reason marked historical or dropped. Left as written, they would contradict the code (PILLARS, Zero drift), and the overarching review would flag them at every pass. D-KLDRXVXUNT5YLWRL itself superseded D-7RVPLTDD2HBAZ6VM only to restate Janet as Luau, which is the precedent. The worker does not touch a cornerstone.
+6. **How far mork departs from skelly's tooling.** D-WCWESEXMPEBP7WGG's third reason is one way across the owner's projects. Recommended:
+   - purity held by the typecheck and the evaluator, with no Biome profile or Grit rule;
+   - isolation by a Worker per set, not one shared module cache;
+   - Rust's printer, not `canonical.mjs`;
+   - no import closures or compile cache.
+
+   The reasons are in sections 1 and 3: each of skelly's pieces answers a need of skelly's (its npm toolchain, its 750 sources and cache, its Node-written outputs) that mork has not got. The content module rules themselves stay skelly's.
+
+Settled here rather than put to the owner, since they apply existing records: TypeScript is pinned at 7.0.2, and an integer past 2^53 is refused, which applies D-4YGMDV6C6WHJW46H's "carried as a string or refused".

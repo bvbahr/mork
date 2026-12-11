@@ -20,7 +20,7 @@ Mork's content is designed and built in TypeScript and compiled to the same JSON
 
 ## Scope
 In:
-- a Node evaluator (tools/content/evaluate.mjs) that mork-content runs;
+- a Node evaluator (tools/content/evaluate.mjs, a Worker per set) that mork-content runs;
 - the port of all 67 Jsonnet sources to TypeScript, with output byte-identical to the Jsonnet build;
 - the overlay and pack libraries in TypeScript;
 - the content typecheck in `mise run check`, with typescript pinned in mise.toml;
@@ -68,3 +68,10 @@ The design and plan are written and reviewed. Next, the lead puts DESIGN.md's ow
   - `.luau` imported as text through a load hook;
   - a set from outside the repository evaluated at a virtual location in content/sets;
   - TypeScript 7.0.2's typecheck refusing process, console and fetch, in about 55 ms.
+- 2026-12-11 pi (claude-fable-5-2) reviewed the design: approve with changes, with 5 majors, 9 minors and 4 nits, every one addressed:
+  - the tracer takes the test set's six overlays too;
+  - the four overlay rules, with the TypeScript cases;
+  - mork-content's interface and the failure of the evaluator as a whole;
+  - timing on the build host, with the real commands;
+  - isolation by a Worker per set, which a probe showed costs about 0.67 s for 45 sets on the loaded host;
+  - the further denials, a standing negative typecheck, and two owner calls (the cornerstones' wording, the departures from skelly).
