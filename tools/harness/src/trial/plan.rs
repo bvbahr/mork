@@ -135,6 +135,10 @@ pub struct Budget {
     /// (`tick.cpu.p99` holds every phase's): a client's KPI that the scenario's viewer also gives, or
     /// all a `world.` KPI is read from.
     pub figures: Vec<String>,
+    /// Whether its figures are each phase's: every phase the world scenario counts ticks over
+    /// (`<phase>.ticks`) must give one of them, so that a phase that stops printing one is a broken
+    /// instrument, not a budget held by the other phases.
+    pub each_phase: bool,
 }
 
 impl Budget {
@@ -262,7 +266,7 @@ impl Plan {
 
     fn budget(budget: &Value) -> Result<Budget, Exit> {
         let keys = Unit::ALL.map(Unit::key);
-        let known: Vec<&str> = ["kpi", "ref", "systems", "figures"].into_iter().chain(keys).collect();
+        let known: Vec<&str> = ["kpi", "ref", "systems", "figures", "each_phase"].into_iter().chain(keys).collect();
         fields(budget, "a budget", &known)?;
         let kpi = text(&budget["kpi"], "a budget's kpi")?;
         let systems = match &budget["systems"] {
@@ -278,6 +282,14 @@ impl Plan {
         if read == Kpi::World && figures.is_empty() {
             return Err(bad(format!("budget {kpi} is read from the world scenario's figures, and lists none")));
         }
+        let each_phase = match &budget["each_phase"] {
+            Value::Null => false,
+            Value::Bool(each) => *each,
+            _ => return Err(bad(format!("budget {kpi}'s each_phase is not true or false"))),
+        };
+        if each_phase && figures.is_empty() {
+            return Err(bad(format!("budget {kpi} is held in each phase, and lists no figures")));
+        }
         let mut given = Unit::ALL.into_iter().filter(|unit| !budget[unit.key()].is_null());
         let (Some(unit), None) = (given.next(), given.next()) else {
             return Err(bad(format!("budget {kpi} gives no limit, or more than one: {}", keys.join(", "))));
@@ -292,6 +304,7 @@ impl Plan {
             unit,
             cites: text(&budget["ref"], &format!("budget {kpi}'s ref"))?.to_owned(),
             figures,
+            each_phase,
         })
     }
 

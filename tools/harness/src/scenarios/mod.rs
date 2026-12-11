@@ -39,6 +39,8 @@ pub fn parts(run: &str) -> Result<&'static [Part], Exit> {
 
 /// A figure as a run gives it: a value in a unit, as the world scenario prints one (`figure <name>
 /// <value> <unit>`, test-support's `wall::report`), or a drawn part's KPI read from its client's log.
+/// A span the run times once is in seconds (`ONCE`), and a statistic over samples in microseconds,
+/// which is how the comparison tells one from the other.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Measured {
     pub value: f64,
@@ -47,15 +49,33 @@ pub struct Measured {
 
 pub type Figures = BTreeMap<String, Measured>;
 
-/// The world scenario's figures, from its log; refused, saying which, for a `figure` line that does
-/// not read, or a figure printed twice.
+/// The unit of a span a run times once.
+pub const ONCE: &str = "s";
+
+/// The units a count is given in, which a budget held in counts judges.
+const COUNTS: [&str; 3] = ["ticks", "loads", "frames"];
+
+/// What the world scenario prints for a check of its own that failed (`support::world::Checks`): a
+/// run that did not do what it measures, so its figures are not the scenario's.
+const CHECK_FAILED: &str = "check failed: ";
+
+/// The world scenario's figures, from its log; refused, saying which, for a check the scenario says
+/// failed, a `figure` line that does not read, a value that is not a finite number of zero or more,
+/// or a figure printed twice.
 pub fn world_figures(log: &str) -> Result<Figures, String> {
+    let failed: Vec<&str> = log.lines().filter_map(|line| line.strip_prefix(CHECK_FAILED)).collect();
+    if !failed.is_empty() {
+        return Err(format!("the world scenario's checks failed: {}", failed.join("; ")));
+    }
     let mut figures = Figures::new();
     for line in log.lines().filter(|line| line.starts_with("figure ")) {
         let broken = || format!("a figure line does not read: {line}");
         let words: Vec<&str> = line.split_whitespace().collect();
         let [_, name, value, unit] = words[..] else { return Err(broken()) };
         let value: f64 = value.parse().map_err(|_| broken())?;
+        if !value.is_finite() || value < 0.0 {
+            return Err(broken());
+        }
         if figures.insert(name.to_owned(), Measured { value, unit: unit.to_owned() }).is_some() {
             return Err(format!("the figure {name} is printed twice"));
         }
@@ -68,10 +88,15 @@ pub fn world_figures(log: &str) -> Result<Figures, String> {
 pub fn in_unit(figure: &Measured, unit: Unit) -> Option<f64> {
     match (unit, figure.unit.as_str()) {
         (Unit::Micros, "us") | (Unit::Bytes, "bytes") | (Unit::Kbit, "kbit/s") => Some(figure.value),
-        (Unit::Micros, "s") => Some(figure.value * 1e6),
-        (Unit::Count, unit) if !["us", "s", "bytes", "kbit/s"].contains(&unit) => Some(figure.value),
+        (Unit::Micros, ONCE) => Some(figure.value * 1e6),
+        (Unit::Count, unit) if COUNTS.contains(&unit) => Some(figure.value),
         _ => None,
     }
+}
+
+/// The phases the world scenario counted ticks over, by their `<phase>.ticks` figures.
+fn phases(figures: &Figures) -> Vec<&str> {
+    figures.keys().filter_map(|name| name.strip_suffix(".ticks")).collect()
 }
 
 fn unit_word(unit: Unit) -> &'static str {
@@ -133,12 +158,18 @@ impl Judged {
     }
 
     /// The world scenario judged: every budget its part names, on each figure the budget holds, of
-    /// which there must be one.
+    /// which there must be one, and one in each phase for a budget held in each.
     fn world(&mut self, plan: &Plan, figures: &Figures) -> Result<(), String> {
+        let phases = phases(figures);
         for kpi in plan.scenario(Part::World) {
             let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
             if let Some(missing) = budget.figures.iter().find(|held| !figures.keys().any(|name| names(held, name))) {
                 return Err(format!("the world scenario gives no {missing}, which {kpi} holds"));
+            }
+            let gives =
+                |phase: &str| budget.figures.iter().any(|held| figures.contains_key(&format!("{phase}.{held}")));
+            if let Some(phase) = phases.iter().find(|phase| budget.each_phase && !gives(phase)) {
+                return Err(format!("the world scenario's phase {phase} gives none of {kpi}'s figures"));
             }
             for (name, figure) in figures.iter().filter(|(name, _)| budget.holds(name)) {
                 let value = in_unit(figure, budget.unit)
@@ -168,8 +199,12 @@ impl Judged {
                 Figure::Is(value) => {
                     #[allow(clippy::cast_precision_loss)]
                     let value = value as f64;
-                    let unit = unit_word(budget.unit).to_owned();
-                    self.figures.insert(figure.clone(), Measured { value, unit });
+                    let measured = if budget.read.once() {
+                        Measured { value: value / 1e6, unit: ONCE.into() }
+                    } else {
+                        Measured { value, unit: unit_word(budget.unit).into() }
+                    };
+                    self.figures.insert(figure.clone(), measured);
                     self.hold(budget, &figure, value);
                 }
             }
@@ -351,8 +386,10 @@ pub mod tests {
                 "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D"},
                             {"kpi": "gpu-memory", "limit_bytes": 1000, "ref": "D"},
                             {"kpi": "join", "limit_us": 5000000, "ref": "D", "figures": ["viewer.join_to_playable"]},
-                            {"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99", "tick.cpu.p95"]},
-                            {"kpi": "world.missed_ticks", "limit_count": 0, "ref": "D", "figures": ["missed_ticks"]},
+                            {"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99", "tick.cpu.p95"],
+                             "each_phase": true},
+                            {"kpi": "world.missed_ticks", "limit_count": 0, "ref": "D", "figures": ["missed_ticks"],
+                             "each_phase": true},
                             {"kpi": "world.steady", "limit_kbit": 256, "ref": "D", "figures": ["walk.steady"]}],
                 "scenarios": {"world": ["world.tick", "world.missed_ticks", "world.steady", "join"],
                               "frame-unsynced": ["gpu.p99", "gpu-memory", "join"], "ui-screen": ["gpu.p99"]}}"#,
@@ -384,6 +421,23 @@ pub mod tests {
         assert!(world_figures("figure walk.steady 80\n").is_err(), "no unit");
         assert!(world_figures("figure walk.steady many kbit/s\n").is_err(), "no number");
         assert!(world_figures("figure a 1 s\nfigure a 2 s\n").is_err(), "twice");
+        for value in ["NaN", "inf", "-1"] {
+            assert!(world_figures(&format!("figure a {value} s\n")).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_scenario_whose_checks_failed_or_whose_phase_gives_no_figure_breaks_the_instrument() {
+        let frame = client_log(12_500, 300, "200 bytes");
+        let failed = world_log(500, 0, 80) + "check failed: walk: the walkers went 3.1 m on average\n";
+        let said = judged_logs(&failed, &frame).unwrap_err();
+        assert!(said.contains("checks failed: walk: the walkers went 3.1 m"), "{said}");
+        let desk = world_log(500, 0, 80) + "figure desk.ticks 40 ticks\n";
+        let said = judged_logs(&desk.replace("figure desk.missed_ticks 0 ticks\n", ""), &frame).unwrap_err();
+        assert!(said.contains("phase desk gives none of world.missed_ticks's figures"), "{said}");
+        assert!(judged_logs(&desk, &frame).is_ok(), "the desk's p95 holds its tick");
+        let in_pages = world_log(500, 0, 80).replace("walk.missed_ticks 0 ticks", "walk.missed_ticks 0 pages");
+        assert!(judged_logs(&in_pages, &frame).unwrap_err().contains("not judged in"), "no count but listed units");
     }
 
     #[test]
@@ -396,7 +450,11 @@ pub mod tests {
         let join = judged.held.iter().find(|held| held.kpi == "join").unwrap();
         assert_eq!(join.figures["viewer.join_to_playable"], 2_500_000.0, "seconds read in microseconds");
         assert_eq!(judged.figures["frame-unsynced.gpu.p99"].value, 12_500.0);
-        assert_eq!(judged.figures["frame-unsynced.join"].value, 2_345_678.0);
+        assert_eq!(
+            judged.figures["frame-unsynced.join"],
+            Measured { value: 2.345_678, unit: ONCE.into() },
+            "a join is timed once, in seconds"
+        );
         assert_eq!(judged.figures["frame-unsynced.draw.p99"].value, 310.0, "every timing is a figure");
 
         let broke = judged_logs(&world_log(8001, 1, 257), &client_log(14_001, 300, "1001 bytes")).unwrap();

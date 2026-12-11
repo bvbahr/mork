@@ -46,7 +46,8 @@ pub const HANG_GUARD: Duration = Duration::from_secs(60);
 pub struct Wall(Duration);
 
 impl Wall {
-    /// Prints the time as the figure `name`, in seconds.
+    /// Prints the time as the figure `name`, in seconds, the unit of a span timed once: one sample,
+    /// which the measured run's comparison shows and never flags.
     pub fn report(self, name: &str) {
         report(name, self.0.as_secs_f64(), "s");
     }
@@ -143,10 +144,11 @@ impl Spread {
     }
 
     /// Prints the median and the 99th percentile as the figures `<name>.p50` and `<name>.p99`, in
-    /// seconds.
+    /// microseconds, as a statistic over samples is; a single span (`Wall::report`) is in seconds, so
+    /// a comparison tells the two apart by their unit.
     pub fn report(&self, name: &str) {
-        report(&format!("{name}.p50"), self.p50.as_secs_f64(), "s");
-        report(&format!("{name}.p99"), self.p99.as_secs_f64(), "s");
+        report(&format!("{name}.p50"), self.p50.as_micros(), "us");
+        report(&format!("{name}.p99"), self.p99.as_micros(), "us");
     }
 }
 

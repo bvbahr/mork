@@ -286,6 +286,11 @@ impl Kpi {
         }
     }
 
+    /// Whether it is one span a run times once, as a join is, rather than a statistic over samples.
+    pub fn once(&self) -> bool {
+        matches!(self, Self::Join)
+    }
+
     /// Whether its spread over a rung's runs is a p99's, which the report flags as noisy past 10 %.
     pub fn is_p99(&self) -> bool {
         matches!(self, Self::Timing { percentile: 99, .. } | Self::ActorsGpuShare)
