@@ -1,5 +1,6 @@
-use super::{ItemsContent, LightContent, MAX_KIT_SLOTS, MORK_MAX_ITEM_KINDS};
+use super::{ItemsContent, LightContent, LightShape, MAX_KIT_SLOTS, MORK_MAX_ITEM_KINDS};
 use crate::content::{Content, SharedFile, between, validate_entry_key, validate_full_value, within};
+use crate::world::cone::{MAX_CONE_HALF_ANGLE_DEGREES, MAX_CONE_RANGE_M};
 use crate::world::light::MAX_LIGHT;
 
 impl Content for ItemsContent {
@@ -26,5 +27,12 @@ impl Content for ItemsContent {
 
 fn validate_light(light: LightContent) -> Result<(), String> {
     within("level", light.level, MAX_LIGHT)?;
-    validate_full_value("colour", light.colour)
+    validate_full_value("colour", light.colour)?;
+    match light.shape {
+        LightShape::Point => Ok(()),
+        LightShape::Cone(cone) => {
+            within("cone half_angle_degrees", cone.half_angle_degrees, MAX_CONE_HALF_ANGLE_DEGREES)?;
+            within("cone range_m", cone.range_m, MAX_CONE_RANGE_M)
+        }
+    }
 }

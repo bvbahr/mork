@@ -25,7 +25,7 @@
 
 use crate::actors::position::MorkPosition;
 use crate::clock;
-use crate::content::{LightContent, MorkHabitus};
+use crate::content::{LightContent, LightShape, MorkHabitus};
 use crate::session::MERGED_BUFFER;
 use crate::session::{LIGHT_SLOTS, LightJob, NO_SLOT, SlotState, Task};
 use crate::world::light::{
@@ -69,7 +69,9 @@ impl LitActor {
         let (radius, height) = (habitus.radius, habitus.height);
         let body = Body { low: voxel([-radius, 0.0, -radius])?, high: voxel([radius, height, radius])? };
         let eye = voxel([0.0, habitus.eye_height, 0.0])?;
-        let (level, colour) = light.map_or((0, [0; 3]), |light| (light.level, light.colour));
+        // A cone light floods no grid: it is a beam (`world::cone`).
+        let point = light.filter(|light| light.shape == LightShape::Point);
+        let (level, colour) = point.map_or((0, [0; 3]), |light| (light.level, light.colour));
         Some(Self { id, incarnation, body, eye, level, colour })
     }
 

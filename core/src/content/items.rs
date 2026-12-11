@@ -54,6 +54,19 @@ pub struct LightContent {
 pub enum LightShape {
     /// Light in every direction from the carrier's eye, flooding as an emitting block's does.
     Point,
+    /// Light from the carrier's eye along its look, in a straight line to what it reaches
+    /// (`world::cone`).
+    Cone(ConeContent),
+}
+
+/// A cone light's spread and reach.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ConeContent {
+    /// The angle between the look and the cone's edge, `1..=MAX_CONE_HALF_ANGLE_DEGREES`.
+    pub half_angle_degrees: u8,
+    /// How far the light reaches, where it has fallen to 0, `1..=MAX_CONE_RANGE_M`.
+    pub range_m: u8,
 }
 
 impl ItemsContent {
@@ -112,9 +125,14 @@ impl Identified for ItemsContent {
             let ItemContent { light } = kind;
             into.u32(u32::from(light.is_some()));
             if let Some(LightContent { shape, level, colour }) = light {
-                into.u32(match shape {
-                    LightShape::Point => 0,
-                });
+                match shape {
+                    LightShape::Point => into.u32(0),
+                    LightShape::Cone(ConeContent { half_angle_degrees, range_m }) => {
+                        into.u32(1);
+                        into.u32(u32::from(*half_angle_degrees));
+                        into.u32(u32::from(*range_m));
+                    }
+                }
                 into.u32(u32::from(*level));
                 for channel in colour {
                     into.u32(u32::from(*channel));

@@ -18,6 +18,7 @@
 pub mod block;
 pub mod chunk;
 pub mod codec;
+pub mod cone;
 pub mod coords;
 pub mod day;
 pub mod hash;
