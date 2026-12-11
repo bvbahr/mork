@@ -224,3 +224,4 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 - 2026-12-11 drive: held on the owner's breaches answer; step 6 is merged
 - 2026-12-11 overarching review 36 (findings 1, 5): the suite's 120 s named as judged on the measuring host (D-P3OJF4OCK3VFPXCE) in criterion 5, Scope and Context; the walk-stalls and GPU-memory Harvest lines ticked, filed as B-T3QKKNJTFWB4FWHF and B-FOYAMUIRWG6ZJ7LT
 - 2026-12-11 owner (sheet scenario-breaches, join): find-then-ask; (system-max): fix-spike; (first-frame): judge-and-find
+- 2026-12-11 task/avatar-measure (U-PCDQYMJ3HGXCWKRQ): the scenarios' setup now includes frame-players and frame-eyes, so the anchor to pin is a run with them; frame-eyes frame.p99 and frame-players system.max each vary about 1.7× between runs of the same code, so a comparison with one baseline may flag them without a change

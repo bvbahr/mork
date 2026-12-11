@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-07
+awaiting: owner
 success_criteria:
   - The player kind is drawn as skelly-assets' player doll, with no stand-in model
   - Idle and walk use skelly's clips, and the slice closes on the interim jump and place motions (airborne holds the gait and blends to idle; dig and place use the jab), all chosen from the server's movement and builds; every client shows the same state for a player
@@ -24,7 +25,7 @@ Out: dressing (a later slice), mouse look, third-person view, the downlink budge
 
 ## Context & constraints
 - Slice/content is on main: each kind's entry holds its habitus and its model, `pack/name`, both tuning (D-X2RP3UPR2HQ62XAI, `core/src/content/{actors,habitus}.rs`); the player kind is `content/packs/mork.body.libsonnet`'s, drawn as the doll, its eye height checked against the doll's at load.
-- The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). Clip selection is typed per-kind content (dolls.json); locomotion, pitch and action are on main (walkers.sh and action.sh shoot them in CI), locomotion closed with the owner's acceptance of its gaits, action closed on the owner's acceptance of its strike and the jab's fade (sheet drive-calls/2026-12-10-action); first person is on main too, the owner's five calls on it answered (sheet drive-calls/2026-12-10-first-person) and made by task/first-person-calls; the measurement remains.
+- The core resolves mobs and dolls through the pinned manifest and loads/assembles the player doll (D-L5Z3CAXLHO5IQNRE). Clip selection is typed per-kind content (dolls.json); locomotion, pitch and action are on main (walkers.sh and action.sh shoot them in CI), locomotion closed with the owner's acceptance of its gaits, action closed on the owner's acceptance of its strike and the jab's fade (sheet drive-calls/2026-12-10-action); first person is on main too, the owner's five calls on it answered (sheet drive-calls/2026-12-10-first-person) and made by task/first-person-calls; the measurement too, task/avatar-measure closed on the owner's acceptance of its shots and of the frames' gaps (sheet drive-calls/2026-12-11-avatar), the feel left to play later.
 - Must stay true: one table and one instanced draw per kind (D-BRIC4XEFD4VCJ7SO, L-DKE6PW55RUZ5O5UH); state not events on the wire (D-X64KZJS6PXJEYSZI); the C client never parses content; the suite under its budget.
 - Owner, overarching-2 sheet (2026-12-08): keep the 1.8 m box and accept head clipping under a ceiling; the slice may close on interim motions; measurements wait for low outside load and retain the existing validity checks.
 - Resources: skelly-assets v0.16.0 (the pin) and issues 497-499 asked of it; skelly's first-person body as prior art; the reference machine for measurement.
@@ -40,6 +41,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 
 
 ## Next
+Awaiting the owner: the feel, in play later (sheet avatar, feel = in-play-later). Every criterion holds; the slice finalizes once the owner has judged the feel in play.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -58,6 +60,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 - Task 6 (first-person, U-6JQWEWDZRKE324OF) merged at e23a2c42 (CI 48501788595), harvested at 63babaeb: the own row drawn as the full doll from its posed eye, head and neck collapsed, its strike from the click (D-XBNNKJR7UBBUIRZK), the near plane's corner inside the clearance at load (D-AU2CCJZVZMBZ6TH4); the owner answered its five calls on drive-calls/2026-12-10-first-person (strike-up cap-aim, feet-pitch fine, mob-kind-own hide-own, refused-swing cut-swing, eyes-option keep) and it closed at dd1e0d09. Without an eye the own row now draws whole, so frame runs carry one more doll than before; task 7 measures it.
 - task/model-identity (U-WOQWDQ24LTHGXXVH, from B-4TXX7Z7E422W6WE4): a model resolves by its asset pack and id and a duplicate is refused (D-Z32GZN23UEAK2S5L); merged 456de6fb (resolved against content-fetch's LoadError), CI 48515770634.
 - task/first-person-calls (U-X2OJNCDQ2MVFOBQG): the owner's first-person calls: strike aim capped at 25 degrees in content, a mob's own body hidden from its eyes (D-PHVFWONGEEIDBXX5), a refused build's swing cut short; merged ecf4f170, closed d1018485.
+- Perf line (task/avatar-measure, U-PCDQYMJ3HGXCWKRQ; criterion 4, held with its gaps stated, owner on drive-calls/2026-12-11-avatar, frames = accept-gaps): eight animated players on the reference machine at e203c65394, three judged scenarios runs (20261211T095723Z, 100301Z and 100826Z), parts frame-players and frame-eyes, 2847–3111 frames each; within every frame, tick and memory budget of D-CBCY4M2MH23FPM7A, lowest to highest across both parts: GPU p99 7.2–8.6 ms of 14, actors' GPU 1.8–1.9 ms of 4 (the own striking arm included), main-thread frame p99 1.4–1.6 ms of 8, worst system 0.9–2.2 ms of 3, actors-pump p99 0.09–0.10 ms, server tick busy p99 0.78–0.88 ms of 8, resident 128–131 MiB of 2 GiB; GPU memory not known on radeonsi. No avatar breach: each run's one breach is the world scenario's viewer join (5.37–5.46 s of 5). The parts' own connect-to-playable, 18.8–22.4 s, is not judged: it is a 128 m load beside seven other joins, and the join budget is the world scenario's. Gaps: the p99s span each whole visit, mostly the join and load (about 1–2 s in the world once playable), as a measured window's warm-up starts over while builds keep the view not whole, so they bound the bulk of the frames, not the tail of eight players standing in view (B-DA4DK4U6PXFMSSZW, L-IB7KYENKBAM3YMSW); the client's frame interval p99 (13.3–14.1 ms) carries the seven seats' CPU on the same machine (B-N76FUYA3BOUDAMV3); a join with players in view is not measured (B-6PXRH67DW35AI4PP); the own body in the eyes' frames is the striking arm, not the feet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -73,7 +76,7 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 - [x] decision: D-L5Z3CAXLHO5IQNRE gains refs to the doll reader and assembler once they exist (tasks 1-2) → refs added
 - [x] backlog: the crowd's direct actor calls (`mork_core_actor_set_motion`, `_start_attack`, `_start_flinch`, `_set_head_yaw`) leave the public header once the server drives mobs (slice 12); due before task 3 merges → B-TMKXP2T44GQ4IJ27
 - [x] backlog: hide the own head and neck in the eye pass only, not every pass, once slice 10's flashlight casts shadows from the eye → B-ZOND2E2NNMDZ3CSW
-- [ ] perf: open until task 7
+- [x] perf: open until task 7 → the perf line in Evidence (task/avatar-measure), its gaps accepted by the owner and filed as B-DA4DK4U6PXFMSSZW, B-N76FUYA3BOUDAMV3 and B-6PXRH67DW35AI4PP
 
 ## Log
 - 2026-12-07 initialized
@@ -84,3 +87,5 @@ Owner, 2026-12-07: the skelly-assets default player doll, not UAL (D-L5Z3CAXLHO5
 - 2026-12-08 overarching review 4: Context brought up to main (the player drawn as the doll, figures.json, locomotion merged); doll-clips settled by the owner's typed-content approval; harvest decisions recorded (D-KRHM3ETE3FE6CWUA, D-2A5WZM4ZFZPHHUAU, D-L5Z3CAXLHO5IQNRE), the D-BRIC fixture line dropped (the reference poses the doll's primitives)
 - 2026-12-09 B-EPYUG7LLOO2XZHAF (doll joint order) done by task/twist-order U-OIVVKOGYSKKOVNUL: `rig::Joint::pronates`, D-GNKQZ3VRTUWMPDFC.
 - 2026-12-09 owner (drive-calls/2026-12-09-doll-height): a doll 1.8 m tall reads right against the terrain
+- 2026-12-11 owner (sheet avatar, frames): accept-gaps; criterion 4 holds with its gaps stated
+- 2026-12-11 task/avatar-measure (U-PCDQYMJ3HGXCWKRQ, task 7) closed: the perf line in Evidence, its gaps filed as three perf backlog items and two learnings; held on the owner's feel, in play later
