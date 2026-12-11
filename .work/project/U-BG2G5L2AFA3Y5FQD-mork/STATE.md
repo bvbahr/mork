@@ -356,3 +356,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/suite-stamp merged: mise run suite-measure runs the suite on the measuring host; first counted run 131 s of 120
 - 2026-12-11 owner (sheet review-36, rerank-route): direct (D-DIFJIZBEBYFBX2NZ). The pending ranks of D-WBK5FRXWG7ZVCJJW, D-GFA2WEPZTFD5MWA7, D-NBONQOCRU2UWE2FN and D-6APLHSJFZUOZ2F3A are the next overarching review's to apply
 - 2026-12-11 drive: task/suite-stamp closed: the suite's budget is 151 s on the measuring host (owner, measure-then-set), a counted run at 131 s; review-36's other answers applied (D-MCHY structural, D-DIFJ, D-CBCY's edit bursts)
+- 2026-12-11 drive: task/avatar-measure merged: eight animated players within every frame budget on the reference machine; held on the owner's frames question

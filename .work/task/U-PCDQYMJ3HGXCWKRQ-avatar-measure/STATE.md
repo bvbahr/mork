@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-11
+awaiting: owner
 success_criteria:
   - A frame run on the reference machine with eight animated players in view (walking, striking, building) records actors CPU and GPU and the own body's fill, judged against D-CBCY4M2MH23FPM7A's frame and tick budgets, with machine, load and code recorded (D-RD4M4XKIL3AKTVZI)
   - The avatar slice's perf line written from it, with any breach named
@@ -29,7 +30,7 @@ Out: fixing a breach the run finds (a backlog item, or the owner's call on a bud
 - Adding parts changes the scenarios' setup (the stamps of its parts), so the store's baselines and anchor no longer match a run with them: the lead pins a new anchor once main carries it.
 
 ## Next
-Held for the lead: merge, the perf line into slice/avatar, the Harvest's backlog and perf lines filed, the owner's answer to the sheet's frames question (the rest answered, Log), a new scenarios anchor.
+Awaiting the owner: the frames question on drive-calls/2026-12-11-avatar (dert shelf), criterion 4, whether the eight players' figures stand though they span mostly the join and load. Merged to main; then the lead carries the perf line into slice/avatar, files the Harvest and pins a new scenarios anchor.
 
 ## Evidence
 - Final judged runs at e203c65394 (frame-eyes' player at a builder's own pitch), as a release bundle, clean, on the reference machine (other processes at most 1.3 % of its CPU): 20261211T095723Z-scenarios, 20261211T100301Z-scenarios and 20261211T100826Z-scenarios. Each failed on one budget only, the world scenario's viewer join (5.44, 5.37 and 5.46 s of 5 s), not the avatar's. The figures span each part's whole visit, so the p99s bound the bulk of its frames, not their tail. The two new parts, lowest to highest across the three:
@@ -80,3 +81,4 @@ Held for the lead: merge, the perf line into slice/avatar, the Harvest's backlog
 - 2026-12-11 owner (sheet avatar, walk-down): accept — it's how it should be.
 - 2026-12-11 owner (sheet avatar, feel): in-play-later
 - 2026-12-11 the owner's shots answer settles this task's third criterion and slice/avatar's fifth (shots judged by the owner); walk-down's settles the own body's band under the third (full body seen); feel holds the slice open as the owner's call, not a criterion; only the sheet's frames question (the fourth criterion) remains open
+- 2026-12-11 drive: merged after pi review and two re-checks; check passed, test passed (83 s, unmeasured); held on the frames question
