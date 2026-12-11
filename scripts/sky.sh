@@ -15,4 +15,8 @@ case "${1:-}" in
     *) echo "usage: sky.sh day|night|day-enclosed|night-enclosed" >&2; exit 2 ;;
 esac
 frames_check=1
+# The open sky lights what its shots show; the tunnel, unlit, shows nothing lit by design.
+case "$1" in
+    day | night) frames_check_needs=lit ;;
+esac
 frames_run "sky-$1" "$1" 300 synced

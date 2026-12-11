@@ -260,6 +260,7 @@ impl ScriptedClient {
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
             check_pixels: 0,
+            check_light_exponent: 0.0,
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);

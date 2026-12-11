@@ -393,6 +393,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .profiling = settings->profiling,
         .content_cache_entries = settings->content_cache_entries,
         .check_pixels = options->check_light ? settings->view.render_width * settings->view.render_height : 0,
+        .check_light_exponent = settings->view.light_exponent,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

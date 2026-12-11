@@ -22,4 +22,9 @@ case "$1" in
     glow-cave | glow-cave-unlit) frames_watched_args=(--hold forward --pace 0.3) ;;
     glow-hand) frames_watched_args=(--hand 1) ;;
 esac
+# Every set's shots show the watched player, and those with a glowstick what it lights.
+case "$1" in
+    glow | glow-cave | glow-hand) frames_check_needs="carried actors" ;;
+    *) frames_check_needs=actors ;;
+esac
 frames_run "$1" "$1" 300 synced

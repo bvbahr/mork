@@ -51,8 +51,12 @@ static bool read_image(sg_image image, int width, int height, MorkLightSample *o
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, info.tex_target, info.tex[info.active_slot], 0);
     bool ok = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     if (ok) {
+        /* Errors left over from earlier calls are not this read's. */
+        while (glGetError() != GL_NO_ERROR) {
+        }
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glReadPixels(0, 0, width, height, GL_RGBA, GL_FLOAT, out);
+        ok = glGetError() == GL_NO_ERROR;
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &framebuffer);

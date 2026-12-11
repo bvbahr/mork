@@ -18,8 +18,15 @@ case "${1:-}" in
 esac
 frames_check=1
 frames_check_darken=$1
-darkened_status=0
-(frames_run "darkened-$1" "$darkened_set" 300 synced) || darkened_status=$?
+# The run is expected to fail, but only at its verdict: in a subshell of its own with errexit on, as a `||`
+# after it would turn errexit off within it.
+set +e
+(
+    set -e
+    frames_run "darkened-$1" "$darkened_set" 300 synced
+)
+darkened_status=$?
+set -e
 darkened_log=$run_dir/darkened-$1-client.log
 if [ "$darkened_status" -eq 0 ]; then
     echo "the light check passed a run whose $1 was darkened on purpose" >&2

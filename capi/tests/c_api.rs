@@ -53,7 +53,7 @@ use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
-use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
+use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_test_support::Scratch;
@@ -131,6 +131,7 @@ fn config() -> MorkConfig {
         profiling: client.profiling,
         content_cache_entries: client.content_cache_entries,
         check_pixels: CHECK_PIXELS,
+        check_light_exponent: 1.5,
     }
 }
 
@@ -884,8 +885,8 @@ fn check_light(
 }
 
 /// The never-darker check judges only what the core was started to check and only while a
-/// connected session's world is held, refusing what is no pixel of a picture; its judging is the
-/// replica's tests' (core/src/replica.rs), and every shot's in the shot suite.
+/// connected session's world is held, refusing what is no pixel of a picture; its judging
+/// (core/src/replica/check.rs) is the replica's tests', and every shot's in the shot suite.
 #[test]
 fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
     let server = StubServer::start();
@@ -898,7 +899,7 @@ fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
     let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
     let pixel = MorkLightSample { brightness: 1.0, seen: [0.0, 0.0, 1.0] };
     let pixels = [pixel; CHECK_PIXELS as usize + 1];
-    let frame = MorkLightFrame { light_exponent: 1.5, ..MorkLightFrame::default() };
+    let frame = MorkLightFrame::default();
     assert_eq!(check_light(null_mut(), Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no core");
     assert_eq!(check_light(core, Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadState), "no session");
     server.join(core);
@@ -1289,6 +1290,19 @@ fn the_digest_check_takes_only_this_cores_digest() {
     }
 }
 
+/// A core started for checks holds the check's storage in its process block (D-PSG42SGCEEZ762OS), a full
+/// picture's samples and the oracle; one started for none holds none of it.
+#[test]
+fn the_footprint_counts_the_checks_storage_in_the_process_block() {
+    let unchecked = footprint(&MorkConfig { check_pixels: 0, check_light_exponent: 0.0, ..config() })
+        .expect("a core that runs no check needs no curve");
+    let full_picture = 1280 * 720;
+    let checked = footprint(&MorkConfig { check_pixels: full_picture, ..config() }).expect("the config is accepted");
+    assert_eq!(checked.bytes, unchecked.bytes + LightCheck::bytes(full_picture));
+    let samples = full_picture as usize * size_of::<MorkLightSample>();
+    assert!(LightCheck::bytes(full_picture) > samples, "the samples' order and the oracle besides");
+}
+
 #[test]
 fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
     assert!(footprint(&config()).is_ok());
@@ -1297,6 +1311,8 @@ fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
         Some(MorkResult::DigestMismatch)
     );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
+    let no_curve = MorkConfig { check_light_exponent: 0.0, ..config() };
+    assert_eq!(footprint(&no_curve).err(), Some(MorkResult::BadArgument), "a check by no light curve");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }

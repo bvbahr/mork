@@ -21,10 +21,11 @@
 # its camera flies the path and it draws actors.
 #
 # frames_check=1, set before the call, makes it a check run: the client judges each viewpoint's shot
-# by the never-darker check (client/src/light_check.h) and fails on a pixel darker than the sim or a
-# viewpoint never settled; each shot's counts are reported, and a shot without them fails the run
-# (frames_checked). frames_check_darken=terrain|actors darkens that part's light on purpose, which
-# darkened.sh runs to see the check fail.
+# by the never-darker check (client/src/light_check.h) and fails on a pixel darker than the sim, a frame
+# that proves too little or a viewpoint never judged (window_main.c's check_failure); each shot's counts
+# are reported, and a shot without them, or a set judging none of the pixels frames_check_needs names,
+# fails the run (frames_checked). frames_check_darken=terrain|actors darkens that part's light on
+# purpose, which darkened.sh runs to see the check fail.
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
@@ -317,12 +318,19 @@ $frames_reported_on_work"
 }
 
 # frames_checked: fails, saying why, unless the light check judged every viewpoint the client of the last
-# frames_shoot shot: a shot without its counts went unjudged.
+# frames_shoot shot, a shot without its counts having gone unjudged, and its viewpoints between them judged
+# some pixels of each kind frames_check_needs names (lit, carried, actors): a set made to show a carried
+# light or an actor proves nothing of it when none of its judged pixels is one.
 frames_checked() {
     frames_shots=$(grep -c '^shot: viewpoint ' "$frames_client_log" || true)
     frames_judged=$(grep -c '^check: viewpoint .* samples, ' "$frames_client_log" || true)
     [ "$frames_judged" -eq "$frames_shots" ] \
         || frames_fail "the light check judged $frames_judged of the $frames_shots viewpoints shot"
+    for frames_need in ${frames_check_needs:-}; do
+        frames_count=$(grep '^check: viewpoint .* samples, ' "$frames_client_log" \
+            | grep -oE "[0-9]+ $frames_need," | awk '{ sum += $1 } END { print sum + 0 }')
+        [ "$frames_count" -gt 0 ] || frames_fail "the light check judged no $frames_need pixel in any viewpoint"
+    done
 }
 
 # frames_unsynced_gates <interval us> <work us> <refresh Hz>: the gates an unsynced run's frames pass on

@@ -15,12 +15,13 @@
     clippy::cast_sign_loss
 )]
 
+use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
-    ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, carried_corner,
-    grid_index, perceived_with,
+    ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
+    carried_corner, grid_index, perceived, perceived_with,
 };
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -44,25 +45,32 @@ pub struct MorkLightSample {
     pub seen: [f32; 3],
 }
 
-/// The frame a check run's picture was drawn from: where the eye was, the view's `settle_epoch`
-/// and `clock_tick`, and the exponent of the light curve the shaders drew by.
+/// The frame a check run's picture was drawn from: where the eye was, and the view's
+/// `settle_epoch` and `clock_tick`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightFrame {
     pub eye: MorkPosition,
     pub settle_epoch: u64,
     pub clock_tick: u64,
-    pub light_exponent: f32,
 }
 
-/// What the check found. Unless `settled`, the frame was not judged and the rest is 0.
+/// What the check found. Unless `settled`, the frame was not judged and the rest is 0 but
+/// `unheld_carrier`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightCheck {
     pub settled: u8,
-    /// Pixels judged, and of those, ones the sim lights.
+    /// 1 when a carrier's box was not all held, so its light could not be found afresh and the
+    /// settled frame was not judged.
+    pub unheld_carrier: u8,
+    /// Pixels judged, and of those, ones the sim lights, ones a carried light lights brighter than
+    /// the sky and the blocks do, and ones inside a voxel rather than on its side: actors' surfaces,
+    /// as terrain is drawn on voxels' sides only.
     pub judged: u32,
     pub lit: u32,
+    pub carried: u32,
+    pub actors: u32,
     /// Pixels too near a voxel's edge to say which voxel they show, or showing none that is open.
     pub skipped: u32,
     /// Pixels in a chunk the client does not hold.
@@ -86,37 +94,41 @@ struct Order {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BadSamples;
 
-/// What the check keeps, made once when the core is started for checks, for at most `pixels`
-/// samples a frame.
-pub struct LightCheck {
-    order: Vec<Order>,
-    volume: LightVolume,
-    actor_box: ActorBox,
-    /// The carried lights' grids, flooded afresh, and their lowest corners.
-    grids: Vec<u8>,
-    corners: Vec<VoxelPos>,
+/// What the check keeps, laid in the process block when the core is started for checks
+/// (D-PSG42SGCEEZ762OS), for at most `pixels` samples a frame.
+pub struct LightCheck<'a> {
+    /// The samples' order, the first of them a frame's.
+    order: &'a mut [Order],
+    volume: LightVolume<Arena<'a>>,
+    actor_box: ActorBox<Arena<'a>>,
+    /// The carried lights' grids, flooded afresh, and their lowest corners, the first `carriers` of
+    /// them a frame's.
+    grids: &'a mut [u8],
+    corners: &'a mut [VoxelPos],
+    carriers: usize,
 }
 
-impl LightCheck {
-    pub fn new(pixels: u32) -> Self {
-        Self {
-            order: Vec::with_capacity(pixels as usize),
-            volume: LightVolume::new(),
-            actor_box: ActorBox::new(),
-            grids: vec![0; LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES],
-            corners: Vec::with_capacity(LIGHT_SLOTS as usize),
-        }
+impl<'a> LightCheck<'a> {
+    pub fn in_arena(arena: &Arena<'a>, pixels: u32) -> Result<Self, Full> {
+        Ok(Self {
+            order: arena.slice(pixels as usize, Order::default())?,
+            volume: LightVolume::made_in(arena)?,
+            actor_box: ActorBox::made_in(arena)?,
+            grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
+            corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
+            carriers: 0,
+        })
     }
 
-    /// The bytes it keeps.
+    /// The bytes it takes of a block, at the block alignment.
     pub fn bytes(pixels: u32) -> usize {
-        pixels as usize * size_of::<Order>() + LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES
+        Arena::measure(|arena| LightCheck::in_arena(arena, pixels).map(drop)).expect("the heap makes any buffer")
     }
 
     /// The carried level at `v`: the brightest of the grids there.
     fn carried(&self, v: VoxelPos) -> u8 {
         let side = CARRIED_GRID_SIDE as i32;
-        self.corners.iter().enumerate().fold(0, |most, (at, corner)| {
+        self.corners[..self.carriers].iter().enumerate().fold(0, |most, (at, corner)| {
             let [x, y, z] = [v.x - corner.x, v.y - corner.y, v.z - corner.z];
             if [x, y, z].iter().all(|&d| (0..side).contains(&d)) {
                 let grid = &self.grids[at * CARRIED_LIGHT_BYTES..];
@@ -136,46 +148,59 @@ fn voxel_point(eye: &MorkPosition, seen: [f32; 3]) -> [f64; 3] {
     })
 }
 
-/// The level a pixel of linear brightness `brightness` was drawn at, under a light curve of `exponent`.
+/// The chunk whose neighbourhood a sample is judged in: that of the point a hair towards the eye, so
+/// that a side on a chunk's face, at the edge of what is held, falls in the held chunk in front of it,
+/// whose open voxel it shows, never in the one behind it.
+fn front_chunk(eye: &MorkPosition, seen: [f32; 3]) -> [i32; 3] {
+    let point = voxel_point(eye, seen);
+    let length = seen.iter().map(|&d| f64::from(d) * f64::from(d)).sum::<f64>().sqrt();
+    let toward = if length > 0.0 { EDGE_MARGIN / 2.0 / length } else { 0.0 };
+    std::array::from_fn(|axis| {
+        let at = point[axis] - f64::from(seen[axis]) * toward;
+        (at.floor() as i32).div_euclid(EDGE as i32)
+    })
+}
+
+/// The level a pixel of linear brightness `brightness` was drawn at, under a light curve of `exponent`
+/// over `MAX_LIGHT` levels, as the view gives the shaders (`MorkViewSettings::max_light`).
 fn drawn_level(brightness: f32, exponent: f32) -> f32 {
     f32::from(MAX_LIGHT) * brightness.powf(1.0 / exponent)
 }
 
 impl Replica {
     /// Judges `samples`, a picture drawn from `frame`, under the sky the sim perceives by at its
-    /// tick, `sky`. A frame is judged only while the replica is settled at the epoch it was drawn
-    /// at: every change to what a frame draws moves the epoch, so the replica is then what it drew.
+    /// tick, `sky`, and the light curve of the core's content, `exponent`: never the picture's word
+    /// for either, as a curve said steeper would hide a darker picture. A frame is judged only while
+    /// the replica is settled at the epoch it was drawn at: every change to what a frame draws moves
+    /// the epoch, so the replica is then what it drew.
     pub fn check_light(
         &self,
         check: &mut LightCheck,
         frame: &MorkLightFrame,
         samples: &[MorkLightSample],
         sky: SkyLevels,
+        exponent: f32,
     ) -> Result<MorkLightCheck, BadSamples> {
-        let exponent = frame.light_exponent;
-        let fits = samples.len() <= check.order.capacity() && exponent.is_finite() && exponent > 0.0;
+        let fits = samples.len() <= check.order.len();
         if !fits || !frame.eye.is_valid() || !samples.iter().all(|sample| self.within_view(&frame.eye, sample)) {
             return Err(BadSamples);
         }
         if self.ending || !self.settled() || frame.settle_epoch != self.settle_epoch {
             return Ok(MorkLightCheck::default());
         }
-        let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
         if !self.flood_carried(check) {
-            // A carrier's box is not all held: its light cannot be found afresh.
-            return Ok(MorkLightCheck::default());
+            return Ok(MorkLightCheck { unheld_carrier: 1, ..MorkLightCheck::default() });
         }
-        check.order.clear();
-        check.order.extend(samples.iter().enumerate().map(|(index, sample)| {
-            let point = voxel_point(&frame.eye, sample.seen);
-            let chunk = point.map(|at| (at.floor() as i32).div_euclid(EDGE as i32));
-            Order { chunk, index: index as u32 }
-        }));
-        check.order.sort_unstable_by_key(|order| order.chunk);
+        let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
+        let order = &mut check.order[..samples.len()];
+        for (index, (at, sample)) in order.iter_mut().zip(samples).enumerate() {
+            *at = Order { chunk: front_chunk(&frame.eye, sample.seen), index: index as u32 };
+        }
+        order.sort_unstable_by_key(|order| order.chunk);
         let mut from = 0;
-        while from < check.order.len() {
+        while from < samples.len() {
             let chunk = check.order[from].chunk;
-            let to = from + check.order[from..].iter().take_while(|order| order.chunk == chunk).count();
+            let to = from + check.order[from..samples.len()].iter().take_while(|order| order.chunk == chunk).count();
             if self.flood_neighbourhood(&mut check.volume, ChunkPos::new(chunk[0], chunk[1], chunk[2])) {
                 for at in from..to {
                     let sample = samples[check.order[at].index as usize];
@@ -211,7 +236,7 @@ impl Replica {
     /// carrier's box is not all held.
     fn flood_carried(&self, check: &mut LightCheck) -> bool {
         let (table, width) = (self.api.table(), self.api.width());
-        check.corners.clear();
+        check.carriers = 0;
         for job in self.carriers() {
             let Some(job) = job else { return false };
             let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
@@ -220,16 +245,17 @@ impl Replica {
                 let Some(bytes) = self.api.held_chunk(source) else { return false };
                 check.actor_box.lay(n, |index| width.block(bytes, index), table);
             }
-            let at = check.corners.len() * CARRIED_LIGHT_BYTES;
+            let at = check.carriers * CARRIED_LIGHT_BYTES;
             check.actor_box.carried(job.eye, job.level, &mut check.grids[at..at + CARRIED_LIGHT_BYTES]);
-            check.corners.push(carried_corner(job.eye));
+            check.corners[check.carriers] = carried_corner(job.eye);
+            check.carriers += 1;
         }
         true
     }
 
     /// Lays and floods the neighbourhood of the chunk at `pos` as held; false when the chunk is not
     /// held, or a column its light depends on has no tops yet.
-    fn flood_neighbourhood(&self, volume: &mut LightVolume, pos: ChunkPos) -> bool {
+    fn flood_neighbourhood<S: Store>(&self, volume: &mut LightVolume<S>, pos: ChunkPos) -> bool {
         let Some(entry) = self.entry_of(pos).map(|index| &self.tables.entries[index]) else { return false };
         if entry.resident.is_none()
             || entry.columns.iter().any(|&column| !self.tables.columns[column as usize].is_lit())
@@ -302,15 +328,19 @@ fn judge(
         .flatten()
         .filter_map(|voxel| {
             let v = check.volume.index_of(voxel)?;
-            (!check.volume.opaque(v)).then(|| (perceived_with(check.volume.light(v), sky, check.carried(voxel)), voxel))
+            let (light, carried) = (check.volume.light(v), check.carried(voxel));
+            let by_carried = carried > perceived(light, sky);
+            (!check.volume.opaque(v)).then(|| (perceived_with(light, sky, carried), voxel, by_carried))
         })
-        .min_by_key(|(level, _)| *level);
-    let Some((level, voxel)) = sim else {
+        .min_by_key(|(level, ..)| *level);
+    let Some((level, voxel, by_carried)) = sim else {
         out.skipped += 1;
         return;
     };
     out.judged += 1;
     out.lit += u32::from(level > 0);
+    out.carried += u32::from(by_carried);
+    out.actors += u32::from(across == 0);
     let shortfall = f32::from(level) - drawn_level(sample.brightness, exponent);
     if shortfall > LEVEL_TOLERANCE {
         out.darker += 1;
@@ -318,5 +348,27 @@ fn judge(
     if shortfall > out.worst {
         out.worst = shortfall;
         out.worst_voxel = [voxel.x, voxel.y, voxel.z];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A side on a chunk's face is judged in the chunk in front of it, from either side, even where
+    /// the rasterizer puts its point a hair past the face, into a chunk that may not be held.
+    #[test]
+    fn a_side_on_a_chunks_face_is_judged_in_the_chunk_in_front_of_it() {
+        let face = EDGE as f64;
+        let seen_from = |eye_x: i32, point_x: f64| {
+            let eye = MorkPosition::of_voxel_centre([eye_x, 5, 5]);
+            #[allow(clippy::cast_possible_truncation)] // near the eye
+            let metres = ((point_x - (f64::from(eye_x) + 0.5)) / f64::from(VOXELS_PER_METRE)) as f32;
+            front_chunk(&eye, [metres, 0.0, 0.0])[0]
+        };
+        assert_eq!(seen_from(10, face + 0.004), 0, "seen from below, past the face");
+        assert_eq!(seen_from(10, face - 0.004), 0);
+        assert_eq!(seen_from(EDGE as i32 + 10, face - 0.004), 1, "seen from above, past the face");
+        assert_eq!(seen_from(EDGE as i32 + 10, face + 0.004), 1);
     }
 }

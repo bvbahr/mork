@@ -10,8 +10,11 @@
    write, to a target of their own, the light each pixel's colour is built from, before the shading by
    facing and occlusion, and the point it shows; at each viewpoint's shot the client reads that back
    and hands it to the core, which judges it against the sim's light there (`mork_core_check_light`).
-   The value written is the one the colour is built from, so a stage that darkens the light fails,
-   whatever it computes beside it. The client reads back; the rule is the core's (D-WAITJHUJJGGWCIPM). */
+   What it judges is the light factor a stage passes on to the colour, not the colour: a stage that
+   darkens the light before that fails, but one darkening what is built from it after (the albedo,
+   the shading by facing and occlusion, the fog, the blit, the driver's colour path) passes, and the
+   darkening on purpose (`darken`) proves the readback and the judging, not that. The client reads
+   back; the rule is the core's (D-WAITJHUJJGGWCIPM). */
 
 /* A pixel of the check's target as MorkLightSample lays it out: the light's brightest channel in
    linear terms, then the point relative to the camera, in metres. */

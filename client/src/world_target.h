@@ -22,7 +22,6 @@ typedef struct WorldTarget {
     sg_sampler sampler;
     sg_pipeline blit;
     /* In a check run, the second colour the world's pipelines write (light_check.h); else none. */
-    bool checked;
     sg_image check;
     sg_view check_attachment;
 } WorldTarget;

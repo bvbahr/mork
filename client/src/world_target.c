@@ -82,7 +82,6 @@ bool world_target_init(WorldTarget *target, int width, int height, bool checked)
         return false;
     }
     if (checked) {
-        target->checked = true;
         target->check = sg_make_image(&(sg_image_desc){
             .usage.color_attachment = true,
             .width = width,
@@ -91,7 +90,8 @@ bool world_target_init(WorldTarget *target, int width, int height, bool checked)
             .label = "world light check",
         });
         target->check_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = target->check });
-        if (sg_query_image_state(target->check) != SG_RESOURCESTATE_VALID) {
+        if (sg_query_image_state(target->check) != SG_RESOURCESTATE_VALID
+            || sg_query_view_state(target->check_attachment) != SG_RESOURCESTATE_VALID) {
             fprintf(stderr, "world: the GPU refused the %dx%d target of the light check\n", width, height);
             return false;
         }

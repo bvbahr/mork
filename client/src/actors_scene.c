@@ -64,7 +64,8 @@ static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as, scene->check)
+        || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as,
+                               scene->check)
         || !crowd_spawn(&scene->crowd, scene->core, corner)) {
         return false;
     }

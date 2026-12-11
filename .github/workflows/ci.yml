@@ -122,8 +122,9 @@ jobs:
       # unpacked: the doll standing as another player beside blocks of known size, the standing
       # viewpoints (the open sky and the cave among them) in a world started at noon and in one
       # started at midnight, and an unlit tunnel deep in fog then, a player standing at night with a
-      # glowstick and without, each of those judged by the never-darker check, and that check failing
-      # the terrain and the actors darkened on purpose (scripts/darkened.sh), the actors trial's crowd at 30
+      # glowstick and without, each of those judged by the never-darker check, and that check
+      # failing the terrain and the actors darkened on purpose (scripts/darkened.sh), the actors
+      # trial's crowd at 30
       # actors, enough for a shot (its rungs run on the reference machine; under the software
       # renderer its measured window may close short, which a software run reports and does not
       # judge), three players' dolls looking up, level and down, scripted walkers standing,

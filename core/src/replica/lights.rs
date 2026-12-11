@@ -416,7 +416,6 @@ impl Replica {
 
     /// The chunk at `pos` changed, arrived or was let go: the slots whose box meets it are due.
     pub(super) fn light_chunk_changed(&mut self, pos: ChunkPos) {
-        self.unsettle();
         for slot in self.tables.lights.iter_mut() {
             let Some(actor) = slot.actor else { continue };
             let (first, last) = box_chunks(actor.body);
@@ -430,7 +429,6 @@ impl Replica {
     /// The tops of the column at `pos` moved between `low` and `high`: the slots whose box they
     /// light are due.
     pub(super) fn light_column_changed(&mut self, pos: ColumnPos, low: i32, high: i32) {
-        self.unsettle();
         let (reach, side) = (i32::from(MAX_LIGHT), ACTOR_BOX_SIDE as i32 - 1);
         for slot in self.tables.lights.iter_mut() {
             let Some(actor) = slot.actor else { continue };

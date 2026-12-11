@@ -56,6 +56,9 @@ constexpr size_t PROFILE_WHY_BYTES = 1024;
 /* What --check-darken scales a part's light by: half, which draws any lit level far below the sim's,
    past the check's tolerance. */
 constexpr float CHECK_DARKENED = 0.5f;
+/* The most of a judged frame's pixels the check may skip, as too near a voxel's edge or on a side seen
+   edge-on, for the frame to pass: the shots skip under 6%, and a frame mostly skipped proves little. */
+constexpr uint32_t CHECK_MOST_SKIPPED_PERCENT = 10;
 
 static const char *state_name(MorkConnState state)
 {
@@ -723,11 +726,32 @@ static void check_wait(int32_t ended)
     camera_path_keep(&app.path, true, now_ms());
 }
 
+/* Why a judged frame fails its viewpoint, or null when it passes: a pixel drawn darker than the sim; or
+   a frame that proves too little to pass, judging none of its pixels, more than CHECK_MOST_SKIPPED_PERCENT
+   of them skipped, or any in a chunk the client does not hold, which a settled frame never draws. */
+static const char *check_failure(const MorkLightCheck *judged)
+{
+    uint32_t samples = judged->judged + judged->skipped + judged->outside;
+    if (judged->darker > 0) {
+        return "a pixel drawn darker than the sim";
+    }
+    if (judged->judged == 0) {
+        return "no pixel judged";
+    }
+    if ((uint64_t)judged->skipped * 100 > (uint64_t)samples * CHECK_MOST_SKIPPED_PERCENT) {
+        return "too many pixels skipped";
+    }
+    if (judged->outside > 0) {
+        return "a pixel in a chunk not held";
+    }
+    return nullptr;
+}
+
 /* In a check run waiting at a viewpoint, once the world's pass has ended: has the core judge the
    frame just drawn of `view`, when the view says it is settled. Returns the viewpoint once a frame of
    it is judged, or once it has waited content's frames for one, whose shot is then due; -1 while it
-   waits. A pixel darker than the sim, a viewpoint no frame of which settled, or a check that could not
-   run fails the run. */
+   waits. A frame that fails (check_failure), a viewpoint no frame of which was judged, or a check that
+   could not run fails the run. */
 static int32_t check_frame(MorkCore *core, const MorkView *view)
 {
     if (!app.check.waiting) {
@@ -741,7 +765,6 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
             .eye = app.camera.eye,
             .settle_epoch = view->settle_epoch,
             .clock_tick = view->clock_tick,
-            .light_exponent = app.settings.view.light_exponent,
         };
         ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.width, app.target.height,
                                 &frame, &judged);
@@ -755,23 +778,29 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
     const char *name = app.settings.view.viewpoints[viewpoint].name;
     app.check.waiting = false;
     camera_path_keep(&app.path, false, now_ms());
+    const char *failure = nullptr;
     if (!ran) {
-        fprintf(stderr, "check: viewpoint %s could not be judged\n", name);
-        app.shot_failed = true;
+        failure = "could not be judged";
+        printf("check: viewpoint %s %s\n", name, failure);
+    } else if (judged.unheld_carrier) {
+        failure = "a carried light's box not all held";
+        printf("check: viewpoint %s unjudged in %" PRIu32 " frames: %s\n", name, app.check.frames, failure);
     } else if (!judged.settled) {
-        printf("check: viewpoint %s never settled in %" PRIu32 " frames\n", name, app.check.frames);
-        app.shot_failed = true;
+        failure = "never settled";
+        printf("check: viewpoint %s %s in %" PRIu32 " frames\n", name, failure, app.check.frames);
     } else {
+        failure = check_failure(&judged);
         uint32_t samples = judged.judged + judged.skipped + judged.outside;
         printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
-               " skipped, %" PRIu32 " outside, %" PRIu32 " darker, worst %.3f levels at voxel (%" PRId32 ", %" PRId32
-               ", %" PRId32 "), %.1f ms over %" PRIu32 " frames\n",
-               name, samples, judged.judged, judged.lit, judged.skipped, judged.outside, judged.darker,
-               (double)judged.worst,
-               judged.worst_voxel[0], judged.worst_voxel[1], judged.worst_voxel[2],
-               (double)app.check.judging_ns / 1e6, app.check.frames);
-        app.shot_failed = app.shot_failed || judged.darker > 0;
+               " carried, %" PRIu32 " actors, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
+               " darker, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
+               " frames%s%s\n",
+               name, samples, judged.judged, judged.lit, judged.carried, judged.actors, judged.skipped,
+               judged.outside, judged.darker, (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
+               judged.worst_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames,
+               failure != nullptr ? ": fails, " : "", failure != nullptr ? failure : "");
     }
+    app.shot_failed = app.shot_failed || failure != nullptr;
     fflush(stdout);
     return viewpoint;
 }
@@ -1182,8 +1211,8 @@ static void frame(void)
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
 
-    /* A check run shoots a viewpoint once its light check has judged a frame of it, outside the frame's
-       timings: the readback waits for the GPU. */
+    /* A check run shoots a viewpoint once its light check has judged a frame of it. The readback, which
+       waits for the GPU, falls in the frame's timing: a check run is no measurement. */
     take_shots(app.options.check_light ? check_frame(core, view) : viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
