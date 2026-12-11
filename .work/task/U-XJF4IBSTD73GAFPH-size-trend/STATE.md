@@ -38,6 +38,7 @@ Measure `mise run sizes` cold, after a new commit and again; backfill main's mer
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The measuring against the known figures (gpc21, task/bundle-cost's archive mork-bundle-a66d82effe.tar.gz, into a scratch store): unpacked 253,206,647, task/bundle-cost's figure to the byte; debug 191,828,696, the same to the byte as readelf -SW's .debug*/.zdebug* PROGBITS sections summed over every ELF file; parts binaries 230,934,440, assets 20,843,333, content 1,101,109, other 327,765. Recorded twice: the second said 'is recorded … already, so nothing was added' and the file kept one line. The view trial's results archive (4335c5a0e5, named as trial.sh names it, trials-rob1-4335c5a0e5.tar.gz): packed 5,258,826, shots 49,784,364 of 49,940,251 unpacked; under its renamed copy trials-view.tar.gz it is refused, the name not giving its host.
 - `mise run sizes` on gpc21 (the build host, indicative, load 2.4 to 5.5), into a scratch store: cold (this worktree's build folder empty) 78.2 s wall, 310 s CPU, recording 954452f3af: 61.8 MB packed, 253.5 MB unpacked; again at the same commit 9.8 s, adding nothing ('is recorded … already').
+- After a new commit with the build of the one before made (b5de8a35, a commit of AGENTS.md alone): 47.5 s wall, 124 s CPU, the release crates rebuilt for the new build id (15 s and 19 s of cargo), then the bundle and its tar; the line recorded.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
