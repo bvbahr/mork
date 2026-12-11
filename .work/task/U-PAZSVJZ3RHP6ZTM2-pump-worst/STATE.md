@@ -15,14 +15,16 @@ success_criteria:
 # task/pump-worst
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+On the reference machine the actors' whole-frame limit is bound by actors-pump's worst frame against D-CBCY4M2MH23FPM7A's 3 ms per system (slice/limits: 192 actors broke it in 2 of 3 runs at 3.4 and 4.9 ms, 256 in every run), and the client composes much slower than a bench does. Find why, with evidence, and fix it if the cause is mork's and the fix clean.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the crowd run's 192 and 256 rungs on the reference machine; a bench of the same crowd's pump there (`actors_pump::bench`, server/tests/world.rs); the worst frames' cause from counters the reference machine gives without perf (it has none, and no root); a fix in mork's code judged by interleaved runs; otherwise the levers ranked.
+Out: composing across workers and reduced-rate posing for distant actors (design calls, ranked not built); the composer's own speed beyond what the cause asks.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- L-3BRX7IV4VTFUCQIC: the table's walk is not the cost.
+- The reference machine has no perf and no root; its kernel charges interrupt time to the interrupted thread (no IRQ_TIME_ACCOUNTING), HZ 250, intel_pstate active on powersave with balance_performance.
+- A diagnostic build is an uncommitted variant in a worktree of its own (L-FXJDTYU3CTE6LPPL), never committed here.
 
 ### Origin
 Promoted from backlog: B-3FGUTOQCAHMLI2S6 Why composing costs three times more in the client than in the bench
@@ -37,8 +39,7 @@ perf. Profile the client's pump on the reference machine before optimising the c
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Crowd 192 and 256 at the task's base on the reference machine, three each, interleaved; then `actors_pump::bench` there; then a diagnostic variant (per-pump counters, and the bench with the client's idle between pumps).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,3 +55,4 @@ perf. Profile the client's pump on the reference machine before optimising the c
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 actors_pump::bench added to the world tests: the trial's crowd composed by `Table::pump` alone, on the thread's CPU
