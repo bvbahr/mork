@@ -21,10 +21,13 @@ use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
 use mork_core::movement::Solids;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
+use mork_core::world::coords::AREA;
+use mork_core::world::light::{ColumnTops, NO_TOP};
+use mork_core::world::sky::{SEEDED, SkyStore};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::generation::{Job, Jobs};
 use crate::lane::{Handoff, Phase};
@@ -41,16 +44,32 @@ struct Resident {
     blocks: Box<Blocks>,
 }
 
-/// A chunk on its way from a generation thread to the pool.
-struct Load {
-    pos: ChunkPos,
-    blocks: Box<Blocks>,
+struct ResidentColumn {
+    /// What the column is, or `None` while the place is free.
+    pos: Option<ColumnPos>,
+    /// The tick this place was last wanted at; a place not wanted this tick may be given to another column.
+    wanted: u64,
+    /// The seed's topmost opaque voxel of each voxel column in this chunk column.
+    tops: Box<ColumnTops>,
 }
 
-/// A chunk a load slot is building, and the tick it is held from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoadTarget {
+    Chunk(ChunkPos),
+    Column(ColumnPos),
+}
+
+/// A chunk or a column's seed tops on their way from a generation thread to the pool.
+struct Load {
+    target: LoadTarget,
+    blocks: Box<Blocks>,
+    tops: Box<ColumnTops>,
+}
+
+/// A chunk or column a load slot is building, and the tick it is held from.
 #[derive(Clone, Copy)]
 struct Pending {
-    pos: ChunkPos,
+    target: LoadTarget,
     due: u64,
 }
 
@@ -70,7 +89,11 @@ impl Loads {
     pub(crate) fn new(slots: usize) -> Self {
         let slot = || LoadSlot {
             handoff: Handoff::new(),
-            load: Mutex::new(Load { pos: ChunkPos::new(0, 0, 0), blocks: air() }),
+            load: Mutex::new(Load {
+                target: LoadTarget::Chunk(ChunkPos::new(0, 0, 0)),
+                blocks: air(),
+                tops: Box::new([NO_TOP; AREA]),
+            }),
             built: Condvar::new(),
         };
         Self((0..slots).map(|_| slot()).collect())
@@ -78,18 +101,31 @@ impl Loads {
 
     /// The bytes `slots` slots allocate.
     pub(crate) const fn bytes(slots: usize) -> usize {
-        slots * (size_of::<LoadSlot>() + size_of::<Blocks>())
+        slots * (size_of::<LoadSlot>() + size_of::<Blocks>() + size_of::<ColumnTops>())
     }
 
     fn load(&self, slot: usize) -> MutexGuard<'_, Load> {
         self.0[slot].load.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
-    /// Generation thread: builds the chunk the sim left in the slot, and gives the slot back.
-    pub(crate) fn build(&self, slot: usize, generator: &mut Generator, worldgen: &MorkWorldgen, seed: u64) {
+    /// Generation thread: builds the chunk or column tops the sim left in the slot, and gives the
+    /// slot back.
+    pub(crate) fn build(
+        &self,
+        slot: usize,
+        generator: &mut Generator,
+        worldgen: &MorkWorldgen,
+        seed: u64,
+        table: &MorkBlockTable,
+    ) {
         let mut load = self.load(slot);
-        let pos = load.pos;
-        generator.generate_chunk(worldgen, seed, pos, &mut load.blocks);
+        match load.target {
+            LoadTarget::Chunk(pos) => generator.generate_chunk(worldgen, seed, pos, &mut load.blocks),
+            LoadTarget::Column(col) => {
+                let tops = generator.column_tops(worldgen, seed, col.x, col.z, table, &mut load.blocks);
+                *load.tops = tops;
+            }
+        }
         // Under the lock the sim waits on, so that it is either not yet checking or already asleep.
         self.0[slot].handoff.pass_to(Phase::Done);
         self.0[slot].built.notify_all();
@@ -108,22 +144,27 @@ pub(crate) struct Residency {
     places: Box<[Resident]>,
     /// Where each held chunk is in `places`.
     index: PosTable<u32>,
+    /// Held seed tops of chunk columns around players, sized from `sim_reach.horizontal_m` and seats.
+    column_places: Box<[ResidentColumn]>,
+    /// Where each held column is in `column_places`.
+    column_index: PosTable<u32>,
     /// How many chunks each way from a player's own are held, horizontally and vertically.
     reach: (i32, i32),
     loads_per_tick: usize,
-    /// How many ticks after it is sent a chunk is held.
+    /// How many ticks after it is sent a chunk or column is held.
     load_ticks: u64,
     /// Where each seat's player is, if it has one.
     centres: Box<[Option<ChunkPos>]>,
     /// What each load slot is building, while it is the threads'.
     pending: Box<[Option<Pending>]>,
-    /// A centre has changed since the chunks were last seen to be all held.
+    /// A centre has changed since the chunks and columns were last seen to be all held.
     moved: bool,
-    /// Every chunk that is wanted is held, and none is on its way.
+    /// Every chunk and column that is wanted is held, and none is on its way.
     settled: bool,
     /// Where the search for a place to give went on from, so that it is not made from the start each time.
     cursor: usize,
-    /// Which blocks stop an actor.
+    column_cursor: usize,
+    /// Which blocks stop an actor or light.
     table: MorkBlockTable,
 }
 
@@ -148,12 +189,33 @@ fn around(centre: ChunkPos, reach: (i32, i32)) -> impl Iterator<Item = ChunkPos>
     (0..=reach.0.max(reach.1)).flat_map(move |ring| ring_of(centre, reach, ring))
 }
 
+/// The chunk columns that are `ring` columns from `centre` in the square reaching `reach`.
+fn column_ring_of(centre: ColumnPos, reach: i32, ring: i32) -> impl Iterator<Item = ColumnPos> {
+    (-reach..=reach).flat_map(move |dz| {
+        (-reach..=reach)
+            .filter(move |dx| dx.abs().max(dz.abs()) == ring)
+            .map(move |dx| ColumnPos::new(centre.x + dx, centre.z + dz))
+    })
+}
+
+/// Whether `col` is within `reach` columns of `centre`.
+fn column_near(centre: ColumnPos, col: ColumnPos, reach: i32) -> bool {
+    (col.x - centre.x).abs() <= reach && (col.z - centre.z).abs() <= reach
+}
+
+/// The chunk columns within `reach` of `centre`, nearest first.
+fn columns_around(centre: ColumnPos, reach: i32) -> impl Iterator<Item = ColumnPos> {
+    (0..=reach).flat_map(move |ring| column_ring_of(centre, reach, ring))
+}
+
 impl Residency {
-    /// A pool of `places` chunks for `seats` players, all allocated now, that may have `slots`
-    /// chunks on their way, each held `load_ticks` after it is sent, of a world whose blocks
-    /// `table` says.
+    /// A pool of `places` chunks and `column_places` columns for `seats` players, all allocated
+    /// now, that may have `slots` loads on their way, each held `load_ticks` after it is sent, of
+    /// a world whose blocks `table` says.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         places: usize,
+        column_places: usize,
         seats: usize,
         slots: usize,
         reach: (i32, i32),
@@ -164,6 +226,10 @@ impl Residency {
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
             index: PosTable::new(places),
+            column_places: (0..column_places)
+                .map(|_| ResidentColumn { pos: None, wanted: 0, tops: Box::new([NO_TOP; AREA]) })
+                .collect(),
+            column_index: PosTable::new(column_places),
             reach,
             loads_per_tick,
             load_ticks,
@@ -172,14 +238,18 @@ impl Residency {
             moved: true,
             settled: false,
             cursor: 0,
+            column_cursor: 0,
             table,
         }
     }
 
-    /// The bytes a pool of `places` chunks for `seats` players with `slots` loads allocates.
-    pub(crate) const fn bytes(places: usize, seats: usize, slots: usize) -> usize {
+    /// The bytes a pool of `places` chunks and `column_places` columns for `seats` players with
+    /// `slots` loads allocates.
+    pub(crate) const fn bytes(places: usize, column_places: usize, seats: usize, slots: usize) -> usize {
         places * (size_of::<Resident>() + size_of::<Blocks>())
             + PosTable::<u32>::bytes(places)
+            + column_places * (size_of::<ResidentColumn>() + size_of::<ColumnTops>())
+            + PosTable::<u32>::bytes(column_places)
             + seats * size_of::<Option<ChunkPos>>()
             + slots * size_of::<Option<Pending>>()
     }
@@ -218,6 +288,11 @@ impl Residency {
                     self.places[at as usize].wanted = tick;
                 }
             }
+            for col in columns_around(centre.column(), reach.0) {
+                if let Some(at) = self.column_index.get(col.key()) {
+                    self.column_places[at as usize].wanted = tick;
+                }
+            }
         }
         let overruns = self.take_in(tick, store, loads);
         let seats = self.centres.len();
@@ -231,12 +306,30 @@ impl Residency {
                         continue;
                     }
                     complete = false;
-                    if self.pending.iter().flatten().any(|pending| pending.pos == pos) {
+                    if self.pending.iter().flatten().any(|pending| pending.target == LoadTarget::Chunk(pos)) {
                         continue;
                     }
                     let near = ring <= STEP_REACH;
                     if starts == 0 || !self.start(pos, near, tick, store, loads, jobs) {
                         break 'rings;
+                    }
+                    starts -= 1;
+                }
+            }
+        }
+        'columns: for ring in 0..=reach.0 {
+            for turn in 0..seats {
+                let Some(centre) = self.centres[(first + turn) % seats] else { continue };
+                for col in column_ring_of(centre.column(), reach.0, ring) {
+                    if !col.in_world() || self.column_index.get(col.key()).is_some() {
+                        continue;
+                    }
+                    complete = false;
+                    if self.pending.iter().flatten().any(|pending| pending.target == LoadTarget::Column(col)) {
+                        continue;
+                    }
+                    if starts == 0 || !self.start_column(col, tick, loads, jobs) {
+                        break 'columns;
                     }
                     starts -= 1;
                 }
@@ -256,24 +349,44 @@ impl Residency {
             return true;
         }
         let free = self.pending.iter().filter(|pending| pending.is_none()).count();
-        if free == 0 || (!near && free <= SLOTS_FOR_STEPS) {
+        if free == 0 || (!near && self.pending.len() > SLOTS_FOR_STEPS && free <= SLOTS_FOR_STEPS) {
             return false;
         }
         let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
-        loads.load(slot).pos = pos;
-        self.pending[slot] = Some(Pending { pos, due: tick + self.load_ticks });
+        let target = LoadTarget::Chunk(pos);
+        loads.load(slot).target = target;
+        self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
         loads.0[slot].handoff.pass_to(Phase::Queued);
         jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
         true
     }
 
-    /// Takes the chunks that are due into the pool, as they are in the store now: a chunk sent
-    /// `load_ticks` ago, and no sooner, though its thread finished long before. One the thread has
-    /// not finished is waited for, and counted; the count is returned.
+    /// Sends `col`'s seed tops to be built by a generation thread; false when there is no place or
+    /// slot for it. Leaves `SLOTS_FOR_STEPS` free for step chunks, as non-near chunks do.
+    fn start_column(&mut self, col: ColumnPos, tick: u64, loads: &Loads, jobs: &Jobs) -> bool {
+        if self.free_column_place(tick).is_none() {
+            return false;
+        }
+        let free = self.pending.iter().filter(|pending| pending.is_none()).count();
+        if free == 0 || (self.pending.len() > SLOTS_FOR_STEPS && free <= SLOTS_FOR_STEPS) {
+            return false;
+        }
+        let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
+        let target = LoadTarget::Column(col);
+        loads.load(slot).target = target;
+        self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
+        loads.0[slot].handoff.pass_to(Phase::Queued);
+        jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
+        true
+    }
+
+    /// Takes the chunks and columns that are due into the pool, as they are in the store now:
+    /// sent `load_ticks` ago, and no sooner, though the thread finished long before. One the
+    /// thread has not finished is waited for, and counted; the count is returned.
     fn take_in(&mut self, tick: u64, store: &ChunkStore, loads: &Loads) -> usize {
         let mut overruns = 0;
         for slot in 0..self.pending.len() {
-            let Some(Pending { pos, due }) = self.pending[slot] else { continue };
+            let Some(Pending { target, due }) = self.pending[slot] else { continue };
             if due > tick {
                 continue;
             }
@@ -281,20 +394,55 @@ impl Residency {
                 overruns += 1;
                 loads.wait_built(slot);
             }
-            // An edit may have come since it was sent, and the store's chunk is the truth. One
-            // whose player has gone on is let go, as it would take the place of one that is wanted.
-            let wanted = self.centres.iter().flatten().any(|centre| near(*centre, pos, self.reach));
-            if let Some(at) = self.free_place(tick).filter(|_| wanted) {
-                let place = &mut self.places[at];
-                if store.copy_edited(pos, &mut place.blocks).is_none() {
-                    place.blocks.copy_from_slice(&loads.load(slot).blocks[..]);
+            match target {
+                LoadTarget::Chunk(pos) => {
+                    // An edit may have come since it was sent, and the store's chunk is the truth. One
+                    // whose player has gone on is let go, as it would take the place of one that is wanted.
+                    let wanted = self.centres.iter().flatten().any(|centre| near(*centre, pos, self.reach));
+                    if let Some(at) = self.free_place(tick).filter(|_| wanted) {
+                        let place = &mut self.places[at];
+                        if store.copy_edited(pos, &mut place.blocks).is_none() {
+                            place.blocks.copy_from_slice(&loads.load(slot).blocks[..]);
+                        }
+                        self.hold(at, pos, tick);
+                    }
                 }
-                self.hold(at, pos, tick);
+                LoadTarget::Column(col) => {
+                    let wanted =
+                        self.centres.iter().flatten().any(|centre| column_near(centre.column(), col, self.reach.0));
+                    if let Some(at) = self.free_column_place(tick).filter(|_| wanted) {
+                        *self.column_places[at].tops = *loads.load(slot).tops;
+                        self.hold_column(at, col, tick);
+                    }
+                }
             }
             self.pending[slot] = None;
             loads.0[slot].handoff.pass_to(Phase::Free);
         }
         overruns
+    }
+
+    /// A column place that is free or that no one wants this tick, searching on from where the last
+    /// was found.
+    fn free_column_place(&mut self, tick: u64) -> Option<usize> {
+        let places = self.column_places.len();
+        let at = (0..places).map(|n| (self.column_cursor + n) % places).find(|&at| {
+            let place = &self.column_places[at];
+            place.pos.is_none() || place.wanted < tick
+        })?;
+        self.column_cursor = at;
+        Some(at)
+    }
+
+    /// Makes the column in place `at`, whose tops are filled, the one at `col`.
+    fn hold_column(&mut self, at: usize, col: ColumnPos, tick: u64) {
+        let place = &mut self.column_places[at];
+        if let Some(gone) = place.pos.replace(col) {
+            self.column_index.remove(gone.key());
+        }
+        place.wanted = tick;
+        let at = u32::try_from(at).expect("a pool is far smaller than u32");
+        self.column_index.insert(col.key(), at).expect("the index holds a column for every place");
     }
 
     /// A place that is free or that no one wants this tick, searching on from where the last was found.
@@ -337,9 +485,36 @@ impl Residency {
         Some(&self.places[held as usize].blocks)
     }
 
+    /// The held chunk at `pos`, if `pos` is in the world and resident.
+    pub(crate) fn chunk(&self, pos: ChunkPos) -> Option<&Blocks> {
+        self.held_chunk(pos)
+    }
+
     /// The block at `at`, where its chunk is held.
     pub(crate) fn block(&self, at: VoxelPos) -> Option<MorkBlockId> {
         self.held_chunk(at.chunk()).map(|blocks| blocks[at.index()])
+    }
+
+    /// Whether `at` stops light or line of sight: an unheld or out-of-world voxel is opaque.
+    pub(crate) fn opaque(&self, at: VoxelPos) -> bool {
+        self.block(at).is_none_or(|block| self.table.opaque(block))
+    }
+
+    /// Copies the effective tops of `column` (its held seed tops overlaid with any edits in `sky`)
+    /// into `out`, returning `false` if `column`'s seed tops are not held.
+    pub(crate) fn column_tops(&self, column: ColumnPos, sky: &SkyStore, out: &mut ColumnTops) -> bool {
+        let Some(at) = self.column_index.get(column.key()) else {
+            return false;
+        };
+        *out = *self.column_places[at as usize].tops;
+        if let Some(heights) = sky.heights(column) {
+            for (top, &height) in out.iter_mut().zip(heights) {
+                if height != SEEDED {
+                    *top = height;
+                }
+            }
+        }
+        true
     }
 
     /// Copies the chunk `pos` into `out` where it is held, and says whether it was.
@@ -347,7 +522,7 @@ impl Residency {
         self.held_chunk(pos).map(|blocks| out.copy_from_slice(blocks)).is_some()
     }
 
-    /// Whether every chunk wanted around the players is held, with none on its way.
+    /// Whether every chunk and column wanted around the players is held, with none on its way.
     pub(crate) fn is_settled(&self) -> bool {
         self.settled && !self.moved
     }
@@ -356,6 +531,12 @@ impl Residency {
     #[cfg(test)]
     pub(crate) fn held(&self) -> usize {
         self.index.len()
+    }
+
+    /// How many columns' tops are held.
+    #[cfg(test)]
+    pub(crate) fn held_columns(&self) -> usize {
+        self.column_index.len()
     }
 }
 
@@ -400,12 +581,13 @@ mod tests {
             Self::slow(places, seats, loads_per_tick, 1)
         }
 
-        /// A rig whose chunks are held `load_ticks` after they are sent.
+        /// A rig whose chunks and columns are held `load_ticks` after they are sent.
         fn slow(places: usize, seats: usize, loads_per_tick: usize, load_ticks: u64) -> Self {
             let slots = 8;
             Self {
                 residency: Residency::new(
                     places,
+                    seats * 9,
                     seats,
                     slots,
                     (1, 1),
@@ -425,8 +607,9 @@ mod tests {
         fn tick(&mut self) {
             self.tick += 1;
             self.residency.keep(self.tick, &self.store, &self.loads, &self.jobs);
+            let table = test_shared().table();
             while let Some(Job::Load { slot }) = self.jobs.take() {
-                self.loads.build(slot as usize, &mut self.generator, worldgen(), SEED);
+                self.loads.build(slot as usize, &mut self.generator, worldgen(), SEED, &table);
             }
         }
 
@@ -435,6 +618,12 @@ mod tests {
                 self.tick();
             }
             self.tick
+        }
+
+        fn settle(&mut self) {
+            while !self.residency.is_settled() {
+                self.tick();
+            }
         }
     }
 
@@ -473,7 +662,7 @@ mod tests {
                                 // wall: pace
                                 thread::sleep(std::time::Duration::from_millis(5));
                             }
-                            loads.build(slot as usize, &mut generator, worldgen(), SEED);
+                            loads.build(slot as usize, &mut generator, worldgen(), SEED, &test_shared().table());
                         }
                     };
                     // The slow thread leaves the sim waiting at the boundary a chunk falls due.
@@ -601,5 +790,74 @@ mod tests {
         rig.store.edit(at, test_block("stone"), unedited).expect("the edit is allowed");
         rig.ticks_until_held_around(centre());
         assert!(rig.residency.solid([at.x, at.y, at.z]));
+    }
+
+    #[test]
+    fn held_tops_equal_column_tops_under_heights_before_and_after_an_edit() {
+        let mut rig = Rig::new(27, 1, 8);
+        let table = test_shared().table();
+        let mut sky = SkyStore::new(SEED, *worldgen(), table, 4);
+        rig.residency.centre(0, Some(centre()));
+        rig.settle();
+        assert_eq!(rig.residency.held_columns(), 9);
+
+        let col = centre().column();
+        let mut held = [NO_TOP; AREA];
+        assert!(rig.residency.column_tops(col, &sky, &mut held));
+        let mut scratch = air();
+        let expected = rig.generator.column_tops(worldgen(), SEED, col.x, col.z, &table, &mut scratch);
+        assert_eq!(held, expected, "seed tops match Generator::column_tops");
+
+        // Place an opaque block well above the column's current top and verify read-time overlay.
+        let (wx, wz) = col.voxel_column(17);
+        let high = VoxelPos::new(wx, expected[17] + 20, wz);
+        let before = rig.store.block(high);
+        let generator = &mut rig.generator;
+        let unedited = |blocks: &mut _| generator.generate_chunk(worldgen(), SEED, high.chunk(), blocks);
+        rig.store.edit(high, test_block("stone"), unedited).expect("edit succeeds");
+        assert!(sky.edit(high, before, test_block("stone"), &rig.store).is_some());
+
+        assert!(rig.residency.column_tops(col, &sky, &mut held));
+        let mut expected_after = expected;
+        expected_after[17] = high.y;
+        assert_eq!(held, expected_after, "edited height overrides seed top at read time");
+    }
+
+    #[test]
+    fn tops_are_absent_until_load_ticks_after_send_whatever_the_thread_did() {
+        // Pre-populate all chunks via edits? No, let chunks finish first or use enough loads_per_tick
+        // that columns are sent on a known tick, then compare quick vs slow thread.
+        let held_at = |slow: bool| {
+            let mut rig = Rig::slow(27, 1, 16, 3);
+            rig.residency.centre(0, Some(centre()));
+            let mut held_cols = Vec::new();
+            let mut overruns = 0;
+            let table = test_shared().table();
+            thread::scope(|scope| {
+                for tick in 1..=25 {
+                    overruns += rig.residency.keep(tick, &rig.store, &rig.loads, &rig.jobs);
+                    held_cols.push(rig.residency.held_columns());
+                    let (loads, jobs) = (&rig.loads, &rig.jobs);
+                    let build = move || {
+                        let mut generator = Generator::new();
+                        while let Some(Job::Load { slot }) = jobs.take() {
+                            if slow {
+                                // wall: pace
+                                thread::sleep(std::time::Duration::from_millis(5));
+                            }
+                            loads.build(slot as usize, &mut generator, worldgen(), SEED, &table);
+                        }
+                    };
+                    if slow { drop(scope.spawn(build)) } else { build() }
+                }
+            });
+            (held_cols, overruns)
+        };
+        let (quick, quick_overruns) = held_at(false);
+        let (slow, slow_overruns) = held_at(true);
+        assert_eq!(quick[0], 0, "columns absent before load_ticks");
+        assert_eq!(*quick.last().expect("non-empty"), 9, "all 9 columns eventually held");
+        assert_eq!(slow, quick, "column availability tick-for-tick matches whatever the thread did");
+        assert_eq!((quick_overruns, slow_overruns > 0), (0, true));
     }
 }

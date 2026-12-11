@@ -85,6 +85,8 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         worldgen: shared.worldgen(),
         habitus_table: shared.actors().habitus_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
+        day: shared.time().day(),
+        item_lights: shared.items().wielded_lights(),
         spawn_kit: shared.items().spawn_kit(),
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,

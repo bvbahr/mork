@@ -108,6 +108,9 @@ pub struct ServerStats {
     pub inputs_late: u64,
     /// Ticks a player stood still for want of the chunks around it: its residency was behind.
     pub steps_stalled: u64,
+    /// Perception light evaluations skipped because an in-world chunk or column top of the
+    /// target's light box was not held by residency.
+    pub perception_unavailable: u64,
     /// Loads the generation threads had not finished when the sim needed them, which it waited for.
     pub load_overruns: u64,
     /// Every chunk around every player that the sim wants held is held, as of the last tick.
@@ -175,6 +178,7 @@ pub(crate) struct Counters {
     input_pushbacks: AtomicU64,
     inputs_late: AtomicU64,
     steps_stalled: AtomicU64,
+    perception_unavailable: AtomicU64,
     load_overruns: AtomicU64,
     residency_settled: AtomicBool,
     chunks_followed: AtomicU64,
@@ -223,6 +227,7 @@ impl Default for Counters {
             input_pushbacks: AtomicU64::default(),
             inputs_late: AtomicU64::default(),
             steps_stalled: AtomicU64::default(),
+            perception_unavailable: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
             residency_settled: AtomicBool::default(),
             chunks_followed: AtomicU64::default(),
@@ -294,6 +299,11 @@ impl Counters {
 
     pub(crate) fn step_stalled(&self) {
         self.steps_stalled.fetch_add(1, Relaxed);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // called by the hunt pass in step 5
+    pub(crate) fn perception_unavailable(&self) {
+        self.perception_unavailable.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn load_overruns(&self, count: usize) {
@@ -413,6 +423,7 @@ impl Counters {
             input_pushbacks: self.input_pushbacks.load(Relaxed),
             inputs_late: self.inputs_late.load(Relaxed),
             steps_stalled: self.steps_stalled.load(Relaxed),
+            perception_unavailable: self.perception_unavailable.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
             chunks_followed: self.chunks_followed.load(Relaxed),

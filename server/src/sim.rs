@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
+use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
 use mork_core::movement::{ActorState, MorkModeAdmission, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
@@ -22,6 +22,9 @@ use mork_core::thread_cpu;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
+use mork_core::world::cone::Beam;
+use mork_core::world::light::{ActorBox, Body, SkyLevels};
+use mork_core::world::perception::BodyLight;
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::store::{ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
@@ -391,6 +394,7 @@ impl Sim {
             ),
             residency: Residency::new(
                 resident_places(content),
+                resident_column_places(content),
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
                 content.world.sim_reach_chunks(),
@@ -414,6 +418,7 @@ impl Sim {
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
             + Residency::bytes(
                 resident_places(content),
+                resident_column_places(content),
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
             )
@@ -465,6 +470,72 @@ impl Sim {
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
         });
+    }
+
+    /// The sky levels perception uses at `tick`, from the day cycle in shared content.
+    #[cfg_attr(not(test), allow(dead_code))] // called by the hunt pass in step 5
+    pub(crate) fn sky_levels(shared: &Shared, tick: u64) -> SkyLevels {
+        shared
+            .options
+            .day
+            .sky_at(shared.options.game_time_at_start_ms, shared.options.content.tick_hz, tick)
+            .sim_levels()
+    }
+
+    /// Computes `body`'s per-voxel perceived light from the sim's assembled inputs at `tick`:
+    /// held chunks and tops (overlaid with `sky` edits), carried point lights and beams of all
+    /// actors, and `Day::sky_at`'s `SkyLevels`. Counts and returns `false` if any in-world box
+    /// chunk or column top is not held.
+    #[cfg_attr(not(test), allow(dead_code))] // called by the hunt pass in step 5
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compute_body_light(
+        &self,
+        shared: &Shared,
+        tick: u64,
+        body: Body,
+        actor_box: &mut ActorBox,
+        out: &mut BodyLight,
+        point_lights: &mut [(VoxelPos, u8)],
+        beams: &mut [Beam],
+    ) -> bool {
+        let mut points = 0usize;
+        let mut cones = 0usize;
+        for (_, _, actor) in self.actors.iter() {
+            let Some(light) = shared.options.item_lights.of(actor.wielded) else { continue };
+            let habitus = shared
+                .options
+                .habitus_table
+                .of(actor.kind)
+                .expect("an actor is only spawned of a kind the content has");
+            let Some(eyes) = actor.state.position.moved([0.0, habitus.eye_height, 0.0]) else { continue };
+            match light {
+                LightContent { shape: LightShape::Point, level, .. } => {
+                    let [ex, ey, ez] = eyes.voxel();
+                    point_lights[points] = (VoxelPos::new(ex, ey, ez), level);
+                    points += 1;
+                }
+                LightContent { shape: LightShape::Cone(cone), level, .. } => {
+                    beams[cones] = Beam::new(cone, level, &eyes, actor.state.yaw, actor.state.pitch);
+                    cones += 1;
+                }
+            }
+        }
+        let sky = Self::sky_levels(shared, tick);
+        let available = out.compute(
+            actor_box,
+            body,
+            &shared.options.blocks,
+            sky,
+            &point_lights[..points],
+            &beams[..cones],
+            |col, tops| self.residency.column_tops(col, &self.sky, tops),
+            |pos| self.residency.chunk(pos).map(|blocks| move |i| blocks[i]),
+            |v| self.residency.opaque(v),
+        );
+        if !available {
+            shared.stats.perception_unavailable();
+        }
+        available
     }
 
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
@@ -1011,6 +1082,11 @@ fn resident_places(content: &ServerConfig) -> usize {
     content.world.resident_per_player() as usize * content.capacity.players as usize
 }
 
+/// The places of the pool of column tops the sim holds for its players.
+fn resident_column_places(content: &ServerConfig) -> usize {
+    content.world.resident_columns_per_player() as usize * content.capacity.players as usize
+}
+
 /// Puts a datagram in the client's outbox. A full outbox drops it, counted: what a lost datagram
 /// leaves out, the digests make good.
 fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
@@ -1088,7 +1164,13 @@ mod tests {
                                 // A slow load, which load on the host only slows more.
                                 // wall: pace
                                 thread::sleep(build_time);
-                                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+                                shared.loads.build(
+                                    slot as usize,
+                                    &mut Generator::new(),
+                                    test_worldgen(),
+                                    seed,
+                                    &shared.options.blocks,
+                                );
                             }
                             Some(Job::Answer { .. }) => unreachable!("the walk wants no chunk of a client"),
                             None => thread::yield_now(),
@@ -1113,7 +1195,13 @@ mod tests {
                 states.push(sim.actors.get(actor).expect("the actor stays").state);
                 if matches!(building, Building::Promptly) {
                     while let Some(Job::Load { slot }) = shared.jobs.take() {
-                        shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+                        shared.loads.build(
+                            slot as usize,
+                            &mut Generator::new(),
+                            test_worldgen(),
+                            seed,
+                            &shared.options.blocks,
+                        );
                     }
                 }
             }
@@ -1192,7 +1280,13 @@ mod tests {
                 while lane.outbox.pop().is_some() {}
             }
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
-                self.shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), self.seed);
+                self.shared.loads.build(
+                    slot as usize,
+                    &mut Generator::new(),
+                    test_worldgen(),
+                    self.seed,
+                    &self.shared.options.blocks,
+                );
             }
         }
 
@@ -1275,7 +1369,7 @@ mod tests {
             sim.run_tick(&shared, tick);
             while shared.lanes[0].outbox.pop().is_some() {}
             while let Some(Job::Load { slot }) = shared.jobs.take() {
-                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &shared.options.blocks);
             }
             let actor = sim.clients[0].actor.expect("admitted at the first tick");
             let state = sim.actors.get(actor).expect("the actor stays").state;
@@ -1363,6 +1457,12 @@ mod tests {
         let (beside, above) = (at(&builders, 4, 2), at(&builders, 5, 2));
         assert!(!is_solid(builders.sim.store.block(beside)) && !is_solid(builders.sim.store.block(above)));
         builders.set(above, block("stone"));
+
+        // Align to the seat-rotation boundary so seat 0 leads the break tick and seat 1 leads the
+        // place tick, regardless of how many ticks residency took to settle.
+        while !(builders.tick + 1).is_multiple_of(builders.sim.clients.len() as u64) {
+            builders.run(None);
+        }
 
         builders.run(Some(builders.breaking(ground)));
         assert!(!is_solid(builders.sim.store.block(ground)));
@@ -1631,5 +1731,173 @@ mod tests {
             assert_eq!(clock.begin(at).0, u64::from(number));
             assert_eq!(clock.end(at + Duration::from_millis(3)), 0);
         }
+    }
+
+    #[test]
+    fn a_box_whose_chunk_or_column_is_pending_is_unavailable_and_counted() {
+        let options = test_options(|content| {
+            content.world.chunk_loads_per_tick = 4;
+            content.world.load_ticks = 2;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let body = Body::of_actor(options.habitus_table.player(), &state.position).expect("body fits");
+        let mut actor_box = ActorBox::new();
+        let mut light = BodyLight::default();
+        let mut points = [(VoxelPos::new(0, 0, 0), 0); 16];
+        let mut beams = Vec::new();
+
+        // Tick 1: nothing is held yet, chunks are pending.
+        sim.run_tick(&shared, 1);
+        assert!(!sim.compute_body_light(&shared, 1, body, &mut actor_box, &mut light, &mut points, &mut beams));
+        assert_eq!(shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).perception_unavailable, 1);
+
+        // Drain loads until all chunks are held around the player, before columns finish settling.
+        let mut tick = 1u64;
+        let seed = options.content.world.terrain_seed;
+        while !sim.residency.is_settled() {
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            if sim.residency.holds_around(ChunkPos::new(
+                state.position.chunk[0],
+                state.position.chunk[1],
+                state.position.chunk[2],
+            )) && !sim.residency.is_settled()
+            {
+                let _ =
+                    sim.compute_body_light(&shared, tick, body, &mut actor_box, &mut light, &mut points, &mut beams);
+            }
+        }
+        // Once settled, every in-world chunk and column of the body's box is held.
+        let before = shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).perception_unavailable;
+        assert!(sim.compute_body_light(&shared, tick, body, &mut actor_box, &mut light, &mut points, &mut beams));
+        assert_eq!(shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).perception_unavailable, before);
+    }
+
+    #[test]
+    fn an_edit_under_a_target_changes_its_light_on_the_tick_it_lands() {
+        let mut builders = Builders::stepping(1);
+        // Empty the player's hand so sky/block light alone decides the body's light.
+        builders.sim.actors.get_mut(builders.actors[0]).expect("actor").wielded = 0;
+        let state = builders.first();
+        let body = Body::of_actor(builders.shared.options.habitus_table.player(), &state.position).expect("body fits");
+        let mut actor_box = ActorBox::new();
+        let mut light_before = BodyLight::default();
+        let mut light_after = BodyLight::default();
+        let mut points = [(VoxelPos::new(0, 0, 0), 0); 16];
+        let mut beams = Vec::new();
+
+        // Build an opaque roof above the player so sky light is blocked; body is dark without a lamp.
+        let roof_y = body.high.y + 3;
+        for dz in -10..=10 {
+            for dx in -10..=10 {
+                let at = VoxelPos::new(body.low.x + dx, roof_y, body.low.z + dz);
+                if builders.sim.store.block(at) == AIR {
+                    builders.set(at, block("stone"));
+                }
+            }
+        }
+        let under = VoxelPos::new(body.low.x, body.low.y - 1, body.low.z);
+        builders.set(under, block("stone"));
+        assert!(builders.sim.compute_body_light(
+            &builders.shared,
+            builders.tick,
+            body,
+            &mut actor_box,
+            &mut light_before,
+            &mut points,
+            &mut beams,
+        ));
+
+        // Place a lamp directly under the target: its light changes on the very same tick.
+        builders.set(under, block("lamp"));
+        assert!(builders.sim.compute_body_light(
+            &builders.shared,
+            builders.tick,
+            body,
+            &mut actor_box,
+            &mut light_after,
+            &mut points,
+            &mut beams,
+        ));
+        let foot_voxel = body.low;
+        assert!(
+            light_after.level(foot_voxel) > light_before.level(foot_voxel),
+            "lamp edit under target raised its perceived light immediately ({} -> {})",
+            light_before.level(foot_voxel),
+            light_after.level(foot_voxel)
+        );
+    }
+
+    #[test]
+    fn a_box_at_the_worlds_vertical_edge_is_lit_as_core_lights_it() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        // Stand a player at the very top of the world (MAX_Y - 2), so its ActorBox reaches above MAX_Y.
+        let top_voxel = VoxelPos::new(0, MAX_Y - 2, 0);
+        let top_chunk = top_voxel.chunk();
+        let state = ActorState {
+            position: MorkPosition::of_voxel_centre([top_voxel.x, top_voxel.y, top_voxel.z]),
+            ..ActorState::default()
+        };
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+
+        let seed = options.content.world.terrain_seed;
+        let mut tick = 0u64;
+        while !sim.residency.is_settled() {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        }
+        // Keep the player at the top edge after residency settles.
+        sim.actors.get_mut(actor).expect("actor").state.position = state.position;
+        sim.actors.get_mut(actor).expect("actor").wielded = 0;
+
+        let body = Body::of_actor(options.habitus_table.player(), &state.position).expect("body fits");
+        assert!(body.box_chunks().1.y > top_chunk.y, "box reaches above the world's vertical edge");
+
+        let mut actor_box = ActorBox::new();
+        let mut sim_light = BodyLight::default();
+        let mut points = [(VoxelPos::new(0, 0, 0), 0); 16];
+        let mut beams = Vec::new();
+        assert!(sim.compute_body_light(&shared, tick, body, &mut actor_box, &mut sim_light, &mut points, &mut beams));
+
+        // Compare directly against core's BodyLight::compute with freshly generated chunks and tops.
+        let mut core_light = BodyLight::default();
+        let mut generator_tops = Generator::new();
+        let mut generator_chunks = Generator::new();
+        let mut scratch = mork_core::world::chunk::air();
+        let sky = Sim::sky_levels(&shared, tick);
+        assert!(core_light.compute(
+            &mut actor_box,
+            body,
+            &options.blocks,
+            sky,
+            &[],
+            &[],
+            |col, tops| {
+                *tops = generator_tops.column_tops(test_worldgen(), seed, col.x, col.z, &options.blocks, &mut scratch);
+                true
+            },
+            |pos| {
+                let mut blocks = mork_core::world::chunk::air();
+                generator_chunks.generate_chunk(test_worldgen(), seed, pos, &mut blocks);
+                Some(move |i| blocks[i])
+            },
+            |_| false,
+        ));
+        assert_eq!(sim_light, core_light, "server light at world's vertical edge equals core model");
     }
 }

@@ -10,11 +10,12 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MobSpawn, MorkHabitusTable, ServerConfig, SpawnKit};
+use mork_core::content::{MobSpawn, MorkHabitusTable, ServerConfig, SpawnKit, WieldedLights};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::day::Day;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::worldgen::MorkWorldgen;
@@ -49,6 +50,10 @@ pub struct ServerOptions {
     /// welcome tells (`Message::Welcome`): the content's day start (`Day::start_ms`) until a save
     /// keeps the game time (slice 11b).
     pub game_time_at_start_ms: u64,
+    /// The day cycle from shared content, which perception reads for `SkyLevels` at each tick.
+    pub day: Day,
+    /// The carried light of each item number from shared content, which perception reads.
+    pub item_lights: WieldedLights,
     /// The kit a new character starts with, from the items content, whose slots size the kit table.
     pub spawn_kit: SpawnKit,
     /// Impairs what the server sends, for tests and playtests of a bad link.
