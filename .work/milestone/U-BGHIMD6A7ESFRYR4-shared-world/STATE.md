@@ -86,3 +86,4 @@ The slices and their order are in PLAN.md.
 - 2026-12-09 owner (tandem sheet, 2026-12-09): frontier order night, zombie, persist, predict-walk, predict-build, playable; each a tracer first, slice criteria unchanged; the glowstick does not wait for 5c
 - 2026-12-10 task/spawn-standing (U-Z3VAZUHHATLVFN25) merged at 743e76eb (CI 48506088381): a player spawns standing on its seat's column, with headroom; held for the owner's calls spawn-no-wait, spawn-highest and pillar-fallback on drive-calls/2026-12-10-spawn-fetch (logged at overarching review 28)
 - 2026-12-10 slice/cache closed (4bca0f44): D-FTP7PMJWZJPWGMXM, D-J6WNW7CWF5FMQ7CZ; six decisions amended
+- 2026-12-11 slice/perf-hud delivered and closed: the in-game figures from the suite's instruments, a play profile the harness reads, the owner's four levels (D-IQJ6MADYRW2U22CP)
