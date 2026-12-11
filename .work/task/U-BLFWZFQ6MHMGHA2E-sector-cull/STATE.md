@@ -29,7 +29,7 @@ The parent's DESIGN.md holds the why: the sector's box and its rounding, what th
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The grouping, the C API, the cull and its three tests are in; next the unjudged build-host run, a pi review of the diff, then check and test on a clean tree and the report to the lead. No question waits on the owner.
+The grouping, the C API, the cull and its three tests are in; the unjudged build-host run is taken; next a pi review of the diff and its fixes, then check and test on a clean tree and the report to the lead. No question waits on the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,7 @@ The grouping, the C API, the cull and its three tests are in; next the unjudged 
 - Real view: server/tests/support's sky_light walks every sector's chain and asserts its pages lie in its box, its length is its count and the counts add to live_count; the roof test, which calls it each frame, passes.
 - Client: client/src/terrain_cull.c tests each sector's box through frustum_may_see, high corner from its last chunk; terrain_cull_take refuses counts past the room or not adding up, and the walk stops at the sector's count, the live pages and any link past the pages. The camera's pure view functions moved to camera_view.c so unit-test links the cull without the core.
 - Oracle: terrain_cull_test.c lists the same runs ring by ring as the page-by-page cull over a 35x13x35-chunk volume (about 19700 pages, 400 sectors) from a sector's corner at the origin, a sector's middle and 13 steps across chunk and sector borders, at 16 or 8 headings by 5 pitches; 1200 pages added in sectors behind the camera leave the pages examined and runs drawn unchanged. A mutation of the sector's high corner by one chunk fails 643 checks. unit-test: 1458 checks, 0 failed.
+- Unjudged look (gpc21, software render under Xvfb, base set, 600 ticks, d0c59b84): the visit completes and terrain draws (11379 runs, 0 meshes without pages); terrain-cull p50 148, p99 238, max 271 µs; terrain-pages p50 62, p99 336, max 483 µs; terrain-upload p99 484, max 666 µs. No same-host base run: /scratch filled to its last 40 KB while main's was building, so the fall is task 2's to judge on deb19 against the DESIGN's base figures.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -46,6 +47,7 @@ The grouping, the C API, the cull and its three tests are in; next the unjudged 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: done, the cull tests a sector before its pages, so pages in sectors behind or beside the frustum cost nothing (the oracle test shows it), and an unjudged build-host run shows the visit drawing with terrain-cull p99 238 µs in software; not done, the judged runs on deb19 against the base, the contiguous sector range and the other levers of the DESIGN's Risk; gap, terrain-pages now copies next_live whole each upload (p99 336, max 483 µs on the build host, where the DESIGN expected it under 160), until task 2's runs measure it on deb19
 - [ ] learning: unit-test links no core library, so a client file it tests calls nothing of the core; the camera's pure view (camera_view.c) was split from its placing (camera.c), which uses the core's position arithmetic, for the cull to be tested there
 - [ ] backlog: for the lead, list_seen is gone; the records that ref client/src/terrain.c#list_seen move to client/src/terrain_cull.c#terrain_cull_list: D-U7L7SO3U36QOEKYE, D-ZNEPML7YU2PGJMU4, L-ABW7MWOMT4JOWVFK, L-GD2FKL5WRNUN7H5R (which keeps client/src/terrain.c#terrain_cull), L-HG74MGKXZUORH7OS, L-YI4MHUBTJH6IPEKV
 
@@ -53,3 +55,4 @@ The grouping, the C API, the cull and its three tests are in; next the unjudged 
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the grouping, the C API, the sector cull and its three tests in; check passes, unit-test 1458 checks, 0 failed
+- 2026-12-11 unjudged frame-unsynced on the build host, in software: the visit completes; main's base run could not be built, /scratch being full
