@@ -37,14 +37,7 @@ task/trial-driver. Not seen yet: the reference machine's four view trials (9 run
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The lead applies this text to the limits slice's DESIGN.md on main, in the merge, as `join_capped` is gone:
-- Shape (about line 48): "(of a void view rung run it asks the run's own gate whether the view's not being whole alone voided it: `capped-join`, or, the third time in a row, `capped-whole`, below)".
-- The trials table, the view row's Cap cell: "the last rung, a view not whole in the measured window's longest wait, a view not kept whole over its window three runs in a row, or memory".
-- Walking the rungs, item 4: "A void rung run (exit 3) is re-run, at most twice; a third void ends the trial as void, unless all three were the view not kept whole over its window, each on a host its own gate found quiet, which caps the trial there (`capped-whole`). A failed rung run (exit 1) ends it as failed, with its log."
-- The states table: the `breaks-at-floor` row's "capped by memory or the join" becomes "capped by memory or the view"; the `capped-join` row cites verdict.rs `view_capped`; a row after it: "`capped-whole` | the third view rung run in a row whose measured window opened with the view whole and closed with it not whole, not short of its frames, where its own gate finds no other reason (verdict.rs `view_capped`); the limit is then 'below this rung, bound by keeping the view whole'; the first two show as `void-unwhole`. The join's cap is taken on one run, as its window waited the longest wait and a join past it breaks the join budget anyway; this one rests on one sample at the window's close, so it is confirmed by three in a row".
-- Measurement validity, The view whole (about line 298): "a rung run whose window opened short of them, or closed with them short, is void; on the view trial either may be the view's cap (`capped-join`, `capped-whole`)".
+Merged; the lead applied the limits slice's DESIGN.md text (Shape, the view trial's Cap cell, Walking the rungs item 4, the states table's capped-whole row, The view whole) in the merge. Finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
