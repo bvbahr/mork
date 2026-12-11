@@ -122,6 +122,46 @@ impl Stopwatch {
     }
 }
 
+/// A span measured in steps, each from the end of the one before, so that a span over its budget
+/// says which step its time went to. The whole is the steps' sum, so the two never disagree.
+pub struct Laps {
+    started: Instant,
+    last: Instant,
+    steps: Vec<(&'static str, Duration)>,
+}
+
+impl Laps {
+    pub fn start() -> Self {
+        let now = Instant::now();
+        Self { started: now, last: now, steps: Vec::new() }
+    }
+
+    /// Ends the step `name` now.
+    pub fn lap(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.steps.push((name, now - self.last));
+        self.last = now;
+    }
+
+    /// The span, from its start to the end of its last step.
+    pub fn wall(&self) -> Wall {
+        Wall(self.last - self.started)
+    }
+
+    /// Prints the span as the figure `name`, and each step as `<name>.<step>`, all in seconds as
+    /// `Wall::report` prints.
+    pub fn report(&self, name: &str) {
+        for (figure, took) in self.figures(name) {
+            took.report(&figure);
+        }
+    }
+
+    fn figures(&self, name: &str) -> Vec<(String, Wall)> {
+        let steps = self.steps.iter().map(|(step, took)| (format!("{name}.{step}"), Wall(*took)));
+        std::iter::once((name.to_owned(), self.wall())).chain(steps).collect()
+    }
+}
+
 /// How a run of measured wall times spread: how many, their median, their 99th percentile and the
 /// most, for a test's output.
 pub struct Spread {
@@ -244,6 +284,18 @@ mod tests {
     fn a_spread_orders_its_walls() {
         let walls = [3, 1, 2].map(|ms| Wall(Duration::from_millis(ms)));
         assert_eq!(Spread::of(walls).to_string(), "p50 2.00ms p99 2.00ms max 3.00ms of 3");
+    }
+
+    #[test]
+    fn a_span_in_laps_is_the_sum_of_its_steps_each_named_under_it() {
+        let started = Instant::now().checked_sub(Duration::from_millis(30)).expect("the clock reaches back"); // wall: synthetic
+        let laps = Laps {
+            started,
+            last: started + Duration::from_millis(30),
+            steps: vec![("connect", Duration::from_millis(10)), ("held", Duration::from_millis(20))],
+        };
+        let figures: Vec<_> = laps.figures("join").into_iter().map(|(name, took)| format!("{name} {took}")).collect();
+        assert_eq!(figures, ["join 30.00ms", "join.connect 10.00ms", "join.held 20.00ms"]);
     }
 
     #[test]

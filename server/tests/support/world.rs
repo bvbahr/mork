@@ -21,7 +21,7 @@ use mork_core::world::block::MorkBlockId;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use mork_server::stats::ServerStats;
-use mork_test_support::wall::{HangGuard, Kbit, Spread, Stopwatch, Wall, report};
+use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
 use super::{PeakRate, ScriptedClient, busiest, start_server_with, wait_for};
 
@@ -167,23 +167,42 @@ pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_dista
     all_drawn(players, "the view distances to open")
 }
 
+/// A step of a wait, named, and whether the view's world shows it done.
+type Step = (&'static str, fn(&MorkWorldStats) -> bool);
+
+/// The steps of a view distance opening, after the session that holds it is begun, each ending at
+/// the first pump that sees it done: the first of its chunks held, all of them held, and all of them
+/// meshed, which is the view drawn. Meshing starts with the first chunk held, so the last step is
+/// only what meshing has left once the last chunk arrives.
+const OPENING: [Step; 3] = [
+    ("first_held", |world| world.view_distance_resident > 0),
+    ("held", |world| world.view_distance_chunks > 0 && world.view_distance_resident == world.view_distance_chunks),
+    ("meshed", |world| world.view_distance_chunks > 0 && is_drawn(world)),
+];
+
 /// Enters the server at `address` as `joining`, opens `view` and pumps it, and `idle`, until the view
-/// distance is drawn: how long that took from the start of the join.
+/// distance is drawn: how long each step took from the start of the join, the join's own
+/// (`ScriptedClient::join`), `session` beginning the view's session, and the view's opening
+/// (`OPENING`).
 pub fn join_and_open(
     address: SocketAddr,
     joining: &mut ScriptedClient,
     idle: &mut [ScriptedClient],
     view: View,
-) -> Wall {
+) -> Laps {
     let (spec, start, view_distance) = view;
-    let mut guard = HangGuard::start();
-    joining.enter(address);
+    let mut laps = joining.enter(address);
     joining.begin_world(&spec);
     joining.look_from(start, view_distance);
+    laps.lap("session");
+    let (mut guard, mut steps) = (HangGuard::start(), OPENING.iter().peekable());
     loop {
         let world = joining.view().world;
-        if world.view_distance_chunks > 0 && is_drawn(&world) {
-            return guard.wall();
+        while let Some(&(step, _)) = steps.next_if(|(_, done)| done(&world)) {
+            laps.lap(step);
+        }
+        if steps.peek().is_none() {
+            return laps;
         }
         guard.saw(drawn(&world));
         guard.check("the view distance to open");
@@ -336,9 +355,10 @@ impl<'a> Crowd<'a> {
     }
 
     /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`: how
-    /// long that took. The answers a tick may start are shared among the clients that want them, not
-    /// among those that have a seat (D-GMUQHCL2EVCVVUDV), so it opens as a lone client would.
-    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Wall {
+    /// long each step took (`join_and_open`). The answers a tick may start are shared among the
+    /// clients that want them, not among those that have a seat (D-GMUQHCL2EVCVVUDV), so it opens as
+    /// a lone client would.
+    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Laps {
         join_and_open(self.server.local_addr(), joining, &mut self.players, view)
     }
 
@@ -487,33 +507,38 @@ impl Viewer {
     }
 
     /// Joins, alone, and stands until the view distance is drawn: join to playable, as one client has
-    /// it (D-CBCY4M2MH23FPM7A).
+    /// it (D-CBCY4M2MH23FPM7A), in the join's steps (`ScriptedClient::join`), then `stepping` until
+    /// the player steps, `session` beginning the view's session, `near` until its near part is drawn
+    /// and `meshed` until the rest is.
     pub fn join(&mut self, server: &Server) {
         let (spec, start, view_distance) = self.view;
-        let joining = Stopwatch::start();
         let client = &mut self.client;
-        client.enter(server.local_addr());
+        let mut laps = client.enter(server.local_addr());
         client.stepping();
+        laps.lap("stepping");
         client.begin_world(&spec);
         client.look_from(start, view_distance);
-        let near = client.stand_until_with(
+        laps.lap("session");
+        client.stand_until_with(
             "the near part of the view distance",
             |view| (view.world.near_meshed.into(), view.world.near_chunks.into()),
             |view| view.world.near_chunks > 0 && view.world.near_meshed == view.world.near_chunks,
         );
+        laps.lap("near");
         client.stand_until_with(
             "the first view distance",
             |view| drawn(&view.world),
             |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world),
         );
-        joining.wall().report("viewer.join_to_playable");
-        near.report("viewer.near_drawn");
+        laps.lap("meshed");
+        laps.report("viewer.join_to_playable");
         self.joined();
     }
 
     /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency,
     /// if it sent any while the view distance arrived, its pump's CPU over that time, and the session
-    /// the view distance takes.
+    /// the view distance takes; and the workers' CPU on every job so far, with their jobs and counts
+    /// printed, which say how much of the view's opening was the workers' and what it asked of them.
     pub fn joined(&mut self) {
         let (spec, ..) = self.view;
         let client = &mut self.client;
@@ -525,7 +550,17 @@ impl Viewer {
         report("viewer.session.tables_bytes", Tables::bytes(&spec).expect("the spec is accepted"), "bytes");
         let pump = client.pump_timing();
         report("viewer.join.pump.p99_high", pump.p99_high_us, "us");
-        println!("viewer join: pump {pump}");
+        let (jobs, _) = client.worker_timings();
+        report("viewer.join.workers.cpu", jobs.total().as_micros(), "us");
+        let (world, workers) = {
+            let view = client.view();
+            (view.world, view.workers)
+        };
+        println!(
+            "viewer join: pump {pump}; mesh jobs {}; column jobs {}; {world:?}; {workers:?}",
+            client.mesh_timing(),
+            client.column_timing()
+        );
     }
 
     /// The view distance walked in a straight line, `WALKED_CHUNKS` chunks of `FRAMES_PER_CHUNK`
