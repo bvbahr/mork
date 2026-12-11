@@ -347,3 +347,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: review 35's measured suite run at 49fa6f2b: 86 s of 120, lock held exclusively, other processes 0.4 % CPU, governor powersave. Step 6's merge CI 48683667464 was cancelled by the next push; 48685072022 at a18a0709 holds it
 - 2026-12-11 drive: main green at a18a0709 (CI 48685072022, linux and windows), which holds test-shape step 6's merge
 - 2026-12-11 drive: merged fix/review-35 (review-fix merge, not counted; merge 0 of 3 since the review at a18a0709); check 34 s, suite 86 s. Night's PLAN:179 bench cite (F2) and night STATE's Next and hand line (F10) go with task/check's merge
+- 2026-12-11 drive: task/roof-phase merged at c26fbc9b, merge 1 of 3 since the review at a18a0709

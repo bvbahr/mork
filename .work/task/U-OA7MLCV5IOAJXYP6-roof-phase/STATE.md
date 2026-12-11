@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -46,11 +46,11 @@ The criteria hold for the roof (Evidence); the lead's review, then finalize. The
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done, the roof's four rates and its ticks judged in the measured world scenario on the reference machine, all within budget (burst 452 to 608 of 8,000, steady 84 to 86 of 256 kbit/s). Gap: the roof's tick CPU p95 is 4.5 to 4.9 ms of the 8 ms budget there, under the laying desk's doubled edits a tick (`support::LAYING_DESK_FACTOR`), the most of any phase but the desk's own (7.1 ms); watched by the daily run, no backlog item, as it holds.
-- [ ] backlog: `scenarios` cannot be judged on main: `frame-unsynced`'s `resident` (and `gpu-memory`) are read from the client's `window:` line (tools/harness/src/trial/logs.rs, `Kpi::Resident`), which a whole-visit frame-unsynced run does not print; every whole run so far broke there (20261211T073327Z, 074106Z, 074749Z). A defect on main from test-shape's step 6 (the review's "frame-unsynced judges resident, gpu-memory"); the lead's to file or fix.
-- [ ] backlog: `join` breaks on the reference machine, `viewer.join_to_playable` 5.38 to 5.51 s against 5 s in all four world runs today (this branch's two, the other worker's two), the viewer joining among the seven-player crowd; the owner's call whether the scenario's join or the budget is wrong (D-CBCY4M2MH23FPM7A says a slice that finds a join number wrong proposes a change).
-- [ ] backlog: `roof.<link>.burst` is the mean rate over the roof's settle (its bytes over the 3 s until the client settled), held to the 8,000 kbit/s burst ceiling with 13 to 17 times headroom, so the budget would catch only a gross regression; and as one sample a run, compared at 10 % in the store (`compared_as`, kbit/s), it may flag noise between runs. Whether it should be a peak over windows, as the crowd's and the viewer's bursts are, or compared looser, is open.
-- [ ] decision: the roof's figures are named by its phase (`roof.<link>.burst`, `.steady`), as every scenario figure is (`<phase>.<figure>`), not `world.roof.<link>.*`; the slice's PLAN (risks) and STATE (Harvest) name the old ones and call the rates unjudged, the lead's to update on main.
+- [x] perf: done, the roof's four rates and its ticks judged in the measured world scenario on the reference machine, all within budget (burst 452 to 608 of 8,000, steady 84 to 86 of 256 kbit/s). Gap: the roof's tick CPU p95 is 4.5 to 4.9 ms of the 8 ms budget there, under the laying desk's doubled edits a tick (`support::LAYING_DESK_FACTOR`), the most of any phase but the desk's own (7.1 ms); watched by the daily run, no backlog item, as it holds.
+- [x] backlog: `scenarios` cannot be judged on main: `frame-unsynced`'s `resident` (and `gpu-memory`) are read from the client's `window:` line (tools/harness/src/trial/logs.rs, `Kpi::Resident`), which a whole-visit frame-unsynced run does not print; every whole run so far broke there (20261211T073327Z, 074106Z, 074749Z). A defect on main from test-shape's step 6 (the review's "frame-unsynced judges resident, gpu-memory"); the lead's to file or fix. → being fixed on slice/test-shape's step 6 branch (U-ZNOMEY6DKQTPHO2G)
+- [x] backlog: `join` breaks on the reference machine, `viewer.join_to_playable` 5.38 to 5.51 s against 5 s in all four world runs today (this branch's two, the other worker's two), the viewer joining among the seven-player crowd; the owner's call whether the scenario's join or the budget is wrong (D-CBCY4M2MH23FPM7A says a slice that finds a join number wrong proposes a change). → asked of the owner on drive-calls/2026-12-11-scenario-breaches (join), held on slice/test-shape
+- [x] backlog: `roof.<link>.burst` is the mean rate over the roof's settle (its bytes over the 3 s until the client settled), held to the 8,000 kbit/s burst ceiling with 13 to 17 times headroom, so the budget would catch only a gross regression; and as one sample a run, compared at 10 % in the store (`compared_as`, kbit/s), it may flag noise between runs. Whether it should be a peak over windows, as the crowd's and the viewer's bursts are, or compared looser, is open. → B-JSKIPV35F4COEEVF
+- [x] decision: the roof's figures are named by its phase (`roof.<link>.burst`, `.steady`), as every scenario figure is (`<phase>.<figure>`), not `world.roof.<link>.*`; the slice's PLAN (risks) and STATE (Harvest) name the old ones and call the rates unjudged, the lead's to update on main. → a naming convention the code already keeps, no record; the slice's names updated by its step 6 worker
 
 ## Log
 - 2026-12-11 initialized
@@ -58,3 +58,5 @@ The criteria hold for the roof (Evidence); the lead's review, then finalize. The
 - 2026-12-11 253be133: the roof a phase of `scenario::world` and of its suite tests; trials.json's world.burst and world.steady hold its four rates
 - 2026-12-11 measured on the reference machine: `scenarios` broke on frame-unsynced's resident (not the roof's); `scenario-world` judged the roof within every budget, the run failed on the shared world's join
 - 2026-12-11 the review's fixes: `roof::World` owns its server and its `Link`, which names its phase; servers.txt's reason for `scenario::world`, scenarios.sh's and support::world's headers name the roof's worlds; the harness test holds a two-part phase
+- 2026-12-11 merged c26fbc9b after pi review (0 Must, 2 Should, 5 Nit, all fixed at 04ed0ed6); criterion 2 met in substance: the reference machine's scenario-world run judged the roof in budget, its verdict failed on join only (owner's sheet); check passed every step, 90 s of 60 at load 40; test green
+- 2026-12-11 phase execute → finalize
