@@ -398,3 +398,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: overarching review 39 merged (3a8cfb16..1b5fd1c1; 0 Must, 5 Should, 5 Nit; the suite measured 136 s of 151 on deb19); task/review-39-fixes (U-NGDWPIRD24LY27MK) opened; finding 4 put on the ts-content sheet
 - 2026-12-11 drive: slice/limits' reference trials at 85ccf750cb merged (records only): all held and compared with the owner's desktop; limits proposed and held for the owner
 - 2026-12-11 drive: limits proposal put on drive-calls/2026-12-11-limits-set (pi-checked, revised); task/cull-judged (U-7GX2YB3WF5RSG6WP) opened
+- 2026-12-11 drive: task/cull-judged merged and closed: on the reference machine the sector cull's terrain-cull p99 fell from 1,904..2,079 to 1,296..1,343 µs and terrain-upload's max stayed under 3 ms in every slice run (two of three base runs over); shots match; B-5BSNA24YH4RO4SWN dropped (terrain-pages p99 63..70 µs)
