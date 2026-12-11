@@ -3,8 +3,9 @@ use serde::Deserialize;
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
     MAX_THREADS, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting, held_key,
-    key_code, reach_chunks, validate_entry_key, within,
+    key_code, reach_chunks, validate_entry_key, validate_player_text, within,
 };
+use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
 use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
@@ -253,6 +254,8 @@ pub struct ControlsContent {
     pub debug_text_key: String,
     /// The key that writes a profile of the recent frames to the player's folder, by name.
     pub profile_key: String,
+    /// The key that opens and closes the devtools panel, by name, while `devtools.enabled`.
+    pub devtools_key: String,
     /// How the mouse turns the player while the window holds the pointer.
     pub mouse: MouseContent,
 }
@@ -293,9 +296,14 @@ impl ControlsContent {
         key_code(&self.profile_key).expect("the content check named only keys")
     }
 
+    /// The code of the key that opens and closes the devtools panel.
+    pub fn devtools_key_code(&self) -> u32 {
+        key_code(&self.devtools_key).expect("the content check named only keys")
+    }
+
     /// Every key is a key, none does two things and none is one the client holds for the walk or the
-    /// pointer (`HELD_KEYS`): a key the client takes for the debug text or a profile reaches nothing
-    /// else.
+    /// pointer (`HELD_KEYS`): a key the client takes for the debug text, a profile or the devtools
+    /// reaches nothing else.
     fn validate_keys(&self) -> Result<(), String> {
         let keys = &self.kit_slot_keys;
         between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
@@ -303,6 +311,7 @@ impl ControlsContent {
         let controls = [
             ("controls.debug_text_key".to_owned(), &self.debug_text_key),
             ("controls.profile_key".to_owned(), &self.profile_key),
+            ("controls.devtools_key".to_owned(), &self.devtools_key),
         ];
         let named: Vec<(String, &String)> = slots.chain(controls).collect();
         for (at, (control, name)) in named.iter().enumerate() {
@@ -506,6 +515,70 @@ pub struct MorkDebugText {
     pub profile_shown_ms: u32,
 }
 
+/// The most tools the devtools panel lists: the client keeps a fixed table of them in its view model.
+pub const MAX_DEVTOOLS: usize = 16;
+/// The room the client keeps for a tool's id, its NUL included.
+pub const MORK_DEVTOOL_ID_BYTES: usize = 32;
+
+/// What a devtool drives: a mechanism the engine has, which the server admits or denies. The game's
+/// words for it are the tool's.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DevtoolMechanism {
+    /// The `fly` movement mode.
+    Fly,
+}
+
+impl DevtoolMechanism {
+    /// The movement mode the tool asks for while it is on.
+    pub fn mode(self) -> MorkMovementMode {
+        match self {
+            Self::Fly => MorkMovementMode::Fly,
+        }
+    }
+}
+
+/// A tool of the devtools panel.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DevtoolContent {
+    /// How the UI script names the tool in its intent: lowercase letters, digits and underscores.
+    pub id: String,
+    /// What the panel calls it.
+    pub words: String,
+    pub mechanism: DevtoolMechanism,
+}
+
+/// The devtools panel: whether its key opens it, and the tools it lists, in its order. Showing the
+/// panel grants nothing: the server admits each mechanism or not (`devtools.grant` in its content).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DevtoolsContent {
+    pub enabled: bool,
+    pub tools: Vec<DevtoolContent>,
+}
+
+impl DevtoolsContent {
+    fn validate(&self) -> Result<(), String> {
+        between("the tools of devtools.tools", self.tools.len(), 0, MAX_DEVTOOLS)?;
+        for (at, tool) in self.tools.iter().enumerate() {
+            let id = &tool.id;
+            let id_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+            if id.is_empty() || id.len() >= MORK_DEVTOOL_ID_BYTES || !id.chars().all(id_char) {
+                return Err(format!(
+                    "devtools.tools[{at}].id {id:?} is not 1..{MORK_DEVTOOL_ID_BYTES} bytes of lowercase letters, \
+                     digits and underscores"
+                ));
+            }
+            if let Some(earlier) = self.tools[..at].iter().position(|earlier| earlier.id == *id) {
+                return Err(format!("devtools.tools[{at}].id {id:?} is devtools.tools[{earlier}]'s already"));
+            }
+            validate_player_text(&format!("devtools.tools[{at}].words"), &tool.words)?;
+        }
+        Ok(())
+    }
+}
+
 /// `client.json`: how this client runs (threads, window, what a visit asks for). Local: no server
 /// depends on it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -522,6 +595,7 @@ pub struct ClientContent {
     pub pump: MorkPumpLimits,
     pub profiling: MorkProfiling,
     pub debug_text: DebugTextContent,
+    pub devtools: DevtoolsContent,
     /// The most the content block may take, in KiB: content whose block is larger is content this
     /// client cannot run. A server's content may name more and larger kinds than the client's own,
     /// so it leaves room past the block of the client's own content.
@@ -579,6 +653,7 @@ impl Content for ClientContent {
         )?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
         self.controls.validate_keys()?;
+        self.devtools.validate()?;
         if let Some(kind) = &self.world.actor_kind {
             validate_entry_key("world.actor_kind", kind)?;
         }
@@ -659,13 +734,14 @@ mod tests {
                            "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200}},
                            "mesh_pages_per_column": [4, 2, 1]}},
                 "controls": {{"full_turn_ms": 2850, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
-                              "debug_text_key": "F3", "profile_key": "F9",
+                              "debug_text_key": "F3", "profile_key": "F9", "devtools_key": "F12",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
                 "profiling": {{"frames_kept": 2, "window_ms": 1000, "profiles_kept": 1}},
                 "debug_text": {{"cycle": ["state-and-figures", "hidden"], "play_start": "state-and-figures",
                                 "scripted_start": "state", "redraw_ms": 250, "profile_shown_ms": 5000}},
+                "devtools": {{"enabled": true, "tools": []}},
                 "content_block_budget_kib": 1024, "content_cache_entries": 4}}"#
         ))
     }
@@ -783,6 +859,56 @@ mod tests {
         let names = (b'0'..=b'9').chain(b'A'..=b'Z').map(|byte| char::from(byte).to_string());
         let function_keys = (1..=12).map(|number| format!("F{number}"));
         assert!(names.chain(function_keys).all(|name| key_code(&name) != Some(escape)), "no name is Escape's");
+    }
+
+    #[test]
+    fn the_devtools_key_is_a_key_no_other_control_has() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        assert_eq!(base.controls.devtools_key_code(), 301, "F12");
+        let keyed = |devtools_key: &str| {
+            let controls = ControlsContent { devtools_key: devtools_key.to_owned(), ..base.controls.clone() };
+            ClientContent { controls, ..base.clone() }.validate()
+        };
+        assert_eq!(keyed("F11"), Ok(()));
+        assert_eq!(keyed("F3"), Err("controls.devtools_key \"F3\" is controls.debug_text_key's already".into()));
+        assert_eq!(keyed("Space"), Err(format!("controls.devtools_key \"Space\" is no key: a key is {KEY_NAMES}")));
+        assert_eq!(keyed("W"), Err("controls.devtools_key \"W\" is the walk's already".into()));
+    }
+
+    #[test]
+    fn the_devtools_are_a_bounded_list_of_tools_each_named_once_in_words_a_player_reads() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let flight = DevtoolContent { id: "flight".into(), words: "Flight".into(), mechanism: DevtoolMechanism::Fly };
+        assert!(base.devtools.enabled, "on until BETA");
+        assert_eq!(base.devtools.tools, [flight.clone()], "the base's flight, in its words");
+        let listed = |tools: Vec<DevtoolContent>| {
+            ClientContent { devtools: DevtoolsContent { tools, ..base.devtools.clone() }, ..base.clone() }.validate()
+        };
+        let named = |id: &str| DevtoolContent { id: id.to_owned(), ..flight.clone() };
+        assert_eq!(listed(vec![]), Ok(()), "a panel may list nothing");
+        assert_eq!(listed(vec![named("a"), named("b_2")]), Ok(()), "two tools may drive one mechanism");
+        let ids = (0..MAX_DEVTOOLS).map(|at| named(&format!("t{at}")));
+        assert_eq!(listed(ids.clone().collect()), Ok(()));
+        assert_eq!(
+            listed(ids.chain([named("past")]).collect()),
+            Err(format!("the tools of devtools.tools 17 is outside 0..={MAX_DEVTOOLS}"))
+        );
+        assert_eq!(
+            listed(vec![named("a"), named("a")]),
+            Err("devtools.tools[1].id \"a\" is devtools.tools[0]'s already".into())
+        );
+        for id in ["", "Flight", "fly-through", "fly through", &"a".repeat(MORK_DEVTOOL_ID_BYTES)] {
+            assert!(
+                listed(vec![named(id)]).is_err_and(|why| why.starts_with("devtools.tools[0].id")),
+                "{id:?} is no tool id"
+            );
+        }
+        assert!(listed(vec![named(&"a".repeat(MORK_DEVTOOL_ID_BYTES - 1))]).is_ok());
+        let worded = |words: &str| listed(vec![DevtoolContent { words: words.to_owned(), ..flight.clone() }]);
+        assert!(worded("Vol libre").is_ok());
+        assert!(worded("").is_err() && worded("Fl\night").is_err());
+        let unknown = r#"{"id": "dig", "words": "Dig", "mechanism": "dig"}"#;
+        assert!(serde_json::from_str::<DevtoolContent>(unknown).is_err(), "a mechanism the engine lacks is refused");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 --!strict
 -- What the client gives a UI script and takes back: the view model `ui` is passed, the intents a
--- button emits, and the tree `ui` returns. A script takes its types from here with
+-- button or toggle emits, and the tree `ui` returns. A script takes its types from here with
 --     local types = require("@mork/types")
 -- The client's `require` gives back an empty table: the types are for luau-analyze, which fails a
 -- script that reads the view model or builds a node otherwise.
@@ -20,6 +20,25 @@ export type Decline = "protocol-digest" | "worldgen-version" | "server-full" | "
 -- engine, the engine gave an error for what the content asks of it, or it did not start for
 -- another reason.
 export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core-not-started" | "cache-unusable"
+-- Why the server does not let the player use a tool: it grants its mode to no player of their
+-- standing (devtools.grant), or the player's kind cannot move so.
+export type Denial = "not-granted" | "kind-cannot"
+
+-- A tool of the devtools panel, as content names it (client.devtools): its id, which a "tool" intent
+-- names, and its words; whether the player moves in its mode now; and whether the server lets them,
+-- or why not.
+export type Tool = {
+    id: string,
+    words: string,
+    on: boolean,
+    usable: boolean,
+    denied: Denial?,
+}
+
+-- The devtools panel, while the player has it open: content's tools, in content's order.
+export type Devtools = {
+    tools: {Tool},
+}
 
 export type ViewModel = {
     stage: Stage,
@@ -43,10 +62,13 @@ export type ViewModel = {
     startReason: string?,
     playerFolder: string?,
     startResult: number?,
+    -- The devtools panel, while the player has it open as they play; nil otherwise.
+    devtools: Devtools?,
     revision: number,
 }
 
-export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"} | {verb: "known-server"} | {verb: "forget"} | {verb: "back"}
+-- A "tool" intent asks for the tool its id names to be switched on or off.
+export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"} | {verb: "known-server"} | {verb: "forget"} | {verb: "back"} | {verb: "tool", tool: string}
 
 -- A point of the screen, from 0 to 1 across and down.
 export type Anchor = {number}
@@ -56,6 +78,7 @@ export type Node =
     {tag: "window", title: string, id: string?, anchor: Anchor?, offset: Size?, size: Size?, children: {Node | false}?}
     | {tag: "text", text: string, wrap: number?}
     | {tag: "button", id: string?, label: string, onClick: Intent?, disabled: boolean?}
+    | {tag: "toggle", id: string?, label: string, on: boolean?, onClick: Intent?, disabled: boolean?}
     | {tag: "row", children: {Node | false}?}
     | {tag: "separator"}
     | {tag: "space", height: number?}

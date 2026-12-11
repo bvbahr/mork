@@ -113,6 +113,8 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
+    /* The mode the player moves in as last said (say_mode). */
+    MorkMovementMode mode_said;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
     Turn asked_turn;
     /* Whether the pointer was asked for and is not held yet, since when (now_ms), and whether its
@@ -219,7 +221,7 @@ static void init(void)
     display_report();
     gpu_timer_init();
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
-    if (!ui_window_open(&app.ui, &app.options)) {
+    if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
         app.ui_failed = true;
         sapp_quit();
         return;
@@ -464,7 +466,7 @@ static const struct {
     { MorkHeldKey_A, WALK_LEFT },         { MorkHeldKey_D, WALK_RIGHT },
     { MorkHeldKey_Left, WALK_TURN_LEFT }, { MorkHeldKey_Right, WALK_TURN_RIGHT },
     { MorkHeldKey_Up, WALK_PITCH_UP },    { MorkHeldKey_Down, WALK_PITCH_DOWN },
-    { MorkHeldKey_Space, WALK_JUMP },
+    { MorkHeldKey_Space, WALK_JUMP },     { MorkHeldKey_LeftShift, WALK_DESCEND },
 };
 static_assert(sizeof KEYS / sizeof KEYS[0] + 1 == MORK_HELD_KEYS,
               "the walk and the pointer hold every key the core says the client holds");
@@ -472,7 +474,8 @@ static_assert((int)MorkHeldKey_W == SAPP_KEYCODE_W && (int)MorkHeldKey_A == SAPP
                   && (int)MorkHeldKey_S == SAPP_KEYCODE_S && (int)MorkHeldKey_D == SAPP_KEYCODE_D
                   && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT
                   && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP
-                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE,
+                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE
+                  && (int)MorkHeldKey_LeftShift == SAPP_KEYCODE_LEFT_SHIFT,
               "the held keys' codes are sokol's");
 
 static void walk_event(const sapp_event *event)
@@ -551,11 +554,12 @@ static bool pointer_event(const sapp_event *event)
     }
 }
 
-/* A screen with buttons takes the pointer back from the world in a run for play: the player needs it
-   to press them, and the clicks go to the screen, so none takes it again while it is up. */
+/* A screen with controls, or the devtools panel, takes the pointer back from the world in a run for
+   play: the player needs it to press them, and the clicks go to the screen, so none takes it again
+   while it is up. */
 static void free_pointer_for_ui(void)
 {
-    if (for_play() && app.ui.rendered.interactive) {
+    if (for_play() && ui_window_holds_input(&app.ui)) {
         free_pointer();
     }
 }
@@ -820,14 +824,15 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
    it shows: the frame the click lands on is one its window has stood still for. */
 static bool save_ui_shot(void)
 {
-    const char *stage = UI_STAGE_NAMES[app.ui.model.stage];
+    char name[SHOT_PATH_CAPACITY];
+    ui_window_shot_name(&app.ui, name, sizeof name);
     char path[SHOT_PATH_CAPACITY];
-    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.ui_shots_dir, stage);
+    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.ui_shots_dir, name);
     if (written < 0 || (size_t)written >= sizeof path || !shot_save(path, sapp_width(), sapp_height())) {
-        fprintf(stderr, "the shot of the UI at %s failed\n", stage);
+        fprintf(stderr, "the shot of the UI at %s failed\n", name);
         return false;
     }
-    printf("shot: ui %s\n", stage);
+    printf("shot: ui %s\n", name);
     return true;
 }
 
@@ -894,10 +899,37 @@ static bool shown(void)
     return visit_done(&app.visit) && viewpoints_flown && ui_window_settled(&app.ui);
 }
 
-/* What the player asked for through the UI. */
-static void act(UiIntent intent)
+/* The movement modes as the log names them. */
+static const char *const MODE_NAMES[MORK_MOVEMENT_MODES] = {
+    [MorkMovementMode_Walk] = "walk",
+    [MorkMovementMode_Fly] = "fly",
+};
+
+/* Asks the server to move the player in the mode of the devtool at `tool` in content's list, or
+   to walk again when they already move in it. */
+static void ask_tool(uint8_t tool, const MorkView *view)
 {
-    switch (intent) {
+    const MorkDevtool *asked = &app.settings.devtools.tools[tool];
+    MorkMovementMode mode = view->player.mode == asked->mode ? MorkMovementMode_Walk : asked->mode;
+    printf("devtools: %s asks for mode %s\n", asked->id, MODE_NAMES[mode]);
+    fflush(stdout);
+    walk_mode(&app.walk, mode);
+}
+
+/* Says when the server moves the player in another mode, as it grants one asked for. */
+static void say_mode(const MorkView *view)
+{
+    if (view->player.mode != app.mode_said) {
+        app.mode_said = view->player.mode;
+        printf("movement: mode %s\n", MODE_NAMES[app.mode_said]);
+        fflush(stdout);
+    }
+}
+
+/* What the player asked for through the UI; `view` is nullptr when the core did not start. */
+static void act(UiAsk ask, const MorkView *view)
+{
+    switch (ask.intent) {
     case UI_INTENT_RETRY:
         if (visit_can_retry(&app.visit)) {
             visit_retry(&app.visit);
@@ -921,6 +953,11 @@ static void act(UiIntent intent)
         break;
     case UI_INTENT_BACK:
         ui_window_show_known_server(&app.ui, false);
+        break;
+    case UI_INTENT_TOOL:
+        if (view != nullptr) {
+            ask_tool(ask.tool, view);
+        }
         break;
     case UI_INTENT_NONE:
         break;
@@ -981,9 +1018,9 @@ static void event(const sapp_event *event)
         }
         return;
     }
-    /* The UI takes input only while a screen with buttons is up; otherwise every event is the
-       walk's. A key let go while the UI has the input still reaches the walk, so a key held
-       when a screen came up does not stay held. */
+    /* The UI takes the devtools key, and input only while a screen with controls or the devtools
+       panel is up; otherwise every event is the walk's. A key let go while the UI has the input
+       still reaches the walk, so a key held when a screen came up does not stay held. */
     if (ui_window_event(&app.ui, event)) {
         if (event->type == SAPP_EVENTTYPE_KEY_UP) {
             walk_event(event);
@@ -1030,8 +1067,9 @@ static void take_shots(int32_t viewpoint_ended)
    letterbox's colour, until the player quits: it is all they may ask for, as there is no visit. */
 static void not_started_frame(void)
 {
-    if (ui_window_update(&app.ui, nullptr, nullptr) == UI_INTENT_QUIT) {
-        act(UI_INTENT_QUIT);
+    UiAsk asked = ui_window_update(&app.ui, nullptr, nullptr, nullptr);
+    if (asked.intent == UI_INTENT_QUIT) {
+        act(asked, nullptr);
     }
     ui_window_flush(&app.ui);
     const float *letterbox = app.settings.view.letterbox_colour;
@@ -1162,7 +1200,8 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
-    act(ui_window_update(&app.ui, core, &app.visit));
+    say_mode(view);
+    act(ui_window_update(&app.ui, core, &app.visit, view), view);
     free_pointer_for_ui();
     watch_pointer();
 

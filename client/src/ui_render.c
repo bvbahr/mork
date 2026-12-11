@@ -73,6 +73,13 @@ void ui_render_style(const MorkUiLook *look)
     colours[ImGuiCol_ScrollbarGrab] = style_colour(parts->scrollbar_grab);
     colours[ImGuiCol_ScrollbarGrabHovered] = style_colour(parts->scrollbar_grab_hovered);
     colours[ImGuiCol_ScrollbarGrabActive] = style_colour(parts->scrollbar_grab_pressed);
+    /* A frame is Dear ImGui's box behind a checkbox, which a toggle node is, and the client draws
+       no other framed widget. */
+    colours[ImGuiCol_FrameBg] = style_colour(parts->toggle);
+    colours[ImGuiCol_FrameBgHovered] = style_colour(parts->toggle_hovered);
+    colours[ImGuiCol_FrameBgActive] = style_colour(parts->toggle_pressed);
+    colours[ImGuiCol_CheckMark] = style_colour(parts->toggle_mark);
+    colours[ImGuiCol_NavCursor] = style_colour(parts->keyboard_cursor);
     style->DisabledAlpha = look->disabled_opacity;
 }
 
@@ -81,6 +88,8 @@ bool ui_render_configure(const MorkUiLook *look)
     ImGuiIO *io = igGetIO();
     io->IniFilename = nullptr;
     io->LogFilename = nullptr;
+    /* Arrows and Tab move between a window's controls, and Space or Enter presses one. */
+    io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     /* Dear ImGui copies the list when the font is added. */
     ImWchar excluded[2 * (UI_GLYPH_RANGES + 1) + 1];
     exclude_the_rest(excluded);
@@ -212,7 +221,7 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
         UiRendered *rendered = &pass->rendered;
         rendered->interactive = true;
         if (clicked) {
-            rendered->intent = cmd->intent;
+            rendered->asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
         }
         /* A window is laid out unseen on the frame it appears, where nothing can be pressed and
            its buttons are not yet where they will be. */
@@ -224,6 +233,27 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
         rendered->pressable[cmd->intent] = true;
         rendered->at[cmd->intent][0] = (min.x + max.x) * 0.5f;
         rendered->at[cmd->intent][1] = (min.y + max.y) * 0.5f;
+    }
+}
+
+/* A toggle shows whether it is on as the script says, not as the press changes it: the press asks
+   for its intent, and the client's answer comes back as the script's next tree. */
+static void draw_toggle(Pass *pass, const UiDrawCmd *cmd)
+{
+    char label[UI_LIST_MAX_LABEL + 8];
+    snprintf(label, sizeof label, "%.*s###t", (int)cmd->length, cmd_text(pass, cmd));
+    bool disabled = pass->disabled || (cmd->flags & UI_DRAW_DISABLED);
+    bool on = cmd->flags & UI_DRAW_ON;
+    igPushIDPtr((const void *)(uintptr_t)cmd->id);
+    igBeginDisabled(disabled);
+    bool pressed = igCheckbox(label, &on);
+    igEndDisabled();
+    igPopID();
+    if (!disabled) {
+        pass->rendered.interactive = true;
+        if (pressed) {
+            pass->rendered.asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
+        }
     }
 }
 
@@ -267,6 +297,9 @@ UiRendered ui_render(const UiHostView *view, const MorkUiLook *look)
             break;
         case UI_DRAW_BUTTON:
             draw_button(&pass, cmd);
+            break;
+        case UI_DRAW_TOGGLE:
+            draw_toggle(&pass, cmd);
             break;
         case UI_DRAW_BAD:
             draw_error_text(look, cmd_text(&pass, cmd), cmd_text(&pass, cmd) + cmd->length);

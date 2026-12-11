@@ -138,8 +138,9 @@ pub struct UiColourContent {
 /// separator node draws; its title bar, and that of the window the player last used; a button at
 /// rest, under the pointer and held down; the grip that resizes a window the script sized, likewise;
 /// the edge of such a window, which resizes it too, under the pointer and held down (at rest it is
-/// the border); and the scrollbar of a sized window whose contents overflow it, its track and its grip at rest,
-/// under the pointer and held down.
+/// the border); the scrollbar of a sized window whose contents overflow it, its track and its grip at rest,
+/// under the pointer and held down; a toggle's box at rest, under the pointer and held down, and the
+/// mark in it while it is on; and the cursor the keyboard moves from one control to the next.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WindowColoursContent {
@@ -160,11 +161,16 @@ pub struct WindowColoursContent {
     pub scrollbar_grab: UiColourContent,
     pub scrollbar_grab_hovered: UiColourContent,
     pub scrollbar_grab_pressed: UiColourContent,
+    pub toggle: UiColourContent,
+    pub toggle_hovered: UiColourContent,
+    pub toggle_pressed: UiColourContent,
+    pub toggle_mark: UiColourContent,
+    pub keyboard_cursor: UiColourContent,
 }
 
 impl WindowColoursContent {
     /// Each part's name, as its key in the file, and its colour.
-    pub fn named(&self) -> [(&'static str, UiColourContent); 17] {
+    pub fn named(&self) -> [(&'static str, UiColourContent); 22] {
         [
             ("text", self.text),
             ("border", self.border),
@@ -183,6 +189,11 @@ impl WindowColoursContent {
             ("scrollbar_grab", self.scrollbar_grab),
             ("scrollbar_grab_hovered", self.scrollbar_grab_hovered),
             ("scrollbar_grab_pressed", self.scrollbar_grab_pressed),
+            ("toggle", self.toggle),
+            ("toggle_hovered", self.toggle_hovered),
+            ("toggle_pressed", self.toggle_pressed),
+            ("toggle_mark", self.toggle_mark),
+            ("keyboard_cursor", self.keyboard_cursor),
         ]
     }
 }

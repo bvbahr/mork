@@ -38,6 +38,11 @@ local edge = { colour: [110, 110, 128], opacity_percent: 50 };
     scrollbar_grab: opaque([79, 79, 79]),
     scrollbar_grab_hovered: opaque([105, 105, 105]),
     scrollbar_grab_pressed: opaque([130, 130, 130]),
+    toggle: { colour: [41, 74, 122], opacity_percent: 54 },
+    toggle_hovered: { colour: blue, opacity_percent: 40 },
+    toggle_pressed: { colour: blue, opacity_percent: 67 },
+    toggle_mark: opaque(blue),
+    keyboard_cursor: opaque(blue),
   },
   disabled_opacity_percent: 60,
 }

@@ -7,10 +7,11 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, CrosshairContent, MS_PER_SECOND, MorkDebugText, MorkProfiling, MorkPumpLimits,
-    MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent, UiLookContent, ViewContent,
-    WindowColoursContent,
+    ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND, MorkDebugText,
+    MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent,
+    UiLookContent, ViewContent, WindowColoursContent,
 };
+use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::Decline;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
@@ -41,9 +42,11 @@ pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 pub const MORK_MAX_KIT_SLOTS: usize = 9;
 pub const MORK_DEBUG_LEVELS: usize = 6;
+pub const MORK_MAX_DEVTOOLS: usize = 16;
+pub const MORK_DEVTOOL_ID_BYTES: usize = 32;
 /// How many keys the client holds for its own controls (`MorkHeldKey`): the walk's table of them and
 /// the key that frees the pointer are as many.
-pub const MORK_HELD_KEYS: usize = 10;
+pub const MORK_HELD_KEYS: usize = 11;
 /// The `why` a content call that reads or writes the content cache must hold, when not null: the reason
 /// of a failure and, whole, what the cache could not tidy (`mork_core_content_seed`).
 pub const MORK_CACHE_WHY_BYTES: usize = 16384;
@@ -65,6 +68,8 @@ const _: () = {
     assert!(MORK_CROSSHAIR_GLYPH_BYTES == mork_core::content::MORK_CROSSHAIR_GLYPH_BYTES);
     assert!(MORK_MAX_KIT_SLOTS == mork_core::content::MAX_KIT_SLOTS);
     assert!(MORK_DEBUG_LEVELS == mork_core::content::MORK_DEBUG_LEVELS);
+    assert!(MORK_MAX_DEVTOOLS == mork_core::content::MAX_DEVTOOLS);
+    assert!(MORK_DEVTOOL_ID_BYTES == mork_core::content::MORK_DEVTOOL_ID_BYTES);
     assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
@@ -184,6 +189,9 @@ pub struct MorkSettings {
     /// has either, and the client holds neither for the walk or the pointer.
     pub debug_text_key: u32,
     pub profile_key: u32,
+    /// The key code that opens and closes the devtools panel, held to the same rules.
+    pub devtools_key: u32,
+    pub devtools: MorkDevtools,
     /// How the mouse turns the player while the window holds the pointer.
     pub mouse: MorkMouseSettings,
     pub window_width: u32,
@@ -211,6 +219,46 @@ pub struct MorkSettings {
     pub debug_text: MorkDebugText,
     /// The most entries the content cache keeps: goes into `MorkConfig::content_cache_entries`.
     pub content_cache_entries: u32,
+}
+
+/// A tool of the devtools panel (`content::DevtoolContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkDevtool {
+    /// NUL-terminated, as the UI script names it.
+    pub id: [c_char; MORK_DEVTOOL_ID_BYTES],
+    pub words: MorkText,
+    /// The movement mode the tool asks for while on: its mechanism's.
+    pub mode: MorkMovementMode,
+}
+
+/// The devtools panel (`content::DevtoolsContent`): whether its key opens it, and its first
+/// `tool_count` tools, in content's order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MorkDevtools {
+    pub enabled: u8,
+    pub tool_count: u32,
+    pub tools: [MorkDevtool; MORK_MAX_DEVTOOLS],
+}
+
+impl MorkDevtools {
+    fn from_content(content: &DevtoolsContent) -> Self {
+        let unset =
+            MorkDevtool { id: [0; MORK_DEVTOOL_ID_BYTES], words: MorkText::EMPTY, mode: MorkMovementMode::Walk };
+        let mut tools = [unset; MORK_MAX_DEVTOOLS];
+        for (tool, entry) in tools.iter_mut().zip(&content.tools) {
+            for (char, byte) in tool.id.iter_mut().zip(entry.id.bytes()) {
+                *char = c_char::from_ne_bytes([byte]);
+            }
+            (tool.words, tool.mode) = (MorkText::of(&entry.words), entry.mechanism.mode());
+        }
+        Self {
+            enabled: u8::from(content.enabled),
+            tool_count: u32::try_from(content.tools.len()).expect("the content check bounded the tools"),
+            tools,
+        }
+    }
 }
 
 /// How the mouse turns the player (`content::MouseContent`), sideways and up and down alike.
@@ -372,6 +420,8 @@ impl MorkSettings {
             kit_slot_keys: content.controls.kit_slot_key_codes(),
             debug_text_key: content.controls.debug_text_key_code(),
             profile_key: content.controls.profile_key_code(),
+            devtools_key: content.controls.devtools_key_code(),
+            devtools: MorkDevtools::from_content(&content.devtools),
             mouse: MorkMouseSettings::from_content(content.controls.mouse),
             window_width: content.window.width,
             window_height: content.window.height,
@@ -474,6 +524,11 @@ pub struct MorkWindowColours {
     pub scrollbar_grab: [f32; 4],
     pub scrollbar_grab_hovered: [f32; 4],
     pub scrollbar_grab_pressed: [f32; 4],
+    pub toggle: [f32; 4],
+    pub toggle_hovered: [f32; 4],
+    pub toggle_pressed: [f32; 4],
+    pub toggle_mark: [f32; 4],
+    pub keyboard_cursor: [f32; 4],
 }
 
 /// An opacity of the look as a fraction.
@@ -519,6 +574,11 @@ impl MorkWindowColours {
             scrollbar_grab: tint(content.scrollbar_grab),
             scrollbar_grab_hovered: tint(content.scrollbar_grab_hovered),
             scrollbar_grab_pressed: tint(content.scrollbar_grab_pressed),
+            toggle: tint(content.toggle),
+            toggle_hovered: tint(content.toggle_hovered),
+            toggle_pressed: tint(content.toggle_pressed),
+            toggle_mark: tint(content.toggle_mark),
+            keyboard_cursor: tint(content.keyboard_cursor),
         }
     }
 }

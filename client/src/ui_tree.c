@@ -15,6 +15,7 @@ const char *const UI_INTENT_VERBS[UI_INTENTS] = {
     [UI_INTENT_KNOWN_SERVER] = "known-server",
     [UI_INTENT_FORGET] = "forget",
     [UI_INTENT_BACK] = "back",
+    [UI_INTENT_TOOL] = "tool",
 };
 
 typedef struct Bytes {
@@ -25,6 +26,7 @@ typedef struct Bytes {
 typedef struct Walk {
     UiTreeBuilder *builder;
     lua_State *L;
+    const UiDevtools *devtools;
     UiDrawList *out;
     int nodes;
     /* Windows and groups begun and not yet ended: the room their ends are kept. */
@@ -357,8 +359,27 @@ static bool attr_truthy(const Walk *w, const Node *node, const char *name)
     return truthy;
 }
 
-/* An onClick: nothing, or a table whose `verb` names an intent the client knows. */
-static AttrRead attr_intent(const Walk *w, const Node *node, UiIntent *out)
+/* The place among the devtools of the tool the intent table at the top of the stack names; false
+   when it names none of them. */
+static bool intent_tool(const Walk *w, uint8_t *tool)
+{
+    lua_State *L = w->L;
+    if (lua_rawgetfield(L, -1, "tool") != LUA_TSTRING) {
+        return false;
+    }
+    const char *id = lua_tostring(L, -1);
+    for (uint32_t i = 0; i < w->devtools->tool_count; i++) {
+        if (strcmp(id, w->devtools->tools[i].id) == 0) {
+            *tool = (uint8_t)i;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An onClick: nothing, or a table whose `verb` names an intent the client knows, and whose `tool`
+   names one of the devtools for the verb "tool". */
+static AttrRead attr_intent(const Walk *w, const Node *node, UiAsk *out)
 {
     lua_State *L = w->L;
     int top = lua_gettop(L);
@@ -366,19 +387,28 @@ static AttrRead attr_intent(const Walk *w, const Node *node, UiIntent *out)
     int type = lua_rawgetfield(L, node->value, "onClick");
     if (type != LUA_TNIL) {
         read = ATTR_WRONG;
-        if (type == LUA_TTABLE && lua_rawgetfield(L, -1, "verb") == LUA_TSTRING) {
+        int intent = lua_gettop(L);
+        if (type == LUA_TTABLE && lua_rawgetfield(L, intent, "verb") == LUA_TSTRING) {
             const char *verb = lua_tostring(L, -1);
             for (int i = UI_INTENT_NONE + 1; i < UI_INTENTS; i++) {
                 if (strcmp(verb, UI_INTENT_VERBS[i]) == 0) {
-                    *out = (UiIntent)i;
+                    *out = (UiAsk){ .intent = (UiIntent)i };
                     read = ATTR_OK;
                 }
+            }
+            lua_settop(L, intent);
+            if (read == ATTR_OK && out->intent == UI_INTENT_TOOL && !intent_tool(w, &out->tool)) {
+                read = ATTR_WRONG;
             }
         }
     }
     lua_settop(L, top);
     return read;
 }
+
+/* What a malformed onClick is told. */
+static const char BAD_INTENT[] =
+    "onClick is {verb = <an intent's verb>}, as types.luau names them, with tool = <a listed tool's id> for \"tool\"";
 
 /* --- nodes ----------------------------------------------------------------------------------- */
 
@@ -514,41 +544,58 @@ static void build_text(Walk *w, const Node *node)
     }
 }
 
-static void build_button(Walk *w, const Node *node)
+/* A control the player presses, a button or a toggle: its label, id, intent and whether it is
+   disabled; nullptr, after noting why, when it is malformed or the list is full. */
+static UiDrawCmd *build_control(Walk *w, const Node *node, UiDrawOp op)
 {
     Bytes label;
     Bytes name;
-    UiIntent intent = UI_INTENT_NONE;
+    UiAsk ask = {};
     if (attr_string(w, node, "label", &label) != ATTR_OK) {
-        bad(w, node->value, "a button needs a string label");
-        return;
+        bad(w, node->value, "a control needs a string label");
+        return nullptr;
     }
     AttrRead named = attr_string(w, node, "id", &name);
     if (named == ATTR_WRONG) {
-        bad(w, node->value, "a button's id is a string");
-        return;
+        bad(w, node->value, "a control's id is a string");
+        return nullptr;
     }
-    if (attr_intent(w, node, &intent) == ATTR_WRONG) {
-        bad(w, node->value, "onClick is {verb = <an intent's verb>}, as types.luau names them");
-        return;
+    if (attr_intent(w, node, &ask) == ATTR_WRONG) {
+        bad(w, node->value, BAD_INTENT);
+        return nullptr;
     }
     uint64_t id = named == ATTR_OK ? named_id(ID_BUTTON, name) : node->path;
     if (!claim_id(w->builder, id)) {
-        bad(w, node->value, "another button has this id");
-        return;
+        bad(w, node->value, "another control has this id");
+        return nullptr;
     }
     uint32_t start = w->out->text_used;
     if (!append_label(w, label, UI_LIST_MAX_LABEL, "(unlabelled)")) {
-        return;
+        return nullptr;
     }
-    UiDrawCmd *cmd = add_cmd(w, UI_DRAW_BUTTON, start);
+    UiDrawCmd *cmd = add_cmd(w, op, start);
     if (cmd == nullptr) {
-        return;
+        return nullptr;
     }
     cmd->id = id;
-    cmd->intent = intent;
+    cmd->intent = ask.intent;
+    cmd->tool = ask.tool;
     if (attr_truthy(w, node, "disabled")) {
         cmd->flags |= UI_DRAW_DISABLED;
+    }
+    return cmd;
+}
+
+static void build_button(Walk *w, const Node *node)
+{
+    build_control(w, node, UI_DRAW_BUTTON);
+}
+
+static void build_toggle(Walk *w, const Node *node)
+{
+    UiDrawCmd *cmd = build_control(w, node, UI_DRAW_TOGGLE);
+    if (cmd != nullptr && attr_truthy(w, node, "on")) {
+        cmd->flags |= UI_DRAW_ON;
     }
 }
 
@@ -573,11 +620,13 @@ static void build_space(Walk *w, const Node *node)
     }
 }
 
-const char *const UI_NODE_TAGS[UI_NODE_KINDS] = { "window", "row", "text", "button", "separator", "space" };
+const char *const UI_NODE_TAGS[UI_NODE_KINDS] = {
+    "window", "row", "text", "button", "separator", "space", "toggle",
+};
 
 /* Each tag's build, in the order of UI_NODE_TAGS. */
 static void (*const BUILDS[UI_NODE_KINDS])(Walk *w, const Node *node) = {
-    build_window, build_row, build_text, build_button, build_separator, build_space,
+    build_window, build_row, build_text, build_button, build_separator, build_space, build_toggle,
 };
 
 static void build_node(Walk *w, int value, int depth, uint64_t path)
@@ -612,13 +661,13 @@ static void build_node(Walk *w, int value, int depth, uint64_t path)
     bad(w, value, "unknown tag");
 }
 
-void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, UiDrawList *out)
+void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiDevtools *devtools, UiDrawList *out)
 {
     builder->build++;
     out->cmd_count = 0;
     out->text_used = 0;
     out->cut = UI_CUT_NONE;
-    Walk w = { .builder = builder, .L = L, .out = out };
+    Walk w = { .builder = builder, .L = L, .devtools = devtools, .out = out };
     int top = lua_gettop(L);
     if (lua_isnil(L, tree) || (lua_isboolean(L, tree) && !lua_toboolean(L, tree))) {
         return;

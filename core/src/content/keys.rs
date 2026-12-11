@@ -29,12 +29,13 @@ pub enum MorkHeldKey {
     Left = 263,
     Down = 264,
     Up = 265,
+    LeftShift = 340,
 }
 
 /// Every key the client holds, each once.
-pub const HELD_KEYS: [MorkHeldKey; 10] = {
-    use MorkHeldKey::{A, D, Down, Escape, Left, Right, S, Space, Up, W};
-    [W, A, S, D, Left, Right, Up, Down, Space, Escape]
+pub const HELD_KEYS: [MorkHeldKey; 11] = {
+    use MorkHeldKey::{A, D, Down, Escape, Left, LeftShift, Right, S, Space, Up, W};
+    [W, A, S, D, Left, Right, Up, Down, Space, LeftShift, Escape]
 };
 
 impl MorkHeldKey {
@@ -42,9 +43,16 @@ impl MorkHeldKey {
     pub fn holder(self) -> &'static str {
         match self {
             Self::Escape => "the pointer's",
-            Self::Space | Self::A | Self::D | Self::S | Self::W | Self::Right | Self::Left | Self::Down | Self::Up => {
-                "the walk's"
-            }
+            Self::Space
+            | Self::A
+            | Self::D
+            | Self::S
+            | Self::W
+            | Self::Right
+            | Self::Left
+            | Self::Down
+            | Self::Up
+            | Self::LeftShift => "the walk's",
         }
     }
 }
@@ -95,7 +103,7 @@ mod tests {
         for (at, key) in HELD_KEYS.iter().enumerate() {
             assert!(!HELD_KEYS[..at].contains(key), "{key:?} twice");
         }
-        assert_eq!(HELD_KEYS.len(), 10, "as many as the enum has");
+        assert_eq!(HELD_KEYS.len(), 11, "as many as the enum has");
         assert_eq!(held_key(87), Some(MorkHeldKey::W));
         assert_eq!(held_key(32), Some(MorkHeldKey::Space));
         assert_eq!(held_key(256), Some(MorkHeldKey::Escape), "the key that frees the pointer, sokol's Escape");

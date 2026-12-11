@@ -33,6 +33,24 @@ typedef enum : uint8_t {
 
 constexpr int UI_STAGES = UI_STAGE_NOT_STARTED + 1;
 constexpr int UI_ADDRESS_BYTES = 64;
+/* As many as there are MorkModeAdmission values. */
+constexpr int UI_ADMISSIONS = MorkModeAdmission_KindCannot + 1;
+
+/* A tool of the devtools panel: content's id and words for it, whether the mode it drives is the
+   player's now, and whether the server admits that mode for the player, or why not. */
+typedef struct UiTool {
+    char id[MORK_DEVTOOL_ID_BYTES];
+    char words[MORK_TEXT_BYTES];
+    bool on;
+    MorkModeAdmission admission;
+} UiTool;
+
+/* The devtools panel: whether the player has it open, and content's tools, in content's order. */
+typedef struct UiDevtools {
+    bool open;
+    uint32_t tool_count;
+    UiTool tools[MORK_MAX_DEVTOOLS];
+} UiDevtools;
 
 typedef struct UiViewModel {
     /* Changes whenever anything else does, so the script's view of it is made again only then. */
@@ -58,6 +76,9 @@ typedef struct UiViewModel {
        empty and MorkResult_Ok otherwise. */
     char player_folder[PLAYER_FOLDER_BYTES];
     MorkResult start_result;
+    /* Open, with its tools, while the player has the panel open at the playing stage; closed and
+       empty otherwise, as a tool's intent is then no tool's. */
+    UiDevtools devtools;
 } UiViewModel;
 
 /* The names a script reads them by. */
@@ -66,6 +87,8 @@ extern const char *const UI_STAGE_NAMES[UI_STAGES];
 extern const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS];
 /* By start failure code; nullptr for MorkStartFailure_None. */
 extern const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS];
+/* Why a tool cannot be used, by admission; nullptr for MorkModeAdmission_Admitted. */
+extern const char *const UI_DENIAL_NAMES[UI_ADMISSIONS];
 
 /* Whether the two show the same, whatever their revisions. */
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b);

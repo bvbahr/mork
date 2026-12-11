@@ -224,7 +224,7 @@ static void test_tree(void)
             "{tag = 'button', id = 'c', label = 'x', onClick = {verb = 'format the disk'}},"
             "{tag = 'mystery'}, 42}} end}",
             &CONNECTING);
-    check(holds(&rig_list, UI_DRAW_BAD, "another button has this id"), "a second button with an id is a bad node");
+    check(holds(&rig_list, UI_DRAW_BAD, "another control has this id"), "a second button with an id is a bad node");
     check(holds(&rig_list, UI_DRAW_BAD, "onClick is"), "an onClick of no known verb is a bad node");
     check(holds(&rig_list, UI_DRAW_BAD, "unknown tag"), "an unknown tag is a bad node");
     check(holds(&rig_list, UI_DRAW_BAD, "not a table"), "a child that is not a table is a bad node");
@@ -254,6 +254,81 @@ static void test_tree(void)
             &CONNECTING);
     check(count_ops(&rig_list, UI_DRAW_WINDOW) == UI_LIST_MAX_WINDOWS && holds(&rig_list, UI_DRAW_BAD, "more windows"),
           "windows past the UI's few are bad nodes");
+}
+
+/* Playing with the devtools panel open: content's tools, flight on and admitted, the second denied. */
+static const UiViewModel DEVTOOLS_OPEN = {
+    .revision = 1,
+    .stage = UI_STAGE_PLAYING,
+    .address = "127.0.0.1:4000",
+    .devtools = {
+        .open = true,
+        .tool_count = 2,
+        .tools = {
+            { .id = "flight", .words = "Flight", .on = true, .admission = MorkModeAdmission_Admitted },
+            { .id = "hover", .words = "Hover", .admission = MorkModeAdmission_NotGranted },
+        },
+    },
+};
+
+/* A toggle is a control like a button, whose on is kept; a tool's intent names one of the devtools
+   the view model lists, by its place among them, and no other. */
+static void test_toggle(void)
+{
+    check(rig_run("return {ui = function(vm) return {tag = 'window', title = 't', children = {"
+                  "{tag = 'toggle', id = 'f', label = 'Fly', on = true, onClick = {verb = 'tool', tool = 'hover'}},"
+                  "{tag = 'toggle', label = 'Off', disabled = true}}} end}",
+                  &DEVTOOLS_OPEN),
+          "a window of toggles builds: %s", ui_script_error(&rig));
+    const UiDrawCmd *cmds = rig_list.cmds;
+    check(rig_list.cmd_count == 4 && cmds[1].op == UI_DRAW_TOGGLE && (cmds[1].flags & UI_DRAW_ON)
+              && cmds[1].intent == UI_INTENT_TOOL && cmds[1].tool == 1 && cmds[2].op == UI_DRAW_TOGGLE
+              && !(cmds[2].flags & UI_DRAW_ON) && (cmds[2].flags & UI_DRAW_DISABLED),
+          "a toggle keeps whether it is on, its tool's place among the devtools and disabled");
+
+    rig_run("return {ui = function(vm) return {tag = 'window', title = 't', children = {"
+            "{tag = 'toggle', label = 'a', onClick = {verb = 'tool', tool = 'noclip'}},"
+            "{tag = 'toggle', label = 'b', onClick = {verb = 'tool'}},"
+            "{tag = 'toggle', id = 'x', label = 'c'}, {tag = 'button', id = 'x', label = 'd'}}} end}",
+            &DEVTOOLS_OPEN);
+    check(count_ops(&rig_list, UI_DRAW_TOGGLE) == 1 && holds(&rig_list, UI_DRAW_BAD, "with tool = ")
+              && holds(&rig_list, UI_DRAW_BAD, "another control has this id"),
+          "a tool's intent naming no listed tool, or none, is a bad node, and a toggle's id is a control's");
+
+    rig_run("return {ui = function(vm) return {tag = 'window', title = 't', children = {"
+            "{tag = 'toggle', label = 'a', onClick = {verb = 'tool', tool = 'flight'}}}} end}",
+            &CONNECTING);
+    check(count_ops(&rig_list, UI_DRAW_TOGGLE) == 0 && holds(&rig_list, UI_DRAW_BAD, "with tool = "),
+          "with the panel closed no tool is listed, so a tool's intent is a bad node");
+}
+
+/* The base mod's panel lists content's tools in content's order and words, each on as the view
+   model says, and says why the server denies one, pressed off. */
+static void test_base_devtools(void)
+{
+    if (!check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
+               "the base mod shows the devtools panel: %s", ui_script_error(&rig))) {
+        return;
+    }
+    const UiDrawCmd *cmds = rig_list.cmds;
+    int first = -1;
+    int second = -1;
+    for (uint32_t i = 0; i < rig_list.cmd_count; i++) {
+        if (cmds[i].op == UI_DRAW_TOGGLE) {
+            *(first < 0 ? &first : &second) = (int)i;
+        }
+    }
+    check(first >= 0 && second > first && cmds[first].tool == 0 && cmds[second].tool == 1
+              && holds(&rig_list, UI_DRAW_TOGGLE, "Flight") && holds(&rig_list, UI_DRAW_TOGGLE, "Hover"),
+          "the panel has a toggle a tool, in content's order and words");
+    check(first >= 0 && second >= 0 && (cmds[first].flags & UI_DRAW_ON) && !(cmds[first].flags & UI_DRAW_DISABLED)
+              && !(cmds[second].flags & UI_DRAW_ON) && (cmds[second].flags & UI_DRAW_DISABLED),
+          "a tool is on as the player moves in its mode, and pressed off when the server denies it");
+    check(holds(&rig_list, UI_DRAW_TEXT, "does not grant"), "the panel says the server does not grant a tool");
+    UiViewModel closed = DEVTOOLS_OPEN;
+    closed.revision = 2;
+    closed.devtools = (UiDevtools){};
+    check(rig_frame(&closed) && rig_list.cmd_count == 0, "with the panel closed, the base mod shows nothing at play");
 }
 
 /* --- the environment ------------------------------------------------------------------------- */
@@ -439,6 +514,7 @@ static void test_types(const char *content_dir)
     check_names(types, "export type Stage =", "\n", "\"", UI_STAGE_NAMES, UI_STAGES);
     check_names(types, "export type Decline =", "\n", "\"", UI_DECLINE_NAMES, MORK_DECLINE_TEXTS);
     check_names(types, "export type StartFailure =", "\n", "\"", UI_START_FAILURE_NAMES, MORK_START_FAILURE_TEXTS);
+    check_names(types, "export type Denial =", "\n", "\"", UI_DENIAL_NAMES, UI_ADMISSIONS);
     check_names(types, "export type Intent =", "\n", "verb: \"", UI_INTENT_VERBS, UI_INTENTS);
     check_names(types, "export type Node =", "\n\n", "tag: \"", UI_NODE_TAGS, UI_NODE_KINDS);
 }
@@ -666,6 +742,11 @@ static const WindowPart WINDOW_PARTS[] = {
     WINDOW_PART(scrollbar_grab, ImGuiCol_ScrollbarGrab),
     WINDOW_PART(scrollbar_grab_hovered, ImGuiCol_ScrollbarGrabHovered),
     WINDOW_PART(scrollbar_grab_pressed, ImGuiCol_ScrollbarGrabActive),
+    WINDOW_PART(toggle, ImGuiCol_FrameBg),
+    WINDOW_PART(toggle_hovered, ImGuiCol_FrameBgHovered),
+    WINDOW_PART(toggle_pressed, ImGuiCol_FrameBgActive),
+    WINDOW_PART(toggle_mark, ImGuiCol_CheckMark),
+    WINDOW_PART(keyboard_cursor, ImGuiCol_NavCursor),
 };
 #undef WINDOW_PART
 constexpr size_t WINDOW_PART_COUNT = sizeof WINDOW_PARTS / sizeof WINDOW_PARTS[0];
@@ -769,11 +850,49 @@ static UiIntent imgui_click(const UiHostView *view, UiIntent intent)
     UiIntent asked = UI_INTENT_NONE;
     /* Dear ImGui takes one change of a button a frame. */
     for (int frame = 0; frame < 4; frame++) {
-        UiIntent this_frame = imgui_frame(view).intent;
+        UiIntent this_frame = imgui_frame(view).asked.intent;
         asked = this_frame != UI_INTENT_NONE ? this_frame : asked;
     }
     ImGuiIO_AddMousePosEvent(io, -1.0f, -1.0f);
     return asked;
+}
+
+/* Presses `key` the way the player's keyboard would, and lets it go the frame after; what the frames
+   asked for. */
+static UiAsk imgui_key(const UiHostView *view, ImGuiKey key)
+{
+    ImGuiIO *io = igGetIO();
+    ImGuiIO_AddKeyEvent(io, key, true);
+    UiAsk asked = {};
+    for (int frame = 0; frame < 4; frame++) {
+        if (frame == 1) {
+            ImGuiIO_AddKeyEvent(io, key, false);
+        }
+        UiAsk this_frame = imgui_frame(view).asked;
+        asked = this_frame.intent != UI_INTENT_NONE ? this_frame : asked;
+    }
+    return asked;
+}
+
+/* The base mod's panel is the keyboard's: it takes the input as it opens, Down comes to its first
+   tool, and Space presses it, asking for that tool. */
+static void test_devtools_keys(void)
+{
+    if (!check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
+               "the base mod shows the devtools panel: %s", ui_script_error(&rig))) {
+        return;
+    }
+    UiHostView drawn = { .list = &rig_list, .error = "" };
+    bool interactive = false;
+    for (int frame = 0; frame < 3; frame++) {
+        interactive = imgui_frame(&drawn).interactive;
+    }
+    check(interactive, "the devtools panel takes the player's input");
+    UiAsk moved = imgui_key(&drawn, ImGuiKey_DownArrow);
+    UiAsk pressed = imgui_key(&drawn, ImGuiKey_Space);
+    check(moved.intent == UI_INTENT_NONE && pressed.intent == UI_INTENT_TOOL && pressed.tool == 0,
+          "Down and Space press the panel's first tool: intent %d, tool %u", (int)pressed.intent,
+          (unsigned)pressed.tool);
 }
 
 /* --- the base mod ---------------------------------------------------------------------------- */
@@ -1222,10 +1341,13 @@ int main(int argc, char **argv)
         return 1;
     }
     test_tree();
+    test_toggle();
+    test_base_devtools();
     test_globals();
     test_builtins(argv[5]);
     test_types(argv[1]);
     test_base_mod();
+    test_devtools_keys();
     for (int i = FIRST_CASE; i < argc; i++) {
         run_case(argv[i]);
     }

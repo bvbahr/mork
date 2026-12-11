@@ -16,6 +16,10 @@
 #   and must end with status 1 once the player quits.
 # - A cache folder that cannot be written, a file where it should be: the same, its log naming the
 #   folder and the system's error, its screen shot into window-ui-shots/cache-unusable.
+# - The devtools panel, pressed by keys alone as the player plays: it must open and close on the
+#   devtools key, switch flight on where the server grants it, and on a server that grants it to
+#   nobody say so, keep it off and close on Escape; its shots into window-ui-shots/devtools and
+#   devtools-denied.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -186,3 +190,39 @@ echo "said: $said"
 grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 [ -s "$shots/cache-unusable/not-started.png" ] || fail "no shot of the not-started screen"
 echo "ok: window UI did not start on a cache folder that cannot be written, said where and why and quit with status 1"
+
+# The devtools panel, by the keyboard alone, while the player plays: the devtools key opens it, Down
+# comes to its first tool, Space switches flight on, and the key closes it again; the server grants
+# flight, and the player flies. Each key's shot is named for its step, as all share the stage. The
+# visit lasts its ticks, so they are as many as the steps take with a frame rate to spare.
+devtools_shots=$shots/devtools
+mkdir -p "$devtools_shots"
+serve devtools 1 127.0.0.1:0
+client devtools --ticks 240 --ui-clicks trust,key:devtools,key:down,key:space,key:devtools \
+    --ui-shots "$devtools_shots" --shot "$run_dir/window-ui-devtools.png"
+grep -q '^ui: devtools panel opened' "$log" || fail "the devtools key did not open the panel"
+grep -q '^devtools: flight asks for mode fly' "$log" || fail "Space on the panel's flight did not ask to fly"
+grep -q '^movement: mode fly' "$log" || fail "the server did not grant flight"
+grep -q '^ui: devtools panel closed' "$log" || fail "the devtools key did not close the panel"
+ended 'started 1 clean 1 declined 0 lost 0'
+for shot in playing-3-down playing-4-space playing-5-devtools; do
+    [ -s "$devtools_shots/$shot.png" ] || fail "no shot of the devtools panel at $shot"
+done
+echo "ok: window UI's devtools panel opened, switched flight on and closed, by the keyboard alone"
+
+# A server that grants flight to nobody: the panel says so, its flight cannot be switched on, and
+# Escape closes it.
+denied_shots=$shots/devtools-denied
+mkdir -p "$denied_shots"
+serve devtools-denied 1 127.0.0.1:0 devtools-denied
+client devtools-denied --ticks 240 --ui-clicks trust,key:devtools,key:down,key:space,key:escape \
+    --ui-shots "$denied_shots" --shot "$run_dir/window-ui-devtools-denied.png"
+grep -q '^ui: devtools panel opened' "$log" || fail "the devtools key did not open the panel"
+! grep -q '^devtools: ' "$log" || fail "a denied tool asked for its mode"
+! grep -q '^movement: mode fly' "$log" || fail "the player flew on a server that grants flight to nobody"
+grep -q '^ui: devtools panel closed' "$log" || fail "Escape did not close the panel"
+ended 'started 1 clean 1 declined 0 lost 0'
+for shot in playing-3-down playing-4-space playing-5-escape; do
+    [ -s "$denied_shots/$shot.png" ] || fail "no shot of the denied devtools panel at $shot"
+done
+echo "ok: window UI's devtools panel said flight is not granted, kept it off and closed on Escape"

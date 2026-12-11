@@ -21,13 +21,18 @@ local parts = [
   'scrollbar_grab',
   'scrollbar_grab_hovered',
   'scrollbar_grab_pressed',
+  'toggle',
+  'toggle_hovered',
+  'toggle_pressed',
+  'toggle_mark',
+  'keyboard_cursor',
 ];
 
 overlay.change(import 'test.jsonnet', {
   'ui.json': {
     look: {
       window_colours: {
-        [parts[i]]: { colour: [250 - 7 * i, 3 + 11 * i, 128 + 5 * i], opacity_percent: 81 + i }
+        [parts[i]]: { colour: [250 - 7 * i, 3 + 11 * i, 128 + 5 * i], opacity_percent: 71 + i }
         for i in std.range(0, std.length(parts) - 1)
       },
       disabled_opacity_percent: 33,
