@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -56,9 +56,9 @@ Review addressed and green on the branch; next is CI on the branch, then finaliz
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: no performance surface beyond one atomic load (Acquire) at the start of six calls made a few times per frame at most (the camera's position calls); nothing measured, nothing left.
-- [ ] decision: player_folder and cache_folder are not gated, as they cross only a byte buffer and a length; recorded in D-MCHY5XMDLE43RFHO's Decision, so no new record unless the review wants one.
-- [ ] backlog: mork-server::world roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again flaked under load: "a clean link's client fetched columns again" (17, not 0; again 15, not 0) at server/tests/world.rs:851, at load average about 41, passing on each rerun; logs /scratch/agent1/mork/U-UVD73EANMUOS64WU-test-roof-fail.log and /scratch/agent1/mork/U-UVD73EANMUOS64WU-test-roof-fail-2.log. It does not cross the C API gate.
+- [x] perf: no performance surface beyond one atomic load (Acquire) at the start of six calls made a few times per frame at most (the camera's position calls); nothing measured, nothing left.
+- [x] decision: player_folder and cache_folder are not gated, as they cross only a byte buffer and a length; recorded in D-MCHY5XMDLE43RFHO's Decision, so no new record unless the review wants one. → in D-MCHY5XMDLE43RFHO; both reviews accepted it
+- [x] backlog: mork-server::world roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again flaked under load: "a clean link's client fetched columns again" (17, not 0; again 15, not 0) at server/tests/world.rs:851, at load average about 41, passing on each rerun; logs /scratch/agent1/mork/U-UVD73EANMUOS64WU-test-roof-fail.log and /scratch/agent1/mork/U-UVD73EANMUOS64WU-test-roof-fail-2.log. It does not cross the C API gate. → B-TTSVHDLKAKABMINS
 
 ## Log
 - 2026-12-11 initialized
@@ -66,3 +66,5 @@ Review addressed and green on the branch; next is CI on the branch, then finaliz
 - 2026-12-11 the gate built: six handle-less calls refused until the digest agrees, MorkConfig without api_digest, digest_gate.rs; check and test green
 - 2026-12-11 review (no Must): S1 handle-taking calls touch header structs only inside `enter`; N1-N5 test and evidence fixes; check and test green
 - 2026-12-11 second review: V1 the decline's exception in PILLARS.md and D-4SQBHPR4NLSROU5T; V2 recent_frames/recent_heap inside `enter`; V3 "through a pointer"; V4 null tests before the handle, one way
+- 2026-12-11 merged 3a204e30 after two pi reviews (S1 widened to every handle-taking call; V1-V4); check 34 s of 60; test green on rerun (an unrelated harness trial flake, B-OR5TBSTDW5PE2OA5); the roof flake is B-TTSVHDLKAKABMINS
+- 2026-12-11 phase execute → finalize

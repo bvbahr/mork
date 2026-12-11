@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-11
+awaiting: owner
 success_criteria:
   - 'Daytime shots of a lamp- or glow-lit cave wall at a distance, today''s fog against fog darkened by the place''s sky light, on the reference machine''s GPU, on an owner sheet (owner: shots-first, 2026-12-11-open-calls)'
   - The owner's pick is in the code, or the item is dropped on keep; check, test and CI green
@@ -34,8 +35,7 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Awaiting the owner: the day fog's before and after (branch worktree-agent-a8c79324f38503c08, change f8238315), asked on drive-calls/2026-12-11-cave-fog (dert shelf). On darken: measure the frame cost with mise run deploy <unit> scenarios, then merge; on keep: drop the branch; on darken-softer or thin-fog: a second round of shots
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
