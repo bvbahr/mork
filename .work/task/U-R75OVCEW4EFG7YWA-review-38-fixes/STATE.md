@@ -1,30 +1,37 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-11
 success_criteria:
-  - 'TODO: observable outcome that proves this unit is done'
+  - 'F2: L-VCVFIH5LDN32DY64 is titled for the 192 m queue, gives de308a6e''s figures as the present and 59ddab50''s as what they replaced, and cites L-O4XVKRUNRQACBUCB, not B-F5YAB3CRTBGGMUYX; B-6XLF3BQTXLYEMPEQ carries the 160 m join''s move (B-PHRGSAWCU2PNIIMB); slice/limits'' Next names B-PHRGSAWCU2PNIIMB'
+  - 'F3: gate-startup''s merge line in the project Log names its branch CI (48793239372); AGENTS.md''s cadence bullet gives the merge line its count and its CI run id; B-PVB2PFGYLB4736JK dropped'
+  - 'F6: B-TFJJWMMNKLCORSTS and B-NDUF6IGMNBTIMFDF cite D-V5L3RY3OGNJDL3DT''s Consequences instead of B-QCG4 and gate-startup; D-ECQHIVSISCPWTPCY names B-NDUF6IGMNBTIMFDF'
+  - 'F7: scripts/frames.sh''s header and D-V5L3RY3OGNJDL3DT''s Decision say a window that was short, never opened or closed with the view not whole'
+  - 'F8: B-BCBM5NPZW5TPH7GH has a note for VoidUnwhole and void-unwhole, and for seat/player and window/client'
+  - 'F9: perf-hud''s Evidence names no absolute path, and its Next holds no Harvest candidate (moved to Harvest as backlog (perf))'
+  - 'F10: slice/limits'' Evidence has one line for view-unwhole and one for bundle-cost, with their decisions and backlog ids'
+  - dev-proc check and mise run check pass; mise run test passes (frames.sh changed)
 ---
 
 # task/review-38-fixes
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Fix the record and doc findings of overarching review 38 (review-overarching-2026-12-11d.md beside the milestone) as disposed, so the records state the present.
 
 ## Scope
-In: TODO
-Out: TODO
+In: findings 2, 3 (the run id and B-PVB2PFGYLB4736JK), 6, 7, 8, 9 and 10, as the report disposes them.
+Out: finding 1 (size-trend's branch), finding 4 (the counted run, filed as review-overarching-2026-12-11d-suite-measured.md), finding 5 (slice/devtools, on main), and the records-only exemption of finding 3 (owner call 1, on the owner's sheet).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- A review-fix merge: not counted toward the three (AGENTS.md cadence).
+- The report was written at 3a8cfb16; each cited line is checked against main at 4b907ccd before it is changed.
+- Superseded text is replaced, not appended beside (PILLARS, Zero drift).
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Make the fixes, one commit per finding or pair of findings, then the checks and a pi review of the diff against the dispositions.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,3 +46,4 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Log
 - 2026-12-11 initialized
+- 2026-12-11 phase initialize → execute
