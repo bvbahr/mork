@@ -10,3 +10,4 @@ Review 39's counted suite run (1b5fd1c1) took 136 s of its 151 s budget, 6 s ove
 ## Notes
 - Take one `mise run suite-measure 3a8cfb16` and file its step lines beside review 38's counted run, compared with the step table in review-overarching-2026-12-11e-suite-measured.md.
 - If the glue step or the Rust step carries the rise, the owning unit gets a note. No budget change is proposed.
+- Review 40's counted run at 4248e14e took 166 s (its finding 1); its step table is beside review 40's report. Read 3a8cfb16's steps against both.
