@@ -5,7 +5,7 @@
 # time or its failure means anything, is the harness's (tools/harness: the stamp, the measurement
 # lock, the wait for a quiet host and the verdicts); what stays here is the shell's side of it: the
 # lock taken on a descriptor of the script's own, which a process the script starts cannot open for
-# it, and which runs measure, which bundle-run.sh names: the gate below. world.sh, bench.sh, play.sh,
+# it, and which runs measure, which bundle-run.sh names: the gate below. world.sh, scenarios.sh, play.sh,
 # frames.sh and bundle-run.sh source it for those, deploy.sh for its lock; the bundle ships it for
 # them.
 
@@ -103,7 +103,7 @@ budget_run_listed() {
 }
 
 # The gate, the one way a run of bundle-run.sh's waits and is judged (D-V5L3RY3OGNJDL3DT), which the
-# frame runs (frames.sh), ui-screen.sh, world.sh, bench.sh and play.sh's shot go through:
+# frame runs (frames.sh), ui-screen.sh, world.sh and play.sh's shot go through, and scenarios.sh's parts:
 # budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended (`harness
 # stamp-end`) and its numbers are out, which also checks what a drawn run's client drew with (the
 # harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and

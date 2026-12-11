@@ -106,9 +106,9 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                the pinned anchor (a confirming run with the references of the run it
                                confirms), and writes the comparison into the entry, once
   scenarios pin <store> <id>   makes the entry the anchor of its run on its machine
-  scenarios due <store> <main's head>
-                               what the daily run owes: confirm <id> <commit>, retry, run, or, exiting 1,
-                               skip or capped, each with why
+  scenarios due <store> <main's head commit>
+                               what the daily run owes: confirm <id> <commit> <run>, retry, run, skip or
+                               capped, each but confirm with why
   scenarios headroom <store> <runs>
                                each budget's share taken over the last settled main-line runs, the
                                evidence for proposing to move a budget

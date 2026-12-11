@@ -282,8 +282,10 @@ measures no doll-grounded :0 ""
 measures no pitch :0 ""
 measures no frame "" 1
 measures no doll-grounded "" 1
-measures yes bench "" ""
-measures yes bench "" 1
+measures yes scenario-world "" ""
+measures yes scenario-world "" 1
+measures yes scenarios :0 ""
+measures no scenarios "" 1
 measures yes world "" 1
 measures yes shot :0 ""
 measures no shot "" 1
@@ -463,7 +465,7 @@ gated_wait() {
 gated_wait start "an evidence frame run on a real display, on a limit every share exceeds" doll-grounded :0 ""
 gated_wait void "a measured frame run on a real display, on a limit every share exceeds" frame :0 ""
 gated_wait start "a frame run drawn in software, on a limit every share exceeds" frame "" 1
-gated_wait void "a bench, on a limit every share exceeds" bench "" ""
+gated_wait void "the world scenario, on a limit every share exceeds" scenario-world "" ""
 gated_wait void "a shot on a real display, on a limit every share exceeds" shot :0 ""
 gated_wait start "a software shot, on a limit every share exceeds" shot "" 1
 gated_wait start "an evidence run given the lock, off powersave and on a limit every share exceeds" doll-grounded :0 "" lock
@@ -529,7 +531,7 @@ logs_held() {
 logs_held fail "a shot's logs on a display whose stamp was refused" shot "$work/unknown-power.stamp" :0 ""
 logs_held hold "a software shot's logs whose stamp was refused" shot "$work/unknown-power.stamp" "" 1
 logs_held hold "the logs of a run that measures nothing, with no stamp" client-test - "" ""
-logs_held fail "a measurement's logs with no stamp" bench - "" ""
+logs_held fail "a measurement's logs with no stamp" scenario-world - "" ""
 
 # Deploy fails when the logs do not come back whole, even when the run passed, and keeps what
 # arrived; a whole fetch passes, and a run that failed keeps its own status. deploy.sh runs from a

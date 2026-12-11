@@ -533,6 +533,7 @@ pub enum Owed {
     Confirm {
         id: String,
         commit: String,
+        run: String,
     },
     /// The newest main-line run was void: run again.
     Retry,
@@ -545,18 +546,28 @@ pub enum Owed {
 /// the drawn pair.
 const COVERED: [(&str, &str); 2] = [("world", "world"), ("the drawn pair", "frame-unsynced")];
 
-/// What the store owes on `today`, given the first-parent commits of main since a commit (`since`).
-pub fn owed(all: &[Entry], today: &str, since: impl Fn(&str) -> Result<Vec<Commit>, Exit>) -> Result<Owed, Exit> {
+/// What the store owes on `today` for main's `head`, given the first-parent commits of main since a
+/// commit (`since`).
+pub fn owed(
+    all: &[Entry],
+    today: &str,
+    head: &str,
+    since: impl Fn(&str) -> Result<Vec<Commit>, Exit>,
+) -> Result<Owed, Exit> {
     let spent = all.iter().filter(|entry| entry.day == today && entry.held_lock).count();
     if spent >= DAILY_CAP {
         return Ok(Owed::Capped(spent));
     }
     let main: Vec<&Entry> = all.iter().filter(|entry| entry.kind == Kind::Main).collect();
     if let Some(first) = main.iter().find(|entry| entry.valid() && !settled(entry, all)) {
-        return Ok(Owed::Confirm { id: first.id.clone(), commit: first.commit.clone() });
+        return Ok(Owed::Confirm { id: first.id.clone(), commit: first.commit.clone(), run: first.run.clone() });
     }
-    if main.last().is_some_and(|newest| newest.verdict == VOID) {
-        return Ok(Owed::Retry);
+    match main.last() {
+        Some(newest) if newest.verdict == VOID => return Ok(Owed::Retry),
+        Some(newest) if newest.verdict == BROKEN && newest.commit == head => {
+            return Ok(Owed::Nothing(format!("{} broke on main's head, which a fix mends, not a rerun", newest.id)));
+        }
+        _ => {}
     }
     for (scenario, part) in COVERED {
         let Some(cursor) = main.iter().rev().find(|entry| entry.valid() && entry.parts.iter().any(|ran| ran == part))
@@ -604,23 +615,18 @@ fn first_parent(root: &Path, cursor: &str, head: &str) -> Result<Vec<Commit>, Ex
 }
 
 /// Says what the daily run owes on main's head, `head` in the checkout at `root`, as one line: `capped`,
-/// `confirm <id> <commit>`, `retry`, `run` or `skip`, each with why. Exits 1 when it owes nothing today.
+/// `confirm <id> <commit> <run>`, `retry`, `run` or `skip`, each but confirm with why after a colon.
 pub fn due(root: &Path, store: &Path, head: &str, out: &mut dyn Write) -> Done {
     let all = entries(store)?;
     let (today, _) = utc(SystemTime::now());
-    match owed(&all, &today, |cursor| first_parent(root, cursor, head))? {
-        Owed::Capped(spent) => {
-            writeln!(out, "capped: {spent} runs today held the machine, of {DAILY_CAP}")?;
-            Err(Exit::status(1))
-        }
-        Owed::Confirm { id, commit } => Ok(writeln!(out, "confirm {id} {commit}")?),
-        Owed::Retry => Ok(writeln!(out, "retry: the newest main-line run was void")?),
-        Owed::Run(why) => Ok(writeln!(out, "run: {why}")?),
-        Owed::Nothing(why) => {
-            writeln!(out, "skip: {why}")?;
-            Err(Exit::status(1))
-        }
+    match owed(&all, &today, head, |cursor| first_parent(root, cursor, head))? {
+        Owed::Capped(spent) => writeln!(out, "capped: {spent} runs today held the machine, of {DAILY_CAP}")?,
+        Owed::Confirm { id, commit, run } => writeln!(out, "confirm {id} {commit} {run}")?,
+        Owed::Retry => writeln!(out, "retry: the newest main-line run was void")?,
+        Owed::Run(why) => writeln!(out, "run: {why}")?,
+        Owed::Nothing(why) => writeln!(out, "skip: {why}")?,
     }
+    Ok(())
 }
 
 /// How far each budget is from its figures over the last `runs` valid, settled main-line runs: the
@@ -784,10 +790,10 @@ mod tests {
         assert_eq!(flagged, ["baseline", "anchor"], "560 us against 503 and 500, past 10 %");
         let all = entries(&store).unwrap();
         assert!(!settled(all.last().unwrap(), &all), "a flagged run is unconfirmed");
-        assert_eq!(owed(&all, "2026-12-11", |_| Ok(Vec::new())).unwrap(), Owed::Capped(7));
+        assert_eq!(owed(&all, "2026-12-11", "c2", |_| Ok(Vec::new())).unwrap(), Owed::Capped(7));
         assert_eq!(
-            owed(&all, "2026-12-12", |_| Ok(Vec::new())).unwrap(),
-            Owed::Confirm { id: slower.clone(), commit: "c2".into() }
+            owed(&all, "2026-12-12", "c2", |_| Ok(Vec::new())).unwrap(),
+            Owed::Confirm { id: slower.clone(), commit: "c2".into(), run: "scenario-world".into() }
         );
 
         // The confirming run is compared with the same references, though the store has grown.
@@ -796,7 +802,7 @@ mod tests {
         let all = entries(&store).unwrap();
         assert!(settled(&all[all.len() - 2], &all), "confirmed");
         assert!(
-            matches!(owed(&all, "2026-12-12", |_| Ok(Vec::new())).unwrap(), Owed::Run(why) if why.starts_with("the drawn pair"))
+            matches!(owed(&all, "2026-12-12", "c2", |_| Ok(Vec::new())).unwrap(), Owed::Run(why) if why.starts_with("the drawn pair"))
         );
     }
 
@@ -838,26 +844,33 @@ mod tests {
         let covered = vec![main_run("1", PASSED, "a", &both, "2026-12-10", true)];
         let docs =
             |_: &str| Ok(vec![Commit { hash: "b".into(), paths: vec![".work/x/STATE.md".into(), "AGENTS.md".into()] }]);
-        assert!(matches!(owed(&covered, "2026-12-11", docs).unwrap(), Owed::Nothing(_)));
+        assert!(matches!(owed(&covered, "2026-12-11", "b", docs).unwrap(), Owed::Nothing(_)));
         let code =
             |_: &str| Ok(vec![Commit { hash: "b".into(), paths: vec!["AGENTS.md".into(), "core/src/lib.rs".into()] }]);
-        assert!(matches!(owed(&covered, "2026-12-11", code).unwrap(), Owed::Run(why) if why.contains("b among them")));
+        assert!(
+            matches!(owed(&covered, "2026-12-11", "b", code).unwrap(), Owed::Run(why) if why.contains("b among them"))
+        );
 
         let mut voided = covered.clone();
         voided.push(main_run("2", VOID, "b", &both, "2026-12-11", true));
-        assert_eq!(owed(&voided, "2026-12-11", docs).unwrap(), Owed::Retry);
+        assert_eq!(owed(&voided, "2026-12-11", "b", docs).unwrap(), Owed::Retry);
+
+        let mut broken = covered.clone();
+        broken.push(main_run("2", BROKEN, "b", &both, "2026-12-11", true));
+        assert!(matches!(owed(&broken, "2026-12-11", "b", code).unwrap(), Owed::Nothing(why) if why.contains("a fix")));
+        assert!(matches!(owed(&broken, "2026-12-11", "c", code).unwrap(), Owed::Run(_)), "the fix merged");
 
         let world_only = vec![main_run("1", PASSED, "a", &["world"], "2026-12-10", true)];
         assert!(
-            matches!(owed(&world_only, "2026-12-11", docs).unwrap(), Owed::Run(why) if why.starts_with("the drawn pair"))
+            matches!(owed(&world_only, "2026-12-11", "b", docs).unwrap(), Owed::Run(why) if why.starts_with("the drawn pair"))
         );
 
         let full: Vec<Entry> = (0..4).map(|n| main_run(&n.to_string(), VOID, "a", &both, "2026-12-11", true)).collect();
-        assert_eq!(owed(&full, "2026-12-11", docs).unwrap(), Owed::Capped(4));
+        assert_eq!(owed(&full, "2026-12-11", "b", docs).unwrap(), Owed::Capped(4));
         let waited: Vec<Entry> =
             (0..4).map(|n| main_run(&n.to_string(), VOID, "a", &both, "2026-12-11", false)).collect();
         assert_eq!(
-            owed(&waited, "2026-12-11", docs).unwrap(),
+            owed(&waited, "2026-12-11", "b", docs).unwrap(),
             Owed::Retry,
             "a void wait for a quiet machine spent nothing"
         );
