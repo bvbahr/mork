@@ -27,6 +27,7 @@ use crate::session::{
 };
 use crate::world::chunk::{Blocks, air};
 use crate::world::codec::{self, chunk_hash};
+use crate::world::cone::OpacityBoxWriter;
 use crate::world::coords::VOLUME;
 use crate::world::light::{ActorBox, ColumnTops, LightVolume};
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
@@ -284,6 +285,8 @@ enum Work {
     Mesh,
     Column,
     Light,
+    /// A beam's box: light work, counted and timed with the light slots'.
+    Cone,
 }
 
 /// A worker thread's whole life.
@@ -316,6 +319,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
                 Task::Mesh(mesh) => (Some(Work::Mesh), mesh_chunk(&side, session, mesh, &mut scratch)),
                 Task::Column(column) => (Some(Work::Column), find_tops(&side, session, column, &mut scratch)),
                 Task::Light(light) => (Some(Work::Light), light_actor(&side, session, light, &mut scratch)),
+                Task::Cone(cone) => (Some(Work::Cone), build_beam_box(&side, session, cone)),
             }
         };
         // The job's own work on this thread's CPU; a job whose CPU the system will not tell is left
@@ -327,7 +331,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
             match work {
                 Some(Work::Mesh) => pool.meshing.record(took),
                 Some(Work::Column) => pool.topping.record(took),
-                Some(Work::Light) => pool.lighting.record(took),
+                Some(Work::Light | Work::Cone) => pool.lighting.record(took),
                 Some(Work::Chunk(_)) | None => {}
             }
         }
@@ -423,6 +427,25 @@ fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut S
     Outcome::Built
 }
 
+fn build_beam_box(side: &WorkerSide, session: &Session, cone: u32) -> Outcome {
+    let job = session.cone_job(cone);
+    let (table, width) = (session.table(), session.width());
+    // SAFETY: the record is Writing and this worker's alone, its job names the buffer, which the
+    // API thread reads only once the job is delivered.
+    let words = unsafe { side.beam_buffer_mut(job.light, job.buffer) };
+    // SAFETY: the API thread keeps the job's column records and chunk slots as they are until its
+    // completion.
+    let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { unsafe { side.tops(column) } });
+    let mut writer = OpacityBoxWriter::begin(words, job.centre, tops);
+    for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+        // SAFETY: as above.
+        let bytes = unsafe { side.payload(source) };
+        writer.lay(n, |index| width.block(bytes, index), table);
+    }
+    writer.finish();
+    Outcome::Built
+}
+
 fn find_tops(side: &WorkerSide, session: &Session, column: u32, scratch: &mut Scratch) -> Outcome {
     let job = session.column_job(column);
     // SAFETY: the record is Writing and this worker's alone, and its job's heights were written
@@ -462,7 +485,7 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Edit))) => &counters.edited,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Mesh)) => &counters.meshed,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Column)) => &counters.columns,
-        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light)) => &counters.lit,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light | Work::Cone)) => &counters.lit,
         (Outcome::Mismatch { .. }, _) => &counters.mismatched,
         (Outcome::Failed, Some(Work::Mesh)) => &counters.out_of_pages,
         (Outcome::Failed, _) => &counters.failed,

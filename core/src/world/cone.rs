@@ -58,6 +58,13 @@ impl Beam {
         }
     }
 
+    /// The world voxel the eye is in.
+    #[allow(clippy::cast_possible_truncation)] // inside the frame's chunk
+    pub fn eye_voxel(&self) -> VoxelPos {
+        let [x, y, z] = self.eye.map(|at| at.floor() as i32);
+        VoxelPos::new((self.frame.x << SHIFT) + x, (self.frame.y << SHIFT) + y, (self.frame.z << SHIFT) + z)
+    }
+
     /// `at` in the beam's frame, in voxels.
     pub fn point(&self, at: &MorkPosition) -> [f32; 3] {
         let frame = [self.frame.x, self.frame.y, self.frame.z];

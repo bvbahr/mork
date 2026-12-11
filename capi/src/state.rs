@@ -1646,9 +1646,10 @@ impl CoreApi {
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
         let lights = self.actors.wielded_lights().expect("a session holds its content");
-        let lit = content.habitus.of(wire.kind).and_then(|habitus| {
-            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state.position, lights.of(wire.wielded))
-        });
+        let lit = content
+            .habitus
+            .of(wire.kind)
+            .and_then(|habitus| LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, lights.of(wire.wielded)));
         replica.light_actor(lit);
     }
 }

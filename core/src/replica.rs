@@ -32,8 +32,10 @@
 
 use std::time::Duration;
 
+mod beams;
 mod check;
 mod lights;
+pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{BadSamples, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
 pub use lights::{Carried, LightSlotView, LitActor};
 
@@ -1512,6 +1514,7 @@ impl Replica {
                 Task::Mesh(mesh) => self.complete_mesh(mesh),
                 Task::Column(column) => self.complete_column(column),
                 Task::Light(light) => self.complete_light(light),
+                Task::Cone(cone) => self.complete_cone(cone),
             }
         }
         self.try_again();
@@ -1520,6 +1523,7 @@ impl Replica {
         self.check_again();
         self.mesh_listed();
         self.light_due();
+        self.beam_due();
         self.merge_lights();
     }
 
@@ -2758,7 +2762,15 @@ mod tests {
     fn carrier(id: u16, incarnation: u8, feet: VoxelPos, level: u8) -> LitActor {
         use crate::world::light::Body;
         let eye = VoxelPos::new(feet.x, feet.y + 3, feet.z);
-        LitActor { id, incarnation, body: Body { low: feet, high: eye }, eye, level, colour: [255, 200, 120] }
+        LitActor {
+            id,
+            incarnation,
+            body: Body { low: feet, high: eye },
+            eye,
+            level,
+            colour: [255, 200, 120],
+            beam: None,
+        }
     }
 
     /// An actor's body is the voxels its habitus's box meets where it stands, its eye the voxel its
@@ -2766,12 +2778,26 @@ mod tests {
     #[test]
     fn an_actor_is_lit_over_the_voxels_its_habitus_spans() {
         use crate::actors::position::MorkPosition;
-        use crate::content::{LightContent, LightShape};
+        use crate::content::{ConeContent, LightContent, LightShape};
+        use crate::movement::ActorState;
+        use crate::world::cone::Beam;
         use crate::world::light::Body;
         let habitus = crate::content::tests_support::test_habitus();
         let feet = MorkPosition { chunk: [0, 1, -1], offset: [3.1, 0.0, 15.9] };
         let glow = LightContent { shape: LightShape::Point, level: 8, colour: [128, 255, 64] };
-        let lit = LitActor::of(4, 2, &habitus, &feet, Some(glow)).expect("inside the world");
+        let state = |position| ActorState { position, yaw: 900, pitch: -300, ..ActorState::default() };
+        let lit = LitActor::of(4, 2, &habitus, &state(feet), Some(glow)).expect("inside the world");
+        assert_eq!(lit.beam, None, "a point light is no beam");
+        // A cone light is a beam from the eyes along the look, and floods no grid.
+        let cone = ConeContent { half_angle_degrees: 30, range_m: 20 };
+        let torch = LightContent { shape: LightShape::Cone(cone), level: 15, colour: [255, 241, 216] };
+        let beamed = LitActor::of(4, 2, &habitus, &state(feet), Some(torch)).expect("inside the world");
+        let eyes = feet.moved([0.0, habitus.eye_height, 0.0]).expect("near");
+        let beam = beamed.beam.expect("a beam");
+        assert_eq!((beam.beam, beam.colour), (Beam::new(cone, 15, &eyes, 900, -300), [255, 241, 216]));
+        assert_eq!(beam.beam.eye_voxel(), beamed.eye, "from the eye's voxel");
+        assert_eq!((beamed.level, beamed.colour), (0, [0; 3]));
+        let feet = state(feet).position;
         let voxel = |dx: f32, dy: f32, dz: f32| {
             let [x, y, z] = feet.moved([dx, dy, dz]).expect("near").voxel();
             VoxelPos::new(x, y, z)
@@ -2781,9 +2807,10 @@ mod tests {
         assert_eq!(lit.eye, voxel(0.0, habitus.eye_height, 0.0));
         assert!(lit.body.fits() && lit.body.holds(lit.eye));
         assert_eq!((lit.id, lit.incarnation, lit.level, lit.colour), (4, 2, 8, [128, 255, 64]));
-        assert_eq!(LitActor::of(4, 2, &habitus, &feet, None).map(|lit| (lit.level, lit.colour)), Some((0, [0; 3])));
+        let unlit = LitActor::of(4, 2, &habitus, &state(feet), None);
+        assert_eq!(unlit.map(|lit| (lit.level, lit.colour)), Some((0, [0; 3])));
         let edge = MorkPosition { chunk: [0, i32::MAX, 0], offset: [1.0, 15.9, 1.0] };
-        assert_eq!(LitActor::of(4, 2, &habitus, &edge, None), None, "its head past the world's last chunk");
+        assert_eq!(LitActor::of(4, 2, &habitus, &state(edge), None), None, "its head past the world's last chunk");
     }
 
     /// Tells the replica of a frame of `actors`.
@@ -3105,6 +3132,121 @@ mod tests {
         advance_until(&mut replica, "the first job done", |replica| as_published(replica).is_some());
         assert_eq!(as_published(&replica), Some((8, glowstick.colour)), "one moment's light, level and colour");
         advance_until(&mut replica, "the swap published", |replica| as_published(replica) == Some((12, lamp.colour)));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A carrier as `carrier` makes, wielding a cone light from the middle of its eye's voxel, or
+    /// `offset` metres from there, looking at `yaw`.
+    fn beam_carrier(id: u16, feet: VoxelPos, offset: [f32; 3], yaw: u16) -> LitActor {
+        use crate::actors::position::MorkPosition;
+        use crate::content::ConeContent;
+        use crate::world::cone::Beam;
+        let actor = carrier(id, 1, feet, 0);
+        let eyes = MorkPosition::of_voxel_centre([actor.eye.x, actor.eye.y, actor.eye.z]).moved(offset).expect("near");
+        let cone = ConeContent { half_angle_degrees: 30, range_m: 20 };
+        let beam = Beam::new(cone, 15, &eyes, yaw, 0);
+        LitActor { beam: Some(BeamLight { beam, colour: [255, 241, 216] }), ..actor }
+    }
+
+    fn beams(replica: &Replica) -> Vec<BeamView> {
+        replica.beams().collect()
+    }
+
+    /// The beam's pose moves with its carrier's look and eye in the pump the frame is read, while its
+    /// box, built by a cone job around the eye's voxel, is built anew only when the eye enters
+    /// another voxel: until then the beam keeps the last eye inside the box's centre.
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_beam_turns_in_the_pump_its_frame_is_read_and_its_box_follows_the_eyes_voxel() {
+        use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox};
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let walker = beam_carrier(3, feet, [0.0; 3], 0);
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the beam published", |replica| !beams(replica).is_empty());
+        let first = beams(&replica)[0];
+        assert_eq!((first.id, first.held.centre), (3, walker.eye));
+        assert_eq!(first.pose, walker.beam.expect("a beam"));
+        assert_eq!(published(&replica), [], "a cone light floods no grid");
+        // SAFETY: a published box is whole until the next pump.
+        let words = unsafe { std::slice::from_raw_parts(first.words, BEAM_BOX_WORDS) };
+        let held = OpacityBox { words, centre: first.held.centre };
+        // Every voxel of the chunk held, which holds the eye, is lit from the box as from the chunk.
+        let beam = first.pose.beam;
+        let table = crate::content::tests_support::test_shared().table();
+        let slot = replica.entry_of(ORIGIN).and_then(|index| replica.tables.entries[index].resident);
+        let slot = slot.expect("the chunk is held").slot;
+        let opaque = |v: VoxelPos| table.opaque(replica.api.chunk_block(slot, v.index()).expect("held"));
+        let mut lit = 0;
+        for index in 0..VOLUME {
+            let v = ORIGIN.voxel(index);
+            let point = beam.point(&crate::actors::position::MorkPosition::of_voxel_centre([v.x, v.y, v.z]));
+            let level = beam.light_at(point, opaque);
+            assert_eq!(held.light_at(&beam, point), level, "at {v:?}");
+            lit += usize::from(level > 0);
+        }
+        assert!(lit > 0, "the beam lights some of the chunk");
+
+        // Turning in place and moving within the voxel move the beam at once, in the same box.
+        let quarter = u16::try_from(crate::movement::YAW_STEPS / 4).expect("a yaw");
+        let turned = beam_carrier(3, feet, [0.1, 0.0, -0.1], quarter);
+        frame(&mut replica, &[turned]);
+        let now = beams(&replica)[0];
+        assert_eq!((now.pose, now.held), (turned.beam.expect("a beam"), first.held));
+        assert!(replica.tables.lights[0].beam.asked.is_none(), "no job was asked for");
+
+        // A step into the next voxel keeps the eye inside the box until the new box is published.
+        let stepped = beam_carrier(3, VoxelPos::new(feet.x + 1, feet.y, feet.z), [0.0; 3], quarter);
+        frame(&mut replica, &[stepped]);
+        let kept = beams(&replica)[0];
+        assert_eq!(kept.held, first.held, "the box stays until the next is built");
+        assert_eq!(kept.pose.beam.eye, turned.beam.expect("a beam").beam.eye, "and the last eye inside it");
+        assert_eq!(kept.pose.beam.look, stepped.beam.expect("a beam").beam.look, "with the newest look");
+        advance_until(&mut replica, "the step's box", |replica| beams(replica)[0].held.centre == stepped.eye);
+        let moved = beams(&replica)[0];
+        assert_ne!(moved.held.buffer, first.held.buffer, "built beside the one published");
+        assert!(moved.held.number > first.held.number);
+        assert_eq!(moved.pose, stepped.beam.expect("a beam"), "the new box and the new eye together");
+
+        // Put away: withdrawn at once.
+        frame(&mut replica, &[LitActor { beam: None, ..stepped }]);
+        assert_eq!(beams(&replica), []);
+        advance_until(&mut replica, "nothing under way", Replica::lights_settled);
+        assert!(replica.tables.pins.iter().all(|&pins| pins == 0), "the cone jobs are done with the chunks");
+        assert!(replica.tables.columns.iter().all(|column| column.pins == 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// At most `MAX_CONE_JOBS_OUT` boxes are built at once, the beams nearest the held volume's
+    /// centre first; a beam due past them waits its turn, and a box done for an actor gone is dropped.
+    #[test]
+    fn a_third_beam_due_waits_while_two_cone_jobs_are_out_and_a_late_box_is_dropped() {
+        use crate::session::MAX_CONE_JOBS_OUT;
+        clock::start();
+        // No worker yet: the jobs wait in the queue.
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        let beamers: Vec<_> = (0..3)
+            .map(|n| beam_carrier(n + 1, VoxelPos::new(far.x + 60 * i32::from(n), far.y, far.z), [0.0; 3], 0))
+            .collect();
+        frame(&mut replica, &beamers);
+        replica.advance();
+        let out: Vec<_> = replica.lights.cones.iter().flatten().map(|out| out.light).collect();
+        assert_eq!(out.len(), MAX_CONE_JOBS_OUT as usize, "{out:?}");
+        // The first leaves before its job is done; the light job finding the light it stood in, if
+        // one was out, is dropped alike.
+        let lit = u64::from(replica.tables.lights[0].job.is_some());
+        frame(&mut replica, &beamers[1..]);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        advance_until(&mut replica, "the two left published", |replica| beams(replica).len() == 2);
+        let ids: Vec<_> = beams(&replica).iter().map(|view| view.id).collect();
+        assert_eq!(ids, [2, 3]);
+        assert_eq!(replica.stats().jobs_orphaned, 1 + lit, "the box of the one gone is dropped");
+        advance_until(&mut replica, "settled", Replica::lights_settled);
 
         pool.stop();
         worker.join().expect("the worker ends");

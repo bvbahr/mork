@@ -84,3 +84,4 @@ Carry out core-then-measure: build the beam's core part now (the box's layout op
 - 2026-12-11 walk-all measured on the reference machine (frame run, 0/1/7 beams, two rounds): one beam terrain p99 7.42-7.68 ms of 7, seven beams GPU p99 34.8-35.3 of 14; misses, gated awaiting owner (drive-calls/2026-12-11-beam)
 - 2026-12-11 owner (sheet beam, beam-walk): core-then-measure
 - 2026-12-11 the cone light in the core (`world::cone`): the model, `LightShape::Cone` and its refusals, the opacity box with a coarse level a bit a 4-voxel block, its walk crossing a clear block in one move, tested equal to the world's walk
+- 2026-12-11 the beam in the replica (`replica::beams`): its pose told with the frame, its box built by cone jobs (two out at most, two buffers a light slot) around the eye's voxel and published with it; tested turning in place, moving within and across voxels, a late box dropped, a third beam waiting
