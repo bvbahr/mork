@@ -20,36 +20,38 @@ shot=${1:-}
 mkdir -p "$run_dir"
 cd "$here"
 
-# The stamp opens before the server starts, so that it covers the whole run.
-stamp=$run_dir/play.stamp
-if [ -n "$shot" ]; then
-    budget_run_wait shot
-    harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
-fi
-
-server_start "$run_dir/play-server.log"
-
 if [ -n "$shot" ]; then
     mkdir -p "$(dirname "$shot")"
+    # The stamp opens before the server starts, so that it covers the whole run.
+    budget_run_wait shot
+    stamp=$run_dir/play.stamp
+    harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
     client_log=$run_dir/play-client.log
+    window_fresh "$client_log"
+
+    # A server or client that does not start is the run's failure, judged after its verdict.
     status=0
-    window_client "$client_log" 60 --ui-clicks trust --shot "$shot" "$address" || status=$?
-    cat "$client_log"
+    server_start "$run_dir/play-server.log" || status=$?
+    if [ "$status" -eq 0 ]; then
+        window_client "$client_log" 60 --ui-clicks trust --shot "$shot" "$address" || status=$?
+    fi
     server_end "$status"
-    run_status=$status
-    [ "$server_status" -eq 0 ] || run_status=$server_status
+    cat "$client_log"
+
     # The shot is reported under the stamp that names the GPU that drew it, which is ended for the
     # verdict whatever the machine did meanwhile, and the shot is judged void before anything fails
     # it, as a frame run is (frames_judge): a governor or power line that changed, or a loaded host,
     # voids a shot that measures whatever its client did, and fails nothing of one that does not.
-    # window_client may return before it names the render path.
-    harness stamp-end "$stamp" $$ "$run_status" "$client_log" "${render_path:-}" || exit $?
+    run_status=$status
+    [ "$server_status" -eq 0 ] || run_status=$server_status
+    harness stamp-end "$stamp" $$ "$run_status" "$client_log" "$render_path" || exit $?
     cat "$stamp"
-    budget_run_verdict shot "$stamp" "" "${render_path:-}"
+    budget_run_verdict shot "$stamp" "" "$render_path"
     [ "$status" -eq 0 ] || exit "$status"
     [ "$server_status" -eq 0 ] || { echo "the server ended with status $server_status" >&2; exit "$server_status"; }
     echo "shot saved to $shot"
 else
+    server_start "$run_dir/play-server.log"
     # The player keeps their key and the servers they trusted from one play to the next.
     "$(variant_dir linux)/client-window" --content "$(content_dir base)" --assets "$assets_dir" --player "$run_dir/play-player" "$address"
     wait "$server_pid"

@@ -223,14 +223,26 @@ remove_on_exit() {
     trap on_exit EXIT
 }
 
+# process_stop <pid>: stops a process the script started and waits for it, whether or not it still
+# runs, so that it has ended before whatever follows: a run's stamp counts its CPU time only then.
+process_stop() {
+    kill "$1" 2> /dev/null || true
+    wait "$1" 2> /dev/null || true
+}
+
 # server_start <log> [seconds [set [sessions]]]: starts the Linux server on a free local port, logging
 # to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
 # has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
 # and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
+# A server that does not start is stopped, server_pid left empty, and server_start fails, saying why:
+# unguarded, the script ends; a stamped run carries the failure to its verdict (budget.sh's gate), so
+# its stamp still ends. Its caller may handle the failure, which turns errexit off in here, so each
+# step that can fail is guarded.
 server_start() {
+    server_pid=""
     log_fresh "$1"
     server_start_data=$(server_data "$1")
-    server_start_content=$(content_dir "${3:-base}")
+    server_start_content=$(content_dir "${3:-base}") || return 1
     server_start_sessions=${4:-1}
     if [ -n "${2:-}" ]; then
         timeout "$2" "$(server_binary linux)" --listen 127.0.0.1:0 --sessions "$server_start_sessions" \
@@ -241,24 +253,26 @@ server_start() {
     fi
     server_pid=$!
     stop_on_exit "$server_pid"
-    address=$(server_log_address "$1") && return 0
+    address=$(server_log_address "$1" "$server_pid") && return 0
     echo "the server did not start" >&2
     cat "$1" >&2
-    exit 1
+    process_stop "$server_pid"
+    server_pid=""
+    return 1
 }
 
-# server_end <client status>: ends the server server_start started (server_pid) before the run's
-# stamp ends, as its CPU time counts in the run's own only once it has ended, and sets server_status.
-# After a client that passed, it waits for the server, and server_status is the server's; a client
-# that failed leaves it waiting on its session, so it is stopped, and server_status is 0, the client's
-# failure being the run's.
+# server_end <run status>: ends the server server_start started (server_pid) before the run's stamp
+# ends, as its CPU time counts in the run's own only once it has ended, and sets server_status. After
+# a run that passed, it waits for the server, and server_status is the server's; a run that failed
+# leaves it waiting on its session, so it is stopped, and server_status is 0, the run's failure being
+# the run's. A server that did not start has nothing to end.
 server_end() {
     server_status=0
+    [ -n "$server_pid" ] || return 0
     if [ "$1" -eq 0 ]; then
         wait "$server_pid" || server_status=$?
     else
-        kill "$server_pid" 2> /dev/null || true
-        wait "$server_pid" || true
+        process_stop "$server_pid"
     fi
 }
 
@@ -274,7 +288,8 @@ player_join_seconds=30
 # player_join <log> <guard seconds> <content> [client arguments...]: starts a headless player on content folder
 # <content> against the server at $address, logging to <log>, its folder emptied first, ended within
 # <guard seconds>; returns once it has joined, so that it takes the next seat, and sets player_pid. It is stopped
-# when the script exits; a player that does not join within player_join_seconds fails the script.
+# when the script exits. A player that does not join within player_join_seconds is stopped, and player_join fails,
+# saying why, as server_start does.
 player_join() {
     player_join_log=$1
     player_join_folder=$(player_folder "$1")
@@ -294,10 +309,11 @@ player_join() {
     done
     echo "the player logging to $player_join_log did not join within $player_join_seconds s:" >&2
     cat "$player_join_log" >&2
-    exit 1
+    process_stop "$player_pid"
+    return 1
 }
 
-# log_fresh <log>: empties the log a server or a player is about to be started on, before it starts.
+# log_fresh <log>: empties the log a server or a client is about to be started on, before it starts.
 # The background process truncates it only once it runs, so until then a log left by an earlier run
 # would name that run's address or say that run's player joined, and a log removed instead would not
 # be there to read.
@@ -305,16 +321,21 @@ log_fresh() {
     : > "$1"
 }
 
-# server_log_address <log>: prints the address the server logging to <log> listens on, once it says
-# so, within ten seconds; fails if it does not.
+# server_log_address <log> [<pid>]: prints the address the server logging to <log> listens on, once
+# it says so, within ten seconds; fails if it does not, and at once once the server's process <pid>,
+# when given, has ended without saying so.
 server_log_address() {
     for _ in $(seq 100); do
+        # Asked before the log is read, so that a server that said so as it ended is not missed.
+        server_log_ended=no
+        [ -z "${2:-}" ] || kill -0 "$2" 2> /dev/null || server_log_ended=yes
         # A server under wine ends its lines with carriage returns.
         server_log_listening=$(tr -d '\r' < "$1" | awk '/^listening /{print $2}')
         if [ -n "$server_log_listening" ]; then
             echo "$server_log_listening"
             return 0
         fi
+        [ "$server_log_ended" = no ] || return 1
         sleep 0.1
     done
     return 1
@@ -376,6 +397,16 @@ gpu_power() {
     echo "gpus at launch: ${gpu_power_nodes:-unknown}"
 }
 
+# window_fresh <log>: a windowed client about to run logging to <log> has drawn nothing yet: its log is
+# emptied and render_path names no render path. A stamped run whose client never ran, or failed before
+# it named its GPU, then ends its stamp as one that drew nothing (`harness stamp-end`), not with the
+# GPU an earlier run's log named. window_client starts so, and a stamped run that starts a server or
+# players first calls it as its stamp begins.
+window_fresh() {
+    render_path=""
+    log_fresh "$1"
+}
+
 # window_client <log> <seconds> <client arguments...>: runs the windowed client to its end, logging
 # to <log>: on the X display MORK_DISPLAY names when it is set, else under a virtual X server, whose
 # software renderer measures nothing of the GPU. Sets render_path, which a stamp needs to tell the
@@ -385,10 +416,14 @@ gpu_power() {
 # for here, not by xvfb-run, which leaves it to die after its own exit: unwaited, its CPU time would
 # count as another process's in the stamp of the run that drew. Its own names start window_, as the scripts that
 # source this file have theirs. It plays a player new to every server, who is asked whether to trust
-# its key: the arguments answer with --ui-clicks.
+# its key: the arguments answer with --ui-clicks. One that fails before its client runs, its content
+# missing or its display asleep, says why and fails with render_path empty and its log empty
+# (window_fresh). Its caller handles its failure, which turns errexit off in here, so each step that
+# can fail is guarded.
 window_client() {
     window_log=$1 window_seconds=$2
     shift 2
+    window_fresh "$window_log"
     window_binary=$(variant_dir linux)/client-window
     # The player is made afresh, as one who trusted a server an earlier run left on the same port
     # would not be asked.
@@ -423,7 +458,6 @@ window_client() {
         (cd "$window_cwd" && DISPLAY=$MORK_DISPLAY exec timeout "$window_seconds" "$window_binary" "$@") >> "$window_log" 2>&1 \
             || window_status=$?
     else
-        render_path=$xvfb_render_path
         # It writes the number of the display it took once it accepts connections.
         window_display_file=${window_log%.log}-xvfb-display
         : > "$window_display_file"
@@ -437,17 +471,16 @@ window_client() {
             sleep 0.1
         done
         if [ -z "$window_display" ]; then
-            kill "$window_xvfb_pid" 2> /dev/null || true
-            wait "$window_xvfb_pid" 2> /dev/null || true
+            process_stop "$window_xvfb_pid"
             echo "the virtual X server did not start:" >&2
             cat "${window_log%.log}-xvfb.log" >&2
             return 1
         fi
+        render_path=$xvfb_render_path
         window_status=0
         (cd "$window_cwd" && DISPLAY=:$window_display exec timeout "$window_seconds" "$window_binary" "$@") > "$window_log" 2>&1 \
             || window_status=$?
-        kill "$window_xvfb_pid" 2> /dev/null || true
-        wait "$window_xvfb_pid" 2> /dev/null || true
+        process_stop "$window_xvfb_pid"
     fi
     window_found=$(sed -n '/^display: /{s///p;q}' "$window_log")
     render_path="$render_path; ${window_found:-the client said nothing of the display}"

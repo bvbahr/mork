@@ -113,7 +113,9 @@ budget_run_listed() {
 # stamp, pitch.sh, walkers.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their
 # answer told, the lock taken without the wait. Each stamped script ends its server (env.sh's
 # server_end) and its stamp whatever its client did, and is judged before its client's or its
-# server's failure fails it, so that a measurement that did not hold reads as void.
+# server's failure fails it, so that a measurement that did not hold reads as void: a server, player
+# or client that did not start among them (server_start, player_join and window_client fail rather
+# than end the script), and nothing else ends the script between its stamp's begin and its end.
 
 # budget_answer <run>: the gate's answer for the run as the harness takes it, into budget_answer:
 # measures or nothing. A name that is not one of bundle-run.sh's ends the caller (budget_run_measures).
