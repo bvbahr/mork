@@ -46,6 +46,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - lit only by its own carried light, and lit only by another carrier's;
        - lit by a beam;
        - lit voxel hidden while the visible voxel is dark;
+       - a target straddling the field's edge, its voxels inside the field dark and its voxels outside lit, within range and in line of sight: not seen, as every test holds on one voxel;
        - noon sky over open ground, seen at the full range;
        - the base night's `SkyLevels` (moon 4, floor 2): a target in the open seen within `s × R` and not beyond; one under an overhang (the floor) and one in a cave (no sky) not seen at any distance;
        - a carrier seen from further with a brighter carried light (the candle's level against the glowstick's).

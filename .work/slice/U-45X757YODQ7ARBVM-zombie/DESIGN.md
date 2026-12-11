@@ -60,8 +60,8 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
 - **The order of the tests.**
   - First, a cull without light: if no body voxel lies within the full range `R` and the field of view, the target is out of sight and its light is not computed.
   - Otherwise the target's light is taken from the per-tick table, computed at most once a tick per target (Scratch, below).
-  - Then, per voxel: lit at or above `t`, and within `range(L)`.
-  - Last, the line of sight, walked only for voxels that passed, as the walk is the dearest test.
+  - Then, per voxel, every test on that same voxel: in the field of view, lit at or above `t`, and within `range(L)`. The cull only says some voxel could pass; it never stands in for a voxel's own field test, so a target straddling the field's edge, dark inside it and lit outside it, is not seen.
+  - Last, the line of sight, walked only for voxels that passed all three, as the walk is the dearest test.
 
   The cull keeps every target the old order left unlit unlit, except one within range and view but behind a wall, whose light is now computed. That stays within the bound of one light per target a tick, which the measured hunt phase already takes as its worst case (eight players lit every tick).
 - **The light is the client's light, by the same code.**
@@ -223,7 +223,7 @@ No test adds a server.
 - **A server light model of its own** (sky level from tops only, no flood). Rejected: cheaper, but it disagrees with the picture under overhangs and in caves, which breaks D-DN5S2O3ILYK6OQWP's purpose. If the flood costs too much, the remedy is computing it less often, not computing something else.
 - **Lit is the target's actor light alone** (`ActorBox::actor_light`, the maximum over the body), with line of sight to the eye only. Rejected: a player whose lit hand is behind a wall but whose dark head shows would be seen. Seen has to mean the same voxel is both lit and in sight.
 - **A missing input read as open sky or solid ground, as the client's `OPEN_TOPS` does for columns it does not follow.** Rejected for the server: the client draws what it has, but the server decides a hunt, and a guess there makes a sighting depend on load timing.
-- **Retaining each target's flood box for the tick.** Rejected: 37³ voxels of light per player for an answer that needs one bit per body voxel.
+- **Retaining each target's flood box for the tick.** Rejected: 37³ voxels of light per player for an answer that needs one 4-bit perceived level per body voxel.
 - **Moving `Walk` into a shared module now.** Rejected for the first change: `OpacityBox::walk` uses `Walk`'s state and stepping directly, so a move must design for both consumers. A narrow query beside it gives perception the same walk at no risk to the beam.
 - **A threshold for each kind.** Rejected for now: D-IKUFEJPLYD5D3JUI defines seen against the picture's curve, which is the same for every viewer. A night-sighted kind is a later mechanism that would scale the level it gets.
 - **One sight range whatever the light**, the design before the owner's answer. Rejected by the owner (2026-12-11): worse light should impair sight, not only switch it off at a threshold.
