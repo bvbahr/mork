@@ -372,3 +372,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/join-split merged (CI 48780129859), held on the owner's join-split sheet; task/beam's measurement merged, held on the beam sheet
 - 2026-12-11 drive: started task/bundle-cost from B-EUUGFBCFZL2CCRLN
 - 2026-12-11 drive: task/view-unwhole merged and closed (capped-whole on the third not-whole void in a row, D-ECQHIVSISCPWTPCY; B-NDUF6IGMNBTIMFDF, B-WE6BMSOP6SZZ4XLC filed; CI 48787805196 at 9ce648dc; suite 85 s unmeasured), merge 1 of 3 since the review at cd11ae18; task/gate-startup and task/queue-counters started
+- 2026-12-11 drive: task/bundle-cost merged, held on drive-calls/2026-12-11-bundle-cost (bundle 59 MiB packed, 71 % debug info; results archive about 5 MB a view trial; its line gives its size); CI 48787745429 at 597b4e79; check 24 s on a rerun (65 s first, the build host loaded), suite 89 s unmeasured; merge 2 of 3 since the review at cd11ae18
