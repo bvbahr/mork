@@ -10,6 +10,7 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
 
+display_needed first-person
 mkdir -p "$run_dir"
 cd "$here"
 guard=180

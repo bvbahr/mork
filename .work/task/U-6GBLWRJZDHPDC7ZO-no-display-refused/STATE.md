@@ -7,7 +7,7 @@ owner:
 created: 2026-12-11
 success_criteria:
   - A bundled drawn run with no display exits 2 before it waits for a quiet target or starts anything
-  - pitch.sh and walkers.sh call display_needed before starting a server, so they also reach the renderer check
+  - pitch.sh, walkers.sh, action.sh and first-person.sh call display_needed before they make a run folder or start a server
   - scripts/measure-test.sh holds both cases
   - Check and the suite pass
 ---
@@ -15,14 +15,23 @@ success_criteria:
 # task/no-display-refused
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A run that draws with no display is refused (exit 2) before it waits or starts anything, bundled or not, rather
+than ending void after a wait for a quiet machine, or drawing in software unasked.
 
 ## Scope
-In: TODO
-Out: TODO
+In: bundle-run.sh refusing every run that draws before budget_run_tell and budget_run_wait, through budget.sh,
+and scenarios.sh and trial.sh before their first part or rung; bundle-run.sh's `drawn` holding every run that
+draws; display_needed in pitch.sh, walkers.sh, action.sh and first-person.sh; deploy.sh saying a run was refused
+rather than that its logs came back short; env.sh's display_needed comment and D-NBONQOCRU2UWE2FN's
+Consequences; measure-test.sh's cases.
+Out: giving the unstamped evidence runs the harness's renderer check (the lead's ruling: a Harvest backlog line).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The notes' line references were checked against the code: bundle-run.sh already sources env.sh before budget.sh,
+so display_needed was reachable there; what it lacked was the gate's own call. budget.sh, always sourced after
+env.sh, gains budget_run_display, which asks bundle-run.sh's `drawn` list and calls display_needed. `drawn` now
+holds the evidence runs that draw too; budget_run_measures asks `measurements` first, so evidence stays
+unmeasured.
 
 ### Origin
 Promoted from backlog: B-O3PMNQODPBSEHZOK A drawn run with no display is refused before it waits or starts anything, bundled or not
@@ -43,9 +52,28 @@ display_needed is the one check every drawn run makes first (env.sh, D-NBONQOCRU
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The lead takes the review's fixes in, then finalizes.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Bundled refusal: scripts/bundle-run.sh calls budget.sh's budget_run_display before budget_run_tell and
+  budget_run_wait. measure-test.sh runs a stand-in bundle whose harness records each call, given
+  MORK_MEASURE_LOCK and no display: frame, shot and pitch each exit 2 saying they draw on a real display, with the
+  harness never called and no logs folder made. Negative control, run by hand on the build host: the same bundle
+  without the call ran run-tell and run-wait for frame and shot (both counted as measuring) and run-tell for pitch.
+- Unbundled refusal: pitch.sh, walkers.sh, action.sh and first-person.sh call display_needed before they make
+  their run folder or start a server. measure-test.sh runs each with neither option: exit 2, the refusal's line,
+  and no MORK_OUT folder made; so do `scenarios.sh all` and `trial.sh view`, before the world part's wait and
+  the first rung (budget_run_display in each).
+- Deploy: a run refused before it began (exit 2, no out/run on the target) is said to be refused and nothing is
+  fetched. measure-test.sh deploys a shot with no display to the stand-in target: exit 2, the refusal and
+  deploy's line said, no "did not come back whole", console.log and status kept.
+- The renderer check: the first wording of criterion 2 said these scripts would "reach the renderer check";
+  display_needed does not give them that, as the harness's run_verdict reads the gpu line from a stamp and these
+  scripts keep none. The lead reworded the criterion; the stamp and verdict are a Harvest backlog line.
+- Not added: the review's optional check that every run whose script draws is in `--drawn`; the run-to-script
+  map lives in bundle-run.sh's case, so a check of it would parse that case or copy it.
+- Build host, on the final tree: `dp check` ok; `env -u MORK_OUT mise run check` passed (29 s of 60); `mise run
+  test` passed (103 s of 151, unjudged; the measurement glue step 5 s).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -54,7 +82,12 @@ display_needed is the one check every drawn run makes first (env.sh, D-NBONQOCRU
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: stamp the evidence runs that draw (pitch, walkers, action, first-person) and give them the gate's verdict, so they reach the renderer check (verdict.rs#run_verdict): on a MORK_DISPLAY with a software GL they pass where doll-grounded is refused; for instance pitch and walkers through frames_run with frames_seats
+- [ ] perf: no performance surface. The refusal runs before anything is started; budget_run_display adds one `bundle-run.sh --drawn` listing (milliseconds) to each bundled run, scenarios run and trial, and deploy one ssh call after a run that exits 2. No work left undone and no gaps.
+- [ ] process: B-O3PMNQODPBSEHZOK's note that bundle-run.sh "sources budget.sh only" was stale (it sources env.sh first), and its claim that display_needed brings the renderer check does not hold; a backlog note's mechanism, and not only its line numbers, needs checking against the code
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 a run that draws with no display is refused before it waits, bundled or not; check and suite pass
+- 2026-12-11 review (no Must): scenarios.sh and trial.sh refuse first, deploy says a run was refused, criterion 2 reworded by the lead

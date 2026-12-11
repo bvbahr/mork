@@ -4,9 +4,11 @@
 # is of other code, and refuses a checkout that moved since its build; that a frame run is judged
 # void before anything fails it (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# drawing measurement with no display must ask for by name (display_needed), while one drawn by a
-# software renderer on a named display is refused before its verdict (the harness's gate), and every
-# drawn run hands the gate its render path, and a stamped run whose server, seat or window does not
+# run that draws with no display must ask for by name (display_needed), refused otherwise, bundled
+# or not, before it waits or starts anything (budget_run_display), and deployed, with no logs to fetch;
+# while one drawn by a software renderer on a named display is refused before its verdict (the
+# harness's gate), and every drawn run hands the gate its render path, and bundle-run.sh's drawn list
+# names every run that draws, and a stamped run whose server, seat or window does not
 # start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
@@ -332,7 +334,8 @@ MORK_RUN_DIR=$work/rung bash -euc '. "$1/scripts/env.sh"; [ "$run_dir" = "$2" ]'
 # folder.
 bundle=$work/trial-bundle
 mkdir -p "$bundle/scripts" "$bundle/out/linux"
-cp "$here/scripts/env.sh" "$here/scripts/trial.sh" "$bundle/scripts/"
+cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$here/scripts/trial.sh" \
+    "$bundle/scripts/"
 echo "name trial-test" > "$bundle/provenance"
 # shellcheck disable=SC2016 # the stand-in expands its own arguments
 printf '%s\n' '#!/usr/bin/env bash' \
@@ -344,7 +347,9 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$bundle/out/linux/mork-harness"
 archive=$bundle/out/trials-$(uname -n)-trial-test.tar.gz
 status=0
-MORK_OUT=$bundle/out MORK_RUN_DIR="" "$bundle/scripts/trial.sh" view > "$work/out" 2>&1 || status=$?
+# A software trial, as the view trial draws and would be refused with no display.
+MORK_OUT=$bundle/out MORK_RUN_DIR="" MORK_DISPLAY="" MORK_SOFTWARE_RENDER=1 "$bundle/scripts/trial.sh" view \
+    > "$work/out" 2>&1 || status=$?
 [ "$status" -eq "$void" ] || { echo "measure-test: a void trial exited $status, not $void" >&2; cat "$work/out" >&2; failed=1; }
 grep -qxF "trial: results archive $archive ($(du -h "$archive" | cut -f1))" "$work/out" \
     || { echo "measure-test: a trial did not say its archive and size:" >&2; cat "$work/out" >&2; failed=1; }
@@ -448,6 +453,45 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
     cat "$work/out" >&2
     failed=1
 fi
+# So is evidence that draws and keeps no stamp, before it starts a server or makes its run folder, and
+# so are the drawn scenarios and a drawn trial, before their first part or rung, the world part's wait
+# for a quiet host among them (budget_run_display).
+# unbundled_refused <run> <script> [<argument>...]
+unbundled_refused() {
+    status=0
+    MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_OUT=$work/$1-out MORK_RUN_DIR="" "$here/scripts/$2" "${@:3}" \
+        > "$work/out" 2>&1 || status=$?
+    if ! { [ "$status" -eq 2 ] && grep -q "^$1 draws on a real display" "$work/out" && [ ! -e "$work/$1-out" ]; }; then
+        echo "measure-test: $1 with no display was not refused before it began (exit $status):" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+}
+for evidence in pitch walkers action first-person; do
+    unbundled_refused "$evidence" "$evidence.sh"
+done
+unbundled_refused scenarios scenarios.sh all
+unbundled_refused trial-view trial.sh view
+# A bundled run that draws is refused by bundle-run.sh itself, given the lock and no display, before its
+# answer is told or it waits (budget_run_display): a refusal is not a void, which a wait for a quiet host
+# could mend. The bundle is a stand-in whose harness records each call and whose run scripts are
+# missing, so a run that got past the refusal would call the harness and make its logs folder.
+refusing=$work/refusing-bundle
+mkdir -p "$refusing/scripts" "$refusing/out/linux"
+cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$refusing/scripts/"
+: > "$refusing/measure.env"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$work/refusing-harness'" > "$refusing/out/linux/mork-harness"
+chmod +x "$refusing/out/linux/mork-harness"
+for bundled in frame shot pitch; do
+    status=0
+    MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_MEASURE_LOCK="$lock" "$refusing/scripts/bundle-run.sh" "$bundled" > "$work/out" 2>&1 || status=$?
+    if ! { [ "$status" -eq 2 ] && grep -q "^$bundled draws on a real display" "$work/out" \
+        && [ ! -e "$work/refusing-harness" ] && [ ! -e "$refusing/out/run" ]; }; then
+        echo "measure-test: a bundled $bundled with a lock and no display was not refused before it waited (exit $status):" >&2
+        cat "$work/out" "$work/refusing-harness" >&2 2> /dev/null || true
+        failed=1
+    fi
+done
 
 # A stamped run whose server, seat or window does not start reaches the gate's verdict with its stamp
 # ended as drawing nothing (D-V5L3RY3OGNJDL3DT): on a quiet host it fails as its start did, on a loaded
@@ -751,16 +795,22 @@ echo "name deploy-test" > "$template/provenance"
 chmod +x "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness" "$template/scripts/client-test.sh" \
     "$checkout/scripts/build.sh" "$checkout/scripts/bundle.sh" "$deploying/bin/ssh"
 deployed=$deploying/out/deploy/deploy-test-deploy-test/client-test
+# deploy_run <run> [NAME=value...]: deploy.sh from the stand-in checkout to the stand-in target, the
+# words set for it, its output in $work/out and its exit in status.
+deploy_run() {
+    deploy_run_run=$1
+    shift
+    status=0
+    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
+        MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
+        MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs "$@" \
+        "$checkout/scripts/deploy.sh" deploy-test "$deploy_run_run" > "$work/out" 2>&1 || status=$?
+}
 # deployed_with <exit wanted> <what> <fetch: whole|cut|lost> <the run's status> <file the logs hold>...
 deployed_with() {
     want=$1 what=$2 fetch=$3 ran=$4
     shift 4
-    status=0
-    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
-        MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
-        MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
-        MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \
-        "$checkout/scripts/deploy.sh" deploy-test client-test > "$work/out" 2>&1 || status=$?
+    deploy_run client-test MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch"
     [ "$status" -eq "$want" ] || { echo "measure-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     for kept in "$@"; do
         [ -e "$deployed/$kept" ] || { echo "measure-test: $what did not keep $kept:" >&2; cat "$work/out" >&2; failed=1; }
@@ -776,6 +826,18 @@ deployed_with 1 "a deploy of a run that passed whose fetch was cut short" cut 0 
 deployed_with 1 "a deploy of a run that passed whose connection dropped in the fetch" lost 0 run/client-test.log provenance
 deployed_with 5 "a deploy of a run that failed whose fetch was cut short" cut 5 run/client-test.log
 deployed_with 5 "a deploy of a run that failed whose logs came back whole" whole 5 run/client-test.log provenance
+# A run refused before it began (bundle-run.sh's exit 2), a shot with no display on the target, made no
+# logs folder: the deploy says it was refused, keeps its console and status, and fetches nothing.
+deploy_run shot MORK_DEPLOY_ENV="" MORK_DISPLAY="" MORK_SOFTWARE_RENDER=""
+refused_logs=$deploying/out/deploy/deploy-test-deploy-test/shot
+if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out" \
+    && grep -q "^deploy: shot was refused on target before it began" "$work/out" \
+    && ! grep -q "did not come back whole" "$work/out" && [ -f "$refused_logs/console.log" ] \
+    && [ "$(cat "$refused_logs/status")" = 2 ]; }; then
+    echo "measure-test: a deploy of a run refused before it began exited $status, or fetched or said otherwise:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 # bundle-archive.sh, from the same stand-in checkout, archives the bundle of the build it made, which the
 # stand-in bundle takes only by the identity the build handed over.

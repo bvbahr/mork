@@ -26,6 +26,8 @@ case "${1:-}" in
     world) run=scenario-world parts=world ;;
     *) echo "usage: scenarios.sh <all|world>" >&2; exit 2 ;;
 esac
+# The drawn parts would refuse with no display only once the world part had waited and run.
+budget_run_display "$run"
 
 for part in $parts; do
     began=$(date +%s)
