@@ -58,10 +58,10 @@ Records it is held to (DESIGN.md weighs each):
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
-- [ ] decision: the devtools panel's home against D-KLDRXVXUNT5YLWRL, as the owner rules on the sheet
+- [ ] decision: the devtools panel is a Luau screen on the existing UI path, with the mechanisms in the host (the owner, panel-home = luau-screen), against D-KLDRXVXUNT5YLWRL
 - [ ] decision: a movement mode is actor state the server grants per player and the shared step honours; denied, it keeps the client (DESIGN.md)
 - [ ] decision: names for D-WBK5FRXWG7ZVCJJW: a movement mode not admitted is denied; `fly` and `fly_through` the mechanisms; admins the server's trusted players
-- [ ] decision: what a playtest flavour is and how a run says it is one, as the owner rules
+- [ ] decision: a playtest flavour is a content set over the base (panel off, server grants nothing), same binaries, and a run says which it is (the owner, playtest-flavour = content-set); debug mode covers only the devtools panel and its tools, F3 and F9 staying in every flavour (debug-reach = panel-only); before BETA the base content grants the movement modes to everyone, playtest to nobody, named admins later (grant = policy-everyone)
 - [ ] decision: tools are content entries naming engine mechanisms; the panel draws what content lists
 - [ ] backlog: grant the movement modes to a server's named admins by fingerprint, and to single-player's own player once survival-loop builds the child server
 - [ ] process: the pi check of the sheet's recommendations found six design claims the code contradicted (input follows a pressable button, Escape, the look, the intent's reach, the C-drawn HUD, the decode path); checking the design itself against the code before the sheet is drafted would catch them a step earlier
@@ -73,3 +73,4 @@ Records it is held to (DESIGN.md weighs each):
 - 2026-12-11 pi (claude-fable-5-2) checked the sheet's recommendations: panel-home and grant hold with changes, playtest-flavour and debug-reach hold; the design, plan, criteria and sheet carry its changes
 - 2026-12-11 overarching review 38, finding 5: the records binding the slice that its context missed (D-3POLEMZNRYHNLS6C, D-276Z5EFVMZJ73CIW with D-EXHBTKQYWWCHTYMC, D-PSG42SGCEEZ762OS, D-3HPAQES75JLJC2T7, D-WBK5FRXWG7ZVCJJW, content holds the values) named in Context and weighed in the design: game-neutral mechanisms `fly` and `fly_through`, a mode not admitted is denied, debug on by default is a content value
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 the owner answered drive-calls/2026-12-11-devtools, each the recommended option: panel-home luau-screen, playtest-flavour content-set, grant policy-everyone, debug-reach panel-only. The playtest set is authored in TypeScript once content moves off Jsonnet (the owner, 2026-12-11), not as DESIGN's playtest.jsonnet

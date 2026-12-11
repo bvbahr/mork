@@ -68,7 +68,8 @@ two copies of it that drift apart (owner, 2026-12-08).
 - cadence: every third merge to main an overarching review is performed (below); each merge logs its CI run on the
   project unit, and a counted merge its count, "drive: <unit> merged, CI <run id>; merge n of 3 since the review at
   <commit>", so a line missing either reads as incomplete; a merge that only fixes an overarching review's findings
-  does not count toward the three and logs no count, though the next review's range still covers it
+  does not count toward the three and logs no count, though the next review's range still covers it; nor
+  does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11
 - slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot takes the
   milestone's next unmet criterion whose dependencies are met, in the milestone plan's order, and builds it first as a
   tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never quality: no

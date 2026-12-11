@@ -1,6 +1,5 @@
 ---
 created: 2026-12-11
-needs: owner
 ---
 
 # B-4PXZ2KU6M54RGPJO Owner call: the first-frame budget's number on the client's own span
@@ -10,3 +9,4 @@ The first-frame budget now judges only the client's own span, the GPU's wake lef
 
 ## Notes
 Owner's call (budgets): keep 3 s, or set a tighter number; and whether the ready-GPU window span is watched. Asked on the next drive sheet.
+The owner ruled on drive-calls/2026-12-11-devtools: the first frame's budget is 0.5 s (first-frame-number = half-second), and sokol's window-and-context span is reported as a figure of its own, not budgeted (sokol-span = figure). What remains is the change: the budget in tools/harness/trials.json's home for it, the figure in the report, and D-CBCY4M2MH23FPM7A's Consequences.
