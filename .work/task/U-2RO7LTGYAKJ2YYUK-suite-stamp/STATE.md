@@ -43,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-deb15 runs intel_pstate active on powersave since the owner ran the script (2026-12-11; live now, kept at boot). Repeat the judged run from .claude/worktrees/judged at main, with mise run test --measured, bare, and review the 120 s budget against its time (owner, keep-then-review).
+Waiting on access to the measuring host: deb15 (D-P3OJF4OCK3VFPXCE, owner 2026-12-11) has no ssh access from the build host yet (agent1's key, host key SHA256:AB6WnGmeT/NaC0Bye1xbpLAAn8PTZXDWxQjou2vqGAA to confirm) and needs a checkout with the toolchain. Then the judged run there at main, mise run test --measured, bare; its first counted run is the new baseline, and the 120 s budget is reviewed against it (owner, keep-then-review).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -96,3 +96,4 @@ deb15 runs intel_pstate active on powersave since the owner ran the script (2026
 - 2026-12-10 judged run 4 on deb15 void at once: governor schedutil, no powersave on intel_cpufreq; held for the owner
 - 2026-12-11 owner (drive-calls/2026-12-11-deb15-powersave, ran: done): deb15 runs intel_pstate active, governor powersave, applied at boot by cpu-powersave.service; takes effect on deb15's next boot
 - 2026-12-11 the powersave governor is live on deb15 now as well as at boot (the script sets it at once)
+- 2026-12-11 owner (chat, 2026-12-11): the suite is measured on deb15, a quiet host, not on the build host gpc21, a development machine always under load; D-P3OJF4OCK3VFPXCE
