@@ -280,6 +280,14 @@ impl Logs {
         }
         self.window.as_ref().filter(|window| window.not_whole_at_close && !window.short).map(|_| Unwhole::AtClose)
     }
+
+    /// Sokol's making of the window and graphics context, the span the client's own first frame leaves
+    /// out (`own_first_frame`): a figure of its own, which no budget holds (D-CBCY4M2MH23FPM7A). `None`
+    /// where the marks do not give it.
+    pub fn sokol_span(&self) -> Option<u64> {
+        let read = |mark: &str| self.marks.get(mark).copied().flatten();
+        read(CONTEXT_MARK)?.checked_sub(read(BEFORE_SOKOL_MARK)?)
+    }
 }
 
 /// A KPI a budget can be set on, as trials.json names it.
@@ -303,7 +311,7 @@ pub enum Kpi {
     Join,
     /// The client's own span to its first frame presented, with the GPU ready (`own_first_frame`): the
     /// GPU's wake is neither in it nor judged (D-CBCY4M2MH23FPM7A). The whole span from the process's
-    /// start is its mark `launch-to-first-frame`, reported beside it.
+    /// start is its mark `launch-to-first-frame`, reported beside it, as is sokol's span (`sokol_span`).
     FirstFrame,
     /// A `world.` KPI, read only from the world scenario's `figure` lines that its budget lists
     /// (scenarios/), in the unit its limit is given in.
@@ -761,9 +769,13 @@ pub mod tests {
         let figure = |log: &str| Kpi::FirstFrame.figure(&Logs::read(log).unwrap()).0;
         assert_eq!(figure(REFERENCE_LAUNCH), Figure::Is(7127 + 4_298_736 - 4_207_078), "before sokol and after it");
         assert_eq!(figure(&reference_launch_woken_late()), figure(REFERENCE_LAUNCH), "a longer wake is no part of it");
+        let sokol = |log: &str| Logs::read(log).unwrap().sokol_span();
+        assert_eq!(sokol(REFERENCE_LAUNCH), Some(4_207_078 - 7127), "sokol's span, the wake in it");
+        assert_eq!(sokol(&reference_launch_woken_late()), Some(20_207_078 - 7127));
         let untimed = |mark: &str| format!("mark {mark}: unknown, the system does not say when the process started\n");
         let unknown = [BEFORE_SOKOL_MARK, CONTEXT_MARK, FIRST_FRAME_MARK].map(untimed).concat();
         assert_eq!(figure(&unknown), Figure::Unknown, "not judged");
+        assert_eq!(sokol(&unknown), None, "nor reported");
         let partly = untimed(BEFORE_SOKOL_MARK) + "mark launch-to-init: 4207.078 ms\n" + &untimed(FIRST_FRAME_MARK);
         assert_eq!(figure(&partly), Figure::Missing, "some marks timed and some not");
         for mark in [BEFORE_SOKOL_MARK, CONTEXT_MARK, FIRST_FRAME_MARK] {

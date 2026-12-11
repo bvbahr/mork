@@ -52,6 +52,10 @@ pub type Figures = BTreeMap<String, Measured>;
 /// The unit of a span a run times once.
 pub const ONCE: &str = "s";
 
+/// The figure sokol's making of the window and graphics context is reported as, in a part that judges
+/// the first frame (the owner, 2026-12-11: a figure of its own, in no budget).
+const SOKOL_SPAN: &str = "sokol-span";
+
 /// The units a count is given in, which a budget held in counts judges.
 const COUNTS: [&str; 3] = ["ticks", "loads", "frames"];
 
@@ -184,8 +188,10 @@ impl Judged {
     /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
     /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part is
     /// a span the client times once, the client's marks too, except those that are already a budget's
-    /// figure, so that the span it holds shows which of its phases moved. A part with no such budget keeps none:
-    /// its launch marks swing by seconds with whether it met the GPU asleep, which no budget counts.
+    /// figure, so that the span it holds shows which of its phases moved, and where it judges the first
+    /// frame, sokol's span that the first frame leaves out (`Logs::sokol_span`). A part with no such
+    /// budget keeps none: its launch marks swing by seconds with whether it met the GPU asleep, which no
+    /// budget counts.
     fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
         let name = part.name();
         for (timing, figures) in &logs.timings {
@@ -202,6 +208,13 @@ impl Judged {
                 let measured = Measured { value: *micros as f64 / 1e6, unit: ONCE.into() };
                 self.figures.insert(format!("{name}.{mark}"), measured);
             }
+        }
+        if reads.iter().any(|kpi| matches!(kpi, Kpi::FirstFrame))
+            && let Some(micros) = logs.sokol_span()
+        {
+            #[allow(clippy::cast_precision_loss)]
+            let measured = Measured { value: micros as f64 / 1e6, unit: ONCE.into() };
+            self.figures.insert(format!("{name}.{SOKOL_SPAN}"), measured);
         }
         for kpi in plan.scenario(part) {
             let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
@@ -495,11 +508,16 @@ pub mod tests {
             Measured { value: 2.876_543, unit: ONCE.into() },
             "the whole span from launch, reported and not judged"
         );
+        assert_eq!(
+            judged.figures["frame-unsynced.sokol-span"],
+            Measured { value: 0.203, unit: ONCE.into() },
+            "sokol's span, a figure of its own and not judged"
+        );
         assert!(!judged.figures.contains_key("frame-unsynced.connect-to-playable"), "the join's figure already");
         let players =
             super::judged(&plan(), &[Part::FramePlayers], |_| Ok(client_log(12_500, 300, "200 bytes"))).unwrap();
         assert!(
-            !players.figures.keys().any(|figure| figure.contains("launch-to")),
+            !players.figures.keys().any(|figure| figure.contains("launch-to") || figure.contains(SOKOL_SPAN)),
             "no budget of the players' part is a span"
         );
 
