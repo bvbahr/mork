@@ -134,8 +134,34 @@ fn memory(line: &str) -> Option<Memory> {
 
 /// The mark the join is read from.
 const JOIN_MARK: &str = "connect-to-playable";
-/// The mark the first frame is read from: from the process's start to its first frame presented.
+// The marks the first frame is read from, each from the process's start (`client/src/window_main.c`):
+// the client's own start before sokol takes over, sokol's window and graphics context made, and the
+// first frame presented.
+const BEFORE_SOKOL_MARK: &str = "launch-to-main-end";
+const CONTEXT_MARK: &str = "launch-to-init";
 const FIRST_FRAME_MARK: &str = "launch-to-first-frame";
+
+/// The client's own span to its first frame: what it ran before sokol, and from sokol's graphics
+/// context to the first frame presented. The span between is sokol making the window and the context,
+/// whose making waits for a suspended GPU to wake (L-QJRSJPSAI3AV32QW), and no client mark falls
+/// inside it to say when the GPU was ready. For each launch mark the system gives the process's start or
+/// does not (`report.c`'s `report_launch_mark`); a run where it gave some and not others, like marks
+/// out of their order, is a broken read.
+fn own_first_frame(marks: &BTreeMap<String, Option<u64>>) -> Figure {
+    let read = |mark: &str| marks.get(mark).copied();
+    let (Some(before), Some(context), Some(presented)) =
+        (read(BEFORE_SOKOL_MARK), read(CONTEXT_MARK), read(FIRST_FRAME_MARK))
+    else {
+        return Figure::Missing;
+    };
+    match (before, context, presented) {
+        (None, None, None) => Figure::Unknown,
+        (Some(before), Some(context), Some(presented)) if before <= context => {
+            presented.checked_sub(context).map_or(Figure::Missing, |after| Figure::Is(before + after))
+        }
+        _ => Figure::Missing,
+    }
+}
 
 /// `mark <name>: <ms>.<thousandths> ms`, in microseconds, or `mark <name>: unknown, <why>` (client/src/
 /// report.h), as `None`.
@@ -275,7 +301,9 @@ pub enum Kpi {
     GpuMemory,
     /// From connect to a playable view.
     Join,
-    /// From the process's start to its first frame presented.
+    /// The client's own span to its first frame presented, with the GPU ready (`own_first_frame`): the
+    /// GPU's wake is neither in it nor judged (D-CBCY4M2MH23FPM7A). The whole span from the process's
+    /// start is its mark `launch-to-first-frame`, reported beside it.
     FirstFrame,
     /// A `world.` KPI, read only from the world scenario's `figure` lines that its budget lists
     /// (scenarios/), in the unit its limit is given in.
@@ -348,11 +376,11 @@ impl Kpi {
         }
     }
 
-    /// The client's mark it is read from, if it is one.
+    /// The client's mark that is its figure as printed, if it is one. The first frame's figure is
+    /// worked out from its marks (`own_first_frame`), which stay figures of their own.
     pub fn mark(&self) -> Option<&'static str> {
         match self {
             Self::Join => Some(JOIN_MARK),
-            Self::FirstFrame => Some(FIRST_FRAME_MARK),
             _ => None,
         }
     }
@@ -399,12 +427,7 @@ impl Kpi {
                 None,
             ),
             Self::Join => (given(logs.join_us), None),
-            Self::FirstFrame => (
-                logs.marks
-                    .get(FIRST_FRAME_MARK)
-                    .map_or(Figure::Missing, |span| span.map_or(Figure::Unknown, Figure::Is)),
-                None,
-            ),
+            Self::FirstFrame => (own_first_frame(&logs.marks), None),
             Self::World => (Figure::Missing, None),
         }
     }
@@ -504,11 +527,15 @@ pub fn judge(limit: &Limit, plan: &Plan, logs: &Logs) -> Result<(Verdict, Ground
 pub mod tests {
     use super::*;
 
+    /// The launch marks `client_log` opens with.
+    pub const LAUNCH: &str = "mark launch-to-main-end: 7.500 ms\n\
+        mark launch-to-init: 210.500 ms\n\
+        mark launch-to-first-frame: 2876.543 ms\n";
+
     /// A client log of a window run, its figures as given.
     pub fn client_log(gpu_p99_high: u64, resident: u64, gpu_memory: &str) -> String {
         format!(
-            "mark launch-to-init: 210.500 ms\n\
-             mark launch-to-first-frame: 2876.543 ms\n\
+            "{LAUNCH}\
              mark connect-to-playable: 2345.678 ms\n\
              actors: 0 drawn\n\
              window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; view 100/100/100 chunks at open, \
@@ -542,7 +569,7 @@ pub mod tests {
         assert_eq!(logs.memory, Some(Memory { resident: Some(300_000_000), gpu_memory: Some(200_000_000) }));
         assert_eq!(logs.join_us, Some(2_345_678));
         assert_eq!(logs.marks["launch-to-init"], Some(210_500));
-        assert_eq!(logs.marks.len(), 3);
+        assert_eq!(logs.marks.len(), 4);
         assert_eq!(logs.load, ["actors: 0 drawn"]);
         assert_eq!(logs.unwhole(), None);
         let unknown = Logs::read(&client_log(12_500, 1, "unknown")).unwrap();
@@ -701,11 +728,8 @@ pub mod tests {
         assert_eq!(figure("gpu.p50", &logs), Figure::Is(9500));
         assert_eq!(figure("frame.p95", &logs), Figure::Is(4100));
         assert_eq!(figure("join", &logs), Figure::Is(2_345_678));
-        assert_eq!(figure("first-frame", &logs), Figure::Is(2_876_543));
+        assert_eq!(figure("first-frame", &logs), Figure::Is(7500 + 2_876_543 - 210_500), "sokol's span left out");
         assert_eq!(figure("gpu-memory", &logs), Figure::Unknown, "the run says it does not know");
-        let unknown = "mark launch-to-first-frame: unknown, the system does not say when the process started\n";
-        assert_eq!(figure("first-frame", &Logs::read(unknown).unwrap()), Figure::Unknown, "not judged");
-        assert_eq!(figure("first-frame", &Logs::read("").unwrap()), Figure::Missing);
         assert_eq!(figure("actors.gpu-share", &logs), Figure::Missing, "no actors' timings");
         assert_eq!(figure("ui.p99", &logs), Figure::Missing);
         let share = |name: &str, high: u64| (name.to_owned(), Timing { p99: [high - 100, high], ..Timing::default() });
@@ -714,6 +738,42 @@ pub mod tests {
         for refused in ["gpu.p90", ".p99", "gup.p99", "frame", "glory"] {
             assert!(Kpi::read(refused, None).is_err(), "{refused}");
         }
+    }
+
+    /// The launch marks of the unsynced frame part of a judged run on the reference machine
+    /// (20261211T112415Z-scenarios, 3b6baa8a), its GPU suspended at launch, as the client printed them.
+    pub const REFERENCE_LAUNCH: &str = "mark launch-to-main: 6.729 ms\n\
+        mark launch-to-main-end: 7.127 ms\n\
+        mark launch-to-init: 4207.078 ms\n\
+        mark launch-to-init-end: 4288.011 ms\n\
+        mark launch-to-first-frame: 4298.736 ms\n";
+
+    /// The same marks with the GPU's wake, inside sokol's span, stretched to 20 s.
+    pub fn reference_launch_woken_late() -> String {
+        REFERENCE_LAUNCH
+            .replace("init: 4207.078", "init: 20207.078")
+            .replace("init-end: 4288.011", "init-end: 20288.011")
+            .replace("frame: 4298.736", "frame: 20298.736")
+    }
+
+    #[test]
+    fn the_first_frame_is_the_clients_own_span_with_the_gpus_wake_left_out() {
+        let figure = |log: &str| Kpi::FirstFrame.figure(&Logs::read(log).unwrap()).0;
+        assert_eq!(figure(REFERENCE_LAUNCH), Figure::Is(7127 + 4_298_736 - 4_207_078), "before sokol and after it");
+        assert_eq!(figure(&reference_launch_woken_late()), figure(REFERENCE_LAUNCH), "a longer wake is no part of it");
+        let untimed = |mark: &str| format!("mark {mark}: unknown, the system does not say when the process started\n");
+        let unknown = [BEFORE_SOKOL_MARK, CONTEXT_MARK, FIRST_FRAME_MARK].map(untimed).concat();
+        assert_eq!(figure(&unknown), Figure::Unknown, "not judged");
+        let partly = untimed(BEFORE_SOKOL_MARK) + "mark launch-to-init: 4207.078 ms\n" + &untimed(FIRST_FRAME_MARK);
+        assert_eq!(figure(&partly), Figure::Missing, "some marks timed and some not");
+        for mark in [BEFORE_SOKOL_MARK, CONTEXT_MARK, FIRST_FRAME_MARK] {
+            let line = REFERENCE_LAUNCH.lines().find(|line| line.starts_with(&format!("mark {mark}:"))).unwrap();
+            assert_eq!(figure(&REFERENCE_LAUNCH.replace(line, "")), Figure::Missing, "without {mark}");
+        }
+        let out_of_order = REFERENCE_LAUNCH.replace("first-frame: 4298.736", "first-frame: 4000.000");
+        assert_eq!(figure(&out_of_order), Figure::Missing, "a first frame before its context");
+        let out_of_order = REFERENCE_LAUNCH.replace("main-end: 7.127", "main-end: 5000.000");
+        assert_eq!(figure(&out_of_order), Figure::Missing, "a context before sokol was given the window");
     }
 
     #[test]
