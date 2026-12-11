@@ -29,7 +29,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Awaiting the owner: the actors trial (and trial-view, trial-players) on their Linux desktop from the bundle at 85ccf750cb, rebuilt 2026-12-11 and served at http://files.lan/gpc21/agent1/mork/mork-bundle-85ccf750cb.tar.gz (delete it once results are in); asked on drive-calls/2026-12-11-limits-trials (dert shelf), with the feel question. Then: harness trial hold, harness trial compare against the reference machine's report, and the answers on drive-calls/2026-12-10-trials.
+Awaiting the owner: the actors trial (and trial-view, trial-players) on their Linux desktop from the bundle at 85ccf750cb, rebuilt 2026-12-11 and served at http://files.lan/gpc21/agent1/mork/mork-bundle-85ccf750cb.tar.gz (delete it once results are in); asked on drive-calls/2026-12-11-limits-trials (dert shelf), with the feel question. Then: harness trial hold, harness trial compare against the reference machine's report, and the answers on drive-calls/2026-12-10-trials. The view trial is taken again on the reference machine, as its 160 m join has moved (B-PHRGSAWCU2PNIIMB).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

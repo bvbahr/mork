@@ -35,6 +35,7 @@ Make the fixes, one commit per finding or pair of findings, then the checks and 
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- F2: L-VCVF's title, Observation and Why give de308a6e's queue as the present, 59ddab50's as replaced, and cite L-O4XV; B-6XLF's Why is past and its note gives the move; limits' Next names B-PHRG
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
