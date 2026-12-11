@@ -1761,14 +1761,16 @@ mod frame_boundary {
 
 /// The actors' pump alone, `Table::pump`, over the actors trial's crowd: its kind from the trial's set
 /// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
-/// actors in the crowd run's shares of standing, walking, attacking and flinching (client/src/crowd.c).
-/// Each pump is timed on the thread's CPU, as the client's actors-pump is, at two paces: back to back with
-/// nothing else on the thread, what an A/B of the composer's code compares; and each after the thread
-/// idles, as the client's main thread does for half its frame and more while the GPU works, the figure a
-/// frame run's actors-pump is set beside: a core left idle is clocked down, and the pump costs the same
-/// cycles at a lower clock (task/pump-worst measured the client's pump at the reference machine's lowest
-/// clock, at four to five times the back-to-back figure). One run a process, by name through
-/// `scripts/world.sh`: `--ignored --exact actors_pump::bench`.
+/// actors in the crowd run's shares of standing, walking, attacking and flinching (client/src/crowd.c),
+/// simplified to a motion set once, headings unwrapped, no jitter, and flinchers never among the
+/// standers. Only `Table::pump` is timed; the client's actors-pump scope also holds `actors.light` and
+/// the remotes' advance, small beside it. Each pump is timed on the thread's CPU, as the client's
+/// actors-pump is, at two paces: back to back with nothing else on the thread, what an A/B of the
+/// composer's code compares; and each frame's work after the thread idles, as the client's main thread
+/// does for half its frame and more while the GPU works, the figure a frame run's actors-pump is set
+/// beside: a core left idle is clocked down, and the pump costs the same cycles at a lower clock (the
+/// actors-pump clock learning). One run a process, by name through `scripts/world.sh`: `--ignored
+/// --exact actors_pump::bench`.
 mod actors_pump {
     use mork_core::actors::arena::OwnedBlock;
     use mork_core::actors::manifest::Manifest;
@@ -1797,7 +1799,7 @@ mod actors_pump {
     /// middles of the crowd run's ranges.
     const ATTACK_EVERY: u32 = 360;
     const FLINCH_EVERY: u32 = 450;
-    /// The paces, by the thread's idle before each pump: none, and the client's at the crowd's limit (its
+    /// The paces, by the thread's idle before each frame's script and pump: none, and the client's at the crowd's limit (its
     /// main thread busy about 3.3 ms of a 7.7 ms frame at 192 actors on the reference machine).
     const PACES: [(&str, Duration); 2] =
         [("back to back", Duration::ZERO), ("after 5 ms idle", Duration::from_millis(5))];
@@ -1865,11 +1867,11 @@ mod actors_pump {
             for (pace, idle) in PACES {
                 let mut each = Vec::with_capacity(TIMED as usize);
                 for timed in (0..UNTIMED + TIMED).map(|n| n >= UNTIMED) {
-                    script(&mut table, &crowd, pump);
-                    pump += 1;
                     if !idle.is_zero() {
                         std::thread::sleep(idle); // wall: measure
                     }
+                    script(&mut table, &crowd, pump);
+                    pump += 1;
                     let started = thread_cpu::used();
                     table.pump(&rigs, DT, CAMERA, None).expect("pumped");
                     let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
@@ -1877,13 +1879,13 @@ mod actors_pump {
                         each.push(took);
                     }
                 }
-                report(count, pace, &mut each);
+                print_pace(count, pace, &mut each);
             }
         }
     }
 
-    fn report(count: u32, pace: &str, each: &mut [Duration]) {
-        let mean = each.iter().sum::<Duration>() / TIMED;
+    fn print_pace(count: u32, pace: &str, each: &mut [Duration]) {
+        let mean = each.iter().sum::<Duration>() / u32::try_from(each.len()).expect("a few thousand pumps");
         each.sort_unstable();
         let us = |at: f64| percentile(each, at).as_micros();
         println!(
