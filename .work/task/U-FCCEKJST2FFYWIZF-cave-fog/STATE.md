@@ -13,14 +13,15 @@ success_criteria:
 # task/cave-fog
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+By day a lit cave wall fades toward the sky's colour at a distance, a pale haze underground. The owner judges, from shots, whether fog should instead follow how much sky light reaches the place.
 
 ## Scope
-In: TODO
-Out: TODO
+In: a daytime evidence set of a glowstick-lit tunnel in fog with an open-ground view beside it; the change that darkens fog by the place's sky light, shot against main's look on the reference machine.
+Out: night (the sky's colour is dark then, so the haze does not show); the fog's distances; the light check (task/check).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- D-DN5S2O3ILYK6OQWP and D-XYRAJCMSOPZD7246: no light is black; fog is colour only, so the never-darker rule on levels is untouched.
+- The chunk spike (removed at 7b8d8073) faded fog to its colour scaled by the place's sky light intensity, the idea reused here.
 
 ### Origin
 Promoted from backlog: B-VRP67MFGP7V6DLPL Darken fog in caves
@@ -36,6 +37,7 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Shoot glow-cave-day on main's look (this commit), then darken fog by sky light and shoot it again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -51,3 +53,4 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 glow-cave-day: a glowstick-lit tunnel by day in fog from 2 m, and open ground in the same fog
