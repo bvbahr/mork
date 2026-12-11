@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-09
 read_if:
   - you add a fact the C client finds by asking the system (a path, a clock or its label, an environment value)
