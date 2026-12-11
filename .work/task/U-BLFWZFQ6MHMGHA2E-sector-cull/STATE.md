@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-CK4FWCSFXCHETKT3
 owner:
   - BR
@@ -49,10 +49,10 @@ The grouping, the C API, the cull and its three tests are in; the unjudged build
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done, the cull tests a sector before its pages, so pages in sectors behind or beside the frustum cost nothing (the oracle test shows it), and an unjudged build-host run shows the visit drawing with terrain-cull p99 238 µs in software; not done, the judged runs on deb19 against the base, the contiguous sector range and the other levers of the DESIGN's Risk; gap, terrain-pages now copies next_live whole each upload (p99 336, max 483 µs on the build host, where the DESIGN expected it under 160), until task 2's runs measure it on deb19
-- [ ] learning: unit-test links no core library, so a client file it tests calls nothing of the core; the camera's pure view (camera_view.c) was split from its placing (camera.c), which uses the core's position arithmetic, for the cull to be tested there
-- [ ] backlog: for the lead, list_seen is gone; the records that ref client/src/terrain.c#list_seen move to client/src/terrain_cull.c#terrain_cull_list: D-U7L7SO3U36QOEKYE, D-ZNEPML7YU2PGJMU4, L-ABW7MWOMT4JOWVFK, L-GD2FKL5WRNUN7H5R (which keeps client/src/terrain.c#terrain_cull), L-HG74MGKXZUORH7OS, L-YI4MHUBTJH6IPEKV
-- [ ] backlog: for the lead, B-NN2IDHGQDW4H4W6O's first note is done (the ring ordering split out in terrain_cull.c's list_runs, and terrain_cull_test.c checks the rings never decrease); its second note, the actors-first pass and the strict depth test, stays
+- [x] perf (in the closing commit; the terrain-pages gap as B-5BSNA24YH4RO4SWN): done, the cull tests a sector before its pages, so pages in sectors behind or beside the frustum cost nothing (the oracle test shows it), and an unjudged build-host run shows the visit drawing with terrain-cull p99 238 µs in software; not done, the judged runs on deb19 against the base, the contiguous sector range and the other levers of the DESIGN's Risk; gap, terrain-pages now copies next_live whole each upload (p99 336, max 483 µs on the build host, where the DESIGN expected it under 160), until task 2's runs measure it on deb19
+- [x] learning (L-L442GBFULEZ7UFD4): unit-test links no core library, so a client file it tests calls nothing of the core; the camera's pure view (camera_view.c) was split from its placing (camera.c), which uses the core's position arithmetic, for the cull to be tested there
+- [x] done by the lead at the merge: for the lead, list_seen is gone; the records that ref client/src/terrain.c#list_seen move to client/src/terrain_cull.c#terrain_cull_list: D-U7L7SO3U36QOEKYE, D-ZNEPML7YU2PGJMU4, L-ABW7MWOMT4JOWVFK, L-GD2FKL5WRNUN7H5R (which keeps client/src/terrain.c#terrain_cull), L-HG74MGKXZUORH7OS, L-YI4MHUBTJH6IPEKV
+- [x] noted on B-NN2IDHGQDW4H4W6O: for the lead, B-NN2IDHGQDW4H4W6O's first note is done (the ring ordering split out in terrain_cull.c's list_runs, and terrain_cull_test.c checks the rings never decrease); its second note, the actors-first pass and the strict depth test, stays
 
 ## Log
 - 2026-12-11 initialized
@@ -60,3 +60,5 @@ The grouping, the C API, the cull and its three tests are in; the unjudged build
 - 2026-12-11 the grouping, the C API, the sector cull and its three tests in; check passes, unit-test 1458 checks, 0 failed
 - 2026-12-11 unjudged frame-unsynced on the build host, in software: the visit completes; main's base run could not be built, /scratch being full
 - 2026-12-11 pi review of d0c59b84: no correctness bug; risks, test gaps and cleanups fixed
+- 2026-12-11 merged to main (branch CI 48812503295 on bdd1b93f; check and the suite at the merge, 89 s of 151); the six records citing list_seen re-pointed
+- 2026-12-11 phase execute → finalize
