@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -44,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Awaiting the owner: run drive-calls/deb15-powersave.sh as root on deb15; asked on drive-calls/2026-12-11-deb15-powersave (dert shelf). Then the judged run is repeated from .claude/worktrees/judged at main, with mise run test --measured, bare, and the 120 s budget is reviewed against its time (owner, keep-then-review)
+The owner ran the powersave script on deb15 (2026-12-11). Once deb15 has rebooted into it, repeat the judged run from .claude/worktrees/judged at main, with mise run test --measured, bare, and review the 120 s budget against its time (owner, keep-then-review).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -95,3 +94,4 @@ Awaiting the owner: run drive-calls/deb15-powersave.sh as root on deb15; asked o
 - 2026-12-09 judged run 3 stopped unjudged: another project loaded rob1 (load 18 on 8 cores), lock released; the next waits for a quiet rob1, from a dedicated checkout (overarching review 6, F6)
 - 2026-12-09 task/quiet-before-lock: the measured run is `mise run test --measured`, bare; it waits for quiet without the lock and takes it once quiet (criteria 4, 5 and Next reworded)
 - 2026-12-10 judged run 4 on deb15 void at once: governor schedutil, no powersave on intel_cpufreq; held for the owner
+- 2026-12-11 owner (drive-calls/2026-12-11-deb15-powersave, ran: done): deb15 runs intel_pstate active, governor powersave, applied at boot by cpu-powersave.service; takes effect on deb15's next boot
