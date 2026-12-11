@@ -27,6 +27,7 @@ typedef enum {
     WALK_PITCH_UP,
     WALK_PITCH_DOWN,
     WALK_JUMP,
+    WALK_DESCEND,
     WALK_KEYS
 } WalkKey;
 
@@ -63,6 +64,9 @@ typedef struct Walk {
     /* The kit slot the next input takes into the hand, while `choosing`. */
     uint8_t hand;
     bool choosing;
+    /* The movement mode the next input asks for, while `switching`. */
+    MorkMovementMode mode;
+    bool switching;
 } Walk;
 
 /* A walk with no key held, facing +z and looking level, turning at `turn_rate` turns a second and
@@ -72,7 +76,7 @@ void walk_init(Walk *walk, float turn_rate);
 void walk_key(Walk *walk, WalkKey key, bool down);
 
 /* The key a name names, as a scripted player's keys are given: forward, back, left, right,
-   turn-left, turn-right, pitch-up, pitch-down, jump. False when it names none. */
+   turn-left, turn-right, pitch-up, pitch-down, jump, descend. False when it names none. */
 bool walk_key_named(const char *name, size_t length, WalkKey *key);
 
 /* Sets how far the movement keys push (`pace`) to `share` of the way, held within 0 to 1. */
@@ -103,6 +107,11 @@ void walk_build(Walk *walk, const MorkBuild *build);
    choice waits for the player to be in the world, as the hand is its character's and nothing of the
    world is aimed at. */
 void walk_hand(Walk *walk, uint8_t slot);
+
+/* Has the next input ask to move in `mode`, in place of a wish still waiting; it waits for the player
+   to be in the world, as a choice of hand does. The server grants it or not, and the view's player
+   says which mode it moves in. */
+void walk_mode(Walk *walk, MorkMovementMode mode);
 
 /* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held
    over `dt` seconds, and tells the server what the player wants for the tick after the last one

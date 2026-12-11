@@ -38,6 +38,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a run for play
   writes one as it quits too. Both keys, the steps and the one play starts at are content, `controls` and
   `debug_text` (`content/local/client.libsonnet`).
+- **The devtools.** F12 opens and closes the devtools panel while you play, and Escape closes it too; while it is open
+  the keys are its own. Down comes to its first tool, the arrows and Tab move between them, and Space or Enter switches
+  one on or off. Flight lifts you off gravity: Space rises, Left Shift sinks, the walking keys move you across, and
+  blocks still stop you. A server may grant a tool to nobody (`devtools.grant` in `content/local/server.libsonnet`),
+  and the panel then says so. The key and the tools are content, `controls.devtools_key` and `devtools`
+  (`content/local/client.libsonnet`).
 - **Sending a profile back.** Send the file through dert's Drop page, with a note of what you felt and when: the page
   takes a file and a note from the browser. Without `--player` the folder is a hidden one, so paste its path into the
   page's file dialog: `$XDG_DATA_HOME/mork/profiles` on Linux, `~/.local/share/mork/profiles` when that is unset,

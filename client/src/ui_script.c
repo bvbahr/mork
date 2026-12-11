@@ -191,12 +191,41 @@ static void set_string(lua_State *L, const char *field, const char *value)
     lua_setfield(L, -2, field);
 }
 
+static void set_boolean(lua_State *L, const char *field, bool value)
+{
+    lua_pushboolean(L, value);
+    lua_setfield(L, -2, field);
+}
+
+/* Pushes the open devtools panel's view, read-only: its tools, in order. */
+static void push_devtools(lua_State *L, const UiDevtools *devtools)
+{
+    lua_createtable(L, 0, 1);
+    lua_createtable(L, (int)devtools->tool_count, 0);
+    for (uint32_t i = 0; i < devtools->tool_count; i++) {
+        const UiTool *tool = &devtools->tools[i];
+        lua_createtable(L, 0, 5);
+        set_string(L, "id", tool->id);
+        set_string(L, "words", tool->words);
+        set_boolean(L, "on", tool->on);
+        set_boolean(L, "usable", tool->admission == MorkModeAdmission_Admitted);
+        if (tool->admission != MorkModeAdmission_Admitted) {
+            set_string(L, "denied", UI_DENIAL_NAMES[tool->admission]);
+        }
+        lua_setreadonly(L, -1, 1);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    lua_setreadonly(L, -1, 1);
+    lua_setfield(L, -2, "tools");
+    lua_setreadonly(L, -1, 1);
+}
+
 /* Pushes the script's view of the model, made again only when the model changed. */
 static void push_view(UiScript *script, const UiViewModel *view)
 {
     lua_State *L = script->L;
     if (script->view == LUA_NOREF || script->view_revision != view->revision) {
-        lua_createtable(L, 0, 12);
+        lua_createtable(L, 0, 13);
         set_string(L, "stage", UI_STAGE_NAMES[view->stage]);
         set_string(L, "address", view->address);
         if (view->stage == UI_STAGE_DECLINED) {
@@ -222,6 +251,10 @@ static void push_view(UiScript *script, const UiViewModel *view)
         if (view->start_result != MorkResult_Ok) {
             lua_pushnumber(L, (double)view->start_result);
             lua_setfield(L, -2, "startResult");
+        }
+        if (view->devtools.open) {
+            push_devtools(L, &view->devtools);
+            lua_setfield(L, -2, "devtools");
         }
         lua_pushnumber(L, (double)view->revision);
         lua_setfield(L, -2, "revision");
@@ -252,7 +285,7 @@ static int frame_call(lua_State *L)
     lua_getref(L, call->script->ui);
     push_view(call->script, call->view);
     lua_call(L, 1, 1);
-    ui_tree_build(&call->script->builder, L, lua_gettop(L), call->list);
+    ui_tree_build(&call->script->builder, L, lua_gettop(L), &call->view->devtools, call->list);
     return 0;
 }
 

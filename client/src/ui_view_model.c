@@ -35,11 +35,32 @@ const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
     [MorkStartFailure_CacheUnusable] = "cache-unusable",
 };
 
+const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS] = {
+    [MorkModeAdmission_NotGranted] = "not-granted",
+    [MorkModeAdmission_KindCannot] = "kind-cannot",
+};
+
+static bool same_devtools(const UiDevtools *a, const UiDevtools *b)
+{
+    if (a->open != b->open || a->tool_count != b->tool_count) {
+        return false;
+    }
+    for (uint32_t i = 0; i < a->tool_count; i++) {
+        const UiTool *x = &a->tools[i];
+        const UiTool *y = &b->tools[i];
+        if (x->on != y->on || x->admission != y->admission || strcmp(x->id, y->id) != 0
+            || strcmp(x->words, y->words) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b)
 {
     return a->stage == b->stage && a->decline == b->decline && strcmp(a->address, b->address) == 0
         && strcmp(a->reason, b->reason) == 0 && strcmp(a->key, b->key) == 0 && strcmp(a->pinned, b->pinned) == 0
         && strcmp(a->known_servers, b->known_servers) == 0 && a->start_failure == b->start_failure
         && strcmp(a->start_reason, b->start_reason) == 0 && strcmp(a->player_folder, b->player_folder) == 0
-        && a->start_result == b->start_result;
+        && a->start_result == b->start_result && same_devtools(&a->devtools, &b->devtools);
 }

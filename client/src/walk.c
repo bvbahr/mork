@@ -9,7 +9,7 @@ constexpr float RADIANS_PER_TURN = 6.2831853f;
 
 /* Each key's name, in WalkKey's order. */
 static const char *const KEY_NAMES[WALK_KEYS] = {
-    "forward", "back", "left", "right", "turn-left", "turn-right", "pitch-up", "pitch-down", "jump",
+    "forward", "back", "left", "right", "turn-left", "turn-right", "pitch-up", "pitch-down", "jump", "descend",
 };
 
 void walk_init(Walk *walk, float turn_rate)
@@ -71,6 +71,12 @@ void walk_hand(Walk *walk, uint8_t slot)
     walk->choosing = true;
 }
 
+void walk_mode(Walk *walk, MorkMovementMode mode)
+{
+    walk->mode = mode;
+    walk->switching = true;
+}
+
 /* The axis the keys held make, pushed `pace` of the way. */
 static int8_t axis(bool positive, bool negative, float pace)
 {
@@ -108,10 +114,11 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         walk->facing_heard = true;
     }
     spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
-    /* A build asked for before the player is placed was aimed at a world it is not in, so it is
-       dropped, not carried. */
+    /* A build or a mode asked for while the player is not placed was asked of a world it is not in,
+       before it joined or after it left, so it is dropped, not carried into the next. */
     if (!placed) {
         walk->building = false;
+        walk->switching = false;
         return true;
     }
     bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;
@@ -135,20 +142,21 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
     int16_t pitch = (int16_t)lrintf(walk->pitch_turns * (float)MORK_YAW_STEPS);
     uint32_t seq = 0;
-    /* No descend and no movement mode yet: the devtools' flight is the panel's to ask for. */
-    MorkResult sent = mork_core_send_input(core, tick,
-                                           axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
-                                           axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch,
-                                           walk->held[WALK_JUMP] ? 1 : 0, 0, walk->choosing ? &walk->hand : nullptr,
-                                           walk->building ? &walk->build : nullptr, nullptr, &seq);
+    uint32_t mode = (uint32_t)walk->mode;
+    MorkResult sent = mork_core_send_input(
+        core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
+        axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch, walk->held[WALK_JUMP] ? 1 : 0,
+        walk->held[WALK_DESCEND] ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
+        walk->building ? &walk->build : nullptr, walk->switching ? &mode : nullptr, &seq);
     /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
-       hand and the build this one would have carried. */
+       hand, the build and the mode this one would have carried. */
     if (sent == MorkResult_QueueFull) {
         walk->sent_for = tick;
         return true;
     }
     walk->building = false;
     walk->choosing = false;
+    walk->switching = false;
     if (sent != MorkResult_Ok) {
         fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)sent);
         return false;

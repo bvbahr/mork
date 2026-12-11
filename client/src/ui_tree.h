@@ -5,6 +5,7 @@
 
 #include "lua.h"
 #include "ui_draw_list.h"
+#include "ui_view_model.h"
 
 /* Reads a UI script's tree into a draw list. A tree is a node, a list of nodes, or false for
    nothing on screen; content/ui/types.luau spells it out. A node is a table
@@ -14,12 +15,14 @@
        window     title, id, anchor {x, y} (fractions of the screen), offset {x, y}, size {w, h}
        text       text, wrap (pixels)
        button     label, id, onClick (an intent: {verb = V}, V one of UI_INTENT_VERBS), disabled
+       toggle     label, id, on, onClick, disabled
        row        children side by side
        separator
        space      height
    A number out of its range is clamped into it. A malformed node, or one past what the list holds,
-   is drawn as a note saying why, and its siblings still draw. The walk stops at the list's budgets,
-   so a deep, wide or shared tree costs at most those.
+   is drawn as a note saying why, and its siblings still draw. The intent of verb "tool" names its
+   tool too, {verb = "tool", tool = ID}, ID the id of one of the devtools the view model lists. The
+   walk stops at the list's budgets, so a deep, wide or shared tree costs at most those.
 
    The build only reads, raw, so no script code runs in it; what it reads lies in the tree, which
    the caller holds. Naming a field can allocate in the script's memory, so the caller builds inside
@@ -45,14 +48,15 @@ typedef struct UiTreeId {
 typedef struct UiTreeBuilder {
     uint64_t build;
     UiWindowSlot windows[UI_LIST_MAX_WINDOWS];
-    /* The buttons' ids of the current build, which must differ. */
+    /* The buttons' and toggles' ids of the current build, which must differ. */
     UiTreeId ids[UI_TREE_ID_SLOTS];
 } UiTreeBuilder;
 
 /* The tags the build draws, which content/ui/types.luau must name alike. */
-constexpr int UI_NODE_KINDS = 6;
+constexpr int UI_NODE_KINDS = 7;
 extern const char *const UI_NODE_TAGS[UI_NODE_KINDS];
 
-/* Builds the tree at stack index `tree` of `L` into `out`. */
-void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, UiDrawList *out);
+/* Builds the tree at stack index `tree` of `L` into `out`; a tool's intent names one of `devtools`'
+   tools. */
+void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiDevtools *devtools, UiDrawList *out);
 #endif
