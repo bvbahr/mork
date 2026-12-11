@@ -18,7 +18,7 @@ success_criteria:
 The trial driver's poll costs the machine a run measures on several ms of CPU a pass, counted among the others' share of every rung run's stamp; reading only the run's own processes makes that share the run's neighbours' again.
 
 ## Scope
-In: how a pass finds the supervisor and every process below it (tools/harness/src/trial/rung.rs `Walk`), its fallback, its tests, the CPU a pass costs before and after.
+In: how a pass finds the supervisor and every process below it (tools/harness/src/trial/rung.rs `Find`), its fallback, its tests, the CPU a pass costs before and after.
 Out: the poll's cadence (`POLL`, the 20 ms of `Processes::end`), what is read of each process found (`resident`), the supervisor itself.
 
 ## Context & constraints
@@ -37,18 +37,30 @@ Read less with the same coverage and cadence, e.g. walk only the supervisor's su
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The reference machine's figure is the lead's to take, once it is free of the other unit's runs: a view rung run alone through deploy (L-FZJWGOXKLMO5GD3P), its report's `polls.cpu_us` over `polls.count` against L-VCVFIH5LDN32DY64's 7.4 to 9.6 ms.
+The close is held on the reference machine's figure: a view trial deployed of 4335c5a0 (`mise run deploy U-3WTB5CTBAC2SBPKF trial-view`; a rung run alone gives no `polls`, as only the driver polls), its report's `polls.cpu_us` over `polls.count` against L-VCVFIH5LDN32DY64's 7.4 to 9.6 ms.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Walk and fallback: tools/harness/src/trial/rung.rs `Walk` (`Children` down `/proc/<pid>/task/<tid>/children`, every thread's list; `Table`, the full scan, where `/proc/thread-self/children` is absent), chosen once per rung run in `Processes::new`. Coverage: the full scan matched by the parent relation alone (its group map only marked a process as there), the relation the kernel's children lists hold, so both find the same set; orphans stay in the subtree, re-parented to the supervisor, the subreaper (tests/supervise.rs proves the orphan's parent is the supervisor). Both walks can miss a process for one pass (`Processes`' comment names the races); `POLL`, the 20 ms of `end`, and `end`'s exit on the supervisor's end are unchanged.
-- Tests: rung.rs `the_walk_finds_a_grandchild_and_a_process_started_between_passes_as_the_fallback_does` (a shell, a shell below it and its sleep; then a sleep started between the passes, its pid said; each pass's set exact and the fallback's equal) and `neither_walk_finds_a_process_that_has_ended`; 50 stress iterations passed.
-- CPU a pass, build host (gpc21, 16 threads, about 400 processes), the release harness over a stand-in view trial (7 rung runs, about 170 passes each trial; each run a bash script, two python3 of 24 threads, a bash and a sleep below the supervisor), before and after alternated, each pair started at a 1-minute load under 3:
-  - a first full scan alone, load 3.28 to 1.80: 8435 us a pass;
-  - pair 5, load 2.79 to 5.34 to 4.45: full scan 4580 us a pass, walk 264 us;
-  - pair 6, load 2.90 to 1.65 to 0.90: full scan 4282 us, walk 559 us.
-  Under load (1-minute 9 to 24) the full scan was 4.9 to 6.4 ms, the walk 0.25 to 0.58 ms. The reference machine's figure is pending (Next).
-- `env -u MORK_OUT mise run check`: passed, 35 s of 60. `mise run test`: passed, 815 tests, the suite 84 s of its 151 s (unjudged on the build host); no known flake showed.
+- Finding and fallback: tools/harness/src/trial/rung.rs `Find` (`Children` down `/proc/<pid>/task/<tid>/children`, every thread's list; `Scan`, the full scan over `Table`, where `/proc/thread-self/children` is absent), chosen once per rung run in `Processes::new`. Coverage: the full scan matched by the parent relation alone (its group map only marked a process as there, now `Table::there`), the relation the kernel's children lists hold, so both find the same set; orphans stay in the subtree, re-parented to the supervisor, the subreaper (tests/supervise.rs proves the orphan's parent is the supervisor). Either way can miss a process for one pass, the lists in two more ways than the scan (`Processes`' comment names the races); `POLL`, the 20 ms of `end`, and `end`'s exit on the supervisor's end are unchanged. Commits 052e025e, and the review's fixes after it.
+- Tests, rung.rs, each set from the lists the kernel allows (`Find::available`) held against the scan's:
+  - `the_lists_find_a_grandchild_and_a_process_started_between_passes_as_the_scan_does`: a shell, a shell below it and its sleep, then a sleep started between the passes, its pid said; each pass's set exact;
+  - `the_lists_find_a_child_another_thread_started`: a child started from a thread not the process's first, found below the test process; a walk that read only the first thread's list fails it (tried);
+  - `a_process_that_has_ended_is_found_until_it_is_reaped`: found as a zombie, gone once reaped;
+  - `this_kernel_keeps_the_children_lists`: fails where a machine running the suite would prove only the scan.
+  30 to 50 stress iterations of each passed.
+- CPU a pass, the build host (16 threads, about 400 processes), the release harness over a stand-in view trial (7 rung runs, about 170 passes a trial; each run a bash script, two python3 of 24 threads, a bash and a sleep below the supervisor), the full scan (before) and the walk (after) alternated. Load is the 1-minute load at each run's start and end. The folder: /scratch/agent1/mork/U-3WTB5CTBAC2SBPKF-measure (`measure.sh`, `quiet-pairs.sh`, each run's `out-*/report.json`).
+
+  | run | load | full scan, us a pass | load | walk, us a pass |
+  |---|---|---|---|---|
+  | 1 | 3.28 to 1.80 | 8435, unpaired: its walk ran at 9.62 | 9.62 to 9.91 | 467 |
+  | 2 | 9.91 to 19.55 | 6354 | 19.55 to 14.35 | 582 |
+  | 3 | 11.39 to 23.53 | 6278 | 23.53 to 17.49 | 361 |
+  | 4 | 17.49 to 8.81 | 4902 | 8.81 to 5.72 | 254 |
+  | 5 | 2.79 to 5.34 | 4580 | 5.34 to 4.45 | 264 |
+  | 6 | 2.90 to 1.65 | 4282 | 1.65 to 0.90 | 559 |
+
+  Pairs 5 and 6 waited for a 1-minute load under 3 before their full scan (pairs 3 and 4's wait was broken and did not hold); the host's load rose during pair 5 all the same. In the two quiet pairs the walk costs 0.26 and 0.56 ms a pass against the full scan's 4.6 and 4.3; over all six, 0.25 to 0.58 ms against 4.3 to 8.4.
+- `env -u MORK_OUT mise run check`: passed, 20 s of 60. `mise run test`: passed, 817 tests, the suite 84 s of its 151 s (unjudged on the build host); no known flake showed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -57,8 +69,9 @@ The reference machine's figure is the lead's to take, once it is free of the oth
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done: a pass reads only the run's processes, 4.3 to 8.4 ms of CPU a pass down to 0.26 to 0.56 ms on the build host at a quiet load (Evidence). Not done: the reference machine's figure, which the lead takes there once it is free. Gap: a pass's cost now grows with the run's threads, one read of each thread's list, not with the machine's processes; a run of hundreds of threads would cost a few ms again, and the reference figure on a real view rung says where the game's runs sit.
-- [ ] learning: amend L-VCVFIH5LDN32DY64: the poll's pass walks the supervisor's subtree (`Walk`), its CPU 0.26 to 0.56 ms a pass on the build host against the full scan's 4.3 to 8.4 ms, the reference figure pending; B-YJNWLJNVBZNCWEA4 is done.
+- [ ] perf: done: a pass reads only the run's processes and threads, 0.26 and 0.56 ms of CPU a pass against the full scan's 4.6 and 4.3 in the build host's two quiet pairs (Evidence). Gap: a pass's cost now grows with the run's threads, one read of each thread's list, not with the machine's processes; a run of hundreds of threads would cost a few ms again. Disposition: the backlog item below.
+- [ ] backlog: perf: the poll's pass reads one children list a thread; where a rung run's threads grow to hundreds, read only the threads that start processes, or the list of a process's threads once a run, after the reference figure on a real view rung shows the cost matters.
+- [ ] learning: amend L-VCVFIH5LDN32DY64: the poll's pass walks the supervisor's subtree (`Find`), its CPU 0.26 and 0.56 ms a pass on the build host against the full scan's 4.6 and 4.3 ms, and the reference figure (Evidence); B-YJNWLJNVBZNCWEA4 is done.
 
 ## Log
 - 2026-12-11 initialized
