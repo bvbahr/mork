@@ -361,13 +361,15 @@ display_needed() {
 }
 
 # gpu_power: the line saying whether each GPU slept as a client launched, by its render node, its
-# vendor and its runtime power state, as the kernel gives them: a first frame is judged from a cold GPU (D-CBCY4M2MH23FPM7A),
-# which the part's order alone does not prove.
+# vendor and its runtime power state, as the kernel gives them: a first frame is judged from a cold
+# GPU (D-CBCY4M2MH23FPM7A), which the part's order alone does not prove.
 gpu_power() {
     gpu_power_nodes=""
     for gpu_power_node in /sys/class/drm/renderD*; do
         [ -r "$gpu_power_node/device/power/runtime_status" ] || continue
-        gpu_power_nodes+="${gpu_power_nodes:+, }${gpu_power_node##*/} $(cat "$gpu_power_node/device/vendor")"
+        gpu_power_vendor=unknown
+        [ -r "$gpu_power_node/device/vendor" ] && gpu_power_vendor=$(cat "$gpu_power_node/device/vendor")
+        gpu_power_nodes+="${gpu_power_nodes:+, }${gpu_power_node##*/} $gpu_power_vendor"
         gpu_power_nodes+=" $(cat "$gpu_power_node/device/power/runtime_status")"
     done
     # Not `gpu ...`, the start of the client's own line that the stamp names the GPU by.
