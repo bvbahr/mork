@@ -167,6 +167,9 @@ pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_dista
     all_drawn(players, "the view distances to open")
 }
 
+/// A step of a wait: its name, and whether the view's world shows it done.
+type Step = (&'static str, fn(&MorkWorldStats) -> bool);
+
 /// The steps of a view distance opening, after the session that holds it is begun, each named and
 /// done when the view's world shows it: the first of its chunks held, its near part meshed, all of
 /// them held (where the C client's connect-to-playable ends, `visit.c`), and all of them meshed,
@@ -176,12 +179,10 @@ pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_dista
 /// arrives.
 const OPENING: [Step; 4] = [
     ("first_held", |world| world.view_distance_resident > 0),
-    ("near_meshed", |world| world.near_chunks > 0 && world.near_meshed == world.near_chunks),
+    ("near_meshed", |world| world.near_chunks > 0 && world.near_meshed >= world.near_chunks),
     ("held", |world| world.view_distance_chunks > 0 && world.view_distance_resident >= world.view_distance_chunks),
     ("meshed", |world| world.view_distance_chunks > 0 && is_drawn(world)),
 ];
-
-type Step = (&'static str, fn(&MorkWorldStats) -> bool);
 
 /// Begins `joining`'s session for `view` and opens it, doing `each` with the client before every
 /// pump until the view distance is drawn, and laps onto `laps`, which timed the join before it,
@@ -534,8 +535,10 @@ impl Viewer {
 
     /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency,
     /// if it sent any while the view distance arrived, its pump's CPU over that time, and the session
-    /// the view distance takes; and the workers' CPU on every job so far, in seconds as one span is,
-    /// with their jobs and counts printed.
+    /// the view distance takes; and the workers' CPU on every job so far, with their jobs and counts
+    /// printed. The workers' CPU says where the join's time went, which `join_to_playable` judges
+    /// already, so it is in seconds, which a comparison shows and never flags: flagged, a run whose
+    /// join holds would need a confirming run over the account alone.
     pub fn joined(&mut self) {
         let (spec, ..) = self.view;
         let client = &mut self.client;
