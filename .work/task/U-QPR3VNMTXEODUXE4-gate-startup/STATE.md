@@ -56,7 +56,8 @@ Reported to the lead; the Harvest items and the merge are theirs.
 - Negative controls: on the scripts of e6bb97da all six first cases fail (wrong exit, no void, stamp not ended or ended naming the earlier GPU), taking 35 s for the ten-second waits on a dead server; with window_fresh keeping its log, all seven fail as naming a GPU.
 - Cost: the seven cases take about 1.3 s of measure-test.sh on the loaded build host.
 - pi review (anthropic/claude-fable-5-2): no Must; its six Shoulds fixed (ui-screen's frames checked before the stamp, world.sh's content_dir before its stamp, a frame run's window case, each case's own start line, every client log seeded with a GPU, the guard comments made true), and its nits (play.sh prints its log after stamp-end as the others do, server_end's wording, frames_seat keeps player_join's status, the header).
-- On 8501c8fe, clean tree: `env -u MORK_OUT mise run check` passes (23 s of its 60 s budget) and `mise run test` passes (84 s of its 151 s budget; measurement glue 4 s).
+- On 9c711e1e, clean tree: `env -u MORK_OUT mise run check` passes (22 s of its 60 s budget) and `mise run test` passes (90 s of its 151 s budget; measurement glue 9 s).
+- Second pi review: merge, no Must; its two nits fixed in 9c711e1e.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
