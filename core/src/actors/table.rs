@@ -208,6 +208,12 @@ struct Slot {
     actor: Option<Actor>,
 }
 
+/// Where the live slot `slot` of `slots` stands among the live: by its actor's kind, then by the slot, the order
+/// of the rows a pump writes.
+fn live_order(slots: &[Slot], slot: u32) -> (usize, u32) {
+    (slots[slot as usize].actor.as_ref().expect("a live slot holds an actor").kind, slot)
+}
+
 /// `angle` wrapped into [-PI, PI).
 fn wrapped(angle: f64) -> f64 {
     (angle + PI).rem_euclid(TAU) - PI
@@ -376,6 +382,9 @@ pub struct Table<'a> {
     /// the last freed after.
     free: &'a mut [u32],
     free_count: usize,
+    /// The slots not free, the first `capacity - free_count`, in `live_order`: a pump walks these, so that it
+    /// costs what the crowd does, not what the capacity does.
+    live: &'a mut [u32],
     pumps: u64,
     rows: usize,
     row_floats: usize,
@@ -423,6 +432,7 @@ impl<'a> Table<'a> {
             slots: arena.slice(rows, Slot { generation: first_generation, actor: None })?,
             free,
             free_count: rows,
+            live: arena.slice(rows, 0u32)?,
             pumps: 0,
             rows: 0,
             row_floats,
@@ -468,7 +478,17 @@ impl<'a> Table<'a> {
             wielded: 0,
             light: MorkActorLight::slotless(),
         });
-        Ok(MorkActorHandle { slot, generation: entry.generation })
+        let generation = entry.generation;
+        let (listed, order) = (self.live_count() - 1, live_order(self.slots, slot));
+        let at = self.live[..listed].partition_point(|&other| live_order(self.slots, other) < order);
+        self.live.copy_within(at..listed, at + 1);
+        self.live[at] = slot;
+        Ok(MorkActorHandle { slot, generation })
+    }
+
+    /// How many slots hold an actor.
+    fn live_count(&self) -> usize {
+        self.live.len() - self.free_count
     }
 
     fn actor_mut(&mut self, handle: MorkActorHandle) -> Result<&mut Actor, ActorError> {
@@ -487,6 +507,11 @@ impl<'a> Table<'a> {
 
     pub fn despawn(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
         self.actor_mut(handle)?;
+        let listed = self.live_count();
+        let at = self.live[..listed]
+            .binary_search_by_key(&live_order(self.slots, handle.slot), |&other| live_order(self.slots, other))
+            .expect("a live slot is listed");
+        self.live.copy_within(at + 1..listed, at);
         let slot = &mut self.slots[handle.slot as usize];
         slot.actor = None;
         slot.generation = next_generation(slot.generation);
@@ -618,12 +643,13 @@ impl<'a> Table<'a> {
         let seen_from = match first_person {
             Some(FirstPerson { actor, eye }) => {
                 self.actor(actor)?;
-                Some((actor.slot as usize, eye))
+                Some((actor.slot, eye))
             }
             None => None,
         };
-        for (slot, entry) in self.slots.iter_mut().enumerate() {
-            let Some(actor) = entry.actor.as_mut() else { continue };
+        let mut live = &self.live[..self.live_count()];
+        for &slot in live {
+            let actor = self.slots[slot as usize].actor.as_mut().expect("a live slot holds an actor");
             let eye = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
             if let Some(eye) = eye {
                 (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
@@ -634,8 +660,12 @@ impl<'a> Table<'a> {
         for (index, kind) in rigs.kinds.iter().enumerate() {
             let first_row = row;
             let xforms = &mut self.xforms[..kind.figure.body().bones.len()];
-            for (slot, entry) in self.slots.iter().enumerate() {
-                let Some(actor) = entry.actor.as_ref().filter(|actor| actor.kind == index) else { continue };
+            // The live are in kind order, so this kind's lead what is left of them.
+            let (of_kind, rest) = live.split_at(live.partition_point(|&slot| live_order(self.slots, slot).0 == index));
+            live = rest;
+            for &slot in of_kind {
+                let entry = &self.slots[slot as usize];
+                let actor = entry.actor.as_ref().expect("a live slot holds an actor");
                 let seen = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
                 if seen.is_some() && matches!(kind.figure, Figure::Mob { .. }) {
                     continue;
@@ -664,7 +694,7 @@ impl<'a> Table<'a> {
                     }
                 }
                 self.placements[row] = MorkPlacement { offset, yaw: actor.motion.heading };
-                self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
+                self.handles[row] = MorkActorHandle { slot, generation: entry.generation };
                 self.wielded[row] = actor.wielded;
                 self.lights[row] = actor.light;
                 row += 1;
