@@ -8,7 +8,7 @@ created: 2026-12-11
 success_criteria:
   - The terrain cull rejects whole off-screen regions in one test (blocks of chunks, or the design's chosen grouping), and its per-frame work no longer grows with every live page, with the reason in the code
   - Three judged runs on the reference machine (`mise run deploy <unit> frame-unsynced`) keep terrain's system.max under 3 ms, and terrain's GPU and the frame's p99 are no worse than the merge base's
-  - What the client draws is unchanged: the same pages seen in the window scenarios' shots, and a test that the new cull lists exactly the pages the page-by-page cull lists over a scripted view
+  - What the client draws is unchanged, the same pages seen in the window scenarios' shots, with a test that the new cull lists exactly the pages the page-by-page cull lists over a scripted view
   - mise run check and mise run test pass
 ---
 

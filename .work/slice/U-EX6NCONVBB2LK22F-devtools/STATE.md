@@ -53,7 +53,6 @@ Records it is held to (DESIGN.md weighs each):
 - Pull rule (AGENTS.md): the owner asked for this slice, so it runs beside the frontier as its own work, tracer first.
 
 ## Next
-Held for the owner's sheet (drive-calls/2026-12-11-devtools): the panel's home, the playtest flavour, who a server grants tools to, and what debug mode covers. Task 1's server half (DESIGN.md, Flight and noclip under the server) rests on none of them and may start; its client half waits for the panel's home.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
