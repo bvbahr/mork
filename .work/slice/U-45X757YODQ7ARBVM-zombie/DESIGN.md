@@ -43,14 +43,27 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
       - the tick's work outside the desk, which the other phases measure.
     - **A batch with removals between spawns.** A module test serves the sim one prearranged batch: 8 spawns, then 8 removal and spawn pairs whose handles follow from the table's first-free-slot and incarnation rules. It asserts each reply and the table after. The scenario cannot submit this batch, because `Desk::call` waits for each reply, so it does not measure it.
 - **Tick order.** Players step first. Then each mob, in actor-id order: perceive, think, step. Then the tell. Why: perception sees this tick's player positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). The tracer draws on no randomness. Wander, when it comes, draws from its own seeded stream.
-- **Every actor steps only where residency holds around it.** A mob outside every player's sim reach stalls, counted apart from the players' stalls. Why: residency is held only around players. D-4CXQJOFPTWSCCYRH's rule, widened from players to every actor, keeps a mob from stepping into ground the sim does not hold. The horde's abstract tier is what later moves mobs beyond reach.
+- **Every actor steps only where residency holds around it.** A mob outside every player's sim reach freezes where it stands until the ground around it is held again, counted apart from the players' stalls; it is neither despawned nor given residency of its own (owner, 2026-12-11). Why: residency is held only around players. D-4CXQJOFPTWSCCYRH's rule, widened from players to every actor, keeps a mob from stepping into ground the sim does not hold. The horde's abstract tier is what later moves mobs beyond reach.
 - **Perception is a pure function in core** (`mork_core`, beside the light it reads), held by module tests. The server only gathers its inputs. A viewer sees a target when some voxel of the target's body meets all four tests:
-  1. it is within the viewer's sight range;
-  2. it is within the viewer's field of view, around its yaw;
-  3. the line from the viewer's eye to it is clear;
-  4. it is lit at or above the shared `seen_from_level` (D-IKUFEJPLYD5D3JUI).
+  1. it is within the viewer's field of view, around its yaw;
+  2. it is lit at or above the shared `seen_from_level` (D-IKUFEJPLYD5D3JUI);
+  3. it is within the viewer's sight range at that voxel's light (below);
+  4. the line from the viewer's eye to it is clear.
+- **Sight range shrinks with worse light.** A body voxel lit at level `L` (its perceived light, carried lights included) is seen out to
+  - `range(L) = 0` below the threshold `t` (`seen_from_level`);
+  - `range(L) = R × (s + (1 − s) × (L − t) / (MAX_LIGHT − t))` from `t` up, where `R` is the kind's `sight.range_m` and `s` the shared `seen_range_at_threshold`; at `t = MAX_LIGHT` the range is `R`.
 
-  The tests run cheapest first.
+  So the range runs linearly in level from `s × R` at the threshold to the full `R` at level 15, open ground at noon.
+  - **Why linear in level:** the picture's curve draws equal steps on screen down to black (D-POPK6KKQKG2YHS3Z), so a step of level is a step of what a player sees, and the range falls with it. The curve's exponent is local to each client (D-IKUFEJPLYD5D3JUI), so the server cannot read the picture's brightness itself; the level is what both agree on.
+  - **What it makes of the base night** (moon `sky_level` 4, `sky_floor` 2; `R` 12 m, `s` 0.4, provisional): a moonlit player in the open (level 4) is seen within 4.8 m; one under an overhang (the floor, 2) or in a cave (0) is not seen at all; a candle's carrier (5 at the eye) within 5.5 m; a glowstick's (8) within 7.4 m; by day in the open, the full 12 m. Carrying a light buys sight at the price of being seen from further, and never as far as by day.
+  - **Data in content, cost bounded.** `t` and `s` are shared values in `actors.json`, `R` a kind's own. At load, core turns each kind's `R` with `t` and `s` into a table of 16 squared ranges, one per level, so the test is one lookup and one compare per voxel, with no float formula and no allocation on the tick. Nothing floods more than before (Scratch, below).
+- **The order of the tests.**
+  - First, a cull without light: if no body voxel lies within the full range `R` and the field of view, the target is out of sight and its light is not computed.
+  - Otherwise the target's light is taken from the per-tick table, computed at most once a tick per target (Scratch, below).
+  - Then, per voxel: lit at or above `t`, and within `range(L)`.
+  - Last, the line of sight, walked only for voxels that passed, as the walk is the dearest test.
+
+  The cull keeps every target the old order left unlit unlit, except one within range and view but behind a wall, whose light is now computed. That stays within the bound of one light per target a tick, which the measured hunt phase already takes as its worst case (eight players lit every tick).
 - **The light is the client's light, by the same code.**
   - Sky and block light come from an `ActorBox` flood over the target's box, read through `perceived_with` at the day's `SkyLevels` for the tick.
   - Point lights carried within the box are flooded as sources of one flood, the target's own included. The maximum of single-source floods equals one multi-source flood, so this is the light the client merges.
@@ -81,9 +94,9 @@ One availability policy covers every input perception reads.
 - **The per-tick light.** Each target's light is kept in a table keyed by actor slot, of `capacity.actors` entries. An entry holds:
   - the tick and incarnation it was computed for;
   - whether the inputs were available;
-  - one bit per voxel of the body's span, set where the voxel is lit at or above the threshold, sized from `MAX_BODY_VOXELS`³ (92 bytes at most).
+  - one 4-bit level per voxel of the body's span, its perceived light, sized from `MAX_BODY_VOXELS`³ (365 bytes at most; about 5.8 KB over 16 actors). A level rather than a lit bit, since the range a voxel is seen at depends on its level and on the viewer's kind.
 
-  A mob asking about a target whose entry is for an earlier tick or another incarnation computes it once; every later mob that tick reads the bits. No whole flood box is retained per target.
+  A mob asking about a target whose entry is for an earlier tick or another incarnation computes it once; every later mob that tick reads the levels. No whole flood box is retained per target.
 - **What perception counts.**
   - `perception_lights` counts successful light evaluations: a target whose inputs were all held and whose light was computed.
   - `perception_unavailable` counts attempts that found an input missing.
@@ -95,8 +108,8 @@ One availability policy covers every input perception reads.
 - **What each mob perceived is kept.** A verdict table holds one entry per viewer slot and target slot, `capacity.actors`² entries, made with the block. A mob's perception pass writes the entry of each target it evaluated:
   - the tick;
   - the viewer's and the target's incarnations;
-  - the verdict: unavailable; hidden (no body voxel in range, in view and clear); dark (some were, none lit at the threshold); or seen;
-  - the lit body voxels counted, where the light was computed.
+  - the verdict, in the order of the tests: unavailable; out of sight (no body voxel within the full range and in view, so no light computed); dark (the light computed, no voxel lit enough for its distance); hidden (some were, none in line of sight); or seen;
+  - the body voxels lit at or above the threshold, counted, where the light was computed.
 
   An entry is never cleared. One whose tick or incarnations do not match is simply not a verdict for that pair now.
 - **A read of perception for tests and the operator.** The desk gains one more state read, beside `EditedState` and `ColumnState`: `Server::perception(mob, target)`, where each of the two is an id with its incarnation.
@@ -115,13 +128,17 @@ One availability policy covers every input perception reads.
 ### Which values are content
 Content holds every value; code holds every mechanism (PILLARS). Each kind selects its mechanisms by naming them (D-JVZKFAZKHJMQBQBJ).
 - **Shared, structural:**
-  - The zombie kind's key (`mork.bestiary:zombie`), numbered by sorted name (D-KXNRJ3JUHPPXMNEZ).
+  - The zombie kind's key (`mork.bestiary:zombie_1`), numbered by sorted name (D-KXNRJ3JUHPPXMNEZ). The name carries its variant, so later zombies sit beside it as `zombie_2` and on without a rename that would renumber kinds (owner, 2026-12-11).
   - Which mechanisms a kind selects: optional `sight` and `hunt` entries on its kind. A kind with `hunt` must have `sight`. The player kind has neither.
 - **Shared, tuning (full digest):**
-  - `sight`: range in metres and field of view in degrees.
+  - `sight`: range in metres at full light, and field of view in degrees.
   - `hunt`: seconds to give up on a target lost from sight. The hunt stops at the habitus's `reach`.
   - The kind's habitus and model (D-X2RP3UPR2HQ62XAI). The model is `skelly.bestiary/shambler`, a humanoid mob the pinned bestiary already ships.
-  - `seen_from_level`, one level for every viewer, at the top of `actors.json`.
+  - `mork.bestiary:zombie_1`'s values (owner, 2026-12-11, provisional until played): walking 3.0 m/s (the player walks 5.0), seeing 12 m at full light in a 120° field, giving up after 5 s.
+  - At the top of `actors.json`, one pair for every viewer:
+    - `seen_from_level`, 4 in the base set (owner, 2026-12-11);
+    - `seen_range_at_threshold`, the share of a kind's range at which a voxel lit exactly at the threshold is seen, 0.4 in the base set (provisional).
+  - The test pack sets both itself, so that retuning the base set moves no test.
 - **Server-local:**
   - `world.mobs` is a keyed map of namespaced spawn names to a kind, a column and a heading, as D-KXNRJ3JUHPPXMNEZ asks of any entries a patch could target.
   - The spawns are made in sorted-key order, which is also their deterministic order.
@@ -130,17 +147,18 @@ Content holds every value; code holds every mechanism (PILLARS). Each kind selec
   - a field of view outside (0, 360];
   - a give-up time below one tick;
   - a `seen_from_level` outside 1..=MAX_LIGHT;
+  - a `seen_range_at_threshold` outside (0, 1], since at 0 a voxel lit at the threshold would never be seen;
   - a spawn whose kind is unknown or has no `hunt`;
   - more spawns than the mobs' room (`capacity.actors` less `capacity.players`).
 
 ### How a zombie steps and replicates without breaking the horde
 - **The brain writes a `MoveInput`.**
   - Each tick its target is the nearest player it sees, ties broken by id. The target is replaced when a nearer one is seen, and dropped when it despawns or comes back as a new incarnation.
-  - While it sees a target, it steers yaw toward it and walks forward until within `reach`.
+  - While it sees a target, it steers yaw toward it and walks forward until within `reach`, where it stops and nothing happens: attack and damage are survival-loop's (owner, 2026-12-11).
   - When no player is seen, it walks to the last seen position of its last target and stands there. It forgets that position after `give_up` seconds unseen.
   - With nothing to do, it stands still.
 - **Replication needs nothing new.** `Interest::select` already tells every actor in the table within a player's interest, nearest first. The zombie reaches clients as an ordinary actor record of its kind, so MAX_ACTORS and the record's 36 bytes are unchanged (L-LV4XWVD3MPHJB3NI). Per-entity horde state later needs its own decision; this slice spends none of it.
-- **The chase stance** (`Motion.chasing`) is the one thing a client cannot infer from the state. Task 2 carries it in the reserve D-WVI7RZ4E2DOVIKAN names, an idle bit of the last-build kind byte. That costs no byte but amends that decision. The tracer leaves it false, so the zombie walks with its ordinary gait.
+- **The chase stance** (`Motion.chasing`) is the one thing a client cannot infer from the state, and it is shown, so a player can tell being hunted from being passed by (owner, 2026-12-11). Task 2 carries it in the reserve D-WVI7RZ4E2DOVIKAN names, an idle bit of the last-build kind byte. That costs no byte but amends that decision. The tracer leaves it false, so the zombie walks with its ordinary gait.
 
 ### How the composer poses it on clients
 Nothing on the client is new for the tracer. `capi/src/remotes.rs` already spawns a figure for whatever kind the wire names, and the kind's model in shared content makes it a `Figure::Mob`. The composer chooses its clips by role from `Motion::from_state` (D-BRIC4XEFD4VCJ7SO), and every client eases it as it eases any remote actor (D-ZCXI4AUT53R6AEKI: clients never predict remote actors). The tracer adds a test that a told actor of a mob kind is spawned as a mob figure and walks while it moves, so the criterion rests on a test.
@@ -166,8 +184,11 @@ No test adds a server.
     - A voxel edit (the lamp's removal) shows in no actors frame. The desk edit's reply acknowledges it: the edit was applied at the start of a tick, before that tick's perception. A perception read taken after that reply names a completed tick, the barrier, and only reads whose tick is later than the barrier are judged. Whichever tick served the edit, every judged read then comes from a tick that perceived the edit.
   - Each judgement also requires the target to have been evaluated with its inputs available, so "did not chase" cannot pass because perception had nothing to read.
   - The other `night.rs` tests are unsuitable: they watch the sky's fall, or a character's kit across sessions, or count the watcher's allocations, none of which a hunting mob may disturb.
-- **The night window, derived.** The nightfall set's night is a single phase at 14:00, which `Day::sky` interpolates back toward the noon phase from the moment it is reached. With `seen_from_level` 5, the open sky (sim level, floor 0) is below the threshold from about 3.8 s after a noon start, and back at it about 17.7 s after: some 14 s, too short for the phases with joins and walks.
-  - The set's overlay therefore authors a second night phase at 10:00 at the night's level, before the noon day. Night then holds at level 2 from 14:00 to 10:00, 50 s of wall time.
+- **What the test set's night shows.** The test pack's night is level 2 with floor 0, below its threshold of 4, so in these phases open ground is dark and only a carried light makes a player seen. The base set's moonlit open ground (level 4, seen at a shorter range) is held by core's module tests on the base night's `SkyLevels`, not by a phase.
+  - Two carried lights of the test kit show the range rising with light: a carrier beyond the candle's range but within the glowstick's is dark with the candle and seen with the glowstick.
+  - The test reads every distance it places players at from core's range table for the hunter's kind, not from a figure.
+- **The night window, derived.** The nightfall set's night is a single phase at 14:00, which `Day::sky` interpolates back toward the noon phase from the moment it is reached. With `seen_from_level` 4, the open sky (sim level, floor 0) is below the threshold from about 4.2 s after a noon start, and back at it about 13.5 s after: some 9 s, too short for the phases with joins and walks.
+  - The set's overlay therefore authors a second night phase at 10:00 at the night's level, before the noon day. Night then holds at level 2 from 14:00 to 10:00, and the level is below 4 for some 51 s of wall time.
   - The other night tests are unaffected:
     - `night_falls_on_the_servers_clock` finds the same first night tick, and the sky still never rises before it;
     - the sky watch's two seconds fall as before;
@@ -185,7 +206,7 @@ No test adds a server.
   - the night phases;
   - the zero-allocation test;
   - the world scenario's measured tick;
-  - a zombie the owner can meet on the demo server.
+  - one zombie at a fixed point near the demo server's spawn row, for the owner to meet (owner, 2026-12-11).
 
   No shortcuts: content is validated, allocation is static, the order is deterministic, and one code path serves client and server.
 - **Narrowed out of the tracer:**
@@ -205,6 +226,10 @@ No test adds a server.
 - **Retaining each target's flood box for the tick.** Rejected: 37³ voxels of light per player for an answer that needs one bit per body voxel.
 - **Moving `Walk` into a shared module now.** Rejected for the first change: `OpacityBox::walk` uses `Walk`'s state and stepping directly, so a move must design for both consumers. A narrow query beside it gives perception the same walk at no risk to the beam.
 - **A threshold for each kind.** Rejected for now: D-IKUFEJPLYD5D3JUI defines seen against the picture's curve, which is the same for every viewer. A night-sighted kind is a later mechanism that would scale the level it gets.
+- **One sight range whatever the light**, the design before the owner's answer. Rejected by the owner (2026-12-11): worse light should impair sight, not only switch it off at a threshold.
+- **A table of 16 range shares, one per level, in content.** Rejected: it frees any shape, but its zeros restate the threshold, a second source for one rule, and a patch could only replace it whole. Two values give the owner's rule; a shape the line cannot give is a later change to the mechanism.
+- **The range from the picture's brightness**, the level's share raised to the curve's exponent. Rejected: the exponent is each client's local view setting, which the server never has (D-IKUFEJPLYD5D3JUI), and levels are already even steps on screen.
+- **A range curve for each kind.** Rejected for now, as the threshold for each kind is: the kind's `R` already scales it, and a night-sighted kind is a later mechanism.
 - **The threshold in `time.json` or a new file.** Rejected: it is a rule of perception, which only actors have.
 - **Spawns as a positional list.** Rejected: D-KXNRJ3JUHPPXMNEZ allows no positional list of entries a patch could target.
 - **Spawns only from content.** Rejected: a scenario phase needs a mob where and when its phase starts, and gone after it, so that the shared world's other phases measure what they measured before. The desk is how the server's own process already acts at a tick boundary.
@@ -224,40 +249,17 @@ No test adds a server.
 ## Risks & open questions
 - **Cost.** One perception light floods a 37³ box twice (sky and block, then carriers). With 8 lit players in a zombie's sight, that is up to 16 floods in the tick. Task 1's measured run answers whether that fits the standing 8 ms tick budget (D-NQZOY45L24TQMRQ7). If it does not, the next steps are, in order: caching a box's sky and block flood until an edit or a load changes it (the flood does not depend on the sky level), then staggering perception.
 - **Memory.** Residency tops cost 1 KB per held column (25 columns per player at a 16 m reach). It is small, and counted.
-- **The night window.** The authored plateau gives 50 s of wall time. If the phases do not fit in it on a loaded host, each phase's window check fails by name. The remedy is a longer plateau in the overlay.
+- **The night window.** The authored plateau gives some 51 s of wall time below the threshold. If the phases do not fit in it on a loaded host, each phase's window check fails by name. The remedy is a longer plateau in the overlay.
 
-### Owner questions
-Each question gives the options with the recommended one first, and the reason.
+### The owner's answers (2026-12-11)
+The sheet drive-calls/2026-12-11-zombie, answered; the design above is written to them.
+1. **seen-level: 4**, not the recommended 5, tunable in content. The owner: "this is ofc tunable; but we want to encourage use of flashlights etc, but thoughtfully. Nevertheless, sight range is impaired by worse lighting conditions wrt visibility too". So a moonlit player in the open is seen, at a shorter range; shade and caves still hide; a carried light makes its carrier seen from further away. The light-dependent range is new with this answer (Approach, Sight range shrinks with worse light).
+2. **zombie-values: shambler-slow**, as `mork.bestiary:zombie_1`, drawn as `skelly.bestiary/shambler`: 3.0 m/s, 12 m at full light, a 120° field, giving up after 5 s. The owner named it `zombie_1` because a bare `zombie` would confuse once variants are added; the repo's keys are `<content pack>:<name>` (D-KXNRJ3JUHPPXMNEZ), so the owner's `mork.bestiary.zombie_1` is read as the pack `mork.bestiary` and the name `zombie_1`.
+3. **no-ground: freeze.** A mob without held ground around it stands where it is until the ground is held again.
+4. **at-reach: stop.** It stops at reach and nothing happens; attack and damage stay survival-loop's.
+5. **demo-zombies: one-fixed.** One zombie at a fixed point near the demo server's spawn row.
+6. **chase-stance: show.** Task 2 carries the chase bit.
 
-**Blocking task 1's coding:**
-1. **What does seen mean in the dark?**
-   - (a) `seen_from_level` 5, one level for every viewer. Recommended: moonlight (level 4, D-POPK6KKQKG2YHS3Z) conceals a player who is still visibly moonlit, so the night is a time to hide in the open, while a candle (5) or glowstick (8) gives its carrier away wherever a body voxel it lights is in the zombie's sight. One level for all keeps seen tied to the one curve every player sees (D-IKUFEJPLYD5D3JUI). This is a choice of feel, to be judged in play, not a consequence of the curve.
-   - (b) Level 4: a moonlit player in the open is seen, and only shade and caves hide.
-   - (c) Level 6: a candle no longer gives its carrier away, only brighter lights do.
-   - (d) A level for each kind, so a night-sighted kind is possible now.
-2. **The zombie's name, model and starting values.**
-   - (a) `mork.bestiary:zombie`, drawn as `skelly.bestiary/shambler`, walking 3.0 m/s (the player walks 5.0), seeing 12 m in a 120° field, giving up after 5 s, all provisional until you play it. Recommended: a walker slower than a player makes darkness a way out rather than a trap, and the values live in content, so play retunes them without code.
-   - (b) The same, but nearly as fast as a player (4.5 m/s), for more threat.
-   - (c) Another name or values you give.
-3. **A zombie without enough resident ground around it.** The server holds chunks only around players. A zombie whose surrounding chunks are not all held (`Residency::holds_around`) cannot step.
-   - (a) It freezes where it is until the ground around it is held again, until the horde's tiers move it. Recommended: this is the rule players already step by, it is the smallest coherent temporary behaviour, and anything more is horde's work done early.
-   - (b) It despawns after some seconds without held ground: another lifecycle rule, with spawning to match.
-   - (c) Residency is also held around mobs, so they keep stepping, at the cost of memory and loads for every mob.
-4. **When it reaches a player.** Asked as confirmation of the tracer's scope.
-   - (a) It stops at reach and nothing happens. This is the baseline task 1 is coded to, and attack and damage stay in survival-loop. Recommended: the criterion is seen and chased, and damage pulls health, death and attack replication into this slice.
-   - Later scope proposals, not for task 1:
-     - (b) it plays its attack at reach with no damage, which needs the attack on the wire;
-     - (c) it damages now.
-
-**Before task 1 is complete (its demo step):**
-
-5. **Zombies on the demo server.**
-   - (a) One zombie at a fixed point near the spawn row. Recommended: one hunter is enough to judge sight, light and chase, it is always found, and it needs no spawn system.
-   - (b) A few (three) spread around the spawn area.
-   - (c) None by default, spawned on demand by a developer tool, which does not exist yet: the desk's spawn is no tool a player can use (backlog).
-
-**For task 2:**
-
-6. **The chase stance.**
-   - (a) Show it. Recommended: `Motion.chasing` already drives the aggravated stance, a player can then tell being hunted from being passed by, and it costs no byte. The bit's place, in the last-build kind byte's reserve, is an engineering choice under the recorded amendment.
-   - (b) Not now: the ordinary walk is enough until horde.
+### Left to the owner's play
+- `seen_range_at_threshold` 0.4 and the line's shape: a moonlit player in the open is seen within 4.8 m of a 12 m zombie, a candle's carrier within 5.5 m, a glowstick's within 7.4 m. The candle adds little over open moonlight; what it gives away is a player in shade or a cave, who would otherwise not be seen at all.
+- Full range only at level 15 means daytime shade (under a roof, in a forest) also shortens the zombie's sight.
