@@ -1762,10 +1762,13 @@ mod frame_boundary {
 /// The actors' pump alone, `Table::pump`, over the actors trial's crowd: its kind from the trial's set
 /// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
 /// actors in the crowd run's shares of standing, walking, attacking and flinching (client/src/crowd.c).
-/// Each pump is timed on the thread's CPU, as the client's actors-pump is, back to back with nothing else
-/// on the thread: the composing figure a frame run's actors-pump is set beside, and what an A/B of the
-/// composer's code compares. One run a process, by name through `scripts/world.sh`: `--ignored --exact
-/// actors_pump::bench`.
+/// Each pump is timed on the thread's CPU, as the client's actors-pump is, at two paces: back to back with
+/// nothing else on the thread, what an A/B of the composer's code compares; and each after the thread
+/// idles, as the client's main thread does for half its frame and more while the GPU works, the figure a
+/// frame run's actors-pump is set beside: a core left idle is clocked down, and the pump costs the same
+/// cycles at a lower clock (task/pump-worst measured the client's pump at the reference machine's lowest
+/// clock, at four to five times the back-to-back figure). One run a process, by name through
+/// `scripts/world.sh`: `--ignored --exact actors_pump::bench`.
 mod actors_pump {
     use mork_core::actors::arena::OwnedBlock;
     use mork_core::actors::manifest::Manifest;
@@ -1794,6 +1797,10 @@ mod actors_pump {
     /// middles of the crowd run's ranges.
     const ATTACK_EVERY: u32 = 360;
     const FLINCH_EVERY: u32 = 450;
+    /// The paces, by the thread's idle before each pump: none, and the client's at the crowd's limit (its
+    /// main thread busy about 3.3 ms of a 7.7 ms frame at 192 actors on the reference machine).
+    const PACES: [(&str, Duration); 2] =
+        [("back to back", Duration::ZERO), ("after 5 ms idle", Duration::from_millis(5))];
 
     /// One of the crowd, by its number: a fifth stand, the rest walk; a quarter attack, a fifth flinch,
     /// each on a phase of its own, as the crowd run draws them.
@@ -1854,27 +1861,38 @@ mod actors_pump {
             let table_arena = table_block.arena();
             let mut table = Table::new(&table_arena, count, &rigs, 1).expect("the table fits what was measured");
             let crowd = spawn(&mut table, &rigs, u32::from(kind), count);
-            let mut each = Vec::with_capacity(TIMED as usize);
-            for pump in 0..UNTIMED + TIMED {
-                script(&mut table, &crowd, pump);
-                let started = thread_cpu::used();
-                table.pump(&rigs, DT, CAMERA, None).expect("pumped");
-                let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
-                if pump >= UNTIMED {
-                    each.push(took);
+            let mut pump = 0;
+            for (pace, idle) in PACES {
+                let mut each = Vec::with_capacity(TIMED as usize);
+                for timed in (0..UNTIMED + TIMED).map(|n| n >= UNTIMED) {
+                    script(&mut table, &crowd, pump);
+                    pump += 1;
+                    if !idle.is_zero() {
+                        std::thread::sleep(idle); // wall: measure
+                    }
+                    let started = thread_cpu::used();
+                    table.pump(&rigs, DT, CAMERA, None).expect("pumped");
+                    let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+                    if timed {
+                        each.push(took);
+                    }
                 }
+                report(count, pace, &mut each);
             }
-            let mean = each.iter().sum::<Duration>() / TIMED;
-            each.sort_unstable();
-            let us = |at: f64| percentile(&each, at).as_micros();
-            println!(
-                "actors-pump bench [{}]: {count} actors, {TIMED} pumps; a pump p50 {} p99 {} max {} mean {} us",
-                thread_cpu::CLOCK,
-                us(0.5),
-                us(0.99),
-                each.last().expect("timed pumps").as_micros(),
-                mean.as_micros()
-            );
         }
+    }
+
+    fn report(count: u32, pace: &str, each: &mut [Duration]) {
+        let mean = each.iter().sum::<Duration>() / TIMED;
+        each.sort_unstable();
+        let us = |at: f64| percentile(each, at).as_micros();
+        println!(
+            "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us",
+            thread_cpu::CLOCK,
+            us(0.5),
+            us(0.99),
+            each.last().expect("timed pumps").as_micros(),
+            mean.as_micros()
+        );
     }
 }

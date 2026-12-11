@@ -56,3 +56,4 @@ Crowd 192 and 256 at the task's base on the reference machine, three each, inter
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 actors_pump::bench added to the world tests: the trial's crowd composed by `Table::pump` alone, on the thread's CPU
+- 2026-12-11 the bench times its pumps at a second pace, each after 5 ms of idle, as the client's main thread idles: the clock a pump runs at is the client's gap to the bench
