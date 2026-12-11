@@ -2,7 +2,7 @@
   "render": { "width": 1280, "height": 720 },
   "letterbox": [15, 18, 26],
   "fov_y_degrees": 70,
-  "fog": { "start_m": 80, "end_m": 128 },
+  "fog": { "start_m": 80, "end_m": 128, "to_sky": 0.5 },
   "light": { "exponent": 2.2, "occluded": 0.55, "faces": [0.8, 0.8, 0.5, 1.0, 0.65, 0.65] },
   "actor_light": { "sun": 0.9, "sky_below": 0.18, "sky_above": 0.38, "sun_from": [0.45, 0.8, 0.35] },
   "camera": {

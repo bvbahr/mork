@@ -250,8 +250,7 @@ static const char *const TERRAIN_FS =
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
-    "  frag = vec4(fade(curve, lit_checked(lit, v_seen), level, v_light.x, fogged), 1.0);\n"
+    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */
@@ -356,7 +355,7 @@ static sg_buffer make_staging(size_t bytes, const char *label)
 static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *content)
 {
     TerrainLight light = {
-        .fog = { view->fog_start_m, view->fog_end_m },
+        .fog = fog_of(view),
         .curve = light_curve(view, view->light_occluded),
     };
     memcpy(light.faces, view->light_faces, sizeof view->light_faces);

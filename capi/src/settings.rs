@@ -319,6 +319,8 @@ pub struct MorkViewSettings {
     pub max_light: u32,
     pub fog_start_m: f32,
     pub fog_end_m: f32,
+    /// The last share of the fog's depth, over which its haze turns to the sky's own colour.
+    pub fog_to_sky: f32,
     pub light_exponent: f32,
     pub light_occluded: f32,
     /// By face, in `-x, +x, -y, +y, -z, +z` order.
@@ -374,6 +376,7 @@ impl MorkViewSettings {
             max_light: u32::from(MAX_LIGHT),
             fog_start_m: content.fog.start_m,
             fog_end_m: content.fog.end_m,
+            fog_to_sky: content.fog.to_sky,
             light_exponent: content.light.exponent,
             light_occluded: content.light.occluded,
             light_faces: content.light.faces,

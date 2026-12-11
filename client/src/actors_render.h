@@ -20,8 +20,7 @@
 typedef struct ActorLighting {
     /* A unit vector toward the sun. */
     float sun[4];
-    /* Where the fog starts and where it hides everything, in metres. */
-    float fog[4];
+    Fog fog;
     /* A face's share of full brightness from the sun square to it, and from the sky looking down
        and up. */
     float shares[4];
