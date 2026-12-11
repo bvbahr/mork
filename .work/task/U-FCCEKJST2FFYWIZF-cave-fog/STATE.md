@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -37,7 +37,7 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Darken (the owner's pick) on main's merge: check and test, then the frame cost against the merge base's on the reference machine, and the cave views shot again.
+Finalize: the lead records the harvest on main, CI runs on the pushed branch, then merge and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +45,24 @@ Darken (the owner's pick) on main's merge: check and test, then the frame cost a
   - tunnel and behind: the glowstick-lit tunnel walls fade to a pale sky haze before, into the dark after; sky-lit walls at the pit's mouth are unchanged.
   - open: ground under the full sky is pixel-identical; the only change is a distant overhang's underside, fogged out entirely, which before melted into the sky and after shows as a dull blue-grey shape, its sky light below full.
 - f8238315: `env -u MORK_OUT mise run check` and `mise run test` pass (the suite's time not judged: an unmeasured run).
+- Criterion 1 (shots on an owner sheet): the shots above went out on drive-calls/2026-12-11-cave-fog; the owner answered darken.
+- Criterion 2 (the pick in the code; check, test, CI):
+  - The pick is f8238315's `fade` (client/src/sky.h#SKY_GLSL), carried through main's merge 59d2278f, where fog fades the colour after `lit_checked`, so the never-darker check still reads the light before fog.
+  - At 59d2278f `env -u MORK_OUT mise run check` (26 s of 60) and `mise run test` (90 s of 151, unmeasured) pass. CI not run: the branch is not pushed (the lead's).
+  - The standing frame run on the reference machine (powersave; compositor off; the run lock held), the merge base 82180da1 against 59d2278f, interleaved base, branch for three rounds; every run exit 0, none void, others 0.7 to 1.3 % of the CPU. p99 (the histogram bucket's lower bound) / mean, in ms:
+
+    | round | side | GPU | terrain | actors | frame thread CPU | frame interval |
+    |---|---|---|---|---|---|---|
+    | 1 | base | 6.78 / 5.42 | 4.10 / 3.38 | 0.69 / 0.62 | 3.20 / 1.61 | 17.15 / 16.60 |
+    | 1 | branch | 6.78 / 5.46 | 4.10 / 3.41 | 0.68 / 0.62 | 3.58 / 1.69 | 17.92 / 16.63 |
+    | 2 | base | 6.78 / 5.43 | 4.10 / 3.39 | 0.69 / 0.62 | 3.42 / 1.64 | 17.41 / 16.56 |
+    | 2 | branch | 6.78 / 5.46 | 4.10 / 3.41 | 0.69 / 0.62 | 3.23 / 1.66 | 17.41 / 16.63 |
+    | 3 | base | 6.85 / 5.44 | 4.10 / 3.38 | 0.69 / 0.62 | 3.49 / 1.62 | 17.41 / 16.62 |
+    | 3 | branch | 6.72 / 5.43 | 4.10 / 3.38 | 0.69 / 0.62 | 3.39 / 1.67 | 17.41 / 16.64 |
+
+    Terrain's p99 is the base's in every round, its mean about 0.02 ms higher on average (3.38 to 3.41 against 3.38 to 3.39), the GPU's likewise. The frame thread's CPU p99 is within spread; its mean is 1.66 to 1.69 against 1.61 to 1.64, about 0.05 ms higher, which a shader-only change does not explain (Harvest). Every p99 is inside D-CBCY4M2MH23FPM7A's budgets by the buckets' upper bounds: GPU 6.91 at most of 14, terrain 4.16 of 7, actors 0.70 of 4, the frame thread 3.62 of 8. Logs: $MORK_BUILD/U-FCCEKJST2FFYWIZF-runs/{base,branch}-frame-{1,2,3}/ and their .console.
+  - The frame run's pictures: cave, near and far differ from the base's as two base runs differ; horizon differs in 930 pixels against 1 between base runs, slivers of sheltered terrain at the shipped fog's far end drawn a few levels darker (drive-calls/2026-12-11-cave-fog/at-merge/horizon-before.png, -after.png, -changed.png).
+  - glow-cave-day at the merge, the merge base with only the set and its run (6df753a4, a detached commit in a scratch checkout) against 59d2278f: the light check judged every viewpoint, 0 darker on both; the shots match the sheet's within the carrier's pose (at most 203 pixels), so the owner's pick still shows as judged (drive-calls/2026-12-11-cave-fog/at-merge/). Logs: $MORK_BUILD/U-FCCEKJST2FFYWIZF-runs/{base,branch}-glow-cave-day/.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,8 +71,11 @@ Darken (the owner's pick) on main's merge: check and test, then the frame cost a
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: fog by sky light adds a curve evaluation (two pow) per terrain and actor fragment; not measured. If the owner picks it, `scenario-world` cannot answer (undrawn), so `scenarios` on the reference machine judges it before merge.
-- [ ] learning: fog by sky light keeps terrain sheltered from the sky (overhang undersides, cave mouths) from melting into the sky at the fog's end, so it shows against the sky where the view's chunks end.
+- [ ] perf: fog by sky light adds a curve evaluation (two pow) per terrain and actor fragment; the standing frame run on the reference machine, three interleaved rounds against the merge base, keeps terrain's p99 at the base's and its mean about 0.02 ms higher, every budget held (Evidence). Not done: `scenarios` (the crowd and trial scenes), as the frame run answers a shader-only change; the frame thread's CPU mean gap is the backlog item below. → closing commit message
+- [ ] decision (local): fog fades a lit place toward the sky's colour at the brightness its sky light is drawn under a full sky, the owner's pick of the cave-fog shots (sheet 2026-12-11-cave-fog, darken): a lit cave fades into the dark around it, open ground fades to the sky at every hour; read_if: you change how fog or the sky's colour is drawn; refs: client/src/sky.h#SKY_GLSL. → lead records on main
+- [ ] learning: fog by sky light keeps terrain the sky only partly reaches (overhang undersides, cave mouths) from melting into the sky at the fog's end, so it ends a few levels darker than the sky where the view's terrain ends (the frame run's horizon shot); read_if: you change fog, the view distance or the far terrain's look; refs: client/src/sky.h#SKY_GLSL. → lead records on main
+- [ ] backlog: (perf) the standing frame run's frame thread CPU mean about 0.05 ms over the merge base 82180da1's on the reference machine with only a shader changed (1.66 to 1.69 against 1.61 to 1.64 in three interleaved rounds, p99 within spread), as task/check saw 0.04 against its base: not pinned down; logs $MORK_BUILD/U-FCCEKJST2FFYWIZF-runs/. → lead records on main, or folds into task/check's item
+- [ ] backlog: glow-cave-day is evidence only, run by no CI job; whether the cave sets' check runs should hold a daytime cave in CI. → lead decides on main
 
 ## Log
 - 2026-12-11 initialized
@@ -63,3 +84,5 @@ Darken (the owner's pick) on main's merge: check and test, then the frame cost a
 - 2026-12-11 main's look shot on the reference machine (166db78c); fog darkened by sky light: `fade` hazes to the sky's colour at the place's sky light's brightness under a full sky
 - 2026-12-11 owner (sheet cave-fog, fog): darken
 - 2026-12-11 main merged (task/check): fog fades the checked colour, after the light factor the check reads
+- 2026-12-11 frame A/B against the merge base on the reference machine, three rounds, every budget held; glow-cave-day shot again at the merge, the check passing
+- 2026-12-11 phase execute → finalize
