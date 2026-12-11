@@ -119,9 +119,8 @@ static const char *const TERRAIN_VS =
    measured); this draws the same picture without it. Occlusion and the face's share then scale the
    brightness by content's factors, which shade the face without changing the level; the light and
    its hue are laid on by `lit_surface` and `lit_hue`, whose light factor the light check reads
-   (light_check.h). A
-   place of no light is black, and fog leaves it black (SKY_GLSL's `fade`). Block colours are given in linear
-   terms, converted once (`light_of`); the target is sRGB.
+   (light_check.h). A place of no light is black, and fog leaves it black (SKY_GLSL's `fade`). Block
+   colours are given in linear terms, converted once (`light_of`); the target is sRGB.
 
    Each carried light whose grid meets the view is a source of its own, at its level and in its
    colour (slice/night DESIGN part 3, "The picture"). A face of every voxel lights each corner of

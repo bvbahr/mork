@@ -13,8 +13,11 @@
    What it judges is the light factor a stage passes on to the colour, not the colour: a stage that
    darkens the light before that fails, but one darkening what is built from it after (the albedo,
    the shading by facing and occlusion, the fog, the blit, the driver's colour path) passes, and the
-   darkening on purpose (`darken`) proves the readback and the judging, not that. The client reads
-   back; the rule is the core's (D-WAITJHUJJGGWCIPM). */
+   darkening on purpose (`darken`) proves the readback and the judging, not that. Nor is the standing
+   run's own arithmetic judged: a check run builds its colour from the light factor apart, a run that
+   does not check from one fused product with no such factor (LIGHT_CHECK_GLSL), so a fault in the
+   standing `lit_surface` alone passes every check. The client reads back; the rule is the core's
+   (D-WAITJHUJJGGWCIPM). */
 
 /* A pixel of the check's target as MorkLightSample lays it out: the light's brightest channel in
    linear terms, then the point relative to the camera, in metres. */
@@ -31,21 +34,18 @@ typedef struct LightCheckShading {
     float darken;
 } LightCheckShading;
 
-#define LIGHT_CHECK_TEXT(x) #x
-#define LIGHT_CHECK_VALUE(x) LIGHT_CHECK_TEXT(x)
-
 /* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses, in three steps a stage takes
    in turn: `lit_surface` gives the encoded colour of a surface of linear colour `albedo`, shaded by
    content's factors `occlusion` and `facing`, in a light of linear brightness `bright`; `lit_hue`
    lays a hue on that encoded colour; `lit_checked` ends it, the point the pixel shows being `seen`.
    A run that does not check takes one power of the surface and its light together and lays the hue
-   on it, the product in the order the picture has always been drawn in, so it pays nothing for the
-   check: on the reference machine the same product grouped otherwise cost terrain 0.13 ms (task/check,
-   measured). A check run (CHECK_LIGHT) takes the light's power apart
-   and keeps the light factor the colour is built from, its hue laid on too, whose brightest channel
-   is the light's encoded brightness: the same picture, the light darkened by CHECK_DARKEN, and that
-   factor written, in linear terms, with the point to the second colour. Rounding may carry a full
-   light a hair past 1, which is taken as 1: lowering a brightness never hides a darker one. */
+   on it, in terrain's product as it was before the check, so it pays nothing for the check: on the
+   reference machine the same product grouped otherwise cost terrain 0.13 ms (task/check, measured).
+   A check run (CHECK_LIGHT) takes the light's power apart and keeps the light factor the colour is
+   built from, its hue laid on too, whose brightest channel is the light's encoded brightness: the
+   same picture, the light darkened by CHECK_DARKEN, and that factor written, in linear terms, with
+   the point to the second colour. Rounding may carry a full light a hair past 1, which is taken as
+   1: lowering a brightness never hides a darker one. */
 #define LIGHT_CHECK_GLSL                                                                                               \
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
