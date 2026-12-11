@@ -376,3 +376,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/bundle-cost merged, held on drive-calls/2026-12-11-bundle-cost (bundle 59 MiB packed, 71 % debug info; results archive about 5 MB a view trial; its line gives its size); CI 48787745429 at 597b4e79; check 24 s on a rerun (65 s first, the build host loaded), suite 89 s unmeasured; merge 2 of 3 since the review at cd11ae18
 - 2026-12-11 drive: review 37 merged (review-fix merge, not counted; CI 48788700099 on its branch)
 - 2026-12-11 drive: review 37's counted suite run on the measuring host, 33816538: 132 s of 151, 3.4 % other CPU, powersave, lock held (131 s at 3def85ec); review-overarching-2026-12-11c-suite-measured.md; B-3YKHKVQWC6WHS7YB done and dropped
+- 2026-12-11 drive: task/gate-startup merged and closed (a start that fails inside a stamped run reaches the gate's verdict); merge 3 of 3 since the review at cd11ae18, overarching review 38 due
