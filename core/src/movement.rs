@@ -71,6 +71,10 @@ pub enum MorkModeAdmission {
     KindCannot = 2,
 }
 
+/// How many admissions there are: a table with an entry for each has this many, indexed by the
+/// admission's value.
+pub const MODE_ADMISSIONS: usize = MorkModeAdmission::all().len();
+
 impl MorkModeAdmission {
     /// Every admission, by its value.
     pub const fn all() -> [Self; 3] {

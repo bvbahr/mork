@@ -118,11 +118,13 @@ static struct {
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
     Turn asked_turn;
     /* Whether the pointer was asked for and is not held yet, since when (now_ms), and whether its
-       refusal was said (watch_pointer). */
+       refusal was said (watch_pointer); whether the UI took it from the world, which it then hands
+       back (free_pointer_for_ui). */
     struct {
         bool asked;
         uint64_t asked_at_ms;
         bool refusal_said;
+        bool lent_to_ui;
     } pointer;
     Dig dig;
     bool content_failed;
@@ -548,6 +550,7 @@ static bool pointer_event(const sapp_event *event)
         return true;
     case SAPP_EVENTTYPE_UNFOCUSED:
         free_pointer();
+        app.pointer.lent_to_ui = false;
         return true;
     default:
         return false;
@@ -556,11 +559,22 @@ static bool pointer_event(const sapp_event *event)
 
 /* A screen with controls, or the devtools panel, takes the pointer back from the world in a run for
    play: the player needs it to press them, and the clicks go to the screen, so none takes it again
-   while it is up. */
+   while it is up. A pointer the world held is handed back as the screen goes, so that closing the
+   panel from the keyboard leaves the mouse looking as it did. */
 static void free_pointer_for_ui(void)
 {
-    if (for_play() && ui_window_holds_input(&app.ui)) {
+    if (!for_play()) {
+        return;
+    }
+    bool held = ui_window_holds_input(&app.ui);
+    if (held && sapp_mouse_locked()) {
+        app.pointer.lent_to_ui = true;
+    }
+    if (held) {
         free_pointer();
+    } else if (app.pointer.lent_to_ui) {
+        app.pointer.lent_to_ui = false;
+        take_pointer();
     }
 }
 
@@ -926,7 +940,8 @@ static void say_mode(const MorkView *view)
     }
 }
 
-/* What the player asked for through the UI; `view` is nullptr when the core did not start. */
+/* What the player asked for through the UI; `view` is the player's while they are in the world, and
+   nullptr otherwise, when a tool asks for nothing. */
 static void act(UiAsk ask, const MorkView *view)
 {
     switch (ask.intent) {
@@ -1192,7 +1207,8 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes();
+    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
+                   || ui_window_steps_left(&app.ui);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -1201,7 +1217,8 @@ static void frame(void)
         return;
     }
     say_mode(view);
-    act(ui_window_update(&app.ui, core, &app.visit, view), view);
+    const MorkView *in_world = playing(view) ? view : nullptr;
+    act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
     free_pointer_for_ui();
     watch_pointer();
 

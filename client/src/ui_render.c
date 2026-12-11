@@ -4,6 +4,8 @@
 #include <stdio.h>
 
 #include "cimgui.h"
+/* For the context's Ctrl+Tab keys, which only it holds. */
+#include "cimgui_internal.h"
 #include "ui_font.h"
 
 void ui_render_allocate_from(UiPool *pool)
@@ -88,8 +90,13 @@ bool ui_render_configure(const MorkUiLook *look)
     ImGuiIO *io = igGetIO();
     io->IniFilename = nullptr;
     io->LogFilename = nullptr;
-    /* Arrows and Tab move between a window's controls, and Space or Enter presses one. */
+    /* Arrows and Tab move between a window's controls, and Space or Enter presses one. Ctrl+Tab's
+       list of windows is Dear ImGui's own window, which no script draws and the look does not
+       style, so it is off. */
     io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGuiContext *context = igGetCurrentContext();
+    context->ConfigNavWindowingKeyNext = 0;
+    context->ConfigNavWindowingKeyPrev = 0;
     /* Dear ImGui copies the list when the font is added. */
     ImWchar excluded[2 * (UI_GLYPH_RANGES + 1) + 1];
     exclude_the_rest(excluded);
@@ -225,7 +232,7 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
         }
         /* A window is laid out unseen on the frame it appears, where nothing can be pressed and
            its buttons are not yet where they will be. */
-        if (igIsWindowAppearing()) {
+        if (igIsWindowAppearing() || cmd->intent == UI_INTENT_TOOL) {
             return;
         }
         ImVec2 min = igGetItemRectMin();
@@ -284,6 +291,7 @@ UiRendered ui_render(const UiHostView *view, const MorkUiLook *look)
         const UiDrawCmd *cmd = &pass.list->cmds[i];
         switch (cmd->op) {
         case UI_DRAW_WINDOW:
+            pass.rendered.windowed = true;
             if (!begin_window(&pass, cmd)) {
                 /* Past the window's end, which the loop then steps beyond. */
                 i = cmd->end;

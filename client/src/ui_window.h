@@ -34,22 +34,25 @@ typedef struct UiWindow {
     HostFailure host_failure;
     const MorkText *start_failure_texts;
     const char *player_folder;
-    /* The devtools content offers and the key that opens their panel, from the settings, and
-       whether the player has the panel open: it shows only while they play. */
+    /* The devtools content offers and the key that opens their panel, from the settings; whether
+       the player is in the world, the last frame seen, and whether they have the panel open: it
+       opens only there. */
     const MorkDevtools *devtools;
     uint32_t devtools_key;
+    bool in_world;
     bool devtools_open;
-    /* The last frame's: where its buttons were, whether the player's input is the UI's, the
-       revision of the view model its list showed, for how many frames in a row it has shown it,
-       and whether the script was stopped. */
+    /* The last frame's: where its buttons were, whether the player's input is the UI's and it drew
+       a window, the revision of the view model its list showed, for how many frames in a row it has
+       shown it, and whether the script was stopped. */
     UiRendered rendered;
     uint64_t rendered_revision;
     uint32_t rendered_frames;
     bool stopped;
     /* The steps the client is still to take by itself (Options.ui_clicks), how many it has taken,
        and whether the one under way has pressed its button or key and releases it this frame. The
-       next click waits for a list that shows what the last step did: one drawn past the model's
-       revision when it was let go. */
+       next step waits for a list that shows what the last one did: one drawn past the model's
+       revision when it was pressed; or, when the last one asked the client for nothing, as a key
+       that moves between controls, a few frames at most. */
     const char *clicks;
     uint32_t step;
     /* Frames the next click's button is to stand still before it is pressed, and has so far; and
@@ -59,6 +62,7 @@ typedef struct UiWindow {
     uint32_t since_step;
     bool pressing;
     uint64_t clicked_revision;
+    bool step_asked;
     /* Where the button to press stood the frame before. */
     float aim[2];
 } UiWindow;
@@ -75,19 +79,21 @@ void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const 
                                 const char *player_folder);
 
 /* Whether the player's input is the UI's: while it shows a control the player can press, or the
-   devtools panel is open. */
+   devtools panel is open. A panel the screen does not show, as a UI mod that draws nothing for it
+   or a stopped script, is closed, so that it never holds the input unseen. */
 bool ui_window_holds_input(const UiWindow *ui);
 
-/* Takes the devtools key, which opens and closes the panel while the player plays, and Escape,
-   which closes it; and gives the UI the rest of the player's input while it holds it. True when it
-   took `event`, which the rest of the client then leaves alone. */
+/* Takes the devtools key, which opens and closes the panel while the player is in the world, and
+   Escape, which closes it, down and up; and gives the UI the rest of the player's input while it
+   holds it. True when it took `event`, which the rest of the client then leaves alone. */
 bool ui_window_event(UiWindow *ui, const sapp_event *event);
 
 /* Shows the visit, and the player in `view`, and begins this frame's Dear ImGui frame with the UI
-   laid out in it; returns what the player asked for. Counts the main thread's CPU on it, and the
-   script's on each frame it finished, in `core`'s timings. Once the window shows why the core did
-   not start, `core`, `visit` and `view` are nullptr. The frame stays open for the window's own text
-   (screen_text.h) until ui_window_flush. */
+   laid out in it; returns what the player asked for. `view` is the player's while they are in the
+   world, and nullptr otherwise, which closes the devtools panel. Counts the main thread's CPU on it,
+   and the script's on each frame it finished, in `core`'s timings. Once the window shows why the
+   core did not start, `core`, `visit` and `view` are nullptr. The frame stays open for the window's
+   own text (screen_text.h) until ui_window_flush. */
 UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const MorkView *view);
 /* What a shot of the UI taken this frame is named: the stage it shows, and for a step that presses
    a key, the step's place among them and the key, as a key's steps share a stage. */
@@ -104,6 +110,9 @@ void ui_window_draw(const UiWindow *ui);
 /* Whether every step the command line asked for is taken, and the UI shows the visit as it last
    saw it, or never will as its script is stopped. */
 bool ui_window_settled(const UiWindow *ui);
+/* Whether steps the command line asked for are still to be taken: a visit keeps its session for
+   them, as the keys of the devtools panel are pressed in the world. */
+bool ui_window_steps_left(const UiWindow *ui);
 
 /* Stops the script and Dear ImGui, and frees the block unless the script's thread kept it. */
 void ui_window_close(UiWindow *ui);

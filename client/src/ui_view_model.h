@@ -33,8 +33,6 @@ typedef enum : uint8_t {
 
 constexpr int UI_STAGES = UI_STAGE_NOT_STARTED + 1;
 constexpr int UI_ADDRESS_BYTES = 64;
-/* As many as there are MorkModeAdmission values. */
-constexpr int UI_ADMISSIONS = MorkModeAdmission_KindCannot + 1;
 
 /* A tool of the devtools panel: content's id and words for it, whether the mode it drives is the
    player's now, and whether the server admits that mode for the player, or why not. */
@@ -88,7 +86,7 @@ extern const char *const UI_DECLINE_NAMES[MORK_DECLINE_TEXTS];
 /* By start failure code; nullptr for MorkStartFailure_None. */
 extern const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS];
 /* Why a tool cannot be used, by admission; nullptr for MorkModeAdmission_Admitted. */
-extern const char *const UI_DENIAL_NAMES[UI_ADMISSIONS];
+extern const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS];
 
 /* Whether the two show the same, whatever their revisions. */
 bool ui_view_model_same(const UiViewModel *a, const UiViewModel *b);

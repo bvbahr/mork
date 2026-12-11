@@ -880,7 +880,7 @@ mod tests {
         let base = ClientContent::load(&base()).expect("the base client content loads");
         let flight = DevtoolContent { id: "flight".into(), words: "Flight".into(), mechanism: DevtoolMechanism::Fly };
         assert!(base.devtools.enabled, "on until BETA");
-        assert_eq!(base.devtools.tools, [flight.clone()], "the base's flight, in its words");
+        assert_eq!(base.devtools.tools, std::slice::from_ref(&flight), "the base's flight, in its words");
         let listed = |tools: Vec<DevtoolContent>| {
             ClientContent { devtools: DevtoolsContent { tools, ..base.devtools.clone() }, ..base.clone() }.validate()
         };

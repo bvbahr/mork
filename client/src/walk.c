@@ -114,10 +114,11 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         walk->facing_heard = true;
     }
     spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
-    /* A build asked for before the player is placed was aimed at a world it is not in, so it is
-       dropped, not carried. */
+    /* A build or a mode asked for while the player is not placed was asked of a world it is not in,
+       before it joined or after it left, so it is dropped, not carried into the next. */
     if (!placed) {
         walk->building = false;
+        walk->switching = false;
         return true;
     }
     bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;

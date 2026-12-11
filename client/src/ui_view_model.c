@@ -35,7 +35,7 @@ const char *const UI_START_FAILURE_NAMES[MORK_START_FAILURE_TEXTS] = {
     [MorkStartFailure_CacheUnusable] = "cache-unusable",
 };
 
-const char *const UI_DENIAL_NAMES[UI_ADMISSIONS] = {
+const char *const UI_DENIAL_NAMES[MORK_MODE_ADMISSIONS] = {
     [MorkModeAdmission_NotGranted] = "not-granted",
     [MorkModeAdmission_KindCannot] = "kind-cannot",
 };

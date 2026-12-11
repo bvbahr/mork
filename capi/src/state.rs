@@ -26,7 +26,9 @@ use mork_core::content::{
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MAX_PITCH, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS};
+use mork_core::movement::{
+    MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
+};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
@@ -176,11 +178,15 @@ pub const MORK_YAW_STEPS: u32 = 65536;
 pub const MORK_MAX_PITCH: i16 = 16384;
 /// How many movement modes there are, and so the entries of a table indexed by a mode's value.
 pub const MORK_MOVEMENT_MODES: usize = 2;
+/// How many admissions of a mode there are, and so the entries of a table indexed by an admission's
+/// value: a reason the wire appends makes it grow.
+pub const MORK_MODE_ADMISSIONS: usize = 3;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_MAX_PITCH == MAX_PITCH);
     assert!(MORK_MOVEMENT_MODES == MOVEMENT_MODES);
+    assert!(MORK_MODE_ADMISSIONS == MODE_ADMISSIONS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);

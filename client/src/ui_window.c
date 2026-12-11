@@ -21,9 +21,9 @@ constexpr size_t VERB_BYTES = 16;
 /* What names a step that presses a key rather than a button. */
 static const char KEY_STEP[] = "key:";
 constexpr size_t KEY_STEP_BYTES = sizeof KEY_STEP - 1;
-/* Frames a key's step waits at most, after the last step, for the screen to show what that did: a
-   key may change nothing on it, as one that moves the keyboard to a control. Dear ImGui takes a key
-   a few frames after it is given (L-NAOHFXKG7EB6FDVD). */
+/* Frames a step waits at most, after a last step that asked the client for nothing, for the screen
+   to show what it did: such a step may change nothing on it, as a key that moves the keyboard to a
+   control. Dear ImGui takes a key a few frames after it is given (L-NAOHFXKG7EB6FDVD). */
 constexpr uint32_t KEY_SETTLE_FRAMES = 10;
 /* Frames a list is to have stood unchanged before a key's step is taken: a window that has just
    appeared fits itself to what it holds over its first frames. */
@@ -112,6 +112,27 @@ bool ui_window_settled(const UiWindow *ui)
     return clicks_made(ui) && (ui->stopped || ui->rendered_revision == ui->model.revision);
 }
 
+bool ui_window_steps_left(const UiWindow *ui)
+{
+    return !clicks_made(ui);
+}
+
+/* Whether the screen shows what the last step did, so the next may be taken: a list drawn past the
+   model the step pressed on; or, when it asked the client for nothing, the while to show it. */
+static bool step_shown(const UiWindow *ui)
+{
+    return ui->rendered_revision > ui->clicked_revision || (!ui->step_asked && ui->since_step >= KEY_SETTLE_FRAMES);
+}
+
+/* Marks the step under way pressed, on the model it was pressed on: a key may change the model at
+   once, as the devtools key does. */
+static void step_pressed(UiWindow *ui)
+{
+    ui->pressing = true;
+    ui->clicked_revision = ui->model.revision;
+    ui->step_asked = false;
+}
+
 /* Lets go of the step under way, and moves on to the next. */
 static void step_done(UiWindow *ui, Step step)
 {
@@ -119,7 +140,6 @@ static void step_done(UiWindow *ui, Step step)
     ui->held = 0;
     ui->since_step = 0;
     ui->step++;
-    ui->clicked_revision = ui->model.revision;
     ui->clicks += step.length + (ui->clicks[step.length] == ',');
     if (step.key != STEP_KEY_NONE) {
         printf("ui: pressed %s\n", STEP_KEY_CODES[step.key].name);
@@ -133,7 +153,7 @@ static void step_done(UiWindow *ui, Step step)
    player's mouse would. */
 static void press_button(UiWindow *ui, UiIntent intent)
 {
-    if (ui->rendered_revision <= ui->clicked_revision || !ui->rendered.pressable[intent]) {
+    if (!step_shown(ui) || !ui->rendered.pressable[intent]) {
         return;
     }
     /* A window that has just appeared may still be fitting itself to what it holds, and move its
@@ -148,7 +168,7 @@ static void press_button(UiWindow *ui, UiIntent intent)
     }
     simgui_add_mouse_pos_event(at[0], at[1]);
     simgui_add_mouse_button_event(0, true);
-    ui->pressing = true;
+    step_pressed(ui);
 }
 
 static sapp_keycode step_key_code(const UiWindow *ui, StepKey key)
@@ -156,7 +176,8 @@ static sapp_keycode step_key_code(const UiWindow *ui, StepKey key)
     return key == STEP_KEY_DEVTOOLS ? (sapp_keycode)ui->devtools_key : STEP_KEY_CODES[key].code;
 }
 
-/* A key as the player's keyboard gives it, through the window's own events. */
+/* A key as the player's keyboard gives it, to the UI's events (ui_window_event): the window's
+   other keys, the walk's and the pointer's, are not given it, so a scripted run leaves them be. */
 static void give_key(UiWindow *ui, sapp_keycode code, bool down)
 {
     sapp_event event = {
@@ -166,18 +187,31 @@ static void give_key(UiWindow *ui, sapp_keycode code, bool down)
     ui_window_event(ui, &event);
 }
 
-/* Presses the key of a step once the window would take it: the devtools key while the player plays,
-   any other while the UI holds the input; and once the screen shows what the last step did, or
-   had the while to, and has stood still. */
+/* Presses the key of a step once the window would take it: the devtools key while the player is in
+   the world, any other while the UI holds the input; and once the screen shows what the last step
+   did, and has stood still. The key goes down once the frame is laid out (give_pressed_key). */
 static void press_key(UiWindow *ui, StepKey key)
 {
-    bool taken = key == STEP_KEY_DEVTOOLS ? ui->model.stage == UI_STAGE_PLAYING : ui_window_holds_input(ui);
-    bool shown = ui->rendered_revision > ui->clicked_revision || ui->since_step >= KEY_SETTLE_FRAMES;
-    if (!taken || !shown || ui->rendered_revision != ui->model.revision || ui->rendered_frames < KEY_STEADY_FRAMES) {
+    bool taken = key == STEP_KEY_DEVTOOLS ? ui->in_world : ui_window_holds_input(ui);
+    if (!taken || !step_shown(ui) || ui->rendered_revision != ui->model.revision
+        || ui->rendered_frames < KEY_STEADY_FRAMES) {
         return;
     }
-    give_key(ui, step_key_code(ui, key), true);
-    ui->pressing = true;
+    step_pressed(ui);
+}
+
+/* Gives the key of a step pressed this frame after the frame is laid out, so that the frame, and
+   its shot, show the screen the key is pressed on: Dear ImGui takes it with the next frame, and the
+   devtools key opens or closes the panel for the next. */
+static void give_pressed_key(UiWindow *ui)
+{
+    if (!ui->pressing) {
+        return;
+    }
+    Step step = next_step(ui->clicks);
+    if (step.key != STEP_KEY_NONE) {
+        give_key(ui, step_key_code(ui, step.key), true);
+    }
 }
 
 /* Takes the next step, pressing its button or key, and lets go the frame after. */
@@ -403,11 +437,13 @@ static void devtools_show(UiWindow *ui, bool open)
     fflush(stdout);
 }
 
-/* The devtools panel, open with content's tools while the player plays: each on while the player
-   moves in its mode, and as the server admits that mode for them. It closes as play ends. */
-static UiDevtools devtools_shown(UiWindow *ui, UiStage stage, const MorkView *view)
+/* The devtools panel, open with content's tools while the player is in the world, `view` theirs:
+   each on while the player moves in its mode, and as the server admits that mode for them. It
+   closes as they leave the world. */
+static UiDevtools devtools_shown(UiWindow *ui, const MorkView *view)
 {
-    if ((stage != UI_STAGE_PLAYING || view == nullptr) && ui->devtools_open) {
+    ui->in_world = view != nullptr;
+    if (!ui->in_world && ui->devtools_open) {
         devtools_show(ui, false);
     }
     UiDevtools shown = { .open = ui->devtools_open };
@@ -430,7 +466,7 @@ static UiDevtools devtools_shown(UiWindow *ui, UiStage stage, const MorkView *vi
 static void observe(UiWindow *ui, const Visit *visit, const MorkView *view)
 {
     UiViewModel now = ui->not_started ? not_started(ui) : visiting(ui, visit);
-    now.devtools = devtools_shown(ui, now.stage, view);
+    now.devtools = devtools_shown(ui, view);
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;
         ui->model = now;
@@ -456,8 +492,8 @@ bool ui_window_holds_input(const UiWindow *ui)
     return ui->rendered.interactive || ui->model.devtools.open;
 }
 
-/* The devtools key and the Escape that closes the panel are the panel's alone, down and up: the
-   key while content offers the panel, Escape while it is open. */
+/* The devtools key is the panel's alone, down and up, while content offers the panel; and Escape
+   while the panel is open, so the press that closes it, which the walk and the pointer never see. */
 static bool devtools_event(UiWindow *ui, const sapp_event *event)
 {
     bool key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
@@ -466,7 +502,7 @@ static bool devtools_event(UiWindow *ui, const sapp_event *event)
         return false;
     }
     if ((uint32_t)event->key_code == ui->devtools_key) {
-        if (pressed && ui->model.stage == UI_STAGE_PLAYING) {
+        if (pressed && ui->in_world) {
             devtools_show(ui, !ui->devtools_open);
         }
         return true;
@@ -478,6 +514,18 @@ static bool devtools_event(UiWindow *ui, const sapp_event *event)
         return true;
     }
     return false;
+}
+
+/* Closes a panel the screen does not show: the UI mod drew no window for the model that opened it,
+   or its script is stopped. It would hold the player's input with nothing on screen to say why. */
+static void close_unseen_devtools(UiWindow *ui)
+{
+    bool drawn_for_it = ui->model.devtools.open && ui->rendered_revision == ui->model.revision;
+    if (ui->devtools_open && (ui->stopped || (drawn_for_it && !ui->rendered.windowed))) {
+        ui->devtools_open = false;
+        printf("ui: the UI shows no devtools panel, so it is closed\n");
+        fflush(stdout);
+    }
 }
 
 bool ui_window_event(UiWindow *ui, const sapp_event *event)
@@ -513,6 +561,9 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
     ui->rendered_frames = ui->rendered_revision == shown.list->revision ? ui->rendered_frames + 1 : 0;
     ui->rendered_revision = shown.list->revision;
     ui->stopped = shown.disabled;
+    ui->step_asked |= ui->rendered.asked.intent != UI_INTENT_NONE;
+    close_unseen_devtools(ui);
+    give_pressed_key(ui);
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
     if (held != ui_window_holds_input(ui)) {
         simgui_add_focus_event(ui_window_holds_input(ui));

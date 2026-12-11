@@ -514,7 +514,7 @@ static void test_types(const char *content_dir)
     check_names(types, "export type Stage =", "\n", "\"", UI_STAGE_NAMES, UI_STAGES);
     check_names(types, "export type Decline =", "\n", "\"", UI_DECLINE_NAMES, MORK_DECLINE_TEXTS);
     check_names(types, "export type StartFailure =", "\n", "\"", UI_START_FAILURE_NAMES, MORK_START_FAILURE_TEXTS);
-    check_names(types, "export type Denial =", "\n", "\"", UI_DENIAL_NAMES, UI_ADMISSIONS);
+    check_names(types, "export type Denial =", "\n", "\"", UI_DENIAL_NAMES, MORK_MODE_ADMISSIONS);
     check_names(types, "export type Intent =", "\n", "verb: \"", UI_INTENT_VERBS, UI_INTENTS);
     check_names(types, "export type Node =", "\n\n", "tag: \"", UI_NODE_TAGS, UI_NODE_KINDS);
 }
