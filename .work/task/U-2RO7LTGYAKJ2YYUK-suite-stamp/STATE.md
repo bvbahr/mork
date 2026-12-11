@@ -44,7 +44,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Awaiting the owner: run drive-calls/deb15-powersave.sh (dert shelf) as root on deb15, so its governor reads powersave. Then the judged run is repeated from .claude/worktrees/judged at main, with mise run test --measured, bare, and the 120 s budget is reviewed against its time (owner, keep-then-review)
+Awaiting the owner: run drive-calls/deb15-powersave.sh as root on deb15; asked on drive-calls/2026-12-11-deb15-powersave (dert shelf). Then the judged run is repeated from .claude/worktrees/judged at main, with mise run test --measured, bare, and the 120 s budget is reviewed against its time (owner, keep-then-review)
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

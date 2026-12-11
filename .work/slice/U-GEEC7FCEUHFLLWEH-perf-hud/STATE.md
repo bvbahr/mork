@@ -53,11 +53,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Task 5 is in code (`harness profile`, the suite's play step reads the quit's profile). Open: a profile from the
-owner's play, sent through dert's Drop page and read by the lead with `harness profile`, the last of task 5's
-shown-by; then task 6, close out.
+Task 5 is in code. Open: a profile from the owner's play, asked on drive-calls/2026-12-11-play-profile (dert shelf), sent through dert's Drop page and read by the lead with harness profile, the last of task 5's shown-by; then task 6, close out.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
