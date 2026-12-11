@@ -36,13 +36,18 @@ Both records' wording names Jsonnet, which goes to the owner (call 5).
 - **The evaluator.** `tools/content/evaluate.mjs` runs as `node evaluate.mjs <repository>`. It reads the list of sets from stdin: a path in `content/sets`, or a name and source text for a test's set. It evaluates each set in a `worker_threads` Worker of its own, so each set has a fresh realm, globals and module cache. Node runs TypeScript by stripping its types (Node 26, pinned in `mise.toml`), so no transpiler or bundler sits between a source and its value. The Workers run in parallel.
 
   The evaluator prints one line per set, in the order given: the set's document, or its error. An error carries Node's stack; for a test's set, the stack names the set as `content/sets/<name>.content.ts (given)`, never the internal URL.
-- **The rest is today's.** mork-content reads each line with serde_json. From there it does exactly what it does today: each field of a set is a file, a string is written as it is and anything else as `serde_json::to_string_pretty`; `validate_folder` judges the folder; `place` puts it in. A set that fails, in its Worker or in validation, fails the run in sorted order and loses its folder (`withdraw`), as now.
+- **The rest is today's.** mork-content reads each line with serde_json. From there it does exactly what it does today: each field of a set is a file, a string is written as it is and anything else as `serde_json::to_string_pretty`; `validate_folder` judges the folder; `place` puts it in. The sets are taken in sorted order, as now, and every set is evaluated up front, but the first set that fails, in its Worker or in validation, ends the run:
+- that set loses its folder (`withdraw`);
+- the sets sorted after it are not placed and keep whatever folders they had;
+- nothing is pruned.
+
+That is today's behaviour, unchanged, so D-4YGMDV6C6WHJW46H's placing rules carry over as written.
 - **When the evaluator itself fails.** This covers failures that leave no line for every set: `node` missing from the PATH, Node older than the type stripping and hooks need, a non-zero exit, truncated or unparseable output.
   - The run fails with Node's stderr, places nothing, withdraws nothing and prunes nothing.
   - That leaves every folder as the last good run left it, each validated then. It is today's state after a run that stops at its first failing set, where the later sets keep their folders and nothing is pruned. A failure of the toolchain is not a failure of any set, so no set's folder is blamed for it.
   - The evaluator checks `process.versions.node` against the major version it needs before anything else and says so plainly. A bare `cargo test` outside mise then names its cause.
-  - A Worker that dies (out of memory, a top-level await that never settles, a throw) is that set's error, since the main thread knows which Worker it was.
-  - `tools/content/tests/sets.rs` gains a test where a set that fails in its Worker loses its folder while the others are placed.
+  - A Worker that exits without a result (a throw, a top-level await that never settles) is that set's error, since the main thread knows which Worker it was. A Worker that runs past a time limit is terminated, and that is its set's error, so an endless loop cannot hang the build. The limit is a named constant in the evaluator, far above any set's time. Whether a heap out-of-memory in a Worker surfaces as that set's error, or takes the process down as a whole failure, the tracer shows; either way the run fails.
+  - `tools/content/tests/sets.rs` tests two cases. A set that fails in its Worker loses its folder, exactly as a set failing validation does. A whole failure places, withdraws and prunes nothing. The seam for the second is an internal entry taking the evaluator's command, which the test points at a missing binary, so no test changes `PATH`.
 - **Identities.** The core hashes them from the typed values it loads out of the placed files (D-2SMYAVH65PNJUJ37, D-FTP7PMJWZJPWGMXM), so the evaluator can move an identity only by moving a value. The comparison (section 4) shows that no value moves.
 - **Key order and printing.** There is still one printer, Rust's.
   - serde_json's `Map` is a `BTreeMap` while `preserve_order` is off, and no crate turns it on: `Cargo.lock`'s serde_json has no `indexmap`. Its keys therefore print in byte order of their UTF-8, which is code point order, the order Jsonnet prints in. A set's output does not depend on the order a module builds its objects in.
@@ -65,7 +70,7 @@ Both records' wording names Jsonnet, which goes to the owner (call 5).
 - **Text and JSON imports.**
   - The UI scripts, `importstr` today, are imported as text (`import base from '../ui/base.luau'`). The load hook serves each as a module whose default export is the file's text, and `content/lib/text.d.ts` declares `*.luau` for the typecheck.
   - The asset pin is imported as JSON (`with { type: 'json' }`). tsc follows the import to `assets/skelly-release.json` through `resolveJsonModule`, so `include` need not name it.
-- **Output on the console.** A content module has no `console` in its types (section 3). If one logs anyway, its Worker's stdout is not the result channel, so nothing but results reaches mork-content.
+- **Output on the console.** A content module has no `console` in its types (section 3). By default a Worker's stdout is piped into the parent's, which is the result channel. So every Worker is created with `stdout: true, stderr: true`, and the evaluator forwards both streams to its own stderr. Only the evaluator's result lines reach stdout. `purity.rs` holds a set that logs through an untyped `console`, with its result intact.
 
 ### 2. Overlays
 `content/lib/overlay.ts` exports `change(base, changes)` and `added(value)`; Jsonnet's `new` is `added`, since `new` is a reserved word.
@@ -92,6 +97,8 @@ Both records' wording names Jsonnet, which goes to the owner (call 5).
 - an `added` at a new key;
 - an `added` at a taken key, refused;
 - an object over a non-object, refused;
+- an array and `null` replacing, never recursing;
+- the base left unchanged after a `change`;
 - an inherited key, refused;
 - `undefined`, refused;
 - a stray `added`, refused.
@@ -119,7 +126,7 @@ With no Node or DOM declarations, `process`, `fetch`, `console`, `require` and t
 
 `mise run check` gains two steps:
 - "content typecheck", `tsc -p content`, which took about 55 ms in the probe;
-- a standing negative check: `tsc -p tools/content/impure` on a fixture whose tsconfig extends `content/tsconfig.json` and whose module names `process` and `fetch`. The step passes only when tsc fails with those two errors, so a regression of `types` or `lib` fails check rather than going unseen.
+- a standing negative check: `tsc -p tools/content/impure` on a fixture whose tsconfig extends `content/tsconfig.json`, names its own module in `files` (an inherited `include` would resolve against `content/`), and whose module names `process` and `fetch`. The step passes only when tsc fails with those two errors, so a regression of `types` or `lib` fails check rather than going unseen.
 
 **The evaluator.** In each Worker, before the set is imported:
 - **Denied, as skelly's `denyOutsideReads`:** the clock (`Date()`, `new Date()` with no arguments, `Date.now`), `Math.random`, `crypto`, `performance`, `Intl`, the locale methods (`toLocaleString` and its kin, `localeCompare`, `toLocale{Lower,Upper}Case`), `process` and `fetch`. `TZ` is set to UTC.
@@ -132,7 +139,7 @@ With no Node or DOM declarations, `process`, `fetch`, `console`, `require` and t
   - anything else.
 
   This is skelly's `RUNNABLE_ROOTS` with mork's roots.
-- **Left to review:** `Error().stack` stays typed and readable, since the evaluator's own error reports need stacks. A set that writes a stack into its output would carry host paths (Risks).
+- **Left to review:** two things carry host paths. `Error().stack` stays typed and readable, since the evaluator's own error reports need stacks. `import.meta.url` and `import.meta.dirname` give a module's own location. A set that writes either into its output would carry host paths (Risks).
 
 `tools/content/tests/purity.rs` gives each denial and refusal a failing set. All of them go in one evaluator run, so one Node start covers the lot (AGENTS.md, Adding a test), and the test asserts each set's error. The evaluator itself is plain JavaScript, typed by nothing, as `tools/fixtures/*.mjs` is today. Typing it would need `@types/node`, an npm package beyond typescript, so the evaluator is held by these tests and by tools/content's others.
 
@@ -194,7 +201,7 @@ What changes:
 - an integer past 2^53 is refused, no longer "carried or refused";
 - a set is `*.content.ts`;
 - mork-content compiles only its own checkout's sets;
-- a failure of the evaluator as a whole places and removes nothing.
+- a failure of the evaluator as a whole places and removes nothing, while a set's own failure is handled as today (section 1).
 
 A second, local record holds the content module rules: purity, isolation, the import roots, the denials and refusals, cued at `tools/content/evaluate.mjs` and `content/tsconfig.json`. D-WCWESEXMPEBP7WGG stands as the direction.
 
@@ -215,7 +222,7 @@ A second, local record holds the content module rules: purity, isolation, the im
 
 ## Risks & open questions
 - **Float text.** Node's and rsjsonnet's text for one double could parse one unit in the last place apart under serde_json's default parse. The comparison catches it. The remedy, serde_json's `float_roundtrip` for every reader, the peers included, would be a decision of its own, and the lead takes it to the owner if it arises.
-- **`Error().stack`.** A set that writes a stack into its output carries host paths, and with them an output that differs by checkout. Review is the only guard; the comparison across two worktrees at different paths would show it.
+- **`Error().stack` and `import.meta`.** A set that writes a stack or its own location into its output carries host paths, and with them an output that differs by checkout. Review is the only guard; the comparison across two worktrees at different paths would show it.
 - **The cost of Workers.** A Worker per set may make the compile slower than rsjsonnet. The tracer measures it on the real sets. If it costs too much, the fallback is one shared process with a query per set, which gives up isolating globals and says so in the module rules.
 - **Open branches editing Jsonnet.** task/devtools-tracer edits `local/server.libsonnet`, `packs/mork.body.libsonnet` and `packs/mork.test.libsonnet`, and task/beam adds `sets/beam.jsonnet`. The edits are small (owner call 2).
 - **Records with Jsonnet refs.** About 14 decisions and learnings cite `.libsonnet` or `.jsonnet` paths. `dp check` on the slice branch flags them until the lead edits them on main at the merge. The port's report lists each one with its new path.

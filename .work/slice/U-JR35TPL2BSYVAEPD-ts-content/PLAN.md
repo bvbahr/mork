@@ -18,7 +18,7 @@
 
        `tools/content/tests/purity.rs` holds every denial and refusal as a failing set, all in one evaluator run, and each assertion fails without its denial.
      - mork-content is `mork-content <out>`, with `compile_sets(&Sets, out)` and `compile(set)` as DESIGN.md section 1 gives them, and `folders` gone. Its parsing, printing, validation and placing are unchanged.
-       - A failure of the evaluator as a whole fails the run and places, withdraws and prunes nothing; a set that fails in its Worker loses its folder while the others are placed. `sets.rs` tests both.
+       - A failure of the evaluator as a whole fails the run and places, withdraws and prunes nothing. A set that fails in its Worker, a time-out included, is handled exactly as a set failing validation is today. `sets.rs` tests both through the seam DESIGN.md section 1 names. Workers' stdout and stderr go to the evaluator's stderr.
        - While the tracer stands alone, mork-content also compiles the remaining `.jsonnet` sets and refuses a set name given in both languages. That support goes in task/ts-port.
      - The following are TypeScript:
        - the test set and the six overlays;
@@ -51,6 +51,8 @@
   - an `added` at a new key;
   - an `added` at a taken key, refused;
   - an object over a non-object, refused;
+  - an array and `null` replacing;
+  - the base unchanged after a `change`;
   - an inherited key, refused;
   - `undefined`, refused;
   - a stray `added`, refused.

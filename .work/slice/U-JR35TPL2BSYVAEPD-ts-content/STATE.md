@@ -75,3 +75,11 @@ The design and plan are written and reviewed. Next, the lead puts DESIGN.md's ow
   - timing on the build host, with the real commands;
   - isolation by a Worker per set, which a probe showed costs about 0.67 s for 45 sets on the loaded host;
   - the further denials, a standing negative typecheck, and two owner calls (the cornerstones' wording, the departures from skelly).
+- 2026-12-11 pi verified the fixes: 15 fixed and 3 partly fixed, and "ready for the owner's sheet". The two new minors (Workers' stdout, a failing set's effect on the others) and the nits are now fixed:
+  - Workers are created with their own stdout and stderr;
+  - a set's failure ends the run as today;
+  - a Worker time limit;
+  - `import.meta` listed beside `Error().stack`;
+  - the impure fixture's `files`;
+  - the test seam;
+  - two more overlay cases.
