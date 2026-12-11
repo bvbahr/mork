@@ -16,9 +16,11 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::Humanoid;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkFirstPersonEye, Table};
+use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
+use mork_core::thread_cpu;
+use mork_test_support::wall::percentile;
 use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
@@ -105,25 +107,43 @@ impl Loaded {
 }
 
 /// A crowd in every state the table drives: standing, walking, chasing, attacking, flinching, looking.
-#[allow(clippy::cast_precision_loss)] // small counts
 fn crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32) -> Vec<MorkActorHandle> {
-    (0..count)
-        .map(|n| {
-            let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]).expect("a short move");
-            let handle = table.spawn(rigs, n % 3, 1000 + n, at, n as f32 * 0.4).expect("room");
-            let speed = [0.0, 0.2, 1.1, 2.0][n as usize % 4];
-            let motion = Motion::walking(speed, n as f32, n % 5 == 0).expect("valid crowd input");
-            table.set_motion(handle, motion).expect("a live actor");
-            if n % 3 == 0 {
-                table.start_attack(handle, 0.4).expect("a live actor");
-            }
-            if n % 4 == 1 {
-                table.start_flinch(handle).expect("a live actor");
-            }
-            table.set_head_yaw(handle, (n as f32 - 15.0) * 0.1).expect("a live actor");
-            handle
-        })
-        .collect()
+    (0..count).map(|n| crowd_member(table, rigs, n)).collect()
+}
+
+/// The crowd's `n`th actor, of the kind `n % 3`, in the state the crowd gives its `n`th.
+#[allow(clippy::cast_precision_loss)] // small counts
+fn crowd_member(table: &mut Table<'_>, rigs: &Rigs<'_>, n: u32) -> MorkActorHandle {
+    let at = FAR.moved([n as f32 * 1.5, 0.0, -(n as f32)]).expect("a short move");
+    let handle = table.spawn(rigs, n % 3, 1000 + n, at, n as f32 * 0.4).expect("room");
+    let speed = [0.0, 0.2, 1.1, 2.0][n as usize % 4];
+    let motion = Motion::walking(speed, n as f32, n.is_multiple_of(5)).expect("valid crowd input");
+    table.set_motion(handle, motion).expect("a live actor");
+    if n.is_multiple_of(3) {
+        table.start_attack(handle, 0.4).expect("a live actor");
+    }
+    if n % 4 == 1 {
+        table.start_flinch(handle).expect("a live actor");
+    }
+    table.set_head_yaw(handle, (n as f32 - 15.0) * 0.1).expect("a live actor");
+    handle
+}
+
+/// Spawns `count` of the crowd spread over a new table of `capacity`, every `capacity / count`th slot holding one and
+/// the slots between left free, which a table fills lowest first.
+fn spread_crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32, capacity: u32) {
+    let stride = capacity / count;
+    let mut between = Vec::new();
+    for slot in 0..count * stride {
+        if slot.is_multiple_of(stride) {
+            crowd_member(table, rigs, slot / stride);
+        } else {
+            between.push(table.spawn(rigs, 0, slot, FAR, 0.0).expect("room"));
+        }
+    }
+    for handle in between {
+        table.despawn(handle).expect("a live actor");
+    }
 }
 
 #[test]
@@ -178,6 +198,87 @@ fn rows_are_grouped_by_kind_and_placed_from_the_camera() {
                 assert!((got - expected).abs() < 1e-4, "row {row}");
             }
         }
+    }
+}
+
+/// A pump's rows are those of a walk over every slot, kind by kind: on a full table, a sparse one, one whose gaps were
+/// spawned into again, and a full one again.
+#[test]
+fn a_pump_rows_every_live_actor_by_kind_in_slot_order_on_a_full_and_a_sparse_table() {
+    const CAPACITY: u32 = 96;
+    let mut loaded = Loaded::new(CAPACITY);
+    let (rigs, mut table) = loaded.open(CAPACITY);
+    let mut block = OwnedBlock::new(fixtures::BLOCK_BYTES);
+    let mut scratch = Scratch::new(&block.arena(), rigs.max_bones, rigs.max_extents).expect("room");
+    let mut spawned = 0;
+    let mut spawn = |table: &mut Table<'_>| {
+        let n = spawned;
+        spawned += 1;
+        (crowd_member(table, &rigs, n), n % 3)
+    };
+    let mut live: Vec<_> = (0..CAPACITY).map(|_| spawn(&mut table)).collect();
+    pumped_as_walked(&mut table, &rigs, &mut scratch, &live, "full");
+    live.retain(|&(handle, _)| {
+        handle.slot % 7 == 3 || {
+            table.despawn(handle).expect("a live actor");
+            false
+        }
+    });
+    pumped_as_walked(&mut table, &rigs, &mut scratch, &live, "sparse");
+    live.extend((0..10).map(|_| spawn(&mut table)));
+    pumped_as_walked(&mut table, &rigs, &mut scratch, &live, "spawned into its gaps");
+    live.extend((live.len()..CAPACITY as usize).map(|_| spawn(&mut table)));
+    pumped_as_walked(&mut table, &rigs, &mut scratch, &live, "full again");
+}
+
+/// Tells each of `live`, an actor and its kind, what it wields and the light it is drawn by, pumps once, and checks
+/// the rows against a walk over every slot, kind by kind: each live actor of the kind in slot order, posed exactly as
+/// the composer poses its input, placed from the camera, wielding and lit as it was told.
+#[allow(clippy::cast_possible_truncation)] // a slot of a small table
+fn pumped_as_walked(
+    table: &mut Table<'_>,
+    rigs: &Rigs<'_>,
+    scratch: &mut Scratch<'_>,
+    live: &[(MorkActorHandle, u32)],
+    case: &str,
+) {
+    let told = |handle: MorkActorHandle| {
+        let slot = handle.slot as u8;
+        (slot % 5, MorkActorLight { sky: slot % 16, block: slot / 7 % 16 })
+    };
+    for &(handle, _) in live {
+        let (wielded, light) = told(handle);
+        table.set_wielded(handle, wielded).expect("a live actor");
+        table.set_light(handle, light).expect("a live actor");
+    }
+    let camera = FAR.moved([-3.0, 1.7, -40.0]).expect("a short move");
+    table.pump(rigs, 1.0 / 30.0, camera, None).expect("pumped");
+    let mut walked = live.to_vec();
+    walked.sort_by_key(|&(handle, kind)| (kind, handle.slot));
+    let rows: Vec<_> = walked.iter().map(|&(handle, _)| handle).collect();
+    assert_eq!(table.row_handles(), rows, "{case}: the rows' actors");
+    let mut first_row = 0;
+    for (kind, range) in table.kind_ranges().iter().enumerate() {
+        let rows = u32::try_from(walked.iter().filter(|&&(_, of)| of as usize == kind).count()).expect("small");
+        assert_eq!((range.first_row, range.rows), (first_row, rows), "{case}: kind {kind}'s rows");
+        first_row += rows;
+    }
+    for (row, &(handle, kind)) in walked.iter().enumerate() {
+        let figure = &rigs.kinds[kind as usize].figure;
+        let mut xforms = vec![BoneXform::IDENTITY; figure.body().bones.len()];
+        figure.compose(&table.input_of(rigs, handle).expect("a live actor"), scratch, &mut xforms);
+        let palette: Vec<f32> = xforms
+            .iter()
+            .flat_map(|BoneXform { r, t }| {
+                (0..3).flat_map(move |axis| [r[axis * 3], r[axis * 3 + 1], r[axis * 3 + 2], t[axis]])
+            })
+            .map(|value| value as f32)
+            .collect();
+        assert_eq!(table.palette_row(row)[..palette.len()], palette, "{case}: row {row}'s pose");
+        let offset = camera.to(&table.position_of(handle).expect("a live actor"));
+        assert_eq!(table.placements()[row].offset, offset, "{case}: row {row}'s place");
+        let (wielded, light) = told(handle);
+        assert_eq!((table.row_wielded()[row], table.row_lights()[row]), (wielded, light), "{case}: row {row}");
     }
 }
 
@@ -546,6 +647,37 @@ fn a_pump_and_the_calls_between_pumps_allocate_nothing() {
         }
     });
     assert_eq!(allocations, 0, "the actor calls allocated");
+}
+
+/// What a pump costs the thread's CPU, of one crowd in a table of its own size and spread over a large table, so the
+/// two figures differ by the pump's walk over every slot: about 2 us at 1024 slots on the build host, too little to
+/// keep a list of the live for, as the client sizes its table to its crowd. A local figure, judged nowhere:
+/// `cargo test --release -p mork-core --test actor_table -- --ignored --exact pump_cost`.
+#[test]
+#[ignore = "a measurement, run by name"]
+fn pump_cost() {
+    const CROWD: u32 = 32;
+    const LARGE: u32 = 1024;
+    const PUMPS: usize = 2000;
+    for capacity in [CROWD, LARGE] {
+        let mut loaded = Loaded::new(capacity);
+        let (rigs, mut table) = loaded.open(capacity);
+        spread_crowd(&mut table, &rigs, CROWD, capacity);
+        let mut each: Vec<_> = (0..PUMPS)
+            .map(|_| {
+                let started = thread_cpu::used();
+                table.pump(&rigs, 1.0 / 60.0, FAR, None).expect("pumped");
+                thread_cpu::since(started).expect("the system tells the thread's CPU")
+            })
+            .collect();
+        each.sort_unstable();
+        println!(
+            "pump cost [{}]: {CROWD} actors in a table of {capacity}, {PUMPS} pumps; a pump p50 {} p99 {} ns",
+            thread_cpu::CLOCK,
+            percentile(&each, 0.5).as_nanos(),
+            percentile(&each, 0.99).as_nanos()
+        );
+    }
 }
 
 #[test]
