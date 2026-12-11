@@ -95,10 +95,10 @@ pub struct Made {
     pub polls: Polls,
 }
 
-/// The driver's memory polls over a rung run, each a pass over `/proc` on this process's thread: how
-/// many; their elapsed latency, from a pass's start to its end, in all and at the longest; and the CPU
-/// the driver's thread spent on them, their cost to the machine the run measures on, which the run's
-/// stamp counts among the others' share as the driver is not the run. In microseconds.
+/// The driver's memory polls over a rung run, each a pass over its processes on this process's
+/// thread: how many; their elapsed latency, from a pass's start to its end, in all and at the longest;
+/// and the CPU the driver's thread spent on them, their cost to the machine the run measures on, which
+/// the run's stamp counts among the others' share as the driver is not the run. In microseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Polls {
     pub count: u64,
@@ -135,6 +135,49 @@ fn memory_available() -> Result<u64, Exit> {
         .find_map(|line| line.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok())
         .map(|kib| kib * 1024)
         .ok_or_else(|| Exit::fail("trial: /proc/meminfo gives no MemAvailable"))
+}
+
+/// How a pass finds a process and every process below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Walk {
+    /// Down the kernel's list of each thread's children (`/proc/<pid>/task/<tid>/children`), reading
+    /// only the processes below the root, a handful where the machine has hundreds.
+    Children,
+    /// Over every process's parent in `/proc` (`Table`), where the kernel keeps no such list, as it
+    /// does only when built with `CONFIG_PROC_CHILDREN`.
+    Table,
+}
+
+impl Walk {
+    /// The walk this machine's kernel allows.
+    fn available() -> Self {
+        if Path::new("/proc/thread-self/children").exists() { Self::Children } else { Self::Table }
+    }
+
+    /// The process, while it is there, and every process below it, as `/proc` gives them now.
+    fn tree(self, root: u32) -> BTreeSet<u32> {
+        let mut found = BTreeSet::new();
+        match self {
+            Self::Children => children_tree(root, &mut found),
+            Self::Table => Table::read().tree(root, &mut found),
+        }
+        found
+    }
+}
+
+/// The process, while it is there, and every process below it, from its threads' lists of children:
+/// a child is on the list of the thread that started it, so every thread's list is read.
+fn children_tree(root: u32, found: &mut BTreeSet<u32>) {
+    let Ok(threads) = fs::read_dir(format!("/proc/{root}/task")) else { return };
+    if !found.insert(root) {
+        return;
+    }
+    for thread in threads.filter_map(Result::ok) {
+        let Ok(children) = fs::read_to_string(thread.path().join("children")) else { continue };
+        for child in children.split_whitespace().filter_map(|child| child.parse().ok()) {
+            children_tree(child, found);
+        }
+    }
 }
 
 /// The machine's processes as one pass over `/proc` read them: each one's children and group.
@@ -225,17 +268,25 @@ fn run_ended(file: &Path) -> Result<Option<Ended>, Exit> {
 }
 
 /// A rung run's processes: its supervisor and every process below it, which are all the run's own
-/// and only the run's, as the supervisor adopts what the run leaves (`supervise`).
+/// and only the run's, as the supervisor adopts what the run leaves (`supervise`). Both walks follow
+/// the one relation, a process's parent, so neither covers more than the other; an orphan never leaves
+/// the subtree, re-parented to the supervisor. A pass can miss a process for a moment, either walk:
+/// one re-parented to the supervisor after the supervisor was read, or one whose parent was reaped
+/// between reads, and the kernel's list skips a child as a sibling is reaped while it is read. The next
+/// pass finds it, and nothing rests on one pass: `end` stops only at the supervisor's end.
 struct Processes {
     supervisor: u32,
+    walk: Walk,
 }
 
 impl Processes {
-    /// The supervisor and the run's processes there are now, from one pass over `/proc`.
+    fn new(supervisor: u32) -> Self {
+        Self { supervisor, walk: Walk::available() }
+    }
+
+    /// The supervisor and the run's processes there are now, from one pass.
     fn now(&self) -> Vec<u32> {
-        let mut found = BTreeSet::new();
-        Table::read().tree(self.supervisor, &mut found);
-        found.into_iter().collect()
+        self.walk.tree(self.supervisor).into_iter().collect()
     }
 
     /// Ends whatever of the run is left below the supervisor, and the supervisor with it: until the
@@ -372,7 +423,7 @@ impl Rungs for Runner<'_> {
         writeln!(self.out, "trial {}: rung {value} {}, run {run}", self.trial.kind.name(), self.trial.kind.unit())?;
         let ended = self.folder.join(&folder).join(ENDED);
         let mut supervisor = self.spawn(&script, &self.folder.join(&folder))?;
-        let processes = Processes { supervisor: supervisor.id() };
+        let processes = Processes::new(supervisor.id());
         let mut resident_peak = 0;
         let mut polls = Polls::default();
         let exit = loop {
@@ -426,5 +477,65 @@ impl Rungs for Runner<'_> {
             polls,
         });
         Ok(outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+
+    /// A shell that starts a shell below it, which starts a sleep and says both pids; then, told to on
+    /// its input, starts a sleep of its own and says its pid. The waits keep every process there until
+    /// the test kills them.
+    const TREE: &str = "sh -c 'sleep 60 & echo $$ $!; wait' & read go; sleep 60 & echo $!; wait";
+
+    /// A tree of processes started for a test, killed whole as the test ends, however it ends.
+    struct Started(Child);
+
+    impl Drop for Started {
+        fn drop(&mut self) {
+            for pid in Walk::Table.tree(self.0.id()) {
+                sys::signal(pid, Signal::Kill);
+            }
+            let _ = self.0.wait();
+        }
+    }
+
+    fn pids(line: Option<std::io::Result<String>>) -> Vec<u32> {
+        let line = line.expect("the tree says its pids").expect("the tree's output reads");
+        line.split_whitespace().map(|pid| pid.parse().expect("a pid")).collect()
+    }
+
+    #[test]
+    fn the_walk_finds_a_grandchild_and_a_process_started_between_passes_as_the_fallback_does() {
+        let mut tree = Started(
+            Command::new("sh")
+                .args(["-c", TREE])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("sh starts"),
+        );
+        let root = tree.0.id();
+        let mut said = BufReader::new(tree.0.stdout.take().expect("the tree's output")).lines();
+        let [child, grandchild] = pids(said.next())[..] else { panic!("the tree says two pids") };
+        let first = Walk::Children.tree(root);
+        assert_eq!(first, BTreeSet::from([root, child, grandchild]));
+        assert_eq!(Walk::Table.tree(root), first, "the fallback finds the same");
+        writeln!(tree.0.stdin.as_mut().expect("the tree's input"), "go").expect("the tree is told");
+        let [started] = pids(said.next())[..] else { panic!("the tree says one pid") };
+        let second = Walk::Children.tree(root);
+        assert_eq!(second, BTreeSet::from([root, child, grandchild, started]));
+        assert_eq!(Walk::Table.tree(root), second, "the fallback finds the same");
+    }
+
+    #[test]
+    fn neither_walk_finds_a_process_that_has_ended() {
+        let mut ended = Command::new("true").spawn().expect("true starts");
+        let pid = ended.id();
+        ended.wait().expect("true ends");
+        assert_eq!(Walk::Children.tree(pid), BTreeSet::new());
+        assert_eq!(Walk::Table.tree(pid), BTreeSet::new());
     }
 }
