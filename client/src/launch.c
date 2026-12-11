@@ -283,6 +283,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!darken_flag(argc, argv, &i, &options->check_darken)) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--pretouch-heap-mib") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->pretouch_heap_mib)) {
+                return false;
+            }
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -295,7 +299,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--check-light (windowed)] [--check-darken terrain|actors] [--actors N] ADDRESS\n",
+                        "[--check-light (windowed)] [--check-darken terrain|actors] [--actors N] [--pretouch-heap-mib N] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -435,6 +439,125 @@ static void log_untidy(const char *why)
     }
 }
 
+constexpr size_t BYTES_PER_MIB = 1024u * 1024u;
+/* Stride for faulting every virtual page of a touched heap chunk. */
+constexpr size_t PRETOUCH_PAGE_BYTES = 4096u;
+/* Below glibc's 32 MiB dynamic mmap-threshold ceiling: freeing a single chunk of this size raises
+   the threshold so the subsequent 1 MiB chunks come from the main arena rather than mmap. */
+constexpr uint32_t PRETOUCH_PROBE_MIB = 16u;
+/* Small top-of-heap allocation kept until the footprint finishes so glibc does not trim the
+   pre-faulted arena back to the kernel before the footprint allocates from it. */
+constexpr size_t PRETOUCH_ANCHOR_BYTES = 64u;
+/* Upper bound on --pretouch-heap-mib so the byte arithmetic cannot overflow. */
+constexpr uint32_t PRETOUCH_MAX_MIB = 1024u;
+
+static void touch_pages(uint8_t *bytes, size_t count)
+{
+    volatile uint8_t *pages = bytes;
+    for (size_t at = 0; at < count; at += PRETOUCH_PAGE_BYTES) {
+        pages[at] = 1;
+    }
+}
+
+/* Allocates, page-faults and frees `mib` MiB on the C heap before the startup content footprint
+   runs, returning a small anchor that holds the arena mapped until the caller frees it. */
+static bool pretouch_heap(uint32_t mib, void **anchor_out)
+{
+    *anchor_out = nullptr;
+    if (mib > PRETOUCH_MAX_MIB) {
+        fprintf(stderr, "--pretouch-heap-mib %u exceeds the %u MiB limit\n", (unsigned)mib, (unsigned)PRETOUCH_MAX_MIB);
+        return false;
+    }
+    size_t probe_bytes = (size_t)(mib < PRETOUCH_PROBE_MIB ? mib : PRETOUCH_PROBE_MIB) * BYTES_PER_MIB;
+    uint8_t *probe = malloc(probe_bytes);
+    if (probe == nullptr) {
+        return false;
+    }
+    touch_pages(probe, probe_bytes);
+    free(probe);
+
+    uint8_t **chunks = calloc(mib, sizeof *chunks);
+    if (chunks == nullptr) {
+        return false;
+    }
+    uint32_t allocated = 0;
+    bool ok = true;
+    for (; allocated < mib; allocated++) {
+        chunks[allocated] = malloc(BYTES_PER_MIB);
+        if (chunks[allocated] == nullptr) {
+            ok = false;
+            break;
+        }
+        touch_pages(chunks[allocated], BYTES_PER_MIB);
+    }
+    void *anchor = ok ? malloc(PRETOUCH_ANCHOR_BYTES) : nullptr;
+    if (ok && anchor == nullptr) {
+        ok = false;
+    }
+    for (uint32_t i = 0; i < allocated; i++) {
+        free(chunks[i]);
+    }
+    free(chunks);
+    if (!ok) {
+        free(anchor);
+        return false;
+    }
+    *anchor_out = anchor;
+    return true;
+}
+
+static bool hold_content(Host *host, const Options *options, const char *assets_dir, MorkContentIdentity identity,
+                         uint32_t pretouch_mib, MorkDecline *decline, char *why, size_t why_bytes)
+{
+    *decline = MorkDecline_None;
+    if (host->content != nullptr) {
+        if (mork_core_content_release(host->core) != MorkResult_Ok) {
+            snprintf(why, why_bytes, "the core would not give the content block back");
+            return false;
+        }
+        report_block_freed(host->content_bytes);
+        host->content = nullptr;
+    }
+    block_free(host->content_block);
+    host->content_block = nullptr;
+    host->content_bytes = 0;
+    void *pretouch_anchor = nullptr;
+    if (pretouch_mib > 0 && !pretouch_heap(pretouch_mib, &pretouch_anchor)) {
+        snprintf(why, why_bytes, "could not pre-touch %u MiB of heap", (unsigned)pretouch_mib);
+        return false;
+    }
+    MorkFootprint footprint = {};
+    uint64_t sizing_ns = now_ns();
+    MorkResult sized = mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, &footprint,
+                                                   decline, why, why_bytes);
+    if (sized != MorkResult_Ok) {
+        free(pretouch_anchor);
+        return false;
+    }
+    report_mark("content-footprint", sizing_ns);
+    free(pretouch_anchor);
+    log_untidy(why);
+    host->content_block = block_alloc(footprint.bytes, footprint.alignment);
+    if (host->content_block == nullptr) {
+        snprintf(why, why_bytes, "no memory for the content block of %" PRIu64 " bytes", footprint.bytes);
+        return false;
+    }
+    uint64_t loading_ns = now_ns();
+    if (mork_core_content_load(host->core, host->content_block, footprint.bytes, identity, options->content_dir,
+                               assets_dir, decline, why, why_bytes)
+        != MorkResult_Ok) {
+        block_free(host->content_block);
+        host->content_block = nullptr;
+        return false;
+    }
+    report_mark("content-load", loading_ns);
+    log_untidy(why);
+    host->content_bytes = footprint.bytes;
+    host->content = mork_core_content(host->core);
+    report_block_frozen("content", host->content_bytes);
+    return true;
+}
+
 bool host_load_content(Host *host, const Options *options, const char *assets_dir, HostFailure *failure)
 {
     *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
@@ -456,7 +579,7 @@ bool host_load_content(Host *host, const Options *options, const char *assets_di
     log_untidy(why);
     /* Its own content is no join's, so whether a failure would decline one is not read. */
     MorkDecline decline = MorkDecline_None;
-    if (!host_hold_content(host, options, assets_dir, identity, &decline, why, sizeof why)) {
+    if (!hold_content(host, options, assets_dir, identity, options->pretouch_heap_mib, &decline, why, sizeof why)) {
         fprintf(stderr, "the content is unusable: %s\n", why);
         return false;
     }
@@ -466,46 +589,7 @@ bool host_load_content(Host *host, const Options *options, const char *assets_di
 bool host_hold_content(Host *host, const Options *options, const char *assets_dir, MorkContentIdentity identity,
                        MorkDecline *decline, char *why, size_t why_bytes)
 {
-    *decline = MorkDecline_None;
-    if (host->content != nullptr) {
-        if (mork_core_content_release(host->core) != MorkResult_Ok) {
-            snprintf(why, why_bytes, "the core would not give the content block back");
-            return false;
-        }
-        report_block_freed(host->content_bytes);
-        host->content = nullptr;
-    }
-    block_free(host->content_block);
-    host->content_block = nullptr;
-    host->content_bytes = 0;
-    MorkFootprint footprint = {};
-    uint64_t sizing_ns = now_ns();
-    if (mork_core_content_footprint(host->core, identity, options->content_dir, assets_dir, &footprint, decline, why,
-                                    why_bytes)
-        != MorkResult_Ok) {
-        return false;
-    }
-    report_mark("content-footprint", sizing_ns);
-    log_untidy(why);
-    host->content_block = block_alloc(footprint.bytes, footprint.alignment);
-    if (host->content_block == nullptr) {
-        snprintf(why, why_bytes, "no memory for the content block of %" PRIu64 " bytes", footprint.bytes);
-        return false;
-    }
-    uint64_t loading_ns = now_ns();
-    if (mork_core_content_load(host->core, host->content_block, footprint.bytes, identity, options->content_dir,
-                               assets_dir, decline, why, why_bytes)
-        != MorkResult_Ok) {
-        block_free(host->content_block);
-        host->content_block = nullptr;
-        return false;
-    }
-    report_mark("content-load", loading_ns);
-    log_untidy(why);
-    host->content_bytes = footprint.bytes;
-    host->content = mork_core_content(host->core);
-    report_block_frozen("content", host->content_bytes);
-    return true;
+    return hold_content(host, options, assets_dir, identity, 0, decline, why, why_bytes);
 }
 
 bool host_close(Host *host)

@@ -105,6 +105,9 @@ typedef struct Options {
        part's light on purpose, so that a test sees the check fail. */
     bool check_light;
     CheckDarken check_darken;
+    /* Heap touched and freed before the startup content footprint runs, in MiB, to separate the
+       allocator's first-touch cost from the footprint itself (--pretouch-heap-mib); 0 for none. */
+    uint32_t pretouch_heap_mib;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */

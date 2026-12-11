@@ -13,14 +13,14 @@ success_criteria:
 # task/footprint-touch
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Confirm or refute on the reference machine whether the +4.3 ms `content-footprint` delta from task/content-block (U-ZGREU4T22Z7YRPKG) is the heap's first-touch cost rather than new work in `mork_core_content_footprint`.
 
 ## Scope
-In: TODO
-Out: TODO
+In: an opt-in `--pretouch-heap-mib` switch on the client forwarded by `scripts/frame.sh` (off by default), interleaved `frame` deploys on the reference machine (without vs with 64 MiB pre-touch, at least two runs a side), and the recorded reading.
+Out: budget changes, changes to `mork_core_content_footprint` itself (unless the reading refutes the first-touch hypothesis and follow-up work is needed).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Measurements run on the reference machine through `mise run deploy`, bare, one deploy at a time (L-7AXGZLQWRJYLKZRV), with distinct unit names so runs do not overwrite each other's logs (L-F6CYOPBOJF6EGS23). The game's default behaviour is unchanged when `--pretouch-heap-mib` is omitted or 0.
 
 ### Origin
 Promoted from backlog: B-K5UQ3VNHAU7JN6KM Perf: time the content footprint after a heap pre-touch against one without, on the reference machine
@@ -36,8 +36,7 @@ Performance work. Task 3 of slice/cache (U-ZGREU4T22Z7YRPKG) moved the content f
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Run interleaved `frame` deploys on the reference machine (without, with 64 MiB pre-touch, without, with 64 MiB pre-touch) and record the reading.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,3 +52,4 @@ Performance work. Task 3 of slice/cache (U-ZGREU4T22Z7YRPKG) moved the content f
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 added opt-in `--pretouch-heap-mib` client flag and `scripts/frame.sh` argument forwarding; `mise run check` passed
