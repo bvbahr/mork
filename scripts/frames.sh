@@ -269,7 +269,8 @@ frames_judge() {
     harness stamp-end "$2" $$ "$3" "$frames_client_log" "$render_path" || exit $?
     # A window run's own reasons to be void: a window that never opened, or one whose view did not
     # stay whole, or that closed short of the frames a p99 needs, whatever the client did after. A
-    # window not reported at all is a gate's to fail.
+    # window not reported at all is a gate's to fail. The view trial reads the first two, alone, as its
+    # cap (tools/harness/src/trial/logs.rs `unwhole`), so a reason added here is weighed there too.
     frames_void_why=""
     frames_window=""
     if [ "$frames_ticks" = window ]; then

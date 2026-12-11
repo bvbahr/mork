@@ -21,16 +21,20 @@ pub enum Outcome {
     /// rung, bound by the time the view takes to fill.
     CappedJoin,
     /// The view was whole as its window opened and not as it closed, on a host that was quiet: below
-    /// this rung, bound by keeping the view whole.
+    /// this rung, bound by keeping the view whole. Taken on the one run, as the join's cap is: that
+    /// every rung above would not stay whole either is assumed, not observed (no run has shown it).
     CappedWhole,
 }
 
 impl Outcome {
-    /// Whether the run counts as a measurement, its stamp evidence the trial's results stand on: it ran,
-    /// or the view capped it on a host its own gate found quiet. A void run and one ended at the memory
-    /// cap are run again or cut short, and a failed one counts neither way.
-    pub fn counted(&self) -> bool {
-        matches!(self, Self::Ran(_) | Self::CappedJoin | Self::CappedWhole)
+    /// Whether the run's stamp is evidence the trial's results stand on (`trial::hold`): it ran, or the
+    /// view capped it on a host its own gate found quiet. A void run is run again and one ended at the
+    /// memory cap was cut short, so their stamps are excused; a failed one's counts neither way.
+    pub fn stamp_counted(&self) -> bool {
+        match self {
+            Self::Ran(_) | Self::CappedJoin | Self::CappedWhole => true,
+            Self::Void | Self::CappedMemory | Self::Failed => false,
+        }
     }
 }
 

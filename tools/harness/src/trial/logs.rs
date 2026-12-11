@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::timing::{TIMINGS, Timing, broken, summary, timing};
 use crate::trial::plan::{Judged, Limit, Plan, Unit};
 
-/// What the `window:` line says, of what is judged or reported.
+/// What the `window:` line says, of what is reported, and what voided its run (`Logs::unwhole`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     pub frames: u64,
@@ -229,7 +229,8 @@ impl Logs {
     }
 
     /// How the client's measured window says the view was not whole, where its line says nothing else
-    /// against it: a window that closed short of its frames as well is not the view's alone.
+    /// against it: a window that closed short of its frames as well is not the view's alone. The
+    /// reasons weighed are those scripts/frames.sh's `frames_judge` voids a window run on.
     pub fn unwhole(&self) -> Option<Unwhole> {
         if self.window_line.as_deref().is_some_and(|line| line.starts_with("window: none")) {
             return Some(Unwhole::Unopened);

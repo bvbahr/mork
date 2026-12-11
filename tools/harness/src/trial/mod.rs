@@ -95,7 +95,7 @@ pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
     let outcomes =
         [Outcome::Ran(Vec::new()), Outcome::CappedJoin, Outcome::CappedWhole, Outcome::Void, Outcome::CappedMemory];
     let words = |counted: bool| -> Vec<&str> {
-        outcomes.iter().filter(|outcome| outcome.counted() == counted).map(report::outcome_word).collect()
+        outcomes.iter().filter(|outcome| outcome.stamp_counted() == counted).map(report::outcome_word).collect()
     };
     let (counted, excused) = (words(true), words(false));
     let failed = report::outcome_word(&Outcome::Failed);
