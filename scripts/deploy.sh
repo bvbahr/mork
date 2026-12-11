@@ -63,15 +63,6 @@ case "$remote_root" in
     *..*) die "MORK_DEPLOY_DIR must not contain .." ;;
 esac
 
-# quote <word>...: the words as one shell-safe string, for the command line the target's shell reads.
-quote() {
-    separator=""
-    for word in "$@"; do
-        printf "%s'%s'" "$separator" "$(printf %s "$word" | sed "s/'/'\\\\''/g")"
-        separator=" "
-    done
-}
-
 # locked <command> [seconds]: the command line, for the target's shell, that runs the command under
 # the target's measurement lock held shared, by flock(1)'s command form, as a build here holds this
 # host's: what deploy does there besides the run, shipping the bundle, bringing the logs back and

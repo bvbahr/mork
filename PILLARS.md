@@ -118,7 +118,8 @@ was doing (`tools/harness/src/stamp.rs`).
 
 A suite that is long is run less, so the suite has a budget that counts the tests and not the builds
 before them. A time means something only beside the load it ran under, so the whole suite is judged
-on the build host, where the cycle runs, at each overarching review and each milestone measure.
+on a quiet measuring host, not on the development host whose load would void it, at each overarching
+review and each milestone measure.
 Only a measured run's time is judged. It waits for a quiet host before it starts, and one whose
 conditions make its time or its failure mean nothing is void and run again. A shared runner's
 speed swings the software-drawn steps most, so CI's budget leaves them out and holds the rest, and

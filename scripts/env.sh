@@ -469,3 +469,13 @@ display_mode() {
 display_refresh_hz() {
     display_in_use | awk '{ print $2 }'
 }
+
+# quote <word>...: the words as one shell-safe string, for a command line another host's shell reads
+# (deploy.sh, suite-measure.sh).
+quote() {
+    separator=""
+    for word in "$@"; do
+        printf "%s'%s'" "$separator" "$(printf %s "$word" | sed "s/'/'\\\\''/g")"
+        separator=" "
+    done
+}
