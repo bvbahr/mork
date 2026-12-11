@@ -41,6 +41,7 @@ Out:
 - Finding 3: D-WCWE's title and Decision say the move is to be: Jsonnet is removed once slice/ts-content lands, and D-4YGM holds until then.
 - Finding 4 (design half): ts-content's DESIGN section 3 holds the evaluator to static analysis as recommended (an evaluator typecheck in check, checkJs and strict, @types/node pinned; PILLARS gains JavaScript, tools/fixtures' .mjs a backlog item), section 5's npm packages, Windows CI and Names to update follow, and owner call 7 is the sheet's evaluator-checked question with its alternatives; PLAN's tracer criterion and STATE's Next (seven calls) follow. Call 2 now matches the sheet's timing question (start now).
 - Finding 5: B-NNFFWHQAEXZUY52L (perf: read review 39's 6 s suite rise by step). Finding 6: B-DK4T gains the size-trend failure at load 17 and the waitfor remedy; B-3ODH dropped.
+- Finding 7: limits STATE's Next (:32) and its owner's-desktop Evidence line (:51) name the unit's scratch folder on the build host (owner-desktop/trials), no path or host name; ts-content DESIGN's comparison roots likewise (in 4b2fa717); B-XWANJNOWSNDY73G7 records the check. task/beam's three lines skipped: they live on its unmerged branch.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -58,3 +59,4 @@ Out:
 - 2026-12-11 finding 3 done
 - 2026-12-11 finding 4's design half done, with ts-content's shares of findings 7 and 8
 - 2026-12-11 findings 5 and 6 done
+- 2026-12-11 finding 7 done, beam's lines skipped
