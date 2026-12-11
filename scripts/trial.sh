@@ -16,7 +16,10 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
+. "$here/scripts/budget.sh"
 [ $# -eq 1 ] || { echo "usage: trial.sh <actors|view|players>" >&2; exit 2; }
+# A drawn trial with no display is refused before its first rung, not by each rung in turn.
+budget_run_display "trial-$1"
 
 status=0
 harness trial run "$1" "$run_dir/trials/$1" || status=$?

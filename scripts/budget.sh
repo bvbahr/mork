@@ -102,10 +102,11 @@ budget_run_listed() {
     "${here:?budget_run_listed needs env.sh}/scripts/bundle-run.sh" "$1" | grep -xF -- "$2" > /dev/null
 }
 
-# budget_run_display <run>: refuses a run that draws (bundle-run.sh's drawn) and has no display to draw
-# on, exit 2, by env.sh's display_needed, which every script sourcing this has sourced first. bundle-run.sh
-# asks it before the run's answer is told or it waits, as a refused run measures nothing and a quiet
-# machine would not change that.
+# budget_run_display <run>: refuses a run that draws (bundle-run.sh's drawn) and has no display to
+# draw on, exit 2, by env.sh's display_needed, which its callers, bundle-run.sh, scenarios.sh and
+# trial.sh, source first. Each asks it before the run waits or starts anything, as a refused run
+# measures nothing and a quiet machine would not change that; scenarios.sh and trial.sh, whose parts
+# and rungs would each refuse, before the first of them.
 budget_run_display() {
     ! budget_run_listed --drawn "$1" || display_needed "$1"
 }
@@ -120,8 +121,9 @@ budget_run_display() {
 # its lock and its verdict together; and bundle-run.sh writes the same answer into the run's logs
 # (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no
 # stamp, pitch.sh, walkers.sh, action.sh, first-person.sh and client-test.sh, measure nothing and meet
-# the gate only in bundle-run.sh: the ones that draw refused with no display, their answer told, the
-# lock taken without the wait; with no stamp, no verdict checks what drew them. Each stamped script ends its server (env.sh's
+# the gate in bundle-run.sh: their answer told, the lock taken without the wait. The ones that draw
+# are refused with no display there too, as by their own display_needed; with no stamp, no verdict
+# checks what drew them. Each stamped script ends its server (env.sh's
 # server_end) and its stamp whatever its client did, and is judged before its client's or its
 # server's failure fails it, so that a measurement that did not hold reads as void: a server, player
 # or client that did not start among them (server_start, player_join and window_client fail rather
