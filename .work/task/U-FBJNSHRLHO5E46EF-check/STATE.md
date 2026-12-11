@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-10
 success_criteria:
-  - The check passes on every sky and glow shot of CI's GPU job, by day and by night, with and without the glowstick, each set judging the lit, carried and actor pixels it is made to show
+  - The check passes on every sky and glow shot of CI's scenarios, drawn in software, and of the same check runs on the reference machine's GPU, by day and by night, with and without the glowstick, each set judging the lit, carried and actor pixels it is made to show
   - A shader darkened on purpose fails it, for terrain and for actors
   - An edit and a carrier's move between drawing and readback give unsettled, never passed
   - 'Each shot''s log carries the check''s counts: samples, lit, skipped, worst'
@@ -41,12 +41,13 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 
 
 ## Next
-- Read the GPU job's check lines into Evidence for criterion 1, from main's push CI at merge (dispatch is refused from this host)
+- Read CI's Scenarios check lines into Evidence for criterion 1, from main's push CI at merge (dispatch is refused from this host); they are drawn in software, as the local runs are
+- Pending, criterion 1's GPU half: the sky and glow check runs on the reference machine (`mise run deploy U-FBJNSHRLHO5E46EF sky-day`, and the rest), with the frame run below; they measure nothing, so the compositor does not void them, but the order of measuring and merging is on the owner's sheet
 - Pending, criterion 5: the standing frame run on the reference machine, the branch's merge base against the branch, interleaved, p99 cited. Its display :0 has Xfwm4's compositor on, so a frame run there is void (exit 3, D-V5L3RY3OGNJDL3DT); the one tried, from the merge base, was. It needs the compositor off there (D-RU5OXNOXJ2EKDEIZ), the owner's machine to set
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Under llvmpipe (MORK_SOFTWARE_RENDER=1), every viewpoint of sky day, night, day-enclosed, night-enclosed and glow, glow-unlit, glow-cave, glow-cave-unlit, glow-hand passes: 0 darker, 0 outside, at most 5.0 % skipped, each shot's `check:` line with its counts; the glowstick sets judged carried pixels (glow corner 10814, glow-cave above 340367), the watched sets actor pixels (glow corner 9878); CI's GPU job pending (Next)
+- Under llvmpipe (MORK_SOFTWARE_RENDER=1), every viewpoint of sky day, night, day-enclosed, night-enclosed and glow, glow-unlit, glow-cave, glow-cave-unlit, glow-hand passes: 0 darker, 0 outside, at most 5.0 % skipped, each shot's `check:` line with its counts; the glowstick sets judged carried pixels (glow corner 10814, glow-cave above 340367), the watched sets actor pixels (glow corner 9878); CI's software scenarios and the reference machine's GPU runs pending (Next)
 - darkened.sh terrain: 868111 of 868111 judged darker in the cave shot, worst 7.5 levels; darkened.sh actors: 10174 darker, worst 4 levels; both runs fail for a darker pixel, as they should
 - Core tests: an edit, a carrier's step, or a new epoch between drawing and readback leaves the frame unjudged; a side seen edge-on is skipped; a side on a chunk's face is judged in the chunk in front of it; the capi footprint test asserts the check's storage in the process block (LightCheck::bytes over a full picture)
 - Time per shot, judging included: 3.8–17 ms for open views, 78–122 ms for a full 1280x720 shot, on llvmpipe; check runs only
@@ -61,10 +62,10 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 -->
 - [ ] decision: the check judges the light factor a pixel's colour is built from, before the albedo, the shading by facing and occlusion and the fog, as linear brightness inverted to a level; a side by the dimmer of its open voxels; a point within 0.01 voxel of two sides, or on a side seen edge-on, is skipped. What is built from the factor after it, and the driver's colour path, is not judged; --check-darken proves the readback and the judging, not that
 - [ ] decision: a check run holds the camera at each viewpoint until a settled frame is judged (content's camera.check_settle_frames, 120), and shoots that frame; a viewpoint never judged, a frame judging no pixel, skipping over 10 % of them or reaching outside what is held, fails the run, as does a set judging none of the lit, carried or actor pixels it is made to show
-- [ ] decision: the core takes the light curve's exponent for the check from MorkConfig at init, which the client fills from the same content its shaders read, never from the frame judged
+- [ ] decision: the core takes the light curve's exponent for the check from MorkConfig at init, which the client fills from the same content its shaders read, never from the frame judged. The view content is client-local and the core keeps none of it (mork_core_load_settings hands it to the client), so the exponent remains the client's word, given once; holding it to content the core reads itself would need the core to load view.json at init, a call for the lead
 - [ ] perf: a standing run pays one scalar pow per terrain and actor fragment, the light factor encoded apart from the albedo so a check run can read it; the pump's settled() costs a counter, not a scan of the columns; a check run's judging takes 4–17 ms a shot for open views and 78–122 ms for a full 1280x720 one on llvmpipe, outside any measured run; the pow's cost on the reference machine is pending (Next)
 - [ ] learning: a face whose plane passes through the eye still gets fragments under llvmpipe, with its corners' point and light extrapolated anywhere along its line: glow-cave's "above" viewpoint (eye at x -156.0 m) gave two pixels drawn 0 on open air lit 2
-- [ ] learning: a side on a chunk's face at the edge of what is held has its rasterized point a hair past the face as often as not, in the chunk behind it; the check sorts a sample by the chunk a hair towards the eye, the one whose open voxel it shows (sky's horizon viewpoint had one such pixel)
+- [ ] learning: a side on a chunk's face at the edge of what is held has its rasterized point a hair past the face as often as not, in the chunk behind it; the check sorts a sample within EDGE_MARGIN of a chunk's face into the chunk on the eye's side of it, by the sign of the view along that axis, the one whose open voxel it shows, at any angle (sky's horizon viewpoint had one such pixel)
 - [ ] backlog: an actor's surface is lit by its body's voxel; a fragment outside it may read darker than the sim there, which no shot shows yet
 - [ ] backlog: no check shot sits between the sky's phases, where a mixed sky hue below full value would test the hue path; add a dusk viewpoint to a sky set
 
@@ -74,3 +75,4 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 - 2026-12-11 the core's half: the settle epoch, settled, and the check's oracle over the replica (core/src/replica/check.rs), with module tests
 - 2026-12-11 the client's half: mork_core_check_light, the check's second target in the terrain and actor shaders, the camera held at a viewpoint until a settled frame is judged, sky.sh and glow.sh as check runs, darkened.sh, and the glow and darkened runs in CI
 - 2026-12-11 review-step5.md's fixes: the check's storage in the process block, counted in the footprint; the curve's exponent from the core's config; a frame or set that proves too little fails; the epoch raised where the change is; the pending columns counted; the frame run on the reference machine pending its compositor
+- 2026-12-11 review-step5-verify.md's fixes: a side on a chunk's face sorted by the near axis, grazing views tested; the check's size counted without filling its order; the check a named struct; criterion 1 says CI draws in software and the GPU half is the reference machine's

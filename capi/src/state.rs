@@ -132,7 +132,10 @@ pub struct MorkConfig {
     pub check_pixels: u32,
     /// The exponent of the light curve the check run's shaders draw by, from
     /// `MorkViewSettings::light_exponent`: the core judges every frame by it, never by a frame's
-    /// word. Read only with `check_pixels`.
+    /// word. The view content is the client's own and the core keeps none of it (its settings are
+    /// loaded for the client, `mork_core_load_settings`), so this is the client's word, given once;
+    /// a client passing a steeper curve than it draws by could hide a darker picture. Read only with
+    /// `check_pixels`.
     pub check_light_exponent: f32,
 }
 
@@ -654,9 +657,15 @@ pub struct CoreApi {
     /// What the last content call that failed would tell a server, its client folders taken out;
     /// what `decline_join` sends.
     kept_detail: MorkDeclineDetail,
-    /// The never-darker check's storage, laid in the process block at init for a client started for
-    /// checks, and the light curve it judges by.
-    check: Option<(LightCheck<'static>, f32)>,
+    /// The never-darker check, for a client started for checks.
+    check: Option<Check>,
+}
+
+/// The never-darker check's storage, laid in the process block at init, and the exponent of the
+/// light curve it judges by (`MorkConfig::check_light_exponent`).
+struct Check {
+    storage: LightCheck<'static>,
+    light_exponent: f32,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -670,16 +679,15 @@ pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
     check_digest(config.api_digest)?;
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
-    let (check_at, check_bytes) = check_place(config);
-    Ok(MorkFootprint { bytes: check_at + check_bytes, alignment: BLOCK_ALIGNMENT })
+    let check_bytes = if config.check_pixels > 0 { LightCheck::bytes(config.check_pixels) } else { 0 };
+    Ok(MorkFootprint { bytes: check_at(config) + check_bytes, alignment: BLOCK_ALIGNMENT })
 }
 
-/// Where the never-darker check's storage starts in the process block, past the frames' rows, and
-/// its bytes: none for a core not started for checks.
-fn check_place(config: &MorkConfig) -> (usize, usize) {
+/// Where the never-darker check's storage starts in the process block: past the frames' rows, to
+/// the block's end.
+fn check_at(config: &MorkConfig) -> usize {
     let rows = config.profiling.frames_kept as usize * size_of::<FrameRow>();
-    let at = (ROWS_AT + rows).next_multiple_of(BLOCK_ALIGNMENT);
-    (at, if config.check_pixels > 0 { LightCheck::bytes(config.check_pixels) } else { 0 })
+    (ROWS_AT + rows).next_multiple_of(BLOCK_ALIGNMENT)
 }
 
 /// The link conditions the config asks for, clean ones included; `None` when they are out of range.
@@ -771,11 +779,11 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
         let pool: &'static Pool = &*pool_at.as_ptr();
         let workers = (0..config.worker_threads).map(|index| workers::spawn(index, pool, &shared.inbox)).collect();
-        let (check_at, check_bytes) = check_place(config);
         let check = (config.check_pixels > 0).then(|| {
-            let arena = Arena::fill(block.add(check_at), check_bytes).expect("the block and its places are aligned");
+            let at = check_at(config);
+            let arena = Arena::fill(block.add(at), needed - at).expect("the block and its places are aligned");
             let storage = LightCheck::in_arena(&arena, config.check_pixels).expect("the footprint measured the check");
-            (storage, config.check_light_exponent)
+            Check { storage, light_exponent: config.check_light_exponent }
         });
         let api = CoreApi {
             shared,
@@ -1195,13 +1203,13 @@ impl CoreApi {
         frame: &MorkLightFrame,
         samples: &[MorkLightSample],
     ) -> Result<MorkLightCheck, MorkResult> {
-        let (check, exponent) = self.check.as_mut().ok_or(MorkResult::BadArgument)?;
+        let Check { storage, light_exponent } = self.check.as_mut().ok_or(MorkResult::BadArgument)?;
         let connected = self.view.state == MorkConnState::Connected && self.view.server_tick_hz > 0;
         let replica = self.replica.as_ref().filter(|replica| connected && !replica.is_ending());
         let (Some(replica), Some(day)) = (replica, self.actors.day()) else { return Err(MorkResult::BadState) };
         let time = day.time(self.game_time_at_start_ms, self.view.server_tick_hz, frame.clock_tick);
         let sky = day.sky(time.ms_of_day).sim_levels();
-        replica.check_light(check, frame, samples, sky, *exponent).map_err(|BadSamples| MorkResult::BadArgument)
+        replica.check_light(storage, frame, samples, sky, *light_exponent).map_err(|BadSamples| MorkResult::BadArgument)
     }
 
     /// The light slots, until the next pump.

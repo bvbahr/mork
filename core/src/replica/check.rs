@@ -17,7 +17,7 @@
 
 use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
-use crate::session::{LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
+use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
@@ -110,19 +110,16 @@ pub struct LightCheck<'a> {
 
 impl<'a> LightCheck<'a> {
     pub fn in_arena(arena: &Arena<'a>, pixels: u32) -> Result<Self, Full> {
-        Ok(Self {
-            order: arena.slice(pixels as usize, Order::default())?,
-            volume: LightVolume::made_in(arena)?,
-            actor_box: ActorBox::made_in(arena)?,
-            grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
-            corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
-            carriers: 0,
-        })
+        let Oracle { volume, actor_box, grids, corners } = Oracle::in_arena(arena)?;
+        let order = arena.slice(pixels as usize, Order::default())?;
+        Ok(Self { order, volume, actor_box, grids, corners, carriers: 0 })
     }
 
-    /// The bytes it takes of a block, at the block alignment.
+    /// The bytes it takes of a block, at the block alignment: the oracle's, measured, and the order's
+    /// laid past them, counted rather than measured, as it grows with the picture.
     pub fn bytes(pixels: u32) -> usize {
-        Arena::measure(|arena| LightCheck::in_arena(arena, pixels).map(drop)).expect("the heap makes any buffer")
+        let oracle = Arena::measure(|arena| Oracle::in_arena(arena).map(drop)).expect("the heap makes any buffer");
+        oracle + (pixels as usize * size_of::<Order>()).next_multiple_of(BLOCK_ALIGNMENT)
     }
 
     /// The carried level at `v`: the brightest of the grids there.
@@ -140,6 +137,25 @@ impl<'a> LightCheck<'a> {
     }
 }
 
+/// The pieces of a `LightCheck` that do not grow with the picture, laid first.
+struct Oracle<'a> {
+    volume: LightVolume<Arena<'a>>,
+    actor_box: ActorBox<Arena<'a>>,
+    grids: &'a mut [u8],
+    corners: &'a mut [VoxelPos],
+}
+
+impl<'a> Oracle<'a> {
+    fn in_arena(arena: &Arena<'a>) -> Result<Self, Full> {
+        Ok(Self {
+            volume: LightVolume::made_in(arena)?,
+            actor_box: ActorBox::made_in(arena)?,
+            grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
+            corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
+        })
+    }
+}
+
 /// The point a sample shows, in world voxels.
 fn voxel_point(eye: &MorkPosition, seen: [f32; 3]) -> [f64; 3] {
     let per_metre = f64::from(VOXELS_PER_METRE);
@@ -148,16 +164,20 @@ fn voxel_point(eye: &MorkPosition, seen: [f32; 3]) -> [f64; 3] {
     })
 }
 
-/// The chunk whose neighbourhood a sample is judged in: that of the point a hair towards the eye, so
-/// that a side on a chunk's face, at the edge of what is held, falls in the held chunk in front of it,
-/// whose open voxel it shows, never in the one behind it.
+/// The chunk whose neighbourhood a sample is judged in: a point within `EDGE_MARGIN` of a chunk's
+/// face lies on a side there, which shows the open voxel on the eye's side, so it is judged in the
+/// chunk on that side of the face, by the way the eye looks along that axis, never in the one behind
+/// it, which may not be held; at any angle, as a nudge along the ray would not be at a grazing one.
 fn front_chunk(eye: &MorkPosition, seen: [f32; 3]) -> [i32; 3] {
     let point = voxel_point(eye, seen);
-    let length = seen.iter().map(|&d| f64::from(d) * f64::from(d)).sum::<f64>().sqrt();
-    let toward = if length > 0.0 { EDGE_MARGIN / 2.0 / length } else { 0.0 };
+    let edge = EDGE as f64;
     std::array::from_fn(|axis| {
-        let at = point[axis] - f64::from(seen[axis]) * toward;
-        (at.floor() as i32).div_euclid(EDGE as i32)
+        let face = (point[axis] / edge).round();
+        if (point[axis] - face * edge).abs() < EDGE_MARGIN {
+            face as i32 - i32::from(seen[axis] > 0.0)
+        } else {
+            (point[axis] / edge).floor() as i32
+        }
     })
 }
 
@@ -360,15 +380,19 @@ mod tests {
     #[test]
     fn a_side_on_a_chunks_face_is_judged_in_the_chunk_in_front_of_it() {
         let face = EDGE as f64;
-        let seen_from = |eye_x: i32, point_x: f64| {
+        // The chunk along x of a point at `point_x`, `along_z` voxels away along z, seen from `eye_x`.
+        let seen_from = |eye_x: i32, point_x: f64, along_z: f64| {
             let eye = MorkPosition::of_voxel_centre([eye_x, 5, 5]);
             #[allow(clippy::cast_possible_truncation)] // near the eye
-            let metres = ((point_x - (f64::from(eye_x) + 0.5)) / f64::from(VOXELS_PER_METRE)) as f32;
-            front_chunk(&eye, [metres, 0.0, 0.0])[0]
+            let metres = |voxels: f64| (voxels / f64::from(VOXELS_PER_METRE)) as f32;
+            front_chunk(&eye, [metres(point_x - (f64::from(eye_x) + 0.5)), 0.0, metres(along_z)])[0]
         };
-        assert_eq!(seen_from(10, face + 0.004), 0, "seen from below, past the face");
-        assert_eq!(seen_from(10, face - 0.004), 0);
-        assert_eq!(seen_from(EDGE as i32 + 10, face - 0.004), 1, "seen from above, past the face");
-        assert_eq!(seen_from(EDGE as i32 + 10, face + 0.004), 1);
+        assert_eq!(seen_from(10, face + 0.004, 0.0), 0, "seen from below, past the face");
+        assert_eq!(seen_from(10, face - 0.004, 0.0), 0);
+        assert_eq!(seen_from(EDGE as i32 + 10, face - 0.004, 0.0), 1, "seen from above, past the face");
+        assert_eq!(seen_from(EDGE as i32 + 10, face + 0.004, 0.0), 1);
+        // A grazing view: the eye half a voxel off the face's plane, the point 200 voxels on.
+        assert_eq!(seen_from(EDGE as i32 - 1, face + 0.009, 200.0), 0, "grazing, from below");
+        assert_eq!(seen_from(EDGE as i32, face - 0.009, 200.0), 1, "grazing, from above");
     }
 }

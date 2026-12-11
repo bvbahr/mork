@@ -433,7 +433,8 @@ makes the frame unsettled, never passed. What moves is held to the sim by the CP
 states they judge.
 
 What it covers: every terrain and actor pixel, in every shot the shot suite takes in a check run, by day and by
-night.
+night. CI's scenarios draw in software (llvmpipe), so CI shows the check over Mesa's software path; a real GPU's
+driver is shown by the same check runs on the reference machine (`mise run deploy`).
 
 **Shots and frames.** The shot suite gains night viewpoints: open sky under the moon, a cave, and a watched player
 carrying a glowstick (`frames_watched`), then the flashlight. A night frame run (`scripts/night.sh`, on `frames_run`
