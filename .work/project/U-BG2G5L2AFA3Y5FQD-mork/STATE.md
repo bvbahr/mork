@@ -367,3 +367,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/terrain-spike's split merged (the terrain step timed as pages and cull); held on sheet terrain-cull
 - 2026-12-11 drive: task/cave-fog merged and closed (fog darkens a lit place by its sky light; D-UHPLHWSKSBGO7K5L structural)
 - 2026-12-11 drive: started task/beam (slice/night task 6, the flashlight)
+- 2026-12-11 drive: task/beam held on the owner's beam sheet (walk-all misses terrain's share); started task/view-unwhole from B-6ABBTLP6ZIG22BS7
