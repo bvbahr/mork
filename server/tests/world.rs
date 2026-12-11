@@ -694,13 +694,21 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
 
 /// The skylight: a roof above what a client follows, which no chunk of it is ever sent for, darkens
 /// the client's terrain, and taking it away lights the terrain again, by the server's summaries
-/// and deltas of the column heights alone.
+/// and deltas of the column heights alone. Its world is its own, a server whose desk lays the roof
+/// and a client that follows a few chunks under it, on a clean link and on a lossy one. The suite's
+/// two tests and the measured scenario (`scenario::world`) run it as a phase, which says its checks
+/// as the shared world's phases do (`support::world`).
 mod roof {
     use mork_core::world::ColumnPos;
     use mork_core::world::block::AIR;
     use mork_core::world::sky::UNTOUCHED;
 
     use super::*;
+
+    /// The lossy link the roof is laid over, beside a clean one: it delays and loses.
+    pub(super) fn lossy() -> Option<LinkConditions> {
+        LinkConditions::new(Duration::from_millis(10), 0.2, 7)
+    }
 
     /// The chunks the client follows: three columns a side at the surface, a chunk above and below.
     const RADIUS: i32 = 1;
@@ -772,29 +780,44 @@ mod roof {
         }
     }
 
-    fn scenario(link: Option<LinkConditions>) {
-        let server = start_server_with(TICK_HZ, link, support::laying_desk);
+    /// The roof's world: a server on `link` whose desk lays the roof.
+    pub(super) fn start_server(link: Option<LinkConditions>) -> Server {
+        start_server_with(TICK_HZ, link, support::laying_desk)
+    }
+
+    /// The roof's phase on `link`, which names its checks and its figures.
+    pub(super) fn phase_name(link: Option<LinkConditions>) -> &'static str {
+        if link.is_none() { "roof.clean" } else { "roof.lossy" }
+    }
+
+    /// A client on `link` follows the chunks under where `server` lays the roof, takes it away, and
+    /// lays one voxel of it again, the client's light settling after each. Reports the rate the roof
+    /// streamed at until the client settled, `<phase>.burst`, and the client's while the roof stood,
+    /// `<phase>.steady`, which the measured run holds to the budgets (trials.json).
+    pub(super) fn lay_and_lift(server: &Server, link: Option<LinkConditions>, checks: &mut Checks) {
+        let name = phase_name(link);
         let mut client = ScriptedClient::start(link);
         client.enter(server.local_addr());
         client.begin_world(&SPEC);
         for pos in followed() {
             client.want(pos);
         }
-        let (open, _) = settled_light(&mut client, &server, "the open sky", &Stopwatch::start(), None);
-        assert!(open > 0, "the surface is lit by the sky");
+        let (open, _) = settled_light(&mut client, server, "the open sky", &Stopwatch::start(), None);
+        checks.check(name, open > 0, || "the sky does not light the surface".to_owned());
 
         let sent = |server: &Server| server.stats().connections[0].sent_bytes;
-        let (before, started) = (sent(&server), Stopwatch::start());
-        lay_roof(&server, support::rock());
+        let (before, started) = (sent(server), Stopwatch::start());
+        lay_roof(server, support::rock());
         let edited = started.wall();
-        let (roofed, took) = settled_light(&mut client, &server, "the roofed sky", &started, None);
-        let roof_bytes = sent(&server) - before;
-        assert!(roofed < open, "the roof darkens the surface");
-        assert!(
-            client.column_state(ColumnPos::new(0, 0)).is_some_and(|state| state != UNTOUCHED),
-            "the client holds the changed heights"
-        );
-        assert!(client.mesh_version(ChunkPos::new(0, 2, 0)).is_none(), "no chunk of the roof is held");
+        let (roofed, took) = settled_light(&mut client, server, "the roofed sky", &started, None);
+        let roof_bytes = sent(server) - before;
+        checks.check(name, roofed < open, || format!("the roof leaves the surface's light {roofed} of {open}"));
+        checks.check(name, client.column_state(ColumnPos::new(0, 0)).is_some_and(|state| state != UNTOUCHED), || {
+            "the client does not hold the changed heights".to_owned()
+        });
+        checks.check(name, client.mesh_version(ChunkPos::new(0, 2, 0)).is_none(), || {
+            "the client holds a chunk of the roof".to_owned()
+        });
 
         // The roof stands: its columns' digests are all the server says of it now.
         let (steady_before, span) = (server.stats().connections, Stopwatch::start());
@@ -805,15 +828,15 @@ mod roof {
         let steady = support::busiest(&steady_before, &server.stats().connections, span.wall());
 
         // Taking the roof away lights the surface as it was.
-        lay_roof(&server, AIR);
-        settled_light(&mut client, &server, "the sky open again", &Stopwatch::start(), Some(open));
+        lay_roof(server, AIR);
+        settled_light(&mut client, server, "the sky open again", &Stopwatch::start(), Some(open));
 
         // What one edit costs the client's workers: the column's tops found anew and the chunks
         // its light reaches meshed again.
         let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
         let (columns_before, meshes_before) = jobs(&mut client);
         server.edit(VoxelPos::new(0, ROOF_Y, 0), support::rock()).expect("the edit is allowed");
-        settled_light(&mut client, &server, "one voxel of roof", &Stopwatch::start(), None);
+        settled_light(&mut client, server, "one voxel of roof", &Stopwatch::start(), None);
         let (columns_after, meshes_after) = jobs(&mut client);
         // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
         let (columns_made, meshes_made) = (
@@ -838,32 +861,39 @@ mod roof {
             world.column_refetches,
             world.columns_held,
         );
-        let stats = server.stop();
+        let stats = server.stats();
         let roof_rate = Kbit::of(roof_bytes, took);
         println!("roof: {} edits; the roof streamed at {roof_rate}; {}", stats.edits_applied, tick_busy(&stats));
-        let name = if link.is_none() { "world.roof.clean" } else { "world.roof.lossy" };
         roof_rate.report(&format!("{name}.burst"));
         steady.report(&format!("{name}.steady"));
-        assert_tick_budget(&stats, TICK_HZ);
         if link.is_none() {
             // A clean link loses nothing, so every edit reaches the client as its column's delta, and
             // no column is fetched again: the laying desk lays no faster than the deltas keep up.
-            assert_eq!(world.column_refetches, 0, "a clean link's client fetched columns again");
-            assert_eq!(
-                world.column_edits_applied, stats.edits_applied,
-                "a clean link's client applied a delta for every edit"
-            );
+            checks.check(name, world.column_refetches == 0, || {
+                format!("the client fetched {} columns again", world.column_refetches)
+            });
+            checks.check(name, world.column_edits_applied == stats.edits_applied, || {
+                format!("the client applied {} deltas for {} edits", world.column_edits_applied, stats.edits_applied)
+            });
         }
+    }
+
+    /// The roof on `link` in the suite: its phase, and the tick budget over its server's run.
+    fn suite(link: Option<LinkConditions>) {
+        let (server, mut checks) = (start_server(link), Checks::default());
+        phase(phase_name(link), || lay_and_lift(&server, link, &mut checks));
+        checks.tick_budget(&server.stop());
+        checks.assert_all();
     }
 
     #[test]
     fn a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again() {
-        scenario(None);
+        suite(None);
     }
 
     #[test]
     fn the_roof_is_known_on_a_lossy_link_by_its_digests() {
-        scenario(LinkConditions::new(Duration::from_millis(10), 0.2, 7));
+        suite(lossy());
     }
 }
 
@@ -907,7 +937,8 @@ fn viewer() {
 /// load, seven light players in this process and one full viewer, as the single-player server shares
 /// its machine with a client (D-B55FU43Y54ZJ5EEM); the per-client figures are the viewer's alone, as
 /// D-CBCY4M2MH23FPM7A states them for one client. The server seats eight, the count it is sized
-/// for. Run by name: `world.sh --ignored --exact scenario::world`.
+/// for. The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
+/// of the shared world is. Run by name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_live_bytes, name_groups};
@@ -957,6 +988,13 @@ mod scenario {
         drop((crowd, viewer));
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);
+        // The roof's worlds come after the shared one, so that no phase shares the machine with
+        // another server.
+        for link in [None, roof::lossy()] {
+            let server = roof::start_server(link);
+            measured(&server, roof::phase_name(link), || roof::lay_and_lift(&server, link, &mut checks));
+            server.stop();
+        }
         checks.print();
     }
 
