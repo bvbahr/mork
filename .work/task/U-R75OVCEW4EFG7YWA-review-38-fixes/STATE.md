@@ -39,7 +39,8 @@ Make the fixes, one commit per finding or pair of findings, then the checks and 
 - F3: gate-startup's merge line names CI 48793239372 (its branch CI at 96b0b31d, success); AGENTS.md's cadence bullet gives the merge line's form with its count and CI run id; B-PVB2 done and dropped (57a6153f)
 - F6: B-TFJJ and B-NDUF cite D-V5L3's Consequences where B-QCG4 and gate-startup stood; D-ECQH's Consequences name B-NDUF (5aeb4952)
 - F7: frames.sh's header and D-V5L3's Decision list the window closed with the view not whole beside short and never opened, as frames.sh's frames_judge voids (comment only) (6c58d3ae)
-- F8: B-BCBM's Notes carry review 38's "unwhole" and seat/player, window/client items
+- F8: B-BCBM's Notes carry review 38's "unwhole" and seat/player, window/client items (9db8675a)
+- F9: perf-hud's Evidence names the readout by the build folder, not a path; the Iris Xe terrain-spike candidate left Next for Harvest as `backlog (perf)`
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
