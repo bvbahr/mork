@@ -53,3 +53,4 @@ Ready for review and CI (steps 1-3 complete; server half comes in a later unit).
 - 2026-12-11 review M2: resolved world.mobs at load into Copy MobSpawn records, split Copy ServerConfig for ServerOptions (restoring Copy and Server::start by value), sized MobSpawns in Block from capacity.mob_room() and accounted for it in Block::bytes with non-empty spawn coverage
 - 2026-12-11 review S1: asserted exact diagnostics for bad spawn key, x, z and heading bounds with an identical valid control in content::server tests
 - 2026-12-11 review S2: added mixed-level and exact-boundary per-voxel range tests, held-start intermediate-unheld walk test, and 9x9x9 BodyLight nibble-packing/reuse round-trip test
+- 2026-12-11 review N1: replaced discarded setup comments in perception fixture tests with the actual geometry

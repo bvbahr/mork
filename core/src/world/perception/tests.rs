@@ -544,7 +544,8 @@ fn lit_by_a_beam_and_dark_when_beam_is_blocked() {
     assert_eq!(v, Verdict::Seen);
     assert!(light.level(target) >= 4, "beam lights target: got {}", light.level(target));
 
-    // A wall between the beam and the target (not between viewer and target) blocks the beam.
+    // A wall at (0, 10, 4) blocks the beam before it reaches the target, leaving the target unlit
+    // (Dark rather than Hidden).
     let (v, light) = run_world(&viewer, body, PITCH_DARK, &[], &[beam], &OPEN_TOPS, |p| {
         if p == VoxelPos::new(0, 10, 4) { stone } else { AIR }
     });
@@ -556,18 +557,11 @@ fn lit_by_a_beam_and_dark_when_beam_is_blocked() {
 fn lit_voxel_hidden_while_visible_voxel_is_dark() {
     let ranges = SightRanges::new(12.0, 4, 0.4);
     let stone = test_block("stone");
-    // Two-voxel wide body: x = 0 (lit, hidden behind wall) and x = 1 (dark, visible).
+    // Two-voxel body: x = 0 (lit at threshold 4, blocked by a single stone at (0, 10, 8)) and
+    // x = 1 (in clear view, but only level 3 from the point light at x = 0, below threshold).
     let body = Body { low: VoxelPos::new(0, 10, 10), high: VoxelPos::new(1, 10, 10) };
     let viewer = viewer_at([0.5, 5.25, 2.25], 0, 120.0, ranges);
-    // Wall blocks viewer -> (0, 10, 10) AND blocks the point light from reaching (1, 10, 10).
-    let wall = |p: VoxelPos| {
-        let between_viewer_and_lit = p == VoxelPos::new(0, 10, 8);
-        // Enclose (1, 10, 10) from the x=0 side and far sides except the viewer side (-z) so
-        // light at (0, 10, 10) of level 4 drops below 4 before reaching (1, 10, 10).
-        // Even simpler: point light level 4 at (0, 10, 10) gives level 4 at (0, 10, 10) and
-        // level 3 at (1, 10, 10), which is below threshold 4!
-        if between_viewer_and_lit { stone } else { AIR }
-    };
+    let wall = |p: VoxelPos| if p == VoxelPos::new(0, 10, 8) { stone } else { AIR };
     let (v, light) = run_world(&viewer, body, PITCH_DARK, &[(VoxelPos::new(0, 10, 10), 4)], &[], &OPEN_TOPS, wall);
     assert_eq!(light.level(VoxelPos::new(0, 10, 10)), 4, "hidden voxel is lit");
     assert_eq!(light.level(VoxelPos::new(1, 10, 10)), 3, "visible voxel is below threshold");
@@ -579,10 +573,9 @@ fn target_straddling_fov_edge_dark_inside_and_lit_outside_is_not_seen() {
     let ranges = SightRanges::new(12.0, 4, 0.4);
     // Viewer at (0, 5.25, 0) facing +z with 90° FOV (half-angle 45°, so x <= z is inside FOV).
     let viewer = viewer_at([0.0, 5.25, 0.0], 0, 90.0, ranges);
-    // Body spans x = 3..=4 at z = 4 (centres x = 1.75 m inside FOV and x = 2.25 m outside FOV, z = 2.25 m).
-    // Wait: at z = 2.25 m, x = 1.75 m is 37.9° (inside 45°), x = 2.75 m (voxel x = 5) is 50.7° (outside 45°).
-    // Use body x = 3..=5 at z = 4: x=3 (1.75 m, 37.9° in FOV), x=4 (2.25 m, 45°), x=5 (2.75 m, 50.7° out of FOV).
-    // Place level 4 light at (5, 10, 4): (5, 10, 4) has level 4 (outside FOV), (4, 10, 4) has level 3, (3, 10, 4) has level 2.
+    // Body spans x = 3..=5 at z = 4 (z centre 2.25 m): x = 3 (1.75 m, 37.9°) and x = 4 (2.25 m,
+    // 45°) are inside FOV, while x = 5 (2.75 m, 50.7°) is outside it. A level-4 point light at
+    // (5, 10, 4) lights only the outside-FOV voxel at threshold 4, falling off to 3 and 2 inside.
     let body = Body { low: VoxelPos::new(3, 10, 4), high: VoxelPos::new(5, 10, 4) };
     let lit_outside = VoxelPos::new(5, 10, 4);
     let (v, light) = run_world(&viewer, body, PITCH_DARK, &[(lit_outside, 4)], &[], &OPEN_TOPS, |_| AIR);
