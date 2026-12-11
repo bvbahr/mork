@@ -33,7 +33,7 @@ use support::{
 /// binary's allocator, every test's. What the world's tests time on the server and in the pump
 /// allocates nothing (D-PSG42SGCEEZ762OS), so the count adds nothing to the tick and pump figures.
 /// It does cost what allocates: a handful of relaxed atomics and two thread-local writes on each
-/// allocation and free, on the clients' and the network's threads among others, which
+/// allocation and one on each free, on the clients' and the network's threads among others, which
 /// `players_limit`'s `process_cpu` takes in with the rest of the process. That trial's CPU figure
 /// is read under this allocator, not the system's alone (`heap::bench` gives the difference per
 /// call).
@@ -51,15 +51,12 @@ const TICK_HZ: u32 = 30;
 /// answer or loaded for the sim, or an edited chunk encoded for an answer. It runs beside the tick,
 /// on a thread of its own, so the limit bounds a job's CPU apart from the tick's budget; the one
 /// deadline a job has, a load's, is held by the sim (`load_overruns`, `assert_tick_budget`). The
-/// release value is re-judged on the reference machine (B-34HS2RYG4D2XUCKU). The debug one is a
-/// coarse empirical guard against a gross regression, not a portable guarantee, as thread CPU
-/// follows the host's speed too; it stays at least three times the worst debug p99 recorded
-/// (D-XZPKTZAKR3B25SHE). Judged on Linux; Windows counts this clock per scheduler tick
-/// (D-NBONQOCRU2UWE2FN).
-const GENERATION_WORK_P99_LIMIT: Duration =
-    if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };
-/// A player's steady downstream budget.
-const STEADY_KBIT_LIMIT: u64 = 256;
+/// suite's limit, in any build, is a coarse empirical guard against a gross regression, not a
+/// portable guarantee, as thread CPU follows the host's speed too; it stays at least three times the
+/// worst debug p99 recorded (D-XZPKTZAKR3B25SHE). The budget itself, `world.generation` in
+/// trials.json, is the measured run's to judge. Judged on Linux; Windows counts this clock per
+/// scheduler tick (D-NBONQOCRU2UWE2FN).
+const GENERATION_WORK_P99_LIMIT: Duration = Duration::from_millis(100);
 /// Edits one chunk takes within one tick, which the clients chain instead of fetching the chunk again.
 const EDITS_IN_ONE_TICK: i32 = 3;
 /// Frames of 2 ms a burst's rate is read over: 20 ms at the least. A burst peak is judged in the
@@ -622,10 +619,10 @@ fn in_a_row(n: i32) -> VoxelPos {
 /// among the requests a tick takes, which is how the cap is sized: an edit of a chunk never edited
 /// has the chunk generated first, and that is the worst of them.
 ///
-/// The release build `scripts/world.sh` runs holds an edit to that share. A debug build is held to
-/// a coarse empirical guard against a gross regression, not a portable guarantee, as thread CPU
-/// follows the host's speed too: the share of the period, or three times the worst debug mean
-/// D-RST3TMLDWCF77PJZ records (D-XZPKTZAKR3B25SHE), whichever is more.
+/// The suite holds an edit, in any build, to a coarse empirical guard against a gross regression,
+/// not a portable guarantee, as thread CPU follows the host's speed too: the share of the period, or
+/// three times the worst debug mean D-RST3TMLDWCF77PJZ records (D-XZPKTZAKR3B25SHE), whichever is
+/// more. The share of the budget itself is the measured run's to judge (`desk.full_tick.cpu`).
 ///
 /// An idle tick's cost is read over ticks after a lead-in, as the server's first ticks may cost
 /// more than its steady idle ones.
@@ -639,8 +636,8 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
     const LEAD_IN_TICKS: u64 = 30;
     /// Ticks with no edit in them, for an idle tick's cost.
     const IDLE_TICKS: u64 = 60;
-    /// Three times D-RST3TMLDWCF77PJZ's worst debug mean of an edit, 0.52 ms.
-    const DEBUG_EDIT_LIMIT: Duration = Duration::from_micros(1_560);
+    /// The least an edit is held to: three times D-RST3TMLDWCF77PJZ's worst debug mean of one, 0.52 ms.
+    const LEAST_EDIT_LIMIT: Duration = Duration::from_micros(1_560);
     let rock = support::rock();
     let passes: [(&str, PassVoxel, u16); 4] = [
         ("a fresh chunk each", in_a_fresh_chunk, rock),
@@ -649,7 +646,7 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         ("placing again", in_a_row, rock),
     ];
     let share = support::tick_p99_limit(TICK_HZ) / support::desk_requests_per_tick();
-    let limit = if cfg!(debug_assertions) { share.max(DEBUG_EDIT_LIMIT) } else { share };
+    let limit = share.max(LEAST_EDIT_LIMIT);
 
     let server = start_server(TICK_HZ, None);
     let read = |server: &Server| {
@@ -690,7 +687,7 @@ fn a_tick_full_of_edits_to_fresh_chunks_holds_the_budget() {
         support::fill(&server, &(0..at_once).map(|n| in_a_fresh_chunk(round * at_once + n)).collect::<Vec<_>>(), rock);
     }
     let stats = server.stop();
-    println!("edit cost: fresh chunks {at_once} at once: {}; {} missed ticks", tick_busy(&stats), stats.missed_ticks);
+    println!("edit cost: fresh chunks {at_once} at once: {}", tick_busy(&stats));
     assert_tick_budget(&stats, TICK_HZ);
 }
 
@@ -842,12 +839,7 @@ mod roof {
         );
         let stats = server.stop();
         let roof_rate = Kbit::of(roof_bytes, took);
-        println!(
-            "roof: {} edits; the roof streamed at {roof_rate}; {}; {} missed ticks",
-            stats.edits_applied,
-            tick_busy(&stats),
-            stats.missed_ticks
-        );
+        println!("roof: {} edits; the roof streamed at {roof_rate}; {}", stats.edits_applied, tick_busy(&stats));
         let name = if link.is_none() { "world.roof.clean" } else { "world.roof.lossy" };
         roof_rate.report(&format!("{name}.burst"));
         steady.report(&format!("{name}.steady"));
@@ -942,11 +934,16 @@ mod scenario {
         let mut viewer = Viewer::start();
         measured(&server, "join", || crowd.join(&mut checks));
         measured(&server, "open", || crowd.open());
-        measured(&server, "stand", || crowd.stand(world::MEASURED.walk_ticks));
-        measured(&server, "build", || crowd.build(world::MEASURED.build_ticks, &mut checks));
+        let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk_ticks));
+        let built = measured(&server, "build", || crowd.build(world::MEASURED.build_ticks, &mut checks));
         let network = group_live_bytes(Group::Network);
-        measured(&server, "walk", || crowd.walk(world::MEASURED.walk_ticks, &mut checks));
+        let walked = measured(&server, "walk", || crowd.walk(world::MEASURED.walk_ticks, &mut checks));
         report("walk.network.live_bytes_growth", group_live_bytes(Group::Network) - network, "bytes");
+        for (phase, ticks) in [("stand", stood), ("build", built), ("walk", walked)] {
+            checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
+                format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
+            });
+        }
         measured(&server, "desk", || desk(&server));
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
@@ -962,20 +959,21 @@ mod scenario {
         checks.print();
     }
 
-    /// Runs the phase `name`, and reports the server's figures over it.
-    fn measured<T>(server: &Server, name: &str, run: impl FnOnce() -> T) -> T {
+    /// Runs the phase `name`, and reports the server's figures over it; the ticks it counted.
+    fn measured(server: &Server, name: &str, run: impl FnOnce()) -> u64 {
         let before = server.stats();
-        let done = phase(name, run);
-        ticks(name, &before, &server.stats());
-        done
+        phase(name, run);
+        ticks(name, &before, &server.stats())
     }
 
-    /// The server's tick figures between two readings of its stats, as the phase `name`'s.
-    fn ticks(name: &str, before: &ServerStats, after: &ServerStats) {
+    /// The server's tick figures between two readings of its stats, as the phase `name`'s; the ticks
+    /// counted between them.
+    fn ticks(name: &str, before: &ServerStats, after: &ServerStats) -> u64 {
         let cpu = after.busy_cpu.since(&before.busy_cpu);
-        let (share, at) = if cpu.count() >= TICKS_FOR_A_P99 { (0.99, "p99") } else { (0.95, "p95") };
+        let counted = cpu.count();
+        let (share, at) = if counted >= TICKS_FOR_A_P99 { (0.99, "p99") } else { (0.95, "p95") };
         let micros = |distribution: Distribution| distribution.percentile(share).as_micros();
-        report(&format!("{name}.ticks"), cpu.count(), "ticks");
+        report(&format!("{name}.ticks"), counted, "ticks");
         report(&format!("{name}.tick.cpu.{at}"), micros(cpu), "us");
         // wall: measure
         report(&format!("{name}.tick.wall.{at}"), micros(after.busy_wall.since(&before.busy_wall)), "us");
@@ -987,21 +985,26 @@ mod scenario {
         report(&format!("{name}.missed_ticks"), after.missed_ticks - before.missed_ticks, "ticks");
         let work = after.generation_work.since(&before.generation_work);
         report(&format!("{name}.generation.work.p99"), work.percentile(0.99).as_micros(), "us");
+        counted
     }
 
     /// The worst tick the desk allows, `DESK_ROUNDS` times: as many edits as it takes in a tick, each
     /// to a chunk never edited, made together so that they share ticks (D-6SOY4R5SXJMLFWWL). What an
     /// edit costs is the sim thread's CPU over the phase spread over its edits, the phase's few idle
-    /// ticks in it.
+    /// ticks in it; a tick full of them costs as many, which the tick's budget holds
+    /// (`desk.full_tick.cpu`), so an edit fits its share of the budget.
     fn desk(server: &Server) {
         let (rock, before) = (support::rock(), server.stats().busy_cpu);
-        let at_once = i32::try_from(support::desk_requests_per_tick()).expect("a small cap");
+        let at_once = support::desk_requests_per_tick();
+        let at_once_i32 = i32::try_from(at_once).expect("a small cap");
         for round in 0..DESK_ROUNDS {
-            let voxels: Vec<_> = (0..at_once).map(|n| in_a_fresh_chunk(round * at_once + n)).collect();
+            let voxels: Vec<_> = (0..at_once_i32).map(|n| in_a_fresh_chunk(round * at_once_i32 + n)).collect();
             support::fill(server, &voxels, rock);
         }
         let cpu = server.stats().busy_cpu.since(&before).total();
-        report("desk.cpu_per_edit", (cpu / (DESK_ROUNDS * at_once).unsigned_abs()).as_micros(), "us");
+        let per_edit = cpu / (DESK_ROUNDS.unsigned_abs() * at_once);
+        report("desk.cpu_per_edit", per_edit.as_micros(), "us");
+        report("desk.full_tick.cpu", (per_edit * at_once).as_micros(), "us");
     }
 
     /// The server's block, sized from its capacities, and what a seat and a character kept add to it.
@@ -1262,13 +1265,13 @@ mod players_trial {
     /// The rung's verdict on the window's tick p99, its steady rate to the busiest player, and its
     /// wall-time counters: what broke and by how much, else host-bound, else holds.
     pub fn verdict(tick_p99: Duration, steady_kbit: u64, missed_ticks: u64, load_overruns: u64) -> String {
-        let limit = support::tick_p99_limit(TICK_HZ);
+        let (limit, steady_limit) = (support::tick_budget(), support::steady_budget());
         let mut broke = Vec::new();
         if tick_p99 > limit {
             broke.push(format!("tick.p99 {tick_p99:?} over {limit:?}"));
         }
-        if steady_kbit > STEADY_KBIT_LIMIT {
-            broke.push(format!("steady {steady_kbit} kbit/s over {STEADY_KBIT_LIMIT}"));
+        if steady_kbit > steady_limit {
+            broke.push(format!("steady {steady_kbit} kbit/s over {steady_limit}"));
         }
         if !broke.is_empty() {
             format!("breaks {}", broke.join(", "))
@@ -1294,10 +1297,10 @@ mod players_trial {
 
     #[test]
     fn a_rung_breaks_on_its_budgets_and_is_host_bound_on_wall_time_alone() {
-        let over = support::tick_p99_limit(TICK_HZ) + Duration::from_millis(1);
+        let over = support::tick_budget() + Duration::from_millis(1);
         assert_eq!(verdict(Duration::ZERO, 0, 0, 0), "holds");
         assert!(verdict(over, 0, 3, 0).starts_with("breaks tick.p99"));
-        assert!(verdict(Duration::ZERO, STEADY_KBIT_LIMIT + 1, 0, 0).starts_with("breaks steady"));
+        assert!(verdict(Duration::ZERO, support::steady_budget() + 1, 0, 0).starts_with("breaks steady"));
         assert_eq!(verdict(Duration::ZERO, 0, 2, 1), "host-bound missed_ticks 2, load_overruns 1");
     }
 }
@@ -1422,16 +1425,14 @@ mod dig {
         let stats = server.stop();
         println!(
             "dig: {PLAYERS} players sent {sent} builds over {ROUNDS} rounds, {} applied and {} ignored, in {} chunks; \
-             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}; \
-             {} missed ticks",
+             the clients applied {} edits, fetched {} chunks and columns again, {} digests differing; {}",
             stats.edits_applied,
             stats.builds_ignored(),
             touched.len(),
             seen.edits_applied,
             seen.refetches,
             seen.digests_differing,
-            tick_busy(&stats),
-            stats.missed_ticks
+            tick_busy(&stats)
         );
         assert_tick_budget(&stats, TICK_HZ);
         seen

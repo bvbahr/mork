@@ -1,0 +1,512 @@
+//! The measured scenarios (D-XZPKTZAKR3B25SHE): a run of scripts/scenarios.sh on the reference machine,
+//! its parts each under a stamp of its own, judged against the budgets trials.json gives each part
+//! (`judge`), then kept in the results store, one entry a run, and compared there with the runs before
+//! it on the same machine (store.rs).
+//!
+//! A run is judged only once it is valid: void comes first (D-V5L3RY3OGNJDL3DT), and a part's stamp
+//! that does not verify voids the run. A valid run over any budget fails at once, whatever any
+//! comparison would allow. A figure no budget holds is recorded and compared, never judged.
+
+mod store;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::trial::logs::{Figure, Logs, said};
+use crate::trial::plan::{Budget, Part, Plan, Unit, names};
+use crate::{Done, Exit, number, stamp, verdict};
+
+pub use store::{Kind, compare, due, headroom, pin, record};
+
+/// The files `judge` writes in the run's folder, which the store keeps with the run.
+const REPORT_JSON: &str = "report.json";
+const REPORT_MD: &str = "report.md";
+
+/// What a run of the scenarios runs: `scenarios` every part, drawn, and `scenario-world` the world
+/// alone, undrawn (bundle-run.sh).
+pub fn parts(run: &str) -> Result<&'static [Part], Exit> {
+    match run {
+        "scenarios" => Ok(&Part::ALL),
+        "scenario-world" => Ok(&[Part::World]),
+        _ => Err(Exit::fail(format!("scenarios: no run '{run}'; the runs are scenarios and scenario-world"))),
+    }
+}
+
+/// A figure as a run gives it: a value in a unit, as the world scenario prints one (`figure <name>
+/// <value> <unit>`, test-support's `wall::report`), or a drawn part's KPI read from its client's log.
+/// A span the run times once is in seconds (`ONCE`), and a statistic over samples in microseconds,
+/// which is how the comparison tells one from the other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    pub value: f64,
+    pub unit: String,
+}
+
+pub type Figures = BTreeMap<String, Measured>;
+
+/// The unit of a span a run times once.
+pub const ONCE: &str = "s";
+
+/// The units a count is given in, which a budget held in counts judges.
+const COUNTS: [&str; 3] = ["ticks", "loads", "frames"];
+
+/// What the world scenario prints for a check of its own that failed (`support::world::Checks`): a
+/// run that did not do what it measures, so its figures are not the scenario's.
+const CHECK_FAILED: &str = "check failed: ";
+
+/// The world scenario's figures, from its log; refused, saying which, for a check the scenario says
+/// failed, a `figure` line that does not read, a value that is not a finite number of zero or more,
+/// or a figure printed twice.
+pub fn world_figures(log: &str) -> Result<Figures, String> {
+    let failed: Vec<&str> = log.lines().filter_map(|line| line.strip_prefix(CHECK_FAILED)).collect();
+    if !failed.is_empty() {
+        return Err(format!("the world scenario's checks failed: {}", failed.join("; ")));
+    }
+    let mut figures = Figures::new();
+    for line in log.lines().filter(|line| line.starts_with("figure ")) {
+        let broken = || format!("a figure line does not read: {line}");
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [_, name, value, unit] = words[..] else { return Err(broken()) };
+        let value: f64 = value.parse().map_err(|_| broken())?;
+        if !value.is_finite() || value < 0.0 {
+            return Err(broken());
+        }
+        if figures.insert(name.to_owned(), Measured { value, unit: unit.to_owned() }).is_some() {
+            return Err(format!("the figure {name} is printed twice"));
+        }
+    }
+    Ok(figures)
+}
+
+/// The figure's value in a budget's unit; `None` when it is not given in one that converts, which is
+/// a broken instrument, never a figure within its budget.
+pub fn in_unit(figure: &Measured, unit: Unit) -> Option<f64> {
+    match (unit, figure.unit.as_str()) {
+        (Unit::Micros, "us") | (Unit::Bytes, "bytes") | (Unit::Kbit, "kbit/s") => Some(figure.value),
+        (Unit::Micros, ONCE) => Some(figure.value * 1e6),
+        (Unit::Count, unit) if COUNTS.contains(&unit) => Some(figure.value),
+        _ => None,
+    }
+}
+
+/// The phases the world scenario counted ticks over, by their `<phase>.ticks` figures.
+fn phases(figures: &Figures) -> Vec<&str> {
+    figures.keys().filter_map(|name| name.strip_suffix(".ticks")).collect()
+}
+
+fn unit_word(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Micros => "us",
+        Unit::Bytes => "bytes",
+        Unit::Kbit => "kbit/s",
+        Unit::Count => "count",
+    }
+}
+
+/// A budget broken: the figure over it, and by what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Breach {
+    pub kpi: String,
+    pub figure: String,
+    pub said: String,
+}
+
+/// What one budget judged in a run: the figures it held, in its unit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub kpi: String,
+    pub figures: BTreeMap<String, f64>,
+}
+
+/// A run's judgement: its figures, each budget's grounds, the breaches, and the KPIs a part said it
+/// does not know (`gpu memory unknown`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Judged {
+    pub figures: Figures,
+    pub held: Vec<Held>,
+    pub breaches: Vec<Breach>,
+    pub unjudged: Vec<String>,
+}
+
+impl Judged {
+    fn hold(&mut self, budget: &Budget, figure: &str, value: f64) {
+        if !self.held.iter().any(|held| held.kpi == budget.kpi) {
+            self.held.push(Held { kpi: budget.kpi.clone(), figures: BTreeMap::new() });
+        }
+        let held = self.held.iter_mut().find(|held| held.kpi == budget.kpi).expect("pushed if it was not there");
+        held.figures.insert(figure.to_owned(), value);
+        // A limit is a whole number in its unit; a figure past it by any amount breaks it.
+        #[allow(clippy::cast_precision_loss)]
+        let limit = budget.limit as f64;
+        if value > limit {
+            self.breaches.push(Breach {
+                kpi: budget.kpi.clone(),
+                figure: figure.to_owned(),
+                said: format!(
+                    "{} {} over its {}",
+                    number(value),
+                    unit_word(budget.unit),
+                    said(budget.limit, budget.unit)
+                ),
+            });
+        }
+    }
+
+    /// The world scenario judged: every budget its part names, on each figure the budget holds, of
+    /// which there must be one, and one in each phase for a budget held in each.
+    fn world(&mut self, plan: &Plan, figures: &Figures) -> Result<(), String> {
+        let phases = phases(figures);
+        for kpi in plan.scenario(Part::World) {
+            let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
+            if let Some(missing) = budget.figures.iter().find(|held| !figures.keys().any(|name| names(held, name))) {
+                return Err(format!("the world scenario gives no {missing}, which {kpi} holds"));
+            }
+            let gives =
+                |phase: &str| budget.figures.iter().any(|held| figures.contains_key(&format!("{phase}.{held}")));
+            if let Some(phase) = phases.iter().find(|phase| budget.each_phase && !gives(phase)) {
+                return Err(format!("the world scenario's phase {phase} gives none of {kpi}'s figures"));
+            }
+            for (name, figure) in figures.iter().filter(|(name, _)| budget.holds(name)) {
+                let value = in_unit(figure, budget.unit)
+                    .ok_or_else(|| format!("the figure {name} is in {}, which {kpi} is not judged in", figure.unit))?;
+                self.hold(budget, name, value);
+            }
+        }
+        self.figures.extend(figures.clone());
+        Ok(())
+    }
+
+    /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
+    /// with every timing's p99 kept as a figure for the comparison.
+    fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
+        let name = part.name();
+        for (timing, figures) in &logs.timings {
+            #[allow(clippy::cast_precision_loss)]
+            let measured = Measured { value: figures.p99[1] as f64, unit: "us".into() };
+            self.figures.insert(format!("{name}.{timing}.p99"), measured);
+        }
+        for kpi in plan.scenario(part) {
+            let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
+            let figure = format!("{name}.{kpi}");
+            match budget.read.figure(logs).0 {
+                Figure::Missing => return Err(format!("{name}'s logs give no {kpi}")),
+                Figure::Unknown => self.unjudged.push(figure),
+                Figure::Is(value) => {
+                    #[allow(clippy::cast_precision_loss)]
+                    let value = value as f64;
+                    let measured = if budget.read.once() {
+                        Measured { value: value / 1e6, unit: ONCE.into() }
+                    } else {
+                        Measured { value, unit: unit_word(budget.unit).into() }
+                    };
+                    self.figures.insert(figure.clone(), measured);
+                    self.hold(budget, &figure, value);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Judges the run's parts, whose logs are in `folder`: the figures each gives, against the budgets
+/// trials.json names for it.
+pub fn judged(plan: &Plan, parts: &[Part], read: impl Fn(Part) -> Result<String, String>) -> Result<Judged, String> {
+    if plan.scenarios.is_empty() {
+        return Err("trials.json names no budgets for the scenarios".into());
+    }
+    let mut judged = Judged::default();
+    for &part in parts {
+        let log = read(part)?;
+        match part {
+            Part::World => judged.world(plan, &world_figures(&log)?)?,
+            Part::FrameUnsynced | Part::UiScreen => judged.drawn(plan, part, &Logs::read(&log)?)?,
+        }
+    }
+    Ok(judged)
+}
+
+/// The parts of a stamp a run is recorded by.
+const KEPT_PARTS: [&str; 6] = ["commit", "name", "host", "governor", "gpu", "render-path"];
+
+/// Judges the run of `run` whose logs are in `folder`, from the checkout or bundle at `root`: each
+/// part's stamp must verify first, else the run is void. Writes report.json and report.md there, says
+/// the report, and fails when a figure broke its budget.
+pub fn judge(root: &Path, folder: &Path, run: &str, out: &mut dyn Write) -> Done {
+    let parts = parts(run)?;
+    let mut stamps = serde_json::Map::new();
+    for part in parts {
+        let file = folder.join(format!("{}.stamp", part.name()));
+        if let Err(exit) = stamp::verify(&file) {
+            let why = exit.said.unwrap_or_default();
+            return Err(verdict::void(out, run, &format!("{}'s stamp does not hold: {why}", part.name())));
+        }
+        let text = stamp::read(&file)?;
+        let kept: serde_json::Map<String, Value> = stamp::parts(&text)
+            .into_iter()
+            .filter(|(name, _)| KEPT_PARTS.contains(name))
+            .map(|(name, value)| (name.to_owned(), value.into()))
+            .collect();
+        stamps.insert(part.name().to_owned(), kept.into());
+    }
+    let plan = Plan::load(root)?;
+    let read = |part: Part| {
+        let file = folder.join(part.log());
+        fs::read_to_string(&file).map_err(|error| format!("{} cannot be read: {error}", file.display()))
+    };
+    let judged = judged(&plan, parts, read).map_err(|why| Exit::fail(format!("scenarios: {run}: {why}")))?;
+    let report = report(&plan, run, &stamps.into(), &judged);
+    let json = serde_json::to_string_pretty(&report).map_err(|error| Exit::fail(format!("scenarios: {error}")))?;
+    fs::write(folder.join(REPORT_JSON), json + "\n")?;
+    let markdown = markdown(&report);
+    fs::write(folder.join(REPORT_MD), &markdown)?;
+    write!(out, "{markdown}")?;
+    if judged.breaches.is_empty() {
+        Ok(())
+    } else {
+        Err(Exit::fail(format!("scenarios: {run} is over its budgets, so it failed")))
+    }
+}
+
+/// The verdict a judged run is recorded with.
+pub const PASSED: &str = "passed";
+pub const FAILED: &str = "failed";
+
+/// The report of a judged run.
+fn report(plan: &Plan, run: &str, stamps: &Value, judged: &Judged) -> Value {
+    let figures: serde_json::Map<String, Value> = judged
+        .figures
+        .iter()
+        .map(|(name, figure)| (name.clone(), json!({ "value": figure.value, "unit": figure.unit })))
+        .collect();
+    let held: Vec<Value> = judged
+        .held
+        .iter()
+        .map(|held| {
+            let budget = plan.budget_of(&held.kpi).expect("judged only by budgets there are");
+            let mut entry = json!({ "kpi": held.kpi, "ref": budget.cites, "figures": held.figures });
+            entry[budget.unit.key()] = budget.limit.into();
+            entry
+        })
+        .collect();
+    let breaches: Vec<Value> = judged
+        .breaches
+        .iter()
+        .map(|breach| json!({ "kpi": breach.kpi, "figure": breach.figure, "said": breach.said }))
+        .collect();
+    json!({
+        "schema": 1,
+        "run": run,
+        "verdict": if judged.breaches.is_empty() { PASSED } else { FAILED },
+        "stamps": stamps,
+        "budgets": held,
+        "breaches": breaches,
+        "unjudged": judged.unjudged,
+        "figures": figures,
+    })
+}
+
+/// The limit a report's budget gives, with its unit.
+pub fn limit_of(budget: &Value) -> Option<(u64, Unit)> {
+    Unit::ALL.into_iter().find_map(|unit| Some((budget[unit.key()].as_u64()?, unit)))
+}
+
+/// How much of its budget the worst figure a budget held took, in percent; `None` for a limit of 0.
+#[allow(clippy::cast_precision_loss)]
+pub fn share_taken(budget: &Value) -> Option<f64> {
+    let (limit, _) = limit_of(budget)?;
+    let worst = budget["figures"].as_object()?.values().filter_map(Value::as_f64).fold(0.0, f64::max);
+    (limit > 0).then(|| worst * 100.0 / limit as f64)
+}
+
+/// The report as report.md says it: the verdict, what broke, and each budget's worst figure.
+pub fn markdown(report: &Value) -> String {
+    let mut text =
+        format!("# {}: {}\n\n", report["run"].as_str().unwrap_or("?"), report["verdict"].as_str().unwrap_or("?"));
+    if let Some(stamps) = report["stamps"].as_object() {
+        for (part, stamp) in stamps {
+            let get = |name: &str| stamp[name].as_str().unwrap_or("?").to_owned();
+            writeln!(
+                text,
+                "- {part}: {} at {} ({}), governor {}",
+                get("host"),
+                get("commit"),
+                get("name"),
+                get("governor")
+            )
+            .expect("a String takes any text");
+        }
+        text.push('\n');
+    }
+    for breach in report["breaches"].as_array().into_iter().flatten() {
+        let get = |name: &str| breach[name].as_str().unwrap_or("?").to_owned();
+        writeln!(text, "- **breaks** {}: {} {}", get("kpi"), get("figure"), get("said"))
+            .expect("a String takes any text");
+    }
+    text.push_str("\n| budget | limit | worst figure | taken | ref |\n|---|---|---|---|---|\n");
+    for budget in report["budgets"].as_array().into_iter().flatten() {
+        let (limit, unit) = limit_of(budget).unwrap_or((0, Unit::Count));
+        let worst = budget["figures"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| Some((name, value.as_f64()?)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let worst = worst.map_or_else(|| "-".into(), |(name, value)| format!("{name} {}", number(value)));
+        let taken = share_taken(budget).map_or_else(|| "-".into(), |share| format!("{share:.0} %"));
+        writeln!(
+            text,
+            "| {} | {} | {worst} | {taken} | {} |",
+            budget["kpi"].as_str().unwrap_or("?"),
+            said(limit, unit),
+            budget["ref"].as_str().unwrap_or("?")
+        )
+        .expect("a String takes any text");
+    }
+    let unjudged: Vec<&str> = report["unjudged"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !unjudged.is_empty() {
+        writeln!(text, "\nNot judged, as the run does not know them: {}", unjudged.join(", "))
+            .expect("a String takes any text");
+    }
+    text
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::trial::logs::tests::client_log;
+
+    pub fn plan() -> Plan {
+        Plan::parse(
+            r#"{"schema": 1, "memory_cap_percent": 80, "trials": {},
+                "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D"},
+                            {"kpi": "gpu-memory", "limit_bytes": 1000, "ref": "D"},
+                            {"kpi": "join", "limit_us": 5000000, "ref": "D", "figures": ["viewer.join_to_playable"]},
+                            {"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99", "tick.cpu.p95"],
+                             "each_phase": true},
+                            {"kpi": "world.missed_ticks", "limit_count": 0, "ref": "D", "figures": ["missed_ticks"],
+                             "each_phase": true},
+                            {"kpi": "world.steady", "limit_kbit": 256, "ref": "D", "figures": ["walk.steady"]}],
+                "scenarios": {"world": ["world.tick", "world.missed_ticks", "world.steady", "join"],
+                              "frame-unsynced": ["gpu.p99", "gpu-memory", "join"], "ui-screen": ["gpu.p99"]}}"#,
+        )
+        .unwrap()
+    }
+
+    /// A world log as world.sh writes one: libtest's lines around the scenario's.
+    pub fn world_log(tick_p99: u64, missed: u64, steady: u64) -> String {
+        format!(
+            "running 1 test\ntest scenario::world ...\nfigure walk.ticks 1000 ticks\n\
+             figure walk.tick.cpu.p99 {tick_p99} us\nfigure walk.tick.wall.p99 9000 us\nfigure walk.missed_ticks {missed} ticks\n\
+             figure desk.tick.cpu.p95 900 us\nfigure desk.missed_ticks 0 ticks\nfigure walk.steady {steady} kbit/s\n\
+             figure viewer.join_to_playable 2.5 s\nfigure phase.walk.seconds 34.2 s\nok\n"
+        )
+    }
+
+    fn judged_logs(world: &str, frame: &str) -> Result<Judged, String> {
+        let (world, frame) = (world.to_owned(), frame.to_owned());
+        judged(&plan(), &Part::ALL[..2], |part| Ok(if part == Part::World { world.clone() } else { frame.clone() }))
+    }
+
+    #[test]
+    fn a_figure_line_reads_as_its_name_value_and_unit() {
+        let figures = world_figures(&world_log(500, 0, 80)).unwrap();
+        assert_eq!(figures["walk.steady"], Measured { value: 80.0, unit: "kbit/s".into() });
+        assert_eq!(figures["viewer.join_to_playable"], Measured { value: 2.5, unit: "s".into() });
+        assert_eq!(figures.len(), 9);
+        assert!(world_figures("figure walk.steady 80\n").is_err(), "no unit");
+        assert!(world_figures("figure walk.steady many kbit/s\n").is_err(), "no number");
+        assert!(world_figures("figure a 1 s\nfigure a 2 s\n").is_err(), "twice");
+        for value in ["NaN", "inf", "-1"] {
+            assert!(world_figures(&format!("figure a {value} s\n")).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_scenario_whose_checks_failed_or_whose_phase_gives_no_figure_breaks_the_instrument() {
+        let frame = client_log(12_500, 300, "200 bytes");
+        let failed = world_log(500, 0, 80) + "check failed: walk: the walkers went 3.1 m on average\n";
+        let said = judged_logs(&failed, &frame).unwrap_err();
+        assert!(said.contains("checks failed: walk: the walkers went 3.1 m"), "{said}");
+        let desk = world_log(500, 0, 80) + "figure desk.ticks 40 ticks\n";
+        let said = judged_logs(&desk.replace("figure desk.missed_ticks 0 ticks\n", ""), &frame).unwrap_err();
+        assert!(said.contains("phase desk gives none of world.missed_ticks's figures"), "{said}");
+        assert!(judged_logs(&desk, &frame).is_ok(), "the desk's p95 holds its tick");
+        let in_pages = world_log(500, 0, 80).replace("walk.missed_ticks 0 ticks", "walk.missed_ticks 0 pages");
+        assert!(judged_logs(&in_pages, &frame).unwrap_err().contains("not judged in"), "no count but listed units");
+    }
+
+    #[test]
+    fn a_run_holds_within_every_budget_and_breaks_on_any_figure_over_one() {
+        let frame = client_log(12_500, 300, "200 bytes");
+        let judged = judged_logs(&world_log(7999, 0, 256), &frame).unwrap();
+        assert_eq!(judged.breaches, []);
+        let tick = judged.held.iter().find(|held| held.kpi == "world.tick").unwrap();
+        assert_eq!(tick.figures.keys().collect::<Vec<_>>(), ["desk.tick.cpu.p95", "walk.tick.cpu.p99"]);
+        let join = judged.held.iter().find(|held| held.kpi == "join").unwrap();
+        assert_eq!(join.figures["viewer.join_to_playable"], 2_500_000.0, "seconds read in microseconds");
+        assert_eq!(judged.figures["frame-unsynced.gpu.p99"].value, 12_500.0);
+        assert_eq!(
+            judged.figures["frame-unsynced.join"],
+            Measured { value: 2.345_678, unit: ONCE.into() },
+            "a join is timed once, in seconds"
+        );
+        assert_eq!(judged.figures["frame-unsynced.draw.p99"].value, 310.0, "every timing is a figure");
+
+        let broke = judged_logs(&world_log(8001, 1, 257), &client_log(14_001, 300, "1001 bytes")).unwrap();
+        let broke: Vec<(&str, &str)> = broke.breaches.iter().map(|b| (b.kpi.as_str(), b.figure.as_str())).collect();
+        assert_eq!(
+            broke,
+            [
+                ("world.tick", "walk.tick.cpu.p99"),
+                ("world.missed_ticks", "walk.missed_ticks"),
+                ("world.steady", "walk.steady"),
+                ("gpu.p99", "frame-unsynced.gpu.p99"),
+                ("gpu-memory", "frame-unsynced.gpu-memory"),
+            ],
+            "one missed tick breaks its budget of none"
+        );
+    }
+
+    #[test]
+    fn a_figure_a_budget_holds_that_the_run_does_not_give_breaks_the_instrument() {
+        let frame = client_log(12_500, 300, "unknown");
+        let no_steady = world_log(500, 0, 80).replace("figure walk.steady 80 kbit/s\n", "");
+        assert!(judged_logs(&no_steady, &frame).unwrap_err().contains("walk.steady"));
+        let in_ms = world_log(500, 0, 80).replace("80 kbit/s", "80 ms");
+        assert!(judged_logs(&in_ms, &frame).unwrap_err().contains("not judged in"));
+        let no_gpu = frame.lines().filter(|line| !line.starts_with("timing gpu ")).collect::<Vec<_>>().join("\n");
+        assert!(judged_logs(&world_log(500, 0, 80), &no_gpu).unwrap_err().contains("give no gpu.p99"));
+        let unknown = judged_logs(&world_log(500, 0, 80), &frame).unwrap();
+        assert_eq!(unknown.unjudged, ["frame-unsynced.gpu-memory"], "a figure the run says it does not know");
+    }
+
+    #[test]
+    fn a_run_is_judged_only_when_every_part_s_stamp_holds() {
+        let work = crate::stamp::tests::work("scenarios-judge");
+        fs::write(work.join("world.log"), world_log(500, 0, 80)).unwrap();
+        let mut out = Vec::new();
+        let exit = judge(Path::new("."), &work, "scenario-world", &mut out).unwrap_err();
+        assert_eq!(exit.status, verdict::VOID);
+        assert!(String::from_utf8(out).unwrap().contains("world's stamp does not hold"));
+        assert!(!work.join(REPORT_JSON).exists());
+    }
+
+    #[test]
+    fn the_report_says_each_budget_s_worst_figure_and_what_it_took() {
+        let judged = judged_logs(&world_log(4000, 0, 300), &client_log(7000, 300, "200 bytes")).unwrap();
+        let report = report(&plan(), "scenarios", &json!({}), &judged);
+        assert_eq!(report["verdict"], FAILED);
+        let markdown = markdown(&report);
+        assert!(markdown.contains("| world.tick | 8000 us | walk.tick.cpu.p99 4000 | 50 % | D |"), "{markdown}");
+        assert!(
+            markdown.contains("- **breaks** world.steady: walk.steady 300 kbit/s over its 256 kbit/s"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("| world.missed_ticks | 0 | walk.missed_ticks 0 | - | D |"), "{markdown}");
+    }
+}

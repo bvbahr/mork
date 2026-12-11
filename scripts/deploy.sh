@@ -9,7 +9,9 @@
 # them; what did arrive is kept), and so do logs that hold no complete stamp, unless the target's
 # answer in them says the run measures nothing. That answer comes back in the logs (bundle-run.sh),
 # as only the run's own environment there, MORK_DEPLOY_ENV's display or software render among it,
-# decides it (budget.sh's budget_run_measures, `harness logs-hold`).
+# decides it (budget.sh's budget_run_measures, `harness logs-hold`). The measured scenarios' logs
+# (bundle-run.sh's recorded) then go into the results store (scenarios-store.sh, which says what of
+# the host's config it reads).
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
 # build here does, what deploy does on the target besides the run holds the target's shared
@@ -175,7 +177,14 @@ if [ "$fetched" -ne 0 ] || [ ! -d "$logs/run" ] || [ ! -f "$logs/provenance" ]; 
     [ "$status" -ne 0 ] || status=1
 else
     # Logs with no complete stamp are no measurement's, and fail unless they say the run measures nothing.
-    harness logs-hold "$logs/run" "$run" || [ "$status" -ne 0 ] || status=1
+    held=0
+    harness logs-hold "$logs/run" "$run" || held=$?
+    [ "$held" -eq 0 ] || [ "$status" -ne 0 ] || status=1
+    # A measured scenario's logs that hold go into the results store, and a void run's (exit 3), whose
+    # stamp does not hold, as void; logs that cannot be kept fail the deploy, as the run would be lost.
+    if { [ "$held" -eq 0 ] || [ "$status" -eq 3 ]; } && budget_run_listed --recorded "$run"; then
+        "$here/scripts/scenarios-store.sh" record "$logs" || [ "$status" -ne 0 ] || status=1
+    fi
 fi
 echo "logs: $logs"
 echo "deploy: $run took $(($(date +%s) - began)) s from start to logs back, exit $status"

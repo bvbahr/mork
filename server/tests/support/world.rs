@@ -9,7 +9,7 @@
 //! phase reports its seconds (`phase`), so that one that grows shows by name at every merge.
 
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mork_capi::state::MorkConnState;
 use mork_core::build::{Build, Denied};
@@ -32,8 +32,6 @@ pub const CROWD: usize = 8;
 const CROWD_VIEW_M: (u32, u32) = (40, 24);
 /// Two metres apart, so that the players build in one another's reach and see one another.
 const SPAWN_SPACING_VOXELS: i32 = 4;
-/// Join to a playable view distance on a LAN (D-CBCY4M2MH23FPM7A).
-const JOIN_LIMIT: Duration = Duration::from_secs(5);
 /// Where the players look from their eyes as they build: down at the ground around them.
 const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
 /// Why a build among others may change nothing: another player changed the voxel first, or moved
@@ -42,9 +40,9 @@ const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.
 const DENIED_AMONG_OTHERS: [Denied; 6] =
     [Denied::OutOfReach, Denied::Empty, Denied::Taken, Denied::Occupied, Denied::Floating, Denied::Unseen];
 /// How far the walkers go on average into ground no one held, over the suite's span or a longer one.
-/// A wall of the terrain stops a walker for good, so the distance does not grow with the ticks
-/// walked: over the measured run's 1000 ticks they went 25.8 m, not three times the suite's 300
-/// ticks' share. A floor of the span walked, not a speed of an input.
+/// A wall of the terrain stops a walker for good, so the distance grows far less than the ticks
+/// walked: over the measured run's 1000 ticks they went 25.8 to 26.6 m, against 23.3 m over the
+/// suite's 300. A floor of the span walked, not a speed of an input.
 const LEAST_MEAN_WALKED_M: f32 = 12.0;
 /// Rounds of 2 ms the crowd's burst is read over: 20 ms at the least.
 const PEAK_ROUNDS: u32 = 10;
@@ -60,18 +58,6 @@ const WALKED_CHUNKS: i32 = 6;
 const FRAMES_PER_CHUNK: u32 = 30;
 /// Frames before the meshes are counted as stuck.
 const SETTLE_FRAMES: u32 = 600;
-/// The frames an edit may take to be drawn once it arrives. The pump that applies it lists the
-/// chunk and its 26 neighbours, whose light it may change, and the two workers mesh all of them over
-/// the next frames; three are taken, and the bound keeps a frame to spare. A frame is wall time,
-/// which the workers keep only on a machine they have to themselves, so a debug build is held only
-/// to drawing the edit.
-const REMESH_FRAMES_LIMIT: Option<u32> = if cfg!(debug_assertions) { None } else { Some(4) };
-/// No system of the main thread takes more of its CPU in a frame (D-CBCY4M2MH23FPM7A), which the
-/// pump, timed on that CPU (`MorkTiming::Pump`), is held to whole. A debug build has no limit: what a
-/// pump does follows when the workers' completions fall, which the host's scheduling decides
-/// (D-XZPKTZAKR3B25SHE). Judged on Linux; Windows counts this clock per scheduler tick
-/// (D-NBONQOCRU2UWE2FN).
-const PUMP_P99_LIMIT: Option<Duration> = if cfg!(debug_assertions) { None } else { Some(Duration::from_millis(3)) };
 
 /// How long the phases that count ticks run: the suite's, and the measured run's, long enough for a
 /// tick p99 (DESIGN, measure mode).
@@ -207,26 +193,27 @@ pub fn join_and_open(
     }
 }
 
-/// How long the slowest of the players took from asking to join to the server's welcome, and to
-/// stepping, which waits for the ground around it to be held.
+/// How long the players took from asking to join until the last of them was welcomed by the server,
+/// and until the last was stepping, which waits for the ground around it to be held.
 struct Joined {
-    welcomed: Duration,
-    stepping: Duration,
+    welcomed: Wall,
+    stepping: Wall,
 }
 
 /// The players join at once, and trust a server new to them as soon as they are asked.
 fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
-    let started = Instant::now();
+    let started = Stopwatch::start();
     for player in players.iter_mut() {
         player.connect(server.local_addr());
     }
-    let mut welcomed = vec![None; players.len()];
+    let mut welcomed = vec![false; players.len()];
+    let mut all_welcomed = None;
     // The input each stands still by, sent once it is told of its player: applied, it has stepped.
     let mut still = vec![None; players.len()];
-    let mut stepping = vec![None; players.len()];
+    let mut stepping = vec![false; players.len()];
     let mut guard = HangGuard::start();
-    while stepping.iter().any(Option::is_none) {
-        guard.saw((stepping.iter().flatten().count() as u64, players.len() as u64));
+    loop {
+        guard.saw((stepping.iter().filter(|&&stepped| stepped).count() as u64, players.len() as u64));
         guard.check("the players to step");
         for (n, player) in players.iter_mut().enumerate() {
             let view = player.view();
@@ -235,10 +222,10 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
                 MorkConnState::Trusting => player.trust(true),
                 MorkConnState::AwaitingContent => assert!(player.answer_content_stage().is_none(), "the content loads"),
                 MorkConnState::Connected => {
-                    welcomed[n] = welcomed[n].or_else(|| Some(started.elapsed()));
+                    welcomed[n] = true;
                     match still[n] {
                         None if told => still[n] = Some(player.walk(MoveInput::default())),
-                        Some(seq) if applied >= seq => stepping[n] = stepping[n].or_else(|| Some(started.elapsed())),
+                        Some(seq) if applied >= seq => stepping[n] = true,
                         _ => {}
                     }
                 }
@@ -246,10 +233,15 @@ fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
                 other => panic!("player {n} did not join: {other:?}"),
             }
         }
+        if all_welcomed.is_none() && !welcomed.contains(&false) {
+            all_welcomed = Some(started.wall());
+        }
+        if !stepping.contains(&false) {
+            let stepping = started.wall();
+            return Joined { welcomed: all_welcomed.unwrap_or(stepping), stepping };
+        }
         std::thread::sleep(Duration::from_millis(2)); // wall: pace
     }
-    let slowest = |took: Vec<Option<Duration>>| took.into_iter().flatten().max().unwrap_or_default();
-    Joined { welcomed: slowest(welcomed), stepping: slowest(stepping) }
 }
 
 /// What a player builds on the `turn`th turn: it breaks what it looks at, then places against what it
@@ -323,12 +315,8 @@ impl<'a> Crowd<'a> {
         self.leave();
         let known = join_together(self.server, &mut self.players);
         for (who, joined) in [("strangers", strangers), ("known", known)] {
-            report(&format!("join.{who}.welcomed.slowest"), joined.welcomed.as_secs_f64(), "s");
-            report(&format!("join.{who}.stepping.slowest"), joined.stepping.as_secs_f64(), "s");
-            let slowest = joined.stepping;
-            checks.check("join", cfg!(debug_assertions) || slowest <= JOIN_LIMIT, || {
-                format!("the slowest of the {who} took {slowest:?} to step, over {JOIN_LIMIT:?}")
-            });
+            joined.welcomed.report(&format!("join.{who}.welcomed.slowest"));
+            joined.stepping.report(&format!("join.{who}.stepping.slowest"));
         }
         let (started, players) = (self.server.stats().sessions_started - sessions, self.players.len() as u64);
         checks.check("join", started == 2 * players, || {
@@ -534,7 +522,9 @@ impl Viewer {
         }
         report("viewer.session.bytes", client.session_bytes(), "bytes");
         report("viewer.session.tables_bytes", Tables::bytes(&spec).expect("the spec is accepted"), "bytes");
-        println!("viewer join: pump {}", client.pump_timing());
+        let pump = client.pump_timing();
+        report("viewer.join.pump.p99_high", pump.p99_high_us, "us");
+        println!("viewer join: pump {pump}");
     }
 
     /// The view distance walked in a straight line, `WALKED_CHUNKS` chunks of `FRAMES_PER_CHUNK`
@@ -610,16 +600,13 @@ impl Viewer {
         checks.check("viewer.walk", pump.count == pumps, || {
             format!("the API thread's CPU went unread on some pumps: {pump}")
         });
-        if let Some(limit) = PUMP_P99_LIMIT {
-            let p99 = Duration::from_micros(pump.p99_high_us);
-            checks.check("viewer.walk", p99 <= limit, || format!("the pump's p99 is {p99:?}, over {limit:?}: {pump}"));
-        }
         checks.check("viewer.walk", workers.out_of_pages == 0, || "the session's pages ran out on the walk".to_owned());
     }
 
-    /// The server edits the chunk the viewer looks from, and the client lights and meshes it again
-    /// within a few frames of the edit's arrival, counted from the frame it arrives on, so that the
-    /// link's latency is not in it. The surface it edits has faces to draw.
+    /// The server edits the chunk the viewer looks from, and the client lights and meshes it again,
+    /// in frames counted from the one the edit arrives on, so that the link's latency is not in them:
+    /// a figure, which the measured run holds to its budget (trials.json's `world.edit_drawn`). The
+    /// surface it edits has faces to draw.
     pub fn edit_drawn(&mut self, server: &Server, checks: &mut Checks) {
         let client = &mut self.client;
         let (_, start, _) = self.view;
@@ -630,7 +617,7 @@ impl Viewer {
         client.frames_until(FRAME, SETTLE_FRAMES, |client| {
             client.held(centre).is_some_and(|(state, _)| state.version >= edit.version)
         });
-        let frames = client.frames_until(FRAME, REMESH_FRAMES_LIMIT.unwrap_or(SETTLE_FRAMES), |client| {
+        let frames = client.frames_until(FRAME, SETTLE_FRAMES, |client| {
             client.mesh_version(centre).is_some_and(|version| version >= edit.version)
         });
         report("viewer.edit_drawn.frames", frames, "frames");

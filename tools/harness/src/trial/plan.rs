@@ -1,7 +1,8 @@
-//! What a trial is made of, read from tools/harness/trials.json, the one home of the client's
-//! budgets, each trial's rungs and the memory cap (the limits slice's DESIGN.md, One home per number);
-//! what a trial runs and how a rung is read is code (`Kind`). A bundle ships the file where a checkout
-//! has it (bundle.sh), so the harness finds it under `MORK_ROOT` either way.
+//! What a trial is made of, read from tools/harness/trials.json, the one home of the budgets, each
+//! trial's rungs and the memory cap (the limits slice's DESIGN.md, One home per number), and which
+//! budgets judge each part of the measured scenarios (scenarios/); what a trial runs and how a rung is
+//! read is code (`Kind`), as is what the scenarios run (`Part`). A bundle ships the file where a
+//! checkout has it (bundle.sh), so the harness finds it under `MORK_ROOT` either way.
 
 use std::path::{Path, PathBuf};
 
@@ -56,19 +57,66 @@ impl Kind {
     }
 }
 
+/// A part of the measured scenarios (scripts/scenarios.sh), each a run of its own under its own stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The world scenario, `scenario::world` (world.sh), which prints its figures as `figure` lines.
+    World,
+    /// The standing frame scenario without the wait on the refresh (frame-unsynced.sh).
+    FrameUnsynced,
+    /// The UI held on a screen (ui-screen.sh).
+    UiScreen,
+}
+
+impl Part {
+    pub const ALL: [Self; 3] = [Self::World, Self::FrameUnsynced, Self::UiScreen];
+
+    /// Its name, which its run's stamp and logs are named by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::World => "world",
+            Self::FrameUnsynced => "frame-unsynced",
+            Self::UiScreen => "ui-screen",
+        }
+    }
+
+    pub fn parse(name: &str) -> Result<Self, Exit> {
+        Self::ALL.into_iter().find(|part| part.name() == name).ok_or_else(|| {
+            let names: Vec<&str> = Self::ALL.iter().map(|part| part.name()).collect();
+            bad(format!("names a scenario part '{name}'; the parts are {}", names.join(", ")))
+        })
+    }
+
+    /// The log its figures are read from, in the run's folder.
+    pub fn log(self) -> String {
+        match self {
+            Self::World => "world.log".into(),
+            Self::FrameUnsynced | Self::UiScreen => format!("{}-client.log", self.name()),
+        }
+    }
+}
+
 /// What a budget's limit counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
     Micros,
     Bytes,
+    /// A rate, in kilobits a second.
+    Kbit,
+    /// Events: ticks missed, frames waited.
+    Count,
 }
 
 impl Unit {
+    pub const ALL: [Self; 4] = [Self::Micros, Self::Bytes, Self::Kbit, Self::Count];
+
     /// The key a budget gives its limit under, which names the unit.
     pub fn key(self) -> &'static str {
         match self {
             Self::Micros => "limit_us",
             Self::Bytes => "limit_bytes",
+            Self::Kbit => "limit_kbit",
+            Self::Count => "limit_count",
         }
     }
 }
@@ -83,6 +131,27 @@ pub struct Budget {
     pub limit: u64,
     pub unit: Unit,
     pub cites: String,
+    /// The world scenario's figures it holds too, each a figure's name or the end of one after a dot
+    /// (`tick.cpu.p99` holds every phase's): a client's KPI that the scenario's viewer also gives, or
+    /// all a `world.` KPI is read from.
+    pub figures: Vec<String>,
+    /// Whether its figures are each phase's: every phase the world scenario counts ticks over
+    /// (`<phase>.ticks`) must give one of them, so that a phase that stops printing one is a broken
+    /// instrument, not a budget held by the other phases.
+    pub each_phase: bool,
+}
+
+impl Budget {
+    /// Whether it holds the world scenario's figure of that name.
+    pub fn holds(&self, figure: &str) -> bool {
+        self.figures.iter().any(|held| names(held, figure))
+    }
+}
+
+/// Whether a budget's listed figure `held` names the figure `figure`: the whole of its name, or the end
+/// of it after a dot.
+pub fn names(held: &str, figure: &str) -> bool {
+    figure == held || figure.strip_suffix(held).is_some_and(|before| before.ends_with('.'))
 }
 
 /// How a limit's rungs are judged.
@@ -117,6 +186,8 @@ pub struct Plan {
     pub memory_cap_percent: u64,
     pub budgets: Vec<Budget>,
     pub trials: Vec<Trial>,
+    /// The budgets that judge each part of the measured scenarios, by their KPIs.
+    pub scenarios: Vec<(Part, Vec<String>)>,
 }
 
 fn bad(said: impl Into<String>) -> Exit {
@@ -153,7 +224,7 @@ impl Plan {
     /// as content is at load (PILLARS.md).
     pub fn parse(read: &str) -> Result<Self, Exit> {
         let json: Value = serde_json::from_str(read).map_err(|error| bad(format!("is not JSON: {error}")))?;
-        fields(&json, "the file", &["schema", "memory_cap_percent", "budgets", "trials"])?;
+        fields(&json, "the file", &["schema", "memory_cap_percent", "budgets", "trials", "scenarios"])?;
         if json["schema"] != 1 {
             return Err(bad("is not of schema 1"));
         }
@@ -173,34 +244,57 @@ impl Plan {
             return Err(bad(format!("gives budget {} twice", twice.1.kpi)));
         }
         let trials = json["trials"].as_object().ok_or_else(|| bad("trials is not an object"))?;
-        let mut plan = Self { memory_cap_percent, budgets, trials: Vec::new() };
+        let mut plan = Self { memory_cap_percent, budgets, trials: Vec::new(), scenarios: Vec::new() };
         for (name, trial) in trials {
             let trial = plan.parse_trial(Kind::parse(name)?, trial)?;
             plan.trials.push(trial);
         }
+        if !json["scenarios"].is_null() {
+            plan.scenarios = plan.parse_scenarios(&json["scenarios"])?;
+        }
         Ok(plan)
     }
 
+    /// A list of text under the field, empty when the field is not given.
+    fn texts(value: &Value, what: &str) -> Result<Vec<String>, Exit> {
+        match value {
+            Value::Null => Ok(Vec::new()),
+            Value::Array(items) => items.iter().map(|item| text(item, what).map(str::to_owned)).collect(),
+            _ => Err(bad(format!("{what}s are not a list"))),
+        }
+    }
+
     fn budget(budget: &Value) -> Result<Budget, Exit> {
-        fields(budget, "a budget", &["kpi", "limit_us", "limit_bytes", "ref", "systems"])?;
+        let keys = Unit::ALL.map(Unit::key);
+        let known: Vec<&str> = ["kpi", "ref", "systems", "figures", "each_phase"].into_iter().chain(keys).collect();
+        fields(budget, "a budget", &known)?;
         let kpi = text(&budget["kpi"], "a budget's kpi")?;
         let systems = match &budget["systems"] {
             Value::Null => None,
-            Value::Array(names) => Some(
-                names
-                    .iter()
-                    .map(|name| text(name, &format!("a system of budget {kpi}")).map(str::to_owned))
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
+            Value::Array(_) => Some(Self::texts(&budget["systems"], &format!("a system of budget {kpi}"))?),
             _ => return Err(bad(format!("budget {kpi}'s systems are not a list"))),
         };
+        let figures = Self::texts(&budget["figures"], &format!("a figure of budget {kpi}"))?;
+        if !budget["figures"].is_null() && figures.is_empty() {
+            return Err(bad(format!("budget {kpi} lists no figures")));
+        }
         let read = Kpi::read(kpi, systems).map_err(|said| bad(format!("budget {kpi}: {said}")))?;
-        let units = [Unit::Micros, Unit::Bytes];
-        let mut given = units.into_iter().filter(|unit| !budget[unit.key()].is_null());
-        let (Some(unit), None) = (given.next(), given.next()) else {
-            return Err(bad(format!("budget {kpi} gives no limit, or more than one: limit_us or limit_bytes")));
+        if read == Kpi::World && figures.is_empty() {
+            return Err(bad(format!("budget {kpi} is read from the world scenario's figures, and lists none")));
+        }
+        let each_phase = match &budget["each_phase"] {
+            Value::Null => false,
+            Value::Bool(each) => *each,
+            _ => return Err(bad(format!("budget {kpi}'s each_phase is not true or false"))),
         };
-        if unit != read.unit() {
+        if each_phase && figures.is_empty() {
+            return Err(bad(format!("budget {kpi} is held in each phase, and lists no figures")));
+        }
+        let mut given = Unit::ALL.into_iter().filter(|unit| !budget[unit.key()].is_null());
+        let (Some(unit), None) = (given.next(), given.next()) else {
+            return Err(bad(format!("budget {kpi} gives no limit, or more than one: {}", keys.join(", "))));
+        };
+        if read.unit().is_some_and(|read| read != unit) {
             return Err(bad(format!("budget {kpi} gives its limit in a unit the KPI is not read in")));
         }
         Ok(Budget {
@@ -209,7 +303,48 @@ impl Plan {
             limit: count(&budget[unit.key()], &format!("budget {kpi}'s limit"))?,
             unit,
             cites: text(&budget["ref"], &format!("budget {kpi}'s ref"))?.to_owned(),
+            figures,
+            each_phase,
         })
+    }
+
+    /// Each part of the measured scenarios and the budgets that judge it: the world scenario by
+    /// budgets that hold its figures, the drawn parts by the client's KPIs, as a trial's frame is.
+    fn parse_scenarios(&self, scenarios: &Value) -> Result<Vec<(Part, Vec<String>)>, Exit> {
+        let parts = scenarios.as_object().ok_or_else(|| bad("scenarios is not an object"))?;
+        let mut parsed = Vec::new();
+        for (name, kpis) in parts {
+            let part = Part::parse(name)?;
+            let what = format!("a KPI of scenario part {name}");
+            let kpis = Self::texts(kpis, &what)?;
+            for (at, kpi) in kpis.iter().enumerate() {
+                let budget = self
+                    .budget_of(kpi)
+                    .ok_or_else(|| bad(format!("scenario part {name} names {kpi}, which has no budget")))?;
+                let fits = match part {
+                    Part::World => !budget.figures.is_empty(),
+                    Part::FrameUnsynced | Part::UiScreen => budget.read != Kpi::World,
+                };
+                if !fits {
+                    return Err(bad(format!(
+                        "scenario part {name} names {kpi}, whose budget reads no figure it gives"
+                    )));
+                }
+                if kpis[..at].contains(kpi) {
+                    return Err(bad(format!("scenario part {name} names {kpi} twice")));
+                }
+            }
+            parsed.push((part, kpis));
+        }
+        if let Some(missing) = Part::ALL.into_iter().find(|part| parsed.iter().all(|(listed, _)| listed != part)) {
+            return Err(bad(format!("scenarios lists no budgets for its part {}", missing.name())));
+        }
+        Ok(parsed)
+    }
+
+    /// The KPIs that judge a part of the measured scenarios.
+    pub fn scenario(&self, part: Part) -> &[String] {
+        self.scenarios.iter().find(|(listed, _)| *listed == part).map_or(&[], |(_, kpis)| kpis)
     }
 
     fn parse_trial(&self, kind: Kind, trial: &Value) -> Result<Trial, Exit> {
@@ -236,9 +371,13 @@ impl Plan {
                     kpis.iter()
                         .map(|kpi| {
                             let kpi = text(kpi, &format!("a KPI of {name}'s {bound}"))?;
-                            self.budget_of(kpi)
-                                .map(|_| kpi.to_owned())
-                                .ok_or_else(|| bad(format!("{name}'s {bound} names {kpi}, which has no budget")))
+                            match self.budget_of(kpi) {
+                                None => Err(bad(format!("{name}'s {bound} names {kpi}, which has no budget"))),
+                                Some(budget) if budget.read == Kpi::World => Err(bad(format!(
+                                    "{name}'s {bound} names {kpi}, which only the world scenario gives"
+                                ))),
+                                Some(_) => Ok(kpi.to_owned()),
+                            }
                         })
                         .collect::<Result<_, _>>()?,
                 ),
@@ -290,9 +429,28 @@ mod tests {
         for kind in Kind::ALL {
             assert!(plan.trial(kind).is_ok(), "{}", kind.name());
         }
-        for budget in &plan.budgets {
-            assert_eq!(budget.cites, "D-CBCY4M2MH23FPM7A", "{} cites the budgets' decision", budget.kpi);
+        for part in Part::ALL {
+            assert!(!plan.scenario(part).is_empty(), "{}", part.name());
         }
+        // The budgets' decision sets them; the edit drawn within frames is a bound the release build
+        // keeps, which the build profiles' decision says the measured world holds.
+        for budget in &plan.budgets {
+            let cites = if budget.kpi == "world.edit_drawn" { "D-RST3TMLDWCF77PJZ" } else { "D-CBCY4M2MH23FPM7A" };
+            assert_eq!(budget.cites, cites, "{} cites the record that sets it", budget.kpi);
+        }
+    }
+
+    #[test]
+    fn a_budget_holds_a_figure_by_its_name_or_the_end_of_it_after_a_dot() {
+        let plan = checkout_plan();
+        let tick = plan.budget_of("world.tick").unwrap();
+        assert!(tick.holds("walk.tick.cpu.p99"));
+        assert!(tick.holds("viewer.walk.tick.cpu.p95"));
+        assert!(!tick.holds("walk.tick.wall.p99"), "the wall's tick is the host's health, not the budget's");
+        assert!(!tick.holds("walk.xtick.cpu.p99"), "a name that only ends in the same letters");
+        let pump = plan.budget_of("pump.p99").unwrap();
+        assert!(pump.holds("viewer.pump.p99_high"));
+        assert!(!pump.holds("viewer.join.pump.p99_high"), "the join's pumps are no play's");
     }
 
     /// The view trial's rungs are listed in trials.json and nowhere else: each has its content set,
@@ -361,5 +519,49 @@ mod tests {
         };
         assert!(file("").is_ok());
         assert!(file(r#", "budget": []"#).is_err(), "an unknown field of the file");
+    }
+
+    #[test]
+    fn the_scenarios_parts_are_judged_by_budgets_that_read_what_each_gives() {
+        let scenarios = |budgets: &str, scenarios: &str| {
+            Plan::parse(&format!(
+                r#"{{"schema": 1, "memory_cap_percent": 80, "trials": {{}},
+                    "budgets": [{{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D"}},
+                                {{"kpi": "join", "limit_us": 5000000, "ref": "D", "figures": ["viewer.join_to_playable"]}},
+                                {budgets}],
+                    "scenarios": {scenarios}}}"#
+            ))
+        };
+        let tick = r#"{"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99"]}"#;
+        let parts = |world: &str| {
+            format!(r#"{{"world": {world}, "frame-unsynced": ["gpu.p99", "join"], "ui-screen": ["gpu.p99"]}}"#)
+        };
+        let plan = scenarios(tick, &parts(r#"["world.tick", "join"]"#)).unwrap();
+        assert_eq!(plan.scenario(Part::World), ["world.tick", "join"]);
+        assert_eq!(plan.scenario(Part::FrameUnsynced), ["gpu.p99", "join"]);
+        for (budget, world) in [
+            (tick, r#"["gpu.p99"]"#),
+            (tick, r#"["world.tick", "world.tick"]"#),
+            (tick, r#"["world.steady"]"#),
+            (r#"{"kpi": "world.tick", "limit_us": 8000, "ref": "D"}"#, r#"["join"]"#),
+            (r#"{"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": []}"#, r#"["join"]"#),
+            (r#"{"kpi": "world.lost", "limit_count": 0, "limit_us": 0, "ref": "D", "figures": ["x"]}"#, r#"["join"]"#),
+            (r#"{"kpi": "frame.p99", "limit_count": 8, "ref": "D", "figures": ["x"]}"#, r#"["join"]"#),
+        ] {
+            assert!(scenarios(budget, &parts(world)).is_err(), "{budget} {world}");
+        }
+        let world_in_frame = r#"{"world": ["world.tick"], "frame-unsynced": ["world.tick"], "ui-screen": ["gpu.p99"]}"#;
+        assert!(scenarios(tick, world_in_frame).is_err(), "a world figure's budget judges no drawn part");
+        assert!(
+            scenarios(tick, r#"{"world": ["world.tick"], "frame-unsynced": ["join"]}"#).is_err(),
+            "a part unlisted"
+        );
+        let unknown = r#"{"world": ["world.tick"], "frame": [], "frame-unsynced": [], "ui-screen": []}"#;
+        assert!(scenarios(tick, unknown).is_err(), "a part the scenarios do not run");
+        let trial = Plan::parse(&format!(
+            r#"{{"schema": 1, "memory_cap_percent": 80, "budgets": [{tick}],
+                "trials": {{"view": {{"rungs": [32], "limits": {{"frame": ["world.tick"]}}}}}}}}"#
+        ));
+        assert!(trial.is_err(), "a world figure's budget judges no trial");
     }
 }

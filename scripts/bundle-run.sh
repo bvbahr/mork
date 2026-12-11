@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements,
-# `--drawn` for the measurements that draw. The lists below are where the runs are named; whether a
-# run measures is budget.sh's budget_run_measures' answer from them and the run's environment.
+# `--drawn` for the measurements that draw, `--recorded` for the ones the results store keeps. The
+# lists below are where the runs are named; whether a run measures is budget.sh's
+# budget_run_measures' answer from them and the run's environment.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them. That answer goes
 # into its logs first (budget_run_tell), by which deploy holds them: a run that measures must bring
 # back a complete stamp (`harness logs-hold`), one that measures nothing need not.
@@ -16,21 +17,25 @@ set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="bench frame frame-unsynced crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-hand dig ui-screen shot client-test world trial-actors trial-view trial-players"
+runs="scenarios scenario-world frame frame-unsynced crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-hand dig ui-screen shot client-test world trial-actors trial-view trial-players"
 # doll-grounded, pitch, walkers, action and first-person are evidence of the doll (its size against the world, its
 # pitch, its gait as others see it, its strike, itself seen from its eyes), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
 # sky-night-enclosed of an unlit tunnel then, glow and glow-unlit of a player by night with the glowstick and
 # without, glow-cave and glow-cave-unlit the same in a hollow under rock, glow-hand of a player that took a dimmer
 # glowstick into its hand, not measurements.
-measurements="bench frame frame-unsynced crowd dig ui-screen shot world trial-actors trial-view trial-players"
+measurements="scenarios scenario-world frame frame-unsynced crowd dig ui-screen shot world trial-actors trial-view trial-players"
 # The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
 # without either they are refused (env.sh's display_needed).
-drawn="frame frame-unsynced crowd dig ui-screen shot trial-actors trial-view"
+drawn="scenarios frame frame-unsynced crowd dig ui-screen shot trial-actors trial-view"
+# The measured scenarios, which deploy.sh keeps in the results store once they are back
+# (scenarios-store.sh): the scenarios whole, and the world alone, undrawn, for a claim it answers.
+recorded="scenarios scenario-world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in
     --list) printf '%s\n' $runs; exit 0 ;;
     --measurements) printf '%s\n' $measurements; exit 0 ;;
     --drawn) printf '%s\n' $drawn; exit 0 ;;
+    --recorded) printf '%s\n' $recorded; exit 0 ;;
 esac
 
 # The bundle runs its own binaries and writes under itself, whatever the caller's environment says.
@@ -60,7 +65,8 @@ esac
 no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" >&2; exit 2; }; }
 
 case "$run" in
-    bench) script=bench.sh ;;
+    scenarios) no_arguments "$@"; script=scenarios.sh; set -- all ;;
+    scenario-world) no_arguments "$@"; script=scenarios.sh; set -- world ;;
     frame) script=frame.sh ;;
     frame-unsynced) script=frame-unsynced.sh ;;
     crowd) script=crowd.sh ;;

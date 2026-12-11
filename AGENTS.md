@@ -39,6 +39,18 @@ two copies of it that drift apart (owner, 2026-12-08).
 - test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
 - build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and the suite's time is judged (D-4DCUEZRCVRYPM5K4, D-RU5OXNOXJ2EKDEIZ)
 - reference machine: rob1 (the owner, 2026-12-10, while britkab2 is under maintenance; it builds nothing), where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it
+- measured scenarios: the game's budgets are judged by `mise run deploy <unit> scenarios` (`scenario-world` for the
+  world alone), which fails at once on any figure over its budget and keeps every run, void ones too, in the results
+  store the host's config names (`MORK_SCENARIOS_STORE`), as a branch's claim unless `MORK_SCENARIOS_KIND` says main
+  or bisect, compared with the last five standing main-line runs and the pinned anchor (`scripts/scenarios-store.sh
+  pin <id>`, the lead's or the owner's to move; with none pinned the daily run is held). A main-line run that is
+  flagged or failed is run again on its commit (`MORK_SCENARIOS_CONFIRMS=<its id>`) before anything is filed, and
+  only a confirmed one enters a baseline. The build host's `mork-scenarios.timer` (`scripts/scenarios-daily.sh
+  --install`) runs main daily: comparisons owed, confirmations and void retries first, then main's head unless every
+  commit since each scenario's last valid main-line run changed only `.work/` or Markdown outside `content/`; at most
+  4 runs a day hold the reference machine, a void one that held its lock counted. The order of the other runs of a
+  day is the lead's rule: units' claims first, then confirmations, then bisect midpoints. Budget headroom over the
+  runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
 - integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes
@@ -113,6 +125,8 @@ cheaper path, and skipping it shows at the merge (D-XZPKTZAKR3B25SHE).
 5. The suite's growth shows at every merge against main (`scripts/suite-times.sh`), and the lead reads it before
    merging, in the linux job's summary or, as no API gives a summary, its "Test times against main" step's log
    (`gh run view <run> --log`).
+6. A unit's performance claim uses the smallest existing measured run that answers it, `scenario-world` before
+   `scenarios` and either before a run of its own.
 
 ## Performance is accounted for in every unit
 

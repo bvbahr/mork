@@ -487,6 +487,7 @@ dependencies = [
  "mork-core",
  "mork-heap",
  "mork-test-support",
+ "serde_json",
  "tokio",
 ]
 

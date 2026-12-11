@@ -9,8 +9,9 @@
 # and go on at once. Exits 3 when a rung was void three times in a row, 1 when one failed.
 # However it ended, it then rewrites the results archive, $out/trials-<host>-<name>.tar.gz, <name>
 # being the build's stamp name: every trial's results under $run_dir/trials, and the bundle's
-# provenance where it runs from a bundle, which the owner sends back from their machine and rob1 holds
-# by `harness trial hold` (the limits slice's DESIGN.md, Packaging). It says the archive's path.
+# provenance where it runs from a bundle, which the owner sends back from their machine and the
+# reference machine holds by `harness trial hold` (the limits slice's DESIGN.md, Packaging). It says
+# the archive's path.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

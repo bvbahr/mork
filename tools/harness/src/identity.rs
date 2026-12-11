@@ -14,7 +14,7 @@ use crate::{Done, Exit};
 
 /// `git -C <root>` on the checkout's own repository and index, whoever runs the harness: run from a git
 /// hook, or under a caller's `GIT_INDEX_FILE`, git would read the caller's instead.
-fn git(root: &Path) -> Command {
+pub fn git(root: &Path) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(root).stderr(Stdio::inherit());
     for name in local_env_vars() {
@@ -40,7 +40,7 @@ fn local_env_vars() -> &'static [OsString] {
 }
 
 /// What a git command printed, without its trailing newline; its failure fails the identity.
-fn read(command: &mut Command, what: &str) -> Result<String, Exit> {
+pub fn read(command: &mut Command, what: &str) -> Result<String, Exit> {
     let output =
         command.stdin(Stdio::null()).output().map_err(|error| die(format!("git cannot run, so {what}: {error}")))?;
     if !output.status.success() {
