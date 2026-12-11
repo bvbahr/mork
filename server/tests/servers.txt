@@ -102,4 +102,4 @@ world::roof::the_roof_is_known_on_a_lossy_link_by_its_digests
 world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
 world::crowd the shared world itself (support/world.rs), its crowd
 world::viewer the shared world itself (support/world.rs), its viewer, a test of its own as one client at the full view distance, since eight of them in one process starve the server (L-2F3F3OPZ7SQ2PKS6)
-world::scenario::world the shared world itself (support/world.rs), measured
+world::scenario::world the shared world itself (support/world.rs), measured, and the roof's two worlds after it (world.rs's `roof`), which need a laying desk and a lossy link no shared world has
