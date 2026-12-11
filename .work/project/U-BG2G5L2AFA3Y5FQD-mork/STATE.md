@@ -397,3 +397,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/sector-cull merged and closed (CI 48812503295): the terrain's live pages grouped in sectors of 4x4x4 chunks and culled a sector at a time, same runs as the page cull; judged on deb19 in task/cull-judged; merge 1 of 3 since the review at 1b5fd1c1
 - 2026-12-11 drive: overarching review 39 merged (3a8cfb16..1b5fd1c1; 0 Must, 5 Should, 5 Nit; the suite measured 136 s of 151 on deb19); task/review-39-fixes (U-NGDWPIRD24LY27MK) opened; finding 4 put on the ts-content sheet
 - 2026-12-11 drive: slice/limits' reference trials at 85ccf750cb merged (records only): all held and compared with the owner's desktop; limits proposed and held for the owner
+- 2026-12-11 drive: limits proposal put on drive-calls/2026-12-11-limits-set (pi-checked, revised); task/cull-judged (U-7GX2YB3WF5RSG6WP) opened
