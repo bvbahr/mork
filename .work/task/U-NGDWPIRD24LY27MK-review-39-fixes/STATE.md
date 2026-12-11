@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -70,3 +70,5 @@ Every finding in scope is done; the lead reviews and merges. Left for the lead: 
 - 2026-12-11 finding 10 recorded for the owner
 - 2026-12-11 pi's review of the branch: 0 Must, 5 Should, 8 Nit; fixing as the lead settled
 - 2026-12-11 pi's review addressed
+- 2026-12-11 merged to main (branch CI 48822971365; check and the suite at the merge, 105 s of 151); D-TKTN and D-UHPS raised to structural as the review's Ranks say
+- 2026-12-11 phase execute → finalize
