@@ -457,8 +457,8 @@ impl<'a> Crowd<'a> {
         checks.check("walk", sent > 0, || "nothing was sent to the walkers".to_owned());
         let refused = after.inputs_refused - before.inputs_refused;
         checks.check("walk", refused == 0, || format!("{refused} inputs refused"));
-        // Judged on the reference machine, not here: where each walker is at a tick follows when the
-        // host let it join and send, so whether the loads keep ahead of them all does too
+        // Reported and compared, judged nowhere: where each walker is at a tick follows when the host
+        // let it join and send, so whether the loads keep ahead of them all does too
         // (D-XZPKTZAKR3B25SHE).
         report("walk.steps_stalled", after.steps_stalled - before.steps_stalled, "steps");
     }

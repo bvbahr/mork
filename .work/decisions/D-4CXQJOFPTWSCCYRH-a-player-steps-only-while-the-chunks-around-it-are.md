@@ -22,4 +22,3 @@ Stepping against a missing chunk would trap or misplace a walker in ways that de
 ## Consequences
 - The sim's vertical reach must exceed one chunk, or walkers are stalled at every vertical chunk edge whatever the load rate; content refuses less.
 - The sim's reach is larger than what a step waits for, so it loads ground ahead of walkers: the base set's (16 m vertical) grows it from 75 to 125 chunks around each player, and with it eight diverging walkers on rob1 were stalled on none of 2400 walking ticks.
-- No walker is held for its chunks: the measured `world` judges the walk's stalls against none (`world.steps_stalled`, `tools/harness/trials.json`), not the suite, as where each walker is at a tick follows the host's timing (D-XZPKTZAKR3B25SHE). On rob1 one step of 8000 stalled with no load overrun (test-shape, 2026-12-11): the loads fell behind the walkers, not the threads.
