@@ -42,7 +42,7 @@ pub struct MorkSky {
     pub level_thousandths: u32,
     /// The least level sky light is drawn at wherever any reaches.
     pub floor_thousandths: u32,
-    /// The backdrop, and what fog fades to.
+    /// The backdrop, and what fog fades lit places toward, by their sky light.
     pub sky_colour: [f32; 3],
     /// The hue of sky light, of full value.
     pub light_colour: [f32; 3],

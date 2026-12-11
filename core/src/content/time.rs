@@ -46,7 +46,7 @@ pub struct PhaseContent {
     /// light scattered into sheltered places, so that only a place no sky light reaches is pitch
     /// black without a light (the owner's night-tune answer).
     pub sky_floor: u8,
-    /// The backdrop, and what fog fades to.
+    /// The backdrop, and what fog fades lit places toward, by their sky light.
     pub sky_colour: [u8; 3],
     /// The hue of sky light on faces and actors, of full value: its brightest channel is 255, so it
     /// changes the hue and never the level the picture is held to.

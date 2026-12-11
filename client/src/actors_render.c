@@ -13,20 +13,20 @@
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
 
-/* Content's sun, the frame's sky and its fog, which fades to the sky as the terrain's does. An actor
-   is drawn by the light its body stands in (`MorkActorsView::lights`) and by the carried lights at
-   each fragment's voxel (slice/night DESIGN part 3): its sky light as the terrain draws it
-   (SKY_GLSL's `sky_lit`) in the sky light's hue, its block light in white and each carried light at
-   its level in its colour, through the terrain's light curve, the picture taking the sources'
-   brightest channel by channel as the terrain does (CARRIED_GLSL's `carried_tint`). So it is never
-   below the sim at any voxel of its body: in a cave as dark as the cave, under the moon moonlit,
-   beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the fragment is
-   in, one of the eight around it, and their blend; a light whose lit voxels are all farther than
-   those eight is passed over unread. The sun's and the sky's shares shade that light by the
-   surface's facing, as the terrain's faces and occlusion shade a face; where no light is, black, fogged or not, as unlit
-   terrain is. Vertex colours are linear, the target is not; the hue, sRGB, is laid on the encoded
-   colour, as terrain lays it, by `lit_hue`, whose light factor the light check reads
-   (light_check.h). */
+/* Content's sun, the frame's sky and its fog, which fades as the terrain's does (SKY_GLSL's
+   `fade`). An actor is drawn by the light its body stands in (`MorkActorsView::lights`) and by the
+   carried lights at each fragment's voxel (slice/night DESIGN part 3): its sky light as the terrain
+   draws it (SKY_GLSL's `sky_lit`) in the sky light's hue, its block light in white and each carried
+   light at its level in its colour, through the terrain's light curve, the picture taking the
+   sources' brightest channel by channel as the terrain does (CARRIED_GLSL's `carried_tint`). So it
+   is never below the sim at any voxel of its body: in a cave as dark as the cave, under the moon
+   moonlit, beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the
+   fragment is in, one of the eight around it, and their blend; a light whose lit voxels are all
+   farther than those eight is passed over unread. The sun's and the sky's shares shade that light
+   by the surface's facing, as the terrain's faces and occlusion shade a face; where no light is,
+   black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not; the
+   hue, sRGB, is laid on the encoded colour, as terrain lays it, by `lit_hue`, whose light factor
+   the light check reads (light_check.h). */
 #define LIGHTING                                                                                                       \
     "uniform vec4 sun;\n"                                                                                             \
     "uniform vec4 fog;\n"                                                                                              \
@@ -82,7 +82,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
-    "  return fade(lit_checked(lit, seen), level, fogged);\n"                                                          \
+    "  return fade(curve, lit_checked(lit, seen), level, sky_light_level, fogged);\n"                                  \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */

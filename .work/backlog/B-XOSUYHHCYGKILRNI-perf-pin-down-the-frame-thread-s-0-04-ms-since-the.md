@@ -10,3 +10,4 @@ With the never-darker check merged, the standing frame run's frame thread costs 
 ## Notes
 - From task/check (U-FBJNSHRLHO5E46EF), criterion 5; its rounds are in that unit's closed STATE (`dev-proc dig U-FBJNSHRLHO5E46EF`).
 - Candidates: the second pipeline kept per world stage, the settle epoch's counting per frame, the check state the frame loop reads; L-TREXIWCPV5R5QWPQ says how far the thread's p99 moves between rounds.
+- task/cave-fog (U-FCCEKJST2FFYWIZF) saw it again against a base that has the check, with only a fragment shader changed: the frame thread's mean 1.66–1.69 ms against the merge base 82180da1's 1.61–1.64 over three interleaved rounds of the standing frame run, its p99 within spread (3.23–3.58 against 3.20–3.49). A shader-only change does not explain it, so it is a sign that the gap follows the run rather than the check's code (`dev-proc dig U-FCCEKJST2FFYWIZF`).
