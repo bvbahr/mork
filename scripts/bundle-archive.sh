@@ -2,7 +2,7 @@
 # The release bundle as one archive, for a machine deploy does not reach (the limits slice's
 # DESIGN.md, Packaging): `bundle-archive.sh` builds, assembles the bundle (bundle.sh) and writes
 # $out/mork-bundle-<name>.tar.gz, <name> being the build's stamp name, which unpacks to
-# mork-bundle-<name>/; it says the archive's path. There:
+# mork-bundle-<name>/; it says the archive's path and size. There:
 #   tar -xzf mork-bundle-<name>.tar.gz && cd mork-bundle-<name>
 #   MORK_DISPLAY=:0 scripts/bundle-run.sh trial-view
 # Building holds this host's measurement lock shared, as every build here does (deploy.sh).
