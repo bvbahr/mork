@@ -9,3 +9,4 @@ scripts/measure-test.sh's `bundled` gives bundle.sh a fixed 10 s to reach its wa
 
 ## Notes
 Log: merge-ans-test3.log in the build host's build folder (regenerable, may be gone).
+- Failed again at load 17 in task/size-trend. Wait on bundle.sh's wait line through waitfor, with no fixed window.

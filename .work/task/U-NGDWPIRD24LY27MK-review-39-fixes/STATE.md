@@ -40,6 +40,7 @@ Out:
 - Finding 2: trials.json's first-frame limit is 500000 us; sokol's span is a figure of its own in a part that judges the first frame (Logs::sokol_span, scenarios' drawn, as <part>.sokol-span), with tests in logs.rs and scenarios/mod.rs (mork-harness: 117 passed); D-CBCY's Startup bullet and its measured list say 0.5 s and the figure; B-GFEC's Drawn note follows; B-4PXZ is dropped, nothing of it left.
 - Finding 3: D-WCWE's title and Decision say the move is to be: Jsonnet is removed once slice/ts-content lands, and D-4YGM holds until then.
 - Finding 4 (design half): ts-content's DESIGN section 3 holds the evaluator to static analysis as recommended (an evaluator typecheck in check, checkJs and strict, @types/node pinned; PILLARS gains JavaScript, tools/fixtures' .mjs a backlog item), section 5's npm packages, Windows CI and Names to update follow, and owner call 7 is the sheet's evaluator-checked question with its alternatives; PLAN's tracer criterion and STATE's Next (seven calls) follow. Call 2 now matches the sheet's timing question (start now).
+- Finding 5: B-NNFFWHQAEXZUY52L (perf: read review 39's 6 s suite rise by step). Finding 6: B-DK4T gains the size-trend failure at load 17 and the waitfor remedy; B-3ODH dropped.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -56,3 +57,4 @@ Out:
 - 2026-12-11 finding 2 done
 - 2026-12-11 finding 3 done
 - 2026-12-11 finding 4's design half done, with ts-content's shares of findings 7 and 8
+- 2026-12-11 findings 5 and 6 done
