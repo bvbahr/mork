@@ -350,11 +350,13 @@ fn resident(pids: &[u32], page: u64) -> u64 {
         * page
 }
 
-/// The outcome of a rung run that said it is void. A view rung's run whose window says only that the
-/// view was not whole (`Logs::unwhole`), where its own gate finds no other reason (`gate`, asked only
-/// then), is the view's cap: the join's where the window never opened, the view not whole in its
-/// longest wait, and keeping the view whole's where the window closed with it not whole. Any other is
-/// void.
+/// The outcome of a rung run that said it is void. The view's own reasons are read only of a view
+/// rung's run whose window says nothing else against it (`Logs::unwhole`), and only where its own gate
+/// finds no other reason (`gate`, asked only then); any other run is void.
+///
+/// A window that never opened is the join's cap: the view was not whole in the window's longest wait.
+/// A window that closed with the view not whole is `Unwhole`, a void the walk runs again and caps on
+/// the third in a row.
 fn void_outcome(
     kind: Kind,
     logs: Option<&Logs>,
@@ -364,7 +366,7 @@ fn void_outcome(
     Ok(match unwhole {
         Some(unwhole) if gate()? => match unwhole {
             Unwhole::Unopened => Outcome::CappedJoin,
-            Unwhole::AtClose => Outcome::CappedWhole,
+            Unwhole::AtClose => Outcome::Unwhole,
         },
         _ => Outcome::Void,
     })
@@ -426,6 +428,7 @@ impl Runner<'_> {
         match outcome {
             Outcome::Ran(verdicts) => verdicts.iter().map(Verdict::word).collect::<Vec<_>>().join(", "),
             Outcome::Void => "void".into(),
+            Outcome::Unwhole => "void, the view not whole as its window closed".into(),
             Outcome::Failed => "failed".into(),
             Outcome::CappedMemory => "capped by memory".into(),
             Outcome::CappedJoin => "capped by the join".into(),
@@ -435,6 +438,20 @@ impl Runner<'_> {
 }
 
 impl Rungs for Runner<'_> {
+    fn reread(&mut self, outcome: &Outcome) -> Result<(), Exit> {
+        let made = self.made.last_mut().expect("the walk rereads a run it made");
+        made.outcome = outcome.clone();
+        writeln!(
+            self.out,
+            "trial {}: rung {}, run {}: {}, the third in a row",
+            self.trial.kind.name(),
+            made.value,
+            made.run,
+            Self::said(outcome)
+        )?;
+        Ok(())
+    }
+
     fn run(&mut self, rung: usize) -> Result<Outcome, Exit> {
         let value = self.trial.rungs[rung];
         let run = u32::try_from(self.made.iter().filter(|made| made.value == value).count() + 1).unwrap_or(u32::MAX);
@@ -507,12 +524,11 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
 
-    /// A void view rung run whose window says only that the view was not whole is the join's cap where
-    /// the window never opened and keeping the view whole's where it closed not whole, and only where
-    /// its gate finds nothing else; another trial's run, a window that is also short, or none, is void,
-    /// and its gate is not asked.
+    /// A void view rung run whose window never opened is the join's cap, and one whose window closed
+    /// not whole is `Unwhole`, each only where its gate finds nothing else. Another trial's run, a
+    /// window that is also short, or none, is void, and its gate is not asked.
     #[test]
-    fn a_void_view_rung_is_capped_by_the_view_only_where_its_window_and_gate_say_so() {
+    fn a_void_view_rung_is_read_as_the_view_only_where_its_window_and_gate_say_so() {
         let window = |tail: &str| {
             Logs::read(&format!(
                 "window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; view 100/100/100 chunks at open, \
@@ -532,7 +548,7 @@ mod tests {
             (outcome, asked)
         };
         assert_eq!(outcome(Kind::View, Some(&unopened), true), (Outcome::CappedJoin, true));
-        assert_eq!(outcome(Kind::View, Some(&at_close), true), (Outcome::CappedWhole, true));
+        assert_eq!(outcome(Kind::View, Some(&at_close), true), (Outcome::Unwhole, true));
         assert_eq!(outcome(Kind::View, Some(&at_close), false), (Outcome::Void, true), "the gate found more");
         assert_eq!(outcome(Kind::View, Some(&short), true), (Outcome::Void, false), "short of its frames too");
         assert_eq!(outcome(Kind::View, Some(&window("")), true), (Outcome::Void, false), "whole: void for the host");

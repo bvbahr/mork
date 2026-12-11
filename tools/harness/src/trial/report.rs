@@ -25,6 +25,7 @@ pub fn outcome_word(outcome: &Outcome) -> &'static str {
     match outcome {
         Outcome::Ran(_) => "ran",
         Outcome::Void => "void",
+        Outcome::Unwhole => "void-unwhole",
         Outcome::Failed => "failed",
         Outcome::CappedMemory => "capped-memory",
         Outcome::CappedJoin => "capped-join",

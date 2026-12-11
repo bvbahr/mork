@@ -68,7 +68,7 @@ fn read_report(file: &Path) -> Result<Value, Exit> {
 
 /// What the trial reports under a folder say of its stamps: those of the rung runs they count, which
 /// must each be there and verify, and those of the runs they do not count as a measurement, which hold
-/// whatever they say: void runs, run again, and runs ended at the memory cap. A failed run counts
+/// whatever they say: void runs, run again, and runs ended at the memory cap (`Outcome::stamp_counted`). A failed run counts
 /// neither way: its stamp, where it left one, is verified as any other under the folder.
 #[derive(Debug, Default, PartialEq)]
 pub struct Evidence {
@@ -92,10 +92,12 @@ pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
     }
     use walk::Outcome;
     // Every outcome but a failure, which counts neither way.
-    let outcomes =
-        [Outcome::Ran(Vec::new()), Outcome::CappedJoin, Outcome::CappedWhole, Outcome::Void, Outcome::CappedMemory];
     let words = |counted: bool| -> Vec<&str> {
-        outcomes.iter().filter(|outcome| outcome.stamp_counted() == counted).map(report::outcome_word).collect()
+        Outcome::ALL
+            .iter()
+            .filter(|outcome| **outcome != Outcome::Failed && outcome.stamp_counted() == counted)
+            .map(report::outcome_word)
+            .collect()
     };
     let (counted, excused) = (words(true), words(false));
     let failed = report::outcome_word(&Outcome::Failed);

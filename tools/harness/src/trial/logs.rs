@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use crate::timing::{TIMINGS, Timing, broken, summary, timing};
 use crate::trial::plan::{Judged, Limit, Plan, Unit};
 
-/// What the `window:` line says, of what is reported, and what voided its run (`Logs::unwhole`).
+/// What the `window:` line says: what is reported of it, and what it says against it (`Logs::unwhole`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     pub frames: u64,
@@ -31,7 +31,7 @@ pub struct Window {
 pub enum Unwhole {
     /// It never opened: the view was not whole in the window's longest wait.
     Unopened,
-    /// It closed with its frames, the view no longer whole.
+    /// It closed with its frames, the view no longer whole (`walk::Outcome::Unwhole`).
     AtClose,
 }
 
