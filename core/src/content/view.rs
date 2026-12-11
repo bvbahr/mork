@@ -176,7 +176,7 @@ impl Content for ViewContent {
                 fog.start_m, fog.end_m
             ));
         }
-        let share = |scale: f32| scale > 0.0 && scale <= 1.0;
+        let share = |value: f32| value > 0.0 && value <= 1.0;
         if !share(fog.to_sky) {
             return Err(format!("fog.to_sky {} is a share outside (0, 1]", fog.to_sky));
         }
@@ -199,7 +199,7 @@ impl Content for ViewContent {
         }
         if !share(light.occluded) || !light.faces.into_iter().all(share) {
             return Err(format!(
-                "light.occluded {} or light.faces {:?} has a scale outside (0, 1]",
+                "light.occluded {} or light.faces {:?} has a share outside (0, 1]",
                 light.occluded, light.faces
             ));
         }

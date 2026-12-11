@@ -44,7 +44,8 @@ Held for the owner's look at the shots (drive-calls/2026-12-11-fog-soften), whic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- The change: `fade` (client/src/sky.h#SKY_GLSL) takes the fog and the distance; its haze, the sky's colour at the place's sky light, turns linearly to the sky's own colour over the fog's last `to_sky` share of its depth, so at the fog's end it is the sky's whatever the sky light; unlit places stay black. The share is content, `view.json`'s `fog.to_sky`, 0.5 in the base set (104–128 m of the shipped 80–128 m fog); every set inherits it, the scaled fogs of the trial, enclosed and glow-cave-day sets included. Terrain and actors build the fog's uniform alike (`fog_of`).
+- The change: `fade` (client/src/sky.h#SKY_GLSL) takes the fog and the distance; its haze, the sky's colour at the place's sky light, turns linearly to the sky's own colour over the fog's last `to_sky` share of its depth, so at the fog's end it is the sky's whatever the sky light; unlit places stay black, and the turn ramps in below level 1, as `sky_lit`'s floor does, so a blend toward an unlit place stays continuous. The share is content, `view.json`'s `fog.to_sky`, 0.5 in the base set (104–128 m of the shipped 80–128 m fog); the trial and enclosed sets inherit it with their scaled fogs; glow-cave-day pins 0.05, so its tunnel walls still show the darkening alone. Terrain and actors build the fog's uniform alike (`fog_of`).
+- The review (pi, through the lead): no Must; S1–S4 and N2–N4 fixed in the review commit; N1 does not apply, as no test reads the view settings. After them `env -u MORK_OUT mise run check` passes (29 s of 60) and `mise run test` passes (118 s of 151, unmeasured).
 - Cost, argued: per terrain and actor fragment, a subtract, a divide, a clamp and a mix more; no read, no branch, no further `pow` (the one the haze had stays). Against a fragment that evaluates the light curve and, under carried lights, up to nine grid reads per light, that is below what a frame run resolves; the frame runs below are a sanity check, not a measurement.
 - `env -u MORK_OUT mise run check` passes (39 s of 60); `mise run test` passes (107 s of 151, unmeasured).
 - The standing frame run on the reference machine (powersave; the run lock held; others 0.5 and 0.1 % of the CPU), one run each, the base 88cc3781 then be1f8f42, both exit 0. Shots in drive-calls/2026-12-11-fog-soften (dert shelf): {horizon,near,far,cave}-before.png, -after.png, -changed.png (every pixel that differs at all), and marked-before.png, marked-after.png, the owner's marked crop of the horizon view (drive-calls/2026-12-11-terrain-cull/owner-marked.png's frame).
@@ -59,10 +60,9 @@ Held for the owner's look at the shots (drive-calls/2026-12-11-fog-soften), whic
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: D-UHPLHWSKSBGO7K5L amended (the lead, on main): over the fog's last stretch, a content share, the haze turns to the sky's own colour whatever the sky light, so the view's end melts into the sky; its Consequences' "ends darker than the sky at the fog's end" no longer holds, and a lit place no sky light reaches hazes toward the sky over that stretch too
-- [ ] learning: L-5GIKIV5HAOJP4F54's observation is answered by this change; the lead updates or retires it on main
+- [x] decision: D-UHPLHWSKSBGO7K5L amended: over the fog's last stretch, a content share, the colour turns to the sky's whatever the sky light, and a lit place no sky light reaches turns toward the sky there too. → amended on this branch (the lead's review, S4)
+- [x] learning: L-5GIKIV5HAOJP4F54's observation is answered by this change → marked resolved on this branch; slice/night DESIGN's "Fog in caves" item updated with it
 - [ ] perf: fog's last stretch adds a subtract, a divide, a clamp and a mix per terrain and actor fragment, no read or `pow`; argued trivial, and one frame run each side on the reference machine keeps GPU, terrain and actors p99 in the base's bucket, means within 20 µs (Evidence). No gap.
-- [ ] backlog: glow-cave-day and the enclosed sets inherit `to_sky` with their scaled fogs, so glow-cave-day's tunnel walls past 8 m of its 2–14 m fog now haze toward the sky; if that set is to keep showing the darkening alone, it sets its own `to_sky`
 - [ ] backlog: the floating crown in the owner's marked view stands out by the fog's distance ramp, not by sky light; if the owner wants it softened too, that is the fog's curve or distances, another call
 
 ## Log
@@ -70,3 +70,4 @@ Held for the owner's look at the shots (drive-calls/2026-12-11-fog-soften), whic
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the base's frame run on the reference machine (88cc3781); fog's last stretch turns to the sky's colour, `fog.to_sky` 0.5
 - 2026-12-11 the change's frame run on the reference machine; shots on the shelf, held for the owner's look
+- 2026-12-11 pi's review through the lead: no Must; the Shoulds and Nits fixed, the decision, the learning and slice/night's DESIGN amended

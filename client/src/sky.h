@@ -12,8 +12,8 @@
 /* The sky of a frame (`MorkView::sky`) as the world's shaders take it: one uniform block, set each
    frame, beside each pass's own, so the time of day moves the picture with no other upload. */
 typedef struct SkyUniforms {
-    /* The sky's colour, sRGB, which fog fades lit places toward by their sky light (`fade`,
-       D-UHPLHWSKSBGO7K5L); and sky light's share of the brightest level, from the sky's level
+    /* The sky's colour, sRGB, which fog fades lit places toward by their sky light short of its last
+       stretch, and whatever their sky light over it (`fade`, D-UHPLHWSKSBGO7K5L); and sky light's share of the brightest level, from the sky's level
        unrounded, so the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP). */
     float sky[4];
     /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows;
@@ -29,7 +29,7 @@ typedef struct LightCurve {
 
 /* The fog as `fade` below takes it: where it starts and where it hides everything, in metres from
    the eye, and the last share of its depth over which its haze turns to the sky's own colour; the
-   fourth is free. */
+   fourth is free. view.rs validates both divisors `fade` takes from it: the depth, and the share. */
 typedef struct Fog {
     float fog[4];
 } Fog;
@@ -44,13 +44,14 @@ typedef struct Fog {
    its share of the brightest level raised to the curve's exponent, so the dimmest lit level fades to
    level 0, no light at all, black, day or night, by a step no larger than the others; and how fog
    `fog` (Fog) fades what a light level of `level` drew at a place of sky light `sky_light_level`,
-   `distance` metres from the eye: lit, toward the sky's colour as bright as that sky light is drawn
-   under a full sky, so that open ground fades to the sky at any hour, the sky's colour carrying the
-   hour, and a lit place no sky light reaches fades into the dark around it, not into a haze of the
-   sky underground; over the fog's last stretch that haze turns to the sky's own colour whatever the
-   sky light, so that where the view ends, terrain the sky only partly reaches melts into the sky
-   rather than outlining the edge; unlit, to black, so that no light is ever drawn as anything but
-   black. */
+   `metres` from the eye: lit, toward the sky's colour as bright as that sky light is drawn under a
+   full sky, so that open ground fades to the sky at any hour, the sky's colour carrying the hour,
+   and a lit place no sky light reaches fades into the dark around it, not into a haze of the sky
+   underground; over the fog's last stretch that haze turns to the sky's own colour whatever the sky
+   light, so that where the view ends, terrain the sky only partly reaches melts into the sky rather
+   than outlining the edge, the turn ramping in below level 1 so that a blend toward an unlit place
+   fades to black rather than stepping; unlit, to black, so that no light is ever drawn as anything
+   but black. */
 #define SKY_GLSL                                                                                                       \
     "const float GAMMA = " SKY_VALUE(SKY_GAMMA) ";\n"                                                                  \
     "uniform vec4 sky;\n"                                                                                              \
@@ -61,9 +62,9 @@ typedef struct Fog {
     "float brightness(vec4 curve, float level) {\n"                                                                    \
     "  return level > 0.0 ? pow(min(level / curve.z, 1.0), curve.x) : 0.0;\n"                                         \
     "}\n"                                                                                                              \
-    "vec3 fade(vec4 curve, vec4 fog, vec3 drawn, float level, float sky_light_level, float distance) {\n"            \
-    "  float fogged = clamp((distance - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                       \
-    "  float skyward = clamp(1.0 - (1.0 - fogged) / fog.z, 0.0, 1.0);\n"                                              \
+    "vec3 fade(vec4 curve, vec4 fog, vec3 drawn, float level, float sky_light_level, float metres) {\n"              \
+    "  float fogged = clamp((metres - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                         \
+    "  float skyward = clamp(1.0 - (1.0 - fogged) / fog.z, 0.0, 1.0) * min(level, 1.0);\n"                            \
     "  vec3 haze = sky.rgb * mix(pow(brightness(curve, sky_light_level), 1.0 / GAMMA), 1.0, skyward);\n"              \
     "  return level > 0.0 ? mix(drawn, haze, fogged) : vec3(0.0);\n"                                                  \
     "}\n"
