@@ -14,7 +14,8 @@
 #                            or bisect
 #   MORK_SCENARIOS_CONFIRMS  the id of the run a recorded one runs again to confirm, if any
 # A store in a git repository gets a commit of what changed, pushed, as the shelf it lives in is kept
-# in sync with its origin; a push that fails is said and left for the next (shelf.sh). A recorded entry is
+# in sync with its origin; a push that fails is said and left for the next, and a store in no repository
+# of its own is kept uncommitted, which is said (shelf.sh). A recorded entry is
 # committed whether or not its comparison then succeeds, so the store keeps every run it was given,
 # and one left uncompared is owed its comparison (`harness scenarios due`).
 set -euo pipefail

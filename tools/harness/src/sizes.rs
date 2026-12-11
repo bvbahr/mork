@@ -537,6 +537,8 @@ mod tests {
         let provenance_file = unpacked.join("mork-bundle-0123456789/provenance");
         write(&provenance_file, b"commit HEAD\nchanges clean\nname 0123456789\n");
         refused(&archive, &unpacked, "no commit's hash");
+        write(&provenance_file, provenance("clean", "9876543210").as_bytes());
+        refused(&archive, &unpacked, "is not named mork-bundle-9876543210, as its provenance names it");
         write(&provenance_file, provenance("clean", "0123456789").as_bytes());
         let renamed = work.join("mork-bundle-other.tar.gz");
         fs::rename(&archive, &renamed).unwrap();

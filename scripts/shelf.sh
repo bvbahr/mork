@@ -6,8 +6,9 @@
 # shelf_keep <store> <path in the store> <message> <who>: commits the store's <path> with the message,
 # and pushes it. A change that leaves the path as committed makes no commit, and a push that fails is
 # said, as <who>, and left for the next. A store in no repository of its own, which is in none, or is
-# in this checkout (a folder under its build folder), or one git refuses (another user's, unless git
-# is told it is safe), is not committed, and that is said.
+# in this checkout (a folder under its build folder; another checkout's is not told apart, and no
+# default store lies in one), or one git refuses (another user's, unless git is told it is safe), is
+# not committed, and that is said.
 shelf_keep() {
     local store=$1 path=$2 message=$3 who=$4 top
     if ! top=$(git -C "$store" rev-parse --show-toplevel 2> /dev/null) \
