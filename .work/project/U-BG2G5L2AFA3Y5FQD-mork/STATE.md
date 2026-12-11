@@ -354,3 +354,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 review 36: overarching review of 49fa6f2b..6fba6059 (0 Must, 5 Should, 4 Nit; review-overarching-2026-12-11b.md); finding 1 goes to task/suite-stamp, the rest to fix/review-36; no measured suite run exists between review 35's and suite-stamp's first on the measuring host
 - 2026-12-11 drive: fix/review-36 merged (findings 1 in part, 3, 4, 5, 6, 8; review 35's finding 7); test passed unmeasured (92 s); the owner's calls (findings 7, 9) and the suite's budget on drive-calls/2026-12-11-review-36
 - 2026-12-11 drive: task/suite-stamp merged: mise run suite-measure runs the suite on the measuring host; first counted run 131 s of 120
+- 2026-12-11 owner (sheet review-36, rerank-route): direct (D-DIFJIZBEBYFBX2NZ). The pending ranks of D-WBK5FRXWG7ZVCJJW, D-GFA2WEPZTFD5MWA7, D-NBONQOCRU2UWE2FN and D-6APLHSJFZUOZ2F3A are the next overarching review's to apply

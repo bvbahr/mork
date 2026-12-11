@@ -11,7 +11,7 @@ success_criteria:
   - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its hang guards and its lower bounds on timers the code owns'
   - A measured scenario run exists (one command), runs the shared scenarios on the reference machine under the measurement lock, judges them against their budgets, records machine, load and code, and compares with the previous run; one run of it on the reference machine is in Evidence
   - The suite's output names its slowest tests and how its time changed against main, so growth shows at each merge; AGENTS.md states the rule for adding tests and the overarching review checks it
-  - Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the final suite's 120 s is judged by task/suite-stamp's first measured run of main on the measuring host (D-P3OJF4OCK3VFPXCE) after this slice's merges.
+  - Implementation reviewed by a fresh reviewer, its Must and Should findings fixed; CI green; three whole-suite runs on the build host under other sessions' load pass with no rerun; the final suite's budget is judged by task/suite-stamp's first measured run of main on the measuring host (D-P3OJF4OCK3VFPXCE) after this slice's merges.
 ---
 
 # slice/test-shape
@@ -30,7 +30,7 @@ In:
 - AGENTS.md's rule for adding a test, and the overarching review's check of it.
 
 Out:
-- The suite's 120 s judgement on the measuring host (task/suite-stamp, D-P3OJF4OCK3VFPXCE).
+- The suite's budget judgement on the measuring host (task/suite-stamp, D-P3OJF4OCK3VFPXCE).
 - The trials' walks (slice/limits).
 - New budgets: these stay the owner's, in D-CBCY4M2MH23FPM7A.
 - A stepped sim clock for tests (DESIGN.md, Alternatives).
@@ -40,7 +40,7 @@ What is already true, and must stay true:
 - Budgets are D-CBCY4M2MH23FPM7A's, judged on the reference machine (D-RU5OXNOXJ2EKDEIZ), which builds nothing.
 - Measured runs go through budget.sh's gate and are void under load (D-V5L3RY3OGNJDL3DT).
 - Every test runs in its own process (D-LBWFFPODJ6TRMWGB).
-- The whole suite gets 120 s, judged on the measuring host (D-4DCUEZRCVRYPM5K4, D-P3OJF4OCK3VFPXCE).
+- The whole suite gets 151 s, judged on the measuring host (D-4DCUEZRCVRYPM5K4, D-P3OJF4OCK3VFPXCE).
 
 Resources: deploy, bundle-run, the harness's stamp, verdict and trial code, which this slice reuses rather than replaces.
 

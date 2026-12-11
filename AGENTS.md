@@ -92,7 +92,8 @@ It checks:
 1. code against records: accepted decisions still hold and their refs point at the code that carries them; no code
    acts against or outside a decision; learnings still true; every cornerstone (`importance: cornerstone`) read in full
    and the code checked against it, and each decision's importance checked against what now rests on it (a local
-   decision several units now lean on is re-ranked; a change to a cornerstone is a call for the owner)
+   decision several units now lean on is raised to structural by the review itself and listed in its report; lowering
+   or removing a rank, and every cornerstone move, are the owner's calls; D-DIFJIZBEBYFBX2NZ)
 2. records against each other: contradicting or silently superseded decisions; backlog items stale, done or duplicated
 3. code against itself: the codebase is homogeneous: the same term for the same thing everywhere (code, comments, docs,
    content), one way of doing one thing, patterns that diverged between slices, shortcuts that became tech debt

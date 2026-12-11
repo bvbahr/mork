@@ -25,5 +25,5 @@ A judgement needs a machine whose load is not the agents' own. On the build host
 
 ## Consequences
 - The measuring host needs a checkout and the toolchain, and ssh access from the build host, set up by the owner.
-- Its first counted run is the suite's new baseline, and the 120 s budget is reviewed against it (owner, keep-then-review).
+- Its first counted run is the suite's new baseline, and the 120 s budget is reviewed against it (owner, keep-then-review); the review set 151 s (D-4DCUEZRCVRYPM5K4).
 - Suite times from different hosts are not compared (D-RU5OXNOXJ2EKDEIZ).
