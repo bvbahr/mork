@@ -211,7 +211,7 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
 static void init(void)
 {
     /* What the window and its graphics context took, apart from the rest of the first frame. First in
-       init, as the first-frame budget leaves out only what lies before it and after launch-to-main-end
+       init, as the first-frame budget leaves out the span from launch-to-main-end to here
        (tools/harness/src/trial/logs.rs own_first_frame). */
     report_launch_mark("launch-to-init");
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
@@ -1304,7 +1304,8 @@ sapp_desc sokol_main(int argc, char *argv[])
     }
     app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;
     /* From here to launch-to-init is sokol's: the window and the graphics context, whose making waits
-       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). */
+       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). Last in sokol_main, as the first-frame budget
+       leaves that span out. */
     report_launch_mark("launch-to-main-end");
     return (sapp_desc){
         .init_cb = init,

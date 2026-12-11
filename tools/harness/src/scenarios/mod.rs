@@ -392,7 +392,7 @@ pub fn markdown(report: &Value) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::trial::logs::tests::{REFERENCE_LAUNCH, client_log, reference_launch_woken_late};
+    use crate::trial::logs::tests::{LAUNCH, REFERENCE_LAUNCH, client_log, reference_launch_woken_late};
 
     pub fn plan() -> Plan {
         Plan::parse(
@@ -513,26 +513,6 @@ pub mod tests {
                 said: "3.097e+06 us over its 3000000 us".into()
             }]
         );
-    }
-
-    /// A GPU that wakes for longer than the whole budget fails nothing: the reference machine's launch
-    /// marks, its wake stretched to 20 s.
-    #[test]
-    fn a_first_frame_holds_however_long_the_gpu_takes_to_wake() {
-        let frame = |launch: &str| {
-            let rest: String = client_log(12_500, 300, "200 bytes")
-                .lines()
-                .filter(|line| !line.starts_with("mark launch-to-"))
-                .map(|line| format!("{line}\n"))
-                .collect();
-            launch.to_owned() + &rest
-        };
-        for launch in [REFERENCE_LAUNCH, &reference_launch_woken_late()] {
-            let judged = judged_logs(&world_log(500, 0, 80), &frame(launch)).unwrap();
-            assert_eq!(judged.breaches, [], "{launch}");
-            let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
-            assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 98_785.0, "{launch}");
-        }
 
         let broke = judged_logs(&world_log(8001, 1, 257), &client_log(14_001, 300, "1001 bytes")).unwrap();
         let broke: Vec<(&str, &str)> = broke.breaches.iter().map(|b| (b.kpi.as_str(), b.figure.as_str())).collect();
@@ -547,6 +527,19 @@ pub mod tests {
             ],
             "one missed tick breaks its budget of none"
         );
+    }
+
+    /// A GPU that wakes for longer than the whole budget fails nothing: the reference machine's launch
+    /// marks, its wake stretched to 20 s.
+    #[test]
+    fn a_first_frame_holds_however_long_the_gpu_takes_to_wake() {
+        for launch in [REFERENCE_LAUNCH, &reference_launch_woken_late()] {
+            let frame = client_log(12_500, 300, "200 bytes").replace(LAUNCH, launch);
+            let judged = judged_logs(&world_log(500, 0, 80), &frame).unwrap();
+            assert_eq!(judged.breaches, [], "{launch}");
+            let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
+            assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 98_785.0, "{launch}");
+        }
     }
 
     #[test]
