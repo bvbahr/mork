@@ -118,7 +118,7 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                appends the archive's sizes, packed, unpacked and by part, as one JSON
                                line keyed to the commit its provenance names, to <store>/sizes.jsonl,
                                unless that archive is recorded there already
-  profile <file>              reads a play profile, which the client writes to profiles/ in its player
+  profile <file>               reads a play profile, which the client writes to profiles/ in its player
                                folder: what made it, that it is no measurement, and the frames that
                                stood out, with their systems and heap counts; fails on a line that does
                                not read as its kind or a column it does not know

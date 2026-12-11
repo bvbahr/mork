@@ -121,7 +121,8 @@ fn elf_debug(file: &Path) -> Result<Option<u64>, Exit> {
     }
     let table = field(&header, 0x28, 8);
     let (width, count, names) = (field(&header, 0x3a, 2), field(&header, 0x3c, 2), field(&header, 0x3e, 2));
-    if table == 0 {
+    // With no section table, or no table of section names, no section can be told for debug info.
+    if table == 0 || names == 0 {
         return Ok(Some(0));
     }
     // A count of 0, or the name table's index 0xffff, would put them in the first section (extended
@@ -134,8 +135,14 @@ fn elf_debug(file: &Path) -> Result<Option<u64>, Exit> {
     elf.read_exact_at(&mut sections, table).map_err(unreadable)?;
     let section = |index: usize| &sections[index * SECTION..(index + 1) * SECTION];
     let names = section(usize::try_from(names).map_err(|_| malformed())?);
-    let mut text = vec![0; usize::try_from(field(names, 0x20, 8)).map_err(|_| malformed())?];
-    elf.read_exact_at(&mut text, field(names, 0x18, 8)).map_err(unreadable)?;
+    // The name table's size is the file's word, so it is held to the file's length before it is read.
+    let (at, size) = (field(names, 0x18, 8), field(names, 0x20, 8));
+    let length = elf.metadata().map_err(unreadable)?.len();
+    if at.checked_add(size).is_none_or(|end| end > length) {
+        return Err(malformed());
+    }
+    let mut text = vec![0; usize::try_from(size).map_err(|_| malformed())?];
+    elf.read_exact_at(&mut text, at).map_err(unreadable)?;
     let mut debug = 0;
     for index in 0..count {
         let header = section(index);
@@ -192,10 +199,10 @@ fn measure(kind: Kind, root: &Path) -> Result<Measured, Exit> {
     Ok(measured)
 }
 
-/// The line for the archive, unpacked into `unpacked`: a bundle's folder there is named as the archive
-/// is, a results archive's tree is all of it. Its commit, name and cleanliness come from the provenance
-/// the archive holds, its date from `date_of` the commit; a bundle's host is the one recording it, a
-/// results archive's the one its name gives (`trials-<host>-<name>`).
+/// The line for the archive, unpacked into `unpacked`: a bundle unpacks to one folder named as its
+/// archive is, a results archive's tree is all of it. Its commit, name and cleanliness come from the
+/// provenance the archive holds, its date from `date_of` the commit; a bundle's host is the one
+/// recording it, a results archive's the trial's, which its name gives (`trials-<host>-<name>`).
 fn describe(
     kind: Kind,
     archive: &Path,
@@ -211,6 +218,9 @@ fn describe(
         Kind::Bundle => unpacked.join(stem),
         Kind::Results => unpacked.to_path_buf(),
     };
+    if !root.is_dir() {
+        return Err(fail(format!("{file_name} does not unpack to a folder of its own name, {stem}, as a bundle does")));
+    }
     let provenance = root.join("provenance");
     if !provenance.is_file() {
         return Err(fail(format!(
@@ -218,15 +228,25 @@ fn describe(
         )));
     }
     let provenance = provenance.to_string_lossy();
-    let (commit, changes, name) =
-        (stamp::part(&provenance, "commit")?, stamp::part(&provenance, "changes")?, stamp::part(&provenance, "name")?);
+    let part = |part: &str| {
+        stamp::part(&provenance, part).map_err(|_| fail(format!("{file_name}'s provenance has no '{part}'")))
+    };
+    let (commit, changes, name) = (part("commit")?, part("changes")?, part("name")?);
+    if commit.len() != 40 || !commit.chars().all(|digit| digit.is_ascii_hexdigit()) {
+        return Err(fail(format!("{file_name}'s provenance names the commit '{commit}', which is no commit's hash")));
+    }
     if changes != "clean" {
         return Err(fail(format!(
             "{file_name} was built from uncommitted changes ({name}), so its sizes are no commit's and are not recorded"
         )));
     }
     let host = match kind {
-        Kind::Bundle if stem == format!("mork-bundle-{name}") => host.to_owned(),
+        Kind::Bundle => {
+            if stem != format!("mork-bundle-{name}") {
+                return Err(fail(format!("{file_name} is not named mork-bundle-{name}, as its provenance names it")));
+            }
+            host.to_owned()
+        }
         Kind::Results => stem
             .strip_prefix("trials-")
             .and_then(|rest| rest.strip_suffix(&format!("-{name}")))
@@ -235,9 +255,6 @@ fn describe(
             .ok_or_else(|| {
                 fail(format!("{file_name} is not named trials-<host>-{name}, as its provenance names it"))
             })?,
-        Kind::Bundle => {
-            return Err(fail(format!("{file_name} is not named mork-bundle-{name}, as its provenance names it")));
-        }
     };
     let measured = measure(kind, &root)?;
     let packed =
@@ -289,6 +306,10 @@ fn append(store: &Path, line: &Value) -> Result<bool, Exit> {
     file.lock()?;
     let mut text = String::new();
     file.read_to_string(&mut text)?;
+    // A last line cut short, or edited by hand without its newline, would take the new line onto it.
+    if !text.is_empty() && !text.ends_with('\n') {
+        return Err(fail(format!("{} does not end in a whole line; mend its last line first", path.display())));
+    }
     let key = |line: &Value| -> Value {
         let kind = line["kind"].as_str().and_then(|kind| Kind::parse(kind).ok());
         kind.map_or(Value::Null, |kind| kind.key().iter().map(|field| line[*field].clone()).collect())
@@ -316,7 +337,7 @@ fn megabytes(bytes: u64) -> String {
 pub fn record(root: &Path, kind: Kind, archive: &Path, unpacked: &Path, store: &Path, out: &mut dyn Write) -> Done {
     let date_of = |commit: &str| {
         identity::read(
-            identity::git(root).args(["show", "-s", "--format=%cI", commit]),
+            identity::git(root).args(["show", "-s", "--format=%cI", &format!("{commit}^{{commit}}")]),
             &format!("the date of {commit} is not in this checkout's history; fetch it"),
         )
     };
@@ -434,6 +455,17 @@ mod tests {
         narrow[4] = 1;
         write(&work.join("narrow"), &narrow);
         assert!(elf_debug(&work.join("narrow")).is_err());
+        // No table of section names: no section can be told for debug info.
+        let mut unnamed = elf(10, 10);
+        unnamed[0x3e] = 0;
+        write(&work.join("unnamed"), &unnamed);
+        assert_eq!(elf_debug(&work.join("unnamed")).unwrap(), Some(0));
+        // A table of names that would run past the file's end is refused, not read.
+        let mut overlong = elf(10, 10);
+        let names = usize::try_from(field(&overlong, 0x28, 8)).unwrap() + 64;
+        overlong[names + 0x20..names + 0x28].copy_from_slice(&u64::MAX.to_le_bytes());
+        write(&work.join("overlong"), &overlong);
+        assert!(elf_debug(&work.join("overlong")).is_err());
     }
 
     /// A bundle's parts sum to its unpacked size: the ELF files are its binaries, with their debug
@@ -467,7 +499,7 @@ mod tests {
     #[test]
     fn a_results_line_holds_its_shots_its_trials_and_its_host() {
         let work = work("sizes-results");
-        let archive = work.join("trials-rob1-0123456789.tar.gz");
+        let archive = work.join("trials-tester-0123456789.tar.gz");
         write(&archive, &[0; 99]);
         let unpacked = work.join("unpacked");
         write(&unpacked.join("trials/view/rungs/24-1/far.png"), &[0; 500]);
@@ -476,14 +508,14 @@ mod tests {
         write(&unpacked.join("provenance"), provenance("clean", "0123456789").as_bytes());
         let line = describe(Kind::Results, &archive, &unpacked, "recorder", date()).unwrap();
         let other = 100 + u64::try_from(provenance("clean", "0123456789").len()).unwrap();
-        assert_eq!(line["host"], "rob1");
+        assert_eq!(line["host"], "tester");
         assert_eq!(line["trials"], json!(["actors", "view"]));
         assert_eq!(line["parts"], json!({ "other": other, "shots": 500 }));
         assert_eq!(line["unpacked"], 500 + other);
         assert_eq!(line["packed"], 99);
         assert!(line.get("debug").is_none());
 
-        let misnamed = work.join("trials-rob1-9876543210.tar.gz");
+        let misnamed = work.join("trials-tester-9876543210.tar.gz");
         write(&misnamed, &[0; 1]);
         assert!(describe(Kind::Results, &misnamed, &unpacked, "recorder", date()).is_err());
         fs::remove_file(unpacked.join("provenance")).unwrap();
@@ -491,18 +523,24 @@ mod tests {
         assert!(said.contains("holds no provenance"), "{said}");
     }
 
-    /// A bundle of uncommitted changes, or one not named as its provenance names it, is refused.
+    /// A bundle of uncommitted changes, one whose provenance names no commit's hash, and one whose
+    /// archive was renamed, so that it no longer unpacks to a folder of its name, are refused.
     #[test]
     fn a_bundle_that_is_no_commits_is_refused() {
         let work = work("sizes-refused");
+        let refused = |archive: &Path, unpacked: &Path, why: &str| {
+            let said = describe(Kind::Bundle, archive, unpacked, "builder", date()).unwrap_err().said.unwrap();
+            assert!(said.contains(why), "{said}");
+        };
         let (archive, unpacked) = bundle(&work, "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
-        let said = describe(Kind::Bundle, &archive, &unpacked, "builder", date()).unwrap_err().said.unwrap();
-        assert!(said.contains("uncommitted changes"), "{said}");
+        refused(&archive, &unpacked, "uncommitted changes");
+        let provenance_file = unpacked.join("mork-bundle-0123456789/provenance");
+        write(&provenance_file, b"commit HEAD\nchanges clean\nname 0123456789\n");
+        refused(&archive, &unpacked, "no commit's hash");
+        write(&provenance_file, provenance("clean", "0123456789").as_bytes());
         let renamed = work.join("mork-bundle-other.tar.gz");
         fs::rename(&archive, &renamed).unwrap();
-        fs::rename(unpacked.join("mork-bundle-0123456789"), unpacked.join("mork-bundle-other")).unwrap();
-        write(&unpacked.join("mork-bundle-other/provenance"), provenance("clean", "0123456789").as_bytes());
-        assert!(describe(Kind::Bundle, &renamed, &unpacked, "builder", date()).is_err());
+        refused(&renamed, &unpacked, "does not unpack to a folder of its own name");
     }
 
     /// A line is added once per key: a bundle per commit, results per commit, host and trials; the
@@ -517,9 +555,9 @@ mod tests {
         assert!(append(&store, &bundle("a", 1)).unwrap());
         assert!(!append(&store, &bundle("a", 2)).unwrap());
         assert!(append(&store, &bundle("b", 1)).unwrap());
-        assert!(append(&store, &results("rob1", &["view"])).unwrap());
-        assert!(!append(&store, &results("rob1", &["view"])).unwrap());
-        assert!(append(&store, &results("rob1", &["actors", "view"])).unwrap());
+        assert!(append(&store, &results("tester", &["view"])).unwrap());
+        assert!(!append(&store, &results("tester", &["view"])).unwrap());
+        assert!(append(&store, &results("tester", &["actors", "view"])).unwrap());
         assert!(append(&store, &results("owner", &["view"])).unwrap());
         let text = fs::read_to_string(store.join(LINES)).unwrap();
         let lines: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
@@ -532,6 +570,9 @@ mod tests {
         fs::write(store.join(LINES), "{\"kind\":\"bundle\"}\nnot json\n").unwrap();
         let said = append(&store, &bundle("c", 1)).unwrap_err().said.unwrap();
         assert!(said.contains("line 2 is not JSON"), "{said}");
+        fs::write(store.join(LINES), "{\"kind\":\"bundle\"}").unwrap();
+        let said = append(&store, &bundle("c", 1)).unwrap_err().said.unwrap();
+        assert!(said.contains("does not end in a whole line"), "{said}");
     }
 
     #[test]

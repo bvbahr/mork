@@ -40,15 +40,18 @@ A line, keys in sorted order:
 
 - `date` is the commit's committer date, not the day of recording, so the file reads as the history it
   traces even where a gap was filled later; the order a bisect follows is git's, from `commit`.
-- `host`: for a bundle the host that built and recorded it; for results the trial's host, the one its
+- `host`: for a bundle the host recording it, which for `mise run sizes` is the one that built it, and
+  for a gap filled from an archive the one recording it; for results the trial's host, the one its
   archive's name gives (`trials-<host>-<name>.tar.gz`).
 - `schema` says which form of the line this is, so a reader of the file years on can tell; a change of
   form bumps it, and the writer is the one place that knows it.
 
 The shelf is a git repository shared between users: the line is appended under an exclusive lock on the
-file, and the file, when new, is made writable by the shelf's group. The change is committed in the
-shelf and pushed, the way scenarios-store.sh keeps its store (now `shelf_keep` in scripts/shelf.sh, which
-both use).
+file, and the file, when new, is made writable by the shelf's group; a file whose last line is cut short
+is refused rather than appended to. The change is committed in the shelf and pushed, the way
+scenarios-store.sh keeps its store (now `shelf_keep` in scripts/shelf.sh, which both use); a store in no
+repository of its own (none, or the checkout's own, as a test's store under the build folder is on CI)
+is not committed, and that is said.
 
 ## When
 
@@ -75,6 +78,11 @@ bisect walks.
 Recording is idempotent on the line's key: a bundle by `commit`; results by `commit`, `host` and
 `trials`. A second recording of either adds nothing and says so. A bundle built from uncommitted
 changes is refused, as its sizes are no commit's.
+
+So for results the first measurement of a set of trials on a machine stands: a trial run again into the
+same archive is the same measurement made over, not a new point of the trend. An archive that gained a
+trial is a new line beside the earlier one; a reader takes, for a commit and a host, the line with the
+most trials.
 
 ## Backfill and gaps
 
