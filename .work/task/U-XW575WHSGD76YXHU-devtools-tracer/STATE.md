@@ -39,7 +39,7 @@ Out:
 - AGENTS.md, Adding a test: the step's behaviour is tested in its module; grant and denial extend the walk scenarios' servers rather than start new ones.
 
 ## Next
-A pi review of the branch and its fixes; check and test again on the tip; then the lead's finalize. The client half waits on the owner's `panel-home` answer (Scope, Out).
+The client half: the devtools panel as a Luau screen on the existing UI path (the owner, panel-home = luau-screen, drive-calls/2026-12-11-devtools), F12 opening it, flight and noclip toggled from the keyboard, the not-granted state shown; then the shots and the owner in play (slice/devtools' criteria). The Harvest stays for the task's finalize.
 
 ## Evidence
 - Core step (criterion 1): a flier is never grounded, so the flag does not flicker as it rests on a floor; `core/src/movement.rs` module tests `a_flier_rises_hangs_and_sinks_at_its_climb_speed_and_keeps_its_mode`, `a_ceiling_stops_a_flier_rising`, `a_flier_moves_across_at_its_flight_speed_and_a_wall_stops_it_and_it_slides_along_it`, `a_flier_does_not_step_onto_a_ledge_and_a_walker_of_a_kind_with_no_flight_walks`, and the determinism test stepping a flier too.
@@ -67,3 +67,4 @@ A pi review of the branch and its fixes; check and test again on the tip; then t
 - 2026-12-11 the server and core half built: the step, the content, the wire, the C API, the grant and the scenario phases
 - 2026-12-11 pi review of 6749a348: 0 Must, 5 Should, 8 Nit; fixed but the view's default admission and the protocol sources gap
 - 2026-12-11 the lead's review: MERGE; its S1 (admissions named by value in the wire test) and nits folded in; the mode-bits decision is the lead's to record at merge
+- 2026-12-11 the server and core half merged to main as 6d0b76bf (branch CI 48806321132 on 64f517c2; check and the suite at the merge, 89 s of 151)
