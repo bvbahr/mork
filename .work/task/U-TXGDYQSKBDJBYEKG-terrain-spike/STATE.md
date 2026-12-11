@@ -1,6 +1,5 @@
 ---
-phase: execute
-awaiting: owner
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -8,8 +7,6 @@ owner:
 created: 2026-12-11
 success_criteria:
   - The terrain step's timing is split so a run names which part of a frame's terrain step spiked (pages copied, the pump's completions, or other)
-  - That part is bounded per frame, with the bound's reason in the code
-  - Three judged runs on the reference machine keep terrain's system.max under 3 ms, and terrain's GPU and the frame's p99 are no worse than the merge base's
   - mise run check and mise run test pass
 ---
 
@@ -29,7 +26,6 @@ The terrain step is one system under `system.max` (D-CBCY4M2MH23FPM7A); its part
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Awaiting the owner: how to meet 3 ms with the cull as the cost (sheet drive-calls/2026-12-11-terrain-cull, question cull). The spike is the cull, not the pages copied or the pump (Evidence), and the cull has no per-frame bound short of drawing less. A bound on it is a visible change or the view distance's pages, the owner's; a cheaper cull (testing chunks or blocks of chunks, not pages) is a design change to the terrain renderer, for the lead to scope. Criteria 2 and 3 wait on that call.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -66,11 +62,11 @@ Awaiting the owner: how to meet 3 ms with the cull as the cost (sheet drive-call
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: the terrain step's CPU is its cull, not its pages: `list_seen` walks every live page every frame, and its cost grows faster than the pages: on the reference machine about 30 µs a thousand at the median frame's 11,500 pages, about 90 at the 128 m view distance's wide views' 22,115, about 2 ms at p99; the pages copied stay under 160 µs, as the pump's completions bound them. Refs: client/src/terrain.c#list_seen, capi/src/timings.rs.
-- [ ] backlog (perf), into B-CTMK6BEQ2XTF4SEV (cull by chunk, already filed; review 37 noted this unit's figures on it): a cheaper terrain cull, so the terrain step keeps under 3 ms with room: the cull's work is every live page each frame, which nothing bounds below the view distance's pages. Candidates: test chunks, or blocks of chunks, rather than pages, which needs the live pages grouped by chunk (the core's live list mostly is, 13,600 changes of chunk along 22,115 pages in 12,256 chunks). Evidence in this unit's STATE.
-- [ ] backlog: rename the `terrain-upload` timing (`terrain-step`, say): it times the whole step, nearly all of it the cull, while `terrain-pages` times the C `terrain_upload`. The budget names it, so the rename moves `trials.json` and the baselines with it.
-- [ ] perf: done: the terrain step timed in parts, which names its cull as the spike; five merge-base runs and four split runs on the reference machine, the last four taken in turn: the split costs no frame time they show, the batches' 11 % frame p99 gap (2,592..2,719 against 2,944..3,071) being the machine between them. Not done: a bound or a cheaper cull (Next). Gap: `system.max` on terrain-upload at 2,088 to 3,133 µs against 3 ms.
-- [ ] process: /scratch on the build host filled (243 MB free) and a deploy failed writing its bundle; `mise run prune-builds --remove` freed 70 GB of builds whose checkouts were gone. The prune runs only at integrate, so a run of dead worktrees fills the disk between merges.
+- [x] learning (L-HG74MGKXZUORH7OS): the terrain step's CPU is its cull, not its pages: `list_seen` walks every live page every frame, and its cost grows faster than the pages: on the reference machine about 30 µs a thousand at the median frame's 11,500 pages, about 90 at the 128 m view distance's wide views' 22,115, about 2 ms at p99; the pages copied stay under 160 µs, as the pump's completions bound them. Refs: client/src/terrain.c#list_seen, capi/src/timings.rs.
+- [x] backlog (perf), consumed with B-CTMK6BEQ2XTF4SEV into slice/terrain-cull (U-CK4FWCSFXCHETKT3), into B-CTMK6BEQ2XTF4SEV (cull by chunk, already filed; review 37 noted this unit's figures on it): a cheaper terrain cull, so the terrain step keeps under 3 ms with room: the cull's work is every live page each frame, which nothing bounds below the view distance's pages. Candidates: test chunks, or blocks of chunks, rather than pages, which needs the live pages grouped by chunk (the core's live list mostly is, 13,600 changes of chunk along 22,115 pages in 12,256 chunks). Evidence in this unit's STATE.
+- [x] backlog (B-X3KSPTGJFOGJI6N7): rename the `terrain-upload` timing (`terrain-step`, say): it times the whole step, nearly all of it the cull, while `terrain-pages` times the C `terrain_upload`. The budget names it, so the rename moves `trials.json` and the baselines with it.
+- [x] perf (in the closing commit): done: the terrain step timed in parts, which names its cull as the spike; five merge-base runs and four split runs on the reference machine, the last four taken in turn: the split costs no frame time they show, the batches' 11 % frame p99 gap (2,592..2,719 against 2,944..3,071) being the machine between them. Not done: a bound or a cheaper cull (Next). Gap: `system.max` on terrain-upload at 2,088 to 3,133 µs against 3 ms.
+- [x] process (B-TBPFMP6Q5XTFABRT): /scratch on the build host filled (243 MB free) and a deploy failed writing its bundle; `mise run prune-builds --remove` freed 70 GB of builds whose checkouts were gone. The prune runs only at integrate, so a run of dead worktrees fills the disk between merges.
 
 ## Log
 - 2026-12-11 initialized
@@ -79,3 +75,5 @@ Awaiting the owner: how to meet 3 ms with the cull as the cost (sheet drive-call
 - 2026-12-11 two split runs and three probes on the reference machine: the spike is the cull (Evidence); held on the lead's call, as a per-frame bound on the cull is the owner's and a cheaper cull a design change
 - 2026-12-11 review fixes: two base and two split runs taken in turn put the batches' frame p99 gap on the machine, not the split; the cull's cost per page restated as growing with the pages; the TerrainPages doc and frames.sh's comment made exact
 - 2026-12-11 the split merged to main; gated on the owner's sheet terrain-cull
+- 2026-12-11 the owner (terrain-cull sheet, cull: scope-cull): a block-of-chunks cull is a slice of its own, slice/terrain-cull (U-CK4FWCSFXCHETKT3), and 3 ms stays; the criteria of a bound and of three judged runs under 3 ms move to that slice, and this task closes on the split
+- 2026-12-11 phase execute → finalize
