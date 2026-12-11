@@ -41,8 +41,9 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 
 
 ## Next
-- Read CI's Scenarios check lines into Evidence for criterion 1, from main's push CI at merge (dispatch is refused from this host); they are drawn in software, as the local runs are
-- Pending, criterion 5: the standing frame run on the reference machine, the branch's merge base against the branch, interleaved, p99 cited. Its display :0 has Xfwm4's compositor on, so a frame run there is void (exit 3, D-V5L3RY3OGNJDL3DT); the one tried, from the merge base, was. It needs the compositor off there (D-RU5OXNOXJ2EKDEIZ), the owner's machine to set
+- At merge, the lead reads CI's Scenarios check lines (sky, glow, darkened; drawn in software, as the local runs are) from main's push CI into Evidence for criterion 1, as dispatch is refused from this host
+- Criterion 5's "standing frame run unchanged" holds for the CPU but not to the letter for the GPU: the standing run pays about 0.13 ms of terrain GPU time against the merge base, outside run-to-run spread and far inside the budgets (Evidence). Whether that cost is accepted as the check's standing price (a decision, the criterion read as "no check work outside check runs"), or the shader keeps its fused curve when the check is off, is the lead's call at merge, the owner's if it touches the budget's reading
+- Then finalize: Harvest promoted or dropped, the perf line carried to slice/night
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,6 +60,22 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 - Core tests: an edit, a carrier's step, or a new epoch between drawing and readback leaves the frame unjudged; a side seen edge-on is skipped; a side on a chunk's face is judged in the chunk in front of it; the capi footprint test asserts the check's storage in the process block (LightCheck::bytes over a full picture)
 - Time per shot, judging included: 3.8–17 ms for open views, 78–122 ms for a full 1280x720 shot, on llvmpipe; check runs only
 - `env -u MORK_OUT mise run check` passes; `mise run test`: 802 passed
+- Criterion 5, the standing frame run on the reference machine (i7-6820HQ, powersave; AMD VERDE, radeonsi, Mesa 25.0.7; display :0 with the compositor off; the run lock held; both checkouts clean), the merge base 8efc4998 against the branch tip d5154be4, interleaved base, branch for five rounds; every run exit 0, none void, others 0.7 to 1.3 % of the CPU during each. p99 (the histogram bucket's lower bound) / mean, in ms:
+
+  | round | side | GPU | terrain | actors | frame thread CPU |
+  |---|---|---|---|---|---|
+  | 1 | base | 6.78 / 5.42 | 4.10 / 3.37 | 0.69 / 0.62 | 3.42 / 1.53 |
+  | 1 | branch | 6.91 / 5.54 | 4.22 / 3.49 | 0.69 / 0.62 | 3.65 / 1.62 |
+  | 2 | base | 6.78 / 5.40 | 4.10 / 3.36 | 0.69 / 0.62 | 3.62 / 1.55 |
+  | 2 | branch | 6.91 / 5.56 | 4.22 / 3.51 | 0.69 / 0.62 | 3.52 / 1.57 |
+  | 3 | base | 6.72 / 5.41 | 4.10 / 3.36 | 0.69 / 0.62 | 3.71 / 1.59 |
+  | 3 | branch | 6.85 / 5.56 | 4.22 / 3.51 | 0.69 / 0.62 | 3.71 / 1.62 |
+  | 4 | base | 6.78 / 5.43 | 4.10 / 3.38 | 0.69 / 0.62 | 3.30 / 1.58 |
+  | 4 | branch | 6.91 / 5.52 | 4.22 / 3.47 | 0.69 / 0.62 | 3.52 / 1.57 |
+  | 5 | base | 6.78 / 5.37 | 4.10 / 3.32 | 0.69 / 0.62 | 3.20 / 1.58 |
+  | 5 | branch | 6.91 / 5.54 | 4.22 / 3.49 | 0.69 / 0.62 | 3.26 / 1.62 |
+
+  Terrain costs the branch one bucket at p99 in every round (4.22 against 4.10) and 0.13 ms in the mean (3.47 to 3.51 against 3.32 to 3.38), the GPU likewise (5.52 to 5.56 against 5.37 to 5.43): outside the spread of either side, the scalar pow of the light factor the terrain shader now takes apart from the albedo's. Actors' GPU time is unchanged; the frame thread's CPU is within spread (p99 3.20 to 3.71 against 3.26 to 3.71, mean 1.53 to 1.59 against 1.57 to 1.62). Every p99 is inside D-CBCY4M2MH23FPM7A's budgets, by the buckets' upper bounds: GPU 6.97 at most of 14, terrain 4.29 of 7, actors 0.70 of 4, the frame thread 3.74 of 8; frame interval p99 17.2 to 18.2 ms, mean 16.58 to 16.66 on the 60 Hz screen. Logs: $MORK_BUILD/U-FBJNSHRLHO5E46EF-runs/
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -70,7 +87,7 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 - [ ] decision: the check judges the light factor a pixel's colour is built from, before the albedo, the shading by facing and occlusion and the fog, as linear brightness inverted to a level; a side by the dimmer of its open voxels; a point within 0.01 voxel of two sides, or on a side seen edge-on, is skipped. What is built from the factor after it, and the driver's colour path, is not judged; --check-darken proves the readback and the judging, not that
 - [ ] decision: a check run holds the camera at each viewpoint until a settled frame is judged (content's camera.check_settle_frames, 120), and shoots that frame; a viewpoint never judged, a frame judging no pixel, skipping over 10 % of them or reaching outside what is held, fails the run, as does a set judging none of the lit, carried or actor pixels it is made to show
 - [ ] decision: the core takes the light curve's exponent for the check from MorkConfig at init, which the client fills from the same content its shaders read, never from the frame judged. The view content is client-local and the core keeps none of it (mork_core_load_settings hands it to the client), so the exponent remains the client's word, given once; holding it to content the core reads itself would need the core to load view.json at init, a call for the lead
-- [ ] perf: a standing run pays one scalar pow per terrain and actor fragment, the light factor encoded apart from the albedo so a check run can read it; the pump's settled() costs a counter, not a scan of the columns; a check run's judging takes 4–17 ms a shot for open views and 78–122 ms for a full 1280x720 one on llvmpipe, outside any measured run; the pow's cost on the reference machine is pending (Next)
+- [ ] perf: a standing run pays one scalar pow per terrain and actor fragment, the light factor encoded apart from the albedo so a check run can read it; the pump's settled() costs a counter, not a scan of the columns; a check run's judging takes 4–17 ms a shot for open views and 78–122 ms for a full 1280x720 one on llvmpipe, outside any measured run; on the reference machine the pow costs the standing frame run 0.13 ms of terrain GPU time (p99 4.22 against 4.10, mean 3.47 to 3.51 against 3.32 to 3.38, five interleaved rounds against the merge base), actors and the frame thread unchanged, every p99 inside its budget. Gap: the cost could be dropped from runs that do not check by keeping the fused curve (pow of albedo and light together, the same picture) when the check is off, at the price of two shader forms (Next)
 - [ ] learning: a face whose plane passes through the eye still gets fragments under llvmpipe, with its corners' point and light extrapolated anywhere along its line: glow-cave's "above" viewpoint (eye at x -156.0 m) gave two pixels drawn 0 on open air lit 2
 - [ ] learning: a side on a chunk's face at the edge of what is held has its rasterized point a hair past the face as often as not, in the chunk behind it; the check sorts a sample within EDGE_MARGIN of a chunk's face into the chunk on the eye's side of it, by the sign of the view along that axis, the one whose open voxel it shows, at any angle (sky's horizon viewpoint had one such pixel)
 - [ ] backlog: an actor's surface is lit by its body's voxel; a fragment outside it may read darker than the sim there, which no shot shows yet
@@ -84,3 +101,4 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 - 2026-12-11 review-step5.md's fixes: the check's storage in the process block, counted in the footprint; the curve's exponent from the core's config; a frame or set that proves too little fails; the epoch raised where the change is; the pending columns counted; the frame run on the reference machine pending its compositor
 - 2026-12-11 review-step5-verify.md's fixes: a side on a chunk's face sorted by the near axis, grazing views tested; the check's size counted without filling its order; the check a named struct; criterion 1 says CI draws in software and the GPU half is the reference machine's
 - 2026-12-11 the sky, glow and darkened check runs on the reference machine's GPU, at 13a3d9a2: all pass, the darkened ones failing as they should
+- 2026-12-11 the standing frame run on the reference machine, its compositor now off: the merge base against the tip in five interleaved rounds, none void; terrain 0.13 ms dearer, every budget held
