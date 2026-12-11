@@ -144,8 +144,9 @@ const FIRST_FRAME_MARK: &str = "launch-to-first-frame";
 /// The client's own span to its first frame: what it ran before sokol, and from sokol's graphics
 /// context to the first frame presented. The span between is sokol making the window and the context,
 /// whose making waits for a suspended GPU to wake (L-QJRSJPSAI3AV32QW), and no client mark falls
-/// inside it to say when the GPU was ready. The client times every launch mark or none (`report.c`'s
-/// `report_launch_mark`), so some timed and some not, like marks out of their order, are a broken read.
+/// inside it to say when the GPU was ready. For each launch mark the system gives the process's start or
+/// does not (`report.c`'s `report_launch_mark`); a run where it gave some and not others, like marks
+/// out of their order, is a broken read.
 fn own_first_frame(marks: &BTreeMap<String, Option<u64>>) -> Figure {
     let read = |mark: &str| marks.get(mark).copied();
     let (Some(before), Some(context), Some(presented)) =

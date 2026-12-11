@@ -5,7 +5,7 @@
 # without the wait on the refresh (frame-unsynced.sh), the frames of the eight players the server is
 # sized for, all eight in view, then from the eyes of one of them with only its own body in view
 # (frame-players.sh), and the UI's screen (ui-screen.sh). The unsynced frame part, which judges the
-# first frame on the client's own span, the GPU's wake left out (D-CBCY4M2MH23FPM7A), follows the
+# first frame on the client's own span, the GPU's wake left out (D-CBCY4M2MH23FPM7A). It follows the
 # world, which draws nothing, so its client meets the GPU cold, as a player does, and the whole span
 # from launch it reports beside the budget compares run to run, where a part that follows a drawn one
 # may meet it awake; each client's log says how it met it (env.sh's gpu_power). Each part runs under a

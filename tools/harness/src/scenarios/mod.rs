@@ -183,8 +183,8 @@ impl Judged {
 
     /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
     /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part is
-    /// a span the client times once, the client's marks too, but those a budget's figure is already, so
-    /// that the span it holds shows which of its phases moved. A part with no such budget keeps none:
+    /// a span the client times once, the client's marks too, except those that are already a budget's
+    /// figure, so that the span it holds shows which of its phases moved. A part with no such budget keeps none:
     /// its launch marks swing by seconds with whether it met the GPU asleep, which no budget counts.
     fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
         let name = part.name();
@@ -530,15 +530,20 @@ pub mod tests {
     }
 
     /// A GPU that wakes for longer than the whole budget fails nothing: the reference machine's launch
-    /// marks, its wake stretched to 20 s.
+    /// marks, as they were and with the wake stretched to 20 s, the whole span reported as it was.
     #[test]
     fn a_first_frame_holds_however_long_the_gpu_takes_to_wake() {
-        for launch in [REFERENCE_LAUNCH, &reference_launch_woken_late()] {
+        for (launch, whole) in [(REFERENCE_LAUNCH, 4.298_736), (&reference_launch_woken_late(), 20.298_736)] {
             let frame = client_log(12_500, 300, "200 bytes").replace(LAUNCH, launch);
             let judged = judged_logs(&world_log(500, 0, 80), &frame).unwrap();
             assert_eq!(judged.breaches, [], "{launch}");
             let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
             assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 98_785.0, "{launch}");
+            assert_eq!(
+                judged.figures["frame-unsynced.launch-to-first-frame"],
+                Measured { value: whole, unit: ONCE.into() },
+                "the whole span from launch, reported"
+            );
         }
     }
 
