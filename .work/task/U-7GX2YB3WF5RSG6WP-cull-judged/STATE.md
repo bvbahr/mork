@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-CK4FWCSFXCHETKT3
 owner:
   - BR
@@ -59,11 +59,13 @@ Every mark is met and the shots match; next the lead's merge, then finalize. No 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done, the six judged runs and the slice's perf line (on the slice); not done, nothing of this task's; gap, none of this task's
-- [ ] backlog (for the lead): B-5BSNA24YH4RO4SWN measured on the reference machine, terrain-pages p99 63..70 µs (base 45..49), max about 600 on both sides; the whole copy holds under the DESIGN's 160, so the item can be dropped
-- [ ] learning (for the slice's harvest): its build-host learning candidate does not hold as worded on the reference machine: the sector cull took about 65 to 70 % of the page-by-page cull's time there (p99, mean and p50 alike), not 45 %
+- [x] perf (in the closing commit): done, the six judged runs and the slice's perf line (on the slice); not done, nothing of this task's; gap, none of this task's
+- [x] dropped by the lead: B-5BSNA24YH4RO4SWN measured on the reference machine, terrain-pages p99 63..70 µs (base 45..49), max about 600 on both sides; the whole copy holds under the DESIGN's 160, so the item can be dropped
+- [x] folded into the slice's learning candidate (for the slice's harvest): its build-host learning candidate does not hold as worded on the reference machine: the sector cull took about 65 to 70 % of the page-by-page cull's time there (p99, mean and p50 alike), not 45 %
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 six frame-unsynced runs on the reference machine, base and slice in turn, none void; every mark met; the shots side by side on the shelf
+- 2026-12-11 merged to main (records only); every mark met on the reference machine
+- 2026-12-11 phase execute → finalize
