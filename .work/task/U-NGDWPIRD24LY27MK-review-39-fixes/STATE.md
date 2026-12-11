@@ -18,12 +18,17 @@ success_criteria:
 Carry out overarching review 39's findings (review-overarching-2026-12-11e.md) that need no owner call.
 
 ## Scope
-In: TODO
-Out: TODO
+In: findings 1, 2, 3, 5, 6, 7, 8 and 9 as their dispositions say; finding 4's design half (ts-content's DESIGN.md against the sheet's evaluator-checked question); finding 10 recorded as a backlog item that needs the owner.
+Out:
+- finding 4's sheet, which the lead keeps;
+- task/devtools-tracer beyond its first Harvest item: its client half is being built on a branch;
+- task/beam's host paths (finding 7): its lines live on its unmerged branch;
+- slice/limits beyond the two lines finding 7 cites: its Evidence and Next are being edited on a branch.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- The review's report and its suite files sit beside the milestone (review-overarching-2026-12-11e*.md).
+- Records name hosts only by role: the reference machine, the owner's desktop, the build host.
+- No cornerstone is touched.
 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
@@ -31,6 +36,7 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Finding 1: D-WVI7RZ4E2DOVIKAN records the mode bits (refs protocol.rs#INCARNATIONS, movement.rs#MorkMovementMode) and devtools-tracer's first Harvest item is ticked with it; the flags byte's comment cites it; D-WBK5's verbs deny a mode not admitted, D-TKTN's Consequences carry the mode; the comments at protocol.rs's Input doc and its mode test say what those records hold; B-DB44 notes the four-times-sooner wrap; L-LV4X says the flags byte is full (1+2+5).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -43,3 +49,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 finding 1 done
