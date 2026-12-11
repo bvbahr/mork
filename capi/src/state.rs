@@ -50,6 +50,7 @@ use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
+use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
@@ -1208,6 +1209,12 @@ impl CoreApi {
     pub fn light_slots(&self) -> Result<MorkLightSlots, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         Ok(MorkLightSlots::of(replica))
+    }
+
+    /// The beams, until the next pump.
+    pub fn beams(&self) -> Result<MorkBeams, MorkResult> {
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        Ok(MorkBeams::of(replica))
     }
 
     /// The client has copied the light slots' changes through `through`.

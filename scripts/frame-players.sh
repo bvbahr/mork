@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The eight players' frame, two parts of the measured scenarios (scenarios.sh), `frame-players.sh <players|eyes>`:
+# The eight players' frame, two parts of the measured scenarios (scenarios.sh), `frame-players.sh <players|eyes>`
+# (and `beam`, `beam-glow`, below, which are no part of them):
 # the server's eight seats taken on content/sets/players.libsonnet's roof, seven by headless players each moving its
 # own way, walking, stepping sideways, backing away, jumping or building, and the eighth by the windowed client.
 # Each reads the frame over a whole visit of the standing frame's ticks: `players` from the frame-players set's one
@@ -39,5 +40,14 @@ case "${1:-}" in
         # in one visit of three. At -0.1 it built all visit in every run.
         frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
         ;;
-    *) echo "usage: frame-players.sh players|eyes" >&2; exit 2 ;;
+    beam | beam-glow)
+        # eyes on the beam set (task/beam): the windowed client wields the kit's flashlight, its beam over the roof
+        # it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
+        # judge what a beam costs the terrain.
+        frames_eyes=1
+        hand=1
+        [ "$1" = beam ] || hand=0
+        frames_run "frame-$1" beam "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
+        ;;
+    *) echo "usage: frame-players.sh players|eyes|beam|beam-glow" >&2; exit 2 ;;
 esac

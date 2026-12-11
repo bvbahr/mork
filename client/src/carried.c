@@ -49,7 +49,7 @@ bool carried_init(CarriedLights *lights)
     return true;
 }
 
-bool carried_upload(CarriedLights *lights, MorkCore *core)
+bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core)
 {
     MorkLightSlots slots;
     MorkResult got = mork_core_light_slots(core, &slots);
@@ -82,6 +82,9 @@ bool carried_upload(CarriedLights *lights, MorkCore *core)
         }
     }
     lights->live = slots.live;
+    if (!beams_upload(beams, core, slots.changed)) {
+        return false;
+    }
     MorkResult taken = mork_core_light_slots_taken(core, slots.sequence);
     if (taken != MorkResult_Ok) {
         fprintf(stderr, "carried lights: the core gave an error for the slots' taking (result %u)\n",

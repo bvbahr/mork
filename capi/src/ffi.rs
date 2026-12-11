@@ -57,6 +57,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
+use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::profile::MorkProfileCause;
 use crate::settings::{MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings};
@@ -1415,6 +1416,22 @@ pub unsafe extern "C" fn mork_core_light_slots(core: *mut MorkCore, out: *mut Mo
     }
     // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
     unsafe { enter(core, |api| deliver(out, api.light_slots())) }
+}
+
+/// The beams (`MorkBeams`), stored in `out`: each light slot's cone light, its pose this pump and its
+/// box. A slot's box is new where `mork_core_light_slots` names the slot among its changes. Valid
+/// until the next pump. `MorkResult_BadState` while no session's world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_beams(core: *mut MorkCore, out: *mut MorkBeams) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.beams())) }
 }
 
 /// Says the client has copied the light slots' changes through `through`, a `sequence` that

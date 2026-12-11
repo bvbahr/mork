@@ -148,6 +148,12 @@ static const char *const TERRAIN_FS_HEAD =
     "const float OPEN = 3.0;\n"
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(
         MORK_CHUNK_EDGE_VOXELS) ");\n"
+    /* The outward normal of a face of `face`: its axis, then its side. */
+    "vec3 normal_of(uint face) {\n"
+    "  vec3 normal = vec3(0.0);\n"
+    "  normal[face >> 1] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
+    "  return normal;\n"
+    "}\n"
     SKY_GLSL;
 static const char *const TERRAIN_FS =
     "uniform vec4 fog;\n"
@@ -237,6 +243,9 @@ static const char *const TERRAIN_FS =
     "  vec3 tint = vec3(0.0);\n"
     "  float most = 0.0;\n"
     "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
+    "  if (beam_count.x > 0) {\n"
+    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), curve, tint, most));\n"
+    "  }\n"
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
@@ -272,8 +281,11 @@ static sg_pipeline make_pipeline(LightCheckShading check)
 {
     static char head[TERRAIN_FS_CAPACITY];
     static char fragment[TERRAIN_FS_CAPACITY];
+    static char after[TERRAIN_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, TERRAIN_FS_HEAD, check);
-    const char *source = checked == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, TERRAIN_FS);
+    const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
+    const char *source =
+        checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
         return (sg_pipeline){};
     }
@@ -312,12 +324,20 @@ static sg_pipeline make_pipeline(LightCheckShading check)
             .size = sizeof(CarriedUniforms),
             .glsl_uniforms = { CARRIED_UNIFORMS(0) },
         },
+        .uniform_blocks[4] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(BeamUniforms),
+            .glsl_uniforms = { BEAM_UNIFORMS },
+        },
         .views = {
             [0].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 0 },
             [1].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 1 },
             [2].storage_buffer = { .stage = SG_SHADERSTAGE_VERTEX, .readonly = true, .glsl_binding_n = 2 },
             [3].storage_buffer = {
                 .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
+            },
+            [4].storage_buffer = {
+                .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
             },
         },
         .label = "terrain shader",
@@ -613,7 +633,8 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
 }
 
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
-                  const CarriedLights *carried, const CarriedUniforms *seen)
+                  const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                  const BeamUniforms *beamed)
 {
     if (renderer->drawn_count == 0) {
         return;
@@ -625,11 +646,13 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     camera_view_projection(camera, aspect, placement.view_proj);
     sg_apply_pipeline(renderer->pipeline);
     sg_apply_bindings(&(sg_bindings){
-        .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view, carried->grids_view },
+        .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view, carried->grids_view,
+                   beams->boxes_view },
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));
     sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
     sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
+    sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
     sg_draw(0, QUAD_VERTICES, (int)(renderer->drawn_count * MORK_RUN_QUADS));
 }

@@ -104,6 +104,7 @@ static struct {
     WorldTarget target;
     TerrainRenderer terrain;
     CarriedLights carried;
+    BeamLights beams;
     CameraPath path;
     Measure measure;
     /* Whether the camera has been in the player's eyes, which is said once. */
@@ -188,7 +189,7 @@ static bool open_world(void)
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
         && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
-        && carried_init(&app.carried)
+        && carried_init(&app.carried) && beams_init(&app.beams)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
@@ -654,7 +655,7 @@ static bool upload_world(MorkCore *core)
         CpuScope pages = cpu_scope_begin();
         uploaded = terrain_upload(&app.terrain, core);
         cpu_scope_end(core, MorkTiming_TerrainPages, pages);
-        uploaded = uploaded && carried_upload(&app.carried, core);
+        uploaded = uploaded && carried_upload(&app.carried, &app.beams, core);
     }
     CpuScope cull = cpu_scope_begin();
     terrain_cull(&app.terrain, &app.camera, world_aspect());
@@ -675,10 +676,11 @@ static void draw_world(const MorkView *view)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
+    BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried);
+    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
     sg_end_pass();
 }

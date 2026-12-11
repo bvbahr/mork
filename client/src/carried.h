@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "beams.h"
 #include "camera.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
@@ -105,10 +106,10 @@ typedef struct CarriedLights {
 bool carried_init(CarriedLights *lights);
 
 /* Among the frame's uploads, outside any pass, while a session is held: copies the slots the core
-   says were published, keeps which are live, and tells the core they are taken. They stay drawn
-   after the session ends, as the terrain does. False, after saying why on stderr, when the core
-   gives an error. */
-bool carried_upload(CarriedLights *lights, MorkCore *core);
+   says were published, keeps which are live, uploads the beams, whose boxes the same changes name
+   (`beams_upload`), and tells the core they are taken. They stay drawn after the session ends, as
+   the terrain does. False, after saying why on stderr, when the core gives an error. */
+bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core);
 
 /* The source of a fragment stage that samples the grids: `before`, which ends with SKY_GLSL, then
    CARRIED_GLSL, then `after`, written into `out`, `capacity` bytes long. Joined at init, as C bounds
