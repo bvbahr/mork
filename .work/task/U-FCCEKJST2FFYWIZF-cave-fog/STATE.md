@@ -37,7 +37,7 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Finalize: the scenarios against main on the reference machine for the perf line, then the lead merges and closes.
+Finalize: the lead merges and closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,6 +49,7 @@ Finalize: the scenarios against main on the reference machine for the perf line,
 - Criterion 2 (the pick in the code; check, test, CI):
   - The pick is f8238315's `fade` (client/src/sky.h#SKY_GLSL), carried through main's merge 59d2278f, where fog fades the colour after `lit_checked`, so the never-darker check still reads the light before fog.
   - At 59d2278f `env -u MORK_OUT mise run check` (26 s of 60) and `mise run test` (90 s of 151, unmeasured) pass.
+  - At c0d53b55, after the review's comment fixes and main's second merge, `env -u MORK_OUT mise run check` (25 s of 60) and `mise run test` (86 s of 151, unmeasured) pass.
   - CI: the lead waived the branch's run in favour of main's run on the merge push, as for task/check (review of 2026-12-11, M1).
   - The standing frame run on the reference machine (powersave; compositor off; the run lock held), the merge base 82180da1 against 59d2278f, interleaved base, branch for three rounds; every run exit 0, none void, others 0.7 to 1.3 % of the CPU. p99 (the histogram bucket's lower bound) / mean, in ms:
 
@@ -62,6 +63,15 @@ Finalize: the scenarios against main on the reference machine for the perf line,
     | 3 | branch | 6.72 / 5.43 | 4.10 / 3.38 | 0.69 / 0.62 | 3.39 / 1.67 | 17.41 / 16.64 |
 
     Terrain's p99 is the base's in every round, its mean about 0.02 ms higher on average (3.38 to 3.41 against 3.38 to 3.39), the GPU's likewise. The frame thread's CPU p99 is within spread; its mean is 1.66 to 1.69 against 1.61 to 1.64, about 0.05 ms higher, which a shader-only change does not explain (Harvest). Every p99 is inside D-CBCY4M2MH23FPM7A's budgets by the buckets' upper bounds: GPU 6.91 at most of 14, terrain 4.16 of 7, actors 0.70 of 4, the frame thread 3.62 of 8. Logs: $MORK_BUILD/U-FCCEKJST2FFYWIZF-runs/{base,branch}-frame-{1,2,3}/ and their .console.
+  - `mise run deploy U-FCCEKJST2FFYWIZF scenarios` on the reference machine (powersave, the run lock held, others 0.0 to 1.5 % of the CPU), main 6cc10ef4 against c0d53b55, interleaved base, branch for two rounds (store runs 20261211T112844Z, 113925Z, 114830Z, 115617Z). p99 in µs, rounds base 1, branch 1, base 2, branch 2:
+
+    | scene | GPU | terrain | actors | actors' GPU share | frame thread CPU |
+    |---|---|---|---|---|---|
+    | frame-players (the crowd) | 8447, 8447, 8191, 8575 | 5503, 5503, 5311, 5631 | 1679, 1679, 1679, 1679 | 1836, 1840, 1830, 1838 | 1695, 1615, 1663, 1567 |
+    | frame-eyes | 7167, 7871, 7679, 7743 | 4415, 5119, 4927, 4991 | 1647, 1663, 1711, 1663 | 1812, 1820, 1850, 1808 | 1455, 1439, 1551, 1455 |
+    | frame-unsynced | 6079, 6015, 6079, 6079 | 4159, 4158, 4155, 4146 | 695, 695, 695, 703 | 1230, 1230, 1214, 1342 | 2687, 2975, 2975, 3007 |
+
+    The crowd's actor cost is main's: its actors' p99 the same bucket in all four runs, its GPU share within 10 µs. Every side's figures fall within main's own spread between its two rounds or beside it (frame-eyes' terrain moves 0.5 ms between main's runs). All four runs fail on `join` alone, as main does (`viewer.join_to_playable` 5.21, 5.19, 5.36, 5.27 s against 5 s; B-QXMC4MREPKVBUYV4, the owner's find-then-ask), and branch round 2 also breaks `system.max`, on one frame of frame-eyes' terrain upload, CPU, 4476 µs (p99 484), the spike the owner chose to fix (slice/test-shape, fix-spike). Neither comes from a fragment shader, so no backlog item is filed. Logs: $MORK_BUILD/U-FCCEKJST2FFYWIZF-runs/{base,branch}-scenarios-{1,2}/ and their .console.
   - The frame run's pictures: cave, near and far differ from the base's as two base runs differ; horizon differs in 930 pixels against 1 between base runs, slivers of sheltered terrain at the shipped fog's far end drawn a few levels darker (drive-calls/2026-12-11-cave-fog/at-merge/horizon-before.png, -after.png, -changed.png). The owner judged darken on the 2–14 m evidence fog only, so the lead puts these shipped-fog shots on the owner's next sheet.
   - glow-cave-day at the merge, the merge base with only the set and its run (6df753a4, a detached commit in a scratch checkout) against 59d2278f: the light check judged every viewpoint, 0 darker on both; the shots match the sheet's within the carrier's pose (at most 203 pixels), so the owner's pick still shows as judged (drive-calls/2026-12-11-cave-fog/at-merge/). Logs: $MORK_BUILD/U-FCCEKJST2FFYWIZF-runs/{base,branch}-glow-cave-day/.
 
@@ -72,7 +82,7 @@ Finalize: the scenarios against main on the reference machine for the perf line,
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: fog by sky light adds a curve evaluation (two pow) per terrain and actor fragment; the standing frame run on the reference machine, three interleaved rounds against the merge base, keeps terrain's p99 at the base's and its mean about 0.02 ms higher, every budget held (Evidence). Not done: `scenarios` (the crowd and trial scenes), as the frame run answers a shader-only change; the frame thread's CPU mean gap is the backlog item below. → closing commit message
+- [x] perf: fog by sky light adds a curve evaluation (two pow) per terrain and actor fragment. On the reference machine the standing frame run, three interleaved rounds against the merge base, keeps terrain's p99 at the base's and its mean about 0.02 ms higher. `scenarios`, two interleaved rounds against main, keeps the crowd's actors at main's p99 (1679 µs every run, GPU share 1830 to 1840 µs) and every drawn figure within main's spread. Every frame budget is held; join and one terrain-upload spike break as on main (Evidence). The frame thread's CPU mean gap is in B-XOSUYHHCYGKILRNI. → closing commit message; slice/night's Evidence
 - [x] decision (local): fog fades a lit place toward the sky by its sky light, and is outside never-darker (D-DN5S2O3ILYK6OQWP, D-XYRAJCMSOPZD7246): a place lit by blocks or a glow with no sky light goes black at the fog's end, by day too. → D-UHPLHWSKSBGO7K5L; whether local fits a decision that scopes a structural one is the lead's call
 - [x] learning: fog by sky light leaves terrain the sky only partly reaches darker than the sky at the fog's end, where the view's terrain ends. → L-5GIKIV5HAOJP4F54
 - [x] backlog: (perf) the frame thread CPU mean about 0.05 ms over the merge base's with only a shader changed. → folded into B-XOSUYHHCYGKILRNI's Notes (task/check's item)
@@ -89,3 +99,4 @@ Finalize: the scenarios against main on the reference machine for the perf line,
 - 2026-12-11 frame A/B against the merge base on the reference machine, three rounds, every budget held; glow-cave-day shot again at the merge, the check passing
 - 2026-12-11 phase execute → finalize
 - 2026-12-11 pi's review: comments and records fixed, the harvest recorded on the branch; main merged again (6cc10ef4)
+- 2026-12-11 scenarios against main on the reference machine, two rounds: the crowd's actor cost is main's
