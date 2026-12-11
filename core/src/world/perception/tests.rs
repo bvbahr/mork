@@ -108,6 +108,30 @@ fn each_voxel_level_decides_its_own_range() {
         let expected = if level == MAX_LIGHT { Verdict::OutOfSight } else { Verdict::Dark };
         assert_eq!(v, expected, "level {level} should not be seen beyond {r} m");
     }
+
+    // Exact boundary cases (binary-exact distances 5.0 m and 10.0 m): seen at dist == range.
+    let exact_ranges = SightRanges::new(10.0, 4, 0.5);
+    for (level, exact_r) in [(4u8, 5.0_f32), (MAX_LIGHT, 10.0_f32)] {
+        let at_boundary = viewer_at([centre[0], centre[1], centre[2] - exact_r], 0, 360.0, exact_ranges);
+        let (v, _) = run_world(&at_boundary, body, PITCH_DARK, &[(target, level)], &[], &OPEN_TOPS, |_| AIR);
+        assert_eq!(v, Verdict::Seen, "level {level} must be seen at exact boundary {exact_r} m");
+    }
+
+    // Mixed-level body: nearer voxel z=0 is level 4 (range 4.8 m, dist 7.0 m) while farther voxel
+    // z=8 is level 12 (range ~10.04 m, dist 11.0 m). Every voxel is beyond its own level's range,
+    // whereas applying the body's max level (12) to the nearer voxel would falsely see it at 7.0 m.
+    let mixed_body = Body { low: VoxelPos::new(0, 10, 0), high: VoxelPos::new(0, 10, 8) };
+    let far = VoxelPos::new(0, 10, 8);
+    let viewer_dark = viewer_at([centre[0], centre[1], centre[2] - 7.0], 0, 120.0, ranges);
+    let (v, light) = run_world(&viewer_dark, mixed_body, PITCH_DARK, &[(far, 12)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(light.level(target), 4);
+    assert_eq!(light.level(far), 12);
+    assert_eq!(v, Verdict::Dark, "max body level must not grant range to a nearer dim voxel");
+
+    // Control: stepping 1.0 m closer brings the level-12 far voxel (now 10.0 m) within its range.
+    let viewer_seen = viewer_at([centre[0], centre[1], centre[2] - 6.0], 0, 120.0, ranges);
+    let (v, _) = run_world(&viewer_seen, mixed_body, PITCH_DARK, &[(far, 12)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
 }
 
 #[test]
@@ -179,19 +203,19 @@ fn behind_opaque_voxel_is_hidden_with_light_computed() {
 
 #[test]
 fn walk_into_unheld_chunk_is_blocked() {
-    let ranges = SightRanges::new(24.0, 4, 0.4);
-    let target = VoxelPos::new(40, 10, 0); // chunk x = 2
+    let ranges = SightRanges::new(32.0, 4, 0.4);
+    let target = VoxelPos::new(56, 10, 0); // chunk x = 3; ActorBox spans x = 42..=78 (chunks 2..=4)
     let body = unit_body(target);
     let centre = voxel_centre_m(target);
-    // Viewer 20 m away along -x (x = 0, chunk x = 0), looking +x (quarter turn).
+    // Viewer in held chunk (0, 0, 0) at x = 8 voxels (24 m away along -x), looking +x.
     let quarter = u16::try_from(crate::movement::YAW_STEPS / 4).expect("quarter turn");
-    let viewer = viewer_at([centre[0] - 20.0, centre[1], centre[2]], quarter, 120.0, ranges);
+    let viewer = viewer_at([centre[0] - 24.0, centre[1], centre[2]], quarter, 120.0, ranges);
     let table = test_shared().table();
     let mut actor_box = ActorBox::new();
     let mut out = BodyLight::empty(body);
-    // Chunk (0, 0, 0) is outside target's ActorBox (origin x = 26 -> chunks 1..=4), so target's
-    // light box is fully held, while the walk starts in unheld chunk (0, 0, 0).
-    let unheld = ChunkPos::new(0, 0, 0);
+    // Intermediate chunk (1, 0, 0) is outside target's ActorBox (chunks 2..=4) and not where the
+    // viewer starts (chunk 0), so the walk starts in held space and enters unheld space mid-ray.
+    let unheld = ChunkPos::new(1, 0, 0);
     let v = perceive(
         &viewer,
         body,
@@ -208,8 +232,97 @@ fn walk_into_unheld_chunk_is_blocked() {
         |chunk| (chunk != unheld).then_some(|_| AIR),
         |p| p.chunk() == unheld,
     );
-    assert_eq!(v, Verdict::Hidden, "walk entering an unheld chunk is blocked");
+    assert_eq!(v, Verdict::Hidden, "walk crossing an unheld intermediate chunk is blocked");
     assert_eq!(out.level(target), MAX_LIGHT);
+
+    // Control: with the intermediate chunk held, the walk succeeds.
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |_, dst| {
+            *dst = OPEN_TOPS;
+            true
+        },
+        |_| Some(|_| AIR),
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Seen);
+}
+
+#[test]
+fn body_light_packs_maximum_9x9x9_body_and_reuses_for_smaller_body() {
+    let body = Body { low: VoxelPos::new(-4, 10, -4), high: VoxelPos::new(4, 18, 4) };
+    assert!(body.fits());
+    assert_eq!(MAX_BODY_VOXELS, 9);
+    let mut light = BodyLight::empty(body);
+
+    // Fill all 729 slots with distinct neighboring levels (1, 3, 7 are coprime to 16).
+    let expected = |dx: i32, dy: i32, dz: i32| ((dx + 3 * dz + 7 * dy) % (i32::from(MAX_LIGHT) + 1)) as u8;
+    let mut by_level = [0u16; 16];
+    for dy in 0..9 {
+        for dz in 0..9 {
+            for dx in 0..9 {
+                let level = expected(dx, dy, dz);
+                by_level[usize::from(level)] += 1;
+                light.set(VoxelPos::new(body.low.x + dx, body.low.y + dy, body.low.z + dz), level);
+            }
+        }
+    }
+    for dy in 0..9 {
+        for dz in 0..9 {
+            for dx in 0..9 {
+                let v = VoxelPos::new(body.low.x + dx, body.low.y + dy, body.low.z + dz);
+                assert_eq!(light.level(v), expected(dx, dy, dz), "mismatch at ({dx}, {dy}, {dz})");
+            }
+        }
+    }
+    // Check final slot (728 -> high corner) explicitly and lit counts through 729.
+    assert_eq!(light.level(body.high), expected(8, 8, 8));
+    assert_eq!(light.lit_count(0), 729);
+    assert_eq!(light.lit_count(MAX_LIGHT + 1), 0);
+    for t in 1..=MAX_LIGHT {
+        let want: u16 = by_level[usize::from(t)..].iter().sum();
+        assert_eq!(light.lit_count(t), want, "lit_count({t})");
+    }
+
+    // All 729 voxels lit at MAX_LIGHT.
+    for dy in 0..9 {
+        for dz in 0..9 {
+            for dx in 0..9 {
+                light.set(VoxelPos::new(body.low.x + dx, body.low.y + dy, body.low.z + dz), MAX_LIGHT);
+            }
+        }
+    }
+    assert_eq!(light.lit_count(MAX_LIGHT), 729);
+
+    // Reusing the same BodyLight via compute for a smaller dark body clears all prior nibbles.
+    let small = Body { low: VoxelPos::new(0, 10, 0), high: VoxelPos::new(1, 11, 1) };
+    let table = test_shared().table();
+    let mut actor_box = ActorBox::new();
+    let ok = light.compute(
+        &mut actor_box,
+        small,
+        &table,
+        PITCH_DARK,
+        &[],
+        &[],
+        |_, dst| {
+            *dst = OPEN_TOPS;
+            true
+        },
+        |_| Some(|_| AIR),
+        |_| false,
+    );
+    assert!(ok);
+    assert_eq!(light.body(), small);
+    assert_eq!(light.lit_count(1), 0);
+    assert_eq!(light.lit_count(0), 8);
 }
 
 #[test]
