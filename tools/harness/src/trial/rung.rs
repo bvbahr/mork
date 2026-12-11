@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::sys::{Ended, Signal};
-use crate::trial::logs::{self, Grounds, Logs, Verdict};
+use crate::trial::logs::{self, Grounds, Logs, Unwhole, Verdict};
 use crate::trial::plan::{Kind, Plan, Trial};
 use crate::trial::walk::{Outcome, Rungs};
 use crate::{Exit, machine, sys, verdict};
@@ -350,6 +350,28 @@ fn resident(pids: &[u32], page: u64) -> u64 {
         * page
 }
 
+/// The outcome of a rung run that said it is void. The view's own reasons are read only of a view
+/// rung's run whose window says nothing else against it (`Logs::unwhole`), and only where its own gate
+/// finds no other reason (`gate`, asked only then); any other run is void.
+///
+/// A window that never opened is the join's cap: the view was not whole in the window's longest wait.
+/// A window that closed with the view not whole is `VoidUnwhole`, a void the walk runs again and caps on
+/// the third in a row.
+fn void_outcome(
+    kind: Kind,
+    logs: Option<&Logs>,
+    gate: &mut dyn FnMut() -> Result<bool, Exit>,
+) -> Result<Outcome, Exit> {
+    let unwhole = if kind == Kind::View { logs.and_then(Logs::unwhole) } else { None };
+    Ok(match unwhole {
+        Some(unwhole) if gate()? => match unwhole {
+            Unwhole::Unopened => Outcome::CappedJoin,
+            Unwhole::AtClose => Outcome::VoidUnwhole,
+        },
+        _ => Outcome::Void,
+    })
+}
+
 impl Runner<'_> {
     /// The rung run's process: the trial's script in the rung's folder, its output to its console.
     /// The rung run's supervisor (`supervise`), this harness again, which starts the trial's script.
@@ -369,9 +391,8 @@ impl Runner<'_> {
             .map_err(|error| Exit::fail(format!("trial: {} does not start: {error}", script.file)))
     }
 
-    /// The outcome of a run that exited: ran, judged; void; or failed, and why when its logs say. A view
-    /// rung's run that is void only because its window never opened, where the void rule finds nothing
-    /// else, is the view's cap: the view did not become whole in the window's longest wait.
+    /// The outcome of a run that exited: ran, judged; void, or capped by the view (`void_outcome`); or
+    /// failed, and why when its logs say.
     fn outcome(
         &mut self,
         script: &Script,
@@ -393,12 +414,11 @@ impl Runner<'_> {
                 }
             }
             (Some(status), logs) if i32::from(verdict::VOID) == status => {
-                let unopened = self.trial.kind == Kind::View && logs.is_ok_and(Logs::unopened);
-                let capped = match stamp {
-                    Some(stamp) if unopened => verdict::join_capped(script.name, stamp, self.out)?,
-                    _ => false,
+                let mut gate = || match stamp {
+                    Some(stamp) => verdict::view_capped(script.name, stamp, self.out),
+                    None => Ok(false),
                 };
-                (if capped { Outcome::CappedJoin } else { Outcome::Void }, Vec::new(), None)
+                (void_outcome(self.trial.kind, logs.ok(), &mut gate)?, Vec::new(), None)
             }
             _ => (Outcome::Failed, Vec::new(), None),
         })
@@ -408,14 +428,30 @@ impl Runner<'_> {
         match outcome {
             Outcome::Ran(verdicts) => verdicts.iter().map(Verdict::word).collect::<Vec<_>>().join(", "),
             Outcome::Void => "void".into(),
+            Outcome::VoidUnwhole => "void, the view not whole as its window closed".into(),
             Outcome::Failed => "failed".into(),
             Outcome::CappedMemory => "capped by memory".into(),
             Outcome::CappedJoin => "capped by the join".into(),
+            Outcome::CappedWhole => "capped by keeping the view whole".into(),
         }
     }
 }
 
 impl Rungs for Runner<'_> {
+    fn reread(&mut self, outcome: &Outcome) -> Result<(), Exit> {
+        let made = self.made.last_mut().expect("the walk rereads a run it made");
+        made.outcome = outcome.clone();
+        writeln!(
+            self.out,
+            "trial {}: rung {}, run {}: {}, the third in a row",
+            self.trial.kind.name(),
+            made.value,
+            made.run,
+            Self::said(outcome)
+        )?;
+        Ok(())
+    }
+
     fn run(&mut self, rung: usize) -> Result<Outcome, Exit> {
         let value = self.trial.rungs[rung];
         let run = u32::try_from(self.made.iter().filter(|made| made.value == value).count() + 1).unwrap_or(u32::MAX);
@@ -487,6 +523,38 @@ impl Rungs for Runner<'_> {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
+
+    /// A void view rung run whose window never opened is the join's cap, and one whose window closed
+    /// not whole is `VoidUnwhole`, each only where its gate finds nothing else. Another trial's run, a
+    /// window that is also short, or none, is void, and its gate is not asked.
+    #[test]
+    fn a_void_view_rung_is_read_as_the_view_only_where_its_window_and_gate_say_so() {
+        let window = |tail: &str| {
+            Logs::read(&format!(
+                "window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; view 100/100/100 chunks at open, \
+                 100/98/100 at close, 900 live pages, 300 runs drawn{tail}\n"
+            ))
+            .unwrap()
+        };
+        let unopened = Logs::read("window: none, the view was not whole in 60000 ms; view 10/9/100 chunks\n").unwrap();
+        let (at_close, short) = (window("; not whole at close"), window("; not whole at close; short of 2000 frames"));
+        let outcome = |kind: Kind, logs: Option<&Logs>, quiet: bool| {
+            let mut asked = false;
+            let outcome = void_outcome(kind, logs, &mut || {
+                asked = true;
+                Ok(quiet)
+            })
+            .unwrap();
+            (outcome, asked)
+        };
+        assert_eq!(outcome(Kind::View, Some(&unopened), true), (Outcome::CappedJoin, true));
+        assert_eq!(outcome(Kind::View, Some(&at_close), true), (Outcome::VoidUnwhole, true));
+        assert_eq!(outcome(Kind::View, Some(&at_close), false), (Outcome::Void, true), "the gate found more");
+        assert_eq!(outcome(Kind::View, Some(&short), true), (Outcome::Void, false), "short of its frames too");
+        assert_eq!(outcome(Kind::View, Some(&window("")), true), (Outcome::Void, false), "whole: void for the host");
+        assert_eq!(outcome(Kind::View, None, true), (Outcome::Void, false), "logs that do not read");
+        assert_eq!(outcome(Kind::Actors, Some(&at_close), true), (Outcome::Void, false), "not the view trial");
+    }
 
     /// A shell that starts a shell below it, which starts a sleep and says both pids; then, told to on
     /// its input, starts a sleep of its own and says its pid. The waits keep every process there until

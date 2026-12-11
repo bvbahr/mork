@@ -259,20 +259,20 @@ pub fn composited(render_path: &str) -> bool {
     render_path.contains("compositor on")
 }
 
-/// Whether a drawn run that is void because its measured window never opened, the view not whole in
-/// the window's longest wait, is bound by the time the view takes to fill rather than void: the gate
-/// finds no reason but that one, judged as `run_verdict` judges, in the run's environment
-/// (`MORK_DISPLAY`, `MORK_MEASURE_LOCK`, `TEST_OTHERS_PERCENT`), on the render path its stamp keeps.
-/// The view trial asks it of such a rung run (trial/rung.rs).
-pub fn join_capped(name: &str, stamp: &Path, out: &mut dyn Write) -> Result<bool, Exit> {
+/// Whether a drawn run that is void because its view was not whole, its measured window never opened
+/// or closed with the view not whole, is bound by the view rather than void: the gate finds no reason
+/// but that one, judged as `run_verdict` judges, in the run's environment (`MORK_DISPLAY`,
+/// `MORK_MEASURE_LOCK`, `TEST_OTHERS_PERCENT`), on the render path its stamp keeps. The view trial asks
+/// it of such a rung run (trial/rung.rs), whose window says it was the view alone (trial/logs.rs).
+pub fn view_capped(name: &str, stamp: &Path, out: &mut dyn Write) -> Result<bool, Exit> {
     let display = std::env::var("MORK_DISPLAY").unwrap_or_default();
     let lock = std::env::var("MORK_MEASURE_LOCK").unwrap_or_default();
     let render_path = stamp::part(&stamp.to_string_lossy(), "render-path")?;
-    join_capped_by(name, stamp, &render_path, &display, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
+    view_capped_by(name, stamp, &render_path, &display, &lock, &|| setting("TEST_OTHERS_PERCENT"), out)
 }
 
-/// `join_capped` on the render path and display, under the lock and others' limit given.
-fn join_capped_by(
+/// `view_capped` on the render path and display, under the lock and others' limit given.
+fn view_capped_by(
     name: &str,
     stamp: &Path,
     render_path: &str,
@@ -619,12 +619,13 @@ mod tests {
         assert_eq!(said, "doll-grounded is not judged, as it measures nothing: its window was short\n");
     }
 
-    /// A view rung run whose window never opened is the view's join cap only where the gate finds no
-    /// other reason: quiet and uncomposited it is; composited on a measured display, beside busy
-    /// others, with a power line that changed, or off powersave on a measured run, it stays void.
+    /// A view rung run whose view was not whole, its window unopened or not whole at close, is the
+    /// view's cap only where the gate finds no other reason: quiet and uncomposited it is; composited on
+    /// a measured display, beside busy others, with a power line that changed, or off powersave on a
+    /// measured run, it stays void.
     #[test]
-    fn an_unopened_window_is_the_join_cap_only_where_the_gate_finds_nothing_else() {
-        let work = work("join-capped");
+    fn a_view_not_whole_is_the_view_cap_only_where_the_gate_finds_nothing_else() {
+        let work = work("view-capped");
         let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
         let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
         let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
@@ -632,7 +633,7 @@ mod tests {
         let (lock, file) = held_lock(&work, &Hold::Exclusive);
         let lock = lock.to_string_lossy();
         let capped = |stamp: &Path, render_path: &str| {
-            join_capped_by("frame-unsynced", stamp, render_path, ":0", &lock, &|| Ok(7.0), &mut Vec::new()).unwrap()
+            view_capped_by("frame-unsynced", stamp, render_path, ":0", &lock, &|| Ok(7.0), &mut Vec::new()).unwrap()
         };
         assert!(capped(&counts, UNCOMPOSITED), "quiet and uncomposited");
         assert!(!capped(&counts, COMPOSITED), "composited on the measured display");

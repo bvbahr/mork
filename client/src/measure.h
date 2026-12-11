@@ -22,8 +22,8 @@
    renderer's own count for the window's last frame (terrain.h), the load it drew. A
    view never whole within `longest_ms` of the camera's arrival closes it unopened:
      window: none, the view was not whole in <ms> ms; view <resident>/<meshed>/<chunks> chunks
-   Its close ends the visit (window_main.c), and the scripts read a short or unopened window as a
-   void run (scripts/frames.sh). */
+   Its close ends the visit (window_main.c), and the scripts read a short, unopened or not whole
+   window as a void run (scripts/frames.sh). */
 
 typedef enum MeasureStage {
     /* The content measures no viewpoint. */

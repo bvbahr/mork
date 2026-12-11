@@ -15,11 +15,24 @@ use std::collections::BTreeMap;
 use crate::timing::{TIMINGS, Timing, broken, summary, timing};
 use crate::trial::plan::{Judged, Limit, Plan, Unit};
 
-/// What the `window:` line says, of what is judged or reported.
+/// What the `window:` line says: what is reported of it, and what it says against it (`Logs::unwhole`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     pub frames: u64,
     pub fps: f64,
+    /// The view was not whole as the window closed (`; not whole at close`).
+    pub not_whole_at_close: bool,
+    /// The window closed short of the frames a p99 needs (`; short of <n> frames`).
+    pub short: bool,
+}
+
+/// How a measured window says the view was not whole, where that is all its line says against it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unwhole {
+    /// It never opened: the view was not whole in the window's longest wait.
+    Unopened,
+    /// It closed with its frames, the view no longer whole (`walk::Outcome::VoidUnwhole`).
+    AtClose,
 }
 
 /// What the client held as its visit ended, by its `memory at exit:` line, which every visit prints,
@@ -94,12 +107,16 @@ pub struct Logs {
     pub load: Vec<String>,
 }
 
-/// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; view ...`.
+/// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; view ...[; not whole at close][; short
+/// of <n> frames]`.
 fn window(line: &str) -> Option<Window> {
-    let first: Vec<&str> = line.strip_prefix("window: ")?.split("; ").next()?.split_whitespace().collect();
+    let parts: Vec<&str> = line.strip_prefix("window: ")?.split("; ").collect();
+    let first: Vec<&str> = parts.first()?.split_whitespace().collect();
     Some(Window {
         frames: first.first()?.parse().ok()?,
         fps: first.get(first.iter().position(|word| *word == "fps")?.checked_sub(1)?)?.parse().ok()?,
+        not_whole_at_close: parts.contains(&"not whole at close"),
+        short: parts.iter().any(|part| part.starts_with("short of ")),
     })
 }
 
@@ -228,9 +245,14 @@ impl Logs {
         Ok(logs)
     }
 
-    /// Whether the client's measured window never opened: the view was not whole in time.
-    pub fn unopened(&self) -> bool {
-        self.window_line.as_deref().is_some_and(|line| line.starts_with("window: none"))
+    /// How the client's measured window says the view was not whole, where its line says nothing else
+    /// against it: a window that closed short of its frames as well is not the view's alone. The
+    /// reasons weighed are those scripts/frames.sh's `frames_judge` voids a window run on.
+    pub fn unwhole(&self) -> Option<Unwhole> {
+        if self.window_line.as_deref().is_some_and(|line| line.starts_with("window: none")) {
+            return Some(Unwhole::Unopened);
+        }
+        self.window.as_ref().filter(|window| window.not_whole_at_close && !window.short).map(|_| Unwhole::AtClose)
     }
 }
 
@@ -516,18 +538,41 @@ pub mod tests {
             }
         );
         assert_eq!(logs.timings.len(), 5);
-        assert_eq!(logs.window, Some(Window { frames: 1500, fps: 74.9 }));
+        assert_eq!(logs.window, Some(Window { frames: 1500, fps: 74.9, not_whole_at_close: false, short: false }));
         assert_eq!(logs.memory, Some(Memory { resident: Some(300_000_000), gpu_memory: Some(200_000_000) }));
         assert_eq!(logs.join_us, Some(2_345_678));
         assert_eq!(logs.marks["launch-to-init"], Some(210_500));
         assert_eq!(logs.marks.len(), 3);
         assert_eq!(logs.load, ["actors: 0 drawn"]);
-        assert!(!logs.unopened());
+        assert_eq!(logs.unwhole(), None);
         let unknown = Logs::read(&client_log(12_500, 1, "unknown")).unwrap();
         assert_eq!(unknown.memory.unwrap().gpu_memory, None);
+    }
+
+    /// The view not whole is the window's only word against it when the window never opened, or closed
+    /// with its frames but not whole; closed short of its frames as well, it is not the view's alone.
+    #[test]
+    fn a_window_says_the_view_was_not_whole_only_where_nothing_else_is_against_it() {
         let unopened = Logs::read("window: none, the view was not whole in 60000 ms; view 10/9/100 chunks\n").unwrap();
-        assert!(unopened.unopened());
+        assert_eq!(unopened.unwhole(), Some(Unwhole::Unopened));
         assert_eq!(unopened.window, None);
+        let closed = |tail: &str| {
+            Logs::read(&format!(
+                "window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; view 100/100/100 chunks at open, \
+                 100/98/100 at close, 900 live pages, 300 runs drawn{tail}\n"
+            ))
+            .unwrap()
+        };
+        let at_close = closed("; not whole at close");
+        assert_eq!(at_close.unwhole(), Some(Unwhole::AtClose));
+        assert_eq!(
+            at_close.window.as_ref().map(|window| (window.frames, window.not_whole_at_close)),
+            Some((1500, true))
+        );
+        let also_short = closed("; not whole at close; short of 2000 frames");
+        assert!(also_short.window.as_ref().is_some_and(|window| window.short));
+        assert_eq!(also_short.unwhole(), None, "short of its frames as well");
+        assert_eq!(closed("; short of 2000 frames").unwhole(), None, "short alone");
     }
 
     #[test]
