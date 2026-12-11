@@ -249,3 +249,71 @@ fn a_tie_at_a_blocks_corner_is_stepped_as_the_world_walk_steps_it() {
     assert_eq!(held.light_at(&lighted, point), 0);
     assert!(lighted.light_at(point, |v| v == VoxelPos::new(3, 2, 0)) > 0, "and passes the voxel x-first enters");
 }
+
+#[test]
+fn line_of_sight_clear_agrees_with_beam_light_at_on_cases_ends_and_ties() {
+    // Wall and face cases.
+    let frame = ChunkPos::new(-1, 0, 0);
+    let eye = [8.5, 8.5, 8.5];
+    let lit = beam(WIDEST, frame, eye);
+    let wall = |v: VoxelPos| v.z == 12;
+    for point in [[8.5, 8.5, 13.5], [8.5, 8.5, 12.0], [3.2, 6.0, 12.0], [8.5, 8.5, 8.5]] {
+        assert_eq!(
+            line_of_sight_clear(frame, eye, point, wall),
+            lit.light_at(point, wall) > 0,
+            "wall case at {point:?}"
+        );
+    }
+
+    // Segment ends: same point, opaque start, opaque end, face toward eye.
+    let origin = ChunkPos::new(0, 0, 0);
+    assert!(line_of_sight_clear(origin, [2.5, 2.5, 2.5], [2.5, 2.5, 2.5], |_| false));
+    assert!(!line_of_sight_clear(origin, [2.5, 2.5, 2.5], [2.5, 2.5, 2.5], |v| v == VoxelPos::new(2, 2, 2)));
+    assert!(!line_of_sight_clear(origin, [2.5, 2.5, 2.5], [2.5, 2.5, 5.5], |v| v == VoxelPos::new(2, 2, 2)));
+    assert!(!line_of_sight_clear(origin, [2.5, 2.5, 2.5], [2.5, 2.5, 5.5], |v| v == VoxelPos::new(2, 2, 5)));
+    assert!(line_of_sight_clear(origin, [2.5, 2.5, 2.5], [2.5, 2.5, 5.0], |v| v == VoxelPos::new(2, 2, 5)));
+
+    // Axis tie: highest axis (y) stepped first, agreeing with Beam::light_at.
+    let tied = VoxelPos::new(2, 3, 0);
+    let bypassed = VoxelPos::new(3, 2, 0);
+    let eye_tie = [0.5, 0.5, 0.5];
+    let end_tie = [5.5, 5.5, 0.5];
+    let quarter = u16::try_from(crate::movement::YAW_STEPS / 4).expect("a yaw");
+    let beam_tie =
+        Beam::new(WIDEST, MAX_LIGHT_LEVEL, &MorkPosition { chunk: [0, 0, 0], offset: [0.25; 3] }, quarter, 0);
+    assert!(!line_of_sight_clear(origin, eye_tie, end_tie, |v| v == tied));
+    assert_eq!(
+        line_of_sight_clear(origin, eye_tie, end_tie, |v| v == tied),
+        beam_tie.light_at(end_tie, |v| v == tied) > 0
+    );
+    assert!(line_of_sight_clear(origin, eye_tie, end_tie, |v| v == bypassed));
+    assert_eq!(
+        line_of_sight_clear(origin, eye_tie, end_tie, |v| v == bypassed),
+        beam_tie.light_at(end_tie, |v| v == bypassed) > 0
+    );
+
+    // Random segments in the rocky world: agrees with Beam::light_at wherever the cone reaches >= 1.
+    let mut seed = 42u32;
+    let mut next = || {
+        seed = mix(i32::try_from(seed % 1_000_000).expect("small"), 7, 11);
+        f32::from(u16::try_from(seed % 65_536).expect("16 bits")) / 65_536.0
+    };
+    let (mut clear_count, mut blocked_count) = (0, 0);
+    for (sample_frame, centre) in [
+        (ChunkPos::new(0, 0, 0), [5, 9, 2]),
+        (ChunkPos::new(-3, 2, 7), [15, 0, 8]),
+        (ChunkPos::new(1, -1, -1), [0, 15, 15]),
+    ] {
+        let sample_eye: [f32; 3] = std::array::from_fn(|axis| centre[axis] as f32 + 0.5);
+        let sample_lit = beam(WIDEST, sample_frame, sample_eye);
+        for _ in 0..200 {
+            let point: [f32; 3] = std::array::from_fn(|axis| sample_eye[axis] + (next() * 2.0 - 1.0) * 12.0);
+            if sample_lit.reach(point).is_some_and(|level| level >= 1.0) {
+                let clear = line_of_sight_clear(sample_frame, sample_eye, point, world_opaque);
+                assert_eq!(clear, sample_lit.light_at(point, world_opaque) > 0, "point {point:?}");
+                if clear { clear_count += 1 } else { blocked_count += 1 }
+            }
+        }
+    }
+    assert!(clear_count > 10 && blocked_count > 10, "{clear_count} clear, {blocked_count} blocked");
+}

@@ -24,6 +24,7 @@ pub mod day;
 pub mod hash;
 pub mod light;
 pub mod mesh;
+pub mod perception;
 pub mod sky;
 pub mod store;
 pub mod table;

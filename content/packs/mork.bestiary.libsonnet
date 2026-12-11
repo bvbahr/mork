@@ -34,5 +34,23 @@
         reach: 2.0,
       },
     },
+    zombie_1: {
+      model: 'skelly.bestiary/shambler',
+      habitus: {
+        walk_speed: 3.0,
+        ground_acceleration: 30.0,
+        air_acceleration: 4.0,
+        gravity: 24.0,
+        jump_speed: 6.0,
+        terminal_speed: 50.0,
+        step_height: 0.6,
+        radius: 0.35,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 1.5,
+      },
+      sight: { range_m: 12.0, field_of_view_deg: 120.0 },
+      hunt: { give_up_s: 5.0 },
+    },
   },
 }

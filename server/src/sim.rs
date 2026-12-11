@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerContent, SpawnKit};
+use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
 use mork_core::movement::{ActorState, MorkModeAdmission, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
@@ -152,7 +152,7 @@ struct Follows {
 }
 
 impl Follows {
-    fn of(content: &ServerContent) -> Self {
+    fn of(content: &ServerConfig) -> Self {
         Self {
             chunks: content.world.max_subscriptions() as usize,
             columns: content.world.max_column_subscriptions() as usize,
@@ -357,7 +357,7 @@ pub(crate) struct Sim {
 /// window, and the one overdue input that stands for all the others, which are replaced by it as
 /// they come or folded into it while the player is stalled. An overdue input that carries a build
 /// keeps its place instead (`Pilot::receive`), and one that finds the queue full is refused.
-fn input_room(content: &ServerContent) -> usize {
+fn input_room(content: &ServerConfig) -> usize {
     content.players.input_lead_ticks as usize + 2
 }
 
@@ -365,7 +365,7 @@ const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's 
 
 impl Sim {
     pub(crate) fn new(
-        content: &ServerContent,
+        content: &ServerConfig,
         blocks: MorkBlockTable,
         worldgen: MorkWorldgen,
         spawn_kit: SpawnKit,
@@ -405,7 +405,7 @@ impl Sim {
 
     /// The heap a sim made for `content` and kits of `kit_slots` holds, besides the struct itself,
     /// which lives in the block's owner.
-    pub(crate) fn heap_bytes(content: &ServerContent, kit_slots: usize) -> usize {
+    pub(crate) fn heap_bytes(content: &ServerConfig, kit_slots: usize) -> usize {
         content.capacity.players as usize * Client::bytes(Follows::of(content), input_room(content))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
@@ -1007,7 +1007,7 @@ fn metres(distance: u32) -> f32 {
 
 /// The places of the pool of chunks the sim holds for its players: the sim's reach around each of
 /// them.
-fn resident_places(content: &ServerContent) -> usize {
+fn resident_places(content: &ServerConfig) -> usize {
     content.world.resident_per_player() as usize * content.capacity.players as usize
 }
 
@@ -1070,7 +1070,7 @@ mod tests {
             // Slow enough to stall the player for longer than its queue of inputs is deep.
             content.world.load_ticks = 8;
         });
-        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let stop = AtomicBool::new(false);
         let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
         let state = spawn_state(players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
@@ -1160,7 +1160,7 @@ mod tests {
     impl Builders {
         fn stepping(seats: usize) -> Self {
             let options = test_options(|content| content.players.spawn_spacing_voxels = 0);
-            let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+            let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
             let (players, seed) = (&options.content.players, options.content.world.terrain_seed);
             let actors = (0..seats)
                 .map(|seat| {
@@ -1263,7 +1263,7 @@ mod tests {
         let building = (0..).find_map(|plot| plot_building(test_worldgen(), seed, plot, 0)).expect("a building");
         let (x, z) = (i32::midpoint(building.min_x, building.max_x), i32::midpoint(building.min_z, building.max_z));
         let options = test_options(|content| (content.players.spawn_x, content.players.spawn_z) = (x, z));
-        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         // A post of glass on the roof, which stops an actor though light passes it, under mist, which stops neither.
         let post = building.roof + 3;
         for (y, name) in (building.roof + 1..=post).map(|y| (y, "glass")).chain([(post + 1, "mist")]) {
@@ -1296,7 +1296,7 @@ mod tests {
     #[test]
     fn a_join_whose_spawn_is_walled_to_the_top_of_the_world_takes_the_next_seat_or_is_declined() {
         let options = test_options(|content| content.capacity.players = 3);
-        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let (players, habitus) = (&options.content.players, options.habitus_table.player());
         let span = search_columns(players.spawn_spacing_voxels, habitus) + reach_columns(habitus);
         let wall = |sim: &mut Sim, seat: i32| {
@@ -1463,7 +1463,7 @@ mod tests {
     #[test]
     fn what_a_client_lets_go_is_followed_no_longer_and_its_answer_is_dropped_where_it_is() {
         let options = test_options(|_| {});
-        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         sim.clients[0].seat = Seat::Occupied;
         let lane = &shared.lanes[0];
         let (kept, gone) = (ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0));
@@ -1523,7 +1523,7 @@ mod tests {
             capacity.answers_in_flight = slots;
             capacity.chunk_answers_in_flight = capacity.chunk_answers_in_flight.min(slots);
         });
-        let Block { shared, mut sim, .. } = Block::allocate(&options, &[]);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let may: Vec<usize> = asks.iter().map(|&asked| asked.min(slots as usize)).collect();
         let most = asks.iter().copied().max().unwrap_or(0);
         let wants: Vec<Want> = (0..most)

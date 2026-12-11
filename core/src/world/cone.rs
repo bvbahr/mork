@@ -171,6 +171,17 @@ impl Walk {
     }
 }
 
+/// Whether the straight segment from `from` to `to`, in voxels of the chunk `frame`, crosses no
+/// voxel for which `opaque` (given world voxels) holds: the walk `Beam::light_at` uses.
+pub fn line_of_sight_clear(
+    frame: ChunkPos,
+    from: [f32; 3],
+    to: [f32; 3],
+    opaque: impl FnMut(VoxelPos) -> bool,
+) -> bool {
+    Walk::new(from, to).clear(frame, opaque)
+}
+
 /// How far a beam's box reaches from its centre voxel on each axis: every walk from an eye in the
 /// centre voxel to a point the longest cone reaches, with a voxel to spare.
 pub const BEAM_REACH: usize = MAX_CONE_RANGE_VOXELS + 1;

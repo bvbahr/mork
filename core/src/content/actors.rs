@@ -20,6 +20,12 @@ pub struct ActorsContent {
     /// The kind every player is, one of `kinds` (D-PEN2IMC2LDAPWBO2: a player is an actor like any
     /// other, so it has a kind like any other).
     pub player: String,
+    /// The lowest perceived light level at which a body voxel can be seen, `1..=MAX_LIGHT`
+    /// (D-IKUFEJPLYD5D3JUI).
+    pub seen_from_level: u8,
+    /// The share of a viewer's full sight range at which a voxel lit at exactly `seen_from_level`
+    /// is seen, in `(0, 1]`.
+    pub seen_range_at_threshold: f32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -29,6 +35,30 @@ pub struct KindContent {
     pub model: KindModel,
     /// How an actor of the kind moves, how large it is, and where it sees and reaches from.
     pub habitus: MorkHabitus,
+    /// How far and wide the kind sees; `None` for a kind without sight.
+    #[serde(default)]
+    pub sight: Option<SightContent>,
+    /// How the kind hunts what it sees; requires `sight`, `None` for a kind that does not hunt.
+    #[serde(default)]
+    pub hunt: Option<HuntContent>,
+}
+
+/// A kind's sight: how far it sees at full light and how wide its field of view is.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SightContent {
+    /// Sight range in metres at full light (`MAX_LIGHT`), in `(0, MAX_SIGHT_METRES]`.
+    pub range_m: f32,
+    /// Full horizontal field of view around yaw, in degrees, in `(0, 360]`.
+    pub field_of_view_deg: f32,
+}
+
+/// A kind's hunt: how long it keeps pursuing after losing sight of its target.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HuntContent {
+    /// Seconds to give up on a target lost from sight; at least one server tick.
+    pub give_up_s: f32,
 }
 
 /// A model of an unpacked asset pack of skelly-assets, written `<asset pack>/<name>` in content: each part one plain
@@ -52,22 +82,37 @@ impl ActorsContent {
 
 impl Structural for ActorsContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { kinds, player: _ } = self;
-        // A kind is told by its number, which its key gives. What it is drawn as is its model,
-        // which is tuning (D-X2RP3UPR2HQ62XAI), as its habitus is.
-        into.texts(kinds.keys().map(String::as_str));
+        let Self { kinds, player: _, seen_from_level: _, seen_range_at_threshold: _ } = self;
+        // A kind is told by its number, which its key gives, and which mechanisms it selects
+        // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
+        into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
+        for (key, kind) in kinds {
+            let KindContent { model: _, habitus: _, sight, hunt } = kind;
+            into.text(key);
+            into.u32(u32::from(sight.is_some()));
+            into.u32(u32::from(hunt.is_some()));
+        }
     }
 }
 
 impl Identified for ActorsContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
-        let Self { kinds, player } = self;
+        let Self { kinds, player, seen_from_level, seen_range_at_threshold } = self;
         into.text(player);
+        into.u32(u32::from(*seen_from_level));
+        into.f32(*seen_range_at_threshold);
         for kind in kinds.values() {
-            let KindContent { model: KindModel { asset_pack, name }, habitus } = kind;
+            let KindContent { model: KindModel { asset_pack, name }, habitus, sight, hunt } = kind;
             into.text(asset_pack);
             into.text(name);
             habitus.feed_tunable(into);
+            if let Some(SightContent { range_m, field_of_view_deg }) = sight {
+                into.f32(*range_m);
+                into.f32(*field_of_view_deg);
+            }
+            if let Some(HuntContent { give_up_s }) = hunt {
+                into.f32(*give_up_s);
+            }
         }
     }
 }

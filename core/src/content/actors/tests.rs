@@ -1,6 +1,8 @@
 use super::*;
 use crate::content::AssetsContent;
 use crate::content::shared::parse_alone;
+use crate::content::tests_support::{base_shared, test_shared};
+use crate::world::light::MAX_LIGHT;
 
 /// A habitus that fits every bound, `walk_speed` aside.
 fn habitus(walk_speed: f32) -> serde_json::Value {
@@ -41,7 +43,15 @@ fn actors(kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {
             ((*key).to_owned(), serde_json::json!({"model": model, "habitus": habitus(speed)}))
         })
         .collect();
-    parse_alone::<ActorsContent>(&serde_json::json!({"kinds": kinds, "player": "t:player"}).to_string())
+    parse_alone::<ActorsContent>(
+        &serde_json::json!({
+            "kinds": kinds,
+            "player": "t:player",
+            "seen_from_level": 4,
+            "seen_range_at_threshold": 0.4,
+        })
+        .to_string(),
+    )
 }
 
 #[test]
@@ -74,7 +84,12 @@ fn each_kind_has_a_habitus_of_its_own_by_its_number() {
     assert_eq!((table.player_kind(), table.player().walk_speed), (1, 1.0), "the table knows the player's");
     assert_eq!(parsed.player_habitus().walk_speed, 1.0);
     let still = serde_json::json!({"model": "p/m", "habitus": habitus(0.0)});
-    let still = serde_json::json!({"player": "t:player", "kinds": {"t:player": still}});
+    let still = serde_json::json!({
+        "player": "t:player",
+        "seen_from_level": 4,
+        "seen_range_at_threshold": 0.4,
+        "kinds": {"t:player": still},
+    });
     let held = parse_alone::<ActorsContent>(&still.to_string());
     assert!(held.is_err_and(|why| why.starts_with("actor kind t:player: walk_speed 0 ")), "held to a habitus's bounds");
 }
@@ -97,4 +112,144 @@ fn a_kind_the_tick_or_the_assets_cannot_hold_is_named_by_its_key() {
         both.validate_against_assets(&assets(&["q"])),
         Err("actor kind t:player: model p/shambler is in asset pack p, which the assets do not list".to_owned())
     );
+}
+
+#[test]
+fn sight_and_hunt_bounds_and_thresholds_are_validated() {
+    let parse_with = |seen_from: u8, range_at: f32, mob: serde_json::Value| {
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": seen_from,
+                "seen_range_at_threshold": range_at,
+                "kinds": {
+                    "t:player": { "model": "p/m", "habitus": habitus(5.0) },
+                    "t:mob": mob,
+                },
+            })
+            .to_string(),
+        )
+    };
+    let valid_mob = serde_json::json!({
+        "model": "p/m",
+        "habitus": habitus(3.0),
+        "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+        "hunt": { "give_up_s": 5.0 },
+    });
+    let ok = parse_with(4, 0.4, valid_mob.clone()).expect("valid sighted hunter");
+    assert_eq!(ok.validate_against_tick(30), Ok(()));
+    assert_eq!(ok.validate_against_sim_reach(12), Ok(()));
+    assert!(ok.validate_against_sim_reach(11).is_err_and(|why| why.contains("sim_reach.horizontal_m")));
+
+    // seen_from_level bounds: 1..=MAX_LIGHT
+    assert!(parse_with(1, 0.4, valid_mob.clone()).is_ok());
+    assert!(parse_with(MAX_LIGHT, 0.4, valid_mob.clone()).is_ok());
+    assert!(parse_with(0, 0.4, valid_mob.clone()).is_err_and(|why| why.contains("seen_from_level")));
+    assert!(parse_with(MAX_LIGHT + 1, 0.4, valid_mob.clone()).is_err_and(|why| why.contains("seen_from_level")));
+
+    // seen_range_at_threshold bounds: (0, 1]
+    assert!(parse_with(4, 1.0, valid_mob.clone()).is_ok());
+    assert!(parse_with(4, 0.0, valid_mob.clone()).is_err_and(|why| why.contains("seen_range_at_threshold")));
+    assert!(parse_with(4, -0.1, valid_mob.clone()).is_err_and(|why| why.contains("seen_range_at_threshold")));
+    assert!(parse_with(4, 1.01, valid_mob.clone()).is_err_and(|why| why.contains("seen_range_at_threshold")));
+
+    // sight bounds
+    let mut bad = valid_mob.clone();
+    bad["sight"]["range_m"] = serde_json::json!(0.0);
+    assert!(parse_with(4, 0.4, bad).is_err_and(|why| why.contains("sight.range_m")));
+    let mut bad = valid_mob.clone();
+    bad["sight"]["range_m"] = serde_json::json!(MAX_SIGHT_METRES + 0.1);
+    assert!(parse_with(4, 0.4, bad).is_err_and(|why| why.contains("sight.range_m")));
+    let mut bad = valid_mob.clone();
+    bad["sight"]["field_of_view_deg"] = serde_json::json!(0.0);
+    assert!(parse_with(4, 0.4, bad).is_err_and(|why| why.contains("field_of_view_deg")));
+    let mut bad = valid_mob.clone();
+    bad["sight"]["field_of_view_deg"] = serde_json::json!(360.1);
+    assert!(parse_with(4, 0.4, bad).is_err_and(|why| why.contains("field_of_view_deg")));
+
+    // hunt requires sight, and give_up_s must be at least one tick
+    let hunt_only = serde_json::json!({
+        "model": "p/m",
+        "habitus": habitus(3.0),
+        "hunt": { "give_up_s": 5.0 },
+    });
+    assert!(parse_with(4, 0.4, hunt_only).is_err_and(|why| why.contains("hunt requires sight")));
+    let mut bad = valid_mob.clone();
+    bad["hunt"]["give_up_s"] = serde_json::json!(0.0);
+    assert!(parse_with(4, 0.4, bad).is_err_and(|why| why.contains("give_up_s")));
+    let mut brief = valid_mob;
+    brief["hunt"]["give_up_s"] = serde_json::json!(0.02);
+    let brief = parse_with(4, 0.4, brief).expect("positive give_up_s parses alone");
+    assert!(brief.validate_against_tick(30).is_err_and(|why| why.contains("below one tick")));
+    assert_eq!(brief.validate_against_tick(50), Ok(()), "0.02 s is exactly one tick at 50 Hz");
+
+    // player kind may have neither sight nor hunt
+    let sighted_player = serde_json::json!({
+        "player": "t:player",
+        "seen_from_level": 4,
+        "seen_range_at_threshold": 0.4,
+        "kinds": {
+            "t:player": {
+                "model": "p/m",
+                "habitus": habitus(5.0),
+                "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+            },
+        },
+    });
+    assert!(parse_alone::<ActorsContent>(&sighted_player.to_string()).is_err_and(|why| why.contains("player kind")));
+}
+
+#[test]
+#[allow(clippy::float_arithmetic)] // testing the range formula
+fn sight_range_table_scales_from_threshold_to_full_light() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    for level in 0..4 {
+        assert_eq!(ranges.squared_m(level), 0.0, "below threshold level {level} is unseen");
+        assert_eq!(ranges.range_m(level), 0.0);
+    }
+    assert!((ranges.range_m(4) - 4.8).abs() < 1e-5, "at threshold: 0.4 * 12 = 4.8, got {}", ranges.range_m(4));
+    assert!((ranges.range_m(MAX_LIGHT) - 12.0).abs() < 1e-5, "at MAX_LIGHT: full range 12.0");
+    assert_eq!(ranges.full_squared_m(), 144.0);
+    for level in 4..MAX_LIGHT {
+        assert!(
+            ranges.squared_m(level) < ranges.squared_m(level + 1),
+            "level {level} ({}) should be below level {} ({})",
+            ranges.squared_m(level),
+            level + 1,
+            ranges.squared_m(level + 1)
+        );
+    }
+    // When threshold is MAX_LIGHT, only MAX_LIGHT is seen and at full range R.
+    let top = SightRanges::new(10.0, MAX_LIGHT, 0.4);
+    for level in 0..MAX_LIGHT {
+        assert_eq!(top.squared_m(level), 0.0);
+    }
+    assert_eq!(top.squared_m(MAX_LIGHT), 100.0);
+    assert_eq!(top.range_m(MAX_LIGHT), 10.0);
+}
+
+#[test]
+fn base_and_test_sets_load_with_zombie_and_hunter() {
+    let base = base_shared();
+    assert_eq!(base.actors().seen_from_level, 4);
+    assert_eq!(base.actors().seen_range_at_threshold, 0.4);
+    let zombie = &base.actors().kinds["mork.bestiary:zombie_1"];
+    assert_eq!(zombie.model.to_string(), "skelly.bestiary/shambler");
+    assert_eq!(zombie.habitus.walk_speed, 3.0);
+    assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
+    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0 }));
+    let zombie_id = base.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1 numbered");
+    assert_eq!(
+        base.actors().sight_table().of(zombie_id),
+        base.actors().sight_ranges("mork.bestiary:zombie_1").as_ref()
+    );
+    assert_eq!(base.actors().sight_table().of(base.actors().player_kind()), None);
+
+    let test = test_shared();
+    assert_eq!(test.actors().seen_from_level, 4);
+    assert_eq!(test.actors().seen_range_at_threshold, 0.4);
+    let hunter = &test.actors().kinds["mork.test:hunter"];
+    assert_eq!(hunter.habitus.walk_speed, 2.0);
+    assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
+    assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0 }));
 }
