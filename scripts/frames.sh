@@ -1,8 +1,8 @@
 # shellcheck shell=bash disable=SC2034,SC2154 # the scripts that source this use its variables, and source env.sh first, which sets the ones it reads
-# What the frame runs share (frame.sh, frame-unsynced.sh, crowd.sh, dig.sh, doll-grounded.sh, sky.sh,
-# ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server, judged under
-# D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh and walkers.sh, which judge no frames,
-# seat the players they watch with frames_seat and shoot their visit with the same frames_shoot, and
+# What the frame runs share (frame.sh, frame-unsynced.sh, frame-players.sh, crowd.sh, dig.sh, doll-grounded.sh,
+# glow.sh, sky.sh, ui-screen.sh), sourced after env.sh: one visit in the windowed client against a local server,
+# judged under D-NBONQOCRU2UWE2FN's gates and reported under the run's stamp. pitch.sh and walkers.sh, which judge no
+# frames, seat the players they watch with frames_seat and shoot their visit with the same frames_shoot, and
 # measure-test.sh sources it to prove frames_judge. It sources budget.sh for each of them.
 #
 # frames_run <name> <content set> <ticks|window> <synced|unsynced> [client arguments...]
@@ -11,14 +11,17 @@
 # ticks and reads its figures over the whole visit; a `window` run reads them over the measured window
 # of a set whose last viewpoint carries `measure` (client/src/measure.h), whose close ends the visit.
 #
-# frames_watched=1, set before the call, has a headless player join first, idle where the server spawns
-# it (or playing as the array frames_watched_args says), so that the windowed client draws it as another
-# player. That player has no orderly stop: it is
-# stopped once the windowed client is done, and the server waits for its session to be counted lost
-# after the set's idle_timeout_ms.
+# frames_seats, an array set before the call, has a headless player join first for each of its elements,
+# in order, each taking the next seat the server spawns at and playing as that element's client arguments
+# say, words split at spaces (--pitch, --hold, --pace, --hand, --break-every, --place-every; an empty one
+# stands idle), so that the windowed client, joining last, draws them as other players. Those players
+# have no orderly stop: they are stopped once the windowed client is done, and the server waits for their
+# sessions to be counted lost after the set's idle_timeout_ms.
 #
 # Every viewpoint is shot while the session is held (frames_held): the windowed client keeps it while
-# its camera flies the path and it draws actors.
+# its camera flies the path and it draws actors. frames_eyes=1, set before the call, has the windowed
+# client see from its player's eyes instead (--eyes), its own body drawn below them, as play sees; it
+# flies no viewpoint, and shoots the world from the eyes once it has heard its ticks, its session held.
 #
 # A synced run waits for the screen's refresh, as play does; its frames are judged against that
 # refresh. An unsynced run turns the wait off, to measure a load heavier than a refresh holds; with no
@@ -118,30 +121,33 @@ frames_p50() {
 
 # frames_shoot <name> <seconds> [client arguments...]: one visit in the windowed client, ended within
 # <seconds>, which shoots its last frame to <name>.png in the run folder and every viewpoint of its content
-# into <name>-viewpoints there, emptied first, logging to <name>-client.log (frames_client_log). The client
-# draws the actors from the unpacked asset packs, which must be there. Returns the client's status.
+# into <name>-viewpoints there, emptied first, or, given frames_eyes=1, the world from its player's eyes to
+# <name>-eyes.png there, logging to <name>-client.log (frames_client_log). The client draws the actors from
+# the unpacked asset packs, which must be there. Returns the client's status.
 frames_shoot() {
     assets_needed "$1"
     frames_client_log=$run_dir/$1-client.log
     frames_viewpoints=$run_dir/$1-viewpoints
     frames_shoot_seconds=$2
     frames_shoot_last=$run_dir/$1.png
+    frames_shoot_seen=(--viewpoint-shots "$frames_viewpoints")
+    [ "${frames_eyes:-0}" != 1 ] || frames_shoot_seen=(--eyes "$run_dir/$1-eyes.png")
     shift 2
     rm -rf -- "$frames_viewpoints"
     mkdir -p "$frames_viewpoints"
     window_client "$frames_client_log" "$frames_shoot_seconds" --ui-clicks trust --shot "$frames_shoot_last" \
-        --viewpoint-shots "$frames_viewpoints" "$@"
+        "${frames_shoot_seen[@]}" "$@"
 }
 
-# Ticks the watched player asks for: more than any run lasts, as it is stopped, not ended.
-frames_watched_ticks=1000000
+# Ticks a seated player asks for: more than any run lasts, as it is stopped, not ended.
+frames_seat_ticks=1000000
 
 # frames_seat <log> <guard seconds> <content> [client arguments...]: a headless player for frames_shoot's client
 # to watch, playing as the arguments say (--pitch, --hold, --pace), who has joined once this returns, so that
-# the next takes the next seat. It asks for the watched player's ticks, and is stopped when the script exits.
+# the next takes the next seat. It asks for frames_seat_ticks, and is stopped when the script exits.
 frames_seated=""
 frames_seat() {
-    player_join "$@" --ticks "$frames_watched_ticks"
+    player_join "$@" --ticks "$frames_seat_ticks"
     frames_seated="$frames_seated $player_pid"
 }
 
@@ -154,9 +160,14 @@ frames_seats_held() {
 }
 
 # frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
-# each while its session was held: the actors are placed by the session's pump, which a shot after the
-# session ended would not show.
+# each while its session was held, or, given frames_eyes=1, shot from its eyes while it was held: the
+# actors are placed by the session's pump, which a shot after the session ended would not show.
 frames_held() {
+    if [ "${frames_eyes:-0}" = 1 ]; then
+        grep -q '^shot: eyes, .*, session held$' "$frames_client_log" \
+            || frames_fail "the client did not shoot from its eyes while its session held"
+        return 0
+    fi
     grep -q '^shot: viewpoint ' "$frames_client_log" || frames_fail "the client shot no viewpoint"
     ! grep -q '^shot: viewpoint .*, session ended$' "$frames_client_log" \
         || frames_fail "a viewpoint was shot after the session ended, its actors placed about an earlier eye"
@@ -181,13 +192,14 @@ frames_run() {
     frames_stamp=$run_dir/$frames_name.stamp
     harness stamp begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
 
-    frames_sessions=1
-    [ "${frames_watched:-0}" != 1 ] || frames_sessions=2
-    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$frames_sessions"
-    if [ "${frames_watched:-0}" = 1 ]; then
-        frames_seat "$run_dir/$frames_name-watched.log" "$frames_guard" "$frames_content" ${frames_watched_args[@]+"${frames_watched_args[@]}"}
-        frames_watched_pid=$player_pid
-    fi
+    frames_seat_count=0
+    [ -z "${frames_seats+set}" ] || frames_seat_count=${#frames_seats[@]}
+    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$((frames_seat_count + 1))"
+    for ((frames_at = 0; frames_at < frames_seat_count; frames_at++)); do
+        # shellcheck disable=SC2086 # a seat's arguments are words
+        frames_seat "$run_dir/$frames_name-seat-$((frames_at + 1)).log" "$frames_guard" "$frames_content" \
+            ${frames_seats[frames_at]}
+    done
 
     case "$frames_sync" in
         synced) unset vblank_mode ;;
@@ -204,10 +216,10 @@ frames_run() {
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
     fi
-    if [ "${frames_watched:-0}" = 1 ]; then
-        kill "$frames_watched_pid" 2> /dev/null || true
-        wait "$frames_watched_pid" 2> /dev/null || true
-    fi
+    for frames_seated_pid in $frames_seated; do
+        kill "$frames_seated_pid" 2> /dev/null || true
+        wait "$frames_seated_pid" 2> /dev/null || true
+    done
     server_end "$frames_status"
     if [ "$server_status" -ne 0 ]; then
         echo "the server ended with status $server_status" >&2

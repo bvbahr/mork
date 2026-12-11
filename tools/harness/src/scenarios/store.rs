@@ -631,8 +631,8 @@ pub enum Owed {
 }
 
 /// The scenarios a coverage cursor is kept for, each by a part that runs only in it: the world, and
-/// the drawn pair.
-const COVERED: [(&str, &str); 2] = [("world", "world"), ("the drawn pair", "frame-unsynced")];
+/// the drawn parts.
+const COVERED: [(&str, &str); 2] = [("world", "world"), ("the drawn parts", "frame-unsynced")];
 
 /// What a valid main-line run that confirms none owes, if anything: its comparison, an anchor to
 /// compare it with, or a confirmation, unless a valid one was made. A confirmation that came back void
@@ -985,7 +985,7 @@ mod tests {
             stands(all.last().unwrap(), &anchors) && !stands(&all[all.len() - 2], &anchors),
             "the commit counts once"
         );
-        assert!(matches!(owed_on("2026-12-12"), Owed::Run(why) if why.starts_with("the drawn pair")));
+        assert!(matches!(owed_on("2026-12-12"), Owed::Run(why) if why.starts_with("the drawn parts")));
     }
 
     #[test]
@@ -1010,7 +1010,7 @@ mod tests {
         assert!(!stands(&all[0], &anchors), "a run its confirmation did not measure stays out of every baseline");
         recorded(&store, &logs(&work, 0, Some(500), "c1"), Kind::Main, Some(&flagged), 180).unwrap();
         assert!(
-            matches!(owed_now(), Owed::Run(why) if why.starts_with("the drawn pair")),
+            matches!(owed_now(), Owed::Run(why) if why.starts_with("the drawn parts")),
             "a valid confirmation, made by hand, settles it"
         );
     }
@@ -1077,7 +1077,7 @@ mod tests {
 
     #[test]
     fn the_day_is_skipped_only_when_every_cursor_is_covered_and_nothing_is_owed() {
-        let both = ["world", "frame-unsynced", "ui-screen"];
+        let both = ["world", "frame-unsynced", "frame-players", "frame-eyes", "ui-screen"];
         let (docs, code) = (&[".work/x/STATE.md", "AGENTS.md"][..], &["AGENTS.md", "core/src/lib.rs"][..]);
         let covered = vec![main_run("1", PASSED, "a", &both, "2026-12-10", true)];
         assert!(matches!(owed_by(&covered, "2026-12-11", "b", docs), Owed::Nothing(_)));
@@ -1094,7 +1094,7 @@ mod tests {
 
         let world_only = vec![main_run("1", PASSED, "a", &["world"], "2026-12-10", true)];
         assert!(
-            matches!(owed_by(&world_only, "2026-12-11", "b", docs), Owed::Run(why) if why.starts_with("the drawn pair"))
+            matches!(owed_by(&world_only, "2026-12-11", "b", docs), Owed::Run(why) if why.starts_with("the drawn parts"))
         );
 
         let full: Vec<Entry> = (0..4).map(|n| main_run(&n.to_string(), VOID, "a", &both, "2026-12-11", true)).collect();

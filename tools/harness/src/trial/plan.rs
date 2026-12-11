@@ -64,20 +64,31 @@ pub enum Part {
     World,
     /// The standing frame scenario without the wait on the refresh (frame-unsynced.sh).
     FrameUnsynced,
+    /// The eight players a server is sized for, all in view (frame-players.sh players).
+    FramePlayers,
+    /// The eight players, seen from the eyes of one looking down at its own body (frame-players.sh eyes).
+    FrameEyes,
     /// The UI held on a screen (ui-screen.sh).
     UiScreen,
 }
 
 impl Part {
-    pub const ALL: [Self; 3] = [Self::World, Self::FrameUnsynced, Self::UiScreen];
+    pub const ALL: [Self; 5] = [Self::World, Self::FrameUnsynced, Self::FramePlayers, Self::FrameEyes, Self::UiScreen];
 
     /// Its name, which its run's stamp and logs are named by.
     pub fn name(self) -> &'static str {
         match self {
             Self::World => "world",
             Self::FrameUnsynced => "frame-unsynced",
+            Self::FramePlayers => "frame-players",
+            Self::FrameEyes => "frame-eyes",
             Self::UiScreen => "ui-screen",
         }
+    }
+
+    /// Whether it draws, its figures read from its client's log.
+    pub fn drawn(self) -> bool {
+        self != Self::World
     }
 
     pub fn parse(name: &str) -> Result<Self, Exit> {
@@ -89,10 +100,7 @@ impl Part {
 
     /// The log its figures are read from, in the run's folder.
     pub fn log(self) -> String {
-        match self {
-            Self::World => "world.log".into(),
-            Self::FrameUnsynced | Self::UiScreen => format!("{}-client.log", self.name()),
-        }
+        if self.drawn() { format!("{}-client.log", self.name()) } else { "world.log".into() }
     }
 }
 
@@ -321,10 +329,7 @@ impl Plan {
                 let budget = self
                     .budget_of(kpi)
                     .ok_or_else(|| bad(format!("scenario part {name} names {kpi}, which has no budget")))?;
-                let fits = match part {
-                    Part::World => !budget.figures.is_empty(),
-                    Part::FrameUnsynced | Part::UiScreen => budget.read != Kpi::World,
-                };
+                let fits = if part.drawn() { budget.read != Kpi::World } else { !budget.figures.is_empty() };
                 if !fits {
                     return Err(bad(format!(
                         "scenario part {name} names {kpi}, whose budget reads no figure it gives"
@@ -533,9 +538,8 @@ mod tests {
             ))
         };
         let tick = r#"{"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99"]}"#;
-        let parts = |world: &str| {
-            format!(r#"{{"world": {world}, "frame-unsynced": ["gpu.p99", "join"], "ui-screen": ["gpu.p99"]}}"#)
-        };
+        let drawn = r#""frame-players": ["gpu.p99"], "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"]"#;
+        let parts = |world: &str| format!(r#"{{"world": {world}, "frame-unsynced": ["gpu.p99", "join"], {drawn}}}"#);
         let plan = scenarios(tick, &parts(r#"["world.tick", "join"]"#)).unwrap();
         assert_eq!(plan.scenario(Part::World), ["world.tick", "join"]);
         assert_eq!(plan.scenario(Part::FrameUnsynced), ["gpu.p99", "join"]);
@@ -550,14 +554,15 @@ mod tests {
         ] {
             assert!(scenarios(budget, &parts(world)).is_err(), "{budget} {world}");
         }
-        let world_in_frame = r#"{"world": ["world.tick"], "frame-unsynced": ["world.tick"], "ui-screen": ["gpu.p99"]}"#;
-        assert!(scenarios(tick, world_in_frame).is_err(), "a world figure's budget judges no drawn part");
+        let world_in_frame = format!(r#"{{"world": ["world.tick"], "frame-unsynced": ["world.tick"], {drawn}}}"#);
+        assert!(scenarios(tick, &world_in_frame).is_err(), "a world figure's budget judges no drawn part");
         assert!(
-            scenarios(tick, r#"{"world": ["world.tick"], "frame-unsynced": ["join"]}"#).is_err(),
+            scenarios(tick, r#"{"world": ["world.tick"], "frame-unsynced": ["join"], "ui-screen": ["gpu.p99"]}"#)
+                .is_err(),
             "a part unlisted"
         );
-        let unknown = r#"{"world": ["world.tick"], "frame": [], "frame-unsynced": [], "ui-screen": []}"#;
-        assert!(scenarios(tick, unknown).is_err(), "a part the scenarios do not run");
+        let unknown = format!(r#"{{"world": ["world.tick"], "frame": [], "frame-unsynced": [], {drawn}}}"#);
+        assert!(scenarios(tick, &unknown).is_err(), "a part the scenarios do not run");
         let trial = Plan::parse(&format!(
             r#"{{"schema": 1, "memory_cap_percent": 80, "budgets": [{tick}],
                 "trials": {{"view": {{"rungs": [32], "limits": {{"frame": ["world.tick"]}}}}}}}}"#
