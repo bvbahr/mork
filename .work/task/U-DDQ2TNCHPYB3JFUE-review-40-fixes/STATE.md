@@ -18,7 +18,7 @@ Carry out overarching review 40's findings (review-overarching-2026-12-11f.md) t
 
 ## Scope
 In:
-- finding 1: window ui's devtools phases cheaper, keeping what they prove; the granted phase rides `trusted`'s visit, the denied phase keeps its own server and client (it needs the `devtools-denied` set), as the lead settled pending the owner's budget call on drive-calls/2026-12-11-review-40; one counted `mise run suite-measure` of the fix, its step lines beside this task (`suite-measured.md`)
+- finding 1: window ui's devtools phases cheaper, keeping what they prove; the granted phase rides `trusted`'s visit, and the denied phase `forget`'s, on the `changed` server run with the `devtools-denied` set (the lead's call, within the 151 s budget); a counted `mise run suite-measure` of each step, its step lines beside this task (`suite-measured.md`)
 - findings 3, 5, 7, 8, 9, 11 and 12 fixed directly in the records and the script's header; findings 4 and 10 as backlog items
 
 Out:
@@ -32,13 +32,13 @@ Out:
 - Each in-world window ui visit costs about 6.5 s on the build host (server start, client start, join, the world shot) and the key steps little, so riding an existing visit saves nearly a phase.
 
 ## Next
-Held for the owner's budget call (drive-calls/2026-12-11-review-40): the counted run of the fix is still 3 s over 151 s, and the rest of window ui's rise is the denied phase's own visit. The lead and the owner choose between dropping the denied phase, raising the budget, and the denied phase riding `forget`'s visit (below), which keeps it.
+The counted `mise run suite-measure` of the denied phase's ride on the measuring host; then its step lines into `suite-measured.md` and criterion 1's Evidence.
 
 ## Evidence
 - Finding 1, on the build host (unmeasured, loaded): window ui's phases timed from their ok lines; before, `trusted` 6.5 s, `forget` 6.6, the granted devtools phase 6.4, the denied 6.5; after, `trusted` with the granted key steps 6.7 s, the denied phase 8.9 (the host's load). The granted phase's assertions (panel opened, flight asked and granted on then off in order, panel closed, its four key shots) are unchanged, read from `trusted`'s log and shots.
 - The owner's budget call sits on drive-calls/2026-12-11-review-40 (the lead's sheet); keeping the denied phase is the lead's settlement pending it.
 - Finding 1, counted (`suite-measured.md`, beside this file): `mise run suite-measure cefe2d48` took 154 s of 151, counted (2.1 % other CPU, powersave), exit 1; window ui 43 s against review 40's 56 and review 39's 30, every other step within a second of review 40's. Criterion 1 is not met: the denied phase's visit is the 13 s left.
-- The denied phase does not need a server of its own: the `changed` server's clients that refuse its key never reach its content, so it can run the `devtools-denied` set, and `forget`'s visit, which trusts it afresh and joins, can take the denied key steps (devtools key, Down, Space, Escape) with all four assertions and three key shots unchanged. Tried on the build host, not committed (the lead's settlement): window ui passed, about 24 s against 29; projected about 141 s on the measuring host.
+- The denied phase needs no server of its own: the `changed` server's clients that refuse its key never reach its content, so it runs the `devtools-denied` set, and `forget`'s visit, which trusts it afresh and joins, takes the denied key steps (devtools key, Down, Space, Escape) with all four assertions and three key shots unchanged (the lead took it as within policy, as it keeps the phase's coverage and the budget). On the build host window ui passed, about 24 s against 29.
 - Check and suite on the build host at c1a6f82c: `env -u MORK_OUT mise run check` passed (43 s of 60); `mise run test` passed (855 Rust tests run, 855 passed, 8 skipped; unit-test 1461 checks, ui-test 600, 0 failed; 99 s of 151 s, unmeasured; window ui 29 s). `dp check` ok.
 - Finding 3: limits' Evidence gains the sector cull note and its Harvest's terrain-upload half cites D-DHZVLWI4XB3733HL.
 - Finding 4: B-NRAVTN2I7WM2HZQZ. Finding 10: B-CUJ5HCVDR4HV5HKL.
