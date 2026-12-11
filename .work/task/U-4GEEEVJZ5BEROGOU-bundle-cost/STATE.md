@@ -55,7 +55,7 @@ Awaiting the owner: whether the bundle archive's size and the results archive's 
   - The results archive's time and the unpacking's: neither. About 1 s and 1.6 s against minutes of trial.
 - The sheet, its recommendations checked by pi (anthropic/claude-fable-5-2; both held, with facts corrected: the debug share now measured, the archive's contents, the bound on the rung runs, the all-trials estimate): http://10.11.1.21:8765/_/s/4gvcswbn5k; the check's findings: http://10.11.1.21:8765/_/s/acelmbkrnk
 - measure-test.sh holds the size on the line (the trial-from-a-bundle case); `mise x -- scripts/measure-test.sh` passes.
-- At cf844f5e on gpc21: env -u MORK_OUT mise run check exit 0 (20 s of 60); mise run test exit 0 (89 s of 151, unmeasured, the build host)
+- At 2197ef79 on gpc21: env -u MORK_OUT mise run check exit 0 (21 s of 60); mise run test exit 0 (83 s of 151, unmeasured, the build host)
 - CI: the lead's run on this branch's tip (placeholder)
 
 ## Harvest
