@@ -187,12 +187,12 @@ server_binary() {
 # server, which the variants may share. A measurement needs both to name the same code.
 client_identity() { echo "$(variant_dir "$1")/identity"; }
 server_identity() { echo "$(dirname "$(server_binary "$1")")/identity"; }
-# The optimised world scenarios are a third artefact, which only the bundle ships (build.sh's
+# The optimised world tests are a third artefact, which only the bundle ships (build.sh's
 # --bundle), with an identity of their own beside them.
 world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 
 # libtest_lines: the output of a Rust test binary run one test at a time and uncaptured
-# (`--test-threads 1 --nocapture`, as world.sh runs the scenarios), filtered so that every line its
+# (`--test-threads 1 --nocapture`, as world.sh runs the world tests), filtered so that every line its
 # tests print starts a line of its own, where the lines' readers look for it (the trial driver's
 # tools/harness/src/trial/logs.rs, and anyone's grep). libtest announces a test as `test <name> ... `
 # and ends that line only with the test's result, so the test's first printed line would follow the
