@@ -11,8 +11,8 @@
 # being the build's stamp name: every trial's results under $run_dir/trials, and the bundle's
 # provenance where it runs from a bundle, which the owner sends back from their machine and the
 # reference machine holds by `harness trial hold` (the limits slice's DESIGN.md, Packaging). It says
-# the archive's path and size, as bundle-archive.sh says the bundle's: it holds every trial run so far,
-# and is what the owner sends back.
+# the archive's path and size, as bundle-archive.sh says the bundle's: it holds each trial's latest
+# run, and is what the owner sends back.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

@@ -9,6 +9,7 @@ success_criteria:
   - 'Measured and in Evidence, each with the host it was taken on and whether that host''s timing counts: the bundle archive''s bytes, `mise run bundle`''s wall time cold and with the build already made, and trial.sh''s results archive step (bytes and time) after a full view trial'
   - Each of those figures has a call, with its reasons, on whether it needs a standing figure or a bound; one that does is added to the line its script already prints, not to a parallel report
   - 'Every budget among them is the owner''s: asked on a sheet whose recommendation pi has checked, the unit held awaiting the owner'
+awaiting: owner
 ---
 
 # task/bundle-cost
@@ -38,18 +39,20 @@ Measure both on the build host and the reference machine and record them: the ar
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Awaiting the owner: whether the bundle archive's size and the results archive's size get a budget, asked on drive-calls/2026-12-11-bundle-cost (dert shelf), recommending none for both; not yet sent. Then: record the decision in Harvest with the answer, finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-- Bundle archive (`mise run bundle` at a66d82ef on gpc21): 61,727,282 bytes (59 MiB, the line says 59M), 253,206,647 unpacked; the unpacked mass is the linux binaries, unstripped with debug info, 202 MB (80 %: client-window 49 MB, ui-test 43, world-test 41, client and client-other-digest 29 each, harness 11), the server 29 MB, assets 21 MB, compiled content 1 MB, scripts 0.3 MB. Logs: gpc21:/scratch/agent1/mork/U-4GEEEVJZ5BEROGOU-bundle-*.log.
+- Bundle archive (`mise run bundle` at a66d82ef on gpc21): 61,727,282 bytes (59 MiB, the line says 59M), 253,206,647 unpacked; the unpacked mass is the linux binaries, 202 MB (client-window 49 MB, ui-test 43, world-test 41, client and client-other-digest 29 each, harness 11), the server 29 MB, assets 21 MB, compiled content 1 MB, scripts 0.3 MB. The binaries, the server among them, carry their debug info: `strip --strip-debug` on each leaves 60,541,687 bytes unpacked and 17,779,078 packed, so the debug info is 193 MB of the 253 (76 %) and 44 MB of the 62 packed (71 %). Logs: gpc21:/scratch/agent1/mork/U-4GEEEVJZ5BEROGOU-bundle-*.log.
 - `mise run bundle`'s wall time on gpc21, indicative only (the build host, load 4 to 11 throughout): cold (this checkout's build folder empty; zig's shared cache as it stood) 72.0 s, 299 s of CPU; with the build made 9.95, 8.32 and 8.43 s, of which the archive's tar is about 6.0 s (timed apart on the same folder). The reference machine builds nothing, so this has no figure there.
 - The bundle's unpacking, the owner's first step, on the reference machine (its lock held exclusively, powersave, load 0.02): `tar -xzf` 1.62 to 1.68 s over five runs.
-- Results archive after a full view trial (task/poll-subtree's deploy at 4335c5a0e5: 9 rung runs, about 5 min of trial, 49,939,002 bytes of results), re-archived with trial.sh's own tar line on the reference machine under its lock held exclusively: 5,254,612 bytes, 0.929 to 0.955 s over five runs (0.3 % of the trial). Its mass is each drawn rung run's two shots, 1280x720 PNGs stored almost uncompressed (2.77 MB each, 0.37 MB gzipped); about 0.58 MB a drawn rung run.
+- Results archive after a full view trial (task/poll-subtree's deploy at 4335c5a0e5: 9 rung runs, about 5 min of trial, 49,939,002 bytes of results), re-archived with trial.sh's own tar line on the reference machine under its lock held exclusively: 5,254,612 bytes, 0.929 to 0.955 s over five runs (0.3 % of the trial). Its mass is each drawn rung run's two shots, 1280x720 PNGs stored almost uncompressed (2.77 MB each, 0.37 MB gzipped); about 0.58 MB a drawn rung run. The archive holds each trial's latest run (`harness trial run` empties the trial's folder first, tools/harness/src/trial/mod.rs#run), so it does not grow with reruns; the rung runs a trial makes are bounded by its rungs (trials.json) and the walk (three runs of each boundary rung a limit, a void rerun up to three in a row, walk.rs). Estimated, not measured: the actors trial's 13 rungs and two limits reach about 20 drawn rung runs, about 12 MB, so all three trials about 15 to 20 MB (the players trial draws none).
 - The calls, a figure each:
   - The bundle archive's bytes: its standing figure exists, the `bundle:` line of bundle-archive.sh (and deploy.sh's line for the folder it ships). A bound would be a budget: the owner's, asked on the sheet (Next), recommending none.
   - `mise run bundle`'s time: neither. It is paid on the build host, which the owner never runs it on; the cold time is the build's, and builds are kept out of every time budget here, as a cold cache makes them slow (mise.toml); the made-build remainder is a 6 s tar, once a bundle.
-  - The results archive's bytes: a standing figure, added: trial.sh's `trial: results archive` line now gives the size, as bundle-archive.sh's line does (the same `du -h`). It is what the owner sends back and grows with every trial run; no bound, as it follows from the rung runs, which trials.json bounds.
+  - The results archive's bytes: a standing figure, added: trial.sh's `trial: results archive` line now gives the size, as bundle-archive.sh's line does (the same `du -h`). It is what the owner sends back, and its size moves with the rung runs each trial made. Its bound would be a budget: the owner's, on the sheet, recommending none, as the rungs and the walk bound it already.
   - The results archive's time and the unpacking's: neither. About 1 s and 1.6 s against minutes of trial.
+- The sheet, its recommendations checked by pi (anthropic/claude-fable-5-2; both held, with facts corrected: the debug share now measured, the archive's contents, the bound on the rung runs, the all-trials estimate): gpc21:/opt/coding/share/mork/drive-calls/2026-12-11-bundle-cost/2026-12-11-bundle-cost.ask.json; the check's findings gpc21:/scratch/agent1/mork/U-4GEEEVJZ5BEROGOU-check.md.
 - measure-test.sh holds the size on the line (the trial-from-a-bundle case); `mise x -- scripts/measure-test.sh` passes.
 
 ## Harvest
@@ -59,12 +62,13 @@ Measure both on the build host and the reference machine and record them: the ar
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: measured the bundle archive (61.7 MB, 80 % of it unstripped binaries unpacked), `mise run bundle` (gpc21, indicative: 72 s cold, 8.3 to 10 s with the build made), the unpacking (1.6 s) and the results archive (5.25 MB, 0.94 s after a full view trial) on the reference machine; the results archive's size now on trial.sh's line. Not done: `mise run bundle` on a quiet host (none builds it but the build host) and a results archive after all three trials (estimated from 0.58 MB a drawn rung run; the players trial draws none). Gaps: the bundle's size, B-QC7NA3U4P2F2E7IH; its bound, the owner's sheet.
-- [ ] decision: the packaging's figures: the archives' sizes are standing figures on the lines their scripts print (bundle-archive.sh, trial.sh), nothing bounds them, and the packaging's times have no figure: the time is the build's or about a second (refs scripts/trial.sh, scripts/bundle-archive.sh)
-- [ ] backlog: note on B-QC7NA3U4P2F2E7IH the measured split: 202 of the bundle's 253 MB unpacked are the linux binaries with debug info, 29 MB the server; 61.7 MB packed
+- [ ] perf: measured the bundle archive (61.7 MB; 76 % of it unpacked, 71 % packed, is the binaries' debug info), `mise run bundle` (gpc21, indicative: 72 s cold, 8.3 to 10 s with the build made), the unpacking (1.6 s) and the results archive (5.25 MB, 0.94 s after a full view trial) on the reference machine; the results archive's size now on trial.sh's line. Not done: `mise run bundle` on a quiet host (none builds it but the build host) and a results archive after all three trials (estimated from 0.58 MB a drawn rung run; the players trial draws none). Gaps: the bundle's size, B-QC7NA3U4P2F2E7IH; its bound, the owner's sheet.
+- [ ] decision (after the sheet): the packaging's figures: the archives' sizes are standing figures on the lines their scripts print (bundle-archive.sh, trial.sh), the packaging's times have none (the build's, or about a second); whether a size is bounded is the owner's answer on 2026-12-11-bundle-cost (refs scripts/trial.sh, scripts/bundle-archive.sh)
+- [ ] backlog: note on B-QC7NA3U4P2F2E7IH the measured split: `strip --strip-debug` on every binary, the server's included, takes the bundle from 253 to 61 MB unpacked and 61.7 to 17.8 MB packed
 - [ ] learning: a rung run's shots are stored almost uncompressed (2.77 MB a 1280x720 PNG, 0.37 MB gzipped), so they are the results archive's whole mass and gzip shrinks it about tenfold; a smaller archive starts at the PNG writer's compression (refs scripts/trial.sh)
 - [ ] process: a commit in the checkout while `mise run bundle` runs fails the bundle at `harness stamp unmoved` after the whole build (D-APOFYGVUKEGASUON); the rule says it of deploy (L-7AXGZLQWRJYLKZRV), and holds for the bundle too
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 measured the packaging; the results archive's size on trial.sh's line; the budgets asked on drive-calls/2026-12-11-bundle-cost, checked by pi; held awaiting the owner
