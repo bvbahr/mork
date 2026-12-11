@@ -297,6 +297,92 @@ fn unheld_in_world_box_chunk_is_unavailable_and_box_above_world_top_is_lit() {
 }
 
 #[test]
+fn aligned_box_only_requests_intersecting_columns_and_chunks() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let table = test_shared().table();
+
+    // Box origin is (0, 0, 0), span 0..=36 on each axis -> only chunks/columns in 0..=2 intersect.
+    let target = VoxelPos::new(14, 14, 14);
+    let body = unit_body(target);
+    assert_eq!(body.box_origin(), VoxelPos::new(0, 0, 0));
+    assert_eq!(body.box_chunks(), (ChunkPos::new(0, 0, 0), ChunkPos::new(2, 2, 2)));
+
+    let centre = voxel_centre_m(target);
+    let viewer = viewer_at([centre[0], centre[1], centre[2] - 4.0], 0, 120.0, ranges);
+    let mut actor_box = ActorBox::new();
+    let mut out = BodyLight::empty(body);
+    let in_col = |col: ColumnPos| (0..=2).contains(&col.x) && (0..=2).contains(&col.z);
+    let in_chunk = |c: ChunkPos| (0..=2).contains(&c.x) && (0..=2).contains(&c.y) && (0..=2).contains(&c.z);
+
+    // Refusing every nonintersecting column and chunk still leaves the aligned box available.
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |col, dst| {
+            if !in_col(col) {
+                return false;
+            }
+            *dst = OPEN_TOPS;
+            true
+        },
+        |chunk| in_chunk(chunk).then_some(|_| AIR),
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(out.level(target), MAX_LIGHT);
+
+    // Control: refusing an actually intersecting column makes it unavailable.
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |col, dst| {
+            if !in_col(col) || col == ColumnPos::new(2, 2) {
+                return false;
+            }
+            *dst = OPEN_TOPS;
+            true
+        },
+        |chunk| in_chunk(chunk).then_some(|_| AIR),
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Unavailable);
+
+    // Control: refusing an actually intersecting chunk makes it unavailable.
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |col, dst| {
+            if !in_col(col) {
+                return false;
+            }
+            *dst = OPEN_TOPS;
+            true
+        },
+        |chunk| (in_chunk(chunk) && chunk != ChunkPos::new(2, 2, 2)).then_some(|_| AIR),
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Unavailable);
+}
+
+#[test]
 fn lit_only_by_own_carried_light_or_another_carrier() {
     let ranges = SightRanges::new(12.0, 4, 0.4);
     let target = VoxelPos::new(0, 10, 0);

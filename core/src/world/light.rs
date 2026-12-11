@@ -530,6 +530,14 @@ impl Body {
         VoxelPos::new(self.low.x - reach, self.low.y - reach, self.low.z - reach)
     }
 
+    /// The inclusive chunk range `(first, last)` that this body's light box intersects.
+    pub fn box_chunks(self) -> (ChunkPos, ChunkPos) {
+        let origin = self.box_origin();
+        let high = ACTOR_BOX_SIDE as i32 - 1;
+        let last = VoxelPos::new(origin.x + high, origin.y + high, origin.z + high);
+        (origin.chunk(), last.chunk())
+    }
+
     /// Whether the body fits its box: at most `MAX_BODY_VOXELS` on each axis.
     pub fn fits(self) -> bool {
         let fits = |low: i32, high: i32| low <= high && high - low < MAX_BODY_VOXELS as i32;
@@ -617,17 +625,17 @@ impl<S: Store> ActorBox<S> {
     }
 
     /// Starts the box of `body` from the tops `column_tops` writes for each chunk column the box
-    /// meets, returning `false` if any column's tops are unavailable.
+    /// intersects, returning `false` if any intersecting column's tops are unavailable.
     pub fn begin_from(&mut self, body: Body, mut column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool) -> bool {
         assert!(body.fits(), "a body fits its box");
         let origin = body.box_origin();
         self.origin = origin;
-        let first = origin.chunk();
+        let (first, last) = body.box_chunks();
         let n = ACTOR_BOX_SIDE;
         let mut col_tops = [NO_TOP; AREA];
-        for dz in 0..ACTOR_BOX_CHUNKS_A_SIDE {
-            for dx in 0..ACTOR_BOX_CHUNKS_A_SIDE {
-                let col = ColumnPos::new(first.x + dx as i32, first.z + dz as i32);
+        for cz in first.z..=last.z {
+            for cx in first.x..=last.x {
+                let col = ColumnPos::new(cx, cz);
                 if !column_tops(col, &mut col_tops) {
                     return false;
                 }

@@ -49,3 +49,4 @@ Ready for review and CI (steps 1-3 complete; server half comes in a later unit).
 - 2026-12-11 step 1 (content): added sight/hunt, seen_from_level/seen_range_at_threshold, SightRanges/SightTable, world.mobs, zombie_1 and test hunter; check and test green
 - 2026-12-11 step 2 (line of sight): added line_of_sight_clear in world::cone over Walk, verified against Beam::light_at; check and test green
 - 2026-12-11 step 3 (perception in core): added ActorBox multi-source carried flood and per-voxel reads, BodyLight, Viewer, Verdict, perceive and 13 module tests; check and test green
+- 2026-12-11 review M1: shared Body::box_chunks overlap in ActorBox::begin_from and BodyLight::compute so only intersecting columns and chunks are requested, with aligned-box and missing-input regressions

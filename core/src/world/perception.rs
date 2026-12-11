@@ -19,8 +19,7 @@ use super::block::{MorkBlockId, MorkBlockTable};
 use super::cone::{Beam, line_of_sight_clear};
 use super::coords::{ChunkPos, ColumnPos, SHIFT, VOXEL_METRES, VOXELS_PER_METRE, VoxelPos};
 use super::light::{
-    ACTOR_BOX_CHUNKS, ActorBox, Body, ColumnTops, MAX_BODY_VOXELS, MAX_LIGHT, SkyLevels, Store, block,
-    box_chunk_offset, perceived,
+    ActorBox, Body, ColumnTops, MAX_BODY_VOXELS, MAX_LIGHT, SkyLevels, Store, block, box_chunk, perceived,
 };
 use crate::actors::position::MorkPosition;
 use crate::content::SightRanges;
@@ -110,17 +109,21 @@ impl BodyLight {
         if !actor_box.begin_from(body, column_tops) {
             return false;
         }
-        let first = body.box_origin().chunk();
-        for n in 0..ACTOR_BOX_CHUNKS {
-            let [dx, dy, dz] = box_chunk_offset(n);
-            let chunk = ChunkPos::new(first.x + dx as i32, first.y + dy as i32, first.z + dz as i32);
-            if !chunk.in_world() {
-                continue;
+        let (first, last) = body.box_chunks();
+        for cy in first.y..=last.y {
+            for cz in first.z..=last.z {
+                for cx in first.x..=last.x {
+                    let chunk = ChunkPos::new(cx, cy, cz);
+                    if !chunk.in_world() {
+                        continue;
+                    }
+                    let Some(blocks) = chunk_blocks(chunk) else {
+                        return false;
+                    };
+                    let n = box_chunk((cx - first.x) as usize, (cy - first.y) as usize, (cz - first.z) as usize);
+                    actor_box.lay(n, blocks, table);
+                }
             }
-            let Some(blocks) = chunk_blocks(chunk) else {
-                return false;
-            };
-            actor_box.lay(n, blocks, table);
         }
         actor_box.flood_world(table, body);
         self.body = body;
