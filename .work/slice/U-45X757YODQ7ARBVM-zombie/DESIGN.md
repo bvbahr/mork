@@ -23,10 +23,24 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
     - no place to stand within the stand search, or a column outside the world.
   - **Room for mobs.** Mobs may hold at most `capacity.actors` less `capacity.players` slots, so a mob never takes the place a joining player needs. Content spawns count against the same room.
   - **Remove** (`Server::despawn_mob(id, incarnation)`) acts only on a mob whose id and incarnation both match. A player's actor, a free slot or a stale incarnation is refused with its own error, so the desk can never unseat a player.
-  - **Cost.** Standing a mob searches seed tops and reads blocks on the tick, as standing a player does, never generating a chunk.
-    - Under the measured capacities (16 actors, 8 players, a desk cap of 24), at most 8 spawns can succeed. Further spawns reply no-room cheaply, before any search.
-    - So the worst tick these capacities admit is 8 successful spawns, each with the costliest search the stand window allows, plus 16 edits to fresh chunks, the costliest request the desk already takes.
-    - The world scenario's `desk` phase measures that mix, and reports it apart from the per-edit figure.
+  - **Cost.** Standing a mob searches seed tops and reads blocks on the tick, as standing a player does, never generating a chunk. A desk spawn searches as widely as a seat of spacing 0 does, the whole of `spawn_state`'s window: its own column, then neighbouring columns up x before down, each searched down under what is built over it to the seed top.
+    - **What a tick can hold.** The desk serves up to 24 requests a tick, one after another (16 actors, 8 players, a desk cap of 24).
+      - A spawn that finds no place takes no slot, so all 24 can be spawns that search the whole window and fail.
+      - A removal frees a slot for the next request, so a tick can hold 16 successful spawns: 8 into an empty room, then 8 remove-spawn pairs.
+      - A spawn with no room replies before any search, and a removal is a slot write. Both are cheap.
+      - The costliest search is one that fails. A success ends at the window's last place, having searched every place before it, so it is no costlier than a failure plus one placing.
+    - **The bound.** The desk's tick is the sum of its requests, and no request makes a later one in its tick dearer: the fixture's chunks are already edited, and a fresh-chunk edit only adds a chunk. So 24 times the costliest single request bounds every mix. The costliest single request is either a fresh-chunk edit (the desk's existing worst) or a failed spawn search of the deepest fixture.
+    - **The fixture, deepest and widest.** Every voxel column of the window carries solid layers from the world's top down to the seed top, one box height apart.
+      - No layer leaves headroom for the box, so `movement::stand` never stands on the stack. It descends one layer per step, to the seed top, in every column, and every place of the window is tried. A stack of ordinary overhangs is not enough, because `stand` takes the highest surface with room.
+      - A module test lays the fixture into a store and asserts the search's own tally: every place of the window tried, steps equal to the layers, every column read down to its seed top, and no place found.
+      - The same test removes the room from the window's last place only and asserts the spawn stands there, which is the deepest success.
+    - **What is measured.** The world scenario's `desk` phase lays the fixture once through the desk, then runs full-cap rounds of each shape:
+      - 24 failed spawns;
+      - 16 successful spawns at the window's last place, with their 8 removals;
+      - 12 failed spawns interleaved with 12 fresh-chunk edits, which checks that costs add;
+      - beside the existing 24 fresh-chunk edits.
+
+      It reports each shape's full-tick CPU and its cost per request. The worst desk tick is claimed only from these: the costliest measured shape, set beside 24 times the costliest per-request figure.
 - **Tick order.** Players step first. Then each mob, in actor-id order: perceive, think, step. Then the tell. Why: perception sees this tick's player positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). The tracer draws on no randomness. Wander, when it comes, draws from its own seeded stream.
 - **Every actor steps only where residency holds around it.** A mob outside every player's sim reach stalls, counted apart from the players' stalls. Why: residency is held only around players. D-4CXQJOFPTWSCCYRH's rule, widened from players to every actor, keeps a mob from stepping into ground the sim does not hold. The horde's abstract tier is what later moves mobs beyond reach.
 - **Perception is a pure function in core** (`mork_core`, beside the light it reads), held by module tests. The server only gathers its inputs. A viewer sees a target when some voxel of the target's body meets all four tests:
@@ -73,18 +87,29 @@ One availability policy covers every input perception reads.
   - `perception_lights` counts successful light evaluations: a target whose inputs were all held and whose light was computed.
   - `perception_unavailable` counts attempts that found an input missing.
   - **The denominator is `hunt_ticks`.** It counts every completed tick on which at least one mob is in the table, whatever that tick did: perceived, stalled, unavailable or nothing to do. A tick on which a hunter skipped its pass still counts, so it shows as a shortfall.
-  - **One atomic word.** `hunt_ticks` and `perception_lights` are published together as one `u64`: ticks in the high 32 bits, lights in the low 32. Each field wraps on its own, and a reader takes each field's difference with wrapping subtraction. A window is valid while it is shorter than 2³² of either, which is years at 30 Hz with eight players.
+  - **One atomic word.** `hunt_ticks` and `perception_lights` are published together as one `u64`: ticks in the high 32 bits, lights in the low 32. Each field wraps on its own, and a reader takes each field's difference with wrapping subtraction. A window is valid while it holds fewer than 2³² of either. At 30 Hz with eight players lit each tick, the lights field wraps after about 207 days and the ticks field after about 4.5 years. Both are far longer than any measured window.
   - The word is new, written once per tick by the sim with a relaxed store, so the sim neither waits nor allocates. The existing lifetime counters are not narrowed to fit it.
   - **What it proves.** With the cache, a tick computes at most one light per player. Over a window, lights equal to the players times `hunt_ticks` therefore shows that every completed tick of the window lit every player.
   - **Its limits.** A window must hold a positive, stated minimum of ticks, so equality never passes vacuously. `perception_unavailable` is a separate counter, so a phase reads it at bounds that enclose the whole judged window: before the hunter is spawned and after it is removed.
-- **A read of perception for tests and the operator.** The desk gains one more state read, beside `EditedState` and `ColumnState`: `Server::perception(mob, target)`. It answers from the last completed tick, as the sim assembled it:
-  - that tick's number;
-  - whether the target was evaluated, and if so whether its inputs were available;
-  - how many of its body voxels were lit at or above the threshold;
-  - whether it was seen.
+- **What each mob perceived is kept.** A verdict table holds one entry per viewer slot and target slot, `capacity.actors`² entries, made with the block. A mob's perception pass writes the entry of each target it evaluated:
+  - the tick;
+  - the viewer's and the target's incarnations;
+  - the verdict: unavailable; hidden (no body voxel in range, in view and clear); dark (some were, none lit at the threshold); or seen;
+  - the lit body voxels counted, where the light was computed.
+
+  An entry is never cleared. One whose tick or incarnations do not match is simply not a verdict for that pair now.
+- **A read of perception for tests and the operator.** The desk gains one more state read, beside `EditedState` and `ColumnState`: `Server::perception(mob, target)`, where each of the two is an id with its incarnation.
+  - It takes a place in the desk's queue and counts against `desk_requests_per_tick`, as the other reads do.
+  - The desk is served at the start of a tick, before any mob perceives. So the table holds the last completed tick's verdicts, and the read copies one entry. It never recomputes perception from the mob's current pose, which has moved since. The sim takes no lock and never waits for it.
+  - It replies with the last completed tick's number and one of:
+    - no such mob: the id is out of range, its slot is free or holds a player, or the incarnation differs;
+    - no such target: the same tests for the target;
+    - not evaluated: the entry is from an earlier tick or for other incarnations;
+    - the entry's verdict and lit count.
+  - A reused slot answers for the incarnation asked: a stale handle gets "no such mob" or "no such target", never the new occupant's verdict. The incarnation's wrap is the same limit the desk's removal and the wire already accept.
 
   Why: the server's inputs are the authority on whether a player was dark. The client's figure light is computed from the chunks that client holds, so it can miss an emitter the server holds (the test worldgen's buildings carry lamps), and it lags its own relighting.
-- **Memory.** The mobs table, the light table, the scratch and the residency tops are all counted in `heap_bytes` and in the block's size test. The counting-allocator test holds that ticks with a hunting mob allocate nothing (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
+- **Memory.** The mobs table, the light table, the verdict table, the scratch and the residency tops are all counted in `heap_bytes` and in the block's size test. The counting-allocator test holds that ticks with a hunting mob allocate nothing (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
 
 ### Which values are content
 Content holds every value; code holds every mechanism (PILLARS). Each kind selects its mechanisms by naming them (D-JVZKFAZKHJMQBQBJ).
@@ -135,7 +160,10 @@ No test adds a server.
     - the test is renamed to say both halves, with its `servers.txt` line following the name;
     - its existing light assertions stay, before the hunt phases.
   - **Lit and dark are judged on the server's inputs**, through the desk's perception read, not on the watcher's figure light. The watcher holds only some of a body's 64-chunk light box. A missing chunk is laid from tops with no emitters, and the test worldgen's buildings carry lamps. The figure light also trails its own relighting.
-  - A phase judges only reads whose tick is later than the tick at which the actors frames show the change it waits on: a move, a hand, the lamp's removal. Each judgement also requires the target to have been evaluated with its inputs available, so "did not chase" cannot pass because perception had nothing to read.
+  - **Barriers.** A phase judges only reads taken after the change it waits on has reached the sim.
+    - A move or a hand shows in the actors frames. Reads count only when their tick is later than the frame's tick.
+    - A voxel edit (the lamp's removal) shows in no actors frame. The desk edit's reply acknowledges it: the edit was applied at the start of a tick, before that tick's perception. A perception read taken after that reply names a completed tick, the barrier, and only reads whose tick is later than the barrier are judged. Whichever tick served the edit, every judged read then comes from a tick that perceived the edit.
+  - Each judgement also requires the target to have been evaluated with its inputs available, so "did not chase" cannot pass because perception had nothing to read.
   - The other `night.rs` tests are unsuitable: they watch the sky's fall, or a character's kit across sessions, or count the watcher's allocations, none of which a hunting mob may disturb.
 - **The night window, derived.** The nightfall set's night is a single phase at 14:00, which `Day::sky` interpolates back toward the noon phase from the moment it is reached. With `seen_from_level` 5, the open sky (sim level, floor 0) is below the threshold from about 3.8 s after a noon start, and back at it about 17.7 s after: some 14 s, too short for the phases with joins and walks.
   - The set's overlay therefore authors a second night phase at 10:00 at the night's level, before the noon day. Night then holds at level 2 from 14:00 to 10:00, 50 s of wall time.

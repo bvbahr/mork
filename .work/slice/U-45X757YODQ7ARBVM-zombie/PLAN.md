@@ -58,7 +58,9 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - `run_tick` steps mobs after players, in id order, with the same `step`. A mob outside held chunks stalls (`mobs_stalled`). Perception is counted as DESIGN, What perception counts, says:
        - `hunt_ticks` (every completed tick with a mob in the table) and `perception_lights` (successful evaluations) are published as one `u64`, 32 bits each, wrapping, read by wrapping differences;
        - `perception_unavailable` is a counter apart.
-     - The desk gains the perception read `Server::perception(mob, target)`, answering from the last completed tick.
+     - The verdict table (`capacity.actors`² entries of tick, both incarnations, verdict and lit count) is made with the block and counted in `heap_bytes` and the size test. Each mob's pass writes the entries of the targets it evaluated.
+     - The desk gains the perception read `Server::perception(mob, target)`, each an id with its incarnation. It copies one entry of the verdict table, as of the last completed tick, under the desk's queue and cap (DESIGN, A read of perception).
+     - `spawn_state` keeps a tally of its search (places tried, steps, voxels read), for the fixture's module test and the desk phase. A desk spawn searches the whole window, as a seat of spacing 0 does.
      - Tests (server module tests of the brain and table):
        - the nearest seen target, ties by id, and a nearer one taking over;
        - a target lost: walk to the last seen point, stand, forget after `give_up_s`;
@@ -75,12 +77,17 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
          - a tick with no mob adds nothing;
          - both fields wrap independently;
          - unavailable attempts are counted apart;
-       - the perception read: not evaluated, unavailable, unseen with zero lit voxels, and seen, each at the tick it names.
+       - the perception read:
+         - each verdict (unavailable, hidden, dark with zero lit voxels, seen), at the tick it names, as the mob perceived it on that tick even after the mob has moved;
+         - not evaluated for a pair the last tick did not evaluate;
+         - no such mob or no such target for an id out of range, a free slot, a player given as the mob, and a stale incarnation after the slot is reused;
+         - the read takes a desk place and counts against the cap;
+       - the search fixture: laid into a store, a spawn tries every place of the window, steps once per layer, reads every column down to its seed top and finds no place; with the room opened at the window's last place only, it stands there.
   6. **The night phases.** These are phases appended to `night.rs`'s `every_client_sees_the_glowstick_wielded`, on its server and with its two players. The watcher becomes B and the carrier A; both start wielding the spawn kit's glowstick.
      - **The set's night.** `content/sets/test-nightfall.jsonnet` gains a second night phase at 10:00 at the night's level, so night holds from 14:00 to 10:00 (DESIGN, The night window). `night.rs`'s other tests still pass unchanged.
      - **Setup.**
        - The test renames itself to name both halves, and its `servers.txt` line follows. Its existing light assertions stay, before the hunt phases. Its watcher's session spec is unchanged, as the hunt is judged on the server.
-       - The hunt phases begin by setting the lamp's voxel back to air.
+       - The hunt phases begin by setting the lamp's voxel back to air through the desk. The edit's reply, then a perception read taken after it, set the lamp barrier (DESIGN, Barriers).
      - **The window.** The test computes its dark window from `Day::sky_at` and `seen_from_level`: the first and last ticks whose `sim_levels().level` is below the threshold. It waits for the window's first tick by the server's clock. Each phase checks that it ended before the window's last tick.
      - **Placing the hunter.** The desk spawns and removes it. Positions keep every carrier's eye more than `CARRIED_REACH` voxels, by flood distance, from the body of a player meant to be dark, and away from the worldgen's lit buildings. No item with a cone exists in the set.
      - **What each phase reads.**
@@ -88,7 +95,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - Lit and dark come from the desk's perception read (`Server::perception(hunter, player)`), the server's assembled inputs:
          - **dark** is evaluated, available, with zero body voxels at or above the threshold;
          - **lit** is evaluated, available and seen.
-       - A phase starts, and judges, only on reads whose tick is later than the tick at which the actors frames show the change it waits on (a move, a hand, the lamp's removal), and only once the players stand.
+       - A phase starts, and judges, only once the players stand, and only on reads whose tick is later than its barrier: the actors frame's tick that shows a move or a hand, or for the lamp's removal, the tick named by the perception read taken after the edit's reply.
        - "Did not chase" is judged only over ticks on which the read reports the target evaluated and available, and `perception_unavailable` does not grow across the phase.
      - **Phases:**
        1. **dark only:** B, empty-handed, is the only player within the hunter's sight, and A is far off. B is shown dark, and the hunter does not move over two seconds.
@@ -114,10 +121,13 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - `perception_unavailable`, read before the spawn and after the removal, did not grow.
        - The hunter closed on the nearest player: the daylight control.
      - The tick CPU of `stand8` and `hunt` each comes from `busy_cpu.since`, as the other measured phases do.
-     - **The desk phase.** The measured `desk` phase gains rounds of the worst mix these capacities admit (16 actors, 8 players, a desk cap of 24): 8 successful mob spawns plus 16 edits to fresh chunks in one tick.
-       - Each spawn's column lies under a stack of placed overhangs, so that its stand searches as far down as the stand window allows.
-       - The mobs are removed after each round.
-       - It reports `desk.spawn_mix.full_tick.cpu` and `desk.cpu_per_spawn` apart from the existing per-edit figure.
+     - **The desk phase.** The measured `desk` phase lays the search fixture once through the desk, paced as `fill` paces, at a column away from the crowd (DESIGN, The fixture). Then it runs full-cap rounds (16 actors, 8 players, a desk cap of 24) of each shape:
+       - 24 spawns that fail at the fixture;
+       - 16 spawns that stand at the window's last place, with the room opened there: 8 into the empty room, then 8 remove-spawn pairs;
+       - 12 failing spawns interleaved with 12 fresh-chunk edits;
+       - beside the existing 24 fresh-chunk edits.
+       - Each round checks every reply (no place, or the stand at the last place) and the search tally of one spawn, so the measured searches are the deepest and widest. The mobs are removed after each round.
+       - It reports each shape's full-tick CPU (`desk.spawn_fail.full_tick.cpu`, `desk.spawn_stand.full_tick.cpu`, `desk.spawn_edit_mix.full_tick.cpu`) and the CPU per failed and per successful spawn, apart from the existing per-edit figure.
      - `server/tests/allocation.rs` asserts that ticks with a hunting mob allocate nothing.
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**
@@ -134,7 +144,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   **Measured run:**
   - `mise run deploy U-45X757YODQ7ARBVM scenario-world`, bare, on the reference machine.
   - It answers whether the tick holds the standing 8 ms budget with perception lighting eight eligible players on every tick. The hunt phase's tick p99 is set beside `stand8`'s, the same eight players with empty hands and no hunter.
-  - It also answers, from the `desk` phase, whether the worst desk tick these capacities admit holds the budget: 8 costly spawns and 16 fresh-chunk edits.
+  - It also answers, from the `desk` phase, whether the worst desk tick holds the budget. That worst is claimed only from the measured shapes: the costliest of them, set beside 24 times the costliest per-request figure. A desk over budget is reported with those figures; how to cap it is then a decision for the lead.
   - Over budget, the next steps are DESIGN's in order: cache the box flood, then stagger.
 
 - [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; owner question 6).
