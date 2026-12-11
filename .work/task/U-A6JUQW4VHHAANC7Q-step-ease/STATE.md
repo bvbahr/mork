@@ -45,7 +45,7 @@ A grounded actor steps up a voxel in one tick (D-4DJW22T654YXHX4K), so the eye a
 
 
 ## Next
-Held for the owner: the rise's feel (200 ms, content world.remote_easing.step_ms), judged by the owner in play on a client they build from main (asked 2026-12-10, step-ease sheet: step-feel); the answer goes on that sheet. Merged 4321fceb, CI 48568762956 green. On the answer: set step_ms if changed, harvest (decision, backlog, learning) and close.
+Held for the owner: the rise's feel (200 ms), asked again with play instructions on drive-calls/2026-12-11-open-calls, question step-feel. On the answer: set step_ms if changed, harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
