@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -38,10 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Held for the owner: walk-all misses the reference machine's terrain share with one beam (terrain p99 7.42 to 7.68 ms
-against 7) and the GPU's with seven (34.8 to 35.3 ms against 14), so cone-shadows returns to the owner with the numbers
-(drive-calls/2026-12-11-beam, question beam-walk; recommended core-then-measure). Nothing past the measurement is built
-until the answer.
+Carry out core-then-measure: build the beam's core part now (the box's layout open to a coarse level); make the walk cheaper (a coarse level of the box, open air crossed a block at a step, the walk's answer kept equal to the sim's and tested), and measure it on real boxes on the reference machine against terrain's 7 ms with a beam beside a glowstick. The flashlight stays out of the base content and the spawn kit until the call comes back with the numbers.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -86,3 +82,4 @@ until the answer.
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 walk-all measured on the reference machine (frame run, 0/1/7 beams, two rounds): one beam terrain p99 7.42-7.68 ms of 7, seven beams GPU p99 34.8-35.3 of 14; misses, gated awaiting owner (drive-calls/2026-12-11-beam)
+- 2026-12-11 owner (sheet beam, beam-walk): core-then-measure

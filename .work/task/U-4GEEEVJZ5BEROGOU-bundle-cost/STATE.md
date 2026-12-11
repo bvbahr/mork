@@ -9,7 +9,6 @@ success_criteria:
   - 'Measured and in Evidence, each with the host it was taken on and whether that host''s timing counts: the bundle archive''s bytes, `mise run bundle`''s wall time cold and with the build already made, and trial.sh''s results archive step (bytes and time) after a full view trial'
   - Each of those figures has a call, with its reasons, on whether it needs a standing figure or a bound; one that does is added to the line its script already prints, not to a parallel report
   - 'Every budget among them is the owner''s: asked on a sheet whose recommendation pi has checked, the unit held awaiting the owner'
-awaiting: owner
 ---
 
 # task/bundle-cost
@@ -37,9 +36,7 @@ Measure both on the build host and the reference machine and record them: the ar
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Awaiting the owner: whether the bundle archive's size and the results archive's size get a budget, asked on drive-calls/2026-12-11-bundle-cost (dert shelf, http://10.11.1.21:8765/_/s/4gvcswbn5k), recommending none for both; sent by the lead. Then: record the decision in Harvest with the answer, finalize.
+Finalize: the decision (no size budgets; sizes recorded per merge to main as structured data on the shelf) and the trend recording as task/size-trend.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -76,3 +73,4 @@ Awaiting the owner: whether the bundle archive's size and the results archive's 
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 measured the packaging; the results archive's size on trial.sh's line; the budgets' sheet, drive-calls/2026-12-11-bundle-cost, prepared and checked by pi; held awaiting the owner
 - 2026-12-11 review (pi, FIX FIRST, records only): the per-shot figure, the reference machine's timings called indicative with their log, evidence through dert, the scripts' comments
+- 2026-12-11 owner (sheet bundle-cost): bundle-bound none, results-bound none, each with: no budget or gate, but the trend must be recorded: for each merge to main the sizes recorded on the dert shelf as structured data, so they can be bisected and traced after the fact

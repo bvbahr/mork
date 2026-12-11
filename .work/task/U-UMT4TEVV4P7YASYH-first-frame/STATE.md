@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -41,8 +40,7 @@ Out:
 
 
 ## Next
-Awaiting the owner: the first-frame split (sheet drive-calls/2026-12-11-first-frame/2026-12-11-first-frame.ask.json on the dert shelf)
-- On the answer: carry it out (a budget change goes to D-CBCY4M2MH23FPM7A and trials.json, by the lead), then finalize.
+Carry out the owner's answer: the first-frame budget is judged on the client's own span, timed from when the GPU is ready (the wake neither measured against it nor in it), as the 3 s D-CBCY4M2MH23FPM7A gives first frame; the cold total is no budget. Then the lead edits D-CBCY4M2MH23FPM7A and finalizes.
 
 ## Evidence
 - Judged as a budget (criterion 1): 3b6baa8a. `first-frame` in tools/harness/trials.json, 3,000,000 µs, D-CBCY4M2MH23FPM7A, on the frame-unsynced part, read from the client's `launch-to-first-frame` mark (`Kpi::FirstFrame`, tools/harness/src/trial/logs.rs); a mark the client cannot time is unjudged, a missing one breaks the instrument. The part's other marks are figures `<part>.<mark>` in seconds, recorded with each run, to be compared once an anchor is pinned (shown, never flagged, as the join is); parts whose budgets read no mark keep none, and the marks the KPIs read are their figures already (the review's fixes). The harness's tests judge a planted log within and over the budget and read every mark.
@@ -80,3 +78,4 @@ Awaiting the owner: the first-frame split (sheet drive-calls/2026-12-11-first-fr
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 first-frame judged (3b6baa8a), three judged runs on the reference machine, the split on the owner's sheet; awaiting the owner
 - 2026-12-11 pi's review fixed in the code, the records and the sheet; still awaiting the owner
+- 2026-12-11 owner (chat, 2026-12-11, on the first-frame sheet): do not include or measure the GPU's wake; budget only our code, from when the GPU is ready
