@@ -811,15 +811,27 @@ mod tests {
             .expect("syntactically valid");
         assert!(no_hunt.validate_against_actors(test_shared().actors()).is_err_and(|why| why.contains("has no hunt")));
 
-        // Bad spawn key and out-of-bounds coords / heading.
-        assert!(with_mobs(r#"{"bare": {"kind": "mork.test:hunter", "x": 0, "z": 0, "heading_deg": 0.0}}"#).is_err());
-        let past = MAX_SPAWN_VOXELS + 1;
-        assert!(
+        // Single-entry valid control, then each field's specific diagnostic.
+        let one = |key: &str, x: i32, z: i32, heading_deg: f32| {
             with_mobs(&format!(
-                r#"{{"t:a": {{"kind": "mork.test:hunter", "x": {past}, "z": 0, "heading_deg": 0.0}}}}"#
+                r#"{{"{key}": {{"kind": "mork.test:hunter", "x": {x}, "z": {z}, "heading_deg": {heading_deg}}}}}"#
             ))
-            .is_err()
+        };
+        assert!(one("t:a", MAX_SPAWN_VOXELS, -MAX_SPAWN_VOXELS, 360.0).is_ok());
+
+        assert!(
+            one("bare", 0, 0, 0.0).is_err_and(|why| why.contains("mob spawn") && why.contains("bare")),
+            "bare key must be rejected as a bad mob spawn key"
         );
-        assert!(with_mobs(r#"{"t:a": {"kind": "mork.test:hunter", "x": 0, "z": 0, "heading_deg": 400.0}}"#).is_err());
+        let past = MAX_SPAWN_VOXELS + 1;
+        assert_eq!(
+            one("t:a", past, 0, 0.0),
+            Err(format!("world.mobs.t:a.x {past} is outside -{MAX_SPAWN_VOXELS}..={MAX_SPAWN_VOXELS}"))
+        );
+        assert_eq!(
+            one("t:a", 0, -past, 0.0),
+            Err(format!("world.mobs.t:a.z {} is outside -{MAX_SPAWN_VOXELS}..={MAX_SPAWN_VOXELS}", -past))
+        );
+        assert_eq!(one("t:a", 0, 0, 400.0), Err("world.mobs.t:a.heading_deg 400 is outside -360..=360".to_string()));
     }
 }
