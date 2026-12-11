@@ -363,3 +363,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/avatar-measure closed: eight animated players within every frame budget, the owner accepting the frames' gaps; slice/avatar held on the feel, in play later
 - 2026-12-11 drive: task/check merged: the night's light judged on the GPU; finalize next
 - 2026-12-11 drive: task/check closed: the night's light judged on the GPU in check runs, main's CI passed its check lines; cave-fog resumed on the owner's darken
+- 2026-12-11 drive: task/poll-subtree closed: the trial poll reads only the run's processes, 1.08 ms a pass on the reference machine against 7.4 to 9.6; task/check closed; cave-fog finalizing; join-split and first-frame started; terrain-spike held for the owner's call on the cull
