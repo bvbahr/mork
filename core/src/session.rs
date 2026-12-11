@@ -71,7 +71,7 @@ pub const PAGE_RUNS: usize = PAGE_QUADS / RUN_QUADS;
 /// The chunks along each edge of a sector, the cube of chunks the live pages are grouped in so the
 /// client's cull rejects a sector's pages with one test (`pages::PageList`). Larger sectors are
 /// fewer tests a frame but more pages examined at the frustum's edges; at 4 the two cost the
-/// least together (slice/terrain-cull DESIGN, The sector's edge).
+/// least together (D-DHZVLWI4XB3733HL).
 pub const SECTOR_CHUNKS: i32 = 4;
 /// The facings a quad can have, `world::mesh::Quad::face`.
 pub const FACES: usize = 6;
