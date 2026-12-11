@@ -5,7 +5,8 @@
 # Each reads the frame over a whole visit of the standing frame's ticks: `players` from the frame-players set's one
 # viewpoint, which frames all eight dolls, the windowed client's own drawn whole as a camera path draws it; `eyes`
 # from the eighth player's eyes on the frame-eyes set, looking down at the roof it builds at, its own striking arm in
-# view, so that the frame holds the own body's fill. Neither waits on the refresh: their work is what is judged (frames.sh).
+# view, so that the frame holds the own body's fill. Neither waits on the refresh: their work is what is judged
+# (frames.sh).
 # Neither judges the join, as frame-unsynced does: the windowed client joins as the seven seats load the same world
 # on the same machine, so its join measures their load as much as its own.
 set -euo pipefail
@@ -34,8 +35,8 @@ case "${1:-}" in
         frames_eyes=1
         # At a builder's own pitch (dig.c's -0.1 turns), its striking arm in view as it builds at the roof ahead. A
         # steeper look would show the feet too, but once a break has dug through the roof the aim goes down the hole
-        # past the player's reach and finds nothing more to build at: at -0.2 and at -0.18 it built once in a visit
-        # as often as not. At -0.1 the aim crosses a hole's width before it is through the roof, and meets its wall.
+        # past the player's reach and finds nothing more to build at: at -0.2 it built once in every visit, at -0.18
+        # in one visit of three. At -0.1 it built all visit in every run.
         frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
         ;;
     *) echo "usage: frame-players.sh players|eyes" >&2; exit 2 ;;
