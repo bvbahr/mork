@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -85,3 +85,5 @@ The owner's answer is carried out on the branch; the lead edits D-CBCY4M2MH23FPM
 - 2026-12-11 pi's review fixed in the code, the records and the sheet; still awaiting the owner
 - 2026-12-11 owner (chat, 2026-12-11, on the first-frame sheet): do not include or measure the GPU's wake; budget only our code, from when the GPU is ready
 - 2026-12-11 first-frame judged on the client's own span, sokol's window and context left out; the backlog item to judge only from a suspended GPU dropped, as the wake is in no budget now
+- 2026-12-11 branch CI 48797590967 passed (linux, windows); merged
+- 2026-12-11 phase execute → finalize
