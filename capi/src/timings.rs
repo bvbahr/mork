@@ -102,7 +102,8 @@ pub enum MorkTiming {
     /// The worker thread's CPU on a light job, from its start to its end: the box around one actor
     /// lit, for the light its body stands in and the grid of the light it carries.
     LightJob = 19,
-    /// The main thread's CPU handing the GPU the frame's changed mesh pages: part of `TerrainUpload`.
+    /// The main thread's CPU taking the frame's mesh pages from the core: the changed ones handed to
+    /// the GPU, the live list copied for the cull, the taking told back. Part of `TerrainUpload`.
     TerrainPages = 20,
     /// The main thread's CPU listing the runs the frame's camera may see and handing them to the GPU:
     /// part of `TerrainUpload`.
