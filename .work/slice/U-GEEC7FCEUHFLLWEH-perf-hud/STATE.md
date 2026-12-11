@@ -53,7 +53,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 
 
 ## Next
-Task 6, close out: check each criterion against Evidence (the layout's approval among them), suite and CI on main, then finalize. Harvest candidate: on Iris Xe the GPU's terrain pass spikes to 18 to 41 ms in about 4 % of frames without a missed interval (B- if it recurs).
+Task 6, close out: check each criterion against Evidence (the layout's approval among them), suite and CI on main, then finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -154,7 +154,7 @@ Task 6, close out: check each criterion against Evidence (the layout's approval 
   quit's profile (build 5a3ac8eede, 198 frames, the join's first frame the one that stood out).
 - Tasks 2 to 5, CI green on main: run 48660909159 at 994d4231, holding tasks 1 to 4 (merged at 2478c256), and run
   48666946357 at 8efc4998, holding task 5 (merged at f88dbc00).
-- Task 5, the owner's play (drive-calls/2026-12-11-play-profile, sent through dert's Drop page, no note): `harness profile` reads profile-1796996589-247.txt (build b9ee4e4536, an i7-1185G7 with Iris Xe, quit's profile) whole: 2613 frames over 43.5 s, frame-interval median 16.6 ms (p99 22.0, max 44.5), frame CPU median 1.7 ms, GPU median 4.0 ms (gpu-terrain 3.0); heap usual 2 allocations and 349 bytes a frame, live 8.93 to 8.96 MB, resident 113 to 247 MB. 103 frames stood out: nearly all GPU-terrain spikes of 18 to 41 ms that the frame interval absorbed (16.5 ms), and one 34 ms CPU frame early (frame 75, visit 28.4 ms, at 1.2 s). Readout kept at /scratch/agent1/mork/U-GEEC7FCEUHFLLWEH-owner-profile/read.txt.
+- Task 5, the owner's play (drive-calls/2026-12-11-play-profile, sent through dert's Drop page, no note): `harness profile` reads profile-1796996589-247.txt (build b9ee4e4536, an i7-1185G7 with Iris Xe, quit's profile) whole: 2613 frames over 43.5 s, frame-interval median 16.6 ms (p99 22.0, max 44.5), frame CPU median 1.7 ms, GPU median 4.0 ms (gpu-terrain 3.0); heap usual 2 allocations and 349 bytes a frame, live 8.93 to 8.96 MB, resident 113 to 247 MB. 103 frames stood out: nearly all GPU-terrain spikes of 18 to 41 ms that the frame interval absorbed (16.5 ms), and one 34 ms CPU frame early (frame 75, visit 28.4 ms, at 1.2 s). Readout kept as read.txt in the build host's build folder, U-GEEC7FCEUHFLLWEH-owner-profile.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -244,6 +244,8 @@ Task 6, close out: check each criterion against Evidence (the layout's approval 
 - [ ] perf: task 5, none of the game's: the harness (dev build) reads the suite's 198-frame profile in 2 ms; the
   suite's play step took 5 s on main (the suite 79 s of its 120 s budget) and 4 s with the read (the suite 74 s), one
   unmeasured run each on the build host, within the step's spread
+- [ ] backlog (perf): on Iris Xe the GPU's terrain pass spikes to 18 to 41 ms in about 4 % of frames without a missed
+  interval (the owner's play profile, task 5's Evidence); recorded if it recurs
 
 ## Log
 - 2026-12-10 initialized
