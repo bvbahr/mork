@@ -113,3 +113,4 @@ Finalized; the lead closes it after the merge.
 - 2026-12-11 owner (sheet review-36, suite-budget): measure-then-set. The budget is 151 s, 1.15 × the slowest of the three counted runs (131 s), rounded up: mise.toml, D-4DCUEZRCVRYPM5K4, and where D-P3OJF4OCK3VFPXCE, D-RU5OXNOXJ2EKDEIZ, ci.yml and the open units named the 120 s
 - 2026-12-11 counted run 4 at c3605199: 131 s of its 151 s budget, others 4.1 %, governor powersave, every test passed; Harvest harvested (B-T3TEPUFKCBJGZE7B, B-LWY5EGXUKNF5F25H, L-PE76LZZDMMLWXNWB, L-VZFRS2LFXK5QTIMU amended)
 - 2026-12-11 phase execute → finalize
+- 2026-12-11 drive: merged with the owner's review-36 answers; check passed; test passed on two of four runs on gpc21 at load average 22 to 31, the other two failing on load timing in code this unit did not touch (filed as backlog)
