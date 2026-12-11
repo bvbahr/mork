@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-10
 read_if:
   - you add a key binding to content

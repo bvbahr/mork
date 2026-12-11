@@ -15,7 +15,7 @@
       "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A",
       "figures": ["viewer.join_to_playable", "stepping.slowest"]
     },
-    { "kpi": "first-frame", "limit_us": 3000000, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "first-frame", "limit_us": 500000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["viewer.pump.p99_high"] },
     {
       "kpi": "world.tick", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A",

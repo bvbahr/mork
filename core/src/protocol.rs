@@ -496,8 +496,8 @@ pub enum Message {
     /// byte for, which no kit comes near (`content::MAX_KIT_SLOTS`). `build` is the block the player breaks or places as that tick
     /// begins, which the server makes of the world or ignores. `mode` is the movement mode the
     /// player asks to move in from that tick on, sent only when the player chooses, as the hand is
-    /// (D-TKTNTXRXZDPJEZTA); the server takes it or denies it, and a mode the wire does not name is
-    /// malformed.
+    /// (D-TKTNTXRXZDPJEZTA); the sim, not the session's reader, takes it or denies it, and a mode
+    /// the wire does not name is malformed.
     Input {
         seq: u32,
         tick: u64,
@@ -987,8 +987,8 @@ pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
 
 /// An actor's flags byte: whether it stands on something, above that bit its movement mode, and
 /// above those its incarnation. The mode shares the byte, as a byte more of an actor would take an
-/// actor from the most a datagram carries (L-LV4XWVD3MPHJB3NI); a mode value the bits hold that no
-/// mode has is malformed.
+/// actor from the most a datagram carries (L-LV4XWVD3MPHJB3NI), and the incarnation gives it the
+/// bits (D-WVI7RZ4E2DOVIKAN); a mode value the bits hold that no mode has is malformed.
 const GROUNDED_FLAG: u8 = 1;
 const MODE_SHIFT: u32 = 1;
 const MODE_BITS: u32 = 2;
@@ -1704,8 +1704,9 @@ mod tests {
         }
     }
 
-    /// A mode the wire does not name is malformed, so a session that sends one ends rather than be denied
-    /// (D-WBK5FRXWG7ZVCJJW): a denial is for a mode the server knows and will not grant.
+    /// A mode the wire does not name is malformed and refused, so a session that sends one ends rather
+    /// than be denied: a denial is for a mode the server knows and does not admit (D-WBK5FRXWG7ZVCJJW's
+    /// verbs).
     #[test]
     fn an_input_s_mode_is_none_or_one_the_wire_names() {
         let input = plain_input();

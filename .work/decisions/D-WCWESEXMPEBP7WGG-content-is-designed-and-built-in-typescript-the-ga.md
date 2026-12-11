@@ -12,13 +12,13 @@ refs:
   - scripts/content.sh
 ---
 
-# D-WCWESEXMPEBP7WGG Content is designed and built in TypeScript; the game reads only JSON
+# D-WCWESEXMPEBP7WGG Content is to be designed and built in TypeScript; the game reads only JSON
 
 ## Context
 Content is authored in Jsonnet and compiled to JSON at build time by tools/content's Rust evaluator (D-4YGMDV6C6WHJW46H). The owner's sibling project, skelly, is moving its first-party content off Jsonnet to TypeScript (its ADR 0011 and roobie/skelly#2552), and the owner directs mork the same way (2026-12-11).
 
 ## Decision
-Mork's content is designed and built as TypeScript modules that a build step compiles to JSON; the game, server and client alike, reads only that JSON, as before. Jsonnet is removed: its sources, its evaluator and the compile path through it. How the overlay rules, the validation through the core's types and the compile's place in the build carry over is slice/ts-content's design, which supersedes D-4YGMDV6C6WHJW46H when it lands.
+Mork's content moves to TypeScript modules that a build step compiles to JSON; the game, server and client alike, reads only that JSON, as before. Once slice/ts-content (U-JR35TPL2BSYVAEPD) lands, Jsonnet is removed: its sources, its evaluator and the compile path through it. Until then D-4YGMDV6C6WHJW46H holds and content is written in Jsonnet. How the overlay rules, the validation through the core's types and the compile's place in the build carry over is slice/ts-content's design, which supersedes D-4YGMDV6C6WHJW46H when it lands.
 
 ## Why
 - The owner's call, made for skelly on its measured grounds: one language and type checker shared with the tools, eager evaluation that fails an invalid value at the compile, no evaluator of its own to pin, and a compile many times faster.
