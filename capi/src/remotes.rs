@@ -75,10 +75,10 @@ impl StepLag {
     }
 }
 
-/// How much farther than its walk speed carries it an actor may be told to have moved and still be judged to have
-/// walked there, in metres: room for the wire's rounding of the positions told, a fraction of a millimetre
-/// (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
-const WALK_ROUNDING_METRES: f32 = 1e-3;
+/// How much farther than its kind's fastest speed carries it an actor may be told to have moved and still be judged
+/// to have moved there rather than teleported, in metres: room for the wire's rounding of the positions told, a
+/// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
+const MOVE_ROUNDING_METRES: f32 = 1e-3;
 
 struct Remote {
     id: u16,
@@ -113,9 +113,9 @@ impl Remote {
     fn hear_step(&mut self, habitus: &MorkHabitus, to: &ActorState, seconds: f32, step_seconds: f32) {
         let [x, rise, z] = self.told.position.to(&to.position);
         let fastest = habitus.flight().map_or(habitus.walk_speed, |flight| flight.speed.max(habitus.walk_speed));
-        let walked = x.hypot(z) <= fastest * seconds + WALK_ROUNDING_METRES;
+        let moved = x.hypot(z) <= fastest * seconds + MOVE_ROUNDING_METRES;
         let grounded = self.told.grounded && to.grounded;
-        if !walked || (grounded && rise > habitus.step_height) {
+        if !moved || (grounded && rise > habitus.step_height) {
             self.step = StepLag::default();
         } else if grounded && rise > 0.0 {
             self.step = StepLag { metres: self.step.metres + rise, seconds_left: step_seconds };

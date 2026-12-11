@@ -52,7 +52,8 @@ A pi review of the branch and its fixes; check and test again on the tip; then t
 ## Harvest
 - [ ] decision: the movement mode rides in two bits of the actor's flags byte rather than a byte of its own, as the actor record is at the datagram's limit (L-LV4XWVD3MPHJB3NI); the incarnation narrows from seven bits to five, 32 incarnations of an id told apart instead of 128, which narrows further the wrap B-DB445PHF25GQVI2G is about
 - [ ] decision: a flier stands on nothing (`grounded` is a walker's alone), so the flag never flickers with the descend key and the step lag and the pose read it one way
-- [ ] backlog: `core/src/movement.rs` holds wire values (the modes, the admissions) and `content/habitus.rs` a shared file's schema part, yet neither is a protocol source; the rule in `the_protocol_sources_are_the_layout_the_one_load_and_every_shared_files_schema` names only files that `impl Identified` or `Structural`, so a change there moves no digest unless the pin catches it (predates this task)
+- [ ] backlog: `content/habitus.rs` holds part of a shared file's schema (the habitus, its flight among it), yet is no protocol source: the rule in `the_protocol_sources_are_the_layout_the_one_load_and_every_shared_files_schema` names only files that `impl Identified` or `Structural`, so a change to the habitus's schema moves no digest (predates this task; the movement values the wire carries are named by value in the protocol's tests)
+- [ ] backlog: perf and feel: `approach` works per axis, so a walker or a flier turning sharply moves across up to about 8% past its top speed mid-turn, which the own step lag's bound (`fastest * seconds`) can then take for a teleport while a lag is live (predates this task)
 - [ ] decision: flight is an optional habitus part, so a kind may fly only by stating it; the server judges its grant before the kind, so a server that grants nobody says NotGranted whatever the kind
 - [ ] decision: a character re-enters walking at every join; the mode is not part of what a character keeps, so a grant withdrawn between sessions is never outrun
 - [ ] backlog: the client half of task 1: the descend key (Left Shift), the panel, F12, the tool list and toggle, the Luau UI, the client asking for a mode, and the airborne doll pose for a flier (the remote step lag already carries a flier at its flight speed)
@@ -65,3 +66,4 @@ A pi review of the branch and its fixes; check and test again on the tip; then t
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the server and core half built: the step, the content, the wire, the C API, the grant and the scenario phases
 - 2026-12-11 pi review of 6749a348: 0 Must, 5 Should, 8 Nit; fixed but the view's default admission and the protocol sources gap
+- 2026-12-11 the lead's review: MERGE; its S1 (admissions named by value in the wire test) and nits folded in; the mode-bits decision is the lead's to record at merge

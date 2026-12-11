@@ -100,7 +100,9 @@ impl From<Option<FlightContent>> for MorkFlight {
 }
 
 impl MorkFlight {
-    /// Fails with the reason when a value is outside what the code can run.
+    /// Fails with the reason when a value is outside what the code can run. Content makes only a
+    /// flight with no speeds or an able one (`From<Option<FlightContent>>`), so the arms for speeds
+    /// on a kind that may not fly and for an `able` past 1 guard only values built in Rust.
     fn validate(&self) -> Result<(), String> {
         match self.able {
             0 if *self == Self::default() => Ok(()),

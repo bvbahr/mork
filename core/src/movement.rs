@@ -1,4 +1,4 @@
-//! How an actor walks: one tick of its motion as a pure function of its state, what it wants this
+//! How an actor moves: one tick of its motion as a pure function of its state, what it wants this
 //! tick and the voxels around it. Every actor steps with this one function (D-PEN2IMC2LDAPWBO2), and
 //! it lives in the core so that a client can predict its own player with the code that decides it
 //! (slice 8). It is deterministic within a build (D-276Z5EFVMZJ73CIW): plain f32 arithmetic in a

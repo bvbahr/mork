@@ -10,10 +10,14 @@ use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};
 /// Whether the server admits `mode` for a player of `habitus` under `grant`, and why not. A tool the
 /// server does not grant is said first: no kind of player takes it there.
 pub(crate) fn admission(grant: DevtoolsGrant, habitus: &MorkHabitus, mode: MorkMovementMode) -> MorkModeAdmission {
-    let kind_has = match mode {
-        MorkMovementMode::Walk => return MorkModeAdmission::Admitted,
-        MorkMovementMode::Fly => habitus.flight().is_some(),
-    };
+    match mode {
+        MorkMovementMode::Walk => MorkModeAdmission::Admitted,
+        MorkMovementMode::Fly => granted(grant, habitus.flight().is_some()),
+    }
+}
+
+/// Whether the server admits a developer tool's mode under `grant` for a kind that has it or not.
+const fn granted(grant: DevtoolsGrant, kind_has: bool) -> MorkModeAdmission {
     match (grant, kind_has) {
         (DevtoolsGrant::Nobody, _) => MorkModeAdmission::NotGranted,
         (DevtoolsGrant::Everyone, false) => MorkModeAdmission::KindCannot,

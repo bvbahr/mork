@@ -1746,6 +1746,9 @@ mod tests {
         assert!(actors_in(&bytes).is_none(), "no mode has the value 3, and the frame is malformed");
     }
 
+    /// The admissions are `MorkModeAdmission`'s (core/src/movement.rs), named here by value: it judges
+    /// which bytes decode from outside the protocol's source, so a reason appended to it fails here,
+    /// and the fix, in this file, moves `PROTOCOL_DIGEST`.
     #[test]
     fn a_welcome_s_admission_the_wire_does_not_name_is_refused() {
         let welcome = Message::Welcome {
@@ -1767,12 +1770,11 @@ mod tests {
                 _ => None,
             }
         };
-        let unnamed = u8::try_from(MorkModeAdmission::all().len()).expect("few admissions");
         for mode in 0..MOVEMENT_MODES {
-            for admission in MorkModeAdmission::all() {
-                assert_eq!(told(mode, admission as u8), Some(admission));
-            }
-            assert_eq!(told(mode, unnamed), None, "no admission has the value {unnamed}");
+            assert_eq!(told(mode, 0), Some(MorkModeAdmission::Admitted));
+            assert_eq!(told(mode, 1), Some(MorkModeAdmission::NotGranted));
+            assert_eq!(told(mode, 2), Some(MorkModeAdmission::KindCannot));
+            assert_eq!(told(mode, 3), None, "no admission has the value 3");
         }
     }
 
