@@ -204,6 +204,7 @@ impl Logs {
                 logs.memory = Some(memory(line).ok_or_else(|| broken(line))?);
             } else if line.starts_with("mark ") {
                 let (name, span) = mark(line).ok_or_else(|| broken(line))?;
+                // Through join_us, which the players scenario's line gives as well.
                 if name == JOIN_MARK {
                     logs.join_us = Some(span.ok_or_else(|| broken(line))?);
                 }
@@ -322,6 +323,15 @@ impl Kpi {
                 Some(Unit::Micros)
             }
             Self::World => None,
+        }
+    }
+
+    /// The client's mark it is read from, if it is one.
+    pub fn mark(&self) -> Option<&'static str> {
+        match self {
+            Self::Join => Some(JOIN_MARK),
+            Self::FirstFrame => Some(FIRST_FRAME_MARK),
+            _ => None,
         }
     }
 

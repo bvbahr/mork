@@ -182,8 +182,10 @@ impl Judged {
     }
 
     /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
-    /// with every timing's p99 and every mark the client timed kept as a figure for the comparison, so
-    /// that a span a budget holds shows which of its phases moved.
+    /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part
+    /// reads a mark, the client's other marks too, so that the span it holds shows which of its phases
+    /// moved. A part no budget reads a mark of keeps none: its launch marks swing by seconds with
+    /// whether it met the GPU asleep, which no budget of its counts.
     fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
         let name = part.name();
         for (timing, figures) in &logs.timings {
@@ -191,7 +193,8 @@ impl Judged {
             let measured = Measured { value: figures.p99[1] as f64, unit: "us".into() };
             self.figures.insert(format!("{name}.{timing}.p99"), measured);
         }
-        for (mark, span) in &logs.marks {
+        let read: Vec<&str> = plan.scenario(part).iter().filter_map(|kpi| plan.budget_of(kpi)?.read.mark()).collect();
+        for (mark, span) in logs.marks.iter().filter(|(mark, _)| !read.is_empty() && !read.contains(&mark.as_str())) {
             if let Some(micros) = span {
                 #[allow(clippy::cast_precision_loss)]
                 let measured = Measured { value: *micros as f64 / 1e6, unit: ONCE.into() };
@@ -483,7 +486,16 @@ pub mod tests {
         assert_eq!(
             judged.figures["frame-unsynced.launch-to-init"],
             Measured { value: 0.2105, unit: ONCE.into() },
-            "every mark is a figure, timed once"
+            "a part whose budget reads a mark keeps the others, timed once"
+        );
+        for read in ["frame-unsynced.launch-to-first-frame", "frame-unsynced.connect-to-playable"] {
+            assert!(!judged.figures.contains_key(read), "{read} is its KPI's figure already");
+        }
+        let players =
+            super::judged(&plan(), &[Part::FramePlayers], |_| Ok(client_log(12_500, 300, "200 bytes"))).unwrap();
+        assert!(
+            !players.figures.keys().any(|figure| figure.contains("launch-to")),
+            "no budget of the players' part reads a mark"
         );
 
         let slow_start = client_log(12_500, 300, "200 bytes").replace("first-frame: 2876.543", "first-frame: 4304.196");
