@@ -9,4 +9,4 @@ D-JVZKFAZKHJMQBQBJ keys actor tables by a generational handle; the core's table 
 
 ## Notes
 Owner, 2026-12-08: the server adopts the handle before mobs (B-AKJYSKDQR6PKSYQO); the wire keeps the slot as its id.
-- The wire's incarnation is five bits since task/devtools-tracer (32 of an id told apart, was 128; D-WVI7RZ4E2DOVIKAN), so it wraps four times sooner.
+The wire's incarnation is five bits since task/devtools-tracer (32 of an id told apart, was 128; D-WVI7RZ4E2DOVIKAN), so it wraps four times sooner.

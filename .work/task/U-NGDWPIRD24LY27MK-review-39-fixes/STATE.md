@@ -45,6 +45,7 @@ Every finding in scope is done; the lead reviews and merges. Left for the lead: 
 - Finding 9: avatar's STATE (:58) and PLAN (:7) say the startup gap closed with task/first-frame (content's load its own launch marks, the GPU's wake in no budget, D-CBCY); the dropped B-PYQW's motions-file parse-time note lives on as B-FWUTYJNYDQZABGEG (perf).
 - Finding 10: B-LZ2XI47JWYOG5NVT (needs: owner) holds the call and review 39's recommendation, nothing beyond not counting.
 - Check and test at d1c7e5c7: dp check ok; env -u MORK_OUT mise run check passed, 22 s of 60 (a first run at load 33 passed every step but took 73 s, over its budget); mise run test passed, 852 Rust tests run, 852 passed, 7 skipped; the suite 85 s of 151, unmeasured on the build host.
+- pi's review of the branch (0 Must, 5 Should, 8 Nit) addressed as the lead settled it: sokol's span says the wake is in it when cold (0e0e1fd7); hosts by role in beam, limits and avatar (3e958b90); the nits in the commit after. Check and test then: dp check ok; env -u MORK_OUT mise run check passed, 23 s of 60; mise run test passed, 852 Rust tests run, 852 passed, 7 skipped; the suite 93 s of 151, unmeasured on the build host.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -68,3 +69,4 @@ Every finding in scope is done; the lead reviews and merges. Left for the lead: 
 - 2026-12-11 finding 9 done
 - 2026-12-11 finding 10 recorded for the owner
 - 2026-12-11 pi's review of the branch: 0 Must, 5 Should, 8 Nit; fixing as the lead settled
+- 2026-12-11 pi's review addressed
