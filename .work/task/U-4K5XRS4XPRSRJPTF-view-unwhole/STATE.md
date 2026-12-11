@@ -71,3 +71,4 @@ The lead applies this text to the limits slice's DESIGN.md on main, in the merge
 - 2026-12-11 `capped-whole`: the view rung's cap for a window not whole at close, through the join cap's gate (renamed `view_capped`)
 - 2026-12-11 Fable review: no blockers; the outcome mapping a tested function, `stamp_counted` exhaustive, frames.sh and logs.rs tied by comments, measure.h's void list completed
 - 2026-12-11 the lead's S1: `capped-whole` only on the third not-whole void in a row (`Outcome::Unwhole`, walk.rs `attempt`, `Rungs::reread`); the DESIGN.md text in Next widened (S2); `Outcome::ALL`
+- 2026-12-11 at 7b313c9e, a clean tree: `env -u MORK_OUT mise run check` exit 0 (25 s of 60), `mise run test` exit 0 (85 s of 151, unmeasured on the build host), harness `cargo test` 108 passed; the commit after it changes only this file
