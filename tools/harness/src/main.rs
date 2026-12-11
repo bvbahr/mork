@@ -2,7 +2,8 @@
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
 //! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), the
 //! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), the
-//! measured scenarios judged by their budgets and kept and compared in the results store (scenarios/), a play
+//! measured scenarios judged by their budgets and kept and compared in the results store (scenarios/), the
+//! archives' sizes kept per commit (sizes.rs), a play
 //! profile read back (profile.rs), both reading the client's timing lines (timing.rs), and the
 //! suite's shape: its ledger of server tests (ledger.rs) and its tests' times and the shared world's
 //! targets (`suite_times.rs`). The
@@ -16,6 +17,7 @@ mod lock;
 mod machine;
 mod profile;
 mod scenarios;
+mod sizes;
 mod stamp;
 mod suite_times;
 mod sys;
@@ -112,7 +114,11 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   scenarios headroom <store> <runs>
                                each budget's share taken over the last settled main-line runs, the
                                evidence for proposing to move a budget
-  profile <file>               reads a play profile, which the client writes to profiles/ in its player
+  sizes record <bundle|results> <archive> <unpacked folder> <store>
+                               appends the archive's sizes, packed, unpacked and by part, as one JSON
+                               line keyed to the commit its provenance names, to <store>/sizes.jsonl,
+                               unless that archive is recorded there already
+  profile <file>              reads a play profile, which the client writes to profiles/ in its player
                                folder: what made it, that it is no measurement, and the frames that
                                stood out, with their systems and heap counts; fails on a line that does
                                not read as its kind or a column it does not know
@@ -257,6 +263,14 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["scenarios", "pin", store, id] => scenarios::pin(Path::new(store), id, out),
         ["scenarios", "due", store, head] => scenarios::due(&root()?, Path::new(store), head, out),
         ["scenarios", "headroom", store, runs] => scenarios::headroom(Path::new(store), parse(runs)?, out),
+        ["sizes", "record", kind, archive, unpacked, store] => sizes::record(
+            &root()?,
+            sizes::Kind::parse(kind)?,
+            Path::new(archive),
+            Path::new(unpacked),
+            Path::new(store),
+            out,
+        ),
         ["profile", file] => profile::show(file, &fs::read_to_string(file)?, out),
         ["ledger", file] => ledger::check(file, &fs::read_to_string(file)?, &io::read_to_string(io::stdin())?, out),
         ["suite-times", targets, run, main @ ..] => {

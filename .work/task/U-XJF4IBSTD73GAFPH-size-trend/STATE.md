@@ -32,10 +32,11 @@ Out: any budget or gate on a size (the owner's answer: none); shrinking the bund
 
 
 ## Next
-Implement: harness `sizes record`, scripts/sizes.sh, the mise task, the tests; then measure the cost after a merge.
+Measure `mise run sizes` cold, after a new commit and again; backfill main's merge since the decision; the AGENTS.md line; check, test, pi review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The measuring against the known figures (gpc21, task/bundle-cost's archive mork-bundle-a66d82effe.tar.gz, into a scratch store): unpacked 253,206,647, task/bundle-cost's figure to the byte; debug 191,828,696, the same to the byte as readelf -SW's .debug*/.zdebug* PROGBITS sections summed over every ELF file; parts binaries 230,934,440, assets 20,843,333, content 1,101,109, other 327,765. Recorded twice: the second said 'is recorded … already, so nothing was added' and the file kept one line. The view trial's results archive (4335c5a0e5, named as trial.sh names it, trials-rob1-4335c5a0e5.tar.gz): packed 5,258,826, shots 49,784,364 of 49,940,251 unpacked; under its renamed copy trials-view.tar.gz it is refused, the name not giving its host.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,3 +49,4 @@ Implement: harness `sizes record`, scripts/sizes.sh, the mise task, the tests; t
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 harness sizes record, scripts/sizes.sh (with shelf.sh, scenarios-store.sh's keep moved there), mise run sizes, tests in sizes.rs and measure-test.sh

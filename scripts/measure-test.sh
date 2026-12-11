@@ -21,7 +21,7 @@
 # run through cargo, as a deploy from a checkout runs it, builds nothing outside the build; and that
 # a trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR),
 # and that a trial run from a bundle leaves its results archive however it ended, keys left out
-# (trial.sh).
+# (trial.sh); and that the size trend records each archive once, by its commit (sizes.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -352,6 +352,46 @@ for held in trials/view/report.md provenance; do
     grep -qx "$held" "$work/archived" || { echo "measure-test: the trial archive lacks $held" >&2; failed=1; }
 done
 ! grep -q -- '-data' "$work/archived" || { echo "measure-test: the trial archive holds a key folder" >&2; failed=1; }
+
+# The size trend records a bundle archive and a results archive once each, keyed to the commit their
+# provenance names, in a store of the test's own; one built from uncommitted changes is refused and
+# adds nothing (sizes.sh, `harness sizes`).
+made=$work/sizes-made
+sizes=$work/shelf/sizes/sizes.jsonl
+commit=$(git -C "$here" rev-parse HEAD)
+mkdir -p "$made/mork-bundle-sizes-test/out/assets" "$made/results/trials/view"
+printf '%s\n' "commit $commit" "changes clean" "name sizes-test" > "$made/mork-bundle-sizes-test/provenance"
+echo asset > "$made/mork-bundle-sizes-test/out/assets/asset"
+tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
+cp "$made/mork-bundle-sizes-test/provenance" "$made/results/"
+echo shot > "$made/results/trials/view/shot.png"
+tar -C "$made/results" -czf "$made/trials-test-sizes-test.tar.gz" provenance trials
+# recorded <recorded|already> <bundle|results> <archive>
+recorded() {
+    status=0
+    MORK_SIZES_STORE=$work/shelf/sizes "$here/scripts/sizes.sh" "$2" "$3" > "$work/out" 2>&1 || status=$?
+    case $1 in
+        recorded) said=" recorded in $sizes: " ;;
+        already) said=" is recorded in $sizes already" ;;
+    esac
+    { [ "$status" -eq 0 ] && grep -qF "$said" "$work/out"; } \
+        || { echo "measure-test: $3 was not $1 (exit $status):" >&2; cat "$work/out" >&2; failed=1; }
+}
+recorded recorded bundle "$made/mork-bundle-sizes-test.tar.gz"
+recorded already bundle "$made/mork-bundle-sizes-test.tar.gz"
+recorded recorded results "$made/trials-test-sizes-test.tar.gz"
+recorded already results "$made/trials-test-sizes-test.tar.gz"
+printf '%s\n' "commit $commit" "changes 4b825dc642cb6eb9a060e54bf8d69288fbee4904" "name sizes-test" \
+    > "$made/mork-bundle-sizes-test/provenance"
+tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
+if MORK_SIZES_STORE=$work/shelf/sizes "$here/scripts/sizes.sh" bundle "$made/mork-bundle-sizes-test.tar.gz" \
+    > "$work/out" 2>&1 || ! grep -q "built from uncommitted changes" "$work/out"; then
+    echo "measure-test: a bundle of uncommitted changes was not refused:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+[ -f "$sizes" ] && [ "$(grep -c "\"commit\":\"$commit\"" "$sizes" || true)" -eq 2 ] && [ "$(wc -l < "$sizes")" -eq 2 ] \
+    || { echo "measure-test: the size trend holds other than one bundle and one results line:" >&2; cat "$sizes" >&2; failed=1; }
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.

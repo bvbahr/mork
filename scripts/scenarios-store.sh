@@ -14,12 +14,13 @@
 #                            or bisect
 #   MORK_SCENARIOS_CONFIRMS  the id of the run a recorded one runs again to confirm, if any
 # A store in a git repository gets a commit of what changed, pushed, as the shelf it lives in is kept
-# in sync with its origin; a push that fails is said and left for the next. A recorded entry is
+# in sync with its origin; a push that fails is said and left for the next (shelf.sh). A recorded entry is
 # committed whether or not its comparison then succeeds, so the store keeps every run it was given,
 # and one left uncompared is owed its comparison (`harness scenarios due`).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/shelf.sh"
 
 usage="usage: scenarios-store.sh <record <deploy logs folder> | compare <id> | pin <id>>"
 [ $# -eq 2 ] || { echo "$usage" >&2; exit 2; }
@@ -29,15 +30,9 @@ if [ -z "$store" ]; then
     exit 0
 fi
 
-# Commits the store's `$1` with the message `$2`, and pushes it, when the store is a git repository.
-keep() {
-    git -C "$store" rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
-    git -C "$store" add -- "$1"
-    # Pinning the id already pinned changes nothing, and nothing is committed.
-    ! git -C "$store" diff --cached --quiet -- "$1" || return 0
-    git -C "$store" commit -q -m "$2" -- "$1"
-    git -C "$store" push -q || echo "scenarios-store: the store's commit \"$2\" is not pushed yet" >&2
-}
+# Commits the store's `$1` with the message `$2`, and pushes it; pinning the id already pinned changes
+# nothing, and nothing is committed.
+keep() { shelf_keep "$store" "$1" "$2" scenarios-store; }
 
 case $1 in
     record)
