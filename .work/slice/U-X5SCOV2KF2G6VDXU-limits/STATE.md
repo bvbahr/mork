@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-09
 success_criteria:
-  - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, bench.sh, bundle.sh and tools/harness through scripts/env.sh#harness rather than adding a second way'
+  - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, scenarios.sh, bundle.sh and tools/harness through scripts/env.sh#harness rather than adding a second way'
   - The fixtures run from a bundle on the reference machine (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
   - A first report from the reference machine and one from the owner's machine, side by side
 awaiting: owner
@@ -70,3 +70,4 @@ Awaiting the owner: run the actors trial (and trial-view; trial-players needs no
 - 2026-12-09 owner (review-9, stamp-importance): D-RD4M4XKIL3AKTVZI is ranked structural
 - 2026-12-10 trials on rob1 from deb15: actors settled (frame 128, gpu-share 384); players and view fail on two defects (Next)
 - 2026-12-10 drive: the owner's calls on the presenting allowance and the 160 m rung asked on drive-calls/2026-12-10-trials (dert shelf)
+- 2026-12-11 fix/review-35 (overarching review 35, finding 2): criterion 1 and DESIGN's Problem name scenarios.sh where bench.sh was, retired by slice/test-shape's step 6

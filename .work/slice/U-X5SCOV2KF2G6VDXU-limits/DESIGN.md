@@ -6,8 +6,8 @@ The owner (2026-12-09): "design some fixtures to test the limits. I can also run
 measure all the KPIs like frame time, fps, p95/99 and load and so on."
 
 What mork has today answers "does this one load fit?", never "how much fits?". The frame scenario
-(`frame.sh`), its unsynced twin, the crowd (`crowd.sh`), dig (`dig.sh`), the bench (`bench.sh`) and the
-world scenarios (`world.sh`) each run one fixed load and report it under a stamp. The budgets they are read
+(`frame.sh`), its unsynced twin, the crowd (`crowd.sh`), dig (`dig.sh`), the measured scenarios
+(`scenarios.sh`) and the world tests (`world.sh`) each run one fixed load and report it under a stamp. The budgets they are read
 against (D-CBCY4M2MH23FPM7A) are fixed points; nothing finds the actor count, the view distance or the player
 count at which a budget breaks on a given machine. That is the number a platform needs (D-3POLEMZNRYHNLS6C): a
 second game asks "how many skinned actors, how far, how many players", in the engine's units, not deadvox's.

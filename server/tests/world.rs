@@ -1,8 +1,9 @@
-//! The world scenarios: several scripted clients stream a held volume of the server's world, the
+//! The world tests: several scripted clients stream a held volume of the server's world, the
 //! server edits it, and every client must end up holding exactly the server's chunks, clean link or
 //! lossy. Agreement is judged on hashes of the voxels each client really holds, not on what it was
-//! told. The bandwidth and tick figures are printed for the unit's evidence and asserted against
-//! the budgets (D-CBCY4M2MH23FPM7A).
+//! told. The bandwidth and tick figures are printed for the unit's evidence; the measured scenarios
+//! judge them against the budgets (D-CBCY4M2MH23FPM7A), and the suite holds only the tick's CPU to
+//! its period (`assert_tick_budget`).
 
 mod support;
 
@@ -1034,7 +1035,7 @@ mod scenario {
 /// client's view distance (`join_and_open`), then stands at the circle's centre, its view held
 /// still, so that its stream adds nothing the count does not. The window opens once that view is
 /// drawn again and the ground around every player held, and is read as the difference of the
-/// server's counters around it and judged on what the world scenarios judge:
+/// server's counters around it and judged by the budgets the measured run judges (trials.json):
 /// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
 /// counters, ticks missed and loads waited for, are what a loaded host breaks (B-LCRKFUSRH743OFQ5),
 /// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the

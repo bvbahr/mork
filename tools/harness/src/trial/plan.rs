@@ -159,8 +159,8 @@ pub fn names(held: &str, figure: &str) -> bool {
 pub enum Judged {
     /// By the driver, on these KPIs, each against its budget.
     Budgets(Vec<String>),
-    /// By the rung run itself, which prints its verdict (`trial: ...`), with the constants its scenario
-    /// already holds, so no server number has a second home here.
+    /// By the rung run itself, which prints its verdict (`trial: ...`) against the budgets it reads
+    /// from trials.json's `budgets`, so no server number has a second home here.
     Scenario,
 }
 
