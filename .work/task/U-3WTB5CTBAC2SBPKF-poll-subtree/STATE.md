@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -64,3 +64,4 @@ The reference machine's figure is the lead's to take, once it is free of the oth
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the poll walks the supervisor's subtree; build host figures taken, the reference figure left to the lead
+- 2026-12-11 phase execute → finalize
