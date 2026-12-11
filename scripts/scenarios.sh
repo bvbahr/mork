@@ -10,11 +10,12 @@
 # from launch and sokol's span, which it reports beside the budget, compare run to run, where a part
 # that follows a drawn one may meet it awake; each client's log says how it met it (env.sh's
 # gpu_power). Each part runs under a stamp of its own and goes through the gate as its script does; a
-# part that does not pass ends the run with its status, so a void part voids the run (exit 3) and is run again. A run that measures,
-# as budget.sh's budget_run_measures says by its name, is then judged by the budgets trials.json names
-# for each part (`harness scenarios judge`), which writes report.json and report.md beside the logs,
-# and fails when a figure broke its budget. bundle-run.sh runs it as `scenarios` and `scenario-world`,
-# and deploy.sh keeps what it brings back in the results store (scenarios-store.sh).
+# part that does not pass ends the run with its status, so a void part voids the run (exit 3) and is
+# run again. A run that measures, as budget.sh's budget_run_measures says by its name, is then judged
+# by the budgets trials.json names for each part (`harness scenarios judge`), which writes report.json
+# and report.md beside the logs, and fails when a figure broke its budget. bundle-run.sh runs it as
+# `scenarios` and `scenario-world`, and deploy.sh keeps what it brings back in the results store
+# (scenarios-store.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

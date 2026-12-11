@@ -282,8 +282,9 @@ impl Logs {
     }
 
     /// Sokol's making of the window and graphics context, the span the client's own first frame leaves
-    /// out (`own_first_frame`): a figure of its own, which no budget holds (D-CBCY4M2MH23FPM7A). `None`
-    /// where the marks do not give it.
+    /// out (`own_first_frame`): a figure of its own, which no budget holds (D-CBCY4M2MH23FPM7A). The
+    /// GPU's wake is in it when the client starts cold. `None` where the marks do not give it, and for
+    /// marks out of their order, which `own_first_frame` takes for a broken read that fails the part.
     pub fn sokol_span(&self) -> Option<u64> {
         let read = |mark: &str| self.marks.get(mark).copied().flatten();
         read(CONTEXT_MARK)?.checked_sub(read(BEFORE_SOKOL_MARK)?)
@@ -538,7 +539,7 @@ pub mod tests {
     /// The launch marks `client_log` opens with.
     pub const LAUNCH: &str = "mark launch-to-main-end: 7.500 ms\n\
         mark launch-to-init: 210.500 ms\n\
-        mark launch-to-first-frame: 2876.543 ms\n";
+        mark launch-to-first-frame: 310.543 ms\n";
 
     /// A client log of a window run, its figures as given.
     pub fn client_log(gpu_p99_high: u64, resident: u64, gpu_memory: &str) -> String {
@@ -736,7 +737,7 @@ pub mod tests {
         assert_eq!(figure("gpu.p50", &logs), Figure::Is(9500));
         assert_eq!(figure("frame.p95", &logs), Figure::Is(4100));
         assert_eq!(figure("join", &logs), Figure::Is(2_345_678));
-        assert_eq!(figure("first-frame", &logs), Figure::Is(7500 + 2_876_543 - 210_500), "sokol's span left out");
+        assert_eq!(figure("first-frame", &logs), Figure::Is(7500 + 310_543 - 210_500), "sokol's span left out");
         assert_eq!(figure("gpu-memory", &logs), Figure::Unknown, "the run says it does not know");
         assert_eq!(figure("actors.gpu-share", &logs), Figure::Missing, "no actors' timings");
         assert_eq!(figure("ui.p99", &logs), Figure::Missing);

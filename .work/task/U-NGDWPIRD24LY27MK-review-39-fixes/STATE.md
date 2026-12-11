@@ -67,3 +67,4 @@ Every finding in scope is done; the lead reviews and merges. Left for the lead: 
 - 2026-12-11 finding 8 done
 - 2026-12-11 finding 9 done
 - 2026-12-11 finding 10 recorded for the owner
+- 2026-12-11 pi's review of the branch: 0 Must, 5 Should, 8 Nit; fixing as the lead settled
