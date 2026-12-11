@@ -9,6 +9,8 @@ refs:
   - capi/build.rs
   - capi/src/state.rs#MORK_API_DIGEST
   - capi/src/ffi.rs#mork_core_check_digest
+  - capi/src/ffi.rs#agreed
+  - capi/tests/digest_gate.rs
   - client/src/core_digest.c#core_agrees
 ---
 
@@ -20,13 +22,14 @@ MORK_API_VERSION was a hand counter. Parallel branches bumped it to the same num
 ## Decision
 - The C API's identity is MORK_API_DIGEST, the checksum of the header cbindgen generates. header.sh writes it into the header and build.sh passes it to the library's build, which compiles it in. Nothing is committed and nobody assigns it.
 - A library built without the stamp (plain cargo) carries 0, which no C client matches, so it fails closed.
-- A client hands its digest to mork_core_check_digest, which takes only that number, before any call that passes a struct the header lays out; a different digest is MorkResult::DigestMismatch. MorkConfig::api_digest, the config's first field, carries it again to footprint and init: the second check, for a client that skipped the first.
+- A client hands its digest to mork_core_check_digest, which takes only that number, before any call that passes a struct the header lays out; a different digest is MorkResult::DigestMismatch. It is the only check, and it binds: the core remembers process-wide that a digest agreed, never forgets it, and until then refuses with DigestMismatch every call that takes or fills a header struct and takes no handle (load_settings, load_ui, footprint, init, mork_position_moved, mork_position_to). Every other such call needs the handle only init gives. The folder calls cross only bytes and are not gated.
 - Two hand counters are left, each pinned on one line beside a fold of its output: WORLDGEN_VERSION, the only name that still says "version", and the ALPN's handshakeN (D-4AKEMTYWHOHIXSMO). The wire's identity is derived too, PROTOCOL_DIGEST (D-4Y4EBIKXBMFBDA77), and so is the structural identity's schema, STRUCTURAL_SCHEMA_DIGEST.
 
 ## Why
-A value derived from the artefact it guards cannot go stale or be forgotten, and it needs no step at merge: two branches can no longer pick the same next number. Every byte of the generated header, comments included, goes into the checksum. Different checksums establish a mismatch; equal ones do not prove the headers identical, a residual risk a 32-bit CRC accepts. The header is what a C client compiles against, so its checksum is exactly the contract. The first check takes a number because a struct crosses soundly only once the digests agree, and a check that reads one would read it before knowing; the second stays because the C compiler makes a client read a result, not make a call (task/digest-first, U-LFPRWWSALH4KQ3K6). Equality is all the core needs; release-time compatibility for replacement clients is a separate question (B-CIGVZOGUCJ4RVU6V).
+A value derived from the artefact it guards cannot go stale or be forgotten, and it needs no step at merge: two branches can no longer pick the same next number. Every byte of the generated header, comments included, goes into the checksum. Different checksums establish a mismatch; equal ones do not prove the headers identical, a residual risk a 32-bit CRC accepts. The header is what a C client compiles against, so its checksum is exactly the contract. The check takes a number because a struct crosses soundly only once the digests agree, and a check that reads one would read it before knowing (task/digest-first, U-LFPRWWSALH4KQ3K6). The C compiler makes a client read a result, not make a call, so a client we did not write (D-3HPAQES75JLJC2T7) could skip the check; the gate makes skipping it fail closed at the first call that would cross a struct, where a second digest in MorkConfig reached only footprint and init and left the rest open (owner, 2026-12-11, drive-calls/2026-12-11-open-calls: gate-now; task/digest-gate, U-UVD73EANMUOS64WU). An agreement is never cleared because neither the library nor the client's header can change while the process runs. Equality is all the core needs; release-time compatibility for replacement clients is a separate question (B-CIGVZOGUCJ4RVU6V).
 
 ## Consequences
 - Every header byte, including comments, contributes to the digest. That is conservative and costs nothing, since client and library are built together.
 - The hand counters keep the collision risk; each one's is caught by its golden pin: WORLDGEN_VERSION's, and the ALPN's (D-4AKEMTYWHOHIXSMO).
-- The second check covers footprint and init only: a client that skips the first call is not refused at load_settings, load_ui, content_footprint or mork_position_*. A gate that refuses those until the digest is agreed is the owner's call (backlog, from task/digest-first).
+- A new C API call that takes or fills a header struct without a handle joins the gate (the checklist atop ffi.rs).
+- A test of the refusal needs a process where nothing agreed, so it is a test binary of its own; every other C API test agrees first, as a client does.

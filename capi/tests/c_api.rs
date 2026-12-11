@@ -114,10 +114,15 @@ fn idle_cache() -> &'static CStr {
     &FOLDER
 }
 
+/// Has the core agree this test's digest, as a client does first: the calls that take or fill a
+/// struct the header lays out and take no handle are refused until it has (`digest_gate.rs`).
+fn agree() {
+    assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok, "the test's digest is the core's");
+}
+
 fn config() -> MorkConfig {
     let client = ClientContent::load(&content_folder()).expect("the test content loads");
     MorkConfig {
-        api_digest: MORK_API_DIGEST,
         net_threads: 1,
         worker_threads: 1,
         link_latency_ms: 0,
@@ -170,6 +175,7 @@ impl Drop for Block {
 }
 
 fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
+    agree();
     let mut footprint = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     // SAFETY: the config and the out-param are valid.
     match unsafe { mork_core_footprint(config, &raw mut footprint) } {
@@ -183,6 +189,7 @@ fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
 
 /// `mork_core_init` with whatever the caller says: the handle comes back with the result.
 fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *mut MorkCore) {
+    agree();
     let mut core = SENTINEL as *mut MorkCore;
     // SAFETY: the block, where there is one, is a live allocation of `len` bytes; the config is
     // valid or null, and a null `why` asks for no reason.
@@ -197,6 +204,7 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
 /// `mork_core_init` as `player`, and the reason it gives, into a buffer of stale bytes that only
 /// what the core writes ends: its handle comes back with the result.
 fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore, String) {
+    agree();
     let config = MorkConfig { player_dir: player.dir.as_ptr(), ..config() };
     let mut core = SENTINEL as *mut MorkCore;
     let mut why = [b'?'.cast_signed(); 1024];
@@ -321,11 +329,6 @@ fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time()
         ("no block", init(null_mut(), 0, &config()), MorkResult::BadBlock),
         ("a block too small", init(first.0, 8, &config()), MorkResult::BadBlock),
         ("no config", init(first.0, first.1.size(), null()), MorkResult::BadArgument),
-        (
-            "another API digest",
-            init(first.0, first.1.size(), &MorkConfig { api_digest: MORK_API_DIGEST.wrapping_add(1), ..config() }),
-            MorkResult::DigestMismatch,
-        ),
     ] {
         assert_eq!(result, expected, "{what}");
         assert!(core.is_null(), "{what} leaves no handle");
@@ -1209,12 +1212,8 @@ fn the_digest_check_takes_only_this_cores_digest() {
 }
 
 #[test]
-fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
+fn the_footprint_gives_an_error_for_a_bad_config() {
     assert!(footprint(&config()).is_ok());
-    assert_eq!(
-        footprint(&MorkConfig { api_digest: !MORK_API_DIGEST, ..config() }).err(),
-        Some(MorkResult::DigestMismatch)
-    );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
@@ -1800,6 +1799,7 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
 #[test]
 fn the_settings_are_loaded_or_explained() {
     let load = |dir: &CString| {
+        agree();
         let mut settings = MaybeUninit::<MorkSettings>::zeroed();
         let mut why = [b'?'.cast_signed(); 256];
         why[255] = 0;
@@ -2049,6 +2049,7 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
         script: &mut [u8],
         capacity: usize,
     ) -> MorkResult {
+        agree();
         let mut why = [b'?'.cast_signed(); 256];
         why[255] = 0;
         // SAFETY: the strings are NUL-terminated, the buffers valid for at least the lengths given.
@@ -2221,6 +2222,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
 
 #[test]
 fn a_position_moves_across_chunks_through_the_c_api() {
+    agree();
     let at = MorkPosition { chunk: [0, 0, 0], offset: [7.5, 0.0, 0.25] };
     let mut out = MorkPosition { chunk: [9; 3], offset: [1.0; 3] };
     // SAFETY: the pointers are references.

@@ -12,6 +12,10 @@
 //! - A function taking a `MorkCore*` goes through `enter` (or `live_core`): a null, stale or
 //!   shut-down handle is an error without being dereferenced, and so is a call from a thread
 //!   other than init's, which a flag of the thread tells and nothing in the block.
+//! - A function that takes or fills a struct the header lays out and takes no handle asks `agreed`
+//!   first: until `mork_core_check_digest` has agreed, it is `MorkResult_DigestMismatch` without a
+//!   struct being read or written. A handle comes only from init, which asks it, so the handle's
+//!   check covers the rest.
 //! - Everything from C is validated before Rust believes it: pointers for null, strings for UTF-8,
 //!   integers for range. Enums never come in from C, as a value Rust's types forbid is undefined
 //!   behaviour, and no `bool` crosses the API either way: a flag is a `u8`, 0 or 1, and any other
@@ -32,8 +36,8 @@ use core::ptr::{NonNull, null, null_mut};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+use std::sync::atomic::{AtomicBool, AtomicPtr};
 use std::time::Duration;
 
 use mork_core::actors::motion::Motion;
@@ -63,6 +67,17 @@ use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 /// The core that is live in this process, if any. The block is the client's memory, and a second
 /// init over a live core would zero it under the runtime, so the C API allows one at a time.
 static LIVE: AtomicPtr<MorkCore> = AtomicPtr::new(null_mut());
+
+/// Whether a client in this process has had its digest agreed by `mork_core_check_digest`. Set
+/// only by an agreement and never cleared: the library and the client's header do not change
+/// while the process runs.
+static DIGEST_AGREED: AtomicBool = AtomicBool::new(false);
+
+/// `MorkResult::DigestMismatch` until `mork_core_check_digest` has agreed: a struct the header lays
+/// out crosses soundly only then.
+fn agreed() -> Result<(), MorkResult> {
+    if DIGEST_AGREED.load(Acquire) { Ok(()) } else { Err(MorkResult::DigestMismatch) }
+}
 
 thread_local! {
     /// Whether this thread initialised the live core. It lives with the thread, not in the process
@@ -128,19 +143,27 @@ unsafe fn enter(core: *mut MorkCore, call: impl FnOnce(&mut CoreApi) -> MorkResu
 /// Whether this core was built beside a header that carries `api_digest`, which a client passes
 /// its own `MORK_API_DIGEST` as: `MorkResult_Ok` when it does, `MorkResult_DigestMismatch` for a
 /// client whose header carries a different digest. A call that takes or fills a struct the header
-/// lays out is sound only when the two digests agree, so a client asks this before any other; it
-/// takes a number, which crosses the same whatever either header says.
+/// lays out is sound only when the two digests agree, so a client asks this before any other: until
+/// it has agreed once in the process, every call that does so and takes no handle is
+/// `MorkResult_DigestMismatch` too. It takes a number, which crosses the same whatever either
+/// header says, and so do the folder calls, which take only bytes and need no agreement.
 #[must_use = "an error means the client and the core may lay out what crosses the API differently"]
 #[unsafe(no_mangle)]
 pub extern "C" fn mork_core_check_digest(api_digest: u32) -> MorkResult {
     panic_hook::install();
-    state::check_digest(api_digest).map_or_else(|error| error, |()| MorkResult::Ok)
+    match state::check_digest(api_digest) {
+        Ok(()) => {
+            DIGEST_AGREED.store(true, Release);
+            MorkResult::Ok
+        }
+        Err(error) => error,
+    }
 }
 
 /// Reads the client's content from `content_dir` into `out`, which is written only on
 /// `MorkResult_Ok`. `why` (when not null) is written on every return, as a NUL-terminated string
 /// cut short to `why_len` bytes at a character boundary: the reason on `MorkResult_BadContent`,
-/// empty otherwise.
+/// empty otherwise. `MorkResult_DigestMismatch` until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write, and
@@ -156,6 +179,9 @@ pub unsafe extern "C" fn mork_core_load_settings(
     panic_hook::install();
     // SAFETY: from the caller.
     unsafe { explain(why, why_len, "") };
+    if let Err(error) = agreed() {
+        return error;
+    }
     // SAFETY: the caller promises a null or NUL-terminated string.
     let Some(folder) = (unsafe { path_arg(content_dir) }) else {
         return MorkResult::BadArgument;
@@ -176,7 +202,7 @@ pub unsafe extern "C" fn mork_core_load_settings(
 /// `script`, which must hold `MORK_UI_SCRIPT_BYTES`; `out->script_bytes` says how much of it the
 /// text takes, with no NUL after it. `why` is written as `mork_core_load_settings` writes it: the
 /// reason on `MorkResult_BadContent`, empty otherwise. `out` and `script` are written only on
-/// `MorkResult_Ok`.
+/// `MorkResult_Ok`. `MorkResult_DigestMismatch` until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
 /// `content_dir` must be null or a NUL-terminated string, `out` null or valid for a write,
@@ -195,6 +221,9 @@ pub unsafe extern "C" fn mork_core_load_ui(
     panic_hook::install();
     // SAFETY: from the caller.
     unsafe { explain(why, why_len, "") };
+    if let Err(error) = agreed() {
+        return error;
+    }
     // SAFETY: the caller promises a null or NUL-terminated string.
     let Some(folder) = (unsafe { path_arg(content_dir) }) else {
         return MorkResult::BadArgument;
@@ -306,9 +335,8 @@ unsafe fn explain(why: *mut c_char, why_len: usize, text: &str) {
     }
 }
 
-/// What the process block must be like for `config`, stored in `out` on `MorkResult_Ok`. A client
-/// whose header carries a different digest gets `MorkResult_DigestMismatch`, as from
-/// `mork_core_check_digest`, which it should have asked first.
+/// What the process block must be like for `config`, stored in `out` on `MorkResult_Ok`.
+/// `MorkResult_DigestMismatch` until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
 /// `config` must be null or point to a valid `MorkConfig`; `out` null or valid for a write.
@@ -316,6 +344,9 @@ unsafe fn explain(why: *mut c_char, why_len: usize, text: &str) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mut MorkFootprint) -> MorkResult {
     panic_hook::install();
+    if let Err(error) = agreed() {
+        return error;
+    }
     // SAFETY: the caller guarantees validity.
     let Some(config) = (unsafe { config.as_ref() }) else {
         return MorkResult::BadArgument;
@@ -333,7 +364,8 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on
 /// `MorkResult_NoPlayerKey`, the core's words for the client's log of what is wrong with the
 /// player's key (which file, what is wrong with it, and what mends it), empty otherwise; the
-/// player is told content's words for it (`start_failures.json`).
+/// player is told content's words for it (`start_failures.json`). `MorkResult_DigestMismatch`
+/// until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
 /// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
@@ -352,6 +384,9 @@ pub unsafe extern "C" fn mork_core_init(
     panic_hook::install();
     // SAFETY: from the caller.
     unsafe { explain(why, why_len, "") };
+    if let Err(error) = agreed() {
+        return error;
+    }
     // SAFETY: the caller guarantees validity.
     let Some(config) = (unsafe { config.as_ref() }) else {
         return MorkResult::BadArgument;
@@ -508,7 +543,8 @@ pub unsafe extern "C" fn mork_core_known_servers(core: *mut MorkCore, out: *mut 
 /// Writes the player's folder to `out`, NUL-terminated: the folder the system names for the
 /// player's key and the servers they trust, which a client passes as `MorkConfig::player_dir`
 /// unless its player names another. Every client asks for it here, so that the player who changes
-/// clients keeps their key and their trusted servers. It needs no core.
+/// clients keeps their key and their trusted servers. It needs no core, and, as it crosses only
+/// bytes, no agreed digest.
 /// `MorkResult_NoPlayerFolder` when the system names none; `MorkResult_BadArgument`, with nothing
 /// written, when `out` is null or `capacity` too small.
 ///
@@ -637,7 +673,8 @@ pub unsafe extern "C" fn mork_core_session_footprint(
 
 /// Writes the user's cache folder to `out`, NUL-terminated: the folder the system names for mork's
 /// cached files, which a client passes as `MorkConfig::cache_dir` unless its player names another,
-/// as it does the player's folder (`mork_core_player_folder`). It needs no core.
+/// as it does the player's folder (`mork_core_player_folder`). It needs no core, and, as it crosses
+/// only bytes, no agreed digest.
 /// `MorkResult_NoCacheFolder` when the system names none; `MorkResult_BadArgument`, with nothing
 /// written, when `out` is null or `capacity` too small.
 ///
@@ -1064,7 +1101,8 @@ pub unsafe extern "C" fn mork_core_actors_view(core: *mut MorkCore, out: *mut Mo
 
 /// `at` moved by `dx`, `dy`, `dz` metres, with its offset kept inside its chunk, stored in `out`.
 /// The one place a client does chunk arithmetic, so it never does its own. `MorkResult_BadArgument`
-/// for a move longer than a kilometre on an axis, or past the world's last chunk.
+/// for a move longer than a kilometre on an axis, or past the world's last chunk;
+/// `MorkResult_DigestMismatch` until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
 /// `at` must be null or valid; `out` null or valid for a write.
@@ -1078,6 +1116,9 @@ pub unsafe extern "C" fn mork_position_moved(
     out: *mut MorkPosition,
 ) -> MorkResult {
     panic_hook::install();
+    if let Err(error) = agreed() {
+        return error;
+    }
     // SAFETY: the caller guarantees validity.
     let Some(at) = (unsafe { at.as_ref() }) else {
         return MorkResult::BadArgument;
@@ -1091,7 +1132,8 @@ pub unsafe extern "C" fn mork_position_moved(
 }
 
 /// The metres from `from` to `to` on each axis, stored in `out[0..3]`: exact enough in f32 for
-/// positions near each other, as a camera and what it looks at are.
+/// positions near each other, as a camera and what it looks at are. `MorkResult_DigestMismatch`
+/// until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
 /// `from` and `to` must be null or valid; `out` null or valid for writes of three floats.
@@ -1103,6 +1145,9 @@ pub unsafe extern "C" fn mork_position_to(
     out: *mut f32,
 ) -> MorkResult {
     panic_hook::install();
+    if let Err(error) = agreed() {
+        return error;
+    }
     // SAFETY: the caller guarantees validity.
     let (Some(from), Some(to)) = (unsafe { from.as_ref() }, unsafe { to.as_ref() }) else {
         return MorkResult::BadArgument;
