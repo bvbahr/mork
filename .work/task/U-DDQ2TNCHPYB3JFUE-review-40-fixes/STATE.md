@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -57,9 +57,9 @@ The criteria hold; the lead reviews and merges, then finalize harvests the Harve
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done, measured: the devtools phases riding trusted's and forget's visits took window ui from 56 to 29 s on the measuring host and the suite from 166 to 139 s of 151 (the granted ride alone, 154 s); not done, nothing
-- [ ] learning: a window ui visit's cost is its server start, client start, join and world shot (about 6.5 s on the build host, 13 on the measuring host); key steps in an existing visit cost well under a second, so an in-world check rides a visit already in the world
-- [ ] process: a unit that adds a drawn suite step or phase took no counted run before merging, so the 26 s rise was found at the overarching review (review 40, finding 2 and owner call 2)
+- [x] perf (in the closing commit): done, measured: the devtools phases riding trusted's and forget's visits took window ui from 56 to 29 s on the measuring host and the suite from 166 to 139 s of 151 (the granted ride alone, 154 s); not done, nothing
+- [x] learning (L-U66MKZ6KWRNXYS3O): a window ui visit's cost is its server start, client start, join and world shot (about 6.5 s on the build host, 13 on the measuring host); key steps in an existing visit cost well under a second, so an in-world check rides a visit already in the world
+- [x] process (owner call on drive-calls/2026-12-11-review-40; B-UMIDDKZ5WYETJXU3): a unit that adds a drawn suite step or phase took no counted run before merging, so the 26 s rise was found at the overarching review (review 40, finding 2 and owner call 2)
 
 ## Log
 - 2026-12-11 initialized
@@ -67,3 +67,5 @@ The criteria hold; the lead reviews and merges, then finalize harvests the Harve
 - 2026-12-11 counted suite-measure of cefe2d48: 154 s of 151, window ui 43 s (was 56); held for the owner's budget call
 - 2026-12-11 denied phase rides forget's visit (ccf5885f), the lead's call; counted suite-measure of ccf5885f: 139 s of 151, window ui 29 s
 - 2026-12-11 pi review of the branch: 0 Must, 2 Should, 7 Nit; all taken
+- 2026-12-11 merged to main (branch CI 48836724701; check and the suite at the merge, 87 s of 151)
+- 2026-12-11 phase execute → finalize
