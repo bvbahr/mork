@@ -2,7 +2,8 @@
 //! `world::viewer` in the suite and `scenario::world` on the reference machine. It has two roles, as
 //! eight clients meshing the full view in one process would measure the clients starving the server
 //! (L-2F3F3OPZ7SQ2PKS6): the crowd, players at a short view distance, and the viewer, one client at
-//! the full one.
+//! the full one. The roof's worlds (world.rs's `roof`), which need a server of their own, are
+//! phases in the same shape, which the measured scenario runs after the shared world's.
 //!
 //! A phase says its checks rather than asserting them, so that a test names every check that failed,
 //! by phase, at its end; a wait that hangs still ends the test there, naming what it waited for. Each
