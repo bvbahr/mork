@@ -5,6 +5,8 @@
 // The calls are the C API's, and C passes raw pointers.
 #![allow(unsafe_code)]
 
+mod common;
+
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
@@ -43,8 +45,7 @@ use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, MorkRemoteEasing,
-    SharedContent,
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, SharedContent,
 };
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
@@ -60,6 +61,8 @@ use mork_test_support::Scratch;
 use mork_test_support::wall::{HANG_GUARD, HangGuard};
 use tokio::runtime::{Builder, Runtime};
 
+use crate::common::{config, content_folder};
+
 /// What an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: usize = 0x05e4_71e1;
 
@@ -73,21 +76,6 @@ fn text_of(text: &[c_char]) -> String {
 /// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(shared())
-}
-
-/// The test content pack under the local files every set has (common.libsonnet), which the core's
-/// mechanisms are tested on.
-fn content_folder() -> std::path::PathBuf {
-    mork_test_support::content::compiled("test")
-}
-
-/// The player of the tests that join no server: a key in the target's temporary folder, made by
-/// the first run and read by the next, which no pin is ever written beside.
-fn idle_player() -> &'static CStr {
-    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
-        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-idle-player")).expect("no NUL in a path")
-    });
-    &FOLDER
 }
 
 /// A player of their own for a test that joins a server: a key, and the pins it is asked to
@@ -105,32 +93,10 @@ impl Player {
     }
 }
 
-/// The content cache of the cores of the tests: a folder in the target's temporary folder, which
-/// the tests' processes share, as the cache is made to be shared.
-fn idle_cache() -> &'static CStr {
-    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
-        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-cache")).expect("no NUL in a path")
-    });
-    &FOLDER
-}
-
-fn config() -> MorkConfig {
-    let client = ClientContent::load(&content_folder()).expect("the test content loads");
-    MorkConfig {
-        api_digest: MORK_API_DIGEST,
-        net_threads: 1,
-        worker_threads: 1,
-        link_latency_ms: 0,
-        link_loss_permille: 0,
-        link_seed: 0,
-        crash_log_path: null(),
-        player_dir: idle_player().as_ptr(),
-        cache_dir: idle_cache().as_ptr(),
-        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
-        pump: client.pump,
-        profiling: client.profiling,
-        content_cache_entries: client.content_cache_entries,
-    }
+/// Has the core agree this test's digest, as a client does first: the calls that take or fill a
+/// struct the header lays out and take no handle are refused until it has (`digest_gate.rs`).
+fn agree() {
+    assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok, "the test's digest is the core's");
 }
 
 /// The test content's shared content, loaded once.
@@ -170,6 +136,7 @@ impl Drop for Block {
 }
 
 fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
+    agree();
     let mut footprint = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     // SAFETY: the config and the out-param are valid.
     match unsafe { mork_core_footprint(config, &raw mut footprint) } {
@@ -183,6 +150,7 @@ fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
 
 /// `mork_core_init` with whatever the caller says: the handle comes back with the result.
 fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *mut MorkCore) {
+    agree();
     let mut core = SENTINEL as *mut MorkCore;
     // SAFETY: the block, where there is one, is a live allocation of `len` bytes; the config is
     // valid or null, and a null `why` asks for no reason.
@@ -197,6 +165,7 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
 /// `mork_core_init` as `player`, and the reason it gives, into a buffer of stale bytes that only
 /// what the core writes ends: its handle comes back with the result.
 fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore, String) {
+    agree();
     let config = MorkConfig { player_dir: player.dir.as_ptr(), ..config() };
     let mut core = SENTINEL as *mut MorkCore;
     let mut why = [b'?'.cast_signed(); 1024];
@@ -321,11 +290,6 @@ fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time()
         ("no block", init(null_mut(), 0, &config()), MorkResult::BadBlock),
         ("a block too small", init(first.0, 8, &config()), MorkResult::BadBlock),
         ("no config", init(first.0, first.1.size(), null()), MorkResult::BadArgument),
-        (
-            "another API digest",
-            init(first.0, first.1.size(), &MorkConfig { api_digest: MORK_API_DIGEST.wrapping_add(1), ..config() }),
-            MorkResult::DigestMismatch,
-        ),
     ] {
         assert_eq!(result, expected, "{what}");
         assert!(core.is_null(), "{what} leaves no handle");
@@ -1209,12 +1173,8 @@ fn the_digest_check_takes_only_this_cores_digest() {
 }
 
 #[test]
-fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
+fn the_footprint_gives_an_error_for_a_bad_config() {
     assert!(footprint(&config()).is_ok());
-    assert_eq!(
-        footprint(&MorkConfig { api_digest: !MORK_API_DIGEST, ..config() }).err(),
-        Some(MorkResult::DigestMismatch)
-    );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
@@ -1800,6 +1760,7 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
 #[test]
 fn the_settings_are_loaded_or_explained() {
     let load = |dir: &CString| {
+        agree();
         let mut settings = MaybeUninit::<MorkSettings>::zeroed();
         let mut why = [b'?'.cast_signed(); 256];
         why[255] = 0;
@@ -2049,6 +2010,7 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
         script: &mut [u8],
         capacity: usize,
     ) -> MorkResult {
+        agree();
         let mut why = [b'?'.cast_signed(); 256];
         why[255] = 0;
         // SAFETY: the strings are NUL-terminated, the buffers valid for at least the lengths given.
@@ -2221,6 +2183,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
 
 #[test]
 fn a_position_moves_across_chunks_through_the_c_api() {
+    agree();
     let at = MorkPosition { chunk: [0, 0, 0], offset: [7.5, 0.0, 0.25] };
     let mut out = MorkPosition { chunk: [9; 3], offset: [1.0; 3] };
     // SAFETY: the pointers are references.
