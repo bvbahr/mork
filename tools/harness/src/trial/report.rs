@@ -521,21 +521,27 @@ fn columns(trial: &str) -> Vec<Column> {
     }
 }
 
-/// Several machines' reports of one trial side by side, one column group a machine: each limit with
-/// what qualifies it, then each rung's figures that bear on the trial over its ran runs, then the
-/// budgets where the machines' differ. A machine whose render path is composited has its GPU columns
-/// marked not comparable (L-HIBYQSNT77ESV437). Refused for reports of different trials.
-pub fn compare(reports: &[Value]) -> Result<String, Exit> {
+/// The trial the reports are all of, in this schema; refused, naming the first that is not.
+fn one_trial(reports: &[Value]) -> Result<&Value, Exit> {
     let trial = &reports.first().ok_or_else(|| Exit::fail("trial compare: give it reports"))?["trial"];
-    if let Some(other) = reports.iter().find(|report| report["trial"] != *trial || report["schema"] != REPORT_SCHEMA) {
-        return Err(Exit::fail(format!(
+    match reports.iter().find(|report| report["trial"] != *trial || report["schema"] != REPORT_SCHEMA) {
+        None => Ok(trial),
+        Some(other) => Err(Exit::fail(format!(
             "trial compare: the reports are not all of schema {REPORT_SCHEMA} and trial {}; one is of schema {} \
              and trial {}",
             cell(trial),
             cell(&other["schema"]),
             cell(&other["trial"])
-        )));
+        ))),
     }
+}
+
+/// Several machines' reports of one trial side by side, one column group a machine: each limit with
+/// what qualifies it, then each rung's figures that bear on the trial over its ran runs, then the
+/// budgets where the machines' differ. A machine whose render path is composited has its GPU columns
+/// marked not comparable (L-HIBYQSNT77ESV437). Refused for reports of different trials or schemas.
+pub fn compare(reports: &[Value]) -> Result<String, Exit> {
+    let trial = one_trial(reports)?;
     let mut text = format!("# Trial {} compared\n\n", cell(trial));
     for (at, report) in reports.iter().enumerate() {
         writeln!(text, "- machine {}: {}", at + 1, machine_said(&report["machine"])).expect("a String takes any text");
