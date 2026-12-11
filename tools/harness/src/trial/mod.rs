@@ -79,18 +79,13 @@ pub struct Evidence {
 /// The evidence the reports under a folder name; refused, saying which, for a report that is not one: no
 /// list of rungs, a rung of no outcome the walk gives, or a counted rung that names no stamp.
 pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
-    // A trial's report is in `trials/<trial>/` (trial.sh); a judged scenarios run's, beside its
-    // logs, is another kind of report.
-    fn is_trials(report: &Path) -> bool {
-        report.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(|name| name == "trials")
-    }
     fn reports(folder: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(folder) else { return };
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
             if path.is_dir() {
                 reports(&path, found);
-            } else if path.file_name().is_some_and(|name| name == REPORT_JSON) && is_trials(&path) {
+            } else if path.file_name().is_some_and(|name| name == REPORT_JSON) {
                 found.push(path);
             }
         }
@@ -101,6 +96,9 @@ pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
     let failed = report::outcome_word(&Outcome::Failed);
     let mut found = Vec::new();
     reports(folder, &mut found);
+    // The held folder's own report is a judged scenarios run's, beside its logs (scripts/scenarios.sh);
+    // a trial's is in the trial's folder below it (scripts/trial.sh).
+    found.retain(|file| *file != folder.join(REPORT_JSON));
     found.sort();
     let mut evidence = Evidence::default();
     for file in found {
@@ -171,6 +169,14 @@ mod tests {
                 excused: vec![trial.join(stamp(32)), trial.join(stamp(48))]
             }
         );
+        // However the folder is spelled: relative to here, or as `trials/..`, as `hold .` from trials/ is.
+        let here = std::env::current_dir().unwrap();
+        let relative =
+            here.components().skip(1).map(|_| "..").collect::<PathBuf>().join(folder.strip_prefix("/").unwrap());
+        for spelled in [relative.clone(), relative.join("trials/view/.."), folder.join("trials/..")] {
+            let found = evidence(&spelled).unwrap();
+            assert_eq!((found.counted.len(), found.excused.len()), (2, 2), "{}", spelled.display());
+        }
         for value in [32, 48, 64, 96] {
             fs::create_dir_all(trial.join(format!("rungs/{value}-1"))).unwrap();
             fs::write(trial.join(stamp(value)), "broken\n").unwrap();
