@@ -79,13 +79,18 @@ pub struct Evidence {
 /// The evidence the reports under a folder name; refused, saying which, for a report that is not one: no
 /// list of rungs, a rung of no outcome the walk gives, or a counted rung that names no stamp.
 pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
+    // A trial's report is in `trials/<trial>/` (trial.sh); a judged scenarios run's, beside its
+    // logs, is another kind of report.
+    fn is_trials(report: &Path) -> bool {
+        report.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(|name| name == "trials")
+    }
     fn reports(folder: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(folder) else { return };
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
             if path.is_dir() {
                 reports(&path, found);
-            } else if path.file_name().is_some_and(|name| name == REPORT_JSON) {
+            } else if path.file_name().is_some_and(|name| name == REPORT_JSON) && is_trials(&path) {
                 found.push(path);
             }
         }
@@ -157,6 +162,8 @@ mod tests {
             fs::write(trial.join(REPORT_JSON), serde_json::json!({ "rungs": rungs }).to_string()).unwrap();
         };
         write(serde_json::json!([rung(32, "void"), rung(48, "capped-memory"), rung(64, "ran"), rung(96, "ran")]));
+        // A judged scenarios run's report, beside its logs, lists no rungs and is not a trial's.
+        fs::write(folder.join(REPORT_JSON), serde_json::json!({ "verdict": "passed" }).to_string()).unwrap();
         assert_eq!(
             evidence(&folder).unwrap(),
             Evidence {
