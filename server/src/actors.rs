@@ -7,7 +7,7 @@ use std::iter;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
-use mork_core::movement::{ActorState, reach_columns, stand};
+use mork_core::movement::{ActorState, MorkMovementMode, reach_columns, stand};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::MorkBlockTable;
@@ -188,6 +188,7 @@ const NOBODY: ActorWire = ActorWire {
         grounded: false,
         yaw: 0,
         pitch: 0,
+        mode: MorkMovementMode::Walk,
     },
     last_build: None,
     wielded: 0,

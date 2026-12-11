@@ -40,5 +40,9 @@
     "spawn_z": 0,
     "spawn_spacing_voxels": 32,
     "keep_character_after_s": 600
+  },
+  // A server is built on before a game is played on it: whoever joins may fly.
+  "devtools": {
+    "grant": "everyone"
   }
 }

@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd};
+use mork_core::net::server::{Closer, Inputs, Pending, Session, SessionEnd, Welcome};
 use mork_core::net::trust::Fingerprint;
 use mork_core::net::{Failure, MorkFailure};
 use mork_core::protocol::{Decline, Message, MorkDeclineDetail};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::block::Shared;
+use crate::devtools::admissions;
 use crate::gate::{Full, Outcome};
 use crate::lane::{AnswerKind, Lane, Phase, Want};
 use crate::pacer::Pacer;
@@ -209,14 +210,15 @@ async fn seat_asked(player: Fingerprint, shared: &Shared) -> Option<Outcome> {
 /// Welcomes the client to its seat, then carries its two streams until it leaves.
 async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, actor: u16) -> SessionEnd {
     let (options, content) = (&shared.options, &shared.options.content);
-    let welcome = session.welcome(
-        content.tick_hz,
+    let welcome = session.welcome(Welcome {
+        tick_hz: content.tick_hz,
         tick,
-        content.world.terrain_seed,
+        terrain_seed: content.world.terrain_seed,
         actor,
-        content.players.input_lead_ticks,
-        options.game_time_at_start_ms,
-    );
+        input_lead_ticks: content.players.input_lead_ticks,
+        game_time_at_start_ms: options.game_time_at_start_ms,
+        admissions: admissions(content.devtools.grant, options.habitus_table.player()),
+    });
     if welcome.await.is_err() {
         return SessionEnd::Lost;
     }

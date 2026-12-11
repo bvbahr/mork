@@ -27,7 +27,7 @@ use support::{ScriptedClient, start_server_with, wait_for};
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
-const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false };
+const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
 /// A walk: under a third of the habitus's 5 m/s, about the doll's walk gait's 1.5 m/s.
 const WALK: MoveInput = MoveInput { forward: 38, ..STILL };
 const RUN: MoveInput = MoveInput { forward: 127, ..STILL };

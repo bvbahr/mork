@@ -135,11 +135,12 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
     int16_t pitch = (int16_t)lrintf(walk->pitch_turns * (float)MORK_YAW_STEPS);
     uint32_t seq = 0;
+    /* No descend and no movement mode yet: the devtools' flight is the panel's to ask for. */
     MorkResult sent = mork_core_send_input(core, tick,
                                            axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
                                            axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch,
-                                           walk->held[WALK_JUMP] ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
-                                           walk->building ? &walk->build : nullptr, &seq);
+                                           walk->held[WALK_JUMP] ? 1 : 0, 0, walk->choosing ? &walk->hand : nullptr,
+                                           walk->building ? &walk->build : nullptr, nullptr, &seq);
     /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
        hand and the build this one would have carried. */
     if (sent == MorkResult_QueueFull) {

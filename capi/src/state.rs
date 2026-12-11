@@ -26,7 +26,7 @@ use mork_core::content::{
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS};
+use mork_core::movement::{MAX_PITCH, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
@@ -174,10 +174,13 @@ pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
 pub const MORK_YAW_STEPS: u32 = 65536;
 /// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
 pub const MORK_MAX_PITCH: i16 = 16384;
+/// How many movement modes there are, and so the entries of a table indexed by a mode's value.
+pub const MORK_MOVEMENT_MODES: usize = 2;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_MAX_PITCH == MAX_PITCH);
+    assert!(MORK_MOVEMENT_MODES == MOVEMENT_MODES);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
@@ -540,6 +543,9 @@ pub struct MorkPlayer {
     /// The item in the player's hand, a number among the items content's, 0 for an empty hand: as the
     /// server last said, not predicted.
     pub wielded: u8,
+    /// How the player moves, as the server last said: a mode asked for shows here once the server
+    /// has granted it, and never when it denied it.
+    pub mode: MorkMovementMode,
 }
 
 /// Read-only view of the core, borrowed: valid until the next pump.
@@ -567,6 +573,10 @@ pub struct MorkView {
     /// server's an input may be stamped; from its welcome, 0 before.
     pub player_actor: u32,
     pub input_lead_ticks: u32,
+    /// Whether the server admits each movement mode for the player, by the mode's value, and why
+    /// not when it does not, from its welcome; all zero, as admitted, before it, when there is no
+    /// player to move.
+    pub mode_admissions: [MorkModeAdmission; MORK_MOVEMENT_MODES],
     pub player: MorkPlayer,
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
@@ -1124,12 +1134,15 @@ impl CoreApi {
     /// `build` is the block the player breaks or places as that tick begins, if it does, which the
     /// player's own actor plays from now on; placing a block this world's players cannot place is a
     /// `BadArgument`.
+    /// `mode` is the movement mode the player asks to move in from that tick on, if it chooses one,
+    /// which the server grants or denies (the view's `mode_admissions` say which it will).
     pub fn send_input(
         &mut self,
         tick: u64,
         input: MoveInput,
         hand: Option<u8>,
         build: Option<Build>,
+        mode: Option<MorkMovementMode>,
     ) -> Result<u32, MorkResult> {
         // A placing and a hand are judged by the held content, which connect needed and the client may
         // since have let go.
@@ -1144,7 +1157,7 @@ impl CoreApi {
             return Err(MorkResult::BadArgument);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build }) {
+        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build, mode }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
@@ -1559,8 +1572,17 @@ impl CoreApi {
 
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms } => {
+            Event::Connected {
+                tick_hz,
+                tick,
+                terrain_seed,
+                actor,
+                input_lead_ticks,
+                game_time_at_start_ms,
+                admissions,
+            } => {
                 self.view.server_tick_hz = tick_hz;
+                self.view.mode_admissions = admissions;
                 self.clock = Clock::welcomed(tick);
                 self.game_time_at_start_ms = game_time_at_start_ms;
                 self.view.join_tick = tick;
@@ -1613,6 +1635,7 @@ impl CoreApi {
                     let player = &mut self.view.player;
                     (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
                         (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw, wire.wielded);
+                    player.mode = own.mode;
                 }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
@@ -1667,6 +1690,7 @@ impl MorkView {
             terrain_seed: 0,
             player_actor: 0,
             input_lead_ticks: 0,
+            mode_admissions: [MorkModeAdmission::default(); MORK_MOVEMENT_MODES],
             player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
             held_content_matches: 0,

@@ -407,8 +407,16 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
     let Staged { connection, send, mut recv, mut scratch } = staged;
     read_frame(&mut recv, &mut scratch).await?;
     let connected = match Message::decode(&scratch) {
-        Some(Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms }) => {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms }
+        Some(Message::Welcome {
+            tick_hz,
+            tick,
+            terrain_seed,
+            actor,
+            input_lead_ticks,
+            game_time_at_start_ms,
+            admissions,
+        }) => {
+            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms, admissions }
         }
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason, detail }) => {
@@ -560,8 +568,8 @@ async fn serve(
                 Command::UnwantColumn(column) => {
                     write_message(send, &Message::UnwantColumn { column }, scratch).await?;
                 }
-                Command::Input { seq, tick, input, hand, build } => {
-                    write_message(inputs, &Message::Input { seq, tick, input, hand, build }, scratch).await?;
+                Command::Input { seq, tick, input, hand, build, mode } => {
+                    write_message(inputs, &Message::Input { seq, tick, input, hand, build, mode }, scratch).await?;
                 }
                 Command::Connect { .. }
                 | Command::Trust(_)
