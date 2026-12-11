@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-11
-awaiting: owner
 success_criteria:
   - Scenario tests show a lit player seen and chased and a dark one not
   - The zombie's kind and perception values come from content, and the zombie is posed by the composer on every client
@@ -64,13 +63,7 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-awaiting the owner's sheet drive-calls/2026-12-11-zombie/2026-12-11-zombie.ask.json (shelf), questions 1–4 block task 1's coding
-- The sheet's ids map to DESIGN's questions: seen-level (1), zombie-values (2), no-ground (3), at-reach (4), demo-zombies (5), chase-stance (6).
-- Question 5 is needed before task 1's demo step completes it, and question 6 before task 2.
-- The design has been revised after its review and two verify passes.
-- Then PLAN task 1, starting with its content step.
+Owner answered the sheet (2026-12-11): seen-level level-4 (tunable; encourage carried lights thoughtfully; sight range shrinks with worse light), zombie-values shambler-slow named mork.bestiary zombie_1 (variants to come), no-ground freeze, at-reach stop, demo-zombies one-fixed, chase-stance show. Next: fold these into DESIGN/PLAN (light-dependent sight range is new), short review, then task 1 to the coder.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
