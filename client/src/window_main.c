@@ -210,7 +210,9 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
 
 static void init(void)
 {
-    /* What the window and its graphics context took, apart from the rest of the first frame. */
+    /* What the window and its graphics context took, apart from the rest of the first frame. First in
+       init, as the first-frame budget leaves out only what lies before it and after launch-to-main-end
+       (tools/harness/src/trial/logs.rs own_first_frame). */
     report_launch_mark("launch-to-init");
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     gpu_report();

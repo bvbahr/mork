@@ -17,7 +17,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::trial::logs::{Figure, Logs, said};
+use crate::trial::logs::{Figure, Kpi, Logs, said};
 use crate::trial::plan::{Budget, Part, Plan, Unit, names};
 use crate::{Done, Exit, number, stamp, verdict};
 
@@ -182,10 +182,10 @@ impl Judged {
     }
 
     /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
-    /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part
-    /// reads a mark, the client's other marks too, so that the span it holds shows which of its phases
-    /// moved. A part no budget reads a mark of keeps none: its launch marks swing by seconds with
-    /// whether it met the GPU asleep, which no budget of its counts.
+    /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part is
+    /// a span the client times once, the client's marks too, but those a budget's figure is already, so
+    /// that the span it holds shows which of its phases moved. A part with no such budget keeps none:
+    /// its launch marks swing by seconds with whether it met the GPU asleep, which no budget counts.
     fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
         let name = part.name();
         for (timing, figures) in &logs.timings {
@@ -193,8 +193,10 @@ impl Judged {
             let measured = Measured { value: figures.p99[1] as f64, unit: "us".into() };
             self.figures.insert(format!("{name}.{timing}.p99"), measured);
         }
-        let read: Vec<&str> = plan.scenario(part).iter().filter_map(|kpi| plan.budget_of(kpi)?.read.mark()).collect();
-        for (mark, span) in logs.marks.iter().filter(|(mark, _)| !read.is_empty() && !read.contains(&mark.as_str())) {
+        let reads: Vec<&Kpi> = plan.scenario(part).iter().filter_map(|kpi| Some(&plan.budget_of(kpi)?.read)).collect();
+        let spans = reads.iter().any(|kpi| kpi.once());
+        let figured: Vec<&str> = reads.iter().filter_map(|kpi| kpi.mark()).collect();
+        for (mark, span) in logs.marks.iter().filter(|(mark, _)| spans && !figured.contains(&mark.as_str())) {
             if let Some(micros) = span {
                 #[allow(clippy::cast_precision_loss)]
                 let measured = Measured { value: *micros as f64 / 1e6, unit: ONCE.into() };
@@ -390,7 +392,7 @@ pub fn markdown(report: &Value) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::trial::logs::tests::client_log;
+    use crate::trial::logs::tests::{REFERENCE_LAUNCH, client_log, reference_launch_woken_late};
 
     pub fn plan() -> Plan {
         Plan::parse(
@@ -482,32 +484,55 @@ pub mod tests {
         );
         assert_eq!(judged.figures["frame-unsynced.draw.p99"].value, 310.0, "every timing is a figure");
         let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
-        assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 2_876_543.0);
+        assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 2_673_543.0, "the client's own span");
         assert_eq!(
             judged.figures["frame-unsynced.launch-to-init"],
             Measured { value: 0.2105, unit: ONCE.into() },
-            "a part whose budget reads a mark keeps the others, timed once"
+            "a part whose budget is a span timed once keeps the client's marks, timed once"
         );
-        for read in ["frame-unsynced.launch-to-first-frame", "frame-unsynced.connect-to-playable"] {
-            assert!(!judged.figures.contains_key(read), "{read} is its KPI's figure already");
-        }
+        assert_eq!(
+            judged.figures["frame-unsynced.launch-to-first-frame"],
+            Measured { value: 2.876_543, unit: ONCE.into() },
+            "the whole span from launch, reported and not judged"
+        );
+        assert!(!judged.figures.contains_key("frame-unsynced.connect-to-playable"), "the join's figure already");
         let players =
             super::judged(&plan(), &[Part::FramePlayers], |_| Ok(client_log(12_500, 300, "200 bytes"))).unwrap();
         assert!(
             !players.figures.keys().any(|figure| figure.contains("launch-to")),
-            "no budget of the players' part reads a mark"
+            "no budget of the players' part is a span"
         );
 
-        let slow_start = client_log(12_500, 300, "200 bytes").replace("first-frame: 2876.543", "first-frame: 4304.196");
+        let slow_start = client_log(12_500, 300, "200 bytes").replace("first-frame: 2876.543", "first-frame: 3300.000");
         let broke = judged_logs(&world_log(500, 0, 80), &slow_start).unwrap().breaches;
         assert_eq!(
             broke,
             [Breach {
                 kpi: "first-frame".into(),
                 figure: "frame-unsynced.first-frame".into(),
-                said: "4.3042e+06 us over its 3000000 us".into()
+                said: "3.097e+06 us over its 3000000 us".into()
             }]
         );
+    }
+
+    /// A GPU that wakes for longer than the whole budget fails nothing: the reference machine's launch
+    /// marks, its wake stretched to 20 s.
+    #[test]
+    fn a_first_frame_holds_however_long_the_gpu_takes_to_wake() {
+        let frame = |launch: &str| {
+            let rest: String = client_log(12_500, 300, "200 bytes")
+                .lines()
+                .filter(|line| !line.starts_with("mark launch-to-"))
+                .map(|line| format!("{line}\n"))
+                .collect();
+            launch.to_owned() + &rest
+        };
+        for launch in [REFERENCE_LAUNCH, &reference_launch_woken_late()] {
+            let judged = judged_logs(&world_log(500, 0, 80), &frame(launch)).unwrap();
+            assert_eq!(judged.breaches, [], "{launch}");
+            let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
+            assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 98_785.0, "{launch}");
+        }
 
         let broke = judged_logs(&world_log(8001, 1, 257), &client_log(14_001, 300, "1001 bytes")).unwrap();
         let broke: Vec<(&str, &str)> = broke.breaches.iter().map(|b| (b.kpi.as_str(), b.figure.as_str())).collect();
