@@ -48,6 +48,8 @@
       "world.edit_drawn", "join", "pump.p99"
     ],
     "frame-unsynced": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join"],
+    "frame-players": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
+    "frame-eyes": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
     "ui-screen": ["frame.p99", "system.max"]
   },
   "trials": {

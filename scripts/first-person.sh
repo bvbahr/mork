@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # First-person evidence, not a gameplay or budget scenario: the windowed client plays content/sets/first-person.jsonnet's
 # one player as a script, seen from its eyes (--eyes), and shoots the world from them while its session holds:
-# looking ahead, down at its legs, walking, breaking and placing. Each shot is a visit of its own, to a server of its
-# own, so that each player stands where the set spawns it. The own doll is drawn from its eyes, its head collapsed and
-# its posed eye under the camera, and its strikes start at the click (task/first-person).
+# looking ahead, down at its legs, as far down as play lets it, jumping, walking, running, breaking and placing.
+# Each shot is a visit of its own, to a server of its own, so that each player stands where the set spawns it. The own
+# doll is drawn from its eyes, its head collapsed and its posed eye under the camera, and its strikes start at the
+# click (task/first-person).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -35,13 +36,21 @@ first_person() {
 
 first_person ahead 60 --pitch 0
 first_person down 60 --pitch -0.2
+# Standing, looking as far down as play lets a player (walk.h's WALK_PITCH_LIMIT_TURNS, 0.24 turns, 86 degrees).
+first_person steepest 60 --pitch -0.24
+# Jumping where it stands, looking down at its legs: a held jump jumps again as it lands, so the shot finds it in the
+# air.
+first_person airborne 50 --pitch -0.2 --hold jump
 # Looking down far enough to see the legs step.
 first_person walking 50 --pitch -0.22 --hold forward --pace 0.3
+# Running at play's pace, looking down as the shot of the legs does; it turns as it goes, round a circle of 2.27 m
+# (walkers.jsonnet's run), so that it stays on the level ground it stands on.
+first_person running 50 --pitch -0.2 --hold forward,turn-left
 # A build every few ticks, at the ground ahead, which a builder looks down at; the client shoots a strike's arm's
 # way into one. The placer breaks now and then too, so that the blocks it stacks stay within its reach.
 first_person digging 60 --break-every 7
 first_person placing 60 --place-every 7 --break-every 10
-for name in ahead down walking digging placing; do
+for name in ahead down steepest airborne walking running digging placing; do
     echo "$name: $(grep '^shot: eyes, ' "$run_dir/first-person-$name.log")"
 done
 echo "first-person: shots in $shots"
