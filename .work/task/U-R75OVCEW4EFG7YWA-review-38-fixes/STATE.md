@@ -31,7 +31,7 @@ Out: finding 1 (size-trend's branch), finding 4 (the counted run, filed as revie
 - Superseded text is replaced, not appended beside (PILLARS, Zero drift).
 
 ## Next
-Make the fixes, one commit per finding or pair of findings, then the checks and a pi review of the diff against the dispositions.
+The lead merges the branch (a review-fix merge, not counted), then finalize and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,7 +41,9 @@ Make the fixes, one commit per finding or pair of findings, then the checks and 
 - F7: frames.sh's header and D-V5L3's Decision list the window closed with the view not whole beside short and never opened, as frames.sh's frames_judge voids (comment only) (6c58d3ae)
 - F8: B-BCBM's Notes carry review 38's "unwhole" and seat/player, window/client items (9db8675a)
 - F9: perf-hud's Evidence names the readout by the build folder, not a path; the Iris Xe terrain-spike candidate left Next for Harvest as `backlog (perf)` (7e1158e3)
-- F10: limits' Evidence has a line for view-unwhole (D-ECQH, B-NDUF, B-WE6B) and one for bundle-cost (D-KYQJ, B-QC7N)
+- F10: limits' Evidence has a line for view-unwhole (D-ECQH, B-NDUF, B-WE6B) and one for bundle-cost (D-KYQJ, B-QC7N) (0f531ff7)
+- pi review (Fable, review.out in the build host's build folder, U-R75OVCEW4EFG7YWA): 0 Must, 3 Should, 5 Nit, all applied in the review's commit: limits' Evidence pairs each CI run with its commit; L-O4XV's Why states de308a6e's queue as the present instead of citing L-VCVF's dropped "unmeasured"; the cadence bullet asks the count of counted merges only; frames.sh's header rewrapped; B-6XLF's past tense and limits' Next made exact
+- dev-proc check: clean but for slice/devtools' Next (not this unit's); mise run check exit 0 (23 s); mise run test exit 0, the suite 90 s of 151 unmeasured (before the header's rewrap, a comment)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

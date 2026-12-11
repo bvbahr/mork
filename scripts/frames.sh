@@ -46,12 +46,12 @@
 # for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
 # processes' share passed TEST_OTHERS_PERCENT, its window was short, never opened or closed with the
 # view not whole, or, on a measured run (MORK_MEASURE_LOCK held exclusively), its governor is not
-# powersave or a compositor ran. That verdict comes before anything fails the run, a server, seat or client that did not start,
-# its client's failure and its frames' gates among them, so that a measurement that did not hold
-# reads as void, to be run again, never as a failed workload (frames_judge). A run that measures
-# nothing, evidence such as doll-grounded
-# or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
-# the machine left refused fails nothing there.
+# powersave or a compositor ran. That verdict comes before anything fails the run, a server, seat or
+# client that did not start, its client's failure and its frames' gates among them, so that a
+# measurement that did not hold reads as void, to be run again, never as a failed workload
+# (frames_judge). A run that measures nothing, evidence such as doll-grounded or a software run, is
+# stamped and neither waited for nor judged: its failure is its own, and a stamp the machine left
+# refused fails nothing there.
 
 . "$here/scripts/budget.sh"
 
