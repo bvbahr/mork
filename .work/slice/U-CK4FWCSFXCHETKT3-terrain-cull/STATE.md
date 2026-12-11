@@ -1,14 +1,14 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-11
 success_criteria:
-  - The terrain cull rejects whole off-screen regions in one test (blocks of chunks, or the design's chosen grouping), and its per-frame work no longer grows with every live page, with the reason in the code
-  - Three judged runs on the reference machine (`mise run deploy <unit> frame-unsynced`) keep terrain's system.max under 3 ms, and terrain's GPU and the frame's p99 are no worse than the merge base's
-  - What the client draws is unchanged, the same pages seen in the window scenarios' shots, with a test that the new cull lists exactly the pages the page-by-page cull lists over a scripted view
+  - The terrain cull tests sectors (cubes of chunks the core keeps the live pages grouped in, sized from the session's declared capacities) before pages, and examines only the pages of sectors the frustum may see; a unit test shows that live pages added in sectors behind the camera add none to the pages the cull examines; the reason is in the code
+  - Three judged runs on the reference machine (`mise run deploy U-CK4FWCSFXCHETKT3 frame-unsynced`) of the tracer's merge commit, interleaved with three of its first parent (the base), each keep terrain's system.max (`terrain-upload` max) under 3 ms and, with its `terrain-cull` p99, below the lowest of the base runs'; and each run's `gpu-terrain` p99 and frame p99 lie at or below the highest bucket of the base runs' (a bucket above is judged by the means, DESIGN)
+  - What the client draws is unchanged, the same terrain in the window scenarios' shots of the tracer's merge commit and its first parent, with a unit test that the sector cull lists exactly the runs the page-by-page cull lists, ring by ring, over a scripted view; a core test that the grouping holds every live page once in its chunk's sector; and the server tests' support checking that contract on the C API's real view
   - mise run check and mise run test pass
 ---
 
@@ -18,7 +18,7 @@ success_criteria:
 The terrain step's spike over its 3 ms system.max is its cull walking every live page every frame; the owner keeps 3 ms and has a cull that rejects whole off-screen regions at once scoped as a slice of its own (terrain-cull sheet, cull: scope-cull, 2026-12-11).
 
 ## Scope
-In: grouping the live pages so the cull tests blocks of chunks before pages (in the renderer, the core's live-page list, or both, as the design weighs); the cull's timing (`terrain-cull` inside the terrain step); a design that also weighs moving the cull off the frame thread or onto the GPU and says why it takes or leaves each.
+In: the core's live pages grouped by sector (a cube of chunks; "block" is the voxel's word) and handed to the client through `MorkTerrain`; the client's cull testing sectors, then each chunk once, then its pages; the tests that the new cull lists what the page-by-page one did; the cull's timing (`terrain-cull` inside the terrain step). DESIGN.md weighs the grouping's place, the cull off the frame thread and on the GPU, and says why it takes the first; PLAN.md holds the tasks.
 Out: the 3 ms budget (the owner's, kept); the view distance (a visible change, the owner's); terrain's GPU cost (D-ZNEPML7YU2PGJMU4); renaming the `terrain-upload` timing (its own backlog item).
 
 ## Context & constraints
@@ -34,7 +34,6 @@ Promoted from backlog: B-CTMK6BEQ2XTF4SEV Cull terrain by chunk, not by page
 Culling runs on the main thread inside terrain-upload, a system held to 3 ms (D-CBCY4M2MH23FPM7A), and its cost grows with the view, so a longer view or more players only make it worse.
 
 ## Next
-Initialize: a DESIGN.md that weighs the grouping (blocks of chunks in the renderer or the core), the cull off the frame thread, and on the GPU, then the plan.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -46,6 +45,13 @@ Initialize: a DESIGN.md that weighs the grouping (blocks of chunks in the render
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the terrain cull tests sectors of chunks that the core keeps the live pages grouped in, not a renderer mirror, an off-thread cull or a GPU cull. The record carries the why itself, since DESIGN.md goes at close: the grouping is changed only where the core shows and hides pages; a mirror in the client drifts (D-KFVSEX4SLQPSYIIH); off-thread moves the cost off the budget's figure; a GPU cull costs terrain's GPU share and the runs-drawn figure. The sector's edge of 4 chunks rests on the judged runs and on an unjudged build-host benchmark, whose figures the record states as such: at 20,081 live pages, edges of 2, 4 and 8 chunks examined 4,098, 5,694 and 9,374 pages in 2,263, 400 and 72 sectors, at 172, 180 and 238 µs against 398 page by page; 4 costs as 2 does with a sixth of the sectors; refs core/src/pages.rs, client/src/terrain_cull.c
+- [x] decision (naming, the lead's on main, done at the design's merge): "sector" for a cube of chunks, added to D-WBK5FRXWG7ZVCJJW, as "block" is the voxel's
+- [ ] learning: on the build host, culling sectors of 4 chunks examined 28 % of the live pages and took 45 % of the page-by-page cull's time (unjudged). What remained was the pages examined, not the sector tests, and walking chains cost within 8 % of contiguous ranges. Kept only if task 2's judged runs agree.
+- [ ] backlog (perf): a GPU cull with an indirect draw, if a farther view distance makes the seen pages too dear on the CPU (DESIGN, C)
+- [ ] backlog: B-NN2IDHGQDW4H4W6O's first note is done by task 1, and its second (the actors-first pass and the strict depth test) stays; the lead edits the item on main
 
 ## Log
 - 2026-12-11 initialized from B-CTMK6BEQ2XTF4SEV on the owner's call (terrain-cull sheet, cull: scope-cull); terrain-spike's bound and judged-run criteria carried here
+- 2026-12-11 DESIGN.md and PLAN.md: sectors of 4 chunks grouped in the core, culled in the client; criteria sharpened to the sectors' bound as a test, the runs interleaved with the base, and the grouping's own test; an unjudged build-host benchmark (the unit's scratch folder) settled the sector's edge; pi review 1 found the high corner's rounding, the base passing the old mark, the unbounded total walk and the untested seam, all fixed; its verify found a wrong cold figure and the seam test's reach overstated, both fixed
+- 2026-12-11 phase initialize → execute

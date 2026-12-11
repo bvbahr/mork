@@ -65,7 +65,7 @@ A thing has one word, and a word names one thing, in code, comments, docs, conte
 - The content set mork ships is the base set, as its file is named (`content/sets/base.jsonnet`): "base" everywhere, never "shipped" or "the product". "The product" names only a real game, as skelly uses it (Deadvox: what is not published on GitHub).
 - "Pack" is always qualified: a content pack (`content/packs`, `mork.*`) or an asset pack (`AssetsContent`, `skelly.*`), in code, comments and player text; a join declined for content says which of the two differs.
 - `view.json` keeps its name and its types. "Look" keeps its other meanings: a build's aim (`build::Look`, `MorkAim::look`), the UI's look (`MorkUiLook`) and the rig's look (`rig::Look`). The pump's per-pump unit of work, which was a look, is a check.
-- The block the core is initialised in is the process block, beside the session and content blocks (`MorkFootprint`); the voxel keeps "block".
+- The block the core is initialised in is the process block, beside the session and content blocks (`MorkFootprint`); the voxel keeps "block". A cube of chunks the terrain's live pages are grouped in for culling is a sector, never a block (the lead, slice/terrain-cull, 2026-12-11).
 - What the client holds of the world is its held volume, not a window (`core/src/replica.rs`); "window" is the client's window, the input lead, stream and pacing windows, a block role and the UI node.
 - No `bool` crosses the C API (D-4SQBHPR4NLSROU5T).
 - The per-kind content that holds only dolls is the dolls content (`dolls.json`, `DollsContent`, each kind's `DollContent`). "Figure" stays the actor's figure, a mob or a doll (`rigs::Figure`, `FigureInput`).
