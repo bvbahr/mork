@@ -63,7 +63,7 @@ Out:
 
 
 ## Next
-short review of the folded answers, then task 1 to the coder
+Task 1 steps 4-8 (server light inputs, mobs and hunt, night phases, hunt phase and client, play) to the coder as the next task unit, on main after 5dd55a9c.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -115,3 +115,4 @@ short review of the folded answers, then task 1 to the coder
 - 2026-12-11 owner (2026-12-11): zombie-values shambler-slow (3.0 m/s, 12 m at full light, 120°, gives up after 5 s), drawn as `skelly.bestiary/shambler`, named `mork.bestiary.zombie_1` as "just `zombie` would be confusing when we add new variants", read as the key `mork.bestiary:zombie_1`
 - 2026-12-11 owner (2026-12-11): no-ground freeze; at-reach stop; demo-zombies one-fixed; chase-stance show
 - 2026-12-11 answers folded into DESIGN and PLAN: sight range shrinks with worse light (new), night phases reworked for level 4 with a candle-against-glowstick range phase, verdicts in the new test order
+- 2026-12-12 task/zombie-sight merged (5dd55a9c): content, line of sight and core perception; steps 4-8 next

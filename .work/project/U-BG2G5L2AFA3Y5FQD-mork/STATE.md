@@ -421,3 +421,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/footprint-touch closed, records only (its instrument stays on branch task/footprint-touch at 451f785a): preconditioning the heap makes the footprint mark steady at 11.7–12.1 ms, but the cause of slice/cache's +4.3 ms stays open (B-ZN5MGU25JQQLWYBZ, L-TKKHORI22NV2QY27); records-only, not counted
 - 2026-12-11 drive: slice/zombie's design merged after five review rounds; held on the owner's sheet drive-calls/2026-12-11-zombie (questions 1-4 block task 1)
 - 2026-12-11 drive: task/zombie-sight coded (3 commits, check and test green locally); CI 48893104985 and the unit review are running
+- 2026-12-12 drive: task/zombie-sight merged and closed (5dd55a9c)
