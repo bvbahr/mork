@@ -60,7 +60,9 @@ An error is a result the C compiler makes the caller look at, because an error n
 turns into a crash somewhere else (`capi/cbindgen.toml`, checked by `scripts/header.sh` and
 `scripts/lint-c.sh`). Output is written only when a call succeeds, so a caller can never act on
 half a result; the exceptions are `why`, the reason a call gives, which every return writes, and the
-content calls' `decline`, whether their failure declines the join at hand, which each of their returns writes.
+content calls' `decline`, whether their failure declines the join at hand, which each of their returns writes
+once the call reaches the core its handle names: a call refused before then writes `why` but not `decline`,
+because the decline is that core's to decide.
 Everything from C is checked before Rust believes it: a value Rust's types forbid is undefined
 behaviour, not an error, so a flag crosses as a byte, 0 or 1, never as a `bool`.
 

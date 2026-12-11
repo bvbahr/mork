@@ -22,8 +22,9 @@
 //!   value from C is refused.
 //! - An out-param is written only on success, mostly by `deliver`, so a call that fails leaves it
 //!   as it was. The exceptions are `why` and the content calls' `decline`, which say why a call
-//!   failed: a call that takes one writes it on every return, but for `decline`, a header enum, on
-//!   a refused handle's.
+//!   failed: a call that takes one writes it on every return, but `decline` only once the call
+//!   reaches the core its handle names, which decides it: not for a refused handle, nor for a null
+//!   pointer refused before the handle is checked.
 //! - Nothing allocated by Rust is handed over: what the client reads through a pointer it is given,
 //!   the view, the content, a chunk, the terrain or the actors, is borrowed from a block the client
 //!   lent, and how long it lives is in its function's doc comment.
@@ -275,8 +276,8 @@ unsafe fn assets_arg<'a>(text: *const c_char) -> Result<Option<&'a Path>, MorkRe
 
 /// Says why a content call failed: `text` to `why`, as `explain` writes it, and to `decline`, when
 /// not null, `said`: whether the failure is a reason to decline a join. Each content call writes
-/// both on every return once its handle is checked, `MorkDecline_None` and empty first, and `why`
-/// on a refused handle's too.
+/// both on every return once it reaches the core its handle names, `MorkDecline_None` and empty
+/// first, and `why` on every other return too.
 ///
 /// # Safety
 /// `why` as `explain`'s; `decline` null or valid for a write.
@@ -784,9 +785,9 @@ pub unsafe extern "C" fn mork_core_content_seed(
 /// measures the content without its actor kinds. An entry of `identity` missing from the cache, or
 /// no longer its key, is `MorkResult_BadContent` and `MorkDecline_None`; content whose block is past
 /// the client's `content_block_budget_kib` is `MorkResult_BadContent`. `why` is written as
-/// `mork_core_content_seed` writes it, and `decline`, when not null, on every return but a refused
-/// handle's: whether the failure is a reason to decline the join at hand, `MorkDecline_None` when it
-/// is not.
+/// `mork_core_content_seed` writes it, and `decline`, when not null, on every return but those of a
+/// refused handle or a null `out`: whether the failure is a reason to decline the join at hand,
+/// `MorkDecline_None` when it is not.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `content_dir` and `assets_dir` null or
@@ -807,6 +808,9 @@ pub unsafe extern "C" fn mork_core_content_footprint(
     panic_hook::install();
     // SAFETY: from the caller.
     unsafe { explain(why, why_len, "") };
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
     let mut notes = CacheNotes::default();
     // SAFETY: the caller guarantees the handle, the strings, `out`, `decline` and `why`.
     unsafe {
@@ -815,7 +819,7 @@ pub unsafe extern "C" fn mork_core_content_footprint(
             let (Some(content_dir), Ok(assets_dir)) = (path_arg(content_dir), assets_arg(assets_dir)) else {
                 return MorkResult::BadArgument;
             };
-            if out.is_null() || !cache_why(why, why_len) {
+            if !cache_why(why, why_len) {
                 return MorkResult::BadArgument;
             }
             let measured = api.content_footprint(identity, content_dir, assets_dir, &mut notes);
@@ -835,7 +839,7 @@ pub unsafe extern "C" fn mork_core_content_footprint(
 /// assets in `assets_dir`, or none when `assets_dir` is null. The block stays the core's until
 /// `mork_core_content_release` succeeds or `mork_core_shutdown` returns. A second load before a
 /// release is `MorkResult_BadState`. `why` and `decline` are written as
-/// `mork_core_content_footprint` writes them.
+/// `mork_core_content_footprint` writes them, a null `block` standing for its null `out`.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `block` valid for `len` bytes; the
@@ -857,6 +861,9 @@ pub unsafe extern "C" fn mork_core_content_load(
     panic_hook::install();
     // SAFETY: from the caller.
     unsafe { explain(why, why_len, "") };
+    if block.is_null() {
+        return MorkResult::BadBlock;
+    }
     let mut notes = CacheNotes::default();
     // SAFETY: the caller guarantees the handle, the block, the strings, `decline` and `why`.
     unsafe {
@@ -867,9 +874,6 @@ pub unsafe extern "C" fn mork_core_content_load(
             };
             if !cache_why(why, why_len) {
                 return MorkResult::BadArgument;
-            }
-            if block.is_null() {
-                return MorkResult::BadBlock;
             }
             let loaded = api.load_content(block.cast(), len, identity, content_dir, assets_dir, &mut notes);
             match loaded {
@@ -1538,11 +1542,14 @@ pub unsafe extern "C" fn mork_core_recent_frames(
     if timings.is_null() || out.is_null() || count == 0 || count > MORK_TIMINGS {
         return MorkResult::BadArgument;
     }
-    // SAFETY: non-null, and the caller promises `count` codes to read and `count` figures to write.
-    let (codes, out) =
-        unsafe { (std::slice::from_raw_parts(timings, count), std::slice::from_raw_parts_mut(out, count)) };
-    // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.recent_frames(codes, window_ms, out)) }
+    // SAFETY: the caller guarantees the handle; `timings` and `out` are non-null, and the caller
+    // promises `count` codes to read and `count` figures to write.
+    unsafe {
+        enter(core, |api| {
+            let (codes, out) = (std::slice::from_raw_parts(timings, count), std::slice::from_raw_parts_mut(out, count));
+            api.recent_frames(codes, window_ms, out)
+        })
+    }
 }
 
 /// What the Rust heap counted over the same frames as `mork_core_recent_frames`'s of `window_ms`,
@@ -1558,12 +1565,11 @@ pub unsafe extern "C" fn mork_core_recent_heap(
     window_ms: u32,
     out: *mut MorkRecentHeap,
 ) -> MorkResult {
-    // SAFETY: the caller promises a null `out` or one valid for a write.
-    let Some(out) = (unsafe { out.as_mut() }) else {
+    if out.is_null() {
         return MorkResult::BadArgument;
-    };
-    // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.recent_heap(window_ms, out)) }
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is non-null and valid for a write.
+    unsafe { enter(core, |api| api.recent_heap(window_ms, &mut *out)) }
 }
 
 /// Writes a play profile to the player's folder: what made it (this build, the content held, the
