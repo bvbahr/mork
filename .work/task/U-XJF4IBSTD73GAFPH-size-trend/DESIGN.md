@@ -47,11 +47,15 @@ A line, keys in sorted order:
   form bumps it, and the writer is the one place that knows it.
 
 The shelf is a git repository shared between users: the line is appended under an exclusive lock on the
-file, and the file, when new, is made writable by the shelf's group; a file whose last line is cut short
-is refused rather than appended to. The change is committed in the shelf and pushed, the way
-scenarios-store.sh keeps its store (now `shelf_keep` in scripts/shelf.sh, which both use); a store in no
-repository of its own (none, or the checkout's own, as a test's store under the build folder is on CI)
-is not committed, and that is said.
+file, and the file is kept writable by the shelf's group (git, writing it again on a pull, keeps no mode
+but the execute bit, so each recording gives it back, and one that cannot open it names its owner and
+mode); a file whose last line is cut short is refused rather than appended to. The change is committed
+in the shelf and pushed, the way scenarios-store.sh keeps its store (now `shelf_keep` in
+scripts/shelf.sh, which both use), with the store's `.gitattributes`, `sizes.jsonl merge=union`: two
+clones that each add a line at the file's end would otherwise conflict, where both lines are wanted.
+A store in no repository of its own (none, or the checkout's, as a test's store under the build folder
+is on CI) is not committed, and that is said; a repository git refuses fails with git's words, as the
+line would otherwise sit unpushed on the shelf unseen.
 
 ## When
 
@@ -71,7 +75,14 @@ was of the commit before, 78 s cold, 10 s to find the line already there.
 
 It runs at the merge commit before anything else is committed in the main checkout: the bundle refuses
 a checkout that moved during it (D-APOFYGVUKEGASUON), and the merge commit is the one a first-parent
-bisect walks.
+bisect walks. The bare form packs an archive only to measure it, and removes it after: kept, one a
+merge would pile up in main's build folder, which nothing prunes.
+
+Nothing in a line says it is main's: the bare form records any clean checkout's commit, and refusing a
+commit off main's first-parent line would refuse the real case, as the merge commit is not on main
+until it is pushed. So the lead alone runs it (AGENTS.md, integrate), `bundle <archive>` serves a
+bisect's commits, and a reader takes main's line by ancestry (`git merge-base --is-ancestor`, or the
+first-parent walk), leaving any other commit's line aside.
 
 ## Re-run
 
