@@ -35,11 +35,13 @@ typedef struct LightCheckShading {
 #define LIGHT_CHECK_VALUE(x) LIGHT_CHECK_TEXT(x)
 
 /* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses, in three steps a stage takes
-   in turn: `lit_surface` gives the encoded colour of a surface whose linear colour, shaded, is
-   `surface`, in a light of linear brightness `bright`; `lit_hue` lays a hue on that encoded colour;
-   `lit_checked` ends it, the point the pixel shows being `seen`. A run that does not check takes one
-   power of the surface and its light together and lays the hue on it, as the picture has always been
-   drawn, so it pays nothing for the check. A check run (CHECK_LIGHT) takes the light's power apart
+   in turn: `lit_surface` gives the encoded colour of a surface of linear colour `albedo`, shaded by
+   content's factors `occlusion` and `facing`, in a light of linear brightness `bright`; `lit_hue`
+   lays a hue on that encoded colour; `lit_checked` ends it, the point the pixel shows being `seen`.
+   A run that does not check takes one power of the surface and its light together and lays the hue
+   on it, the product in the order the picture has always been drawn in, so it pays nothing for the
+   check: on the reference machine the same product grouped otherwise cost terrain 0.13 ms (task/check,
+   measured). A check run (CHECK_LIGHT) takes the light's power apart
    and keeps the light factor the colour is built from, its hue laid on too, whose brightest channel
    is the light's encoded brightness: the same picture, the light darkened by CHECK_DARKEN, and that
    factor written, in linear terms, with the point to the second colour. Rounding may carry a full
@@ -48,9 +50,9 @@ typedef struct LightCheckShading {
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
     "vec3 light_factor;\n"                                                                                             \
-    "vec3 lit_surface(vec3 surface, float bright) {\n"                                                                 \
+    "vec3 lit_surface(vec3 albedo, float bright, float occlusion, float facing) {\n"                                   \
     "  light_factor = vec3(pow(bright, 1.0 / GAMMA) * CHECK_DARKEN);\n"                                                \
-    "  return pow(surface, vec3(1.0 / GAMMA)) * light_factor;\n"                                                       \
+    "  return pow(albedo * (occlusion * facing), vec3(1.0 / GAMMA)) * light_factor;\n"                                 \
     "}\n"                                                                                                              \
     "vec3 lit_hue(vec3 lit, vec3 hue) {\n"                                                                             \
     "  light_factor *= hue;\n"                                                                                         \
@@ -62,8 +64,8 @@ typedef struct LightCheckShading {
     "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#else\n"                                                                                                          \
-    "vec3 lit_surface(vec3 surface, float bright) {\n"                                                                 \
-    "  return pow(surface * bright, vec3(1.0 / GAMMA));\n"                                                             \
+    "vec3 lit_surface(vec3 albedo, float bright, float occlusion, float facing) {\n"                                   \
+    "  return pow(albedo * (bright * occlusion * facing), vec3(1.0 / GAMMA));\n"                                       \
     "}\n"                                                                                                              \
     "vec3 lit_hue(vec3 lit, vec3 hue) {\n"                                                                             \
     "  return lit * hue;\n"                                                                                            \

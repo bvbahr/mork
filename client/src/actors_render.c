@@ -81,7 +81,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
-    "  vec3 lit = lit_hue(lit_surface(albedo * shade, brightness(curve, level)), hue);\n"                             \
+    "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
     "  return fade(lit_checked(lit, seen), level, fogged);\n"                                                          \
     "}\n"
 

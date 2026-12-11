@@ -243,7 +243,7 @@ static const char *const TERRAIN_FS =
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
-    "  vec3 lit = lit_surface(albedo * (open * face), bright);\n"
+    "  vec3 lit = lit_surface(albedo, bright, open, face);\n"
     "  if (carried > 0.0) {\n"
     "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
     "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
