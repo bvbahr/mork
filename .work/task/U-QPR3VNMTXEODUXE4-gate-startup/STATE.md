@@ -76,3 +76,4 @@ Reported to the lead; the Harvest items and the merge are theirs.
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 env.sh's startup helpers fail rather than exit; frames.sh, ui-screen.sh and play.sh carry a startup failure to the verdict
 - 2026-12-11 pi review answered; criterion 1 says what the cases prove: each kind in each caller, each caller both ways
+- 2026-12-11 second pi review: merge, no Must; its two nits fixed (world.sh's log print guarded inside its stamp, ui-screen.sh exits with the server's status)

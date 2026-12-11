@@ -63,7 +63,7 @@ grep -F -- "$reported" "$log" || true
 budget_run_verdict ui-screen "$stamp" "" "$render_path"
 
 [ "$status" -eq 0 ] || fail "the server or the client failed with status $status"
-[ "$server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+[ "$server_status" -eq 0 ] || { echo "FAIL: the server ended with status $server_status:" >&2; cat "$server_log" >&2; exit "$server_status"; }
 grep -q '^declined: ' "$log" || fail "the join was not declined"
 grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 old_ifs=$IFS

@@ -41,7 +41,7 @@ status=0
 # The log goes out first, so that a failed test shows even when the stamp cannot end. The
 # numbers are reported with the stamp, which is ended for the verdict whatever the machine did
 # meanwhile: a governor or power line that changed voids the run, rather than failing it.
-cat "$log"
+cat "$log" || true
 harness stamp-end "$stamp" $$ "$status" || exit $?
 cat "$stamp"
 # A run that is void is void whatever its tests did: a failure on a busy host is not judged.
