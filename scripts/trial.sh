@@ -11,7 +11,8 @@
 # being the build's stamp name: every trial's results under $run_dir/trials, and the bundle's
 # provenance where it runs from a bundle, which the owner sends back from their machine and the
 # reference machine holds by `harness trial hold` (the limits slice's DESIGN.md, Packaging). It says
-# the archive's path.
+# the archive's path and size, as bundle-archive.sh says the bundle's: the size moves with the rung
+# runs the trials made.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -34,5 +35,5 @@ archive=$out/trials-$(uname -n)-$name.tar.gz
 # (deploy.sh); the archive is written whole, then put in place, so no half of one is ever sent.
 tar --exclude='*-data' --exclude='*-player' -czf "$archive.part" "$@"
 mv -f -- "$archive.part" "$archive"
-echo "trial: results archive $archive"
+echo "trial: results archive $archive ($(du -h "$archive" | cut -f1))"
 exit "$status"

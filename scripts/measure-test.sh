@@ -325,9 +325,10 @@ measures yes trial-players "" 1
 MORK_RUN_DIR=$work/rung bash -euc '. "$1/scripts/env.sh"; [ "$run_dir" = "$2" ]' "$here/scripts/run-dir" "$here" "$work/rung" \
     || { echo "measure-test: MORK_RUN_DIR does not move a run's folder" >&2; failed=1; }
 
-# A trial run from a bundle rewrites its results archive whatever the trial ended in, and says its path:
-# the trials' results and the bundle's provenance, named by the host and the build, never the folders a
-# run keeps its keys in. A stand-in harness plays a trial that ends void and leaves such a folder.
+# A trial run from a bundle rewrites its results archive whatever the trial ended in, and says its path
+# and size: the trials' results and the bundle's provenance, named by the host and the build, never the
+# folders a run keeps its keys in. A stand-in harness plays a trial that ends void and leaves such a
+# folder.
 bundle=$work/trial-bundle
 mkdir -p "$bundle/scripts" "$bundle/out/linux"
 cp "$here/scripts/env.sh" "$here/scripts/trial.sh" "$bundle/scripts/"
@@ -344,8 +345,8 @@ archive=$bundle/out/trials-$(uname -n)-trial-test.tar.gz
 status=0
 MORK_OUT=$bundle/out MORK_RUN_DIR="" "$bundle/scripts/trial.sh" view > "$work/out" 2>&1 || status=$?
 [ "$status" -eq "$void" ] || { echo "measure-test: a void trial exited $status, not $void" >&2; cat "$work/out" >&2; failed=1; }
-grep -qx "trial: results archive $archive" "$work/out" \
-    || { echo "measure-test: a trial did not say its archive:" >&2; cat "$work/out" >&2; failed=1; }
+grep -qxF "trial: results archive $archive ($(du -h "$archive" | cut -f1))" "$work/out" \
+    || { echo "measure-test: a trial did not say its archive and size:" >&2; cat "$work/out" >&2; failed=1; }
 tar -tzf "$archive" > "$work/archived" 2>&1 || true
 for held in trials/view/report.md provenance; do
     grep -qx "$held" "$work/archived" || { echo "measure-test: the trial archive lacks $held" >&2; failed=1; }
