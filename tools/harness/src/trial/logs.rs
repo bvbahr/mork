@@ -1,7 +1,8 @@
 //! A rung run's figures, read from the lines its run already prints (the limits slice's DESIGN.md,
 //! KPIs): the client's `timing` lines (timing.rs), its `window:` line (client/src/measure.h), its
-//! `memory at exit:` line (client/src/report.h), its join mark and `queue:` line, the server's `tick busy` line (server/src/stats.rs), and the
-//! players scenario's `players:` and `trial:` lines (server/tests/world.rs).
+//! `memory at exit:` line (client/src/report.h), its join mark and `queue:` line, the server's
+//! `tick busy` line (server/src/stats.rs), and the players scenario's `players:` and `trial:` lines
+//! (server/tests/world.rs).
 //! And the verdict on a ran rung against the budgets, on each limit the trial reports.
 //!
 //! A line of a kind the reader knows that does not read as that kind is a broken instrument, and so
@@ -23,11 +24,12 @@ pub struct Window {
 
 /// What the client held as its visit ended, by its `memory at exit:` line: memory is frozen block by
 /// block (D-PSG42SGCEEZ762OS), not over a window, so a visit says it once, measured or not. Each is
-/// `None` where the system does not say: not judged, never held.
+/// `None` where the client could not read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Memory {
+    /// `None` is a broken read, as the system always says what a process holds.
     pub resident: Option<u64>,
-    /// `None` also where the driver has no DRM fdinfo memory keys.
+    /// `None` where the driver does not say: not judged, never held.
     pub gpu_memory: Option<u64>,
 }
 
@@ -316,10 +318,6 @@ impl Kpi {
     /// The KPI's figure in a ran rung's logs, and for `system.max` the system that took it.
     pub fn figure(&self, logs: &Logs) -> (Figure, Option<String>) {
         let given = |figure: Option<u64>| figure.map_or(Figure::Missing, Figure::Is);
-        // The memory line's figure: missing with no line, unknown where the line says so.
-        let held = |figure: Option<Option<u64>>| {
-            figure.map_or(Figure::Missing, |said| said.map_or(Figure::Unknown, Figure::Is))
-        };
         let p99 = |name: &str| logs.timings.get(name).map(|timing| timing.p99[1]);
         match self {
             Self::Timing { name, percentile } => (
@@ -341,8 +339,13 @@ impl Kpi {
                 }
             }
             Self::ActorsGpuShare => (given(p99("gpu-actors").zip(p99("gpu-upload")).map(|(a, b)| a + b)), None),
-            Self::Resident => (held(logs.memory.map(|memory| memory.resident)), None),
-            Self::GpuMemory => (held(logs.memory.map(|memory| memory.gpu_memory)), None),
+            // The system always says what a process holds, so a resident it did not say is a broken
+            // read; GPU memory is unknown where the driver does not say.
+            Self::Resident => (given(logs.memory.and_then(|memory| memory.resident)), None),
+            Self::GpuMemory => (
+                logs.memory.map_or(Figure::Missing, |memory| memory.gpu_memory.map_or(Figure::Unknown, Figure::Is)),
+                None,
+            ),
             Self::Join => (given(logs.join_us), None),
             Self::World => (Figure::Missing, None),
         }
@@ -492,10 +495,14 @@ pub mod tests {
         let visit = "builds: 0 asked of the server\nmemory at exit: resident unknown; gpu memory 5 bytes\n";
         let logs = Logs::read(visit).unwrap();
         assert_eq!(logs.window, None);
-        assert_eq!(Kpi::Resident.figure(&logs).0, Figure::Unknown);
+        assert_eq!(Kpi::Resident.figure(&logs).0, Figure::Missing, "a resident not read breaks the instrument");
         assert_eq!(Kpi::GpuMemory.figure(&logs).0, Figure::Is(5));
+        let unknown = Logs::read("memory at exit: resident 7 bytes; gpu memory unknown\n").unwrap();
+        assert_eq!(Kpi::Resident.figure(&unknown).0, Figure::Is(7));
+        assert_eq!(Kpi::GpuMemory.figure(&unknown).0, Figure::Unknown, "a driver that does not say");
         let silent = Logs::read("builds: 0 asked of the server\n").unwrap();
         assert_eq!(Kpi::Resident.figure(&silent).0, Figure::Missing);
+        assert_eq!(Kpi::GpuMemory.figure(&silent).0, Figure::Missing);
     }
 
     #[test]
