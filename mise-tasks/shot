@@ -3,4 +3,6 @@
 #MISE depends=["build"]
 set -euo pipefail
 shopt -s inherit_errexit
-exec scripts/play.sh "${1:-$MORK_BUILD/shots/visit.png}"
+# The default shot sits in the checkout's own folder, beside its stamp, where bundle-run.sh puts its
+# shot too: the build root is the host's, and another checkout's shot would replace it there.
+exec scripts/play.sh "${1:-$MORK_OUT/shots/visit.png}"
