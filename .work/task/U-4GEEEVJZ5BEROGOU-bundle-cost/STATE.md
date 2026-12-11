@@ -54,6 +54,7 @@ Awaiting the owner: whether the bundle archive's size and the results archive's 
   - The results archive's time and the unpacking's: neither. About 1 s and 1.6 s against minutes of trial.
 - The sheet, its recommendations checked by pi (anthropic/claude-fable-5-2; both held, with facts corrected: the debug share now measured, the archive's contents, the bound on the rung runs, the all-trials estimate): gpc21:/opt/coding/share/mork/drive-calls/2026-12-11-bundle-cost/2026-12-11-bundle-cost.ask.json; the check's findings gpc21:/scratch/agent1/mork/U-4GEEEVJZ5BEROGOU-check.md.
 - measure-test.sh holds the size on the line (the trial-from-a-bundle case); `mise x -- scripts/measure-test.sh` passes.
+- At cf844f5e on gpc21: env -u MORK_OUT mise run check exit 0 (20 s of 60); mise run test exit 0 (89 s of 151, unmeasured, the build host)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
