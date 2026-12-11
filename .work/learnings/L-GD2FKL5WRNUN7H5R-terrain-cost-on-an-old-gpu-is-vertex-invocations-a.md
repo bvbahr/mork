@@ -4,7 +4,7 @@ read_if:
   - you budget or optimise terrain drawing
 refs:
   - client/src/terrain.c#terrain_cull
-  - client/src/terrain.c#list_seen
+  - client/src/terrain_cull.c#terrain_cull_list
 ---
 
 # L-GD2FKL5WRNUN7H5R Terrain cost on an old GPU is vertex invocations, so its budget is a count of pages drawn

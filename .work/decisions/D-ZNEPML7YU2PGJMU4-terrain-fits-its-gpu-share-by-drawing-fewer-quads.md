@@ -8,7 +8,7 @@ refs:
   - core/src/world/mesh.rs#mesh_coarse
   - core/src/session.rs#RUN_QUADS
   - core/src/session.rs#page_header
-  - client/src/terrain.c#list_seen
+  - client/src/terrain_cull.c#terrain_cull_list
   - core/src/content/client.rs#mesh_pages
 ---
 

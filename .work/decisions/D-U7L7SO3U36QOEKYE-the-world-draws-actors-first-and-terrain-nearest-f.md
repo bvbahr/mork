@@ -6,7 +6,7 @@ read_if:
   - carried lights or terrain cost too much GPU
 refs:
   - client/src/window_main.c#draw_world
-  - client/src/terrain.c#list_seen
+  - client/src/terrain_cull.c#terrain_cull_list
 ---
 
 # D-U7L7SO3U36QOEKYE The world draws actors first and terrain nearest first, so carried lights shade few hidden fragments

@@ -4,7 +4,7 @@ read_if:
   - the terrain step or its cull goes over its frame budget
   - adding per-frame work over the live terrain pages
 refs:
-  - client/src/terrain.c#list_seen
+  - client/src/terrain_cull.c#terrain_cull_list
   - capi/src/timings.rs
 ---
 

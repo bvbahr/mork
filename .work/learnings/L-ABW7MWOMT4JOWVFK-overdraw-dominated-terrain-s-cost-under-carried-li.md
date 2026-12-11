@@ -3,7 +3,7 @@ date: 2026-12-10
 read_if:
   - optimising the terrain shader's carried-light loop
 refs:
-  - client/src/terrain.c#list_seen
+  - client/src/terrain_cull.c#terrain_cull_list
 ---
 
 # L-ABW7MWOMT4JOWVFK Overdraw dominated terrain's cost under carried lights; a per-light box test did not pay
