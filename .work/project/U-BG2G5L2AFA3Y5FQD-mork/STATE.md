@@ -366,3 +366,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/poll-subtree closed: the trial poll reads only the run's processes, 1.08 ms a pass on the reference machine against 7.4 to 9.6; task/check closed; cave-fog finalizing; join-split and first-frame started; terrain-spike held for the owner's call on the cull
 - 2026-12-11 drive: task/terrain-spike's split merged (the terrain step timed as pages and cull); held on sheet terrain-cull
 - 2026-12-11 drive: task/cave-fog merged and closed (fog darkens a lit place by its sky light; D-UHPLHWSKSBGO7K5L structural)
+- 2026-12-11 drive: started task/beam (slice/night task 6, the flashlight)

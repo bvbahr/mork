@@ -27,8 +27,8 @@ D-CBCY4M2MH23FPM7A): task 7 judges valid measured runs against them.
   the client manual updated (dert shelf, demo/client-manual.md), the note beside the milestone (tracer-night.md).
   Still to do: the direction review
 - [x] 4. hand
-- [ ] 5. check
-- [ ] 6. beam (once cone-shadows is answered)
+- [x] 5. check; merged 82180da1, closed a869314b
+- [ ] 6. beam (cone-shadows answered walk-all): task/beam U-5DSCAMANDQYKV3QI
 - [ ] 7. night-budget
 - [ ] Slice close: evidence per criterion, the perf lines, the records harvested
 
