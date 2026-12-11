@@ -410,3 +410,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/fog-soften merged (CI 48838851125), held for the owner's look on drive-calls/2026-12-11-fog-soften; merge 3 of 3 since review 40's range end 4248e14e, so overarching review 41 is due
 - 2026-12-11 drive: started task/beam's core-then-measure; overarching review 41 running; pump-worst on CI
 - 2026-12-11 drive: task/pump-worst merged and closed (CI 48841329877): actors-pump's client cost is the floor clock an idle-paced frame leaves; the clock call is on drive-calls/2026-12-11-limits-set (pump-clock); counted merge 1 since review 41's range end a2e5d67d
+- 2026-12-11 drive: task/pump-worst closed; task/beam brought up to main on task/beam-sync (27b1f6d2) and review 41's suite runs done (89e9268f); both wait on pi, whose API credit ran out
