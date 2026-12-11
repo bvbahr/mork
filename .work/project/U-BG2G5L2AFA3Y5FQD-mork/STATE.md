@@ -352,3 +352,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/digest-gate merged at 3a204e30, merge 2 of 3 since the review at a18a0709; cave-fog gated on drive-calls/2026-12-11-cave-fog; two flakes filed
 - 2026-12-11 drive: slice/test-shape step 6 merged at 418ca3fd, merge 3 of 3 since the review at a18a0709 (overarching review due)
 - 2026-12-11 review 36: overarching review of 49fa6f2b..6fba6059 (0 Must, 5 Should, 4 Nit; review-overarching-2026-12-11b.md); finding 1 goes to task/suite-stamp, the rest to fix/review-36; no measured suite run exists between review 35's and suite-stamp's first on the measuring host
+- 2026-12-11 drive: fix/review-36 merged (findings 1 in part, 3, 4, 5, 6, 8; review 35's finding 7); test passed unmeasured (92 s); the owner's calls (findings 7, 9) and the suite's budget on drive-calls/2026-12-11-review-36
