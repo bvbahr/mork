@@ -80,10 +80,14 @@ frames_unsynced_interval_tenths=9
 
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
 # instrument that went quiet. The timings among them are taken on every frame.
-frames_reported='mark launch-to-init:
+frames_reported='mark launch-to-main:
+mark settings-load:
+mark launch-to-main-end:
+mark launch-to-init:
 mark content-seed:
 mark content-footprint:
 mark content-load:
+mark scene-build:
 mark launch-to-init-end:
 mark launch-to-first-frame:
 mark connect-to-joined:

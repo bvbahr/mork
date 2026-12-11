@@ -182,13 +182,21 @@ impl Judged {
     }
 
     /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
-    /// with every timing's p99 kept as a figure for the comparison.
+    /// with every timing's p99 and every mark the client timed kept as a figure for the comparison, so
+    /// that a span a budget holds shows which of its phases moved.
     fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
         let name = part.name();
         for (timing, figures) in &logs.timings {
             #[allow(clippy::cast_precision_loss)]
             let measured = Measured { value: figures.p99[1] as f64, unit: "us".into() };
             self.figures.insert(format!("{name}.{timing}.p99"), measured);
+        }
+        for (mark, span) in &logs.marks {
+            if let Some(micros) = span {
+                #[allow(clippy::cast_precision_loss)]
+                let measured = Measured { value: *micros as f64 / 1e6, unit: ONCE.into() };
+                self.figures.insert(format!("{name}.{mark}"), measured);
+            }
         }
         for kpi in plan.scenario(part) {
             let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
@@ -387,13 +395,15 @@ pub mod tests {
                 "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D"},
                             {"kpi": "gpu-memory", "limit_bytes": 1000, "ref": "D"},
                             {"kpi": "join", "limit_us": 5000000, "ref": "D", "figures": ["viewer.join_to_playable"]},
+                            {"kpi": "first-frame", "limit_us": 3000000, "ref": "D"},
                             {"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99", "tick.cpu.p95"],
                              "each_phase": true},
                             {"kpi": "world.missed_ticks", "limit_count": 0, "ref": "D", "figures": ["missed_ticks"],
                              "each_phase": true},
                             {"kpi": "world.steady", "limit_kbit": 256, "ref": "D", "figures": ["walk.steady"]}],
                 "scenarios": {"world": ["world.tick", "world.missed_ticks", "world.steady", "join"],
-                              "frame-unsynced": ["gpu.p99", "gpu-memory", "join"], "frame-players": ["gpu.p99"],
+                              "frame-unsynced": ["gpu.p99", "gpu-memory", "join", "first-frame"],
+                              "frame-players": ["gpu.p99"],
                               "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"]}}"#,
         )
         .unwrap()
@@ -468,6 +478,24 @@ pub mod tests {
             "a join is timed once, in seconds"
         );
         assert_eq!(judged.figures["frame-unsynced.draw.p99"].value, 310.0, "every timing is a figure");
+        let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
+        assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 2_876_543.0);
+        assert_eq!(
+            judged.figures["frame-unsynced.launch-to-init"],
+            Measured { value: 0.2105, unit: ONCE.into() },
+            "every mark is a figure, timed once"
+        );
+
+        let slow_start = client_log(12_500, 300, "200 bytes").replace("first-frame: 2876.543", "first-frame: 4304.196");
+        let broke = judged_logs(&world_log(500, 0, 80), &slow_start).unwrap().breaches;
+        assert_eq!(
+            broke,
+            [Breach {
+                kpi: "first-frame".into(),
+                figure: "frame-unsynced.first-frame".into(),
+                said: "4.3042e+06 us over its 3000000 us".into()
+            }]
+        );
 
         let broke = judged_logs(&world_log(8001, 1, 257), &client_log(14_001, 300, "1001 bytes")).unwrap();
         let broke: Vec<(&str, &str)> = broke.breaches.iter().map(|b| (b.kpi.as_str(), b.figure.as_str())).collect();

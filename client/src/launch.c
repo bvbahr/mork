@@ -349,10 +349,12 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
 bool settings_load(const Options *options, MorkSettings *settings)
 {
     char reason[REASON_CAPACITY] = "";
+    uint64_t loading_ns = now_ns();
     if (mork_core_load_settings(options->content_dir, settings, reason, sizeof reason) != MorkResult_Ok) {
         fprintf(stderr, "the client's content is unusable: %s\n", reason);
         return false;
     }
+    report_mark("settings-load", loading_ns);
     if (options->actors_given) {
         settings->session.actors = options->actors;
     }

@@ -18,11 +18,24 @@ success_criteria:
 The client takes 4.33 to 4.40 s from launch to its first frame against the 3 s D-CBCY4M2MH23FPM7A sets, which no budget entry judges; the owner wants it judged and its time split before deciding (sheet scenario-breaches, first-frame: judge-and-find).
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- A `first-frame` budget in `tools/harness/trials.json`, judged on the unsynced frame part, read from the client's `launch-to-first-frame` mark.
+- Every client mark kept as a figure of its drawn part, so the store compares each phase run to run.
+- Marks for the phases the client did not yet time: process start to main, the settings load, sokol's window and context, the scene's build.
+- Three judged runs of `scenarios` on the reference machine, and the phase split from them.
+- The owner's sheet: fix a phase, move the budget, or accept.
+
+Out:
+- Shortening any phase: the owner's call on the sheet comes first.
+- The budget's number, the owner's in D-CBCY4M2MH23FPM7A.
+- The other breaches of the scenario-breaches sheet (join, system.max), units of their own.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- D-CBCY4M2MH23FPM7A: client to its first frame within 3 s, counted from a cold GPU as a player meets it, the GPU's wake started at launch beside the rest of startup.
+- L-QJRSJPSAI3AV32QW: the reference machine's Radeon suspends after about 5 s idle; a cold GL context takes about 4.25 s, a warm one 0.11 s.
+- The client already printed `launch-to-init`, the content's marks, `launch-to-init-end` and `launch-to-first-frame` (frames.sh requires each); the harness read only `connect-to-playable`.
+- A span timed once a run is shown in the comparison, never flagged (store.rs `compared_as`), as the join is.
+- Measured runs go through the gate and are void under load (D-V5L3RY3OGNJDL3DT); a deploy runs alone in its checkout.
 
 
 ## Next
