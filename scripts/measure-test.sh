@@ -691,6 +691,7 @@ flock 7
 mkfifo "$measuring/lines"
 suite_measure 1 > "$measuring/lines" 2>&1 7>&- &
 measuring_pid=$!
+stop_on_exit "$measuring_pid"
 exec 6< "$measuring/lines"
 waited=no
 while IFS= read -r line <&6; do

@@ -96,11 +96,8 @@ forwarded=""
 # Drive), which a trial's report records as its machine's provenance (MORK_DEPLOY_TARGET, trial/report.rs).
 target=$(quote "MORK_DEPLOY_TARGET=$host")
 
-# remote <command>: runs a command line, built here and quoted, in the target's shell. It never
-# asks for a password and reads nothing from here. The one that streams the bundle up is separate.
-# shellcheck disable=SC2029 # the command is built and quoted here, so it expands here
-remote() { ssh -o BatchMode=yes -n "$host" "$1"; }
-# The run itself goes through env.sh's remote_run, on a terminal there.
+# The command lines go through env.sh's remote, and the run itself through its remote_run, on a
+# terminal there; the one that streams the bundle up is separate, as it reads from here.
 
 # What this run left on either machine goes, however it ended.
 handed=""
@@ -116,7 +113,7 @@ cleanup() {
     # The root goes too, once nothing else lives in it. The wait for the lock is bounded: a process
     # the run left behind there still holds it, and would hold deploy's exit for ever; a quarter of an
     # hour outlasts another deploy's measured run, which it is also right to wait for.
-    [ -z "$folder" ] || remote "$(locked "rm -rf -- $folder; rmdir -- $root 2> /dev/null || true" 900)" \
+    [ -z "$folder" ] || remote "$host" "$(locked "rm -rf -- $folder; rmdir -- $root 2> /dev/null || true" 900)" \
         || echo "deploy: could not remove $folder on $host; a process of the run may still hold $remote_lock there" >&2
 }
 trap cleanup EXIT
@@ -138,8 +135,8 @@ echo "bundle: $(du -sh "$bundle" | cut -f1)"
 version=$(harness stamp part "$bundle/provenance" name)
 
 folder=$(quote "$remote_root/$unit-$version-$run")
-remote "$(locked "rm -rf -- $folder && mkdir -p -- $folder")"
-tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$host" "$(locked "tar -xzf - -C $folder")"
+remote "$host" "$(locked "rm -rf -- $folder && mkdir -p -- $folder")"
+tar -C "$bundle" -czf - . | ssh -o BatchMode=yes -o ServerAliveInterval=60 "$host" "$(locked "tar -xzf - -C $folder")"
 
 logs=$out/deploy/$unit-$version/$run
 rm -rf -- "$logs"
@@ -159,7 +156,7 @@ status=$(cat "$logs/status")
 # stream cut short loses later files of run/, the shots or the provenance while what came first
 # arrives. What arrived stays, for diagnosis.
 fetched=0
-remote "$(locked "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance")" \
+remote "$host" "$(locked "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance")" \
     | tar -xzf - -C "$logs" || fetched=$?
 if [ "$fetched" -ne 0 ] || [ ! -d "$logs/run" ] || [ ! -f "$logs/provenance" ]; then
     echo "deploy: the logs did not come back whole from $host (fetch exit $fetched); what came is in $logs" >&2

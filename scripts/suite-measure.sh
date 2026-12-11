@@ -2,9 +2,9 @@
 # The suite's measured run on the measuring host, from the build host (D-P3OJF4OCK3VFPXCE):
 # `suite-measure.sh [commit]`, main by default. Pushes the commit to the measuring host's checkout and
 # runs `mise run test --measured` there, bare, streaming its lines back, and says last how it ended.
-# Its exit status is the run's (test.sh: 3 for a void run); 255 is ssh's, when it could not reach the
-# host or lost it mid-run, which hangs up the run there, unjudged; a run that did not start says
-# `suite-measure: not started: <why>` and exits 2. The suite judges itself there (test.sh), with the
+# Its exit status is the run's (test.sh: 3 for a void run); 255 is ssh's, when it lost the host after
+# the push, which hangs up a run there, unjudged; a run that did not start, here or there (a host it
+# cannot reach fails the push), says `suite-measure: not started: <why>` and exits 2. The suite judges itself there (test.sh), with the
 # lock and the quiet wait of the host's own config; this only takes it there. The host comes from
 # this host's own config, so no repo file names it:
 #   MORK_SUITE_HOST  the ssh destination (required)
@@ -21,7 +21,7 @@ set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
-die() { echo "suite-measure: $*" >&2; exit 2; }
+die() { echo "suite-measure: not started: $*" >&2; exit 2; }
 
 [ "$#" -le 1 ] || die "usage: suite-measure.sh [commit]"
 wanted=${1:-main}

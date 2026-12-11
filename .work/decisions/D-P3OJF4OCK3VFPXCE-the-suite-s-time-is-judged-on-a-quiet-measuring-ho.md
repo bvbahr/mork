@@ -18,7 +18,7 @@ refs:
 D-RU5OXNOXJ2EKDEIZ put the suite's time on the build host, the host the agents run on. The agents now run on a development machine that several agents and builds keep at load 20 to 45, where a measured run would wait out its quiet-host gate and go void (D-4DCUEZRCVRYPM5K4's 7 %) nearly every time.
 
 ## Decision
-The suite's measured run is taken on a measuring host apart from the build host: a quieter machine that agents do not develop on, named in the build host's untracked `CLAUDE.local.md` (owner, 2026-12-11). The build host builds and runs the unmeasured suite as before, and starts the measured run on the measuring host (`mise run suite-measure`). The game's budgets stay on the reference machine. This amends where D-4DCUEZRCVRYPM5K4 judges the suite and what D-RU5OXNOXJ2EKDEIZ judges on the build host; their rules for a measured run stand.
+The suite's measured run is taken on a measuring host apart from the build host: a quieter machine that agents do not develop on, named in the build host's untracked `CLAUDE.local.md` (owner, 2026-12-11). The build host builds and runs the unmeasured suite as before, and starts the measured run on the measuring host. The game's budgets stay on the reference machine. This amends where D-4DCUEZRCVRYPM5K4 judges the suite and what D-RU5OXNOXJ2EKDEIZ judges on the build host; their rules for a measured run stand.
 
 ## Why
 A judgement needs a machine whose load is not the agents' own. On the build host the gate would void almost every run, so the budget would never be judged; on a quiet host it is judged most runs, and the void rule still guards the rest.
