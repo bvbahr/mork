@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-11
 read_if:
   - you change how fog or the sky's colour is drawn
@@ -26,4 +27,4 @@ By day fog faded every lit place toward the sky's colour, so a glowstick-lit tun
 ## Consequences
 - A place lit by blocks or a glow, with no sky light, goes black at the fog's end, by day too, the same as a place with no light at all.
 - Terrain the sky only partly reaches (overhang undersides, cave mouths) ends darker than the sky at the fog's end instead of melting into it, so with the shipped fog it can show where the view's terrain ends.
-- Each terrain and actor fragment evaluates the light curve once more; the standing frame run and the scenarios on the reference machine measured it against main (task/cave-fog, U-FCCEKJST2FFYWIZF).
+- Each terrain and actor fragment evaluates the light curve once more; the standing frame run on the reference machine measured it against its merge base and the scenarios against main, both inside their spread (`dev-proc dig U-FCCEKJST2FFYWIZF`).

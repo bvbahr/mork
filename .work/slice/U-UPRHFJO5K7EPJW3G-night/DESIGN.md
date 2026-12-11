@@ -110,8 +110,8 @@ change misreads):
   - `phases`: a keyed map (D-KXNRJ3JUHPPXMNEZ), `<content pack>:<name>` to `{ at_hour, sky_level, sky_colour,
     light_colour }`, two to `MAX_DAY_PHASES` (16) of them at distinct hours. Between two phases, in the order of
     `at_hour` around the day, every value goes linearly. `sky_level` is 0..=`MAX_LIGHT`, the moon's level at night;
-    `sky_colour` is the backdrop and what fog fades lit places toward, by their sky light (D-UHPLHWSKSBGO7K5L); `light_colour` is the hue of sky light on faces and actors, a
-    full-value colour (its brightest channel 255, checked at load), so that it changes hue and never the level the
+    `sky_colour` is the backdrop and what fog fades lit places toward, by their sky light (D-UHPLHWSKSBGO7K5L);
+    `light_colour` is the hue of sky light on faces and actors, a full-value colour (its brightest channel 255, checked at load), so that it changes hue and never the level the
     check compares (Part 5).
 
 **Full value after interpolation.** Two full-value colours need not interpolate to one: red and blue meet at
