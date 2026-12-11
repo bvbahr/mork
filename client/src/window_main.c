@@ -186,7 +186,7 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
-        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content,
+        && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
@@ -309,7 +309,7 @@ static void draw_state(ScreenText *text, const MorkView *view)
     screen_text_line(text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
                      view->world.chunks_wanted);
     screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
-                     app.terrain.drawn_count, view->workers.out_of_pages);
+                     app.terrain.cull.drawn_count, view->workers.out_of_pages);
     screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd.count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -717,7 +717,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
         return false;
     }
     printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
-           app.settings.view.viewpoints[viewpoint].name, app.terrain.drawn_count, MORK_RUN_QUADS,
+           app.settings.view.viewpoints[viewpoint].name, app.terrain.cull.drawn_count, MORK_RUN_QUADS,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -876,7 +876,7 @@ static bool save_eyes_shot(void)
     }
     printf("shot: eyes, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " builds asked, the last %" PRIu64
            " ms before, session %s\n",
-           app.terrain.drawn_count, MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
+           app.terrain.cull.drawn_count, MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -1227,7 +1227,7 @@ static void frame(void)
     take_shots(app.options.check_light ? check_frame(core, view) : viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
-    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
+    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.cull.drawn_count)) {
         report_window(core, view);
     }
 }

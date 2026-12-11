@@ -16,5 +16,7 @@ void kit_keys_checks(void);
 void figures_checks(void);
 /* The turn a mouse's movement makes by the settings (mouse_test.c). */
 void mouse_checks(void);
+/* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
+void terrain_cull_checks(void);
 
 #endif

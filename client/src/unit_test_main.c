@@ -12,5 +12,6 @@ int main(void)
     kit_keys_checks();
     figures_checks();
     mouse_checks();
+    terrain_cull_checks();
     return check_summary("unit-test", "");
 }

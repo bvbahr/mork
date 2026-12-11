@@ -34,6 +34,11 @@ impl<'a, T: Copy> Stack<'a, T> {
         &self.items[..self.len]
     }
 
+    pub fn get_mut(&mut self, at: usize) -> &mut T {
+        assert!(at < self.len, "item {at} is past the stack's {}", self.len);
+        &mut self.items[at]
+    }
+
     pub fn push(&mut self, item: T) {
         assert!(self.len < self.items.len(), "the stack was made with room for everything pushed");
         self.items[self.len] = item;

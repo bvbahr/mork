@@ -30,6 +30,7 @@ use mork_core::movement::{MAX_PITCH, MOVEMENT_MODES, MorkModeAdmission, MorkMove
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
+use mork_core::pages::MorkTerrainSector;
 use mork_core::protocol::ActorWire;
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{
@@ -37,7 +38,8 @@ use mork_core::replica::{
     MorkWorldStats, Replica, TooWide, WantError,
 };
 use mork_core::session::{
-    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS,
+    SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -191,9 +193,29 @@ const _: () = {
     assert!(MORK_WORLD_HEIGHT_METRES == WORLD_HEIGHT_METRES);
 };
 
+/// The chunks along each edge of a sector, the cube of chunks the live pages are grouped in
+/// (`session::SECTOR_CHUNKS`), and the end of a sector's chain of pages (`session::NO_PAGE`): named
+/// again here as literals, as the constants above are.
+pub const MORK_SECTOR_CHUNKS: i32 = 4;
+pub const MORK_NO_PAGE: u32 = 0xffff_ffff;
+
+const _: () = {
+    assert!(MORK_SECTOR_CHUNKS == SECTOR_CHUNKS);
+    assert!(MORK_NO_PAGE == NO_PAGE);
+};
+
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
-/// the live pages, of which the client draws runs of those it sees. Valid until the next pump.
+/// the live pages by sector, of which the client draws runs of those it sees. Valid until the
+/// next pump.
+///
+/// The live pages are grouped so that a cull rejects a sector's pages with one test of its box,
+/// and the core holds to this contract, which the client's cull rests on: every live page is in
+/// exactly one sector's chain, which starts at the sector's `first` and follows `next_live` to
+/// `MORK_NO_PAGE`; its chunk, in its header, lies in that sector's box, from `low` to `low` plus
+/// `MORK_SECTOR_CHUNKS - 1` on each axis; a chain holds exactly its sector's `pages`; and the
+/// sectors' `pages` add up to `live_count`. There are never more sectors than the session spec's
+/// `resident_chunks`, and the pages of one chunk's mesh follow each other in their chain.
 #[repr(C)]
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
@@ -204,7 +226,12 @@ pub struct MorkTerrain {
     pub pages: *const u32,
     pub dirty: *const u32,
     pub dirty_count: u32,
-    pub live: *const u32,
+    /// The sectors that hold live pages, in no order.
+    pub sectors: *const MorkTerrainSector,
+    pub sector_count: u32,
+    /// The page after each page in its sector's chain, or `MORK_NO_PAGE`: `page_count` of them,
+    /// meaningful for the live pages alone.
+    pub next_live: *const u32,
     pub live_count: u32,
 }
 
@@ -1183,20 +1210,23 @@ impl CoreApi {
         Ok(build::aim_from(habitus, blocks, &self.view.player.position, look, |at| replica.block(at)))
     }
 
-    /// The mesh pages to copy and the live ones, until the next pump.
+    /// The mesh pages to copy and the live ones by sector, until the next pump.
     pub fn terrain(&mut self) -> Result<MorkTerrain, MorkResult> {
         let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         let (page_count, (headers, pages)) = (replica.page_count(), replica.page_regions());
         let view = replica.pages();
-        let count = |list: &[u32]| u32::try_from(list.len()).expect("pages are u32");
+        // Each count is at most the session's pages or chunks held, both u32.
+        let count = |count: usize| u32::try_from(count).expect("the session's capacities are u32");
         Ok(MorkTerrain {
             page_count,
             page_headers: headers.cast::<i32>(),
             pages: pages.cast::<u32>(),
             dirty: view.dirty.as_ptr(),
-            dirty_count: count(view.dirty),
-            live: view.live.as_ptr(),
-            live_count: count(view.live),
+            dirty_count: count(view.dirty.len()),
+            sectors: view.sectors.as_ptr(),
+            sector_count: count(view.sectors.len()),
+            next_live: view.next_live.as_ptr(),
+            live_count: count(view.live_count),
         })
     }
 
