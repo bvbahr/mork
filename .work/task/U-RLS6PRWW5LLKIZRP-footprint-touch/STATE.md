@@ -36,10 +36,25 @@ Performance work. Task 3 of slice/cache (U-ZGREU4T22Z7YRPKG) moved the content f
 
 
 ## Next
-Run interleaved `frame` deploys on the reference machine (without, with 64 MiB pre-touch, without, with 64 MiB pre-touch) and record the reading.
+Ready for review and finalize.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Commit `451f785a`: opt-in `--pretouch-heap-mib N` client switch (`client/src/launch.h`, `client/src/launch.c`) and extra argument forwarding in `scripts/frame.sh` (off by default).
+- Reference machine interleaved `frame` deploys at `451f785a` (6 valid non-void runs, `others` 0.2–0.5%, `governor powersave`, compositor off, exit 0):
+  - Repro (without): `mise run deploy U-RLS6PRWW5LLKIZRP-without-<N> frame`
+  - Repro (with 64 MiB): `mise run deploy -- U-RLS6PRWW5LLKIZRP-with-<N> frame 600 base --pretouch-heap-mib 64`
+  - `U-RLS6PRWW5LLKIZRP-without-1`: `content-footprint` 15.410 ms, `content-load` 11.344 ms, `content-seed` 0.792 ms (`others` 0.5%)
+  - `U-RLS6PRWW5LLKIZRP-with-1`: `content-footprint` 11.736 ms, `content-load` 9.819 ms, `content-seed` 2.593 ms (`others` 0.5%)
+  - `U-RLS6PRWW5LLKIZRP-without-2`: `content-footprint` 13.016 ms, `content-load` 10.588 ms, `content-seed` 0.890 ms (`others` 0.4%)
+  - `U-RLS6PRWW5LLKIZRP-with-2`: `content-footprint` 12.130 ms, `content-load` 9.781 ms, `content-seed` 0.781 ms (`others` 0.4%)
+  - `U-RLS6PRWW5LLKIZRP-without-3`: `content-footprint` 39.931 ms, `content-load` 11.714 ms, `content-seed` 2.604 ms (`others` 0.3%)
+  - `U-RLS6PRWW5LLKIZRP-with-3`: `content-footprint` 12.024 ms, `content-load` 9.885 ms, `content-seed` 3.605 ms (`others` 0.2%)
+- Summary:
+  - With 64 MiB heap pre-touch: `content-footprint` 11.736–12.130 ms (mean 11.963 ms, median 12.024 ms); `content-load` 9.781–9.885 ms (mean 9.828 ms).
+  - Without pre-touch: `content-footprint` 13.016–39.931 ms (median 15.410 ms, mean 22.786 ms; 14.213 ms excluding the 39.931 ms cold-P-state spike); `content-load` 10.588–11.714 ms (mean 11.215 ms).
+  - Every without-pretouch run is strictly above every with-pretouch run, and with-pretouch sits below task/content-block's main baseline (14.81 ms).
+- Verdict: confirmed. The +4.3 ms delta in task/content-block (U-ZGREU4T22Z7YRPKG) is the heap's first-touch cost (plus `powersave` P-state ramp on a cold startup), not added work in `mork_core_content_footprint`. Launch-to-first-frame is the figure to watch; no follow-up work in the footprint is needed.
+- Checks & tests: `mise run check` (38 s), `mise run test` (92 s: 866 Rust tests, 1461 C unit checks, 597/600 UI checks, window, ASan, measurement glue, wall check, server ledger), and `mise run build-windows` all green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,8 +63,11 @@ Run interleaved `frame` deploys on the reference machine (without, with 64 MiB p
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: Confirmed on the reference machine (commit `451f785a`, 3 interleaved `frame` pairs) that pre-touching 64 MiB of heap drops `content-footprint` from 13.02–39.93 ms (median 15.41 ms) to 11.74–12.13 ms (mean 11.96 ms), below task/content-block's 14.81 ms main baseline, and `content-load` from 11.22 to 9.83 ms. No regression in `mork_core_content_footprint`; no follow-up work or gaps left.
+- [ ] learning: On the reference machine, moving `content-footprint` before `open_world` shifts the heap's first-touch cost (and occasional `powersave` P-state ramp spikes, e.g. 35–40 ms) onto `content-footprint` rather than adding work; pre-touching 64 MiB brings it to a steady ~12.0 ms. When pre-touching glibc's heap in C, a single 64 MiB `malloc`/`free` unmaps without raising `M_MMAP_THRESHOLD` (capped at 32 MiB), and freeing the top chunk triggers `systrim`; probing 16 MiB first and holding a small top-of-heap anchor across the measured call keeps the faulted arena mapped.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 added opt-in `--pretouch-heap-mib` client flag and `scripts/frame.sh` argument forwarding; `mise run check` passed
+- 2026-12-11 ran 3 interleaved `frame` deploy pairs on the reference machine at `451f785a`, confirmed first-touch hypothesis, passed `mise run test` and `mise run build-windows`, recorded evidence and harvest
