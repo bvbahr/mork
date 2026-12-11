@@ -32,11 +32,14 @@ Out:
 - Each in-world window ui visit costs about 6.5 s on the build host (server start, client start, join, the world shot) and the key steps little, so riding an existing visit saves nearly a phase.
 
 ## Next
-The counted `mise run suite-measure` of the fix's commit on the measuring host, waiting for its lock behind task/pump-worst's trials; then its step lines into `suite-measured.md` and the Evidence.
+Held for the owner's budget call (drive-calls/2026-12-11-review-40): the counted run of the fix is still 3 s over 151 s, and the rest of window ui's rise is the denied phase's own visit. The lead and the owner choose between dropping the denied phase, raising the budget, and the denied phase riding `forget`'s visit (below), which keeps it.
 
 ## Evidence
 - Finding 1, on the build host (unmeasured, loaded): window ui's phases timed from their ok lines; before, `trusted` 6.5 s, `forget` 6.6, the granted devtools phase 6.4, the denied 6.5; after, `trusted` with the granted key steps 6.7 s, the denied phase 8.9 (the host's load). The granted phase's assertions (panel opened, flight asked and granted on then off in order, panel closed, its four key shots) are unchanged, read from `trusted`'s log and shots.
 - The owner's budget call sits on drive-calls/2026-12-11-review-40 (the lead's sheet); keeping the denied phase is the lead's settlement pending it.
+- Finding 1, counted (`suite-measured.md`, beside this file): `mise run suite-measure cefe2d48` took 154 s of 151, counted (2.1 % other CPU, powersave), exit 1; window ui 43 s against review 40's 56 and review 39's 30, every other step within a second of review 40's. Criterion 1 is not met: the denied phase's visit is the 13 s left.
+- The denied phase does not need a server of its own: the `changed` server's clients that refuse its key never reach its content, so it can run the `devtools-denied` set, and `forget`'s visit, which trusts it afresh and joins, can take the denied key steps (devtools key, Down, Space, Escape) with all four assertions and three key shots unchanged. Tried on the build host, not committed (the lead's settlement): window ui passed, about 24 s against 29; projected about 141 s on the measuring host.
+- Check and suite on the build host at c1a6f82c: `env -u MORK_OUT mise run check` passed (43 s of 60); `mise run test` passed (855 Rust tests run, 855 passed, 8 skipped; unit-test 1461 checks, ui-test 600, 0 failed; 99 s of 151 s, unmeasured; window ui 29 s). `dp check` ok.
 - Finding 3: limits' Evidence gains the sector cull note and its Harvest's terrain-upload half cites D-DHZVLWI4XB3733HL.
 - Finding 4: B-NRAVTN2I7WM2HZQZ. Finding 10: B-CUJ5HCVDR4HV5HKL.
 - Finding 5: the project Log's three lines name roles and drop noclip. Finding 12: cull-judged's line says "(records only, not counted)"; B-LZ2XI47JWYOG5NVT gains the tracer clause.
@@ -53,7 +56,11 @@ The counted `mise run suite-measure` of the fix's commit on the measuring host, 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: done, measured: the granted devtools phase riding trusted's visit took window ui from 56 to 43 s on the measuring host (suite 166 to 154 s of 151); not done, the denied phase's 13 s, pending the owner's call
+- [ ] learning: a window ui visit's cost is its server start, client start, join and world shot (about 6.5 s on the build host, 13 on the measuring host); key steps in an existing visit cost well under a second, so an in-world check rides a visit already in the world
+- [ ] process: a unit that adds a drawn suite step or phase took no counted run before merging, so the 26 s rise was found at the overarching review (review 40, finding 2 and owner call 2)
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 counted suite-measure of cefe2d48: 154 s of 151, window ui 43 s (was 56); held for the owner's budget call
