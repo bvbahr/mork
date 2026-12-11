@@ -23,7 +23,7 @@ In:
 - residency's column tops, and one availability policy for perception's inputs;
 - a server mobs table stepped after players, with a bounded per-tick light table;
 - mob spawns from server content (a keyed map) and from the operator desk;
-- the night scenario's hunt phases and the shared world's measured hunt phase;
+- hunt phases in `night.rs`'s glowstick test, with the nightfall set's night held, and the shared world's measured hunt phase;
 - the chase stance on the wire;
 - wander and climbing when blocked;
 - retiring the direct mob calls from the public header (B-TMKXP2T44GQ4IJ27, unless the lead splits it out);
@@ -65,7 +65,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner's answers to DESIGN's questions 1 to 3, which block task 1's coding. The design is revised after review. Questions 4 and 5 are needed before play, and question 6 before task 2. Then PLAN task 1, starting with its content step.
+Held for the owner's answers to DESIGN's questions 1 to 4, which block task 1's coding. The design has been revised after its review and verify pass. Question 5 is needed before task 1's demo step completes it, and question 6 before task 2. Then PLAN task 1, starting with its content step.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -87,7 +87,9 @@ Held for the owner's answers to DESIGN's questions 1 to 3, which block task 1's 
 - [ ] decision: every actor steps only where residency holds around it (D-4CXQJOFPTWSCCYRH widened), so mobs beyond players' reach stall until horde's tiers (owner question 3)
 - [ ] decision: residency holds its columns' seed tops, built on the generation pool with the column's load and published under residency's deterministic contract, so perception adds no generation on the tick
 - [ ] decision: line of sight is the beam's `Walk` through a narrow public query beside it; `OpacityBox::walk` keeps using `Walk` directly
-- [ ] decision: one `Sim::spawn_mob`, called from server content's keyed `world.mobs` (sorted-key order) and from the operator desk
+- [ ] decision: one `Sim::spawn_mob`, called from server content's keyed `world.mobs` (sorted-key order) and from the operator desk; the desk's spawn and removal keep its queue contract and cap, return typed errors, remove only a mob of matching id and incarnation, and mobs hold at most `capacity.actors` less `capacity.players`
+- [ ] decision: `perception_lights` (successful evaluations) is published with the perceived ticks as one atomic value, so a phase can prove every tick lit every eligible player; unavailable attempts are counted apart
+- [ ] decision: the nightfall test set holds its night from 14:00 to 10:00 with a second night phase, so night tests have a window derived from `Day::sky_at` and the threshold
 - [ ] decision: the chase stance rides an idle bit of the last-build kind byte (amends D-WVI7RZ4E2DOVIKAN; task 2)
 - [ ] backlog: a game spawn rule for zombies (seeded places, night risers, count per player), from `secret_seed`
 - [ ] backlog: a zombie that reaches a player: contact, attack and damage (survival-loop)
@@ -101,3 +103,4 @@ Held for the owner's answers to DESIGN's questions 1 to 3, which block task 1's 
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 design and plan written, for review
 - 2026-12-11 design revised after review (5 Must, 4 Should, 1 Nit)
+- 2026-12-11 design revised after the verify pass (N1 to N5, findings 3 and 8, owner questions)

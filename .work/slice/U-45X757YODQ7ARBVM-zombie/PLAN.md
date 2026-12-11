@@ -2,7 +2,7 @@
 
 Each task is handed off alone. Each step inside a task is one coherent commit with its tests, done in order. DESIGN.md holds the why.
 
-Tests follow D-XZPKTZAKR3B25SHE: module tests first, then phases of a shared scenario. The one new server, the night test of step 1.6, is listed in `server/tests/servers.txt` with its reason (DESIGN, Where the tests live).
+Tests follow D-XZPKTZAKR3B25SHE: module tests first, then phases of a shared scenario. No step adds a server (DESIGN, Where the tests live).
 
 Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`, run on the reference machine under the standing validity and results-store rules. Its figures go in Evidence.
 
@@ -15,7 +15,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - `mork.deadvox` sets `seen_from_level` from owner question 1.
      - The test set gains `mork.test:hunter`: sight 12 m with a 360° field, so that the scenarios turn on light and distance while the field of view is held by module tests; give up after 2 s; walk 2.0 m/s.
      - Tests (content module tests):
-       - each load error, including a spawn of an unknown kind or one without `hunt`, and capacity exceeded;
+       - each load error, including a spawn of an unknown kind or one without `hunt`, and more spawns than the mobs' room;
        - spawns read in sorted-key order;
        - the test set and deadvox load.
   2. **Line of sight.**
@@ -52,10 +52,10 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - a box at the world's vertical edge is lit as core lights it.
   5. **Mobs table, hunt and spawning.**
      - `server/src/mobs.rs` holds a fixed table keyed by actor slot, and the per-tick light table (DESIGN, Scratch). The perception scratch is made with the block. `heap_bytes` and the block's size test count the mobs table, the light table, the scratch and the tops.
-     - `Sim::spawn_mob` stands a mob from a generalised `spawn_state`. It is called:
+     - `Sim::spawn_mob` stands a mob from a generalised `spawn_state`, within the mobs' room (`capacity.actors` less `capacity.players`). It is called:
        - for `world.mobs` at start, in sorted-key order;
-       - from the desk (`Server::spawn_mob`, `Server::despawn`).
-     - `run_tick` steps mobs after players, in id order, with the same `step`. A mob outside held chunks stalls (`mobs_stalled`). Each perception light computed is counted (`perception_lights`), and each unavailable target too (`perception_unavailable`).
+       - from the desk (`Server::spawn_mob`, `Server::despawn_mob`). These are two new desk `Request`s with typed replies, under the desk's existing queue contract and its `desk_requests_per_tick` cap (DESIGN, The desk's mob requests).
+     - `run_tick` steps mobs after players, in id order, with the same `step`. A mob outside held chunks stalls (`mobs_stalled`). `perception_lights` counts successful light evaluations and is published with the perceived ticks as one atomic value. `perception_unavailable` counts attempts with an input missing.
      - Tests (server module tests of the brain and table):
        - the nearest seen target, ties by id, and a nearer one taking over;
        - a target lost: walk to the last seen point, stand, forget after `give_up_s`;
@@ -64,37 +64,56 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - stop at reach;
        - the stall;
        - each target's light computed once per tick however many mobs ask;
-       - two runs from the same start step alike.
-  6. **The night scenario.** One test in `server/tests/night.rs`, `a_hunter_sees_the_lit_and_not_the_dark`, with one server on the test-nightfall set and two players, A and B.
-     - The hunter is placed and removed by the desk.
-     - Positions are chosen so that B, when dark, is more than `CARRIED_REACH` plus a body from A's light.
-     - Each phase checks the hunter's positions from a player's actors frames (L-T3JN3IRE76XQBCEZ), and checks lit levels from the client's actor light (`MorkActorLight`), the same code the sim lights with.
-     - Phases:
-       1. **noon:** B, empty-handed in the open, is the only player in the hunter's sight. The hunter closes on it within its first second, well before nightfall. This is the control for the night phases. Remove the hunter.
-       2. **dark only** (after nightfall): B, empty-handed, is the only player within sight. Its light on every body voxel stays below `seen_from_level`, and the hunter does not move over two seconds.
-       3. **dark nearer:** A, holding the glowstick, enters sight farther away than B. The hunter walks to A, never toward B.
-       4. **swap:** A empties its hand and B takes up the glowstick. The hunter turns to B.
-       5. **lost before contact:** while the hunter is still several metres short of B, B empties its hand and walks away, out of sight in the dark. The hunter walks to where it last saw B, not after B. It stands there, and does not go after B once `give_up_s` has passed.
-     - Add the test to `servers.txt`: darkness needs the nightfall set's clock, and no shared scenario runs on that set.
+       - two runs from the same start step alike;
+       - the desk's spawn: each typed error (unknown kind, no `hunt`, no room, no place to stand), and that a content spawn and a desk spawn share the room;
+       - the desk's removal: refused for a player's actor, a free slot and a stale incarnation, and done for a mob whose id and incarnation match;
+       - the perception count: lights and perceived ticks read together, unavailable attempts apart.
+  6. **The night phases.** These are phases appended to `night.rs`'s `every_client_sees_the_glowstick_wielded`, on its server and with its two players. The watcher becomes B and the carrier A; both start wielding the spawn kit's glowstick.
+     - **The set's night.** `content/sets/test-nightfall.jsonnet` gains a second night phase at 10:00 at the night's level, so night holds from 14:00 to 10:00 (DESIGN, The night window). `night.rs`'s other tests still pass unchanged.
+     - **Setup.**
+       - The test raises its watcher's session spec to hold the chunks the phases stand in.
+       - It renames itself to name both halves, and its `servers.txt` line follows.
+       - The hunt phases begin by setting the lamp's voxel back to air.
+     - **The window.** The test computes its dark window from `Day::sky_at` and `seen_from_level`: the first and last ticks whose `sim_levels().level` is below the threshold. It waits for the window's first tick by the server's clock. Each phase starts once the players stand and the watcher holds their chunks, and checks that it ended before the window's last tick.
+     - **Placing the hunter.** The desk spawns and removes it. Positions keep every carrier's eye more than `CARRIED_REACH` voxels, by flood distance, from the body of a player meant to be dark. No item with a cone exists in the set.
+     - **What each phase reads.**
+       - The hunter's positions come from a player's actors frames (L-T3JN3IRE76XQBCEZ).
+       - **Dark.** A player is shown dark by a conservative bound: `perceived` of its figure's `MorkActorLight` maxima (separate sky and block maxima over its body) at the tick's `SkyLevels` is below the threshold, and every carrier is excluded by distance as above. `MorkActorLight` is not read as each voxel's combined light.
+       - **Lit.** A player is shown lit from its carried grid as the watcher's light slots publish it, the sample at its eye voxel (a body voxel) at or above the threshold, with the eye in the hunter's clear line over open ground.
+     - **Phases:**
+       1. **dark only:** B, empty-handed, is the only player within the hunter's sight, and A is far off. B is shown dark, and the hunter does not move over two seconds.
+       2. **dark nearer:** A, lit, enters sight farther away than B, who stays dark. The hunter walks to A, never toward B.
+       3. **swap:** A empties its hand and B takes up the glowstick. A is shown dark and B lit, and the hunter turns to B. This is also the control that B's place was in the hunter's sight all along.
+       4. **lost before contact:** while the hunter is still several metres short of B, B empties its hand and walks away in the dark, out of sight. The hunter walks to where it last saw B, not after B. It stands there, and does not go after B once `give_up_s` has passed.
+
+     The daylight control (seen by sky light alone) is the shared world's noon `hunt` phase (step 7).
   7. **The shared world's hunt phase and the client.**
-     - `support::world` gains a `hunt` phase, run in `world.rs`'s `crowd` and in the measured `scenario::world` after `stand`. At the phase's start, the desk spawns a `mork.test:hunter` at the gathered crowd's centre. Every seated player stands within its sight at noon, lit by the sky. The hunter is removed at the phase's end, so the later phases measure what they did before.
-     - The phase checks from the server's stats that `perception_lights` grew by the seated players' count on every tick of its span, so its figures are for all eight players eligible throughout.
+     - `support::world` gains a `hunt` phase, run in `world.rs`'s `crowd` after `open` and in the measured `scenario::world` after `stand`.
+       - Every seated player is brought within sight of the hunter's place before it spawns.
+       - The desk then spawns a `mork.test:hunter` at the gathered crowd's centre, and the players stand at noon, lit by the sky.
+       - The hunter is removed at the phase's end, so the later phases measure what they did before.
+     - **Checks.**
+       - Over the phase's completed ticks, read from the one atomic value, `perception_lights` grew by exactly the seated players times the perceived ticks, and `perception_unavailable` did not grow. With at most one light per player a tick, that shows every tick lit every player.
+       - The hunter closed on the nearest player: the daylight control.
+     - The phase's tick CPU comes from `busy_cpu.since`, as the other measured phases do.
+     - The measured `desk` phase gains rounds of mob spawns, as many as the desk takes in a tick (within the mobs' room), each removed after. That shows the costliest desk request fits its cap.
      - `server/tests/allocation.rs` asserts that ticks with a hunting mob allocate nothing.
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**
-     - `content/local/server.libsonnet` spawns zombies as owner question 4 answers.
+     - `content/local/server.libsonnet` spawns zombies as owner question 5 answers.
      - Deploy to the demo server (`/scratch/agent1/mork-demo`) and announce it to the owner.
 
   **Done when:**
   - every step's tests pass;
   - `dp check` is clean;
-  - the night scenario's five phases pass;
+  - the night phases and the shared world's hunt phase pass;
   - the measured run is in Evidence;
   - the zombie stands on the demo server for the owner to meet.
 
   **Measured run:**
   - `mise run deploy U-45X757YODQ7ARBVM scenario-world`, bare, on the reference machine.
   - It answers whether the tick holds the standing 8 ms budget with perception lighting eight eligible players on every tick. The hunt phase's tick p99 is set beside the `stand` phase's, the same crowd without the hunter.
+  - It also answers whether a tick full of desk spawns holds the budget, from the `desk` phase.
   - Over budget, the next steps are DESIGN's in order: cache the box flood, then stagger.
 
 - [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; owner question 6).
@@ -102,7 +121,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - The client sets `Motion.chasing` from it.
   - **Done when:**
     - protocol module tests show the bit's round trip and that every old value still reads as before;
-    - the night scenario sees the bit set while chasing and clear after giving up;
+    - the night phases see the bit set while chasing and clear after giving up;
     - a `capi` test shows the chase clip chosen.
   - **Measured run:** none (no byte added, MAX_ACTORS unchanged).
 
@@ -113,7 +132,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - **Done when:**
     - server module tests show the same wander over two runs, within its radius;
     - a blocked mob jumps a one-voxel ledge;
-    - the night scenario still passes.
+    - the night phases still pass.
   - **Measured run:** `scenario-world` as in task 1, with the hunter wandering.
 
 - [ ] **4. Retire the direct mob calls** (B-TMKXP2T44GQ4IJ27).
@@ -133,7 +152,7 @@ None planned. The lead may cut task 1's steps into task units if the coder needs
 
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):
-  - task 1's night scenario phases;
+  - task 1's night phases, with the shared world's noon hunt phase as the daylight control;
   - the core module tests of the threshold and of each way to be lit, hidden or unavailable.
 - **Criterion 2** (kind and perception from content, posed by the composer on every client):
   - the content module tests of the kind, `sight`, `hunt`, `seen_from_level` and `world.mobs`;

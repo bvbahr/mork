@@ -9,7 +9,21 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
 - **A mob is an actor.** It is spawned into the same `ActorTable` and stepped by the same `movement::step` from a `MoveInput`, which its brain writes where a pilot writes a player's (D-PEN2IMC2LDAPWBO2, all actors play by the same rules). What a mob has beyond an actor lives in a server mobs table keyed by actor slot and sized from `capacity.actors`: its kind's sight and hunt values, and its brain's state (target id and incarnation, last seen position, ticks since seen). Why: D-JVZKFAZKHJMQBQBJ's plain data in fixed mechanism tables keyed by actor handle. The horde adds tiers and flow-field steering as more tables and systems, not as a rewrite.
 - **One way to spawn a mob, two callers.** `Sim::spawn_mob(kind, column, heading)` stands the mob as `spawn_state` stands a player. Its callers are:
   - the server content's spawns, at start, which is how a played world gets its zombie;
-  - the operator desk (`Server::spawn_mob`, `Server::despawn`), at a tick boundary like the desk's edits, which is how a scenario phase places a mob when it needs one and removes it after.
+  - the operator desk, which is how a scenario phase places a mob when it needs one and removes it after.
+- **The desk's mob requests keep the desk's contract.**
+  - They are two more `Request`s, queued and served like the edits:
+    - oldest first;
+    - at most `desk_requests_per_tick` a tick, edits and spawns counted together;
+    - one place per caller from request to reply;
+    - the sim never waits on the desk.
+  - **Spawn** (`Server::spawn_mob(kind, x, z, heading)`) replies with the mob's id and incarnation, or with a typed error:
+    - an unknown kind;
+    - a kind without `hunt`;
+    - no room;
+    - no place to stand within the stand search, or a column outside the world.
+  - **Room for mobs.** Mobs may hold at most `capacity.actors` less `capacity.players` slots, so a mob never takes the place a joining player needs. Content spawns count against the same room.
+  - **Remove** (`Server::despawn_mob(id, incarnation)`) acts only on a mob whose id and incarnation both match. A player's actor, a free slot or a stale incarnation is refused with its own error, so the desk can never unseat a player.
+  - **Cost.** Standing a mob searches seed tops and reads blocks on the tick, as standing a player does, never generating a chunk. Whether a tick full of spawns fits the cap that edits were measured against is measured: the world scenario's `desk` phase gains rounds of spawns, removed after.
 - **Tick order.** Players step first. Then each mob, in actor-id order: perceive, think, step. Then the tell. Why: perception sees this tick's player positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). The tracer draws on no randomness. Wander, when it comes, draws from its own seeded stream.
 - **Every actor steps only where residency holds around it.** A mob outside every player's sim reach stalls, counted apart from the players' stalls. Why: residency is held only around players. D-4CXQJOFPTWSCCYRH's rule, widened from players to every actor, keeps a mob from stepping into ground the sim does not hold. The horde's abstract tier is what later moves mobs beyond reach.
 - **Perception is a pure function in core** (`mork_core`, beside the light it reads), held by module tests. The server only gathers its inputs. A viewer sees a target when some voxel of the target's body meets all four tests:
@@ -52,6 +66,11 @@ One availability policy covers every input perception reads.
   - one bit per voxel of the body's span, set where the voxel is lit at or above the threshold, sized from `MAX_BODY_VOXELS`³ (92 bytes at most).
 
   A mob asking about a target whose entry is for an earlier tick or another incarnation computes it once; every later mob that tick reads the bits. No whole flood box is retained per target.
+- **What perception counts.**
+  - `perception_lights` counts successful light evaluations: a target whose inputs were all held and whose light was computed.
+  - `perception_unavailable` counts attempts that found an input missing.
+  - The sim publishes the lights together with the number of ticks it has perceived on, as one atomic value. A reader then gets both from the same tick, though stats are otherwise read counter by counter.
+  - With the cache, a tick computes at most one light per player. So over a window, lights equal to the seated players times the ticks proves that every tick lit every player.
 - **Memory.** The mobs table, the light table, the scratch and the residency tops are all counted in `heap_bytes` and in the block's size test. The counting-allocator test holds that ticks with a hunting mob allocate nothing (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
 
 ### Which values are content
@@ -73,7 +92,7 @@ Content holds every value; code holds every mechanism (PILLARS). Each kind selec
   - a give-up time below one tick;
   - a `seen_from_level` outside 1..=MAX_LIGHT;
   - a spawn whose kind is unknown or has no `hunt`;
-  - more players and spawns than `capacity.actors`.
+  - more spawns than the mobs' room (`capacity.actors` less `capacity.players`).
 
 ### How a zombie steps and replicates without breaking the horde
 - **The brain writes a `MoveInput`.**
@@ -89,8 +108,25 @@ Nothing on the client is new for the tracer. `capi/src/remotes.rs` already spawn
 
 ### Where the tests live
 Behaviour that needs a server is a phase of a shared scenario first.
-- **The shared world** (`server/tests/world.rs`'s crowd and its measured `scenario::world`) runs on the test set's day, which stands at noon. Every player there is lit by the sky, which is exactly the case perception's cost is measured on. Its new `hunt` phase holds that measurement.
-- **Darkness** needs night. The only clock that brings night in a test is the nightfall set's (`content/sets/test-nightfall.jsonnet`, night some five seconds after a noon start, lasting about 55 s of wall time). No shared scenario runs on it, since `night.rs`'s tests each start their own server. So the seen-and-dark phases are one test in `night.rs`, one server, listed in `servers.txt` with that reason. The test reuses the set's own clock and adds no new time control.
+No test adds a server.
+- **The shared world** (`server/tests/world.rs`'s crowd and its measured `scenario::world`) runs on the test set's day, which stands at noon. Its new `hunt` phase does two jobs:
+  - it measures perception's cost with every player lit by the sky;
+  - it is the daylight control: the hunter closes on the nearest player by sky light alone.
+- **Darkness** joins `night.rs`'s `every_client_sees_the_glowstick_wielded` as phases after its own checks.
+  - That test already sets up what the hunt needs: one server on the nightfall set, a watcher and a carrier who both wield the spawn kit's glowstick, the carriers' light slots, the figures' actor light, and a lamp placed by the desk.
+  - Its constraints are met, not avoided:
+    - the hunt phases begin by setting the lamp's voxel back to air, so it lights nobody;
+    - the watcher's session spec is raised for this test to hold the chunks the phases' bodies stand in;
+    - the test is renamed to say both halves, with its `servers.txt` line following the name.
+  - The other `night.rs` tests are unsuitable: they watch the sky's fall, or a character's kit across sessions, or count the watcher's allocations, none of which a hunting mob may disturb.
+- **The night window, derived.** The nightfall set's night is a single phase at 14:00, which `Day::sky` interpolates back toward the noon phase from the moment it is reached. With `seen_from_level` 5, the open sky (sim level, floor 0) is below the threshold from about 3.8 s after a noon start, and back at it about 17.7 s after: some 14 s, too short for the phases with joins and walks.
+  - The set's overlay therefore authors a second night phase at 10:00 at the night's level, before the noon day. Night then holds at level 2 from 14:00 to 10:00, 50 s of wall time.
+  - The other night tests are unaffected:
+    - `night_falls_on_the_servers_clock` finds the same first night tick, and the sky still never rises before it;
+    - the sky watch's two seconds fall as before;
+    - the kit tests and the figures' actor light do not read the level.
+  - The test computes its window from `Day::sky_at` and the threshold rather than trusting a figure: the first and last ticks whose `sim_levels().level` is below `seen_from_level`.
+  - Each phase starts only once the world it reads is settled: the players stand, and the watcher holds their chunks. Each phase also checks that it ended before the window's last tick, so a slow host fails by name instead of running into dawn.
 
 ### What the tracer narrows, against what the criteria still need
 - **The tracer:**
@@ -99,7 +135,7 @@ Behaviour that needs a server is a phase of a shared scenario first.
   - cone perception in code and module tests, not in play;
   - the hunt (nearest seen, last seen, give up, stand);
   - mobs stepping after players;
-  - the night scenario;
+  - the night phases;
   - the zero-allocation test;
   - the world scenario's measured tick;
   - a zombie the owner can meet on the demo server.
@@ -125,7 +161,9 @@ Behaviour that needs a server is a phase of a shared scenario first.
 - **The threshold in `time.json` or a new file.** Rejected: it is a rule of perception, which only actors have.
 - **Spawns as a positional list.** Rejected: D-KXNRJ3JUHPPXMNEZ allows no positional list of entries a patch could target.
 - **Spawns only from content.** Rejected: a scenario phase needs a mob where and when its phase starts, and gone after it, so that the shared world's other phases measure what they measured before. The desk is how the server's own process already acts at a tick boundary.
-- **A hunt module with its own server in the scenarios binary.** Rejected: a shared binary is not a shared scenario. The cost measurement belongs in the shared world, and the darkness needs the nightfall clock that only `night.rs` runs on.
+- **A hunt module with its own server in the scenarios binary, or a new night test.** Rejected: a shared binary is not a shared scenario. The cost measurement belongs in the shared world, and `night.rs`'s glowstick test already has the night clock, the two carriers and the light observations the darkness phases need.
+- **Starting the night test's server at a chosen game time.** Rejected: the set's own clock, given an authored night plateau, needs no new support option, and it keeps one time control for every night test.
+- **Reading a target's darkness from `MorkActorLight` alone.** Rejected: it is the body's separate sky and block maxima, without the carried grids, not each voxel's combined light. It bounds darkness only together with every carrier's exclusion, and it proves nothing about being lit.
 - **Mobs stepping even where residency does not hold.** Rejected: it would need generation on the tick, or steps against a world the sim lacks.
 - **A brain that reads the flow field now.** Rejected: there is no flow field until horde. D-T5XZ24HUDQ6WR2KP makes a dumb chase the zombie's whole mind until then.
 - **A new byte for the chase stance.** Rejected: there is no room for one (L-LV4XWVD3MPHJB3NI), and the reserve is free and named.
@@ -134,39 +172,40 @@ Behaviour that needs a server is a phase of a shared scenario first.
 ## Risks & open questions
 - **Cost.** One perception light floods a 37³ box twice (sky and block, then carriers). With 8 lit players in a zombie's sight, that is up to 16 floods in the tick. Task 1's measured run answers whether that fits the standing 8 ms tick budget (D-NQZOY45L24TQMRQ7). If it does not, the next steps are, in order: caching a box's sky and block flood until an edit or a load changes it (the flood does not depend on the sky level), then staggering perception.
 - **Memory.** Residency tops cost 1 KB per held column (25 columns per player at a 16 m reach). It is small, and counted.
-- **The night window.** The nightfall set's night lasts about 55 s of wall time. If the phases do not fit in it on a loaded host, the set's overlay lengthens the night rather than the test running into dawn.
+- **The night window.** The authored plateau gives 50 s of wall time. If the phases do not fit in it on a loaded host, each phase's window check fails by name. The remedy is a longer plateau in the overlay.
 
 ### Owner questions
 Each question gives the options with the recommended one first, and the reason.
 
 **Blocking task 1's coding:**
 1. **What does seen mean in the dark?**
-   - (a) `seen_from_level` 5, one level for every viewer. Recommended: moonlit open ground (level 4) draws near black under the shipped curve, so a moonlit player looks hidden and is; a candle (5) or glowstick (8) gives its carrier away. One level keeps seen tied to the one curve every player sees (D-IKUFEJPLYD5D3JUI).
-   - (b) Level 4: moonlight in the open gives a player away, and only shade and caves hide.
+   - (a) `seen_from_level` 5, one level for every viewer. Recommended: moonlight (level 4, D-POPK6KKQKG2YHS3Z) conceals a player who is still visibly moonlit, so the night is a time to hide in the open, while a candle (5) or glowstick (8) gives its carrier away wherever a body voxel it lights is in the zombie's sight. One level for all keeps seen tied to the one curve every player sees (D-IKUFEJPLYD5D3JUI). This is a choice of feel, to be judged in play, not a consequence of the curve.
+   - (b) Level 4: a moonlit player in the open is seen, and only shade and caves hide.
    - (c) Level 6: a candle no longer gives its carrier away, only brighter lights do.
    - (d) A level for each kind, so a night-sighted kind is possible now.
 2. **The zombie's name, model and starting values.**
    - (a) `mork.bestiary:zombie`, drawn as `skelly.bestiary/shambler`, walking 3.0 m/s (the player walks 5.0), seeing 12 m in a 120° field, giving up after 5 s, all provisional until you play it. Recommended: a walker slower than a player makes darkness a way out rather than a trap, and the values live in content, so play retunes them without code.
    - (b) The same, but nearly as fast as a player (4.5 m/s), for more threat.
    - (c) Another name or values you give.
-3. **A zombie no player is near.**
-   - (a) It freezes where it is until a player comes within reach, until the horde's tiers move it. Recommended: the sim holds no ground there to step on, and anything else is horde's work done early.
-   - (b) It despawns after some seconds with no player near.
+3. **A zombie without enough resident ground around it.** The server holds chunks only around players. A zombie whose surrounding chunks are not all held (`Residency::holds_around`) cannot step.
+   - (a) It freezes where it is until the ground around it is held again, until the horde's tiers move it. Recommended: this is the rule players already step by, it is the smallest coherent temporary behaviour, and anything more is horde's work done early.
+   - (b) It despawns after some seconds without held ground: another lifecycle rule, with spawning to match.
    - (c) Residency is also held around mobs, so they keep stepping, at the cost of memory and loads for every mob.
+4. **When it reaches a player.** Asked as confirmation of the tracer's scope.
+   - (a) It stops at reach and nothing happens. This is the baseline task 1 is coded to, and attack and damage stay in survival-loop. Recommended: the criterion is seen and chased, and damage pulls health, death and attack replication into this slice.
+   - Later scope proposals, not for task 1:
+     - (b) it plays its attack at reach with no damage, which needs the attack on the wire;
+     - (c) it damages now.
 
-**For play, after task 1:**
+**Before task 1 is complete (its demo step):**
 
-4. **Zombies on the demo server.**
-   - (a) One zombie at a fixed point near the spawn row. Recommended: one hunter is enough to judge sight, light and chase, and it is always found.
+5. **Zombies on the demo server.**
+   - (a) One zombie at a fixed point near the spawn row. Recommended: one hunter is enough to judge sight, light and chase, it is always found, and it needs no spawn system.
    - (b) A few (three) spread around the spawn area.
-   - (c) None by default, spawned on demand by a developer tool (backlog).
-5. **When it reaches a player.**
-   - (a) It stops at reach and nothing happens; attack and damage stay in survival-loop. Recommended: the criterion is seen and chased, and damage pulls health and death into this slice.
-   - (b) It plays its attack at reach with no damage. This is cosmetic but needs the attack on the wire.
-   - (c) It damages now.
+   - (c) None by default, spawned on demand by a developer tool, which does not exist yet: the desk's spawn is no tool a player can use (backlog).
 
 **For task 2:**
 
 6. **The chase stance.**
-   - (a) Show it, spending one reserve bit of the last-build byte. Recommended: the composer already has the aggravated stance, a player can then tell being hunted from being passed by, and it costs no byte.
+   - (a) Show it. Recommended: `Motion.chasing` already drives the aggravated stance, a player can then tell being hunted from being passed by, and it costs no byte. The bit's place, in the last-build kind byte's reserve, is an engineering choice under the recorded amendment.
    - (b) Not now: the ordinary walk is enough until horde.
