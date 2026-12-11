@@ -254,7 +254,7 @@ static const char *const TERRAIN_FS =
     "    lit *= hue;\n"
     "  }\n"
     "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
-    "  frag = vec4(fade(lit, level, fogged), 1.0);\n"
+    "  frag = vec4(fade(curve, lit, level, v_light.x, fogged), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */

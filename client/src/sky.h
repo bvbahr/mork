@@ -36,8 +36,11 @@ typedef struct LightCurve {
    level is drawn under the light curve `curve` (LightCurve):
    its share of the brightest level raised to the curve's exponent, so the dimmest lit level fades to
    level 0, no light at all, black, day or night, by a step no larger than the others; and how fog
-   fades what a light level of `level` drew: lit, to the sky, unlit, to black, so that no light is
-   ever drawn as anything but black. */
+   fades what a light level of `level` drew at a place of sky light `sky_light_level`: lit, toward
+   the sky's colour as bright as that sky light is drawn under a full sky, so that open ground fades
+   to the sky at any hour, the sky's colour carrying the hour, and a lit place no sky light reaches
+   fades into the dark around it, not into a haze of the sky underground; unlit, to black, so that
+   no light is ever drawn as anything but black. */
 #define SKY_GLSL                                                                                                       \
     "const float GAMMA = " SKY_VALUE(SKY_GAMMA) ";\n"                                                                  \
     "uniform vec4 sky;\n"                                                                                              \
@@ -48,8 +51,9 @@ typedef struct LightCurve {
     "float brightness(vec4 curve, float level) {\n"                                                                    \
     "  return level > 0.0 ? pow(min(level / curve.z, 1.0), curve.x) : 0.0;\n"                                         \
     "}\n"                                                                                                              \
-    "vec3 fade(vec3 drawn, float level, float fogged) {\n"                                                             \
-    "  return level > 0.0 ? mix(drawn, sky.rgb, fogged) : vec3(0.0);\n"                                               \
+    "vec3 fade(vec4 curve, vec3 drawn, float level, float sky_light_level, float fogged) {\n"                          \
+    "  vec3 haze = sky.rgb * pow(brightness(curve, sky_light_level), 1.0 / GAMMA);\n"                                 \
+    "  return level > 0.0 ? mix(drawn, haze, fogged) : vec3(0.0);\n"                                                  \
     "}\n"
 
 /* The uniforms of `sky` under light levels of at most `max_light`. */

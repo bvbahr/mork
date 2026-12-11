@@ -13,7 +13,7 @@
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
 
-/* Content's sun, the frame's sky and its fog, which fades to the sky as the terrain's does. An actor
+/* Content's sun, the frame's sky and its fog, which fades as the terrain's does (SKY_GLSL's `fade`). An actor
    is drawn by the light its body stands in (`MorkActorsView::lights`) and by the carried lights at
    each fragment's voxel (slice/night DESIGN part 3): its sky light as the terrain draws it
    (SKY_GLSL's `sky_lit`) in the sky light's hue, its block light in white and each carried light at
@@ -80,7 +80,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float light = brightness(curve, level) * (shares.x * direct + mix(shares.y, shares.z, hemi));\n"              \
     "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
-    "  return fade(pow(albedo * light, vec3(1.0 / GAMMA)) * hue, level, fogged);\n"                                    \
+    "  return fade(curve, pow(albedo * light, vec3(1.0 / GAMMA)) * hue, level, sky_light_level, fogged);\n"           \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */

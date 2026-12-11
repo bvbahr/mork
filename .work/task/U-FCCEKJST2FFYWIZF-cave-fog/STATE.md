@@ -37,7 +37,7 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Shoot glow-cave-day on main's look (this commit), then darken fog by sky light and shoot it again.
+Shoot glow-cave-day on this commit's look, fog darkened by the place's sky light, against 166db78c's (main's look); the owner picks on the lead's sheet.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -54,3 +54,4 @@ Shoot glow-cave-day on main's look (this commit), then darken fog by sky light a
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 glow-cave-day: a glowstick-lit tunnel by day in fog from 2 m, and open ground in the same fog
+- 2026-12-11 main's look shot on the reference machine (166db78c); fog darkened by sky light: `fade` hazes to the sky's colour at the place's sky light's brightness under a full sky
