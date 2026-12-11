@@ -43,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-The owner ran the powersave script on deb15 (2026-12-11). Once deb15 has rebooted into it, repeat the judged run from .claude/worktrees/judged at main, with mise run test --measured, bare, and review the 120 s budget against its time (owner, keep-then-review).
+deb15 runs intel_pstate active on powersave since the owner ran the script (2026-12-11; live now, kept at boot). Repeat the judged run from .claude/worktrees/judged at main, with mise run test --measured, bare, and review the 120 s budget against its time (owner, keep-then-review).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -95,3 +95,4 @@ The owner ran the powersave script on deb15 (2026-12-11). Once deb15 has reboote
 - 2026-12-09 task/quiet-before-lock: the measured run is `mise run test --measured`, bare; it waits for quiet without the lock and takes it once quiet (criteria 4, 5 and Next reworded)
 - 2026-12-10 judged run 4 on deb15 void at once: governor schedutil, no powersave on intel_cpufreq; held for the owner
 - 2026-12-11 owner (drive-calls/2026-12-11-deb15-powersave, ran: done): deb15 runs intel_pstate active, governor powersave, applied at boot by cpu-powersave.service; takes effect on deb15's next boot
+- 2026-12-11 the powersave governor is live on deb15 now as well as at boot (the script sets it at once)
