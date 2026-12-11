@@ -83,6 +83,22 @@ impl ActorTable {
         self.slots.get_mut(usize::from(id))?.as_mut()
     }
 
+    pub(crate) fn incarnation(&self, id: u16) -> Option<u8> {
+        let index = usize::from(id);
+        self.slots.get(index)?.as_ref()?;
+        Some(self.incarnations[index])
+    }
+
+    pub(crate) fn get_with_incarnation(&self, id: u16, incarnation: u8) -> Option<&Actor> {
+        let index = usize::from(id);
+        let actor = self.slots.get(index)?.as_ref()?;
+        (self.incarnations[index] == incarnation).then_some(actor)
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+
     /// Every actor with its id and incarnation, in id order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, u8, &Actor)> {
         self.slots.iter().zip(&self.incarnations).enumerate().filter_map(|(id, (slot, incarnation))| {

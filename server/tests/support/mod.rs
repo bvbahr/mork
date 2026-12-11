@@ -1464,6 +1464,8 @@ fn start_server_on(
         blocks: served.table(),
         worldgen: served.worldgen(),
         habitus_table: served.actors().habitus_table(),
+        sight_table: served.actors().sight_table(),
+        hunt_table: served.actors().hunt_table(),
         game_time_at_start_ms: u64::from(served.time().day().start_ms()),
         day: served.time().day(),
         item_lights: served.items().wielded_lights(),

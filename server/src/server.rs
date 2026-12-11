@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MobSpawn, MorkHabitusTable, ServerConfig, SpawnKit, WieldedLights};
+use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WieldedLights};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
@@ -46,6 +46,11 @@ pub struct ServerOptions {
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
+    /// Each sighted actor kind's per-level squared sight ranges, field of view, and shared
+    /// `seen_from_level`.
+    pub sight_table: SightTable,
+    /// Each hunting actor kind's hunt parameters.
+    pub hunt_table: HuntTable,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the content's day start (`Day::start_ms`) until a save
     /// keeps the game time (slice 11b).
@@ -107,6 +112,9 @@ impl Server {
         for (i, spawn) in spawns.iter().enumerate() {
             if options.habitus_table.of(spawn.kind).is_none() {
                 return Err(refused(format!("mob spawn {i}: kind {} is not one of the kinds", spawn.kind)));
+            }
+            if options.hunt_table.of(spawn.kind).is_none() || options.sight_table.spec(spawn.kind).is_none() {
+                return Err(refused(format!("mob spawn {i}: kind {} has no hunt/sight", spawn.kind)));
             }
         }
         let Block { shared, sim, workshops } = Block::allocate(&options, payload, spawns);

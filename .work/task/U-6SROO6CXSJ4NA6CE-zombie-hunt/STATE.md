@@ -25,10 +25,11 @@ Steps 1–3 merged on main (`5dd55a9c`): `core/src/world/perception.rs`, `core/s
 Static allocation (D-PSG42SGCEEZ762OS): all tables sized from capacities in `Block::allocate` and counted in `heap_bytes` / `block::tests`. No allocation on the tick path. No new server added (`server/tests/servers.txt`).
 
 ## Next
-Step 5: mobs table, hunt, spawning, desk requests (`spawn_mob`, `despawn_mob`, `perception`), search tally & fixture, and server module tests.
+Step 5b: generalised `spawn_state` with `SearchTally`, `Sim::spawn_mob`, content spawns at start, desk `spawn_mob`/`despawn_mob`/`perception`, search fixture and prearranged batch tests.
 
 ## Evidence
 - Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (including 2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, client/UI/window suites green.
+- Step 5a (mobs table, hunt brain, light cache, verdicts, hunt counters): `mise run check` clean; `cargo test -p mork-server --lib` 95/95 passed (9 new hunt/brain/counter tests + exact `block::tests` byte accounting).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -43,3 +44,4 @@ Step 5: mobs table, hunt, spawning, desk requests (`spawn_mob`, `despawn_mob`, `
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 step 4: residency holds and loads column seed tops on `load_ticks` cadence; `ServerOptions` carries `Day` and `WieldedLights`; `Sim::compute_body_light` assembles server light inputs and counts `perception_unavailable`
+- 2026-12-12 step 5a: added `mobs.rs` (`Mobs`, `LightCache`, `Verdicts`, `PerceptionScratch`), `HuntWord`/`mobs_stalled`, `SightTable`/`HuntTable` on `ServerOptions`, `Sim::step_mobs` and 9 hunt/counter module tests

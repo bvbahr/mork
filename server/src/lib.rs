@@ -14,6 +14,7 @@ mod devtools;
 mod gate;
 mod generation;
 mod lane;
+mod mobs;
 mod pacer;
 mod pilot;
 mod residency;

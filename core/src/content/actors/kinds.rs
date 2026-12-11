@@ -1,4 +1,4 @@
-use super::{ActorsContent, KindModel};
+use super::{ActorsContent, HuntContent, KindModel};
 use crate::content::MorkHabitus;
 use crate::world::light::MAX_LIGHT;
 
@@ -60,17 +60,49 @@ impl SightRanges {
     }
 }
 
-/// Each sighted kind's `SightRanges`, indexed by kind number; `None` for kinds without sight or
-/// past the loaded kinds.
+/// A sighted kind's resolved sight parameters: its per-level squared range table and field of view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KindSight {
+    pub ranges: SightRanges,
+    pub field_of_view_deg: f32,
+}
+
+/// Each sighted kind's `KindSight` and the shared `seen_from_level`, indexed by kind number;
+/// `None` for kinds without sight or past the loaded kinds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SightTable {
-    entries: [Option<SightRanges>; MORK_MAX_ACTOR_KINDS],
+    seen_from_level: u8,
+    entries: [Option<KindSight>; MORK_MAX_ACTOR_KINDS],
 }
 
 impl SightTable {
     /// The sight range table of the kind numbered `kind`; `None` for an unsighted or unknown kind.
     pub fn of(&self, kind: u8) -> Option<&SightRanges> {
+        self.spec(kind).map(|spec| &spec.ranges)
+    }
+
+    /// The full sight specification of the kind numbered `kind`; `None` for an unsighted or unknown kind.
+    pub fn spec(&self, kind: u8) -> Option<&KindSight> {
         self.entries.get(usize::from(kind)).and_then(Option::as_ref)
+    }
+
+    /// The shared lowest perceived light level at which a body voxel can be seen.
+    pub fn seen_from_level(&self) -> u8 {
+        self.seen_from_level
+    }
+}
+
+/// Each hunting kind's `HuntContent`, indexed by kind number; `None` for kinds without `hunt` or
+/// past the loaded kinds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HuntTable {
+    entries: [Option<HuntContent>; MORK_MAX_ACTOR_KINDS],
+}
+
+impl HuntTable {
+    /// The hunt configuration of the kind numbered `kind`; `None` for a non-hunting or unknown kind.
+    pub fn of(&self, kind: u8) -> Option<HuntContent> {
+        self.entries.get(usize::from(kind)).copied().flatten()
     }
 }
 
@@ -152,14 +184,24 @@ impl ActorsContent {
         Some(SightRanges::new(sight.range_m, self.seen_from_level, self.seen_range_at_threshold))
     }
 
-    /// Each sighted kind's per-level squared sight ranges by kind number.
+    /// Each sighted kind's per-level squared sight ranges and field of view by kind number.
     pub fn sight_table(&self) -> SightTable {
         let mut entries = [None; MORK_MAX_ACTOR_KINDS];
         for (slot, kind) in entries.iter_mut().zip(self.kinds.values()) {
-            *slot = kind
-                .sight
-                .map(|sight| SightRanges::new(sight.range_m, self.seen_from_level, self.seen_range_at_threshold));
+            *slot = kind.sight.map(|sight| KindSight {
+                ranges: SightRanges::new(sight.range_m, self.seen_from_level, self.seen_range_at_threshold),
+                field_of_view_deg: sight.field_of_view_deg,
+            });
         }
-        SightTable { entries }
+        SightTable { seen_from_level: self.seen_from_level, entries }
+    }
+
+    /// Each hunting kind's hunt configuration by kind number.
+    pub fn hunt_table(&self) -> HuntTable {
+        let mut entries = [None; MORK_MAX_ACTOR_KINDS];
+        for (slot, kind) in entries.iter_mut().zip(self.kinds.values()) {
+            *slot = kind.hunt;
+        }
+        HuntTable { entries }
     }
 }

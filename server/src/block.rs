@@ -216,6 +216,8 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
         blocks: shared.table(),
         worldgen: *test_worldgen(),
         habitus_table: shared.actors().habitus_table(),
+        sight_table: shared.actors().sight_table(),
+        hunt_table: shared.actors().hunt_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
