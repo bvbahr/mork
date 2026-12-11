@@ -1,6 +1,7 @@
 //! A chunk is drawn when its neighbours are refused after it arrives, as it would be had they
-//! arrived. How soon an edit is drawn is a world scenario (`server/tests/world.rs`, `drawn`), since
-//! its bound in frames is held where the world scenarios are measured.
+//! arrived. How soon an edit is drawn is the world scenario's figure `viewer.edit_drawn.frames`
+//! (`server/tests/support/world.rs`, `Viewer::edit_drawn`), since its bound in frames is judged
+//! where the measured scenarios run.
 
 use std::time::Duration;
 

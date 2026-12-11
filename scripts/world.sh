@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
-# Runs the world scenarios from the optimised build, one at a time so that they do not share the
-# machine: the budgets they assert are the release ones, measured where the run happens. In a
-# checkout, `build.sh linux --bundle` builds them.
+# Runs the world tests (server/tests/world.rs) from the optimised build, one at a time so that they
+# do not share the machine. They assert no budget: they print their figures, which are reported
+# under the run's stamp, and the measured scenarios (scenarios.sh, which runs `scenario::world`
+# through here) judge those by trials.json's budgets. In a checkout, `build.sh linux --bundle` builds
+# them.
 # `world.sh [world-test arguments...]`: the arguments go to the test binary after its own, so that a
-# run may name the scenarios it runs, `--ignored players_limit` runs the players trial's rung,
-# whose count MORK_TRIAL_PLAYERS gives, `--ignored --exact mesh_job::bench` times the mesh job
-# alone over a fixed set of chunks, `--ignored --exact frame_boundary::bench` the frame's
-# boundary alone, and `--ignored --exact heap::bench` the client's counting allocator. The
-# scenarios print the figures they judge, which are reported under the run's stamp. When it
-# measures, as budget.sh's budget_run_measures says by its name, it waits for a quiet host first
-# and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait and
-# budget_run_verdict; D-V5L3RY3OGNJDL3DT).
-# The binary runs as one process, so a panic, which aborts it, ends the scenarios after it too: the
-# log names the first failure only, and a run after its fix may find the next.
+# run may name the tests it runs, `--ignored --exact scenario::world` the world scenario,
+# `--ignored players_limit` the players trial's rung, whose count MORK_TRIAL_PLAYERS gives,
+# `--ignored --exact mesh_job::bench` times the mesh job alone over a fixed set of chunks,
+# `--ignored --exact frame_boundary::bench` the frame's boundary alone, and `--ignored --exact
+# heap::bench` the client's counting allocator. When it measures, as budget.sh's
+# budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the
+# void rule's limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
+# The binary runs as one process, so a panic, which aborts it, ends the tests after it too: the log
+# names the first failure only, and a run after its fix may find the next.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$here/scripts/budget.sh"
-# The optimised scenarios are built only for the bundle, so a checkout's build may have left none,
+# The optimised world tests are built only for the bundle, so a checkout's build may have left none,
 # or one from an earlier build, whose identity that build removed. Said before the wait for a quiet
 # host, which a run that cannot start need not hold.
 [ -s "$(world_identity linux)" ] \
-    || { echo "world: no optimised scenarios from the current build; \`build.sh linux --bundle\` builds them" >&2; exit 1; }
+    || { echo "world: no optimised world tests from the current build; \`build.sh linux --bundle\` builds them" >&2; exit 1; }
 mkdir -p "$run_dir"
 budget_run_wait world
 stamp=$run_dir/world.stamp
@@ -34,15 +35,15 @@ export MORK_CONTENT
 
 log=$run_dir/world.log
 status=0
-# Each line a scenario prints starts its own line in the log (libtest_lines); pipefail keeps the
+# Each line a test prints starts its own line in the log (libtest_lines); pipefail keeps the
 # binary's failure as the status.
 "$(variant_dir linux)/world-test" --nocapture --test-threads 1 "$@" 2>&1 | libtest_lines > "$log" || status=$?
-# The log goes out first, so that a failed scenario shows even when the stamp cannot end. The
+# The log goes out first, so that a failed test shows even when the stamp cannot end. The
 # numbers are reported with the stamp, which is ended for the verdict whatever the machine did
 # meanwhile: a governor or power line that changed voids the run, rather than failing it.
 cat "$log"
 harness stamp-end "$stamp" $$ "$status" || exit $?
 cat "$stamp"
-# A run that is void is void whatever its scenarios did: a failure on a busy host is not judged.
+# A run that is void is void whatever its tests did: a failure on a busy host is not judged.
 budget_run_verdict world "$stamp" ""
 exit "$status"

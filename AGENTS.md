@@ -40,15 +40,16 @@ two copies of it that drift apart (owner, 2026-12-08).
 - build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and the suite's time is judged (D-4DCUEZRCVRYPM5K4, D-RU5OXNOXJ2EKDEIZ)
 - reference machine: rob1 (the owner, 2026-12-10, while britkab2 is under maintenance; it builds nothing), where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it
 - measured scenarios: the game's budgets are judged by `mise run deploy <unit> scenarios` (`scenario-world` for the
-  world alone), which fails at once on any figure over its budget and keeps every run, void ones too, in the results
-  store the host's config names (`MORK_SCENARIOS_STORE`), as a branch's claim unless `MORK_SCENARIOS_KIND` says main
-  or bisect, compared with the last five standing main-line runs and the pinned anchor (`scripts/scenarios-store.sh
+  world alone), which fails at once on any figure over its budget and keeps every judged or void run in the results store
+  the host's config names (`MORK_SCENARIOS_STORE`), as a branch's claim unless `MORK_SCENARIOS_KIND` says main or
+  bisect, compared with the last standing main-line runs (as many as `tools/harness/src/scenarios/store.rs`'s
+  `BASELINE_RUNS`) and the pinned anchor (`scripts/scenarios-store.sh
   pin <id>`, the lead's or the owner's to move; with none pinned the daily run is held). A main-line run that is
   flagged or failed is run again on its commit (`MORK_SCENARIOS_CONFIRMS=<its id>`) before anything is filed, and
   only a confirmed one enters a baseline. The build host's `mork-scenarios.timer` (`scripts/scenarios-daily.sh
   --install`) runs main daily: comparisons owed, confirmations and void retries first, then main's head unless every
   commit since each scenario's last valid main-line run changed only `.work/` or Markdown outside `content/`; at most
-  4 runs a day hold the reference machine, a void one that held its lock counted. The order of the other runs of a
+  store.rs's `DAILY_CAP` runs a day hold the reference machine, a void one that held its lock counted. The order of the other runs of a
   day is the lead's rule: units' claims first, then confirmations, then bisect midpoints. Budget headroom over the
   runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project

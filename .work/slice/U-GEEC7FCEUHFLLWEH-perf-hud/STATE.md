@@ -214,7 +214,7 @@ shown-by; then task 6, close out.
   carried until the next
 - [ ] decision: a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
   written in a frame, and a data point needs no player's keys' durability (verify of task 1's review, nits)
-- [ ] decision: a profile capture, asked for by the player (the profile key), formats its rows and prunes old profiles on mork's own Rust heap, in the frame it is written in; that heap is transient, freed before mork_core_write_profile returns, and the row it falls in is marked (capture); the always-on path (the frame's row, the boundary, the recent figures) allocates nothing. It is a transient exception beside a load's (D-VJ4AJBXXRDPTBKNA) under D-PSG42SGCEEZ762OS.
+- [x] decision (D-N7PZZQLOWDUEVKMN, overarching review 35, finding 12): a profile capture, asked for by the player (the profile key), formats its rows and prunes old profiles on mork's own Rust heap, in the frame it is written in; that heap is transient, freed before mork_core_write_profile returns, and the row it falls in is marked (capture); the always-on path (the frame's row, the boundary, the recent figures) allocates nothing. It is a transient exception beside a load's (D-VJ4AJBXXRDPTBKNA) under D-PSG42SGCEEZ762OS.
 - [x] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
   interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Cause`: a
   quit's last row is shown as the game's frame, its capture mark set aside; a key's stays the stall)
@@ -312,3 +312,4 @@ shown-by; then task 6, close out.
 - 2026-12-11 review 34's items for the slice (findings 3, 5, 8, 9): CI runs in Evidence, the reviews named beside
   the unit, the profile's transient heap a Harvest decision, the docs in the code's words, the set that shows the
   state lines alone named figures-off
+- 2026-12-11 fix/review-35 (overarching review 35, finding 12): the profile capture's transient heap recorded as D-N7PZZQLOWDUEVKMN, which D-VJ4AJBXXRDPTBKNA now names beside a load's

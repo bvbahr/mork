@@ -23,9 +23,10 @@
 #       report     a reading that is only printed, in C, which has no `Wall`
 #                  (test-support/src/wall.rs)
 #   - or a window that decides an outcome, listed in .config/wall-windows.txt as `<path>: <the line,
-#     trimmed>` until the step of slice/test-shape that removes it, once for each line of the file
-#     that reads so. A line more than the list names fails, and so does an entry no line uses, so
-#     the list only shrinks.
+#     trimmed>`, once for each line of the file that reads so. The list is empty: a window is a
+#     wall bound the suite has not yet moved to a measured figure, and a new one is not added. A
+#     line more than the list names fails, and so does an entry no line uses, so the list only
+#     shrinks.
 # Run from a checkout's top, or with the top of another git work tree to check
 # (scripts/wall-check-test.sh).
 set -euo pipefail
