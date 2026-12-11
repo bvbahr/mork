@@ -163,7 +163,7 @@ frames_seats_playing() {
     done
 }
 
-frames_seats_left_why="a seated player left before the shots were taken"
+frames_seats_left_why="a seated player left before the shots were taken, so the frames after it left lack it"
 
 # frames_seats_held: fails, saying why, unless every player frames_seat seated is still playing.
 frames_seats_held() {

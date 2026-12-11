@@ -28,7 +28,7 @@ Out: fixing a breach the run finds (a backlog item, or the owner's call on a bud
 - Adding parts changes the scenarios' setup (the stamps of its parts), so the store's baselines and anchor no longer match a run with them: the lead pins a new anchor once main carries it.
 
 ## Next
-Held for the lead: merge, the perf line (Harvest) into slice/avatar, the owner's sheet from the shots, a new scenarios anchor, and whether the parts' gaps (Harvest's backlog) are closed here or later.
+frame-eyes' player now looks down at -0.18 turns, which reaches the roof and keeps it building all visit (41 builds asked in a software run, against 1 at -0.2): three judged scenarios runs at that code give the perf line again. Then held for the lead: merge, the perf line into slice/avatar, the owner's sheet, a new scenarios anchor.
 
 ## Evidence
 - Judged runs, with main and test-shape's memory-at-exit line merged in, at 3cd3c10151 as a release bundle, clean, on the reference machine (rob1, as below; other processes at most 1.2 % of its CPU): 20261211T091130Z-scenarios, 20261211T091657Z-scenarios and 20261211T092226Z-scenarios. Each failed on one budget only, the world scenario's viewer join (5.29, 5.37 and 5.29 s of 5 s), not the avatar's. The two new parts, lowest to highest across the three:
@@ -74,3 +74,4 @@ Held for the lead: merge, the perf line (Harvest) into slice/avatar, the owner's
 - 2026-12-11 frame-players and frame-eyes measured on the reference machine: within every budget; shots taken
 - 2026-12-11 review: seats checked before they are stopped, eyes shots tested, a running shot from the eyes
 - 2026-12-11 main merged in with test-shape; three judged scenarios runs give the perf line with its spread
+- 2026-12-11 re-check: frame-eyes' pitch -0.18, so its own body strikes and builds all visit; build beats at 30 ticks

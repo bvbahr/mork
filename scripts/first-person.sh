@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # First-person evidence, not a gameplay or budget scenario: the windowed client plays content/sets/first-person.jsonnet's
 # one player as a script, seen from its eyes (--eyes), and shoots the world from them while its session holds:
-# looking ahead, down at its legs, walking, running, breaking and placing. Each shot is a visit of its own, to a server of its
-# own, so that each player stands where the set spawns it. The own doll is drawn from its eyes, its head collapsed and
-# its posed eye under the camera, and its strikes start at the click (task/first-person).
+# looking ahead, down at its legs, walking, running, breaking and placing. Each shot is a visit of its own, to a
+# server of its own, so that each player stands where the set spawns it. The own doll is drawn from its eyes, its head
+# collapsed and its posed eye under the camera, and its strikes start at the click (task/first-person).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
