@@ -1389,7 +1389,8 @@ pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTe
     unsafe { enter(core, |api| deliver(out, api.terrain())) }
 }
 
-/// Says the client has copied the pages and taken the live list the last `mork_core_terrain` gave.
+/// Says the client has copied the pages and taken the live pages by sector that the last
+/// `mork_core_terrain` gave.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

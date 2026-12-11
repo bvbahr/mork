@@ -19,7 +19,8 @@ use std::time::Duration;
 use mork_capi::actors::ContentFailure;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
-    self, CoreApi, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView,
+    self, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer,
+    MorkResult, MorkSessionState, MorkView,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -725,27 +726,47 @@ impl ScriptedClient {
     }
 
     /// The sky light the client would draw: the sum of the sky levels at every corner of its live
-    /// quads, and how many quads there are.
+    /// quads, and how many quads there are. It walks the live pages as the client's cull does, by
+    /// sector, and asserts the contract the cull rests on (`MorkTerrain`) on the view the C API
+    /// hands out: each page's chunk lies in its sector's box, each chain is as long as its count,
+    /// and the counts add up to the live pages.
     pub fn sky_light(&mut self) -> (u64, usize) {
         let terrain = self.core().terrain().expect("a session is held");
         assert_eq!(self.core().terrain_taken(), MorkResult::Ok);
-        let (mut sum, mut quads) = (0, 0);
-        for at in 0..terrain.live_count as usize {
-            // SAFETY: the pointers are valid until the next pump, which this does not make, and
-            // the lists and regions are as long as the terrain says.
-            let (header, words) = unsafe {
-                let page = *terrain.live.add(at) as usize;
-                (
-                    std::slice::from_raw_parts(terrain.page_headers.add(4 * page), 4),
-                    std::slice::from_raw_parts(terrain.pages.add(3 * PAGE_QUADS * page), 3 * PAGE_QUADS),
-                )
-            };
-            let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
-            quads += count;
-            for quad in words.as_chunks::<3>().0.iter().take(count) {
-                sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
+        let page_count = terrain.page_count as usize;
+        // SAFETY: the pointers are valid until the next pump, which this does not make, and the
+        // lists and regions are as long as the terrain says.
+        let (sectors, next_live, headers, pages) = unsafe {
+            (
+                std::slice::from_raw_parts(terrain.sectors, terrain.sector_count as usize),
+                std::slice::from_raw_parts(terrain.next_live, page_count),
+                std::slice::from_raw_parts(terrain.page_headers, 4 * page_count),
+                std::slice::from_raw_parts(terrain.pages, 3 * PAGE_QUADS * page_count),
+            )
+        };
+        let (mut sum, mut quads, mut live) = (0, 0, 0);
+        for sector in sectors {
+            let (mut page, mut walked) = (sector.first, 0);
+            while page != MORK_NO_PAGE {
+                assert!(walked < sector.pages, "a sector's chain is no longer than its {} pages", sector.pages);
+                let page_at = page as usize;
+                let header = &headers[4 * page_at..4 * page_at + 4];
+                let within = (0..3)
+                    .all(|axis| (sector.low[axis]..sector.low[axis] + MORK_SECTOR_CHUNKS).contains(&header[axis]));
+                assert!(within, "page {page}'s chunk {:?} lies in the sector from {:?}", &header[..3], sector.low);
+                let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+                quads += count;
+                let words = &pages[3 * PAGE_QUADS * page_at..3 * PAGE_QUADS * (page_at + 1)];
+                for quad in words.as_chunks::<3>().0.iter().take(count) {
+                    sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
+                }
+                walked += 1;
+                page = next_live[page_at];
             }
+            assert_eq!(walked, sector.pages, "a sector's chain holds its count");
+            live += walked;
         }
+        assert_eq!(live, terrain.live_count, "the sectors' counts add up to the live pages");
         (sum, quads)
     }
 

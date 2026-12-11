@@ -1,0 +1,405 @@
+/* The terrain's sector cull against the page-by-page cull it replaced, over a scripted view of a held
+   volume of the base set's shape (unit_test.h): both list the same runs in every ring, nearest ring
+   first; pages added in sectors behind the camera add none to the pages the sector cull examines;
+   a view whose counts do not hold is refused; and a chain that breaks the core's word is walked no
+   further than the live pages. */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "terrain_cull.h"
+#include "test_check.h"
+#include "unit_test.h"
+
+constexpr uint32_t FACINGS_MASK = (1u << MORK_FACES) - 1;
+constexpr float PI = 3.14159265358979f;
+
+/* The base set's held volume (content/local/client.libsonnet): 35 by 13 by 35 chunks around the
+   eye's, of three pages a chunk out to 48 m, two out to 96 m and one beyond, with about a quarter of
+   the chunks, air or solid, holding none. */
+enum { HALF_WIDTH = 17, HALF_HEIGHT = 6, NEAR_CHUNKS = 6, MIDDLE_CHUNKS = 12 };
+enum { HELD_CHUNKS = (2 * HALF_WIDTH + 1) * (2 * HALF_WIDTH + 1) * (2 * HALF_HEIGHT + 1) };
+/* Room for the volume's pages and those added behind the camera. */
+enum { PAGES = 3 * HELD_CHUNKS + 4096 };
+/* The sectors a test world indexes, by key, from -SECTOR_REACH up on each axis. */
+enum { SECTOR_REACH = 12, SECTOR_SPAN = 2 * SECTOR_REACH };
+
+/* The live pages as the core keeps them (MorkTerrain), and as the flat list the oracle walks. */
+typedef struct TestWorld {
+    int32_t headers[PAGES * TERRAIN_HEADER_INTS];
+    uint32_t next_live[PAGES];
+    uint32_t live[PAGES];
+    uint32_t live_count;
+    MorkTerrainSector sectors[HELD_CHUNKS];
+    uint32_t sector_count;
+    /* Each sector's place in `sectors` plus one, by key; 0 for none. */
+    uint32_t sector_at[SECTOR_SPAN][SECTOR_SPAN][SECTOR_SPAN];
+    /* The pages not yet live, taken in a shuffled order as the workers hand them out. */
+    uint32_t pool[PAGES];
+    uint32_t pooled;
+    uint64_t seed;
+    /* The oracle's lists. */
+    TerrainSeenPage seen_pages[PAGES];
+    uint32_t seen_order[PAGES];
+    uint32_t runs[PAGES * TERRAIN_PAGE_RUNS];
+} TestWorld;
+
+static uint32_t random_below(TestWorld *world, uint32_t below)
+{
+    world->seed ^= world->seed << 13;
+    world->seed ^= world->seed >> 7;
+    world->seed ^= world->seed << 17;
+    return (uint32_t)(world->seed % below);
+}
+
+static int32_t floor_div(int32_t a, int32_t b)
+{
+    return a / b - (a % b != 0 && (a < 0) != (b < 0));
+}
+
+static void world_init(TestWorld *world)
+{
+    memset(world, 0, sizeof *world);
+    world->seed = 0x9e3779b97f4a7c15ull;
+    for (uint32_t page = 0; page < PAGES; page++) {
+        world->pool[page] = page;
+        world->next_live[page] = MORK_NO_PAGE;
+    }
+    for (uint32_t at = PAGES - 1; at > 0; at--) {
+        uint32_t other = random_below(world, at + 1);
+        uint32_t page = world->pool[at];
+        world->pool[at] = world->pool[other];
+        world->pool[other] = page;
+    }
+    world->pooled = PAGES;
+}
+
+/* Makes `count` pages of a mesh of `chunk` live, as the core does: together at the head of their
+   sector's chain. Each run holds faces of facings drawn at random. */
+static void show(TestWorld *world, const int32_t chunk[3], uint32_t count)
+{
+    int32_t key[3];
+    for (int axis = 0; axis < 3; axis++) {
+        key[axis] = floor_div(chunk[axis], MORK_SECTOR_CHUNKS);
+    }
+    uint32_t *at = &world->sector_at[key[0] + SECTOR_REACH][key[1] + SECTOR_REACH][key[2] + SECTOR_REACH];
+    if (*at == 0) {
+        world->sectors[world->sector_count++] = (MorkTerrainSector){
+            .low = { key[0] * MORK_SECTOR_CHUNKS, key[1] * MORK_SECTOR_CHUNKS, key[2] * MORK_SECTOR_CHUNKS },
+            .first = MORK_NO_PAGE,
+        };
+        *at = world->sector_count;
+    }
+    MorkTerrainSector *sector = &world->sectors[*at - 1];
+    uint32_t after = MORK_NO_PAGE;
+    for (uint32_t made = 0; made < count; made++) {
+        uint32_t page = world->pool[--world->pooled];
+        int32_t *header = &world->headers[(size_t)page * TERRAIN_HEADER_INTS];
+        uint32_t facings = 0;
+        for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
+            facings |= random_below(world, FACINGS_MASK + 1) << (run * MORK_FACES);
+        }
+        header[0] = chunk[0];
+        header[1] = chunk[1];
+        header[2] = chunk[2];
+        header[3] = (int32_t)(MORK_PAGE_QUADS | facings << MORK_PAGE_COUNT_BITS);
+        if (after == MORK_NO_PAGE) {
+            world->next_live[page] = sector->first;
+            sector->first = page;
+        } else {
+            world->next_live[page] = world->next_live[after];
+            world->next_live[after] = page;
+        }
+        after = page;
+        sector->pages++;
+        world->live[world->live_count++] = page;
+    }
+}
+
+/* The held volume around chunk 0, which spans both sides of zero on every axis. */
+static void hold_volume(TestWorld *world)
+{
+    for (int32_t x = -HALF_WIDTH; x <= HALF_WIDTH; x++) {
+        for (int32_t y = -HALF_HEIGHT; y <= HALF_HEIGHT; y++) {
+            for (int32_t z = -HALF_WIDTH; z <= HALF_WIDTH; z++) {
+                if (random_below(world, 4) == 0) {
+                    continue;
+                }
+                int32_t across = abs(x) > abs(z) ? abs(x) : abs(z);
+                uint32_t pages = across <= NEAR_CHUNKS ? 3 : across <= MIDDLE_CHUNKS ? 2 : 1;
+                show(world, (const int32_t[3]){ x, y, z }, pages);
+            }
+        }
+    }
+}
+
+/* What the core would hand out for the world: every live page listed as changed, so its header is
+   taken. */
+static MorkTerrain terrain_of(const TestWorld *world)
+{
+    return (MorkTerrain){
+        .page_count = PAGES,
+        .page_headers = world->headers,
+        .dirty = world->live,
+        .dirty_count = world->live_count,
+        .sectors = world->sectors,
+        .sector_count = world->sector_count,
+        .next_live = world->next_live,
+        .live_count = world->live_count,
+    };
+}
+
+static uint32_t facing_eye(const float low[3], const float high[3])
+{
+    uint32_t facings = 0;
+    for (int axis = 0; axis < 3; axis++) {
+        facings |= (high[axis] >= 0 ? 1u : 0u) << (2 * axis);
+        facings |= (low[axis] <= 0 ? 1u : 0u) << (2 * axis + 1);
+    }
+    return facings;
+}
+
+/* The oracle: the page-by-page cull the client ran before the live pages were grouped by sector
+   (terrain.c's `list_seen`), every live page's box tested in the flat list's order. It is kept here,
+   not in the client, so the game has one cull. It repeats the cull's ring, facing and run rules, so
+   a change to how the cull lists runs changes this with it. */
+static uint32_t oracle_list(TestWorld *world, const Camera *camera, float aspect)
+{
+    Frustum frustum;
+    camera_frustum(camera, aspect, &frustum);
+    uint32_t starts[TERRAIN_RINGS + 1] = { 0 };
+    uint32_t seen = 0;
+    for (uint32_t at = 0; at < world->live_count; at++) {
+        uint32_t page = world->live[at];
+        const int32_t *header = &world->headers[(size_t)page * TERRAIN_HEADER_INTS];
+        float low[3], high[3];
+        uint32_t ring = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            int32_t chunks = header[axis] - camera->eye.chunk[axis];
+            low[axis] = (float)chunks * (float)MORK_CHUNK_EDGE_METRES - camera->eye.offset[axis];
+            high[axis] = low[axis] + (float)MORK_CHUNK_EDGE_METRES;
+            uint32_t across = (uint32_t)(chunks < 0 ? -chunks : chunks);
+            ring = across > ring ? across : ring;
+        }
+        if (!frustum_may_see(&frustum, low, high)) {
+            continue;
+        }
+        ring = ring < TERRAIN_RINGS ? ring : TERRAIN_RINGS - 1;
+        starts[ring + 1]++;
+        world->seen_pages[seen++] = (TerrainSeenPage){ .page = page, .ring = ring, .facing = facing_eye(low, high) };
+    }
+    for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
+        starts[ring + 1] += starts[ring];
+    }
+    for (uint32_t at = 0; at < seen; at++) {
+        world->seen_order[starts[world->seen_pages[at].ring]++] = at;
+    }
+    uint32_t count = 0;
+    for (uint32_t at = 0; at < seen; at++) {
+        const TerrainSeenPage *seen_page = &world->seen_pages[world->seen_order[at]];
+        uint32_t page = seen_page->page, facing = seen_page->facing;
+        const int32_t *header = &world->headers[(size_t)page * TERRAIN_HEADER_INTS];
+        uint32_t facings = (uint32_t)header[3] >> MORK_PAGE_COUNT_BITS;
+        for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
+            if ((facings >> (run * MORK_FACES) & FACINGS_MASK & facing) != 0) {
+                world->runs[count++] = page * TERRAIN_PAGE_RUNS + run;
+            }
+        }
+    }
+    return count;
+}
+
+/* The ring of the chunk of `run`'s page around the eye's. */
+static uint32_t ring_of(const TestWorld *world, const Camera *camera, uint32_t run)
+{
+    const int32_t *header = &world->headers[(size_t)(run / TERRAIN_PAGE_RUNS) * TERRAIN_HEADER_INTS];
+    uint32_t ring = 0;
+    for (int axis = 0; axis < 3; axis++) {
+        int32_t chunks = header[axis] - camera->eye.chunk[axis];
+        uint32_t across = (uint32_t)(chunks < 0 ? -chunks : chunks);
+        ring = across > ring ? across : ring;
+    }
+    return ring < TERRAIN_RINGS ? ring : TERRAIN_RINGS - 1;
+}
+
+static int compare_keys(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* Each run of `runs` as its ring above it, sorted, after checking the rings never decrease; false
+   when they do. */
+static bool ring_keys(const TestWorld *world, const Camera *camera, const uint32_t *runs, uint32_t count,
+                      uint64_t *keys)
+{
+    bool ordered = true;
+    uint32_t last = 0;
+    for (uint32_t at = 0; at < count; at++) {
+        uint32_t ring = ring_of(world, camera, runs[at]);
+        ordered = ordered && ring >= last;
+        last = ring;
+        keys[at] = (uint64_t)ring << 32 | runs[at];
+    }
+    qsort(keys, count, sizeof *keys, compare_keys);
+    return ordered;
+}
+
+static uint64_t sector_keys[PAGES * TERRAIN_PAGE_RUNS];
+static uint64_t oracle_keys[PAGES * TERRAIN_PAGE_RUNS];
+
+/* Culls `camera`'s view both ways and checks the two list the same runs in every ring, nearest
+   first; `what` names the view. */
+static void same_runs(TestWorld *world, TerrainCull *cull, const Camera *camera, const char *what)
+{
+    constexpr float ASPECT = 16.0f / 9.0f;
+    terrain_cull_list(cull, camera, ASPECT);
+    uint32_t count = oracle_list(world, camera, ASPECT);
+    bool ordered = ring_keys(world, camera, cull->drawn_runs, cull->drawn_count, sector_keys);
+    bool oracle_ordered = ring_keys(world, camera, world->runs, count, oracle_keys);
+    check(ordered && oracle_ordered, "%s: the rings never decrease, sector cull %d, oracle %d", what, ordered,
+          oracle_ordered);
+    bool same = count == cull->drawn_count && memcmp(sector_keys, oracle_keys, count * sizeof *sector_keys) == 0;
+    check(same, "%s: the sector cull lists the oracle's runs ring by ring: %u runs, the oracle %u", what,
+          (unsigned)cull->drawn_count, (unsigned)count);
+}
+
+/* A camera with the base set's lens (content/local/view.libsonnet) at `chunk` and `offset`, facing
+   `yaw` from +z toward +x and `pitch` above level, in degrees. */
+static Camera camera_at(const int32_t chunk[3], const float offset[3], float yaw, float pitch)
+{
+    Camera camera = { .fov_y = 70.0f * PI / 180.0f, .near = 0.1f, .far = 128.0f };
+    memcpy(camera.eye.chunk, chunk, sizeof camera.eye.chunk);
+    memcpy(camera.eye.offset, offset, sizeof camera.eye.offset);
+    camera_facing(yaw * PI / 180.0f, pitch * PI / 180.0f, camera.forward);
+    return camera;
+}
+
+/* Every heading at several pitches, up to the steep ones the visit takes, from `chunk` and
+   `offset`. */
+static void turn_around(TestWorld *world, TerrainCull *cull, const char *where, const int32_t chunk[3],
+                        const float offset[3], int headings)
+{
+    static const float pitches[] = { -69.0f, -35.0f, 0.0f, 20.0f, 69.0f };
+    for (size_t p = 0; p < sizeof pitches / sizeof *pitches; p++) {
+        for (int h = 0; h < headings; h++) {
+            float yaw = 360.0f * (float)h / (float)headings;
+            Camera camera = camera_at(chunk, offset, yaw, pitches[p]);
+            char what[128];
+            snprintf(what, sizeof what, "%s, heading %.1f, pitch %.0f", where, (double)yaw, (double)pitches[p]);
+            same_runs(world, cull, &camera, what);
+        }
+    }
+}
+
+/* Pages added in sectors behind the camera, inside the held volume and past it, change nothing the
+   sector cull examines or lists. */
+static void behind_adds_nothing(TestWorld *world, TerrainCull *cull)
+{
+    const int32_t chunk[3] = { 1, 0, 2 };
+    const float offset[3] = { 3.0f, 1.5f, 0.25f };
+    /* Facing +z, level: every sector wholly below z = 0 lies behind the near plane. */
+    Camera camera = camera_at(chunk, offset, 0.0f, 0.0f);
+    MorkTerrain terrain = terrain_of(world);
+    check(terrain_cull_take(cull, &terrain), "the volume is taken");
+    terrain_cull_list(cull, &camera, 16.0f / 9.0f);
+    uint32_t examined = cull->examined, drawn = cull->drawn_count, live = world->live_count;
+    for (int32_t z = -16; z < 0; z++) {
+        for (int32_t x = -24; x <= 24; x += 2) {
+            show(world, (const int32_t[3]){ x, z % 5, z - 12 }, 3);
+        }
+    }
+    terrain = terrain_of(world);
+    check(terrain_cull_take(cull, &terrain), "the pages added are taken");
+    terrain_cull_list(cull, &camera, 16.0f / 9.0f);
+    check(world->live_count > live + 1000, "%u pages are added behind", (unsigned)(world->live_count - live));
+    check(cull->examined == examined && cull->drawn_count == drawn,
+          "pages behind the camera add none to the %u examined, %u runs drawn: %u examined, %u runs",
+          (unsigned)examined, (unsigned)drawn, (unsigned)cull->examined, (unsigned)cull->drawn_count);
+    check(examined < live, "the sector cull examines %u of %u live pages, those of the sectors seen",
+          (unsigned)examined, (unsigned)live);
+    same_runs(world, cull, &camera, "with pages behind the camera");
+}
+
+/* A view whose counts do not hold is refused, and copied nothing. */
+static void counts_are_checked(TestWorld *world, TerrainCull *cull)
+{
+    MorkTerrain terrain = terrain_of(world);
+    check(terrain_cull_take(cull, &terrain), "a view that holds is taken");
+    uint32_t sectors = cull->sector_count;
+    terrain.sector_count = cull->sector_capacity + 1;
+    check(!terrain_cull_take(cull, &terrain), "more sectors than chunks held are refused");
+    terrain = terrain_of(world);
+    terrain.live_count -= 1;
+    check(!terrain_cull_take(cull, &terrain), "sectors whose pages do not add up to the live ones are refused");
+    terrain = terrain_of(world);
+    terrain.live_count = PAGES + 1;
+    check(!terrain_cull_take(cull, &terrain), "more live pages than the session's are refused");
+    terrain = terrain_of(world);
+    terrain.page_count = PAGES - 1;
+    check(!terrain_cull_take(cull, &terrain), "another session's pages are refused");
+    check(cull->sector_count == sectors, "a refused view copies nothing");
+}
+
+/* A chain that loops, or leaves the pages, is walked no further than the live pages. */
+static void walk_is_bounded(TerrainCull *cull)
+{
+    static TestWorld looped;
+    world_init(&looped);
+    const int32_t chunk[3] = { 0, 0, 1 };
+    show(&looped, chunk, 2);
+    show(&looped, (const int32_t[3]){ 1, 0, 1 }, 1);
+    MorkTerrain terrain = terrain_of(&looped);
+    check(terrain_cull_take(cull, &terrain), "a small view is taken");
+    /* The sector's chain turns back on itself past its first page. */
+    uint32_t first = looped.sectors[0].first;
+    cull->next_live[cull->next_live[first]] = first;
+    cull->sectors[0].pages = 1000;
+    Camera camera = camera_at((const int32_t[3]){ 0, 0, 0 }, (const float[3]){ 4.0f, 4.0f, 0.0f }, 0.0f, 0.0f);
+    terrain_cull_list(cull, &camera, 1.0f);
+    check(cull->examined == looped.live_count, "a looped chain is walked for the %u live pages: %u",
+          (unsigned)looped.live_count, (unsigned)cull->examined);
+    cull->next_live[first] = PAGES + 7;
+    cull->sectors[0].pages = 3;
+    terrain_cull_list(cull, &camera, 1.0f);
+    check(cull->examined == 1, "a chain ends at a link that is no page: %u examined", (unsigned)cull->examined);
+}
+
+void terrain_cull_checks(void)
+{
+    static TestWorld world;
+    world_init(&world);
+    hold_volume(&world);
+    TerrainCull cull;
+    if (!check(terrain_cull_init(&cull, PAGES, HELD_CHUNKS), "the cull has room")) {
+        return;
+    }
+    MorkTerrain terrain = terrain_of(&world);
+    check(terrain_cull_take(&cull, &terrain), "the volume of %u live pages in %u sectors is taken",
+          (unsigned)world.live_count, (unsigned)world.sector_count);
+    /* At a sector's corner, at the world's origin, where planes through the eye run along sector
+       faces; in a sector's middle; and far from the origin in the other direction. */
+    turn_around(&world, &cull, "at a sector's corner", (const int32_t[3]){ 0, 0, 0 }, (const float[3]){ 0 }, 16);
+    turn_around(&world, &cull, "in a sector's middle", (const int32_t[3]){ 2, 1, -2 },
+                (const float[3]){ 0.0f, 7.75f, 0.5f }, 16);
+    /* Stepping across chunk and sector borders, off every axis. */
+    for (int step = 0; step <= 12; step++) {
+        float along = -9.0f + 1.5f * (float)step;
+        int32_t chunk[3];
+        float offset[3];
+        const float at[3] = { 4.0f * along - 3.3f, along + 0.6f, 2.0f * along + 0.05f };
+        for (int axis = 0; axis < 3; axis++) {
+            chunk[axis] = (int32_t)floorf(at[axis] / (float)MORK_CHUNK_EDGE_METRES);
+            offset[axis] = at[axis] - (float)chunk[axis] * (float)MORK_CHUNK_EDGE_METRES;
+        }
+        char where[64];
+        snprintf(where, sizeof where, "stepping, step %d", step);
+        turn_around(&world, &cull, where, chunk, offset, 8);
+    }
+    counts_are_checked(&world, &cull);
+    behind_adds_nothing(&world, &cull);
+    walk_is_bounded(&cull);
+    terrain_cull_shutdown(&cull);
+}

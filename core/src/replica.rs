@@ -643,7 +643,7 @@ impl<'a> Tables<'a> {
             retry_entries: Worklist::new(arena, chunks)?,
             retry_columns: Worklist::new(arena, columns)?,
             out_of_pages: Worklist::new(arena, chunks)?,
-            pages: PageList::new(arena, spec.mesh_pages)?,
+            pages: PageList::new(arena, spec.mesh_pages, spec.resident_chunks)?,
             lights: arena.slice(LIGHT_SLOTS as usize, lights::LightSlot::default())?,
         })
     }
@@ -843,7 +843,7 @@ impl Replica {
             self.stats.chunks_resident -= 1;
         }
         if let Some(mesh) = entry.drawing.mesh {
-            self.retire_mesh(mesh.slot);
+            self.retire_mesh(mesh.slot, pos);
             self.stats.chunks_meshed -= 1;
         }
         let own = u32::try_from(index).expect("the held volume is small");
@@ -1677,9 +1677,10 @@ impl Replica {
         let index = owner as usize;
         self.tables.entries[index].drawing.job = None;
         if ready {
-            self.tables.pages.show(self.api.page_chain(self.api.mesh(mesh).first_page));
+            let pos = self.tables.entries[index].pos;
+            self.tables.pages.show(pos, self.api.page_chain(self.api.mesh(mesh).first_page));
             match self.tables.entries[index].drawing.mesh.replace(Mesh { slot: mesh, version: job.version }) {
-                Some(old) => self.retire_mesh(old.slot),
+                Some(old) => self.retire_mesh(old.slot, pos),
                 None => self.stats.chunks_meshed += 1,
             }
             self.recount(index);
@@ -1700,8 +1701,9 @@ impl Replica {
         }
     }
 
-    fn retire_mesh(&mut self, mesh: u32) {
-        self.tables.pages.hide(self.api.page_chain(self.api.mesh(mesh).first_page));
+    /// Stops drawing the mesh of the chunk at `pos` and gives back what it holds.
+    fn retire_mesh(&mut self, mesh: u32, pos: ChunkPos) {
+        self.tables.pages.hide(pos, self.api.page_chain(self.api.mesh(mesh).first_page));
         self.free_pages(mesh);
         assert!(self.api.release(Task::Mesh(mesh)), "a mesh slot given back had its completion delivered");
         self.tables.free_meshes.push(mesh);
@@ -2607,7 +2609,7 @@ mod tests {
 
         // The pages of what is drawn of it are given back, as another chunk's would be.
         let drawn = replica.tables.entries[index].drawing.mesh.take().expect("drawn");
-        replica.retire_mesh(drawn.slot);
+        replica.retire_mesh(drawn.slot, ORIGIN);
         advance_until(&mut replica, "the mesh made again", |replica| replica.mesh_version(ORIGIN) == Some(0));
         assert_eq!(pool.stats().out_of_pages, 1);
 
