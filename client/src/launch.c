@@ -151,6 +151,25 @@ static bool keys_flag(int argc, char **argv, int *i, uint32_t *out)
     return true;
 }
 
+/* The part of the world --check-darken names. */
+static bool darken_flag(int argc, char **argv, int *i, CheckDarken *out)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    if (strcmp(text, "terrain") == 0) {
+        *out = CHECK_DARKEN_TERRAIN;
+    } else if (strcmp(text, "actors") == 0) {
+        *out = CHECK_DARKEN_ACTORS;
+    } else {
+        fprintf(stderr, "%s needs terrain or actors, not '%s'\n", flag, text);
+        return false;
+    }
+    return true;
+}
+
 bool options_parse(Options *options, int argc, char **argv, const char *default_crash_log)
 {
     memset(options, 0, sizeof *options);
@@ -258,6 +277,12 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
             options->hand_given = true;
             options->walks = true;
+        } else if (strcmp(argv[i], "--check-light") == 0) {
+            options->check_light = true;
+        } else if (strcmp(argv[i], "--check-darken") == 0) {
+            if (!darken_flag(argc, argv, &i, &options->check_darken)) {
+                return false;
+            }
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -270,7 +295,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--actors N] ADDRESS\n",
+                        "[--check-light (windowed)] [--check-darken terrain|actors] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -282,6 +307,14 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     if (options->eyes_shot_path != nullptr && (options_for_play(options) || options->viewpoint_shots_dir != nullptr)) {
         fprintf(stderr, "--eyes needs --shot or --ticks and no --viewpoint-shots: it sees a scripted run from the "
                         "player's eyes, as a run for play always does, and flies no viewpoints\n");
+        return false;
+    }
+    if (options->check_light && options->viewpoint_shots_dir == nullptr) {
+        fprintf(stderr, "--check-light needs --viewpoint-shots: it judges each viewpoint's shot\n");
+        return false;
+    }
+    if (options->check_darken != CHECK_DARKEN_NONE && !options->check_light) {
+        fprintf(stderr, "--check-darken needs --check-light: it darkens a check run's light to see the check fail\n");
         return false;
     }
     if (options->player_dir == nullptr) {
@@ -358,6 +391,8 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .pump = settings->pump,
         .profiling = settings->profiling,
         .content_cache_entries = settings->content_cache_entries,
+        .check_pixels = options->check_light ? settings->view.render_width * settings->view.render_height : 0,
+        .check_light_exponent = settings->view.light_exponent,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

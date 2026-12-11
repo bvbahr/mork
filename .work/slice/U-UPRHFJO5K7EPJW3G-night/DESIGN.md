@@ -38,7 +38,7 @@ where task 1 took them; the parts below say what each task changes.
 | The sky's level and colour | `content/local/view.libsonnet` `sky.level`, `sky.colour` (`ViewContent`, local) | A constant, and local: each client may set its own sky level, so a client can draw darker than the sim (see Records). |
 | The picture's light curve | `client/src/terrain.c#TERRAIN_FS`, `view.json` `light` | `max(falloff^(15 - level), floor)`: level 0 draws at `floor` (4 %), a grey, not black. |
 | How a drawn piece follows the replica | `core/src/replica.rs` (its module doc, `Replica::complete_mesh`) | A mesh is made on a worker from the chunk slots it pins and is drawn until its successor is done: the picture is always of a state the replica had, a job behind the newest. |
-| The never-darker check | `core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it` | A CPU test of mesh corners against the sim; the GPU check is backlog (B-3KNEWSGNVUHM32VD), the spike's at 06f11ca. |
+| The never-darker check | `core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it` | A CPU test of mesh corners against the sim; the GPU check (Part 5, `core/src/replica/check.rs`, `client/src/light_check.h`) judges the shots of check runs. |
 | Actors' light | `client/src/actors_render.c`, `view.json` `actor_light` | Lit by a fixed sun and sky, not by the light levels; drawn the same by day, by night and in a cave. |
 | The actors a client is told of | `server/src/actors.rs#Interest`, `protocol::MAX_ACTORS` | Those within the server's interest (the content's `interest` extent), nearest first, at most `MAX_ACTORS`, as many as fit one datagram, its own always. |
 | The actors a client draws | `capi/src/remotes.rs#Remotes` | At most `remote_actors`, its own among them, and only of kinds it has: an actor told of may be left undrawn (`Remotes::entry_for`). |
@@ -406,16 +406,20 @@ and use this walk for the rest; the call lists them with what is measured and wh
 ### Part 5. The never-darker check on the GPU, and the night's measures
 
 **The check** returns (B-3KNEWSGNVUHM32VD, pulled by criterion 5): in a check run, the world pass and the actors'
-pass also write, for each pixel, the brightest channel of its lit colour before the face's shading and its
+pass also write, for each pixel, the brightest channel of its light factor before the face's shading and its
 camera-relative point to a second target; the client reads both back and hands them to the core
 (`mork_core_check_light`), which judges each point against the curve of `perceived` over the replica (the view
-settings' curve, the same the shader was given), lighting each chunk's neighbourhood once per check, and returns the
-counts, the worst shortfall and its voxel. The value judged is the one the colour is built from, not a level carried
-beside it: a shader that darkens the light fails, whatever it computes on the side. The shading by facing and
-occlusion (`faces`, `occluded`, the actors' shares) is applied after it, as the CPU test and the spike's check judged
-before it. The comparison is Rust's (D-WAITJHUJJGGWCIPM: the C client does the readback, the core the rule). Points
-within a hundredth of a voxel of an edge are skipped and counted, as the spike's were; a tolerance of float noise, a
-named constant.
+settings' curve, which the core is given at init from the same content the shader is), lighting each chunk's
+neighbourhood once per check, and returns the counts, the worst shortfall and its voxel. The value judged is the
+light factor the colour is built from, not a level carried beside it: a shader that darkens the light before it
+fails. What is built from it after (the albedo, the shading by facing and occlusion, `faces`, `occluded`, the actors'
+shares, the fog, the blit, the driver's colour path) is not judged, as the CPU test and the spike's check did not
+judge it; the darkening on purpose proves the readback and the judging, not that. Nor is a standing run's arithmetic
+judged: a check run builds the colour from the light factor apart, a run that does not check from one fused product
+with no such factor, so the check costs the standing frame nothing, and a fault in the standing product alone passes
+every check. The comparison is Rust's (D-WAITJHUJJGGWCIPM: the C client does the readback, the core the rule).
+Points within a hundredth of a voxel of an edge are skipped and counted, as the spike's were; a tolerance of float
+noise, a named constant.
 
 **Settled frames only.** The oracle is the core's own, computed afresh at judging from the replica: each chunk's
 neighbourhood flooded again, each slot's grid flooded again from its source, each beam walked from its pose; never
@@ -426,13 +430,14 @@ frame that changes a slot's identity or an actor's body box; the view says `sett
 or the slots is out or due. The C client hands the check the epoch and `clock_tick` of the view it drew from; the
 core judges only if that view was settled and the epoch has not moved since, and judges the sky at that
 `clock_tick`; otherwise it judges nothing and says `unsettled`. The shot suite tries the next frame, up to
-`CHECK_SETTLE_FRAMES` (content, the shot's), and a shot never settled fails as such. Shots are taken at standing
+`camera.check_settle_frames` (content, `view.json`), and a shot never settled fails as such. Shots are taken at standing
 viewpoints with the watched player idle, so they settle; a carrier moving or an edit between drawing and readback
 makes the frame unsettled, never passed. What moves is held to the sim by the CPU tests of Part 3, which keep the
 states they judge.
 
 What it covers: every terrain and actor pixel, in every shot the shot suite takes in a check run, by day and by
-night.
+night. CI's scenarios draw in software (llvmpipe), so CI shows the check over Mesa's software path; a real GPU's
+driver is shown by the same check runs on the reference machine (`mise run deploy`).
 
 **Shots and frames.** The shot suite gains night viewpoints: open sky under the moon, a cave, and a watched player
 carrying a glowstick (`frames_watched`), then the flashlight. A night frame run (`scripts/night.sh`, on `frames_run`
@@ -469,7 +474,7 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | The check's oracle | the same | one `LightVolume` (a neighbourhood at a time, the samples sorted by chunk), `MAX_ACTORS` grids flooded afresh (829 KB), the settle epoch | process init |
 | Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references and versions, 49 column references), ≈ 11 KB; the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |
 | GPU: the slots' mirror and its staging | `terrain.c`, as the pages' (`terrain_init`) | `MAX_ACTORS` × a slot's bytes, twice | renderer init |
-| GPU: the check's target and readback | `terrain.c`, in check runs only | the render size × 16 bytes | renderer init |
+| GPU: the check's target and readback | `world_target.c` and `light_check.c`, in check runs only | the render size × 16 bytes | renderer init |
 
 Each footprint is stated at its freeze (`mork_core_session_footprint`, which the C API tests read), held to the memory budget, and counted by the
 allocation tests, which also run a session's load, its release and worker completions, not only steady pumps.
@@ -499,9 +504,9 @@ The C API (D-WAITJHUJJGGWCIPM):
   `core`, `frame` or `out`, a null `samples` with `count > 0`, `count` past the render target's pixels, a core
   started without the check's storage, or any sample whose brightness is not finite or outside 0..=1 or whose point
   is not finite or lies past the view distance from the camera's chunk is `MorkResult_BadArgument`; no session
-  connected is `MorkResult_NotConnected`; either leaves `*out` untouched. On `MorkResult_Ok`, `*out` says whether
-  the frame was settled, and if it was, the counts (judged, lit, skipped at an edge, outside what is held), the worst
-  shortfall and its voxel.
+  connected is `MorkResult_BadState`; either leaves `*out` untouched. On `MorkResult_Ok`, `*out` says whether
+  the frame was settled, or that a carried light's box was not all held, and if it was judged, the counts (judged,
+  lit, carried, actors, skipped at an edge or seen edge-on, outside what is held), the worst shortfall and its voxel.
 - `mork_core_send_input` gains `const uint8_t *hand`, null for no choice; a slot past `kit_slots` is
   `MorkResult_BadArgument`.
 
@@ -684,7 +689,7 @@ the GPU check once it lands.
 - A light slot per actor the server can tell of, apart from what is drawn; jobs publish whole, from fixed inputs,
   one out a slot; the picture is never darker than the sim over the state each published piece names.
 - Actors are drawn by the sim's light over their body's voxels; their shares are shading.
-- Colours are full-value hues; the check judges the brightest channel of the lit colour; sources combine channel
+- Colours are full-value hues; the check judges the brightest channel of the light factor; sources combine channel
   by channel at their brightest.
 - The kit is a table in the server's block, `characters × kit_slots`; the spawn kit's first slot is wielded; a
   replaced character's row is the spawn kit; an empty wielded slot is an empty hand.

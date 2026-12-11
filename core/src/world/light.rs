@@ -17,7 +17,9 @@ use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::coords::{
     AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index, local_xyz,
 };
+use crate::actors::arena::{Arena, Full};
 use crate::content::MAX_BODY_METRES;
+use std::ops::DerefMut;
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
 pub const MAX_LIGHT: u8 = 15;
@@ -100,17 +102,80 @@ pub const fn volume_index(x: usize, y: usize, z: usize) -> usize {
     Flood::<SIDE>::index(x, y, z)
 }
 
+/// Where a lit box's buffers are made, once, when the box is: on the heap (`Heap`), as a worker's
+/// are, or laid in a block (`Arena`), as the core's light check's are in the process block
+/// (D-PSG42SGCEEZ762OS).
+pub trait Store {
+    type Buf<T: Copy + 'static>: DerefMut<Target = [T]>;
+    /// `count` copies of `value`.
+    fn buf<T: Copy + 'static>(&self, count: usize, value: T) -> Result<Self::Buf<T>, Full>;
+}
+
+/// Buffers on the heap, each its own allocation.
+pub struct Heap;
+
+impl Store for Heap {
+    type Buf<T: Copy + 'static> = Box<[T]>;
+    fn buf<T: Copy + 'static>(&self, count: usize, value: T) -> Result<Box<[T]>, Full> {
+        Ok(vec![value; count].into_boxed_slice())
+    }
+}
+
+impl<'a> Store for Arena<'a> {
+    type Buf<T: Copy + 'static> = &'a mut [T];
+    fn buf<T: Copy + 'static>(&self, count: usize, value: T) -> Result<&'a mut [T], Full> {
+        self.slice(count, value)
+    }
+}
+
+/// Voxel indices, at most a box's volume of them, pushed and popped in a buffer made once.
+struct Indices<S: Store> {
+    items: S::Buf<u32>,
+    len: usize,
+}
+
+impl<S: Store> Indices<S> {
+    fn made_in(store: &S, capacity: usize) -> Result<Self, Full> {
+        Ok(Self { items: store.buf(capacity, 0)?, len: 0 })
+    }
+
+    fn as_slice(&self) -> &[u32] {
+        &self.items[..self.len]
+    }
+
+    fn push(&mut self, v: u32) {
+        self.items[self.len] = v;
+        self.len += 1;
+    }
+
+    fn last(&self) -> Option<&u32> {
+        self.as_slice().last()
+    }
+
+    fn pop(&mut self) {
+        self.len -= 1;
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn sort_unstable_by_key<K: Ord>(&mut self, key: impl FnMut(&u32) -> K) {
+        self.items[..self.len].sort_unstable_by_key(key);
+    }
+}
+
 /// A cube of `N` voxels a side, each open or opaque, and the light flooded through it: the one
 /// implementation of the rule that light falls by one per open voxel and stops at opaque ones, for
 /// every box lit, a chunk's neighbourhood or an actor's box. Its buffers are made once and reused,
 /// so a flood allocates nothing.
-pub struct Flood<const N: usize> {
-    opaque: Vec<bool>,
-    light: Vec<Light>,
+pub struct Flood<const N: usize, S: Store = Heap> {
+    opaque: S::Buf<bool>,
+    light: S::Buf<Light>,
     /// The voxels a flood is spreading from, and the ones it reaches next; a voxel is in at most
     /// one wave of a channel, as it is reached at its brightest.
-    wave: Vec<u32>,
-    next: Vec<u32>,
+    wave: Indices<S>,
+    next: Indices<S>,
 }
 
 impl<const N: usize> Default for Flood<N> {
@@ -120,17 +185,23 @@ impl<const N: usize> Default for Flood<N> {
 }
 
 impl<const N: usize> Flood<N> {
+    pub fn new() -> Self {
+        Self::made_in(&Heap).expect("the heap makes any buffer")
+    }
+}
+
+impl<const N: usize, S: Store> Flood<N, S> {
     const AREA: usize = N * N;
     pub const VOLUME: usize = N * N * N;
 
-    pub fn new() -> Self {
+    pub fn made_in(store: &S) -> Result<Self, Full> {
         const { assert!(N * N * N <= u32::MAX as usize, "a voxel's index is a u32 in a wave") };
-        Self {
-            opaque: vec![false; Self::VOLUME],
-            light: vec![0; Self::VOLUME],
-            wave: Vec::with_capacity(Self::VOLUME),
-            next: Vec::with_capacity(Self::VOLUME),
-        }
+        Ok(Self {
+            opaque: store.buf(Self::VOLUME, false)?,
+            light: store.buf(Self::VOLUME, 0)?,
+            wave: Indices::made_in(store, Self::VOLUME)?,
+            next: Indices::made_in(store, Self::VOLUME)?,
+        })
     }
 
     /// A voxel's index in the box, from its coordinates in it: x fastest, then z, then y, as a
@@ -187,7 +258,7 @@ impl<const N: usize> Flood<N> {
 
     /// Floods block light from `sources`, open voxels each at the level `level_of` gives it; sorts
     /// them, brightest last, and empties them.
-    fn flood_blocks(&mut self, sources: &mut Vec<u32>, level_of: impl Fn(u32) -> u8) {
+    fn flood_blocks(&mut self, sources: &mut Indices<S>, level_of: impl Fn(u32) -> u8) {
         sources.sort_unstable_by_key(|&v| level_of(v));
         self.wave.clear();
         for level in (1..=MAX_LIGHT).rev() {
@@ -213,7 +284,7 @@ impl<const N: usize> Flood<N> {
         let get = |light: Light| if SKY { sky(light) } else { block(light) };
         let reached = level - 1;
         self.next.clear();
-        for &v in &self.wave {
+        for &v in self.wave.as_slice() {
             let v = v as usize;
             let (x, rest) = (v % N, v / N);
             let (z, y) = (rest % N, rest / N);
@@ -245,7 +316,7 @@ impl<const N: usize> Flood<N> {
         y0: i32,
         ids: &[MorkBlockId],
         table: &MorkBlockTable,
-        sources: &mut Vec<u32>,
+        sources: &mut Indices<S>,
     ) {
         self.light.fill(0);
         self.flood_sky(tops, y0);
@@ -261,14 +332,14 @@ impl<const N: usize> Flood<N> {
 
 /// One chunk's neighbourhood, lit. Its buffers are made once and reused, so lighting a chunk
 /// allocates nothing.
-pub struct LightVolume {
+pub struct LightVolume<S: Store = Heap> {
     centre: ChunkPos,
-    ids: Vec<MorkBlockId>,
+    ids: S::Buf<MorkBlockId>,
     /// Column tops by `x + SIDE * z`.
-    tops: Vec<i32>,
+    tops: S::Buf<i32>,
     /// The open emitting voxels, which the block flood starts from.
-    emitters: Vec<u32>,
-    flood: Flood<SIDE>,
+    emitters: Indices<S>,
+    flood: Flood<SIDE, S>,
 }
 
 impl Default for LightVolume {
@@ -279,14 +350,20 @@ impl Default for LightVolume {
 
 impl LightVolume {
     pub fn new() -> Self {
-        let volume = Flood::<SIDE>::VOLUME;
-        Self {
+        Self::made_in(&Heap).expect("the heap makes any buffer")
+    }
+}
+
+impl<S: Store> LightVolume<S> {
+    pub fn made_in(store: &S) -> Result<Self, Full> {
+        let volume = Flood::<SIDE, S>::VOLUME;
+        Ok(Self {
             centre: ChunkPos::new(0, 0, 0),
-            ids: vec![AIR; volume],
-            tops: vec![NO_TOP; SIDE * SIDE],
-            emitters: Vec::with_capacity(volume),
-            flood: Flood::new(),
-        }
+            ids: store.buf(volume, AIR)?,
+            tops: store.buf(SIDE * SIDE, NO_TOP)?,
+            emitters: Indices::made_in(store, volume)?,
+            flood: Flood::made_in(store)?,
+        })
     }
 
     pub fn centre(&self) -> ChunkPos {
@@ -478,13 +555,13 @@ pub struct ActorLight {
 /// The box around one actor's body, laid from the chunks and column tops it meets as a chunk's
 /// neighbourhood is, and lit twice: by the sky and the blocks for the light its body stands in, and
 /// by its carried point light alone for the grid around its eye. Made once a worker, and reused.
-pub struct ActorBox {
+pub struct ActorBox<S: Store = Heap> {
     origin: VoxelPos,
-    ids: Vec<MorkBlockId>,
+    ids: S::Buf<MorkBlockId>,
     /// Column tops by `x + ACTOR_BOX_SIDE * z`.
-    tops: Vec<i32>,
-    sources: Vec<u32>,
-    flood: Flood<ACTOR_BOX_SIDE>,
+    tops: S::Buf<i32>,
+    sources: Indices<S>,
+    flood: Flood<ACTOR_BOX_SIDE, S>,
 }
 
 impl Default for ActorBox {
@@ -495,14 +572,20 @@ impl Default for ActorBox {
 
 impl ActorBox {
     pub fn new() -> Self {
-        let volume = Flood::<ACTOR_BOX_SIDE>::VOLUME;
-        Self {
+        Self::made_in(&Heap).expect("the heap makes any buffer")
+    }
+}
+
+impl<S: Store> ActorBox<S> {
+    pub fn made_in(store: &S) -> Result<Self, Full> {
+        let volume = Flood::<ACTOR_BOX_SIDE, S>::VOLUME;
+        Ok(Self {
             origin: VoxelPos::new(0, 0, 0),
-            ids: vec![AIR; volume],
-            tops: vec![NO_TOP; ACTOR_BOX_SIDE * ACTOR_BOX_SIDE],
-            sources: Vec::with_capacity(volume),
-            flood: Flood::new(),
-        }
+            ids: store.buf(volume, AIR)?,
+            tops: store.buf(ACTOR_BOX_SIDE * ACTOR_BOX_SIDE, NO_TOP)?,
+            sources: Indices::made_in(store, volume)?,
+            flood: Flood::made_in(store)?,
+        })
     }
 
     /// Starts the box of `body` from the tops of the columns it meets, by `box_column` from the

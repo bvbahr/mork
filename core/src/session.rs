@@ -934,15 +934,26 @@ impl ApiSide {
 
     /// The block of the voxel at `index` of the slot's chunk; `None` while the slot holds none.
     pub fn chunk_block(&self, slot: u32, index: usize) -> Option<MorkBlockId> {
+        self.held_chunk(slot).map(|bytes| self.width.block(bytes, index))
+    }
+
+    /// The slot's chunk at the session's width; `None` while the slot holds none.
+    pub fn held_chunk(&self, slot: u32) -> Option<&[u8]> {
         let ticket = self.ticket(Task::Chunk(slot));
         let holds = ticket.handoff.load(Relaxed) == Handoff::Delivered as u32
             && self.state(Task::Chunk(slot)) == SlotState::Ready;
-        holds.then(|| {
-            // SAFETY: a delivered Ready slot's payload is a whole chunk at the session's width, which
-            // no worker writes until this side releases the slot.
-            let bytes = unsafe { std::slice::from_raw_parts(self.payload(slot), self.width.chunk_bytes()) };
-            self.width.block(bytes, index)
-        })
+        // SAFETY: a delivered Ready slot's payload is a whole chunk at the session's width, which no
+        // worker writes until this side releases the slot.
+        holds.then(|| unsafe { std::slice::from_raw_parts(self.payload(slot), self.width.chunk_bytes()) })
+    }
+
+    /// A column record's tops, read on this thread.
+    ///
+    /// # Safety
+    /// No job writes the record while the reference lives: none is out for it.
+    pub unsafe fn held_tops(&self, column: u32) -> &ColumnTops {
+        // SAFETY: from the caller.
+        unsafe { &*self.tops(column) }
     }
 
     /// The actor light a delivered Ready light job found.

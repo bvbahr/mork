@@ -28,6 +28,7 @@
 #include "gpu.h"
 #include "kit_keys.h"
 #include "launch.h"
+#include "light_check.h"
 #include "measure.h"
 #include "mork_core.h"
 #include "mouse.h"
@@ -52,6 +53,12 @@ constexpr size_t SHOT_PATH_CAPACITY = 1024;
 constexpr size_t PROFILE_PATH_CAPACITY = 1024;
 constexpr size_t PROFILE_WHY_BYTES = 1024;
 #define DEFAULT_CRASH_LOG "mork-crash.log"
+/* What --check-darken scales a part's light by: half, which draws any lit level far below the sim's,
+   past the check's tolerance. */
+constexpr float CHECK_DARKENED = 0.5f;
+/* The most of a judged frame's pixels the check may skip, as too near a voxel's edge or on a side seen
+   edge-on, for the frame to pass: the shots skip under 6%, and a frame mostly skipped proves little. */
+constexpr uint32_t CHECK_MOST_SKIPPED_PERCENT = 10;
 
 static const char *state_name(MorkConnState state)
 {
@@ -131,6 +138,16 @@ static struct {
     /* When a shot from the eyes was first due but for a strike, in ms; 0 before. */
     uint64_t heard_ms;
     bool shot_failed;
+    /* A check run's light check (--check-light): its readback, and while `waiting`, the viewpoint whose
+       shot waits at it for a frame the core judges, with the frames it has waited and the time judging
+       them took. */
+    struct {
+        LightCheck readback;
+        bool waiting;
+        int32_t viewpoint;
+        uint32_t frames;
+        uint64_t judging_ns;
+    } check;
     bool core_failed;
     /* Whether the player asked for a profile, which the frame writes once it is counted. */
     bool profile_asked;
@@ -148,6 +165,14 @@ static struct {
     } debug;
 } app;
 
+/* How the world's pipelines for `part` are made: for a check run, writing the check's target, that
+   part's light darkened where --check-darken names it. */
+static LightCheckShading check_shading(CheckDarken part)
+{
+    bool darkened = app.options.check_darken == part;
+    return (LightCheckShading){ .on = app.options.check_light, .darken = darkened ? CHECK_DARKENED : 1.0f };
+}
+
 /* The world's target, terrain and camera, when this backend draws them (app.world), in the colours of
    the held content's blocks. False, after saying why, when it should and cannot. */
 static bool open_world(void)
@@ -159,9 +184,12 @@ static bool open_world(void)
     const MorkViewSettings *view = &app.settings.view;
     camera_path_init(&app.path, view);
     measure_init(&app.measure, view);
-    return world_target_init(&app.target, (int)view->render_width, (int)view->render_height)
-        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content)
-        && carried_init(&app.carried);
+    bool checked = app.options.check_light;
+    return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
+        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content,
+                        check_shading(CHECK_DARKEN_TERRAIN))
+        && carried_init(&app.carried)
+        && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
 /* The visit's content stage: holds the server's content in place of the client's, with the same
@@ -230,7 +258,7 @@ static void init(void)
     }
     if (crowd + remotes > 0
         && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content->actor_kind, remotes,
-                              &app.settings.view)) {
+                              &app.settings.view, check_shading(CHECK_DARKEN_ACTORS))) {
         app.actors_failed = true;
         sapp_quit();
         return;
@@ -394,11 +422,12 @@ static bool place_camera(const MorkView *view, int32_t *ended)
 /* Whether the visit keeps its session while the camera flies its path to the viewpoint shots asked for, as
    shown() waits for them: the actors are placed from the camera's eye by the session's pump, so a path flown
    on after the session ended would show every later viewpoint the actors where the last pump placed them
-   about the eye of that frame. A run that asks for no viewpoint shots ends its visit as before. */
+   about the eye of that frame; and a check run's light check judges each shot against the session's
+   world. A run that asks for no viewpoint shots ends its visit as before. */
 static bool stays_for_path(void)
 {
-    return app.options.viewpoint_shots_dir != nullptr && app.settings.session.actors > 0
-        && !camera_path_done(&app.path);
+    return app.options.viewpoint_shots_dir != nullptr && (app.settings.session.actors > 0 || app.options.check_light)
+        && (!camera_path_done(&app.path) || app.check.waiting);
 }
 
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. With the
@@ -683,6 +712,99 @@ static bool save_viewpoint_shot(int32_t viewpoint)
     return true;
 }
 
+/* In a check run, keeps the camera at the viewpoint whose hold ended with this frame, `ended`, or -1,
+   until the light check has judged a frame of it (check_frame). */
+static void check_wait(int32_t ended)
+{
+    if (ended < 0 || !app.options.check_light) {
+        return;
+    }
+    app.check.waiting = true;
+    app.check.viewpoint = ended;
+    app.check.frames = 0;
+    app.check.judging_ns = 0;
+    camera_path_keep(&app.path, true, now_ms());
+}
+
+/* Why a judged frame fails its viewpoint, or null when it passes: a pixel drawn darker than the sim; or
+   a frame that proves too little to pass, judging none of its pixels, more than CHECK_MOST_SKIPPED_PERCENT
+   of them skipped, or any in a chunk the client does not hold, which a settled frame never draws. */
+static const char *check_failure(const MorkLightCheck *judged)
+{
+    uint32_t samples = judged->judged + judged->skipped + judged->outside;
+    if (judged->darker > 0) {
+        return "a pixel drawn darker than the sim";
+    }
+    if (judged->judged == 0) {
+        return "no pixel judged";
+    }
+    if ((uint64_t)judged->skipped * 100 > (uint64_t)samples * CHECK_MOST_SKIPPED_PERCENT) {
+        return "too many pixels skipped";
+    }
+    if (judged->outside > 0) {
+        return "a pixel in a chunk not held";
+    }
+    return nullptr;
+}
+
+/* In a check run waiting at a viewpoint, once the world's pass has ended: has the core judge the
+   frame just drawn of `view`, when the view says it is settled. Returns the viewpoint once a frame of
+   it is judged, or once it has waited content's frames for one, whose shot is then due; -1 while it
+   waits. A frame that fails (check_failure), a viewpoint no frame of which was judged, or a check that
+   could not run fails the run. */
+static int32_t check_frame(MorkCore *core, const MorkView *view)
+{
+    if (!app.check.waiting) {
+        return -1;
+    }
+    uint64_t start = now_ns();
+    MorkLightCheck judged = {};
+    bool ran = true;
+    if (view->settled) {
+        MorkLightFrame frame = {
+            .eye = app.camera.eye,
+            .settle_epoch = view->settle_epoch,
+            .clock_tick = view->clock_tick,
+        };
+        ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.width, app.target.height,
+                                &frame, &judged);
+    }
+    app.check.judging_ns += now_ns() - start;
+    app.check.frames++;
+    if (ran && !judged.settled && app.check.frames < app.settings.view.check_settle_frames) {
+        return -1;
+    }
+    int32_t viewpoint = app.check.viewpoint;
+    const char *name = app.settings.view.viewpoints[viewpoint].name;
+    app.check.waiting = false;
+    camera_path_keep(&app.path, false, now_ms());
+    const char *failure = nullptr;
+    if (!ran) {
+        failure = "could not be judged";
+        printf("check: viewpoint %s %s\n", name, failure);
+    } else if (judged.unheld_carrier) {
+        failure = "a carried light's box not all held";
+        printf("check: viewpoint %s unjudged in %" PRIu32 " frames: %s\n", name, app.check.frames, failure);
+    } else if (!judged.settled) {
+        failure = "never settled";
+        printf("check: viewpoint %s %s in %" PRIu32 " frames\n", name, failure, app.check.frames);
+    } else {
+        failure = check_failure(&judged);
+        uint32_t samples = judged.judged + judged.skipped + judged.outside;
+        printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
+               " carried, %" PRIu32 " actors, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
+               " darker, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
+               " frames%s%s\n",
+               name, samples, judged.judged, judged.lit, judged.carried, judged.actors, judged.skipped,
+               judged.outside, judged.darker, (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
+               judged.worst_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames,
+               failure != nullptr ? ": fails, " : "", failure != nullptr ? failure : "");
+    }
+    app.shot_failed = app.shot_failed || failure != nullptr;
+    fflush(stdout);
+    return viewpoint;
+}
+
 /* Saves the UI's screen as the command line's click presses one of its buttons, named for the stage
    it shows: the frame the click lands on is one its window has stood still for. */
 static bool save_ui_shot(void)
@@ -757,7 +879,7 @@ static bool shown(void)
         return ui_window_settled(&app.ui);
     }
     bool viewpoints_flown = app.options.viewpoint_shots_dir == nullptr || !app.world || !app.visit.ok
-                         || camera_path_done(&app.path);
+                         || (camera_path_done(&app.path) && !app.check.waiting);
     return visit_done(&app.visit) && viewpoints_flown && ui_window_settled(&app.ui);
 }
 
@@ -1043,6 +1165,7 @@ static void frame(void)
         app.core_failed = true;
         sapp_request_quit();
     }
+    check_wait(viewpoint_ended);
     if (app.world) {
         visit_look_from(&app.visit, app.camera.eye.chunk);
     }
@@ -1088,7 +1211,9 @@ static void frame(void)
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
 
-    take_shots(viewpoint_ended);
+    /* A check run shoots a viewpoint once its light check has judged a frame of it. The readback, which
+       waits for the GPU, falls in the frame's timing: a check run is no measurement. */
+    take_shots(app.options.check_light ? check_frame(core, view) : viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
@@ -1127,6 +1252,7 @@ static void cleanup(void)
     }
     ui_window_close(&app.ui);
     terrain_shutdown(&app.terrain);
+    light_check_shutdown(&app.check.readback);
     sg_shutdown();
     /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. A
        client whose content did not load did not start either. */

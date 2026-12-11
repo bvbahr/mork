@@ -31,7 +31,11 @@ pub fn idle_cache() -> &'static CStr {
     &FOLDER
 }
 
-/// The config of a core on the test content, as the idle player with the shared cache.
+/// The pixels the tests' cores are started to check: a few, as the check's arguments are what they test.
+pub const CHECK_PIXELS: u32 = 4;
+
+/// The config of a core on the test content, as the idle player with the shared cache, started to
+/// check `CHECK_PIXELS` by a light curve.
 pub fn config() -> MorkConfig {
     let client = ClientContent::load(&content_folder()).expect("the test content loads");
     MorkConfig {
@@ -47,5 +51,7 @@ pub fn config() -> MorkConfig {
         pump: client.pump,
         profiling: client.profiling,
         content_cache_entries: client.content_cache_entries,
+        check_pixels: CHECK_PIXELS,
+        check_light_exponent: 1.5,
     }
 }

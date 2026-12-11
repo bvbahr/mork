@@ -5,6 +5,7 @@
 
 #include "camera.h"
 #include "carried.h"
+#include "light_check.h"
 #include "sky.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
@@ -86,9 +87,10 @@ typedef struct TerrainRenderer {
 bool terrain_supported(void);
 
 /* Makes room on the GPU for a session's `page_count` pages, drawn as `view` says in the colours of
-   `content`'s blocks. False, after saying why on stderr, when the GPU cannot hold them or refuses. */
+   `content`'s blocks, and as `check` says for the light check. False, after saying why on stderr,
+   when the GPU cannot hold them or refuses. */
 bool terrain_init(TerrainRenderer *renderer, uint32_t page_count, const MorkViewSettings *view,
-                  const MorkContent *content);
+                  const MorkContent *content, LightCheckShading check);
 /* Colours the world in `content`'s blocks from now on, as once the client holds a server's content. */
 void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content);
 void terrain_shutdown(TerrainRenderer *renderer);

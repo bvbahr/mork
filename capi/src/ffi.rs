@@ -52,7 +52,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
-use mork_core::replica::MorkViewDistance;
+use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::ChunkPos;
 
@@ -1427,6 +1427,37 @@ pub unsafe extern "C" fn mork_core_light_slots(core: *mut MorkCore, out: *mut Mo
 pub unsafe extern "C" fn mork_core_light_slots_taken(core: *mut MorkCore, through: u64) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, |api| api.light_slots_taken(through)) }
+}
+
+/// The never-darker check (slice/night DESIGN part 5): judges `count` pixels of a check run's picture
+/// of `frame`, each the light its colour is built from and the point it shows, against the sim's
+/// light there, and stores what it found in `out`. A frame not drawn from a settled view, or drawn at
+/// another epoch than the replica's now, is not judged: `out` says it was not settled.
+/// `MorkResult_BadArgument` for a null `frame` or `out`, a null `samples` with `count > 0`, more
+/// pixels than `MorkConfig::check_pixels`, a core started without them, or a sample whose brightness
+/// is not within 0 to 1 or whose point is not finite or lies past the view distance;
+/// `MorkResult_BadState` while no connected session's world is held. Either leaves `out` untouched.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `frame` null or valid for a read;
+/// `samples` null or valid for `count` reads; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_check_light(
+    core: *mut MorkCore,
+    frame: *const MorkLightFrame,
+    samples: *const MorkLightSample,
+    count: u32,
+    out: *mut MorkLightCheck,
+) -> MorkResult {
+    if frame.is_null() || out.is_null() || (samples.is_null() && count > 0) {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees `frame` is valid for a read and `samples` for `count`.
+    let (frame, samples) =
+        unsafe { (&*frame, if count == 0 { &[][..] } else { std::slice::from_raw_parts(samples, count as usize) }) };
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.check_light(frame, samples))) }
 }
 
 /// Counts `nanos` for the timing whose `MorkTiming` code is `timing`. Only the client's own timings
