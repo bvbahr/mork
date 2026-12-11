@@ -11,6 +11,7 @@ read_if:
 refs:
   - core/src/world/light.rs#perceived
   - core/src/world/mesh.rs#every_face_is_drawn_once_and_no_darker_than_the_sim_in_front_of_it
+  - core/src/replica/check.rs#LightCheck
 ---
 
 # D-DN5S2O3ILYK6OQWP Light: skylight from an authority-owned column height summary, a sim light model in the core, and rendering never darker than the sim
@@ -21,7 +22,7 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 ## Decision
 - Sky light comes from a versioned per-column height summary that only the authority edits and every replica applies; block light floods within chunks with a cap.
 - The core carries a sim light model that answers how lit a point is, flashlight cones included, for server perception.
-- Rendering may show a point brighter than the sim, never darker, and a check compares them in every scene.
+- Rendering may show a point brighter than the sim, never darker, and a check compares them in every scene a check run shoots.
 - Night is black where neither sky light nor a light source reaches (D-XYRAJCMSOPZD7246) and moonlit blue under open sky.
 
 ## Why
@@ -32,5 +33,5 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 
 ## Consequences
 - Every light change touches the core model, the shader and the check together.
-- The check runs on every GPU we measure on; a driver that renders darker fails it. Until a GPU check returns, a core test holds each face's corner levels to the sim's in front of it (the spike's GPU check and column-delta encoding are at commit 06f11ca).
+- The check is the GPU's, in check runs only, on every GPU we measure on and drawn in software in CI; a shader or driver that darkens the light factor it judges fails it, while what a standing run draws without the check rests on a product the check does not judge (D-YFHP4XFISQ2KNXGW, which says what is and is not judged). A core test also holds each face's corner levels to the sim's in front of it.
 - Unloading came with D-KFVSEX4SLQPSYIIH, and coarse far meshes left occlusion culling unneeded (D-ZNEPML7YU2PGJMU4); the light cost of far terrain is not measured.

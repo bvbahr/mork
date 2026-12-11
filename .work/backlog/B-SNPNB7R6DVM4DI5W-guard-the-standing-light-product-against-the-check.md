@@ -2,7 +2,7 @@
 created: 2026-12-11
 ---
 
-# B-SNPNB7R6DVM4DI5W Guard the standing light product against the check run's
+# B-SNPNB7R6DVM4DI5W Guard the standing light product against the one check runs judge
 
 ## Why
 D-YFHP4XFISQ2KNXGW: a check run builds a pixel's colour from the light factor apart, a standing run from one fused product, so a fault in the standing `lit_surface` alone (an edit, or a driver miscompiling it) passes every check. A guard would shoot one viewpoint in a check run and in a standing run and hold the two colour shots to each other within rounding, so the product players see is tied to the one the check judges.

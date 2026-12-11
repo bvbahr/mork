@@ -1,11 +1,13 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-11
 read_if:
   - you add or change a check run or its viewpoints
   - a check run fails as unsettled or for too few pixels
 refs:
   - client/src/window_main.c#check_failure
+  - client/src/window_main.c#CHECK_MOST_SKIPPED_PERCENT
   - core/src/replica.rs#settled
   - scripts/frames.sh#frames_checked
 ---
@@ -17,7 +19,7 @@ The check's oracle is computed afresh from the replica, so it must judge a frame
 
 ## Decision
 - A check run holds the camera at each viewpoint until a settled frame is judged, up to content's `camera.check_settle_frames`, and shoots that frame.
-- A viewpoint never judged, a frame judging no pixel, one skipping over a tenth of its pixels or reaching outside what is held, fails the run; so does a set judging none of the lit, carried or actor pixels it is made to show.
+- A viewpoint never judged, or left unjudged because a carried light's box was not all held, a frame judging no pixel, one skipping over a tenth of its pixels or reaching outside what is held, fails the run; so does a set judging none of the lit, carried or actor pixels it is made to show.
 
 ## Why
 - Judging only settled frames makes a failure mean darker, never late: an edit or a carrier's step between drawing and readback leaves the frame unjudged instead of failing or passing it.
