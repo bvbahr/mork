@@ -12,17 +12,18 @@
 //! - A function taking a `MorkCore*` goes through `enter` (or `live_core`): a null, stale or
 //!   shut-down handle is an error without being dereferenced, and so is a call from a thread
 //!   other than init's, which a flag of the thread tells and nothing in the block.
-//! - A function that takes or fills a struct the header lays out and takes no handle asks `agreed`
-//!   first: until `mork_core_check_digest` has agreed, it is `MorkResult_DigestMismatch` without a
-//!   struct being read or written. A handle comes only from init, which asks it, so the handle's
-//!   check covers the rest.
+//! - No struct or enum the header lays out is read or written through a pointer before the digest
+//!   is known to agree. A function that takes no handle asks `agreed` first: until
+//!   `mork_core_check_digest` has agreed, it is `MorkResult_DigestMismatch`. A function that takes
+//!   one touches them only inside `enter`, as a handle comes only from init, which asks `agreed`.
 //! - Everything from C is validated before Rust believes it: pointers for null, strings for UTF-8,
 //!   integers for range. Enums never come in from C, as a value Rust's types forbid is undefined
 //!   behaviour, and no `bool` crosses the API either way: a flag is a `u8`, 0 or 1, and any other
 //!   value from C is refused.
 //! - An out-param is written only on success, mostly by `deliver`, so a call that fails leaves it
 //!   as it was. The exceptions are `why` and the content calls' `decline`, which say why a call
-//!   failed: a call that takes one writes it on every return.
+//!   failed: a call that takes one writes it on every return, but for `decline`, a header enum, on
+//!   a refused handle's.
 //! - Nothing allocated by Rust is handed over: what the client reads through a pointer it is given,
 //!   the view, the content, a chunk, the terrain or the actors, is borrowed from a block the client
 //!   lent, and how long it lives is in its function's doc comment.
@@ -274,7 +275,8 @@ unsafe fn assets_arg<'a>(text: *const c_char) -> Result<Option<&'a Path>, MorkRe
 
 /// Says why a content call failed: `text` to `why`, as `explain` writes it, and to `decline`, when
 /// not null, `said`: whether the failure is a reason to decline a join. Each content call writes
-/// both on every return, `MorkDecline_None` and empty first.
+/// both on every return once its handle is checked, `MorkDecline_None` and empty first, and `why`
+/// on a refused handle's too.
 ///
 /// # Safety
 /// `why` as `explain`'s; `decline` null or valid for a write.
@@ -660,15 +662,19 @@ pub unsafe extern "C" fn mork_core_session_footprint(
     out: *mut MorkFootprint,
 ) -> MorkResult {
     panic_hook::install();
-    // SAFETY: the caller guarantees validity.
-    let (Some(spec), Some(announcement)) = (unsafe { spec.as_ref() }, unsafe { announcement.as_ref() }) else {
-        return MorkResult::BadArgument;
-    };
     if out.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
-    unsafe { enter(core, |api| deliver(out, api.session_footprint(spec, announcement))) }
+    // SAFETY: the caller guarantees the handle, `spec` and `announcement` null or valid, and `out`
+    // is valid for a write.
+    unsafe {
+        enter(core, |api| {
+            let (Some(spec), Some(announcement)) = (spec.as_ref(), announcement.as_ref()) else {
+                return MorkResult::BadArgument;
+            };
+            deliver(out, api.session_footprint(spec, announcement))
+        })
+    }
 }
 
 /// Writes the user's cache folder to `out`, NUL-terminated: the folder the system names for mork's
@@ -778,8 +784,9 @@ pub unsafe extern "C" fn mork_core_content_seed(
 /// measures the content without its actor kinds. An entry of `identity` missing from the cache, or
 /// no longer its key, is `MorkResult_BadContent` and `MorkDecline_None`; content whose block is past
 /// the client's `content_block_budget_kib` is `MorkResult_BadContent`. `why` is written as
-/// `mork_core_content_seed` writes it, and `decline`, when not null, on every return: whether the
-/// failure is a reason to decline the join at hand, `MorkDecline_None` when it is not.
+/// `mork_core_content_seed` writes it, and `decline`, when not null, on every return but a refused
+/// handle's: whether the failure is a reason to decline the join at hand, `MorkDecline_None` when it
+/// is not.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `content_dir` and `assets_dir` null or
@@ -799,19 +806,18 @@ pub unsafe extern "C" fn mork_core_content_footprint(
 ) -> MorkResult {
     panic_hook::install();
     // SAFETY: from the caller.
-    unsafe { report(why, why_len, decline, MorkDecline::None, "") };
-    // SAFETY: the caller promises null or NUL-terminated strings.
-    let (Some(content_dir), Ok(assets_dir)) = (unsafe { path_arg(content_dir) }, unsafe { assets_arg(assets_dir) })
-    else {
-        return MorkResult::BadArgument;
-    };
-    if out.is_null() || !cache_why(why, why_len) {
-        return MorkResult::BadArgument;
-    }
+    unsafe { explain(why, why_len, "") };
     let mut notes = CacheNotes::default();
-    // SAFETY: the caller guarantees the handle, `out`, `decline` and `why`.
+    // SAFETY: the caller guarantees the handle, the strings, `out`, `decline` and `why`.
     unsafe {
         enter(core, |api| {
+            report(why, why_len, decline, MorkDecline::None, "");
+            let (Some(content_dir), Ok(assets_dir)) = (path_arg(content_dir), assets_arg(assets_dir)) else {
+                return MorkResult::BadArgument;
+            };
+            if out.is_null() || !cache_why(why, why_len) {
+                return MorkResult::BadArgument;
+            }
             let measured = api.content_footprint(identity, content_dir, assets_dir, &mut notes);
             match measured {
                 Ok(footprint) => {
@@ -850,22 +856,21 @@ pub unsafe extern "C" fn mork_core_content_load(
 ) -> MorkResult {
     panic_hook::install();
     // SAFETY: from the caller.
-    unsafe { report(why, why_len, decline, MorkDecline::None, "") };
-    // SAFETY: the caller promises null or NUL-terminated strings.
-    let (Some(content_dir), Ok(assets_dir)) = (unsafe { path_arg(content_dir) }, unsafe { assets_arg(assets_dir) })
-    else {
-        return MorkResult::BadArgument;
-    };
-    if !cache_why(why, why_len) {
-        return MorkResult::BadArgument;
-    }
-    if block.is_null() {
-        return MorkResult::BadBlock;
-    }
+    unsafe { explain(why, why_len, "") };
     let mut notes = CacheNotes::default();
-    // SAFETY: the caller guarantees the handle and the block.
+    // SAFETY: the caller guarantees the handle, the block, the strings, `decline` and `why`.
     unsafe {
         enter(core, |api| {
+            report(why, why_len, decline, MorkDecline::None, "");
+            let (Some(content_dir), Ok(assets_dir)) = (path_arg(content_dir), assets_arg(assets_dir)) else {
+                return MorkResult::BadArgument;
+            };
+            if !cache_why(why, why_len) {
+                return MorkResult::BadArgument;
+            }
+            if block.is_null() {
+                return MorkResult::BadBlock;
+            }
             let loaded = api.load_content(block.cast(), len, identity, content_dir, assets_dir, &mut notes);
             match loaded {
                 Ok(()) => {
@@ -964,15 +969,18 @@ pub unsafe extern "C" fn mork_core_actor_spawn(
     heading: f32,
     out: *mut MorkActorHandle,
 ) -> MorkResult {
-    // SAFETY: the caller guarantees validity.
-    let Some(at) = (unsafe { at.as_ref() }) else {
-        return MorkResult::BadArgument;
-    };
     if out.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
-    unsafe { with_actors(core, |actors| deliver(out, actors.spawn(kind, seed, *at, heading))) }
+    // SAFETY: the caller guarantees the handle and `at` null or valid, and `out` is valid for a write.
+    unsafe {
+        with_actors(core, |actors| {
+            let Some(at) = at.as_ref() else {
+                return MorkResult::BadArgument;
+            };
+            deliver(out, actors.spawn(kind, seed, *at, heading))
+        })
+    }
 }
 
 /// Removes the actor; `MorkResult_StaleHandle` when it is already gone.
@@ -1076,12 +1084,15 @@ pub unsafe extern "C" fn mork_core_actors_pump(
     camera: *const MorkPosition,
     first_person: *const MorkFirstPersonEye,
 ) -> MorkResult {
-    // SAFETY: the caller guarantees validity.
-    let (Some(camera), eye) = (unsafe { camera.as_ref() }, unsafe { first_person.as_ref() }) else {
-        return MorkResult::BadArgument;
-    };
-    // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.pump_actors(dt, *camera, eye.copied())) }
+    // SAFETY: the caller guarantees the handle, and `camera` and `first_person` null or valid.
+    unsafe {
+        enter(core, |api| {
+            let Some(camera) = camera.as_ref() else {
+                return MorkResult::BadArgument;
+            };
+            api.pump_actors(dt, *camera, first_person.as_ref().copied())
+        })
+    }
 }
 
 /// The last pumped frame of the actors, stored in `out`. Its arrays are borrowed from the session
@@ -1178,15 +1189,18 @@ pub unsafe extern "C" fn mork_core_session_begin(
     spec: *const MorkSessionSpec,
 ) -> MorkResult {
     panic_hook::install();
-    // SAFETY: the caller guarantees validity.
-    let Some(spec) = (unsafe { spec.as_ref() }) else {
-        return MorkResult::BadArgument;
-    };
     if block.is_null() {
         return MorkResult::BadBlock;
     }
-    // SAFETY: the caller guarantees the handle and the block.
-    unsafe { enter(core, |api| api.begin_session(block.cast(), len, spec)) }
+    // SAFETY: the caller guarantees the handle, the block, and `spec` null or valid.
+    unsafe {
+        enter(core, |api| {
+            let Some(spec) = spec.as_ref() else {
+                return MorkResult::BadArgument;
+            };
+            api.begin_session(block.cast(), len, spec)
+        })
+    }
 }
 
 /// Starts giving the session's block back and returns at once. The block is the client's again
@@ -1296,17 +1310,19 @@ pub unsafe extern "C" fn mork_core_send_input(
     if seq.is_null() {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees `build` is null or valid.
-    let build = match unsafe { build.as_ref() }.map(MorkBuild::checked) {
-        Some(None) => return MorkResult::BadArgument,
-        Some(build) => build,
-        None => None,
-    };
-    // SAFETY: the caller guarantees `hand` is null or valid.
-    let hand = unsafe { hand.as_ref() }.copied();
     let input = MoveInput { forward, strafe, yaw, pitch, jump };
-    // SAFETY: the caller guarantees the handle, and `seq` is valid for a write.
-    unsafe { enter(core, |api| deliver(seq, api.send_input(tick, input, hand, build))) }
+    // SAFETY: the caller guarantees the handle, `hand` and `build` null or valid, and `seq` is valid
+    // for a write. `build` is read only once the handle is checked (the checklist above).
+    unsafe {
+        enter(core, |api| {
+            let build = match build.as_ref().map(MorkBuild::checked) {
+                Some(None) => return MorkResult::BadArgument,
+                Some(build) => build,
+                None => None,
+            };
+            deliver(seq, api.send_input(tick, input, hand.as_ref().copied(), build))
+        })
+    }
 }
 
 /// What the player aims at looking along `direction[0..3]` (of any length but none, else

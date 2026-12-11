@@ -5,6 +5,8 @@
 // The calls are the C API's, and C passes raw pointers.
 #![allow(unsafe_code)]
 
+mod common;
+
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
@@ -43,8 +45,7 @@ use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, MorkRemoteEasing,
-    SharedContent,
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, SharedContent,
 };
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
@@ -60,6 +61,8 @@ use mork_test_support::Scratch;
 use mork_test_support::wall::{HANG_GUARD, HangGuard};
 use tokio::runtime::{Builder, Runtime};
 
+use crate::common::{config, content_folder};
+
 /// What an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: usize = 0x05e4_71e1;
 
@@ -73,21 +76,6 @@ fn text_of(text: &[c_char]) -> String {
 /// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(shared())
-}
-
-/// The test content pack under the local files every set has (common.libsonnet), which the core's
-/// mechanisms are tested on.
-fn content_folder() -> std::path::PathBuf {
-    mork_test_support::content::compiled("test")
-}
-
-/// The player of the tests that join no server: a key in the target's temporary folder, made by
-/// the first run and read by the next, which no pin is ever written beside.
-fn idle_player() -> &'static CStr {
-    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
-        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-idle-player")).expect("no NUL in a path")
-    });
-    &FOLDER
 }
 
 /// A player of their own for a test that joins a server: a key, and the pins it is asked to
@@ -105,37 +93,10 @@ impl Player {
     }
 }
 
-/// The content cache of the cores of the tests: a folder in the target's temporary folder, which
-/// the tests' processes share, as the cache is made to be shared.
-fn idle_cache() -> &'static CStr {
-    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
-        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-cache")).expect("no NUL in a path")
-    });
-    &FOLDER
-}
-
 /// Has the core agree this test's digest, as a client does first: the calls that take or fill a
 /// struct the header lays out and take no handle are refused until it has (`digest_gate.rs`).
 fn agree() {
     assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok, "the test's digest is the core's");
-}
-
-fn config() -> MorkConfig {
-    let client = ClientContent::load(&content_folder()).expect("the test content loads");
-    MorkConfig {
-        net_threads: 1,
-        worker_threads: 1,
-        link_latency_ms: 0,
-        link_loss_permille: 0,
-        link_seed: 0,
-        crash_log_path: null(),
-        player_dir: idle_player().as_ptr(),
-        cache_dir: idle_cache().as_ptr(),
-        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
-        pump: client.pump,
-        profiling: client.profiling,
-        content_cache_entries: client.content_cache_entries,
-    }
 }
 
 /// The test content's shared content, loaded once.

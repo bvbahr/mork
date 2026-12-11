@@ -1,13 +1,15 @@
 //! The digest gate, in a process where nothing has agreed a digest yet: a binary of its own, as
-//! `c_api.rs`'s tests agree theirs and an agreement holds for the rest of the process.
+//! `c_api.rs`'s tests agree theirs and an agreement holds for the rest of the process. It holds
+//! this one test and no other: under `cargo test` a second would share the process, and the first
+//! to agree would open the gate for both.
 
 // The calls are the C API's, and C passes raw pointers.
 #![allow(unsafe_code)]
 
-use std::ffi::{CString, c_void};
+mod common;
+
+use std::ffi::{CString, c_char, c_void};
 use std::mem::MaybeUninit;
-use std::path::Path;
-use std::ptr::{null, null_mut};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{MORK_API_DIGEST, MorkConfig, MorkCore, MorkFootprint, MorkResult};
@@ -16,7 +18,8 @@ use mork_capi::{
     mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{ClientContent, Local};
+
+use crate::common::{config, content_folder};
 
 /// What every byte of an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: u8 = 0x5e;
@@ -36,42 +39,31 @@ fn unwritten<T>(value: &MaybeUninit<T>) -> bool {
     bytes.iter().all(|&byte| byte == SENTINEL)
 }
 
-/// A config the core runs: the test content's, so that the calls are refused for the gate alone.
-fn config(content: &Path) -> MorkConfig {
-    let client = ClientContent::load(content).expect("the test content loads");
-    MorkConfig {
-        net_threads: 1,
-        worker_threads: 1,
-        link_latency_ms: 0,
-        link_loss_permille: 0,
-        link_seed: 0,
-        crash_log_path: null(),
-        player_dir: null(),
-        cache_dir: null(),
-        remote_easing: client.world.remote_easing,
-        pump: client.pump,
-        profiling: client.profiling,
-        content_cache_entries: client.content_cache_entries,
-    }
+/// A reason's buffer of stale bytes, NUL-terminated at its end, so that only a call that writes
+/// it empty leaves a NUL first.
+fn stale_why() -> [c_char; 64] {
+    let mut why = [b'?'.cast_signed(); 64];
+    why[63] = 0;
+    why
 }
 
 /// Each call that takes or fills a struct the header lays out and takes no handle, with arguments
 /// it accepts but for init's block, which is too small: its name, its result, and whether it left
-/// its out-params as they were, a reason it was given written empty.
+/// its out-params as they were, the reason it was given written empty.
 fn handle_less_calls(content: &CString, config: &MorkConfig) -> Vec<(&'static str, MorkResult, bool)> {
-    let mut why = [b'?'.cast_signed(); 64];
-    why[63] = 0;
-    let why_len = why.len();
     let at = MorkPosition { chunk: [0, 0, 0], offset: [7.5, 0.0, 0.25] };
     let mut calls = Vec::new();
 
     let mut settings = untouched::<MorkSettings>();
+    let mut why = stale_why();
     // SAFETY: a NUL-terminated folder, and out-params valid for writes of their sizes.
-    let result = unsafe { mork_core_load_settings(content.as_ptr(), settings.as_mut_ptr(), why.as_mut_ptr(), why_len) };
+    let result =
+        unsafe { mork_core_load_settings(content.as_ptr(), settings.as_mut_ptr(), why.as_mut_ptr(), why.len()) };
     calls.push(("load_settings", result, unwritten(&settings) && why[0] == 0));
 
     let mut ui = untouched::<MorkUiSettings>();
     let mut script = untouched::<[u8; MORK_UI_SCRIPT_BYTES]>();
+    let mut why = stale_why();
     // SAFETY: as above, and the script holds `MORK_UI_SCRIPT_BYTES`.
     let result = unsafe {
         mork_core_load_ui(
@@ -80,7 +72,7 @@ fn handle_less_calls(content: &CString, config: &MorkConfig) -> Vec<(&'static st
             script.as_mut_ptr().cast::<u8>(),
             MORK_UI_SCRIPT_BYTES,
             why.as_mut_ptr(),
-            why_len,
+            why.len(),
         )
     };
     calls.push(("load_ui", result, unwritten(&ui) && unwritten(&script) && why[0] == 0));
@@ -92,18 +84,19 @@ fn handle_less_calls(content: &CString, config: &MorkConfig) -> Vec<(&'static st
 
     let mut block = [0u64; 8];
     let mut core = untouched::<*mut MorkCore>();
-    // SAFETY: a live block of its size, a valid config, and a null `why` asks for no reason.
+    let mut why = stale_why();
+    // SAFETY: a live block of its size, a valid config, and out-params valid for writes of their sizes.
     let result = unsafe {
         mork_core_init(
             block.as_mut_ptr().cast::<c_void>(),
             size_of_val(&block),
             config,
             core.as_mut_ptr(),
-            null_mut(),
-            0,
+            why.as_mut_ptr(),
+            why.len(),
         )
     };
-    calls.push(("init", result, unwritten(&core)));
+    calls.push(("init", result, unwritten(&core) && why[0] == 0));
 
     let mut moved = untouched::<MorkPosition>();
     // SAFETY: a valid position and out-param.
@@ -136,9 +129,8 @@ fn assert_running(content: &CString, config: &MorkConfig, when: &str) {
 
 #[test]
 fn the_calls_without_a_handle_are_refused_until_the_digest_is_agreed() {
-    let folder = mork_test_support::content::compiled("test");
-    let content = CString::new(folder.to_str().expect("a UTF-8 path")).expect("no NUL in a path");
-    let config = config(&folder);
+    let content = CString::new(content_folder().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
+    let config = config();
 
     assert_refused(&content, &config, "before any check");
     assert_eq!(mork_core_check_digest(MORK_API_DIGEST.wrapping_add(1)), MorkResult::DigestMismatch);
