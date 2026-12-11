@@ -1,11 +1,10 @@
 ---
-phase: execute
+phase: finalize
 parent: U-LZQRHTQUBT7L3MAF
 owner:
   - BR
   - claude
 created: 2026-12-11
-awaiting: owner
 success_criteria:
   - A frame run on the reference machine with eight animated players in view (walking, striking, building) records actors CPU and GPU and the own body's fill, judged against D-CBCY4M2MH23FPM7A's frame and tick budgets, with machine, load and code recorded (D-RD4M4XKIL3AKTVZI)
   - The avatar slice's perf line written from it, with any breach named
@@ -30,7 +29,6 @@ Out: fixing a breach the run finds (a backlog item, or the owner's call on a bud
 - Adding parts changes the scenarios' setup (the stamps of its parts), so the store's baselines and anchor no longer match a run with them: the lead pins a new anchor once main carries it.
 
 ## Next
-Awaiting the owner: the frames question on drive-calls/2026-12-11-avatar (dert shelf), criterion 4, whether the eight players' figures stand though they span mostly the join and load. Merged to main; then the lead carries the perf line into slice/avatar, files the Harvest and pins a new scenarios anchor.
 
 ## Evidence
 - Final judged runs at e203c65394 (frame-eyes' player at a builder's own pitch), as a release bundle, clean, on the reference machine (other processes at most 1.3 % of its CPU): 20261211T095723Z-scenarios, 20261211T100301Z-scenarios and 20261211T100826Z-scenarios. Each failed on one budget only, the world scenario's viewer join (5.44, 5.37 and 5.46 s of 5 s), not the avatar's. The figures span each part's whole visit, so the p99s bound the bulk of its frames, not their tail. The two new parts, lowest to highest across the three:
@@ -58,14 +56,14 @@ Awaiting the owner: the frames question on drive-calls/2026-12-11-avatar (dert s
 - `env -u MORK_OUT mise run check` passes (24 s of 60) and `mise run test` passes (102 s of 120, on the loaded build host), at the final commit; `cargo test -p mork-harness` passes and scripts/measure-test.sh exits 0, the eyes' held, missing and ended shots among its cases.
 
 ## Harvest
-- [ ] process: slice/avatar's perf line — eight animated players on the reference machine at e203c65394, three judged runs (20261211T095723Z, 100301Z and 100826Z-scenarios, 2847–3111 frames each part): the typical frame with eight in view is within every frame, tick and memory budget of D-CBCY4M2MH23FPM7A, lowest to highest across both parts: GPU p99 7.2–8.6 ms of 14, actors' GPU 1.8–1.9 ms of 4 (the own striking arm included), main-thread frame p99 1.4–1.6 ms of 8, worst system 0.9–2.2 ms of 3, actors-pump p99 0.09–0.10 ms, server tick busy p99 0.78–0.88 ms of 8 (world scenario desk p95 6.9–7.4 ms), resident 128–131 MiB of 2 GiB, GPU memory not known on radeonsi; no avatar breach (each run's one breach is the world scenario's viewer join, 5.37–5.46 s of 5). The parts' own connect-to-playable, 18.8–22.4 s, is not judged: it is a 128 m load beside seven other joins, and the join budget is the world scenario's. Gaps: the p99s span each whole visit, mostly the join and load, bounding the bulk of the frames, not the tail of eight players standing in view (about 1–2 s in the world once playable); a join while players are in view is not measured; the own body in the eyes' frames is the striking arm, not the feet.
-- [ ] process: the lead pins a new scenarios anchor once main carries frame-players and frame-eyes, as the setup changed; frame-eyes frame.p99 and frame-players system.max each vary about 1.7× between runs, so a baseline comparison may flag them
-- [ ] perf: the avatar parts' frames once playable are a remainder of about 1–2 s, as the visit ends at the later of its ticks and playable; their figures are the join and load's, not eight players standing in view
-- [ ] backlog (perf): with seven headless players beside it the windowed client's frame interval p99 is 13–16 ms against 6.8 ms in frame-unsynced, though its own CPU frame and GPU stay low: the seats share the reference machine's CPU, so the parts' felt cadence is pessimistic; seats on another host would measure the client alone
-- [ ] backlog (perf): a measured window that tolerates edits (the view whole but for the chunks an edit touched), so that a part with builders reads its frames in the world, not across its join and load
-- [ ] learning: a measured window never opens while players build, as each edit leaves the view not whole; reading the whole visit instead is a stand-in that weighs the load far more than the world, not the window's equal
-- [ ] backlog (perf): the frame while a player joins with others in view is not measured: both parts' windowed client joins first and the seats load beside it, so no run judges a join into a scene of drawn players
-- [ ] learning: a builder looking down steeper than dig.c's -0.1 turns may stop building once it has dug through: at -0.2 turns it built once in each of 3 runs, at -0.18 it built 42, 1 and 42 times
+- [x] process: slice/avatar's perf line — eight animated players on the reference machine at e203c65394, three judged runs (20261211T095723Z, 100301Z and 100826Z-scenarios, 2847–3111 frames each part): the typical frame with eight in view is within every frame, tick and memory budget of D-CBCY4M2MH23FPM7A, lowest to highest across both parts: GPU p99 7.2–8.6 ms of 14, actors' GPU 1.8–1.9 ms of 4 (the own striking arm included), main-thread frame p99 1.4–1.6 ms of 8, worst system 0.9–2.2 ms of 3, actors-pump p99 0.09–0.10 ms, server tick busy p99 0.78–0.88 ms of 8 (world scenario desk p95 6.9–7.4 ms), resident 128–131 MiB of 2 GiB, GPU memory not known on radeonsi; no avatar breach (each run's one breach is the world scenario's viewer join, 5.37–5.46 s of 5). The parts' own connect-to-playable, 18.8–22.4 s, is not judged: it is a 128 m load beside seven other joins, and the join budget is the world scenario's. Gaps: the p99s span each whole visit, mostly the join and load, bounding the bulk of the frames, not the tail of eight players standing in view (about 1–2 s in the world once playable); a join while players are in view is not measured; the own body in the eyes' frames is the striking arm, not the feet. → slice/avatar's Evidence
+- [x] process: the lead pins a new scenarios anchor once main carries frame-players and frame-eyes, as the setup changed; frame-eyes frame.p99 and frame-players system.max each vary about 1.7× between runs, so a baseline comparison may flag them → a note in slice/test-shape's Log, whose step 6 pins the anchor
+- [x] perf: the avatar parts' frames once playable are a remainder of about 1–2 s, as the visit ends at the later of its ticks and playable; their figures are the join and load's, not eight players standing in view → a stated gap, accepted by the owner (frames = accept-gaps), carried by slice/avatar's perf line and B-DA4DK4U6PXFMSSZW
+- [x] backlog (perf): with seven headless players beside it the windowed client's frame interval p99 is 13–16 ms against 6.8 ms in frame-unsynced, though its own CPU frame and GPU stay low: the seats share the reference machine's CPU, so the parts' felt cadence is pessimistic; seats on another host would measure the client alone → B-N76FUYA3BOUDAMV3
+- [x] backlog (perf): a measured window that tolerates edits (the view whole but for the chunks an edit touched), so that a part with builders reads its frames in the world, not across its join and load → B-DA4DK4U6PXFMSSZW
+- [x] learning: a measured window never opens while players build, as each edit leaves the view not whole; reading the whole visit instead is a stand-in that weighs the load far more than the world, not the window's equal → L-IB7KYENKBAM3YMSW
+- [x] backlog (perf): the frame while a player joins with others in view is not measured: both parts' windowed client joins first and the seats load beside it, so no run judges a join into a scene of drawn players → B-6PXRH67DW35AI4PP
+- [x] learning: a builder looking down steeper than dig.c's -0.1 turns may stop building once it has dug through: at -0.2 turns it built once in each of 3 runs, at -0.18 it built 42, 1 and 42 times → L-UAXDMTRPDSF3CJYD
 
 ## Log
 - 2026-12-11 initialized
@@ -82,3 +80,6 @@ Awaiting the owner: the frames question on drive-calls/2026-12-11-avatar (dert s
 - 2026-12-11 owner (sheet avatar, feel): in-play-later
 - 2026-12-11 the owner's shots answer settles this task's third criterion and slice/avatar's fifth (shots judged by the owner); walk-down's settles the own body's band under the third (full body seen); feel holds the slice open as the owner's call, not a criterion; only the sheet's frames question (the fourth criterion) remains open
 - 2026-12-11 drive: merged after pi review and two re-checks; check passed, test passed (83 s, unmeasured); held on the frames question
+- 2026-12-11 owner (sheet avatar, frames): accept-gaps
+- 2026-12-11 the owner's frames answer settles this task's first criterion and slice/avatar's fourth: eight animated players hold the budgets, with the perf line's gaps stated (the figures span the whole visit, mostly the join and load; a join with players in view is not measured)
+- 2026-12-11 phase execute → finalize

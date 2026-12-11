@@ -1,0 +1,17 @@
+---
+date: 2026-12-11
+read_if:
+  - you set a scripted player's pitch for a run that builds
+  - you shoot the own body from the eyes while it builds
+refs:
+  - client/src/dig.c#SCRIPTED_PITCH_TURNS
+  - scripts/frame-players.sh
+---
+
+# L-UAXDMTRPDSF3CJYD A scripted builder looking down steeper than the scripted pitch may stop building once it has dug through
+
+## Observation
+A scripted builder that looks down steeper than the client's scripted pitch may stop building once it has dug through: at -0.2 turns it built once in each of 3 runs, at -0.18 it built 42, 1 and 42 times, and at the scripted -0.1 it built all visit in every run. That the steeper aim goes down the hole past the player's reach is inferred, not shown.
+
+## Why it matters
+A run that wants its builder to keep building, or a shot that wants the feet in view as well as the striking arm, cannot get both by steepening the pitch; a run that relies on builds should count them from the server's builds line rather than assume them.
