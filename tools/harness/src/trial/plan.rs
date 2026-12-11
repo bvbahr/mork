@@ -433,9 +433,14 @@ mod tests {
             assert!(!plan.scenario(part).is_empty(), "{}", part.name());
         }
         // The budgets' decision sets them; the edit drawn within frames is a bound the release build
-        // keeps, which the build profiles' decision says the measured world holds.
+        // keeps, which the build profiles' decision says the measured world holds; a walker held for
+        // its chunks is the stepping decision's stall.
         for budget in &plan.budgets {
-            let cites = if budget.kpi == "world.edit_drawn" { "D-RST3TMLDWCF77PJZ" } else { "D-CBCY4M2MH23FPM7A" };
+            let cites = match budget.kpi.as_str() {
+                "world.edit_drawn" => "D-RST3TMLDWCF77PJZ",
+                "world.steps_stalled" => "D-4CXQJOFPTWSCCYRH",
+                _ => "D-CBCY4M2MH23FPM7A",
+            };
             assert_eq!(budget.cites, cites, "{} cites the record that sets it", budget.kpi);
         }
     }
