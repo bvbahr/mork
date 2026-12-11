@@ -1192,8 +1192,8 @@ pub fn generation_work(stats: &ServerStats) -> String {
 /// That clock leaves out the sim's own waits, a load the generation threads had not finished when
 /// it fell due (`load_overruns`) and a tick skipped (`missed_ticks`). Both are wall-time bounds by
 /// nature, the load's deadline running on threads that share the cores with the scenario's own
-/// clients (B-LCRKFUSRH743OFQ5), so the measured run judges them, held to none (trials.json), and the
-/// suite does not (D-XZPKTZAKR3B25SHE). So is the wall clock of the tick's work: beside the
+/// clients, so the measured run judges them, held to none (trials.json), and the suite does not
+/// (D-XZPKTZAKR3B25SHE). So is the wall clock of the tick's work: beside the
 /// scenario's own clients it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6).
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
     let broken = tick_budget_broken(stats, tick_hz);

@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-08
 read_if:
   - you are naming a type, a function, a content key or a C API result

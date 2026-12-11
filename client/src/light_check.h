@@ -13,10 +13,10 @@
    What it judges is the light factor a stage passes on to the colour, not the colour: a stage that
    darkens the light before that fails, but one darkening what is built from it after (the albedo,
    the shading by facing and occlusion, the fog, the blit, the driver's colour path) passes, and the
-   darkening on purpose (`darken`) proves the readback and the judging, not that. Nor is the standing
-   run's own arithmetic judged: a check run builds its colour from the light factor apart, a run that
-   does not check from one fused product with no such factor (LIGHT_CHECK_GLSL), so a fault in the
-   standing `lit_surface` alone passes every check. The client reads back; the rule is the core's
+   darkening on purpose (`darken`) proves the readback and the judging, not that. Nor is the arithmetic
+   of a run that does not check judged: a check run builds its colour from the light factor apart, a
+   run that does not check from one fused product with no such factor (LIGHT_CHECK_GLSL), so a fault
+   in that run's `lit_surface` alone passes every check. The client reads back; the rule is the core's
    (D-WAITJHUJJGGWCIPM). */
 
 /* A pixel of the check's target as MorkLightSample lays it out: the light's brightest channel in

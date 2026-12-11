@@ -52,6 +52,7 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] process: the code cites "slice/night DESIGN part N" (capi/src/ffi.rs, capi/src/state.rs, core/src/replica.rs, core/src/replica/check.rs, client/src/light_check.h, scripts/darkened.sh, and older files), a document deleted at this slice's close; at close each cite goes to the decision that carries the part (D-YFHP4XFISQ2KNXGW, D-XDQ52J3CWCCNGQVL, D-DN5S2O3ILYK6OQWP, …) (review 37, finding 8)
 
 ## Log
 - 2026-12-10 initialized

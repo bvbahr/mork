@@ -95,7 +95,7 @@ Per trial, what is held steady and what the limit is:
   snapshots around the window (`Distribution::since`, new). Judged in the scenario, with the constants the
   world scenarios already use: tick `busy_cpu` p99 (`tick_p99_limit`) and the steady send rate to the busiest
   player (`STEADY_KBIT_LIMIT`). `missed_ticks` and `load_overruns` are wall-time bounds that a loaded host
-  breaks (B-LCRKFUSRH743OFQ5): a rung that breaks on them alone is **host-bound**, reported, never a limit.
+  breaks (D-XZPKTZAKR3B25SHE): a rung that breaks on them alone is **host-bound**, reported, never a limit.
   The scenario prints one verdict line (`trial: holds`, `breaks <kpi> ...`, `host-bound <counter> ...`) after
   its figures, and the join time of the rung's last player (`join_and_open`'s figure). The scripted clients
   share the machine with the server: the tick is judged on the sim thread's CPU, which their load does not

@@ -405,7 +405,7 @@ and use this walk for the rest; the call lists them with what is measured and wh
 
 ### Part 5. The never-darker check on the GPU, and the night's measures
 
-**The check** returns (B-3KNEWSGNVUHM32VD, pulled by criterion 5): in a check run, the world pass and the actors'
+**The check** returns (pulled by criterion 5; task/check, D-YFHP4XFISQ2KNXGW): in a check run, the world pass and the actors'
 pass also write, for each pixel, the brightest channel of its light factor before the face's shading and its
 camera-relative point to a second target; the client reads both back and hands them to the core
 (`mork_core_check_light`), which judges each point against the curve of `perceived` over the replica (the view
@@ -414,10 +414,10 @@ neighbourhood once per check, and returns the counts, the worst shortfall and it
 light factor the colour is built from, not a level carried beside it: a shader that darkens the light before it
 fails. What is built from it after (the albedo, the shading by facing and occlusion, `faces`, `occluded`, the actors'
 shares, the fog, the blit, the driver's colour path) is not judged, as the CPU test and the spike's check did not
-judge it; the darkening on purpose proves the readback and the judging, not that. Nor is a standing run's arithmetic
-judged: a check run builds the colour from the light factor apart, a run that does not check from one fused product
-with no such factor, so the check costs the standing frame nothing, and a fault in the standing product alone passes
-every check. The comparison is Rust's (D-WAITJHUJJGGWCIPM: the C client does the readback, the core the rule).
+judge it; the darkening on purpose proves the readback and the judging, not that. Nor is the arithmetic of a run that does
+not check judged: a check run builds the colour from the light factor apart, a run that does not check from one fused
+product with no such factor, so the check costs the standing frame run nothing, and a fault in the fused product alone
+passes every check. The comparison is Rust's (D-WAITJHUJJGGWCIPM: the C client does the readback, the core the rule).
 Points within a hundredth of a voxel of an edge are skipped and counted, as the spike's were; a tolerance of float
 noise, a named constant.
 

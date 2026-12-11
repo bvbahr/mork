@@ -33,5 +33,5 @@ Cubic chunks bound what a client holds vertically, yet sky light depends on ever
 
 ## Consequences
 - Every light change touches the core model, the shader and the check together.
-- The check is the GPU's, in check runs only, on every GPU we measure on and drawn in software in CI; a shader or driver that darkens the light factor it judges fails it, while what a standing run draws without the check rests on a product the check does not judge (D-YFHP4XFISQ2KNXGW, which says what is and is not judged). A core test also holds each face's corner levels to the sim's in front of it.
+- The check is the GPU's, in check runs only, on every GPU we measure on and drawn in software in CI; a shader or driver that darkens the light factor it judges fails it, while what a run that does not check draws rests on a product the check does not judge (D-YFHP4XFISQ2KNXGW, which says what is and is not judged). A core test also holds each face's corner levels to the sim's in front of it.
 - Unloading came with D-KFVSEX4SLQPSYIIH, and coarse far meshes left occlusion culling unneeded (D-ZNEPML7YU2PGJMU4); the light cost of far terrain is not measured.

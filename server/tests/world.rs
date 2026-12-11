@@ -1110,7 +1110,7 @@ mod scenario {
 /// drawn again and the ground around every player held, and is read as the difference of the
 /// server's counters around it and judged by the budgets the measured run judges (trials.json):
 /// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
-/// counters, ticks missed and loads waited for, are what a loaded host breaks (B-LCRKFUSRH743OFQ5),
+/// counters, ticks missed and loads waited for, are what a loaded host breaks (D-XZPKTZAKR3B25SHE),
 /// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the
 /// test's to fail: a rung that breaks is a figure, and the test fails only on what makes the
 /// figures wrong. One rung a process, run by name through `scripts/world.sh`.
