@@ -31,7 +31,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   would say (the diff, the log, the files changed), and names the review's output: findings for a review, a verdict per
   finding for a verify, a verdict per recommendation for a check before the owner's sheet. A unit review's brief also
   carries its dispatched CI run's test times (Adding a test, item 5) and the diff of `server/tests/servers.txt`, and asks
-  whether each new entry's reason holds (Adding a test, below)
+  whether each new entry's reason holds (Adding a test, below). Every review brief also asks the reviewer to check each
+  claim against the files before it calls a finding carried out, to keep the output's stated format, and to propose
+  nothing it was not asked for, as a review model's first pass slips on all three (the lead's verification, or a second
+  round, still follows)
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
   `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
   times several agents, spends GitHub's API limit); its linux and windows jobs are the suite a merge needs (check and
