@@ -118,7 +118,8 @@ static const char *const TERRAIN_VS =
    carried through the stage cost terrain about 0.5 ms at p99 on the reference machine (task/day,
    measured); this draws the same picture without it. Occlusion and the face's share then scale the
    brightness by content's factors, which shade the face without changing the level; the light and
-   its hue are laid on by `lit_surface`, whose light factor the light check reads (light_check.h). A
+   its hue are laid on by `lit_surface` and `lit_hue`, whose light factor the light check reads
+   (light_check.h). A
    place of no light is black, and fog leaves it black (SKY_GLSL's `fade`). Block colours are given in linear
    terms, converted once (`light_of`); the target is sRGB.
 
@@ -242,20 +243,20 @@ static const char *const TERRAIN_FS =
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
     "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
-    "  vec3 hue = vec3(1.0);\n"
+    "  vec3 lit = lit_surface(albedo * (open * face), bright);\n"
     "  if (carried > 0.0) {\n"
     "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
     "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
-    "    hue = tint / most;\n"
+    "    lit = lit_hue(lit, tint / most);\n"
     "  } else if (v_light.y < sky_level) {\n"
-    "    hue = sky_light.rgb;\n"
+    "    vec3 hue = sky_light.rgb;\n"
     "    if (v_light.y > 0.0) {\n"
     "      hue = max(hue, vec3(pow(brightness(curve, v_light.y) / bright, 1.0 / GAMMA)));\n"
     "    }\n"
+    "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  vec3 lit = lit_surface(albedo * (open * face), bright, hue, v_seen);\n"
     "  float fogged = clamp((length(v_seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"
-    "  frag = vec4(fade(lit, level, fogged), 1.0);\n"
+    "  frag = vec4(fade(lit_checked(lit, v_seen), level, fogged), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */

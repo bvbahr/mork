@@ -34,26 +34,42 @@ typedef struct LightCheckShading {
 #define LIGHT_CHECK_TEXT(x) #x
 #define LIGHT_CHECK_VALUE(x) LIGHT_CHECK_TEXT(x)
 
-/* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses: `lit_surface` gives the
-   encoded colour of a surface whose linear colour, shaded, is `surface`, in a light of linear
-   brightness `bright` whose hue `hue` is laid on the encoded colour. A run that does not check takes
-   one power of the two together, as the picture has always been drawn, so it pays nothing for the
-   check. A check run (CHECK_LIGHT) takes the light's power apart, the light factor the colour is
-   built from, whose brightest channel is the light's encoded brightness: the same picture, which it
-   darkens by CHECK_DARKEN and writes, in linear terms, with the point `seen` to the second colour.
-   Rounding may carry a full light a hair past 1, which is taken as 1: lowering a brightness never
-   hides a darker one. */
+/* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses, in three steps a stage takes
+   in turn: `lit_surface` gives the encoded colour of a surface whose linear colour, shaded, is
+   `surface`, in a light of linear brightness `bright`; `lit_hue` lays a hue on that encoded colour;
+   `lit_checked` ends it, the point the pixel shows being `seen`. A run that does not check takes one
+   power of the surface and its light together and lays the hue on it, as the picture has always been
+   drawn, so it pays nothing for the check. A check run (CHECK_LIGHT) takes the light's power apart
+   and keeps the light factor the colour is built from, its hue laid on too, whose brightest channel
+   is the light's encoded brightness: the same picture, the light darkened by CHECK_DARKEN, and that
+   factor written, in linear terms, with the point to the second colour. Rounding may carry a full
+   light a hair past 1, which is taken as 1: lowering a brightness never hides a darker one. */
 #define LIGHT_CHECK_GLSL                                                                                               \
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
-    "vec3 lit_surface(vec3 surface, float bright, vec3 hue, vec3 seen) {\n"                                            \
-    "  vec3 light = pow(bright, 1.0 / GAMMA) * hue * CHECK_DARKEN;\n"                                                  \
-    "  check_light = vec4(min(pow(max(light.r, max(light.g, light.b)), GAMMA), 1.0), seen);\n"                         \
-    "  return pow(surface, vec3(1.0 / GAMMA)) * light;\n"                                                              \
+    "vec3 light_factor;\n"                                                                                             \
+    "vec3 lit_surface(vec3 surface, float bright) {\n"                                                                 \
+    "  light_factor = vec3(pow(bright, 1.0 / GAMMA) * CHECK_DARKEN);\n"                                                \
+    "  return pow(surface, vec3(1.0 / GAMMA)) * light_factor;\n"                                                       \
+    "}\n"                                                                                                              \
+    "vec3 lit_hue(vec3 lit, vec3 hue) {\n"                                                                             \
+    "  light_factor *= hue;\n"                                                                                         \
+    "  return lit * hue;\n"                                                                                            \
+    "}\n"                                                                                                              \
+    "vec3 lit_checked(vec3 lit, vec3 seen) {\n"                                                                        \
+    "  float brightest = max(light_factor.r, max(light_factor.g, light_factor.b));\n"                                  \
+    "  check_light = vec4(min(pow(brightest, GAMMA), 1.0), seen);\n"                                                   \
+    "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#else\n"                                                                                                          \
-    "vec3 lit_surface(vec3 surface, float bright, vec3 hue, vec3 seen) {\n"                                            \
-    "  return pow(surface * bright, vec3(1.0 / GAMMA)) * hue;\n"                                                       \
+    "vec3 lit_surface(vec3 surface, float bright) {\n"                                                                 \
+    "  return pow(surface * bright, vec3(1.0 / GAMMA));\n"                                                             \
+    "}\n"                                                                                                              \
+    "vec3 lit_hue(vec3 lit, vec3 hue) {\n"                                                                             \
+    "  return lit * hue;\n"                                                                                            \
+    "}\n"                                                                                                              \
+    "vec3 lit_checked(vec3 lit, vec3 seen) {\n"                                                                        \
+    "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#endif\n"
 

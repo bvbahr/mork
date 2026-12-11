@@ -25,7 +25,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    those eight is passed over unread. The sun's and the sky's shares shade that light by the
    surface's facing, as the terrain's faces and occlusion shade a face; where no light is, black, fogged or not, as unlit
    terrain is. Vertex colours are linear, the target is not; the hue, sRGB, is laid on the encoded
-   colour, as terrain lays it, by `lit_surface`, whose light factor the light check reads
+   colour, as terrain lays it, by `lit_hue`, whose light factor the light check reads
    (light_check.h). */
 #define LIGHTING                                                                                                       \
     "uniform vec4 sun;\n"                                                                                             \
@@ -81,7 +81,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
-    "  return fade(lit_surface(albedo * shade, brightness(curve, level), hue, seen), level, fogged);\n"               \
+    "  vec3 lit = lit_hue(lit_surface(albedo * shade, brightness(curve, level)), hue);\n"                             \
+    "  return fade(lit_checked(lit, seen), level, fogged);\n"                                                          \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */
