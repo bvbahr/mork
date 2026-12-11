@@ -22,7 +22,7 @@ task/devtools-tracer added a movement mode to the actor's state, which every act
 ## Why
 - Of the learning's three ways, a smaller field elsewhere costs nothing a player sees: a second datagram splits every snapshot, and a lower floor shrinks the crowd a client is told of.
 - The incarnation is the field that can give bits. A stale id reaches a new actor only when a client hears nothing of a slot while it is given to 32 actors in turn, so a client stalled at least 32 ticks while that slot churns; and what it then gets wrong is cosmetic: it draws the new actor, of the same kind, as the old one carried on (`capi/src/remotes.rs`).
-- The reserve, should the record need bits again, is the last build kind byte's idle bits: it holds three values in eight.
+- The reserve, should the record need bits again, is the last build kind byte's idle bits: it holds three values, so six of its bits carry nothing.
 
 ## Consequences
 - The flags byte is full: grounded, mode, incarnation (1 + 2 + 5).

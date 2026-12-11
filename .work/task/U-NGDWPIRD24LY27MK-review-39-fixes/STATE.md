@@ -31,8 +31,7 @@ Out:
 - No cornerstone is touched.
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Every finding in scope is done; the lead reviews and merges. Left for the lead: D-TKTN's raise to structural (review 39's Ranks), task/beam's host paths on its branch, and the limits scratch folder still named after the owner's desktop host (the record now names it owner-desktop).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +44,7 @@ Out:
 - Finding 8: devtools PLAN's sheet line is ticked; DESIGN's three headings lose their sheet parentheses and each Recommended reads Chosen (the owner, drive-calls/2026-12-11-devtools), debug mode's reach too; DESIGN and PLAN name the playtest set content/sets/playtest.content.ts, written after slice/ts-content's port; PLAN's tasks say each ruling rather than wait on the sheet; STATE's answers line loses its playtest.jsonnet clause. ts-content's call 2 keeps only the port's timing and its section 6 says the set is written after the port (in 4b2fa717).
 - Finding 9: avatar's STATE (:58) and PLAN (:7) say the startup gap closed with task/first-frame (content's load its own launch marks, the GPU's wake in no budget, D-CBCY); the dropped B-PYQW's motions-file parse-time note lives on as B-FWUTYJNYDQZABGEG (perf).
 - Finding 10: B-LZ2XI47JWYOG5NVT (needs: owner) holds the call and review 39's recommendation, nothing beyond not counting.
+- Check and test at d1c7e5c7: dp check ok; env -u MORK_OUT mise run check passed, 22 s of 60 (a first run at load 33 passed every step but took 73 s, over its budget); mise run test passed, 852 Rust tests run, 852 passed, 7 skipped; the suite 85 s of 151, unmeasured on the build host.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,6 +53,7 @@ Out:
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: none done: the code change is a harness figure read once a scenarios run and comments; the suite grew by assertions in two existing harness tests, no new test
 
 ## Log
 - 2026-12-11 initialized
