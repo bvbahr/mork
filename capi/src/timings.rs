@@ -24,7 +24,7 @@ use mork_heap::HeapCounts;
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
-pub const MORK_TIMINGS: usize = 20;
+pub const MORK_TIMINGS: usize = 22;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
@@ -83,7 +83,9 @@ pub enum MorkTiming {
     GpuTerrain = 12,
     /// The worker thread's CPU on a mesh job, from its start to its end: one chunk lit and meshed.
     MeshJob = 13,
-    /// The main thread's CPU handing the GPU the frame's changed mesh pages.
+    /// The main thread's CPU on the frame's terrain step, the system its budget holds: the changed mesh
+    /// pages and carried lights handed to the GPU, and the runs seen listed. `TerrainPages` and
+    /// `TerrainCull` are parts of it, so a run names which part of a step went over.
     TerrainUpload = 14,
     /// The main thread's CPU on the UI: handing the script its view, judging its thread, and
     /// lowering its draw list into the frame's drawing.
@@ -100,6 +102,11 @@ pub enum MorkTiming {
     /// The worker thread's CPU on a light job, from its start to its end: the box around one actor
     /// lit, for the light its body stands in and the grid of the light it carries.
     LightJob = 19,
+    /// The main thread's CPU handing the GPU the frame's changed mesh pages: part of `TerrainUpload`.
+    TerrainPages = 20,
+    /// The main thread's CPU listing the runs the frame's camera may see and handing them to the GPU:
+    /// part of `TerrainUpload`.
+    TerrainCull = 21,
 }
 
 impl MorkTiming {
@@ -125,6 +132,8 @@ impl MorkTiming {
         Self::ColumnJob,
         Self::EditShown,
         Self::LightJob,
+        Self::TerrainPages,
+        Self::TerrainCull,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -155,6 +164,8 @@ impl MorkTiming {
             Self::ColumnJob => "column-job",
             Self::EditShown => "edit-shown",
             Self::LightJob => "light-job",
+            Self::TerrainPages => "terrain-pages",
+            Self::TerrainCull => "terrain-cull",
         }
     }
 
@@ -172,6 +183,8 @@ impl MorkTiming {
             | Self::ActorsScript
             | Self::MeshJob
             | Self::TerrainUpload
+            | Self::TerrainPages
+            | Self::TerrainCull
             | Self::Ui
             | Self::UiScript
             | Self::ColumnJob
@@ -558,6 +571,8 @@ pub struct Timings {
     gpu_upload: Histogram,
     gpu_terrain: Histogram,
     terrain_upload: Histogram,
+    terrain_pages: Histogram,
+    terrain_cull: Histogram,
     ui: Histogram,
     ui_script: Histogram,
     edits_shown: Histogram,
@@ -696,6 +711,8 @@ impl Timings {
             MorkTiming::GpuUpload => &self.gpu_upload,
             MorkTiming::GpuTerrain => &self.gpu_terrain,
             MorkTiming::TerrainUpload => &self.terrain_upload,
+            MorkTiming::TerrainPages => &self.terrain_pages,
+            MorkTiming::TerrainCull => &self.terrain_cull,
             MorkTiming::Ui => &self.ui,
             MorkTiming::UiScript => &self.ui_script,
             MorkTiming::Pump
@@ -748,6 +765,8 @@ impl Timings {
             MorkTiming::GpuUpload => &self.gpu_upload,
             MorkTiming::GpuTerrain => &self.gpu_terrain,
             MorkTiming::TerrainUpload => &self.terrain_upload,
+            MorkTiming::TerrainPages => &self.terrain_pages,
+            MorkTiming::TerrainCull => &self.terrain_cull,
             MorkTiming::Ui => &self.ui,
             MorkTiming::UiScript => &self.ui_script,
             MorkTiming::EditShown => &self.edits_shown,
@@ -998,7 +1017,7 @@ mod tests {
     #[test]
     fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
         // The process block's rows are this size each (`state::footprint`).
-        assert_eq!(size_of::<FrameRow>(), 208);
+        assert_eq!(size_of::<FrameRow>(), 224);
         assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
         assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));
     }

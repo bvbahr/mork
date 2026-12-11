@@ -6,7 +6,7 @@
 /// The timings the client prints, by the names the core gives them (capi/src/timings.rs `name`); a
 /// budget on any other is refused (trial/plan.rs), and so is a profile's column, so a misspelt or
 /// renamed one never reads as a figure not given.
-pub const TIMINGS: [&str; 20] = [
+pub const TIMINGS: [&str; 22] = [
     "pump",
     "worker-job",
     "worker-latency",
@@ -27,6 +27,8 @@ pub const TIMINGS: [&str; 20] = [
     "column-job",
     "edit-shown",
     "light-job",
+    "terrain-pages",
+    "terrain-cull",
 ];
 
 /// A timing's place in `TIMINGS`; `name` must be one, as a name the code holds is.

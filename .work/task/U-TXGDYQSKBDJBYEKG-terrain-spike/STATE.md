@@ -18,11 +18,11 @@ success_criteria:
 One frame's terrain step took 3,368 us in a frame-unsynced visit, over the 3 ms system.max; the owner keeps 3 ms and treats the spike as a cost to fix (sheet scenario-breaches, system-max: fix-spike).
 
 ## Scope
-In: TODO
-Out: TODO
+In: the client's terrain step (`upload_world`: the pages copied, the carried lights, the cull), its timings, and a per-frame bound on the part that spiked, as content where it is the core's pump (D-H5IHV2IDAGC7ZF3S).
+Out: the 3 ms budget itself (the owner's, kept); terrain's GPU cost (D-ZNEPML7YU2PGJMU4).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The terrain step is one system under `system.max` (D-CBCY4M2MH23FPM7A); its parts were timed together. Judged on the reference machine by `mise run deploy U-TXGDYQSKBDJBYEKG frame-unsynced`, the whole-visit run the spike was seen in (the `scenarios` run's frame-unsynced part is the same script).
 
 
 ## Next
@@ -43,3 +43,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 three merge-base runs on the reference machine (Evidence); the terrain step's pages and cull timed apart (`terrain-pages`, `terrain-cull`) inside the whole `terrain-upload`

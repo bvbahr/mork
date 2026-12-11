@@ -92,6 +92,8 @@ timing gpu-upload [
 timing gpu-actors [
 timing gpu-terrain [
 timing terrain-upload [
+timing terrain-pages [
+timing terrain-cull [
 timing frame [
 timing frame-interval [
 timing draw [
