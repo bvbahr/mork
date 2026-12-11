@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-10
-awaiting: owner
 success_criteria:
   - 'A structural decision, planned, designed and reviewed before any code changes, and accepted by the owner, says: what the correctness suite may assert (no wall-clock bound but hang guards and lower bounds on timers the code owns), where and how performance is judged (shared scenarios measured on the reference machine, recorded per D-RD4M4XKIL3AKTVZI and compared run to run), and the rule for adding a test (extend a shared scenario first; a new one names why it could not)'
   - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its hang guards and its lower bounds on timers the code owns'
@@ -69,9 +68,8 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Awaiting the owner: the join and system.max breaches on drive-calls/2026-12-11-scenario-breaches (dert shelf), then the anchor pin and the timer. The lead also ticks step 3's clauses as their CI run and release bundle come, without lifting the hold.
 Step 3 waits on two clauses, the lead's to tick: its comparison on the first CI run on main that shows the change against kept test times, its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout. Step 6 waits on:
-- the owner's answer on `join` (`viewer.join_to_playable` 5.43 to 5.56 s against 5 s in every run) and `system.max` (terrain-upload 3,368 µs in one frame of the first run, 1,850 to 2,720 µs since), asked on drive-calls/2026-12-11-scenario-breaches;
+- its three children, from the owner's answers on drive-calls/2026-12-11-scenario-breaches: the join's split (then the owner's call with it), the terrain step's spike bounded, and the first frame judged and split (then the owner's call with it);
 - then a run within every budget, pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run);
 - the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), and its first run in Evidence; until an anchor is pinned, the store holds it.
 The walk's stalls are no longer failed anywhere: the suite's check is gone, and `walk.steps_stalled` is only reported and compared in the store, so a stall is seen, not failed, until the Harvest item's fixes land.
@@ -225,3 +223,4 @@ The walk's stalls are no longer failed anywhere: the suite's check is gone, and 
 - 2026-12-11 step 6's fixes merged at 418ca3fd after pi review (0 Must, 7 Should, all fixed; stalls reported not judged, resident unknown breaks the instrument, logs-hold by folder, the exit line checked on every drawn visit); test 813 passed, 103 s of 120 at load 41; latest run 20261211T085812Z failed on join alone; walk stalls → B-T3QKKNJTFWB4FWHF, GPU memory → B-FOYAMUIRWG6ZJ7LT
 - 2026-12-11 drive: held on the owner's breaches answer; step 6 is merged
 - 2026-12-11 overarching review 36 (findings 1, 5): the suite's 120 s named as judged on the measuring host (D-P3OJF4OCK3VFPXCE) in criterion 5, Scope and Context; the walk-stalls and GPU-memory Harvest lines ticked, filed as B-T3QKKNJTFWB4FWHF and B-FOYAMUIRWG6ZJ7LT
+- 2026-12-11 owner (sheet scenario-breaches, join): find-then-ask; (system-max): fix-spike; (first-frame): judge-and-find
