@@ -359,3 +359,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/avatar-measure merged: eight animated players within every frame budget on the reference machine; held on the owner's frames question
 - 2026-12-11 drive: task/shot-out closed: mise run shot's default lands in the checkout's own folder
 - 2026-12-11 drive: owner (sheet cave-fog, fog): darken; task/cave-fog (branch worktree-agent-a8c79324f38503c08, f8238315) resumes once task/check merges, as both edit terrain.c, actors_render.c, bundle-run.sh and glow.sh
+- 2026-12-11 drive: owner's scenario-breaches answers applied: test-shape released, with task/join-split, task/terrain-spike and task/first-frame under it

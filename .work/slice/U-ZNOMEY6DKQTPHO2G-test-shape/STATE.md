@@ -28,6 +28,11 @@ In:
 - CI's time verdicts.
 - AGENTS.md's rule for adding a test, and the overarching review's check of it.
 
+Remaining plan:
+- Step 3 waits on two clauses, the lead's to tick: its comparison on the first CI run on main that shows the change against kept test times, and its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout.
+- Step 6 waits on its three children (the owner's answers on drive-calls/2026-12-11-scenario-breaches), then a run within every budget pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run), then the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), with its first run in Evidence; until an anchor is pinned, the store holds it.
+- The walk's stalls are seen, not failed: `walk.steps_stalled` is only reported and compared in the store until the Harvest item's fixes land.
+
 Out:
 - The suite's budget judgement on the measuring host (task/suite-stamp, D-P3OJF4OCK3VFPXCE).
 - The trials' walks (slice/limits).
@@ -68,11 +73,6 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Step 3 waits on two clauses, the lead's to tick: its comparison on the first CI run on main that shows the change against kept test times, its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout. Step 6 waits on:
-- its three children, from the owner's answers on drive-calls/2026-12-11-scenario-breaches: the join's split (then the owner's call with it), the terrain step's spike bounded, and the first frame judged and split (then the owner's call with it);
-- then a run within every budget, pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run);
-- the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), and its first run in Evidence; until an anchor is pinned, the store holds it.
-The walk's stalls are no longer failed anywhere: the suite's check is gone, and `walk.steps_stalled` is only reported and compared in the store, so a stall is seen, not failed, until the Harvest item's fixes land.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
