@@ -18,28 +18,25 @@ success_criteria:
 Steps 1-3 of slice/zombie's task 1 (PLAN.md): the zombie's content, the line-of-sight query and core perception, the pure-core half of the tracer, cut at the plan's own seam so the server half builds on a reviewed base.
 
 ## Scope
-In: TODO
-Out: TODO
+In: PLAN.md task 1 steps 1, 2, 3 (content, line of sight in `core/src/world/cone.rs`, pure-core perception).
+Out: PLAN.md task 1 steps 4-8 (server light inputs, mobs table, hunt, desk requests, night/world phases, demo deploy) and tasks 2-5.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- Follows `.work/slice/U-45X757YODQ7ARBVM-zombie/DESIGN.md` and `PLAN.md`.
+- Pure core only; no server behavior added; `OpacityBox::walk` and beam tests stay untouched.
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Step 2: Line of sight query in `core/src/world/cone.rs`.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1 (Content): `mise run check` clean (29 s); `mise run test` passed (870 Rust tests, 8 doc tests, 1461 C checks, 43 content sets compiled and validated).
+  - `core/src/content/actors/tests.rs`: `sight_and_hunt_bounds_and_thresholds_are_validated`, `sight_range_table_scales_from_threshold_to_full_light`, `base_and_test_sets_load_with_zombie_and_hunter`.
+  - `core/src/content/server.rs`: `mob_spawns_are_validated_and_ordered_by_key`.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] perf: pure-core step 1 (content schemas and per-kind `SightRanges` table built once at load, no tick-path cost); full tick performance is measured in the server half of task 1.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 step 1 (content): added sight/hunt, seen_from_level/seen_range_at_threshold, SightRanges/SightTable, world.mobs, zombie_1 and test hunter; check and test green

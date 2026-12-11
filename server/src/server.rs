@@ -32,7 +32,7 @@ use crate::threads;
 /// How long a stopping server waits for its tasks.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerContent,
@@ -90,12 +90,12 @@ impl Server {
     /// asks for its content `payload`, its shared content as `SharedContent::payload` gives it,
     /// which the block keeps. Options the content's own checks refuse are refused here too, before
     /// anything starts: a palette, a worldgen or a habitus the code cannot run.
-    pub fn start(options: ServerOptions, payload: &[u8], key: &Credential) -> io::Result<Self> {
+    pub fn start(options: &ServerOptions, payload: &[u8], key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
-        let Block { shared, sim, workshops } = Block::allocate(&options, payload);
+        let Block { shared, sim, workshops } = Block::allocate(options, payload);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
             .thread_name(threads::NETWORK)
@@ -249,7 +249,7 @@ mod tests {
     /// Why `options` do not start a server, which they must not.
     fn start_error(options: &ServerOptions) -> String {
         let payload = crate::block::test_shared().payload();
-        let error = Server::start(*options, payload, &Credential::generate()).err().expect("the options are refused");
+        let error = Server::start(options, payload, &Credential::generate()).err().expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }

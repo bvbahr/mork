@@ -1464,7 +1464,7 @@ fn start_server_on(
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    Server::start(options, served.payload(), key).expect("the server starts")
+    Server::start(&options, served.payload(), key).expect("the server starts")
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

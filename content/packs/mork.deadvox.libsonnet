@@ -22,6 +22,8 @@ local contentPacks = [
   'actors.json': {
     kinds: contentPack.merged(contentPacks, 'actors'),
     player: ids.body + ':player',
+    seen_from_level: 4,
+    seen_range_at_threshold: 0.4,
   },
   'time.json': {
     // Game seconds a wall second (D-ACRGUUGY43XFEXGW): a game day in three real hours, a value of the game.

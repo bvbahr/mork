@@ -139,7 +139,7 @@ fn main() -> ExitCode {
         shared.payload().len()
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
-    let server = match Server::start(options, shared.payload(), &key) {
+    let server = match Server::start(&options, shared.payload(), &key) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot start on {}: {error}", options.listen);

@@ -1,8 +1,78 @@
 use super::{ActorsContent, KindModel};
 use crate::content::MorkHabitus;
+use crate::world::light::MAX_LIGHT;
 
 /// The most actor kinds the content block holds: every kind is a draw call a frame.
 pub const MORK_MAX_ACTOR_KINDS: usize = 64;
+
+/// The farthest any kind may see at full light, in metres: a bound of the mechanism that keeps
+/// line-of-sight walks bounded in voxels around the viewer's chunk.
+pub const MAX_SIGHT_METRES: f32 = 64.0;
+
+/// How many distinct perceived light levels there are (`0..=MAX_LIGHT`).
+pub const LIGHT_LEVELS: usize = MAX_LIGHT as usize + 1;
+
+/// A sighted kind's squared sight range in metres for each perceived light level `0..=MAX_LIGHT`,
+/// built at load from its `range_m`, `seen_from_level` and `seen_range_at_threshold`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SightRanges {
+    squared_m: [f32; LIGHT_LEVELS],
+}
+
+impl SightRanges {
+    /// Builds the per-level squared range table from full-light `range_m`, the shared
+    /// `seen_from_level` threshold (`1..=MAX_LIGHT`) and `seen_range_at_threshold` share (`(0, 1]`).
+    #[allow(clippy::float_arithmetic)] // derived once at load from content values
+    pub fn new(range_m: f32, seen_from_level: u8, seen_range_at_threshold: f32) -> Self {
+        let squared_m = std::array::from_fn(|level| {
+            let level = u8::try_from(level).expect("0..=MAX_LIGHT fits in u8");
+            let range = if level < seen_from_level {
+                0.0
+            } else if level == MAX_LIGHT {
+                range_m
+            } else {
+                let frac = f32::from(level - seen_from_level) / f32::from(MAX_LIGHT - seen_from_level);
+                range_m * (seen_range_at_threshold + (1.0 - seen_range_at_threshold) * frac)
+            };
+            range * range
+        });
+        Self { squared_m }
+    }
+
+    /// Squared sight range in metres for a voxel lit at `level`.
+    pub fn squared_m(&self, level: u8) -> f32 {
+        self.squared_m[usize::from(level.min(MAX_LIGHT))]
+    }
+
+    /// Sight range in metres for a voxel lit at `level`.
+    pub fn range_m(&self, level: u8) -> f32 {
+        self.squared_m(level).sqrt()
+    }
+
+    /// Full-light (`MAX_LIGHT`) squared sight range in metres.
+    pub fn full_squared_m(&self) -> f32 {
+        self.squared_m[usize::from(MAX_LIGHT)]
+    }
+
+    /// Full-light (`MAX_LIGHT`) sight range in metres.
+    pub fn full_m(&self) -> f32 {
+        self.full_squared_m().sqrt()
+    }
+}
+
+/// Each sighted kind's `SightRanges`, indexed by kind number; `None` for kinds without sight or
+/// past the loaded kinds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SightTable {
+    entries: [Option<SightRanges>; MORK_MAX_ACTOR_KINDS],
+}
+
+impl SightTable {
+    /// The sight range table of the kind numbered `kind`; `None` for an unsighted or unknown kind.
+    pub fn of(&self, kind: u8) -> Option<&SightRanges> {
+        self.entries.get(usize::from(kind)).and_then(Option::as_ref)
+    }
+}
 
 /// Each kind's habitus by the kind's number, and which kind the players are, as plain data that a
 /// server's options and a client's content block hold, and C reads. Made only from validated
@@ -73,5 +143,23 @@ impl ActorsContent {
         }
         let kinds = u32::try_from(self.kinds.len()).expect("validation bounded the kinds");
         MorkHabitusTable { kinds, player: self.player_kind(), habitus }
+    }
+
+    /// The per-level squared sight ranges of the kind keyed `key`; `None` when the kind is unknown
+    /// or has no `sight`.
+    pub fn sight_ranges(&self, key: &str) -> Option<SightRanges> {
+        let sight = self.kinds.get(key)?.sight?;
+        Some(SightRanges::new(sight.range_m, self.seen_from_level, self.seen_range_at_threshold))
+    }
+
+    /// Each sighted kind's per-level squared sight ranges by kind number.
+    pub fn sight_table(&self) -> SightTable {
+        let mut entries = [None; MORK_MAX_ACTOR_KINDS];
+        for (slot, kind) in entries.iter_mut().zip(self.kinds.values()) {
+            *slot = kind
+                .sight
+                .map(|sight| SightRanges::new(sight.range_m, self.seen_from_level, self.seen_range_at_threshold));
+        }
+        SightTable { entries }
     }
 }

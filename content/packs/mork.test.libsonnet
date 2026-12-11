@@ -62,9 +62,21 @@ local habitus = {
           flight: null,
         },
       },
+      hunter: {
+        model: 'skelly.bestiary/shambler',
+        habitus: habitus {
+          walk_speed: 2.0,
+          reach: 1.5,
+          flight: null,
+        },
+        sight: { range_m: 12.0, field_of_view_deg: 360.0 },
+        hunt: { give_up_s: 2.0 },
+      },
       player: { model: 'skelly.bestiary/shambler', habitus: habitus },
     }),
     player: test('player'),
+    seen_from_level: 4,
+    seen_range_at_threshold: 0.4,
   },
   // A day of its own, at one game second a wall second, so a test sees the sky hold still unless it
   // speeds time up; a night lower than the base set's moon, so nothing takes the night to be its level.

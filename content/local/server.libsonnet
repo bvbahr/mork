@@ -31,7 +31,8 @@
     "sim_reach": { "horizontal_m": 16, "vertical_m": 16 },
     "chunk_loads_per_tick": 6,
     "load_ticks": 2,
-    "interest": { "horizontal_m": 96, "vertical_m": 48 }
+    "interest": { "horizontal_m": 96, "vertical_m": 48 },
+    "mobs": {}
   },
   "players": {
     "input_lead_ticks": 15,

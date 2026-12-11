@@ -55,7 +55,7 @@ impl Shared {
         // Made shared now, so that the clone of each answer allocates nothing.
         let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
         Self {
-            options: *options,
+            options: options.clone(),
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
@@ -281,7 +281,7 @@ mod tests {
         let plain = options(|_| {});
         let base = mork_core::content::SharedContent::load(&mork_test_support::content::compiled("base"))
             .expect("the base set's shared content loads");
-        let other = ServerOptions { spawn_kit: base.items().spawn_kit(), ..plain };
+        let other = ServerOptions { spawn_kit: base.items().spawn_kit(), ..plain.clone() };
         let more =
             other.spawn_kit.slots().checked_sub(plain.spawn_kit.slots()).expect("the base set's kits are larger");
         assert!(more > 0, "the base set's kits have more slots than the test set's");
