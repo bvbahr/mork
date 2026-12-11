@@ -78,11 +78,12 @@ pub struct MorkLightSlots {
     pub slots: [MorkLightSlot; MORK_LIGHT_SLOTS as usize],
     /// A bit for each slot that holds a published light the client draws: not one merged into another's.
     pub live: u64,
-    /// A bit for each slot whose light was published or withdrawn since the changes the client took
-    /// (`mork_core_light_slots_taken`), through `sequence`.
+    /// A bit for each slot whose light or beam's box was published or withdrawn since the changes
+    /// the client took (`mork_core_light_slots_taken`), through `sequence`; `mork_core_beams`'s
+    /// boxes are new by it too.
     pub changed: u64,
-    /// How many times a light was published or withdrawn in the session: what the client says it
-    /// has copied through.
+    /// How many times a light or a beam's box was published or withdrawn in the session: what the
+    /// client says it has copied through.
     pub sequence: u64,
 }
 

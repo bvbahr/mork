@@ -14,10 +14,12 @@
 //!   slot (`world::light::CARRIED_LIGHT_BYTES`): the one published and the one its next job writes,
 //!   and the one the API thread merges the lights of others into when the slot draws them too
 //!   (`MERGED_BUFFER`, `replica::lights`);
+//! - one `ConeHeader` per cone job out at once (`MAX_CONE_JOBS_OUT`), then two beam boxes per light
+//!   slot (`world::cone::BEAM_BOX_WORDS`): the published one and the one its next cone job writes;
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
-//! - A task's record (a chunk slot, a column record, a mesh slot or a light slot) is the API thread's while
+//! - A task's record (a chunk slot, a column record, a mesh slot, a light slot or a cone job's) is the API thread's while
 //!   Free or delivered, and one worker's from Queued until it publishes a terminal state with a
 //!   release store. The API thread may say meanwhile that it no longer wants the task done,
 //!   which a worker that has not begun it heeds.
@@ -47,6 +49,7 @@ use crate::content::MAX_SLOTS;
 use crate::protocol::MAX_ACTORS;
 use crate::replica::Tables;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
+use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
 use crate::world::coords::{AREA, VoxelPos};
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
@@ -101,6 +104,13 @@ pub const LIGHT_BUFFERS: u32 = 3;
 /// The buffer the API thread merges a slot's light and the lights it draws with it into; no job
 /// writes it.
 pub const MERGED_BUFFER: u32 = 2;
+/// The cone jobs out at once, each with a record of its own holding the chunk slots and columns of
+/// a beam's box, which it pins (slice/night DESIGN part 4); a beam due past them waits its turn.
+pub const MAX_CONE_JOBS_OUT: u32 = 2;
+/// The bytes of one of a light slot's beam buffers: a beam's box, at the block's alignment.
+pub const BEAM_BUFFER_BYTES: usize = (BEAM_BOX_WORDS * size_of::<u32>()).next_multiple_of(BLOCK_ALIGNMENT);
+/// A light slot's beam buffers: the published box and the one its next cone job writes.
+pub const BEAM_BUFFERS: u32 = 2;
 /// The tops of a column no chunk the client wants is lit from, which a light job reads as open sky:
 /// the brightest it can be, so a light near the held volume's edge is never darker for want of it.
 pub static OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
@@ -149,9 +159,11 @@ pub enum Task {
     Mesh(u32),
     Column(u32),
     Light(u32),
+    /// A cone job's record, one of `MAX_CONE_JOBS_OUT`.
+    Cone(u32),
 }
 
-const TASK_KIND_SHIFT: u32 = 30;
+const TASK_KIND_SHIFT: u32 = 29;
 const TASK_INDEX: u32 = (1 << TASK_KIND_SHIFT) - 1;
 const _: () = assert!(MAX_SLOTS <= TASK_INDEX, "a record's index fits below the task's kind");
 
@@ -162,6 +174,7 @@ impl Task {
             Self::Mesh(index) => 1 << TASK_KIND_SHIFT | index,
             Self::Column(index) => 2 << TASK_KIND_SHIFT | index,
             Self::Light(index) => 3 << TASK_KIND_SHIFT | index,
+            Self::Cone(index) => 4 << TASK_KIND_SHIFT | index,
         }
     }
 
@@ -172,6 +185,7 @@ impl Task {
             1 => Self::Mesh(index),
             2 => Self::Column(index),
             3 => Self::Light(index),
+            4 => Self::Cone(index),
             _ => unreachable!("a task word is one `encode` made"),
         }
     }
@@ -282,6 +296,22 @@ pub struct LightJob {
     /// The column record of each chunk column of the box, by `light::box_column`; `NO_SLOT` for one
     /// the client follows no column of.
     pub columns: [u32; ACTOR_BOX_COLUMNS],
+}
+
+/// What a worker is asked to build in a cone job's record: the opacity box of the beam of a light
+/// slot, centred on its eye's voxel (`world::cone::OpacityBoxWriter`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConeJob {
+    pub centre: VoxelPos,
+    /// The light slot whose beam it is, and which of its beam buffers the box is written to.
+    pub light: u32,
+    pub buffer: u32,
+    /// The chunk slot of each chunk of the box, by `cone::beam_box_chunk`; `NO_SLOT` for one the
+    /// client does not hold.
+    pub sources: [u32; BEAM_BOX_CHUNKS],
+    /// The column record of each chunk column of the box, x fastest; `NO_SLOT` for one the client
+    /// follows no column of.
+    pub columns: [u32; BEAM_BOX_COLUMNS],
 }
 
 /// The tops a column job changed, as the range of heights they moved among: those between the
@@ -430,6 +460,16 @@ struct LightHeader {
     columns: [AtomicU32; ACTOR_BOX_COLUMNS],
 }
 
+#[repr(C, align(64))]
+struct ConeHeader {
+    ticket: Ticket,
+    centre: [AtomicI32; 3],
+    light: AtomicU32,
+    buffer: AtomicU32,
+    sources: [AtomicU32; BEAM_BOX_CHUNKS],
+    columns: [AtomicU32; BEAM_BOX_COLUMNS],
+}
+
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<LightHeader>() == 7 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
@@ -488,6 +528,8 @@ struct Layout {
     pages_offset: usize,
     lights_offset: usize,
     light_buffers_offset: usize,
+    cones_offset: usize,
+    beam_buffers_offset: usize,
     tables_offset: usize,
     tables_bytes: usize,
     total: usize,
@@ -518,6 +560,8 @@ fn layout(spec: &MorkSessionSpec, width: VoxelWidth) -> Option<Layout> {
         pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>()),
         lights_offset: region(LIGHT_SLOTS as usize * size_of::<LightHeader>()),
         light_buffers_offset: region(LIGHT_SLOTS as usize * LIGHT_BUFFERS as usize * LIGHT_BUFFER_BYTES),
+        cones_offset: region(MAX_CONE_JOBS_OUT as usize * size_of::<ConeHeader>()),
+        beam_buffers_offset: region(LIGHT_SLOTS as usize * BEAM_BUFFERS as usize * BEAM_BUFFER_BYTES),
         tables_offset: region(tables_bytes),
         tables_bytes,
         total: at,
@@ -560,6 +604,7 @@ impl Session {
             block.add(layout.columns_offset).write_bytes(0, layout.tops_offset - layout.columns_offset);
             block.add(layout.meshes_offset).write_bytes(0, layout.page_headers_offset - layout.meshes_offset);
             block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
+            block.add(layout.cones_offset).write_bytes(0, layout.beam_buffers_offset - layout.cones_offset);
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -641,13 +686,31 @@ impl Session {
         unsafe { &*self.record(self.layout.lights_offset, LIGHT_SLOTS, light) }
     }
 
+    fn cone_header(&self, cone: u32) -> &ConeHeader {
+        // SAFETY: a header region, set up by init.
+        unsafe { &*self.record(self.layout.cones_offset, MAX_CONE_JOBS_OUT, cone) }
+    }
+
     fn ticket(&self, task: Task) -> &Ticket {
         match task {
             Task::Chunk(slot) => &self.header(slot).ticket,
             Task::Mesh(mesh) => &self.mesh_header(mesh).ticket,
             Task::Column(column) => &self.column_header(column).ticket,
             Task::Light(light) => &self.light_header(light).ticket,
+            Task::Cone(cone) => &self.cone_header(cone).ticket,
         }
+    }
+
+    /// Beam buffer `buffer` of light slot `light`, `BEAM_BOX_WORDS` long.
+    #[allow(clippy::cast_ptr_alignment)] // the region and each buffer are 64-byte aligned
+    fn beam_buffer_ptr(&self, light: u32, buffer: u32) -> *mut u32 {
+        assert!(
+            light < LIGHT_SLOTS && buffer < BEAM_BUFFERS,
+            "light slot {light}'s beam buffer {buffer} is outside the session"
+        );
+        let at = (light as usize * BEAM_BUFFERS as usize + buffer as usize) * BEAM_BUFFER_BYTES;
+        // SAFETY: init reserved `BEAM_BUFFERS` buffers per light slot inside the block.
+        unsafe { self.base.add(self.layout.beam_buffers_offset + at).cast::<u32>() }
     }
 
     /// Buffer `buffer` of light slot `light`, `CARRIED_LIGHT_BYTES` long.
@@ -732,6 +795,19 @@ impl Session {
             body: Body { low: VoxelPos::new(lx, ly, lz), high: VoxelPos::new(hx, hy, hz) },
             eye: VoxelPos::new(ex, ey, ez),
             level: u8::try_from(header.level.load(Relaxed)).expect("a light level was stored"),
+            buffer: header.buffer.load(Relaxed),
+            sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
+            columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
+        }
+    }
+
+    /// The job a cone job's record was given.
+    pub fn cone_job(&self, cone: u32) -> ConeJob {
+        let header = self.cone_header(cone);
+        let [x, y, z] = header.centre.each_ref().map(|axis| axis.load(Relaxed));
+        ConeJob {
+            centre: VoxelPos::new(x, y, z),
+            light: header.light.load(Relaxed),
             buffer: header.buffer.load(Relaxed),
             sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
             columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
@@ -878,6 +954,23 @@ impl ApiSide {
         })
     }
 
+    pub fn request_cone(&self, cone: u32, job: &ConeJob, now_ns: u64) -> bool {
+        let header = self.cone_header(cone);
+        self.request(Task::Cone(cone), now_ns, || {
+            for (cell, axis) in header.centre.iter().zip([job.centre.x, job.centre.y, job.centre.z]) {
+                cell.store(axis, Relaxed);
+            }
+            header.light.store(job.light, Relaxed);
+            header.buffer.store(job.buffer, Relaxed);
+            for (cell, source) in header.sources.iter().zip(job.sources) {
+                cell.store(source, Relaxed);
+            }
+            for (cell, column) in header.columns.iter().zip(job.columns) {
+                cell.store(column, Relaxed);
+            }
+        })
+    }
+
     /// Undoes a request whose job the queue refused.
     pub fn unrequest(&self, task: Task) {
         let ticket = self.ticket(task);
@@ -971,6 +1064,12 @@ impl ApiSide {
     /// delivered Ready job wrote is untouched until a job is requested to write it again.
     pub fn light_buffer(&self, light: u32, buffer: u32) -> *const u8 {
         self.light_buffer_ptr(light, buffer).cast_const()
+    }
+
+    /// Beam buffer `buffer` of light slot `light`: a beam's box, `BEAM_BOX_WORDS` long. One a cone
+    /// job writes is the job's until its completion is delivered.
+    pub fn beam_buffer(&self, light: u32, buffer: u32) -> *const u32 {
+        self.beam_buffer_ptr(light, buffer).cast_const()
     }
 
     /// Light slot `light`'s merged buffer, which only the API thread touches: no job writes it.
@@ -1091,6 +1190,17 @@ impl WorkerSide<'_> {
         unsafe { std::slice::from_raw_parts_mut(self.session.light_buffer_ptr(light, buffer), CARRIED_LIGHT_BYTES) }
     }
 
+    /// The beam buffer a cone job writes its box to.
+    ///
+    /// # Safety
+    /// The cone job's record is Writing and owned by the calling worker, the buffer is the one its
+    /// job names, and the API thread reads it only once the job is delivered.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn beam_buffer_mut(&self, light: u32, buffer: u32) -> &mut [u32] {
+        // SAFETY: from the caller; the buffer is `BEAM_BOX_WORDS` long inside the block.
+        unsafe { std::slice::from_raw_parts_mut(self.session.beam_buffer_ptr(light, buffer), BEAM_BOX_WORDS) }
+    }
+
     /// Says what light the light job found its actor's body stands in.
     pub fn set_actor_light(&self, light: u32, lit: ActorLight) {
         self.session.light_header(light).lit.store(u32::from(lit.sky) << 4 | u32::from(lit.block), Relaxed);
@@ -1191,10 +1301,16 @@ mod tests {
         let lights = layout(&SPEC, VoxelWidth::for_kinds(256).expect("a width"));
         let lights = lights.expect("accepted");
         assert_eq!(
-            (lights.light_buffers_offset - lights.lights_offset, lights.tables_offset - lights.light_buffers_offset),
+            (lights.light_buffers_offset - lights.lights_offset, lights.cones_offset - lights.light_buffers_offset),
             (LIGHT_SLOTS as usize * 7 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 3 * LIGHT_BUFFER_BYTES),
             "the block holds every light slot, its header and its three buffers"
         );
+        assert_eq!(
+            (lights.beam_buffers_offset - lights.cones_offset, lights.tables_offset - lights.beam_buffers_offset),
+            (MAX_CONE_JOBS_OUT as usize * 26 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 2 * BEAM_BUFFER_BYTES),
+            "and every cone job's record, and two beam boxes a light slot"
+        );
+        assert_eq!(BEAM_BUFFER_BYTES, 75_264, "a box of 84 a side, a bit a voxel and a bit a block of 4");
         for refused in [
             MorkSessionSpec { resident_chunks: 0, spare_slots: 0, ..SPEC },
             MorkSessionSpec { spare_slots: 0, ..SPEC },
@@ -1209,7 +1325,13 @@ mod tests {
 
     #[test]
     fn a_task_survives_its_trip_through_a_word() {
-        for task in [Task::Chunk(0), Task::Mesh(MAX_SLOTS - 1), Task::Column(7), Task::Light(LIGHT_SLOTS - 1)] {
+        for task in [
+            Task::Chunk(0),
+            Task::Mesh(MAX_SLOTS - 1),
+            Task::Column(7),
+            Task::Light(LIGHT_SLOTS - 1),
+            Task::Cone(MAX_CONE_JOBS_OUT - 1),
+        ] {
             assert_eq!(Task::decode(task.encode()), task);
         }
     }
@@ -1267,6 +1389,19 @@ mod tests {
         unsafe { worker.light_buffer_mut(LIGHT_SLOTS - 1, 1) }.fill(9);
         // SAFETY: the buffer was written above, whole.
         assert_eq!(unsafe { api.light_buffer(LIGHT_SLOTS - 1, 1).add(CARRIED_LIGHT_BYTES - 1).read() }, 9);
+        let cone = ConeJob {
+            centre: VoxelPos::new(-40, 3, 77),
+            light: LIGHT_SLOTS - 1,
+            buffer: 1,
+            sources: std::array::from_fn(|n| if n % 5 == 0 { NO_SLOT } else { u32::try_from(n).expect("few") }),
+            columns: std::array::from_fn(|c| u32::try_from(c * 2).expect("few")),
+        };
+        assert!(api.request_cone(MAX_CONE_JOBS_OUT - 1, &cone, 15));
+        assert_eq!(api.cone_job(MAX_CONE_JOBS_OUT - 1), cone);
+        // SAFETY: as above.
+        unsafe { worker.beam_buffer_mut(LIGHT_SLOTS - 1, 1) }.fill(0x0102_0304);
+        // SAFETY: the buffer was written above, whole.
+        assert_eq!(unsafe { api.beam_buffer(LIGHT_SLOTS - 1, 1).add(BEAM_BOX_WORDS - 1).read() }, 0x0102_0304);
         // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
     }

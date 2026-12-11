@@ -1,0 +1,376 @@
+//! The cone light (slice/night DESIGN part 4): light from a carrier's eye along its look, which
+//! reaches a point within the cone's half angle and range at a level falling linearly from the
+//! item's to 0 at the range, when the straight line from the eye to the point crosses no opaque
+//! voxel. It is the sim's model of a beam, so that the picture's walk and, once it reads light, the
+//! server's perception answer alike; it answers for a point, as perception asks, in the frame of
+//! the eye's chunk (D-NSOU4ADVCOQXUYOB), in voxels.
+//!
+//! A beam is drawn from an `OpacityBox`, a bit a voxel around the eye's voxel with a coarse level a
+//! bit a block, which a cone job builds; walking the box gives what walking the world does.
+
+// The cone is light, not worldgen: it is the same on every machine of one build (D-276Z5EFVMZJ73CIW).
+#![allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
+
+use super::block::{MorkBlockId, MorkBlockTable};
+use super::coords::{ChunkPos, EDGE, SHIFT, VOXELS_PER_METRE, VoxelPos, local_index};
+use super::light::ColumnTops;
+use crate::actors::position::MorkPosition;
+use crate::content::ConeContent;
+use crate::movement::{heading_radians, pitch_radians};
+
+/// The furthest a cone light reaches: a bound of the mechanism, which sizes a beam's box.
+pub const MAX_CONE_RANGE_M: u8 = 20;
+/// The widest a cone's half angle is: short of a half space, so a cone has a look.
+pub const MAX_CONE_HALF_ANGLE_DEGREES: u8 = 89;
+/// `MAX_CONE_RANGE_M` in voxels.
+pub const MAX_CONE_RANGE_VOXELS: usize = MAX_CONE_RANGE_M as usize * VOXELS_PER_METRE as usize;
+
+/// A cone light posed: its eye and look, in the frame of the eye's chunk, in voxels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    /// The chunk whose lowest corner the frame starts at.
+    pub frame: ChunkPos,
+    /// The eye's point, in voxels from the frame's corner.
+    pub eye: [f32; 3],
+    /// The look, of unit length.
+    pub look: [f32; 3],
+    /// The cosine of the cone's half angle.
+    pub cos_half_angle: f32,
+    /// How far it reaches, in voxels: the level is 0 there.
+    pub range: f32,
+    /// Its level at the eye.
+    pub level: u8,
+}
+
+impl Beam {
+    /// A cone of `cone` and `level` from the eye at `eye`, looking at `yaw` and `pitch` as an actor
+    /// does (`movement::ActorState`).
+    pub fn new(cone: ConeContent, level: u8, eye: &MorkPosition, yaw: u16, pitch: i16) -> Self {
+        let (heading, pitch) = (heading_radians(yaw), pitch_radians(pitch));
+        let along = pitch.cos();
+        Self {
+            frame: ChunkPos::new(eye.chunk[0], eye.chunk[1], eye.chunk[2]),
+            eye: eye.offset.map(|metres| metres * VOXELS_PER_METRE as f32),
+            look: [heading.sin() * along, pitch.sin(), heading.cos() * along],
+            cos_half_angle: f32::from(cone.half_angle_degrees).to_radians().cos(),
+            range: f32::from(cone.range_m) * VOXELS_PER_METRE as f32,
+            level,
+        }
+    }
+
+    /// The world voxel the eye is in.
+    #[allow(clippy::cast_possible_truncation)] // inside the frame's chunk
+    pub fn eye_voxel(&self) -> VoxelPos {
+        let [x, y, z] = self.eye.map(|at| at.floor() as i32);
+        VoxelPos::new((self.frame.x << SHIFT) + x, (self.frame.y << SHIFT) + y, (self.frame.z << SHIFT) + z)
+    }
+
+    /// `at` in the beam's frame, in voxels.
+    pub fn point(&self, at: &MorkPosition) -> [f32; 3] {
+        let frame = [self.frame.x, self.frame.y, self.frame.z];
+        std::array::from_fn(|axis| {
+            ((at.chunk[axis] - frame[axis]) << SHIFT) as f32 + at.offset[axis] * VOXELS_PER_METRE as f32
+        })
+    }
+
+    /// The level the cone gives `point`, unrounded, were nothing in the way; `None` outside it.
+    pub fn reach(&self, point: [f32; 3]) -> Option<f32> {
+        let to: [f32; 3] = std::array::from_fn(|axis| point[axis] - self.eye[axis]);
+        let distance = to.iter().map(|d| d * d).sum::<f32>().sqrt();
+        let along: f32 = to.iter().zip(&self.look).map(|(d, look)| d * look).sum();
+        let inside = distance < self.range && (distance == 0.0 || along >= distance * self.cos_half_angle);
+        inside.then(|| f32::from(self.level) * (1.0 - distance / self.range))
+    }
+
+    /// The light the beam gives `point`: its reach rounded down, so that a picture drawing it
+    /// unrounded is never darker (D-DN5S2O3ILYK6OQWP), where the walk to it finds no voxel for
+    /// which `opaque`, given world voxels, holds. An eye in an opaque voxel lights nothing.
+    pub fn light_at(&self, point: [f32; 3], opaque: impl FnMut(VoxelPos) -> bool) -> u8 {
+        self.lit(point, |walk| walk.clear(self.frame, opaque))
+    }
+
+    fn lit(&self, point: [f32; 3], clear: impl FnOnce(Walk) -> bool) -> u8 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0..=MAX_LIGHT
+        let level = self.reach(point).map_or(0, |level| level.floor() as u8);
+        if level > 0 && clear(Walk::new(self.eye, point)) { level } else { 0 }
+    }
+}
+
+/// The walk from an eye to a point through the voxels the segment between them passes, in the
+/// frame's voxels: from the eye's voxel, one step a face the segment crosses before it ends, the
+/// faces in the order it crosses them, as their crossing times are computed afresh from the voxel
+/// (so the walk is a function of where it is, which `OpacityBox::walk` relies on), a tie stepping
+/// the highest axis first. Each axis takes as many steps as faces lie strictly between the ends,
+/// so the walk stays in the box the two ends span, and ends in the voxel the segment ends in from
+/// the eye's side: on a face, the open voxel in front of it.
+#[derive(Clone, Copy, Debug)]
+struct Walk {
+    eye: [f32; 3],
+    inverse: [f32; 3],
+    sign: [i32; 3],
+    voxel: [i32; 3],
+    /// The steps left on each axis.
+    left: [i32; 3],
+}
+
+impl Walk {
+    #[allow(clippy::cast_possible_truncation)] // a beam's ends are a few dozen voxels from its frame
+    fn new(eye: [f32; 3], point: [f32; 3]) -> Self {
+        let voxel = eye.map(|at| at.floor() as i32);
+        let mut walk = Self { eye, inverse: [0.0; 3], sign: [0; 3], voxel, left: [0; 3] };
+        for axis in 0..3 {
+            let delta = point[axis] - eye[axis];
+            walk.inverse[axis] = 1.0 / delta;
+            (walk.sign[axis], walk.left[axis]) = if delta > 0.0 {
+                (1, (point[axis].ceil() as i32 - 1 - voxel[axis]).max(0))
+            } else if delta < 0.0 {
+                (-1, (voxel[axis] - point[axis].floor() as i32).max(0))
+            } else {
+                (0, 0)
+            };
+        }
+        walk
+    }
+
+    /// When, along the segment, a step on `axis` from the walk's voxel `at` on it is taken.
+    fn time(&self, axis: usize, at: i32) -> f32 {
+        let face = at + i32::from(self.sign[axis] > 0);
+        (face as f32 - self.eye[axis]) * self.inverse[axis]
+    }
+
+    /// Orders steps by when they are taken, a tie taking the highest axis first.
+    fn earlier(a: (f32, usize), b: (f32, usize)) -> std::cmp::Ordering {
+        a.0.total_cmp(&b.0).then(b.1.cmp(&a.1))
+    }
+
+    /// The axis of the next step; `None` at the walk's last voxel.
+    fn next(&self) -> Option<usize> {
+        (0..3)
+            .filter(|&axis| self.left[axis] > 0)
+            .map(|axis| (self.time(axis, self.voxel[axis]), axis))
+            .min_by(|&a, &b| Self::earlier(a, b))
+            .map(|(_, axis)| axis)
+    }
+
+    fn step(&mut self, axis: usize) {
+        self.voxel[axis] += self.sign[axis];
+        self.left[axis] -= 1;
+    }
+
+    /// Whether no voxel of the walk is opaque, `opaque` given world voxels of the frame `frame`.
+    fn clear(mut self, frame: ChunkPos, mut opaque: impl FnMut(VoxelPos) -> bool) -> bool {
+        let corner = [frame.x << SHIFT, frame.y << SHIFT, frame.z << SHIFT];
+        loop {
+            let [x, y, z] = std::array::from_fn(|axis| corner[axis] + self.voxel[axis]);
+            if opaque(VoxelPos::new(x, y, z)) {
+                return false;
+            }
+            let Some(axis) = self.next() else { return true };
+            self.step(axis);
+        }
+    }
+}
+
+/// How far a beam's box reaches from its centre voxel on each axis: every walk from an eye in the
+/// centre voxel to a point the longest cone reaches, with a voxel to spare.
+pub const BEAM_REACH: usize = MAX_CONE_RANGE_VOXELS + 1;
+/// The edge of a block of the box's coarse level, in voxels: a walk crosses a block with no opaque
+/// voxel in one step. A choice of the walk's cost, measured (task/beam).
+pub const BEAM_BLOCK: usize = 4;
+/// The box's side in voxels: its centre and `BEAM_REACH` each way, whole blocks.
+pub const BEAM_BOX_SIDE: usize = (2 * BEAM_REACH + 1).next_multiple_of(BEAM_BLOCK);
+/// The box's side in blocks.
+pub const BEAM_BLOCKS_A_SIDE: usize = BEAM_BOX_SIDE / BEAM_BLOCK;
+const BLOCK_VOXELS: usize = BEAM_BLOCK.pow(3);
+/// The words of the box's voxel bits: a block's bits together, blocks x fastest, then z, then y,
+/// and so voxels within a block.
+pub const BEAM_VOXEL_WORDS: usize = BEAM_BLOCKS_A_SIDE.pow(3) * BLOCK_VOXELS / 32;
+/// The words of the coarse level, after the voxel bits: a bit a block, set where any of its voxels
+/// is opaque.
+pub const BEAM_COARSE_WORDS: usize = BEAM_BLOCKS_A_SIDE.pow(3).div_ceil(32);
+/// The words of a beam's box.
+pub const BEAM_BOX_WORDS: usize = BEAM_VOXEL_WORDS + BEAM_COARSE_WORDS;
+/// The chunks a box meets on each axis, wherever it starts. Its chunks and columns are numbered
+/// from the chunk of its lowest corner, x fastest, then z, then y, as an actor box's are.
+pub const BEAM_BOX_CHUNKS_A_SIDE: usize = (BEAM_BOX_SIDE - 1).div_ceil(EDGE) + 1;
+pub const BEAM_BOX_CHUNKS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(3);
+pub const BEAM_BOX_COLUMNS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(2);
+const _: () = assert!(BLOCK_VOXELS.is_multiple_of(32), "a block's bits are whole words");
+
+/// The lowest voxel of the box centred on `centre`.
+#[allow(clippy::cast_possible_wrap)] // a few dozen
+pub const fn beam_box_origin(centre: VoxelPos) -> VoxelPos {
+    let reach = BEAM_REACH as i32;
+    VoxelPos::new(centre.x - reach, centre.y - reach, centre.z - reach)
+}
+
+/// The number among a box's chunks of the one `dx`, `dy`, `dz` chunks from its first.
+pub const fn beam_box_chunk(dx: usize, dy: usize, dz: usize) -> usize {
+    dx + BEAM_BOX_CHUNKS_A_SIDE * (dz + BEAM_BOX_CHUNKS_A_SIDE * dy)
+}
+
+/// How many chunks from the box's first its chunk `n` is on each axis.
+pub const fn beam_box_chunk_offset(n: usize) -> [usize; 3] {
+    let side = BEAM_BOX_CHUNKS_A_SIDE;
+    [n % side, n / (side * side), n / side % side]
+}
+
+/// The bit of the box's voxel `x`, `y`, `z`.
+const fn voxel_bit(x: usize, y: usize, z: usize) -> usize {
+    let block = block_index(x / BEAM_BLOCK, y / BEAM_BLOCK, z / BEAM_BLOCK);
+    let (x, y, z) = (x % BEAM_BLOCK, y % BEAM_BLOCK, z % BEAM_BLOCK);
+    block * BLOCK_VOXELS + x + BEAM_BLOCK * (z + BEAM_BLOCK * y)
+}
+
+const fn block_index(x: usize, y: usize, z: usize) -> usize {
+    x + BEAM_BLOCKS_A_SIDE * (z + BEAM_BLOCKS_A_SIDE * y)
+}
+
+fn bit(words: &[u32], at: usize) -> bool {
+    words[at / 32] >> (at % 32) & 1 != 0
+}
+
+/// Builds a beam's box in `words`, `BEAM_BOX_WORDS` long, from the chunks and column tops it meets,
+/// as an actor box is laid (`light::ActorBox`).
+pub struct OpacityBoxWriter<'a> {
+    words: &'a mut [u32],
+    origin: VoxelPos,
+}
+
+impl<'a> OpacityBoxWriter<'a> {
+    /// Starts the box centred on `centre` from the tops of the columns it meets, by number from the
+    /// column of its lowest corner: until a chunk is laid in, its voxels are what the tops make of
+    /// them.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // a box is a few chunks
+    pub fn begin(words: &'a mut [u32], centre: VoxelPos, tops: [&ColumnTops; BEAM_BOX_COLUMNS]) -> Self {
+        assert_eq!(words.len(), BEAM_BOX_WORDS, "a beam box's words");
+        let origin = beam_box_origin(centre);
+        words.fill(0);
+        let first = origin.chunk();
+        let n = BEAM_BOX_SIDE;
+        for z in 0..n {
+            for x in 0..n {
+                let at = VoxelPos::new(origin.x + x as i32, 0, origin.z + z as i32);
+                let (dx, dz) = ((at.chunk().x - first.x) as usize, (at.chunk().z - first.z) as usize);
+                let top = tops[dx + BEAM_BOX_CHUNKS_A_SIDE * dz][at.column_index()];
+                // The voxels at or under the top, those inside the box.
+                let under = (top - origin.y + 1).clamp(0, n as i32) as usize;
+                for y in 0..under {
+                    let at = voxel_bit(x, y, z);
+                    words[at / 32] |= 1 << (at % 32);
+                }
+            }
+        }
+        Self { words, origin }
+    }
+
+    /// Lays in the box's voxels of its chunk `n` (`beam_box_chunk`), `block` giving the chunk's
+    /// block at each voxel index.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // a box is a few chunks
+    pub fn lay(&mut self, n: usize, block: impl Fn(usize) -> MorkBlockId, table: &MorkBlockTable) {
+        let first = self.origin.chunk();
+        let [dx, dy, dz] = beam_box_chunk_offset(n);
+        let chunk = [first.x + dx as i32, first.y + dy as i32, first.z + dz as i32];
+        let origin = [self.origin.x, self.origin.y, self.origin.z];
+        let span = |axis: usize| {
+            let low = (chunk[axis] << SHIFT) - origin[axis];
+            low.max(0)..(low + EDGE as i32).min(BEAM_BOX_SIDE as i32)
+        };
+        let local = |at: i32, axis: usize| (at + origin[axis]).rem_euclid(EDGE as i32) as usize;
+        for y in span(1) {
+            for z in span(2) {
+                for x in span(0) {
+                    let opaque = table.opaque(block(local_index(local(x, 0), local(y, 1), local(z, 2))));
+                    let at = voxel_bit(x as usize, y as usize, z as usize);
+                    let word = &mut self.words[at / 32];
+                    *word = *word & !(1 << (at % 32)) | u32::from(opaque) << (at % 32);
+                }
+            }
+        }
+    }
+
+    /// Sets the coarse level from the voxels laid.
+    pub fn finish(self) {
+        let (voxels, coarse) = self.words.split_at_mut(BEAM_VOXEL_WORDS);
+        coarse.fill(0);
+        for (block, words) in voxels.chunks(BLOCK_VOXELS / 32).enumerate() {
+            if words.iter().any(|&word| word != 0) {
+                coarse[block / 32] |= 1 << (block % 32);
+            }
+        }
+    }
+}
+
+/// A beam's box as built: what the picture's walk reads.
+#[derive(Clone, Copy, Debug)]
+pub struct OpacityBox<'a> {
+    pub words: &'a [u32],
+    /// The voxel it is centred on: every walk from an eye in it lies in the box.
+    pub centre: VoxelPos,
+}
+
+impl OpacityBox<'_> {
+    /// The box's voxel `x`, `y`, `z`, from its lowest.
+    fn opaque(&self, at: [usize; 3]) -> bool {
+        bit(self.words, voxel_bit(at[0], at[1], at[2]))
+    }
+
+    fn block_opaque(&self, block: [usize; 3]) -> bool {
+        bit(&self.words[BEAM_VOXEL_WORDS..], block_index(block[0], block[1], block[2]))
+    }
+
+    /// `Beam::light_at` from the box: the same for an eye in the box's centre voxel, with a cone
+    /// no longer than `MAX_CONE_RANGE_M`.
+    pub fn light_at(&self, beam: &Beam, point: [f32; 3]) -> u8 {
+        beam.lit(point, |walk| self.walk(beam.frame, walk))
+    }
+
+    /// Whether the walk is clear, crossing a block with no opaque voxel in one move: to the voxel
+    /// where it leaves the block, found by the walk's own rule.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // a box is a few dozen voxels
+    fn walk(&self, frame: ChunkPos, mut walk: Walk) -> bool {
+        let origin = beam_box_origin(self.centre);
+        let shift = [(frame.x << SHIFT) - origin.x, (frame.y << SHIFT) - origin.y, (frame.z << SHIFT) - origin.z];
+        let block = BEAM_BLOCK as i32;
+        loop {
+            let at: [i32; 3] = std::array::from_fn(|axis| walk.voxel[axis] + shift[axis]);
+            assert!(at.iter().all(|&at| (0..BEAM_BOX_SIDE as i32).contains(&at)), "the walk stays in its box");
+            let in_block = at.map(|at| at / block);
+            if self.block_opaque(in_block.map(|at| at as usize)) {
+                if self.opaque(at.map(|at| at as usize)) {
+                    return false;
+                }
+                let Some(axis) = walk.next() else { return true };
+                walk.step(axis);
+                continue;
+            }
+            // The steps on each axis to its first voxel past the block, and when the last is taken;
+            // an axis with fewer steps left stays in the block.
+            let leaving = (0..3)
+                .filter_map(|axis| {
+                    let to = if walk.sign[axis] > 0 {
+                        (in_block[axis] + 1) * block - at[axis]
+                    } else {
+                        at[axis] - in_block[axis] * block + 1
+                    };
+                    (walk.sign[axis] != 0 && to <= walk.left[axis])
+                        .then(|| (walk.time(axis, walk.voxel[axis] + (to - 1) * walk.sign[axis]), axis, to))
+                })
+                .min_by(|&(a, b, _), &(c, d, _)| Walk::earlier((a, b), (c, d)));
+            let Some((when, exit, to)) = leaving else { return true };
+            for axis in (0..3).filter(|&axis| axis != exit) {
+                while walk.left[axis] > 0
+                    && Walk::earlier((walk.time(axis, walk.voxel[axis]), axis), (when, exit)).is_lt()
+                {
+                    walk.step(axis);
+                }
+            }
+            for _ in 0..to {
+                walk.step(exit);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

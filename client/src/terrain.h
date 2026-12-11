@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "beams.h"
 #include "camera.h"
 #include "carried.h"
 #include "light_check.h"
@@ -86,8 +87,9 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect);
 
 /* Inside the world's pass: the pages last culled, under the frame's sky, lit by the carried lights
-   `seen` lists from `carried`. */
+   `seen` lists from `carried` and the beams `beamed` lists from `beams`. */
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
-                  const CarriedLights *carried, const CarriedUniforms *seen);
+                  const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                  const BeamUniforms *beamed);
 
 #endif

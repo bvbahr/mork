@@ -19,18 +19,18 @@ set -euo pipefail
 shopt -s inherit_errexit
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-runs="scenarios scenario-world frame frame-unsynced frame-players frame-eyes crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand darkened-terrain darkened-actors dig ui-screen shot client-test world trial-actors trial-view trial-players"
+runs="scenarios scenario-world frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand darkened-terrain darkened-actors dig ui-screen shot client-test world trial-actors trial-view trial-players"
 # doll-grounded, pitch, walkers, action and first-person are evidence of the doll (its size against the world, its
 # pitch, its gait as others see it, its strike, itself seen from its eyes), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
 # sky-night-enclosed of an unlit tunnel then, glow and glow-unlit of a player by night with the glowstick and
 # without, glow-cave and glow-cave-unlit the same in a hollow under rock, glow-cave-day glow-cave by day in fog,
 # glow-hand of a player that took a dimmer glowstick into its hand, and darkened-terrain and darkened-actors of the
 # never-darker check failing a shader darkened on purpose, not measurements.
-measurements="scenarios scenario-world frame frame-unsynced frame-players frame-eyes crowd dig ui-screen shot world trial-actors trial-view trial-players"
+measurements="scenarios scenario-world frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow crowd dig ui-screen shot world trial-actors trial-view trial-players"
 # The runs that draw, measurements and evidence alike: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY
 # draws them in software, which measures nothing, and without either they are refused (env.sh's
 # display_needed).
-drawn="scenarios frame frame-unsynced frame-players frame-eyes crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand darkened-terrain darkened-actors dig ui-screen shot trial-actors trial-view"
+drawn="scenarios frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand darkened-terrain darkened-actors dig ui-screen shot trial-actors trial-view"
 # The measured scenarios, which deploy.sh keeps in the results store once they are back
 # (scenarios-store.sh): the scenarios whole, and the world alone, undrawn, for a claim it answers.
 recorded="scenarios scenario-world"
@@ -73,7 +73,7 @@ case "$run" in
     scenario-world) no_arguments "$@"; script=scenarios.sh; set -- world ;;
     frame) script=frame.sh ;;
     frame-unsynced) script=frame-unsynced.sh ;;
-    frame-players | frame-eyes) no_arguments "$@"; script=frame-players.sh; set -- "${run#frame-}" ;;
+    frame-players | frame-eyes | frame-beam | frame-beam-glow) no_arguments "$@"; script=frame-players.sh; set -- "${run#frame-}" ;;
     crowd) script=crowd.sh ;;
     doll-grounded) no_arguments "$@"; script=doll-grounded.sh ;;
     pitch) no_arguments "$@"; script=pitch.sh ;;

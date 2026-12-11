@@ -54,6 +54,7 @@ use mork_core::{clock, thread_cpu};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
+use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
 use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
@@ -1259,6 +1260,12 @@ impl CoreApi {
         Ok(MorkLightSlots::of(replica))
     }
 
+    /// The beams, until the next pump.
+    pub fn beams(&self) -> Result<MorkBeams, MorkResult> {
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        Ok(MorkBeams::of(replica))
+    }
+
     /// The client has copied the light slots' changes through `through`.
     pub fn light_slots_taken(&mut self, through: u64) -> MorkResult {
         match self
@@ -1705,9 +1712,10 @@ impl CoreApi {
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
         let lights = self.actors.wielded_lights().expect("a session holds its content");
-        let lit = content.habitus.of(wire.kind).and_then(|habitus| {
-            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state.position, lights.of(wire.wielded))
-        });
+        let lit = content
+            .habitus
+            .of(wire.kind)
+            .and_then(|habitus| LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, lights.of(wire.wielded)));
         replica.light_actor(lit);
     }
 }

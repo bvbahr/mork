@@ -23,11 +23,12 @@
 // is exact.
 #![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
-use crate::actors::position::MorkPosition;
 use crate::clock;
-use crate::content::{LightContent, MorkHabitus};
+use crate::content::{LightContent, LightShape, MorkHabitus};
+use crate::movement::ActorState;
 use crate::session::MERGED_BUFFER;
-use crate::session::{LIGHT_SLOTS, LightJob, NO_SLOT, SlotState, Task};
+use crate::session::{LIGHT_SLOTS, LightJob, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
+use crate::world::cone::Beam;
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body, CARRIED_GRID_SIDE,
     CARRIED_GRID_VOXELS, CARRIED_REACH, MAX_LIGHT, box_chunk_offset, carried_corner, grid_index, pool,
@@ -35,9 +36,10 @@ use crate::world::light::{
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use super::Replica;
+use super::beams::{BeamLight, BeamSlot, ConeOut};
 
 /// What the client says of one actor of the server's frame, which its slot is lit from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LitActor {
     pub id: u16,
     pub incarnation: u8,
@@ -45,32 +47,47 @@ pub struct LitActor {
     pub body: Body,
     /// The voxel its eye is in, one of its body's.
     pub eye: VoxelPos,
-    /// The level of the light it carries; 0 for none.
+    /// The level of the point light it carries; 0 for none.
     pub level: u8,
     /// The colour of that light, sRGB, of full value; black for none.
     pub colour: [u8; 3],
+    /// The cone light it carries, posed at its eye along its look, which floods no grid
+    /// (`replica::beams`).
+    pub beam: Option<BeamLight>,
 }
 
 impl LitActor {
-    /// Actor `id`, `incarnation` of a kind of `habitus`, standing at `feet` and carrying `light`: its
-    /// body the voxels its habitus's box meets, its eye the voxel its eyes are in. `None` for one so
-    /// near the world's last chunk that its box does not fit in the world.
+    /// Actor `id`, `incarnation` of a kind of `habitus`, as `state` says, carrying `light`: its body
+    /// the voxels its habitus's box meets, its eye the voxel its eyes are in, and a cone light's
+    /// pose its eyes and its look. `None` for one so near the world's last chunk that its box does
+    /// not fit in the world.
     pub fn of(
         id: u16,
         incarnation: u8,
         habitus: &MorkHabitus,
-        feet: &MorkPosition,
+        state: &ActorState,
         light: Option<LightContent>,
     ) -> Option<Self> {
+        let feet = &state.position;
         let voxel = |delta: [f32; 3]| {
             let [x, y, z] = feet.moved(delta)?.voxel();
             Some(VoxelPos::new(x, y, z))
         };
         let (radius, height) = (habitus.radius, habitus.height);
         let body = Body { low: voxel([-radius, 0.0, -radius])?, high: voxel([radius, height, radius])? };
+        let eyes = feet.moved([0.0, habitus.eye_height, 0.0])?;
         let eye = voxel([0.0, habitus.eye_height, 0.0])?;
-        let (level, colour) = light.map_or((0, [0; 3]), |light| (light.level, light.colour));
-        Some(Self { id, incarnation, body, eye, level, colour })
+        let (mut level, mut colour, mut beam) = (0, [0; 3], None);
+        match light {
+            Some(LightContent { shape: LightShape::Point, level: point, colour: tint }) => {
+                (level, colour) = (point, tint);
+            }
+            Some(LightContent { shape: LightShape::Cone(cone), level, colour }) => {
+                beam = Some(BeamLight { beam: Beam::new(cone, level, &eyes, state.yaw, state.pitch), colour });
+            }
+            None => {}
+        }
+        Some(Self { id, incarnation, body, eye, level, colour, beam })
     }
 
     fn is(&self, id: u16, incarnation: u8) -> bool {
@@ -94,7 +111,7 @@ pub struct Carried {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LightSlot {
     /// The actor the slot is of; `None` for a free slot.
-    actor: Option<LitActor>,
+    pub(super) actor: Option<LitActor>,
     /// The frame being read has named the actor.
     named: bool,
     /// What is published is not what the actor and its box are now.
@@ -106,7 +123,7 @@ pub(super) struct LightSlot {
     /// so that a publication is one moment's light, level and colour together.
     job_colour: [u8; 3],
     /// Counts the actors the slot has held: bumped each time one is withdrawn.
-    tenancy: u32,
+    pub(super) tenancy: u32,
     /// The light its body stands in, once a job found it.
     actor_light: Option<ActorLight>,
     carried: Option<Carried>,
@@ -119,6 +136,8 @@ pub(super) struct LightSlot {
     merges: u64,
     /// The merged grid's lowest corner, while it merges any.
     merged_corner: Option<VoxelPos>,
+    /// The beam of the cone light its actor wields (`replica::beams`).
+    pub(super) beam: BeamSlot,
 }
 
 /// The light slots' share of the replica, beside its tables.
@@ -129,12 +148,14 @@ pub(super) struct Lights {
     /// Actors of the frame being read that found no slot free when told of: they take the slots of
     /// those the frame did not name when it ends, so that no actor named later loses its slot.
     waiting: [Option<LitActor>; LIGHT_SLOTS as usize],
-    /// How many times a carried light was published or withdrawn, and how many of those the client
-    /// has taken.
+    /// How many times a carried light or a beam's box was published or withdrawn, and how many of
+    /// those the client has taken.
     changes: u64,
     taken: u64,
     /// The change the lights were last merged at.
     merged_through: u64,
+    /// The cone jobs out, by record.
+    pub(super) cones: [Option<ConeOut>; MAX_CONE_JOBS_OUT as usize],
 }
 
 /// A published carried light, for the client to mirror.
@@ -372,6 +393,7 @@ impl Replica {
             slot.carried = None;
             self.light_changed(at);
         }
+        self.tell_beam(at);
     }
 
     /// An actor the frame did not name has left the player's interest or the world; those that
@@ -393,8 +415,11 @@ impl Replica {
     /// Frees the slot of an actor gone: its light is withdrawn, and a job under way is an orphan.
     fn withdraw_light(&mut self, at: usize) {
         self.unsettle();
+        if let Some(cone) = self.cone_out(at) {
+            self.api.cancel(Task::Cone(cone));
+        }
         let slot = &mut self.tables.lights[at];
-        let had = slot.carried.is_some();
+        let had = slot.carried.is_some() || slot.beam.published.is_some();
         if slot.job.is_some() {
             self.api.cancel(Task::Light(u32::try_from(at).expect("light slots are few")));
         }
@@ -408,7 +433,7 @@ impl Replica {
         }
     }
 
-    fn light_changed(&mut self, at: usize) {
+    pub(super) fn light_changed(&mut self, at: usize) {
         self.unsettle();
         self.lights.changes += 1;
         self.tables.lights[at].changed_at = self.lights.changes;
@@ -424,6 +449,7 @@ impl Replica {
                 slot.due = true;
             }
         }
+        self.beam_chunk_changed(pos);
     }
 
     /// The tops of the column at `pos` moved between `low` and `high`: the slots whose box they
@@ -440,6 +466,7 @@ impl Replica {
                 slot.due = true;
             }
         }
+        self.beam_column_changed(pos, low, high);
     }
 
     /// Asks for the slots due whose boxes are there to be lit, each when no job of it is under way.
@@ -608,9 +635,9 @@ impl Replica {
         })
     }
 
-    /// No slot is due a new light or being lit.
+    /// No slot is due a new light or a beam's box, or being lit.
     pub(super) fn lights_settled(&self) -> bool {
-        self.tables.lights.iter().all(|slot| !slot.due && slot.job.is_none())
+        self.tables.lights.iter().all(|slot| !slot.due && slot.job.is_none()) && self.beams_settled()
     }
 
     /// The light the body of actor `id`, `incarnation` stands in, once its slot was lit.
@@ -667,8 +694,8 @@ impl Replica {
         })
     }
 
-    /// How many times a carried light was published or withdrawn, and the slots that changed since
-    /// the client took the changes through `light_slots_taken`, a bit each.
+    /// How many times a carried light or a beam's box was published or withdrawn, and the slots that
+    /// changed since the client took the changes through `light_slots_taken`, a bit each.
     pub fn light_changes(&self) -> (u64, u64) {
         let taken = self.lights.taken;
         let mask = self

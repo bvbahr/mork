@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
+use crate::world::cone::{MAX_CONE_HALF_ANGLE_DEGREES, MAX_CONE_RANGE_M};
 use crate::world::light::MAX_LIGHT;
 
 /// Two kinds, one with a light, in a kit of three slots whose spawn kit is the lit one; changed by `change`.
@@ -99,6 +100,33 @@ fn items_out_of_their_bounds_are_refused_with_their_key_and_value() {
         items["spawn_kit"] = json!([]);
     });
     assert_eq!(many, format!("kinds 256 is outside 0..={MORK_MAX_ITEM_KINDS}"));
+    let cone = |half_angle: u8, range: u8| {
+        refusal(|items| {
+            items["kinds"]["t:lamp"]["light"]["shape"] =
+                json!({ "cone": { "half_angle_degrees": half_angle, "range_m": range } });
+        })
+    };
+    let half_angle =
+        format!("item kind t:lamp: light cone half_angle_degrees 90 is outside 1..={MAX_CONE_HALF_ANGLE_DEGREES}");
+    assert_eq!(cone(90, 20), half_angle);
+    assert_eq!(cone(30, 21), format!("item kind t:lamp: light cone range_m 21 is outside 1..={MAX_CONE_RANGE_M}"));
+    assert_eq!(cone(30, 0), format!("item kind t:lamp: light cone range_m 0 is outside 1..={MAX_CONE_RANGE_M}"));
+}
+
+/// A cone light is the shape with its spread and reach, every one of its values said.
+#[test]
+fn a_cone_light_is_read_with_its_half_angle_and_range() {
+    let content = items(|items| {
+        items["kinds"]["t:lamp"]["light"]["shape"] = json!({ "cone": { "half_angle_degrees": 30, "range_m": 20 } });
+    })
+    .expect("a cone at its bounds is content");
+    let lamp = content.item_number("t:lamp").expect("a kind");
+    let shape = content.wielded_light(lamp).map(|light| light.shape);
+    assert_eq!(shape, Some(LightShape::Cone(ConeContent { half_angle_degrees: 30, range_m: 20 })));
+    let range = refusal(|items| {
+        items["kinds"]["t:lamp"]["light"]["shape"] = json!({ "cone": { "half_angle_degrees": 30 } });
+    });
+    assert!(range.contains("missing field `range_m`"), "{range}");
 }
 
 /// A shape the engine does not know, a field no item has, or a light left unsaid is an error, never a default.

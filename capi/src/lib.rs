@@ -4,6 +4,7 @@
 //! this crate exports.
 
 pub mod actors;
+pub mod beams;
 mod ffi;
 pub mod lights;
 pub mod profile;
