@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-11
+awaiting: owner
 success_criteria:
   - The world scenario's join_to_playable is split into its phases (connect, handshake, first chunks requested, meshed, playable) on the reference machine, each with its share across at least three judged runs
   - The split is on a sheet for the owner, with a recommendation checked against the code
@@ -30,9 +31,16 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Awaiting the owner: the join split (sheet gpc21:/opt/coding/share/mork/drive-calls/2026-12-11-join-split.ask.json, playable then join-cost). Then the lead files the Harvest and the owner's answer becomes its follow-up unit.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1, the split. Three judged `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` at 0fb8b40f, none void (powersave, others 0.0 to 0.7 % of the CPU during the run): `20261211T111258Z`, `20261211T111610Z`, `20261211T111854Z-scenario-world`, each failed on `join` alone. Each step of `viewer.join_to_playable`, min to max, seconds (share of the whole):
+  - connect 0.011–0.012 (0.2 %), handshake 0.012–0.013 (0.2 %), content 0.00002–0.00003 (0 %), welcome 0.002–0.003 (0.1 %), session 0.050–0.061 (1.1 %), first_held 0.015–0.021 (0.3 %), held 3.02–3.12 (59 %), meshed 1.89–2.08 (38 %); whole 5.10–5.25 (5.254, 5.103, 5.201).
+  - Finer, as held and meshed dominate: `viewer.join.workers.cpu` 9.95–10.21 s, which over the client's two workers is 99 % of the opening (held plus meshed, 5.00–5.15 s): the opening is the workers' CPU. Of it, mesh jobs 83 % (14,157 at a mean of 585–601 µs), chunk generation about 1.2 s, column jobs about 0.5 s (the printed `viewer join:` line).
+  - Every chunk was held 3.12–3.23 s after the join began, where the C client's own connect-to-playable stops (client/src/visit.c#listen_step, every chunk resident; 3.2–3.4 s in earlier runs at another commit): the gap between the two judged joins is their definitions, not the crowd. D-CBCY4M2MH23FPM7A measures the join to every wanted chunk held.
+  - These runs read 5.10–5.25 s against the scenarios runs' 5.43–5.56 s; the change reports the join and does not alter what it waits for, so the drop is unexplained.
+- Criterion 2, the sheet: gpc21:/opt/coding/share/mork/drive-calls/2026-12-11-join-split.ask.json, `dert check` sound; recommended playable = held (the decision's measurement; the join then passes), and, if drawn, join-cost = fix-mesh-job. Checked through pi (claude-fable-5-2): the first check held both with corrections (the decision's held clause, the question order, the scripted client's hardcoded workers, the bench's finest level only, the view trial and players trial among the joins a change moves), all taken into the sheet, which then asks playable first and recommends held. The verify: every finding fixed but the near figure's wording; held and fix-mesh-job hold with corrections (held moves the suite's viewer and the players trial too; the meshing tail is then shown, never flagged; held confirms what visit.c calls a placeholder; the C client's near mark is printed but unread), all applied to the sheet. Left for the unit review: `viewer.join_to_playable`'s step sets differ between the suite's viewer (stepping, near, far) and the scenario's (first_held, held, meshed), and `Viewer::join` cites D-CBCY4M2MH23FPM7A for drawn, which the playable answer settles.
+- Criterion 3, on gpc21 (not judged, no lock): at the branch's tip, `env -u MORK_OUT mise run check` passes (21 s of 60); `mise run test` passes, the suite 88 s of 151, rust tests 30 s, 820 passed and 7 skipped, no flake.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,7 +49,13 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: done, the world scenario's join reported in its steps and the workers' CPU over it, measured in three judged runs; not done, any change to the join's cost or its definition, which wait on the owner's sheet; gaps: the near part's drawn moment is not reported by the scenario's join (the suite's viewer laps it), and the 0.3 s drop between the scenarios runs and these is unexplained.
+- [ ] learning: the world scenario's viewer and the C client end the join at different moments, every chunk meshed (server/tests/support/world.rs#OPENING) and every chunk held (client/src/visit.c#listen_step), and D-CBCY4M2MH23FPM7A measures the latter; at the 128 m view on the reference machine the two are 1.9 to 2.1 s apart, the meshing tail, which is the whole gap between the two judged joins.
+- [ ] learning: on the reference machine the join's opening at the 128 m view is the client's two workers' CPU, 9.95 to 10.21 s for 14,157 chunks (99 % of held plus meshed over two workers), 83 % of it mesh jobs; the network, the server and the handshake take about 0.03 s.
+- [ ] backlog: the scripted client hardcodes `worker_threads: 2` (server/tests/support/mod.rs#start_holding_nothing's MorkConfig) where the C client reads content's, so a content change to the workers moves the C client's join and not the judged viewer's.
+- [ ] backlog: `mesh_job::bench` meshes the finest level only, while about 12,000 of the join's 14,157 mesh jobs are coarse; a question about the mesh job's cost in the join needs the coarse levels in the bench.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 the join reported in its steps (0fb8b40f); three judged scenario-world runs, failed on join alone; the owner's sheet drive-calls/2026-12-11-join-split, checked through pi; awaiting the owner

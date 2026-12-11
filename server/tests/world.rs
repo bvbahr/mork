@@ -1243,8 +1243,7 @@ mod players_trial {
         }
         let mut viewer = ScriptedClient::start(None);
         let joined =
-            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance())
-                .wall();
+            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance()).wall();
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
         (server, seated, viewer, joined)
     }

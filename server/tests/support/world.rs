@@ -509,7 +509,7 @@ impl Viewer {
     /// Joins, alone, and stands until the view distance is drawn: join to playable, as one client has
     /// it (D-CBCY4M2MH23FPM7A), in the join's steps (`ScriptedClient::join`), then `stepping` until
     /// the player steps, `session` beginning the view's session, `near` until its near part is drawn
-    /// and `meshed` until the rest is.
+    /// and `far` until the rest is.
     pub fn join(&mut self, server: &Server) {
         let (spec, start, view_distance) = self.view;
         let client = &mut self.client;
@@ -530,7 +530,7 @@ impl Viewer {
             |view| drawn(&view.world),
             |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world),
         );
-        laps.lap("meshed");
+        laps.lap("far");
         laps.report("viewer.join_to_playable");
         self.joined();
     }
