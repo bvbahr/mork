@@ -1,8 +1,8 @@
 //! Wall time in tests (D-XZPKTZAKR3B25SHE): a test asserts nothing a host's speed decides, so the
-//! wall time it measures is a `Wall`, and a rate over it a `Kbit`, which print and cannot be
-//! compared, and the default limit it puts on a wait is `HANG_GUARD`, which tells a hang from a
-//! slow host. A clock read anywhere else in test code, a shorter guard among them, says why on its
-//! line (`scripts/wall-check.sh`).
+//! wall time it measures is a `Wall`, or `Laps` of them, and a rate over it a `Kbit`, which print
+//! and cannot be compared, and the default limit it puts on a wait is `HANG_GUARD`, which tells a
+//! hang from a slow host. A clock read anywhere else in test code, a shorter guard among them, says
+//! why on its line (`scripts/wall-check.sh`).
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -119,6 +119,48 @@ impl Stopwatch {
     /// The wall time since the start.
     pub fn wall(&self) -> Wall {
         Wall(self.0.elapsed())
+    }
+}
+
+/// A span measured in steps, each from the end of the one before, so that a span over its budget
+/// says which step its time went to. The whole is the steps' sum, so the two never disagree. A
+/// budget matches a figure by its name's end after a dot (`plan.rs#names`), so a step is named
+/// apart from every budgeted figure, lest the budget judge the step.
+pub struct Laps {
+    started: Instant,
+    last: Instant,
+    steps: Vec<(&'static str, Duration)>,
+}
+
+impl Laps {
+    pub fn start() -> Self {
+        let now = Instant::now();
+        Self { started: now, last: now, steps: Vec::new() }
+    }
+
+    /// Ends the step `name` now.
+    pub fn lap(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.steps.push((name, now - self.last));
+        self.last = now;
+    }
+
+    /// The span, from its start to the end of its last step.
+    pub fn wall(&self) -> Wall {
+        Wall(self.last - self.started)
+    }
+
+    /// Prints the span as the figure `name`, and each step as `<name>.<step>`, all in seconds as
+    /// `Wall::report` prints.
+    pub fn report(&self, name: &str) {
+        for (figure, took) in self.figures(name) {
+            took.report(&figure);
+        }
+    }
+
+    fn figures(&self, name: &str) -> Vec<(String, Wall)> {
+        let steps = self.steps.iter().map(|(step, took)| (format!("{name}.{step}"), Wall(*took)));
+        std::iter::once((name.to_owned(), self.wall())).chain(steps).collect()
     }
 }
 
@@ -244,6 +286,17 @@ mod tests {
     fn a_spread_orders_its_walls() {
         let walls = [3, 1, 2].map(|ms| Wall(Duration::from_millis(ms)));
         assert_eq!(Spread::of(walls).to_string(), "p50 2.00ms p99 2.00ms max 3.00ms of 3");
+    }
+
+    #[test]
+    fn a_span_in_laps_is_the_sum_of_its_steps_each_named_under_it() {
+        let mut laps = Laps::start();
+        laps.lap("connect");
+        laps.lap("held");
+        let steps: Duration = laps.steps.iter().map(|(_, took)| *took).sum();
+        assert_eq!(laps.wall().0, steps);
+        let names: Vec<_> = laps.figures("join").into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["join", "join.connect", "join.held"]);
     }
 
     #[test]

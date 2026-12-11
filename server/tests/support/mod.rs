@@ -48,7 +48,7 @@ use mork_core::world::worldgen::block_at;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
-use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Stopwatch, Wall};
+use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Laps, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
 mod ledger;
@@ -809,17 +809,8 @@ impl ScriptedClient {
         self.pump_doing(what, Self::stand, |_| None, done)
     }
 
-    /// `pump_until_with`, standing as `stand_until` does.
-    pub fn stand_until_with(
-        &mut self,
-        what: &str,
-        progress: impl Fn(&MorkView) -> (u64, u64),
-        done: impl Fn(&MorkView) -> bool,
-    ) -> Wall {
-        self.pump_doing(what, Self::stand, |view| Some(progress(view)), done)
-    }
-
-    fn stand(&mut self) {
+    /// Says that the player stands still at the next tick, unless it was said already.
+    pub fn stand(&mut self) {
         self.walk_once_a_tick(MoveInput::default());
     }
 
@@ -834,24 +825,31 @@ impl ScriptedClient {
 
     /// Joins the server at `address` as a player who trusts a server new to them, holds the
     /// content it announces (`answer_content_stage`), and waits for the server's answer, a welcome
-    /// or a decline; how long that took.
-    pub fn join(&mut self, address: SocketAddr) -> Wall {
-        let started = Stopwatch::start();
+    /// or a decline; how long each step took: `connect` to the server's key, or to its content or
+    /// answer, `handshake` from the trust to the content, `content` holding it, and `answer` to the
+    /// server's answer. `handshake` and `content` are laps only of a join that passes through them:
+    /// only a server new to the player asks for trust, and a join answered first has no content.
+    pub fn join(&mut self, address: SocketAddr) -> Laps {
+        let mut laps = Laps::start();
         self.connect(address);
         self.pump_until("the server's key, its content or its answer", |view| {
             answered(view) || matches!(view.state, MorkConnState::Trusting | MorkConnState::AwaitingContent)
         });
+        laps.lap("connect");
         if self.view().state == MorkConnState::Trusting {
             self.trust(true);
             self.pump_until("the server's content or its answer", |view| {
                 answered(view) || view.state == MorkConnState::AwaitingContent
             });
+            laps.lap("handshake");
         }
         if self.view().state == MorkConnState::AwaitingContent {
             self.answer_content_stage();
+            laps.lap("content");
         }
         self.pump_until("the answer to the join", answered);
-        started.wall()
+        laps.lap("answer");
+        laps
     }
 
     /// Goes on with a join under way, the player's trust answered: holds the content the server
@@ -892,7 +890,7 @@ impl ScriptedClient {
     }
 
     /// `join`, for a scenario that needs the server to welcome the player.
-    pub fn enter(&mut self, address: SocketAddr) -> Wall {
+    pub fn enter(&mut self, address: SocketAddr) -> Laps {
         let took = self.join(address);
         let view = self.view();
         assert_eq!(view.state, MorkConnState::Connected, "the server declined the join: {:?}", view.decline);
