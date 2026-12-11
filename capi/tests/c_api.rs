@@ -50,8 +50,9 @@ use mork_core::content::{
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
+use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};
 use mork_core::net::MorkFailure;
-use mork_core::net::server::Listener;
+use mork_core::net::server::{Listener, Welcome};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
 use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
@@ -369,7 +370,16 @@ impl StubServer {
                         }
                     }
                     Ok(Message::Join) => {
-                        session.welcome(30, 0, 1, 0, 8, 0).await.expect("a welcome");
+                        let welcome = Welcome {
+                            tick_hz: 30,
+                            tick: 0,
+                            terrain_seed: 1,
+                            actor: 0,
+                            input_lead_ticks: 8,
+                            game_time_at_start_ms: 0,
+                            admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+                        };
+                        session.welcome(welcome).await.expect("a welcome");
                         while session.next_message().await.is_ok() {}
                         break;
                     }
@@ -1068,10 +1078,15 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         // SAFETY: the handle is null or live; the pointers are null or references.
         (unsafe { mork_core_aim(core, direction, &raw mut out) }, out)
     };
+    let send_moving = |descend: u8, mode: *const u32| {
+        let mut seq = 0;
+        // SAFETY: the handle is live; the pointers are null or references.
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, descend, null(), null(), mode, &raw mut seq) }, seq)
+    };
     let send_input = |pitch: i16, jump: u8, hand: *const u8, build: *const MorkBuild| {
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
-        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, hand, build, &raw mut seq) }, seq)
+        (unsafe { mork_core_send_input(core, 1, 0, 0, 0, pitch, jump, 0, hand, build, null(), &raw mut seq) }, seq)
     };
     let send_pitched = |pitch: i16, jump: u8, build: *const MorkBuild| send_input(pitch, jump, null(), build);
     let send_choosing = |slot: u8| send_input(0, 0, &raw const slot, null());
@@ -1122,8 +1137,13 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     assert_eq!(send_pitched(MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 4), "straight up");
     assert_eq!(send_pitched(-MORK_MAX_PITCH, 0, null()), (MorkResult::Ok, 5), "straight down");
     assert_eq!(send_choosing(slots - 1), (MorkResult::Ok, 6), "the kit's last slot");
+    let fly = MorkMovementMode::Fly as u32;
+    assert_eq!(send_moving(1, &raw const fly), (MorkResult::Ok, 7), "a mode asked for, sinking");
+    let unknown = u32::try_from(MOVEMENT_MODES).expect("few");
+    assert_eq!(send_moving(0, &raw const unknown), (MorkResult::BadArgument, 0), "no mode has the value");
+    assert_eq!(send_moving(2, null()), (MorkResult::BadArgument, 0), "a flag is 0 or 1");
     // SAFETY: the handle is live; the pointers are references but for the null `seq`.
-    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, null(), null(), null_mut()) };
+    let no_seq = unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, null(), null(), null(), null_mut()) };
     assert_eq!(no_seq, MorkResult::BadArgument);
 
     // SAFETY: the handle is live.

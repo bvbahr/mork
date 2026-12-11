@@ -18,6 +18,7 @@ local habitus = {
   height: 1.8,
   eye_height: 1.6,
   reach: 5.0,
+  flight: { speed: 8.0, climb_speed: 4.0, acceleration: 20.0 },
 };
 
 {
@@ -46,11 +47,19 @@ local habitus = {
   },
   'actors.json': {
     kinds: contentPack.keyed(ids.test, {
-      // Numbered before the player's kind, so that nothing takes a player to be kind 0; small and
-      // slow, so that nothing takes every actor to have the player's habitus.
+      // Numbered before the player's kind, so that nothing takes a player to be kind 0; small, slow
+      // and flightless, so that nothing takes every actor to have the player's habitus.
       crawler: {
         model: 'skelly.bestiary/bogling',
-        habitus: habitus { walk_speed: 2.0, step_height: 0.3, radius: 0.4, height: 0.8, eye_height: 0.6, reach: 1.0 },
+        habitus: habitus {
+          walk_speed: 2.0,
+          step_height: 0.3,
+          radius: 0.4,
+          height: 0.8,
+          eye_height: 0.6,
+          reach: 1.0,
+          flight: null,
+        },
       },
       player: { model: 'skelly.bestiary/shambler', habitus: habitus },
     }),

@@ -56,6 +56,63 @@ pub struct MorkHabitus {
     /// How far from its eyes an actor breaks and places blocks, in metres. Shared, because the
     /// client aims with the reach the server judges by.
     pub reach: f32,
+    /// How an actor of the kind flies, if it may (`MorkMovementMode::Fly`): a part content adds to a
+    /// kind it lets fly, and leaves out, or writes `null`, for one it does not, so that a kind flies
+    /// only by content's saying so. Whether a player of the kind does is the server's grant.
+    pub flight: MorkFlight,
+}
+
+/// A kind's flight, in metres and seconds: plain data, as the habitus crosses the C API, so a kind
+/// that may not fly has `able` 0 and every speed 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(from = "Option<FlightContent>")]
+pub struct MorkFlight {
+    /// 1 when the kind may fly, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// Top speed across, in metres a second.
+    pub speed: f32,
+    /// Top speed up and down, in metres a second.
+    pub climb_speed: f32,
+    /// How fast a flier's speed approaches the wanted one on every axis, in metres a second each
+    /// second: with no gravity and no ground, it is also how fast it stops.
+    pub acceleration: f32,
+}
+
+/// A habitus's `flight` part as content writes it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct FlightContent {
+    speed: f32,
+    climb_speed: f32,
+    acceleration: f32,
+}
+
+impl From<Option<FlightContent>> for MorkFlight {
+    fn from(flight: Option<FlightContent>) -> Self {
+        flight.map_or_else(Self::default, |FlightContent { speed, climb_speed, acceleration }| Self {
+            able: 1,
+            speed,
+            climb_speed,
+            acceleration,
+        })
+    }
+}
+
+impl MorkFlight {
+    /// Fails with the reason when a value is outside what the code can run.
+    fn validate(&self) -> Result<(), String> {
+        match self.able {
+            0 if *self == Self::default() => Ok(()),
+            0 => Err("flight of a kind that may not fly has speeds".to_owned()),
+            1 => {
+                between("flight.speed", self.speed, LEAST_RATE, MAX_SPEED_METRES)?;
+                between("flight.climb_speed", self.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?;
+                between("flight.acceleration", self.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)
+            }
+            able => Err(format!("flight.able {able} is neither 0 nor 1")),
+        }
+    }
 }
 
 /// The least a speed, an acceleration or a gravity may be: a habitus that cannot move is no content.
@@ -73,7 +130,8 @@ impl MorkHabitus {
     /// Fails with the reason when the actors cannot be held to the chunks around them at `tick_hz`:
     /// what an actor moves in a tick, and its box, must fit the chunk it is in and the one beside it.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
-        let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed);
+        let flight = self.flight().map_or(0.0, |flight| flight.speed.max(flight.climb_speed));
+        let fastest = self.walk_speed.max(self.terminal_speed).max(self.jump_speed).max(flight);
         #[allow(clippy::cast_precision_loss)] // a rate of at most MAX_TICK_HZ
         let step = fastest / tick_hz as f32;
         let reach = step + self.radius.max(self.height) + self.step_height;
@@ -97,7 +155,13 @@ impl MorkHabitus {
         between("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
         between("eye_height", self.eye_height, 0.0, self.height)?;
         between("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
-        between("step_height", self.step_height, 0.0, self.height / 2.0)
+        between("step_height", self.step_height, 0.0, self.height / 2.0)?;
+        self.flight.validate()
+    }
+
+    /// How the kind flies; `None` for a kind that may not.
+    pub fn flight(&self) -> Option<&MorkFlight> {
+        (self.flight.able != 0).then_some(&self.flight)
     }
 
     /// Feeds every value, each a tunable, into the identities of the actors content that holds the
@@ -116,7 +180,9 @@ impl MorkHabitus {
             height,
             eye_height,
             reach,
+            flight: MorkFlight { able, speed, climb_speed, acceleration },
         } = self;
+        into.u32(u32::from(*able));
         for value in [
             walk_speed,
             ground_acceleration,
@@ -129,6 +195,9 @@ impl MorkHabitus {
             height,
             eye_height,
             reach,
+            speed,
+            climb_speed,
+            acceleration,
         ] {
             into.f32(*value);
         }

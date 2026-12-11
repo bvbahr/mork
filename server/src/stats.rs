@@ -94,6 +94,9 @@ pub struct ServerStats {
     pub builds_unstored: u64,
     /// Builds made while their player was stalled, as the sim cannot see what they would build on.
     pub builds_stalled: u64,
+    /// Movement modes players asked for that the server does not admit for them: the player moves on
+    /// as it did, and stays.
+    pub modes_denied: u64,
     /// Chunk asks pushed back because the client's ring of them was full: the client was asking
     /// faster than the sim answers, and its control stream waited.
     pub want_pushbacks: u64,
@@ -197,6 +200,7 @@ pub(crate) struct Counters {
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
     builds_stalled: AtomicU64,
+    modes_denied: AtomicU64,
     ended_connections: AtomicU64,
     ended_sent_bytes: AtomicU64,
     ended_received_bytes: AtomicU64,
@@ -244,6 +248,7 @@ impl Default for Counters {
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
             builds_stalled: AtomicU64::default(),
+            modes_denied: AtomicU64::default(),
             ended_connections: AtomicU64::default(),
             ended_sent_bytes: AtomicU64::default(),
             ended_received_bytes: AtomicU64::default(),
@@ -366,6 +371,10 @@ impl Counters {
         self.builds_stalled.fetch_add(count as u64, Relaxed);
     }
 
+    pub(crate) fn mode_denied(&self) {
+        self.modes_denied.fetch_add(1, Relaxed);
+    }
+
     pub(crate) fn session_started(&self) {
         self.sessions_started.fetch_add(1, Relaxed);
     }
@@ -429,6 +438,7 @@ impl Counters {
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
             builds_stalled: self.builds_stalled.load(Relaxed),
+            modes_denied: self.modes_denied.load(Relaxed),
             link,
             uptime: self.started.elapsed(),
             connections,
@@ -455,7 +465,11 @@ impl std::fmt::Display for ServerStats {
             "pressure: want pushbacks {} input pushbacks {} datagrams dropped {}",
             self.want_pushbacks, self.input_pushbacks, self.datagrams_dropped
         )?;
-        writeln!(f, "inputs: late {} refused {}", self.inputs_late, self.inputs_refused)?;
+        writeln!(
+            f,
+            "inputs: late {} refused {}; movement modes denied {}",
+            self.inputs_late, self.inputs_refused, self.modes_denied
+        )?;
         writeln!(f, "residency: steps stalled {} load overruns {}", self.steps_stalled, self.load_overruns)?;
         writeln!(
             f,

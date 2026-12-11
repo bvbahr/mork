@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
 use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerContent, SpawnKit};
-use mork_core::movement::{ActorState, step};
+use mork_core::movement::{ActorState, MorkModeAdmission, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
 use mork_core::thread_cpu;
@@ -32,6 +32,7 @@ use crate::actors::{Actor, ActorTable, Built, Interest, spawn_state};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{Reply, Request};
+use crate::devtools::admission;
 use crate::gate::{Full, Gate};
 use crate::generation::Job;
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
@@ -676,8 +677,9 @@ impl Sim {
     }
 
     /// Applies the inputs due at this tick to the client's player, which takes the hand they choose,
-    /// builds what they say and steps, where the chunks around it are held: an actor does not move
-    /// through what the sim cannot see, nor build on it.
+    /// builds what they say, takes the movement mode they ask for if the server admits it, and
+    /// steps, where the chunks around it are held: an actor does not move through what the sim
+    /// cannot see, nor build on it.
     fn step_player(&mut self, seat: usize, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         let Some(id) = client.actor else { return };
@@ -705,7 +707,15 @@ impl Sim {
             let told = ActorState { position: told_position(&state.position), ..state };
             self.build(habitus, &told, build, shared)
         });
-        let stepped = step(habitus, self.step_seconds, &state, due.intent, &self.residency);
+        let mode = match due.mode.map(|mode| (mode, admission(shared.options.content.devtools.grant, habitus, mode))) {
+            Some((mode, MorkModeAdmission::Admitted)) => mode,
+            Some((_, MorkModeAdmission::NotGranted | MorkModeAdmission::KindCannot)) => {
+                shared.stats.mode_denied();
+                state.mode
+            }
+            None => state.mode,
+        };
+        let stepped = step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency);
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
             if let Some(wielded) = wielded {
@@ -1095,7 +1105,8 @@ mod tests {
                     tick: stamp,
                     input,
                     hand: None,
-                    build: None
+                    build: None,
+                    mode: None,
                 }));
                 sim.run_tick(&shared, tick);
                 while shared.lanes[0].outbox.pop().is_some() {}
@@ -1173,7 +1184,8 @@ mod tests {
             let (tick, lanes) = (self.tick, &self.shared.lanes[..self.actors.len()]);
             for lane in lanes {
                 let seq = u32::try_from(tick).expect("few");
-                assert!(lane.inputs.push(Input { seq, tick, input: MoveInput::default(), hand: None, build }));
+                let input = Input { seq, tick, input: MoveInput::default(), hand: None, build, mode: None };
+                assert!(lane.inputs.push(input));
             }
             self.sim.run_tick(&self.shared, tick);
             for lane in lanes {

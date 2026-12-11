@@ -3,13 +3,14 @@
 //! begins if the stamp has passed, and refuses one stamped further ahead than the content lets
 //! it. Inputs apply in the order they were made, so the ones after a late one wait for it, and
 //! the latest applied stays the player's intent until another replaces it. An input may carry a
-//! build, which happens once, when the input applies, and a hand, which the player keeps until
-//! another input chooses again: inputs that fold together keep the last hand any of them chose.
-//! A refused input's build and hand are dropped with it: the client hears the refusal
-//! (`Acknowledgement::refused_seq`), and choosing again is the player's, as building again is.
+//! build, which happens once, when the input applies, and choices the player keeps until another
+//! input chooses again, a hand and a movement mode: inputs that fold together keep the last of each
+//! that any of them chose. A refused input's build and choices are dropped with it: the client
+//! hears the refusal (`Acknowledgement::refused_seq`), and choosing again is the player's, as
+//! building again is.
 
 use mork_core::build::Build;
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::server::Input;
 
 /// How the sim applies one player's inputs, and what it tells the player of them.
@@ -45,6 +46,8 @@ pub(crate) struct Due {
     /// The kit slot the player takes into the hand, if it chose one.
     pub(crate) hand: Option<u8>,
     pub(crate) build: Option<Build>,
+    /// The movement mode the player asks to move in, if it chose one; the sim grants it or not.
+    pub(crate) mode: Option<MorkMovementMode>,
 }
 
 /// What a player is told of its inputs.
@@ -104,7 +107,7 @@ impl Pilot {
             && last.tick <= now
             && last.build.is_none()
         {
-            *last = Input { hand: chosen_hand(&[*last, input]), ..input };
+            *last = folded(&[*last, input]);
             return waiting;
         }
         match self.waiting.get_mut(self.len) {
@@ -113,7 +116,7 @@ impl Pilot {
                 self.len += 1;
                 waiting
             }
-            // Its build and its hand go with it (the module's doc).
+            // Its build and its choices go with it (the module's doc).
             _ => {
                 self.refused_seq = input.seq;
                 Received::Refused
@@ -134,10 +137,10 @@ impl Pilot {
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
         let due = self.due(tick);
         let taken = self.waiting[..due].iter().position(|input| input.build.is_some()).map_or(due, |at| at + 1);
-        let (mut hand, mut build) = (None, None);
-        if let Some(last) = taken.checked_sub(1).map(|last| self.waiting[last]) {
-            hand = chosen_hand(&self.waiting[..taken]);
-            (self.intent, build) = (last.input, last.build);
+        let (mut hand, mut build, mut mode) = (None, None, None);
+        if taken > 0 {
+            let last = folded(&self.waiting[..taken]);
+            (self.intent, hand, build, mode) = (last.input, last.hand, last.build, last.mode);
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
             self.quiet_ticks = 0;
             self.waiting.copy_within(taken..self.len, 0);
@@ -148,14 +151,14 @@ impl Pilot {
                 self.intent = MoveInput { yaw: self.intent.yaw, pitch: self.intent.pitch, ..MoveInput::default() };
             }
         }
-        Due { intent: self.intent, hand, build }
+        Due { intent: self.intent, hand, build, mode }
     }
 
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
     /// them, which is all that applying them together would leave, so that a player stalled for as
     /// long as its chunks take never fills its queue with inputs that were in time. A player that
     /// is stalled builds nothing, as the sim cannot see what it would build on; returns how many
-    /// builds that drops. The hand it chose waits with the newest input.
+    /// builds that drops. The choices it made wait with the newest input.
     pub(crate) fn stall(&mut self, tick: u64) -> usize {
         let due = self.due(tick);
         let mut dropped = 0;
@@ -163,7 +166,7 @@ impl Pilot {
             dropped += usize::from(input.build.take().is_some());
         }
         if due > 1 {
-            self.waiting[due - 1].hand = chosen_hand(&self.waiting[..due]);
+            self.waiting[due - 1] = folded(&self.waiting[..due]);
             self.waiting.copy_within(due - 1..self.len, 0);
             self.len -= due - 1;
         }
@@ -179,9 +182,14 @@ impl Pilot {
     }
 }
 
-/// The hand that inputs applied in order leave: the last any of them chose.
-fn chosen_hand(inputs: &[Input]) -> Option<u8> {
-    inputs.iter().rev().find_map(|input| input.hand)
+/// What inputs applied in order come to: the last of them, with the last hand and the last mode any
+/// of them chose. A build is the last input's alone, as no input with a build is folded behind
+/// another.
+fn folded(inputs: &[Input]) -> Input {
+    let last = *inputs.last().expect("inputs to fold");
+    let hand = inputs.iter().rev().find_map(|input| input.hand);
+    let mode = inputs.iter().rev().find_map(|input| input.mode);
+    Input { hand, mode, ..last }
 }
 
 #[cfg(test)]
@@ -194,7 +202,12 @@ mod tests {
     const LEAD: u32 = 4;
 
     fn forward(seq: u32, tick: u64) -> Input {
-        Input { seq, tick, input: MoveInput { forward: 127, ..MoveInput::default() }, hand: None, build: None }
+        let input = MoveInput { forward: 127, ..MoveInput::default() };
+        Input { seq, tick, input, hand: None, build: None, mode: None }
+    }
+
+    fn flying(seq: u32, tick: u64, mode: MorkMovementMode) -> Input {
+        Input { mode: Some(mode), ..forward(seq, tick) }
     }
 
     fn choosing(seq: u32, tick: u64, slot: u8) -> Input {
@@ -367,6 +380,26 @@ mod tests {
         pilot.stall(15);
         assert_eq!(pilot.len, 2);
         assert_eq!(pilot.apply_due(15, LEAD).hand, Some(2));
+    }
+
+    #[test]
+    fn a_mode_is_chosen_once_and_inputs_that_fold_keep_the_last_any_of_them_chose() {
+        let (walk, fly) = (MorkMovementMode::Walk, MorkMovementMode::Fly);
+        let mut pilot = Pilot::new(8);
+        pilot.receive(flying(1, 12, fly), 10, LEAD);
+        assert_eq!(pilot.apply_due(11, LEAD).mode, None);
+        assert_eq!(pilot.apply_due(12, LEAD).mode, Some(fly));
+        assert_eq!(pilot.apply_due(13, LEAD).mode, None, "the mode is the sim's to keep, not asked for again");
+        for input in [flying(2, 9, walk), flying(3, 9, fly), choosing(4, 9, 1), forward(5, 9)] {
+            pilot.receive(input, 14, LEAD);
+        }
+        let due = pilot.apply_due(14, LEAD);
+        assert_eq!((due.mode, due.hand), (Some(fly), Some(1)), "each choice the last made of it");
+        for input in [flying(6, 15, walk), forward(7, 15), forward(8, 16)] {
+            pilot.receive(input, 14, LEAD);
+        }
+        pilot.stall(15);
+        assert_eq!(pilot.apply_due(15, LEAD).mode, Some(walk), "a stalled player's choice waits with the newest input");
     }
 
     #[test]

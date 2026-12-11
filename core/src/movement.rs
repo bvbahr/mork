@@ -7,9 +7,14 @@
 //! An actor is a box, `radius` either side and `height` tall, standing on its position. It moves one
 //! axis at a time (x, then z, then y), stopping at the first solid voxel face on that axis, which
 //! makes walls slide and keeps a fall from tunnelling through a thin floor at any speed.
+//!
+//! How it moves is its movement mode, part of its state: walking, under gravity, or flying, with
+//! none. The modes are mechanisms any game's kinds may have (D-3POLEMZNRYHNLS6C), named for what
+//! they do; which kinds have them is content (`MorkHabitus::flight`), and whether an actor takes one
+//! is the server's to grant. Every mode collides through the one box.
 
 use crate::actors::position::MorkPosition;
-use crate::content::MorkHabitus;
+use crate::content::{MorkFlight, MorkHabitus};
 use crate::world::coords::{EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 
 /// The gap an actor keeps from a face it stopped at, so that rounding never leaves it overlapping
@@ -24,6 +29,63 @@ pub trait Solids {
     fn solid(&self, voxel: [i32; 3]) -> bool;
 }
 
+/// How an actor moves. The values are the wire's and the C API's, so a mode is appended, never
+/// renumbered.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MorkMovementMode {
+    /// Under gravity, climbing a ledge no higher than its step, jumping off the ground.
+    #[default]
+    Walk = 0,
+    /// With no gravity: the jump rises, the descend sinks and the walk's keys move across, at the
+    /// kind's flight speeds, and the box collides as a walker's does.
+    Fly = 1,
+}
+
+/// How many movement modes there are: a table with an entry for each mode has this many, indexed by
+/// the mode's value.
+pub const MOVEMENT_MODES: usize = MorkMovementMode::all().len();
+
+impl MorkMovementMode {
+    /// Every mode, by its value.
+    pub const fn all() -> [Self; 2] {
+        [Self::Walk, Self::Fly]
+    }
+
+    /// The mode of a value; `None` for a value no mode has.
+    pub fn of(value: u32) -> Option<Self> {
+        Self::all().into_iter().find(|mode| *mode as u32 == value)
+    }
+
+    /// The mode in a log line, by the name content and the docs know it by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Walk => "walk",
+            Self::Fly => "fly",
+        }
+    }
+}
+
+/// Whether a server admits a movement mode for a player, and why not when it does not. The values
+/// are the wire's and the C API's, so a reason is appended, never renumbered.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MorkModeAdmission {
+    #[default]
+    Admitted = 0,
+    /// The server grants the mode to no player of this one's standing (`devtools.grant`).
+    NotGranted = 1,
+    /// The player's kind has no such movement (its habitus has no `flight`).
+    KindCannot = 2,
+}
+
+impl MorkModeAdmission {
+    /// The admission of a value; `None` for a value no admission has.
+    pub fn of(value: u32) -> Option<Self> {
+        [Self::Admitted, Self::NotGranted, Self::KindCannot].into_iter().find(|admission| *admission as u32 == value)
+    }
+}
+
 /// Where an actor is and how it is moving, all that the next step needs of the past.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ActorState {
@@ -36,6 +98,8 @@ pub struct ActorState {
     pub yaw: u16,
     /// How far above level the actor looks, in the same steps; at most `MAX_PITCH` either way.
     pub pitch: i16,
+    /// How it moves; the step keeps it, and only the server changes it.
+    pub mode: MorkMovementMode,
 }
 
 /// What an actor wants for one tick; the same for a player's keys and a mob's brain.
@@ -50,7 +114,10 @@ pub struct MoveInput {
     /// How far above level the actor looks this tick, in the steps of `yaw`; at most `MAX_PITCH` either
     /// way. It moves nothing: others see where the actor looks.
     pub pitch: i16,
+    /// A jump off the ground while walking; a rise while flying.
     pub jump: bool,
+    /// A sink while flying; nothing while walking.
+    pub descend: bool,
 }
 
 /// An axis index into a position or a velocity.
@@ -206,18 +273,43 @@ fn approach(value: f32, target: f32, by: f32) -> f32 {
     if value < target { (value + by).min(target) } else { (value - by).max(target) }
 }
 
-/// The horizontal velocity an input asks for, in metres a second.
-fn wanted_velocity(habitus: &MorkHabitus, input: MoveInput) -> [f32; 2] {
+/// The horizontal velocity an input asks for at `speed`, in metres a second.
+fn wanted_velocity(speed: f32, input: MoveInput) -> [f32; 2] {
     let (forward, strafe) = (f32::from(input.forward) / 127.0, f32::from(input.strafe) / 127.0);
     let strength = forward.hypot(strafe).max(1.0);
     let (sin, cos) = heading_radians(input.yaw).sin_cos();
-    let speed = habitus.walk_speed / strength;
+    let speed = speed / strength;
     [(sin * forward + cos * strafe) * speed, (cos * forward - sin * strafe) * speed]
 }
 
+/// The velocity a walker of `habitus` takes on toward what `input` asks over `dt` seconds, under gravity.
+fn walking(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
+    let mut velocity = state.velocity;
+    let wanted = wanted_velocity(habitus.walk_speed, input);
+    let acceleration = if state.grounded { habitus.ground_acceleration } else { habitus.air_acceleration };
+    velocity[X] = approach(velocity[X], wanted[0], acceleration * dt);
+    velocity[Z] = approach(velocity[Z], wanted[1], acceleration * dt);
+    if state.grounded && input.jump {
+        velocity[Y] = habitus.jump_speed;
+    }
+    velocity[Y] = (velocity[Y] - habitus.gravity * dt).max(-habitus.terminal_speed);
+    velocity
+}
+
+/// The velocity a flier of `flight` takes on toward what `input` asks over `dt` seconds: across at
+/// its speed, up for the jump and down for the descend at its climb speed, all at its acceleration.
+fn flying(flight: &MorkFlight, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
+    let [x, z] = wanted_velocity(flight.speed, input);
+    let climb = (f32::from(u8::from(input.jump)) - f32::from(u8::from(input.descend))) * flight.climb_speed;
+    let by = flight.acceleration * dt;
+    let [vx, vy, vz] = state.velocity;
+    [approach(vx, x, by), approach(vy, climb, by), approach(vz, z, by)]
+}
+
 /// One tick of `state`, an actor of `habitus`, under `input`: `dt` seconds in the voxels `solids`
-/// describes. An actor that cannot be placed (a position outside the world's numbers) stays where
-/// it is.
+/// describes, in the actor's movement mode, which it keeps. A flier of a kind with no flight walks,
+/// as a mode is granted only to a kind that has it. An actor that cannot be placed (a position
+/// outside the world's numbers) stays where it is.
 #[must_use]
 pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput, solids: &S) -> ActorState {
     let chunk = state.position.chunk;
@@ -228,19 +320,15 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
         radius: habitus.radius,
         height: habitus.height,
     };
-    let mut velocity = state.velocity;
-
-    let wanted = wanted_velocity(habitus, input);
-    let acceleration = if state.grounded { habitus.ground_acceleration } else { habitus.air_acceleration };
-    velocity[X] = approach(velocity[X], wanted[0], acceleration * dt);
-    velocity[Z] = approach(velocity[Z], wanted[1], acceleration * dt);
-    if state.grounded && input.jump {
-        velocity[Y] = habitus.jump_speed;
-    }
-    velocity[Y] = (velocity[Y] - habitus.gravity * dt).max(-habitus.terminal_speed);
+    let (mut velocity, step_height) = match (state.mode, habitus.flight()) {
+        // A flier rises over a ledge rather than step onto it.
+        (MorkMovementMode::Fly, Some(flight)) => (flying(flight, dt, state, input), None),
+        (MorkMovementMode::Walk | MorkMovementMode::Fly, _) => {
+            (walking(habitus, dt, state, input), state.grounded.then_some(habitus.step_height))
+        }
+    };
 
     let mut position = state.position.offset;
-    let step_height = state.grounded.then_some(habitus.step_height);
     for axis in [X, Z] {
         if collider.walk(&mut position, axis, velocity[axis] * dt, step_height) {
             velocity[axis] = 0.0;
@@ -253,7 +341,9 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
     }
 
     match (MorkPosition { chunk, offset: position }).moved([0.0; 3]) {
-        Some(position) => ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch },
+        Some(position) => {
+            ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, mode: state.mode }
+        }
         // A step that leaves the numbers stops the actor where it stands, rather than carrying on at a speed it cannot use.
         None => ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state },
     }
@@ -362,7 +452,7 @@ mod tests {
         MorkPosition::default().to(&state.position)
     }
 
-    const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false };
+    const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
 
     #[test]
     fn an_actor_on_the_floor_stays_on_it() {
@@ -553,7 +643,7 @@ mod tests {
         // The far edge of the numbers, which a step east would leave.
         let edge = MorkPosition { chunk: [i32::MAX, 0, 0], offset: [7.99, 0.0, 0.0] };
         let state = ActorState { position: edge, velocity: [1.0, 0.0, 0.0], ..ActorState::default() };
-        let east = MoveInput { forward: 127, strafe: 0, yaw: 16384, pitch: -MAX_PITCH, jump: false };
+        let east = MoveInput { yaw: 16384, pitch: -MAX_PITCH, ..FORWARD };
         let stepped = step(&habitus(), DT, &state, east, &Scene { solid: vec![] });
         assert_eq!((stepped.position, stepped.velocity), (state.position, [0.0; 3]));
         assert_eq!((stepped.yaw, stepped.pitch), (east.yaw, east.pitch));
@@ -611,10 +701,101 @@ mod tests {
     #[test]
     fn the_same_steps_give_the_same_state() {
         let script = |state: ActorState| {
-            let wander = MoveInput { forward: 100, strafe: -60, yaw: 12345, pitch: -1234, jump: true };
+            let wander = MoveInput { forward: 100, strafe: -60, yaw: 12345, pitch: -1234, jump: true, descend: false };
             run(&floor(), run(&floor(), state, wander, 50), FORWARD, 50)
         };
         assert_eq!(script(standing_at(3.0, 3.0)), script(standing_at(3.0, 3.0)));
+        assert_eq!(script(flying_at(3.0, 3.0)), script(flying_at(3.0, 3.0)), "and the same in flight");
+    }
+
+    fn flight() -> MorkFlight {
+        *habitus().flight().expect("the test player flies")
+    }
+
+    /// An actor of the test habitus on the floor at (`x`, `z`), flying.
+    fn flying_at(x: f32, z: f32) -> ActorState {
+        ActorState { mode: MorkMovementMode::Fly, ..standing_at(x, z) }
+    }
+
+    const RISE: MoveInput = MoveInput { forward: 0, jump: true, ..FORWARD };
+    const SINK: MoveInput = MoveInput { forward: 0, descend: true, ..FORWARD };
+
+    #[test]
+    fn a_flier_rises_hangs_and_sinks_at_its_climb_speed_and_keeps_its_mode() {
+        let flight = flight();
+        let risen = run(&floor(), flying_at(4.0, 4.0), RISE, 30);
+        let ramp = flight.climb_speed * flight.climb_speed / (2.0 * flight.acceleration);
+        let rise = metres(&risen)[Y] - FLOOR_Y;
+        assert!((rise - (flight.climb_speed - ramp)).abs() < flight.climb_speed * DT, "rose {rise} m in a second");
+        assert_eq!(risen.mode, MorkMovementMode::Fly);
+        assert!(!risen.grounded);
+
+        // With nothing held it slows to a stop and hangs there: no gravity pulls it down.
+        let slowed = run(&floor(), risen, MoveInput::default(), 30);
+        let hung = run(&floor(), slowed, MoveInput::default(), 60);
+        assert_eq!(hung.velocity, [0.0; 3]);
+        assert_eq!(hung.position, slowed.position, "a flier with nothing asked of it hangs where it is");
+
+        let sunk = run(&floor(), hung, SINK, 90);
+        assert!((metres(&sunk)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-3, "sank onto the floor, not through it");
+        assert!(sunk.grounded, "a flier sinking onto the floor stands on it");
+        assert_eq!(sunk.mode, MorkMovementMode::Fly, "and flies on");
+    }
+
+    #[test]
+    fn a_ceiling_stops_a_flier_rising() {
+        let mut scene = floor();
+        scene.solid.push(([-64, 14, -64], [64, 14, 64]));
+        let state = run(&scene, flying_at(4.0, 4.0), RISE, 60);
+        assert!(
+            (metres(&state)[Y] + habitus().height - (7.0 - SKIN)).abs() < 1e-3,
+            "the head under the ceiling's face"
+        );
+        assert_eq!(state.velocity[Y], 0.0);
+    }
+
+    #[test]
+    fn a_flier_moves_across_at_its_flight_speed_and_a_wall_stops_it_and_it_slides_along_it() {
+        let flight = flight();
+        let lifted = run(&floor(), flying_at(4.0, 1.0), RISE, 10);
+        let across = run(&floor(), lifted, FORWARD, 30);
+        let walked = metres(&across)[Z] - metres(&lifted)[Z];
+        let ramp = flight.speed * flight.speed / (2.0 * flight.acceleration);
+        assert!((walked - (flight.speed - ramp)).abs() < flight.speed * DT, "flew {walked} m in a second");
+        // The rise it had slows to nothing at the flight's acceleration, and no gravity takes it down.
+        let coasted = lifted.velocity[Y] * lifted.velocity[Y] / (2.0 * flight.acceleration);
+        let climbed = metres(&across)[Y] - metres(&lifted)[Y];
+        assert!((climbed - coasted).abs() < flight.climb_speed * DT, "rose {climbed} m once it stopped asking to");
+
+        // A wall across z = 6 m, from the floor to well above the flier.
+        let mut scene = floor();
+        scene.solid.push(([-64, 8, 12], [64, 30, 12]));
+        let lifted = run(&scene, flying_at(4.0, 4.0), RISE, 10);
+        let stopped = run(&scene, lifted, FORWARD, 60);
+        assert!((metres(&stopped)[Z] - (6.0 - habitus().radius - SKIN)).abs() < 1e-3, "stopped at the wall's face");
+        assert_eq!(stopped.velocity[Z], 0.0);
+        let aslant = MoveInput { forward: 127, strafe: -127, ..FORWARD };
+        let slid = run(&scene, lifted, aslant, 60);
+        assert!(metres(&slid)[Z] < 6.0, "still outside the wall");
+        assert!((metres(&slid)[X] - 4.0).abs() > 2.0, "carried along it");
+    }
+
+    #[test]
+    fn a_flier_does_not_step_onto_a_ledge_and_a_walker_of_a_kind_with_no_flight_walks() {
+        // A ledge of a voxel, which a walker steps onto.
+        let mut scene = floor();
+        scene.solid.push(([-64, 8, 12], [64, 8, 64]));
+        let flown = run(&scene, flying_at(4.0, 4.0), FORWARD, 60);
+        assert!(metres(&flown)[Z] < 6.0, "a flier rises over a ledge, and does not step onto it");
+
+        let grounded = MorkHabitus { flight: MorkFlight::default(), ..habitus() };
+        assert_eq!(grounded.flight(), None);
+        let mut state = flying_at(4.0, 4.0);
+        for _ in 0..30 {
+            state = step(&grounded, DT, &state, RISE, &floor());
+        }
+        let walker = run(&floor(), standing_at(4.0, 4.0), RISE, 30);
+        assert_eq!((state.position, state.velocity), (walker.position, walker.velocity), "it jumps, as a walker");
     }
 
     /// The base set's generated world in the columns of one building, and ground flat at the level

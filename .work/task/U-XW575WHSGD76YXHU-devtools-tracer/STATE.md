@@ -39,20 +39,24 @@ Out:
 - AGENTS.md, Adding a test: the step's behaviour is tested in its module; grant and denial extend the walk scenarios' servers rather than start new ones.
 
 ## Next
-Execute: the core step and content, then the wire and the C API, then the server's grant and the scenario phases; a pi review; check and test on the tip.
+A pi review of the branch and its fixes; check and test again on the tip; then the lead's finalize. The client half waits on the owner's `panel-home` answer (Scope, Out).
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Core step (criterion 1): `core/src/movement.rs` module tests `a_flier_rises_hangs_and_sinks_at_its_climb_speed_and_keeps_its_mode`, `a_ceiling_stops_a_flier_rising`, `a_flier_moves_across_at_its_flight_speed_and_a_wall_stops_it_and_it_slides_along_it`, `a_flier_does_not_step_onto_a_ledge_and_a_walker_of_a_kind_with_no_flight_walks`, and the determinism test stepping a flier too.
+- Wire (criterion 2): `core/src/protocol.rs` tests `an_input_s_mode_is_none_or_one_the_wire_names`, `an_actor_s_mode_is_told_beside_its_grounding_and_incarnation_and_an_unknown_one_is_refused`, `a_welcome_s_admission_the_wire_does_not_name_is_refused`; `ACTOR_BYTES` and `MAX_ACTORS` unchanged, the mode in two bits of the actor's flags byte; the wire pin moved. The C API checks a descend flag and a mode value from C (`capi/tests/c_api.rs`, `a_build_and_an_aim_are_checked_as_they_come_from_c`).
+- Content (criterion 3): `a_kind_flies_only_by_a_flight_part_its_habitus_states` (`core/src/content/actors/tests.rs`), the habitus validation cases in `core/src/content/mod.rs`, `the_devtools_are_granted_to_everyone_or_nobody_and_the_base_grants_everyone` (`core/src/content/server.rs`); the grant's judgement in `server/src/devtools.rs`'s test.
+- Server (criterion 4): `server/tests/scenarios/walk.rs`: the wall scenario's flight phase (the welcome admits both modes; the player rises until a placed ceiling stops it, hangs, flies back at that height and lands once it walks) and the determinism scenario under a server granting nobody (the welcome says NotGranted; each seat's ask is denied, counted once per seat, and every seat walks on to the same place). No new server: both phases extend existing scenarios. The pilot folds a mode as it folds a hand (`server/src/pilot.rs` test).
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: the movement mode rides in two bits of the actor's flags byte rather than a byte of its own, as the actor record is at the datagram's limit (L-LV4XWVD3MPHJB3NI); the incarnation narrows from seven bits to five, 32 incarnations of an id told apart instead of 128
+- [ ] decision: flight is an optional habitus part, so a kind may fly only by stating it; the server judges its grant before the kind, so a server that grants nobody says NotGranted whatever the kind
+- [ ] decision: a character re-enters walking at every join; the mode is not part of what a character keeps, so a grant withdrawn between sessions is never outrun
+- [ ] backlog: the client half of task 1: the descend key (Left Shift), the panel, F12, the tool list and toggle, the Luau UI, the client asking for a mode, and the airborne doll pose for a flier (the remote step lag already carries a flier at its flight speed)
+- [ ] backlog: the base flight speeds (player 10 m/s across, 6 m/s climb, 30 m/s² acceleration) are a first guess, the owner's to judge in play
+- [ ] perf: done, nothing measured: an input grows by two bytes (descend and mode), the actor record not at all, and each actor's step takes one more branch; against the smallest measured figure on the path, the sim tick's busy p99 of 4.86 ms (D-6SOY4R5SXJMLFWWL), no measurable change is expected; not done, a measured run of a flier
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 purpose, scope and criteria of the server and core half written
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 the server and core half built: the step, the content, the wire, the C API, the grant and the scenario phases

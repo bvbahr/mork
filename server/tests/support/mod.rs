@@ -30,7 +30,7 @@ use mork_core::build::{Aim, Build};
 use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
 use mork_core::net::server::{Listener, Pending, Traffic};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
@@ -156,6 +156,14 @@ impl Player {
     fn folder(&self) -> CString {
         CString::new(self.0.path().to_str().expect("a temporary folder's path is text")).expect("no NUL in a path")
     }
+}
+
+/// What an input chooses besides how the player moves.
+#[derive(Clone, Copy, Default)]
+struct Chosen {
+    hand: Option<u8>,
+    build: Option<Build>,
+    mode: Option<MorkMovementMode>,
 }
 
 pub struct ScriptedClient {
@@ -428,16 +436,28 @@ impl ScriptedClient {
     }
 
     /// The player once the sim steps it: a new player stands from the first word of it and steps
-    /// once the chunks around it are held, which an input applied says. The input stands still and
-    /// is stamped a few ticks past the last heard, inside the lead, so that it is not late on a busy
-    /// machine.
+    /// once the chunks around it are held, which an input applied says. The input stands still.
     pub fn stepping(&mut self) -> MorkPlayer {
-        const AHEAD_TICKS: u64 = 4;
         self.pump_until("the first word of the player", |view| view.player.tick > 0);
-        let tick = self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks));
+        let tick = self.tick_ahead();
         let still = self.send_input(tick, MoveInput::default());
         self.pump_until("the player to step", |view| view.player.applied_seq >= still);
         self.player()
+    }
+
+    /// Stands still and asks to move in `mode`; the player once the sim has applied the ask.
+    pub fn choose_mode(&mut self, mode: MorkMovementMode) -> MorkPlayer {
+        let tick = self.tick_ahead();
+        let chosen = self.send(tick, MoveInput::default(), Chosen { mode: Some(mode), ..Chosen::default() });
+        self.pump_until("the mode asked for to be applied", |view| view.player.applied_seq >= chosen);
+        self.player()
+    }
+
+    /// A tick a few past the last heard, inside the lead, for an input that must not be late even on
+    /// a busy machine.
+    fn tick_ahead(&mut self) -> u64 {
+        const AHEAD_TICKS: u64 = 4;
+        self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks))
     }
 
     /// `walk`, unless an input for the next tick has been sent already.
@@ -451,25 +471,25 @@ impl ScriptedClient {
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.
     pub fn send_input(&mut self, tick: u64, input: MoveInput) -> u32 {
-        self.send(tick, input, None, None)
+        self.send(tick, input, Chosen::default())
     }
 
     /// Stands still and takes the kit's `slot` into the hand, at the tick after the last one heard;
     /// the input's sequence number.
     pub fn choose_hand(&mut self, slot: u8) -> u32 {
         let tick = self.view().clock_tick + 1;
-        self.send(tick, MoveInput::default(), Some(slot), None)
+        self.send(tick, MoveInput::default(), Chosen { hand: Some(slot), ..Chosen::default() })
     }
 
     /// Stands still and builds, at the tick after the last one heard; the input's sequence number.
     pub fn build(&mut self, build: Build) -> u32 {
         let tick = self.view().clock_tick + 1;
-        self.send(tick, MoveInput::default(), None, Some(build))
+        self.send(tick, MoveInput::default(), Chosen { build: Some(build), ..Chosen::default() })
     }
 
     /// Stands still and builds at `tick`; the input's sequence number.
     pub fn build_at(&mut self, tick: u64, build: Build) -> u32 {
-        self.send(tick, MoveInput::default(), None, Some(build))
+        self.send(tick, MoveInput::default(), Chosen { build: Some(build), ..Chosen::default() })
     }
 
     /// Stands still and makes the build `choose` picks, unless an input for the next tick has been
@@ -481,7 +501,7 @@ impl ScriptedClient {
         }
         self.last_input_tick = tick;
         let build = choose(self, tick);
-        self.send(tick, MoveInput::default(), None, build);
+        self.send(tick, MoveInput::default(), Chosen { build, ..Chosen::default() });
         build.is_some()
     }
 
@@ -490,9 +510,9 @@ impl ScriptedClient {
         self.core().aim(direction).expect("a session is held and the player placed")
     }
 
-    fn send(&mut self, tick: u64, input: MoveInput, hand: Option<u8>, build: Option<Build>) -> u32 {
+    fn send(&mut self, tick: u64, input: MoveInput, Chosen { hand, build, mode }: Chosen) -> u32 {
         loop {
-            match self.core().send_input(tick, input, hand, build) {
+            match self.core().send_input(tick, input, hand, build, mode) {
                 Ok(seq) => {
                     self.unapplied.push_back((seq, Stopwatch::start()));
                     return seq;
