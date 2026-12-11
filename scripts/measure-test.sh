@@ -4,7 +4,8 @@
 # is of other code, and refuses a checkout that moved since its build; that a frame run is judged
 # void before anything fails it (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# drawing measurement with no display must ask for by name (display_needed), while one drawn by a
+# run that draws with no display must ask for by name (display_needed), refused otherwise, bundled
+# before it waits (budget_run_display), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
 # drawn run hands the gate its render path, and a stamped run whose server, seat or window does not
 # start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
@@ -448,6 +449,38 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
     cat "$work/out" >&2
     failed=1
 fi
+# So is evidence that draws and keeps no stamp, before it starts a server or makes its run folder.
+for evidence in pitch walkers action first-person; do
+    status=0
+    MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_OUT=$work/$evidence-out "$here/scripts/$evidence.sh" \
+        > "$work/out" 2>&1 || status=$?
+    if ! { [ "$status" -eq 2 ] && grep -q "^$evidence draws on a real display" "$work/out" && [ ! -e "$work/$evidence-out" ]; }; then
+        echo "measure-test: $evidence with no display was not refused before it began (exit $status):" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+done
+# A bundled run that draws is refused by bundle-run.sh itself, given the lock and no display, before its
+# answer is told or it waits (budget_run_display): a refusal is not a void, which a wait for a quiet host
+# could mend. The bundle is a stand-in whose harness records each call and whose run scripts are
+# missing, so a run that got past the refusal would call the harness and make its logs folder.
+refusing=$work/refusing-bundle
+mkdir -p "$refusing/scripts" "$refusing/out/linux"
+cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$refusing/scripts/"
+: > "$refusing/measure.env"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$work/refusing-harness'" > "$refusing/out/linux/mork-harness"
+chmod +x "$refusing/out/linux/mork-harness"
+for bundled in frame shot pitch; do
+    status=0
+    env -u CARGO_TARGET_DIR MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_MEASURE_LOCK="$lock" \
+        "$refusing/scripts/bundle-run.sh" "$bundled" > "$work/out" 2>&1 || status=$?
+    if ! { [ "$status" -eq 2 ] && grep -q "^$bundled draws on a real display" "$work/out" \
+        && [ ! -e "$work/refusing-harness" ] && [ ! -e "$refusing/out/run" ]; }; then
+        echo "measure-test: a bundled $bundled with a lock and no display was not refused before it waited (exit $status):" >&2
+        cat "$work/out" "$work/refusing-harness" >&2 2> /dev/null || true
+        failed=1
+    fi
+done
 
 # A stamped run whose server, seat or window does not start reaches the gate's verdict with its stamp
 # ended as drawing nothing (D-V5L3RY3OGNJDL3DT): on a quiet host it fails as its start did, on a loaded
