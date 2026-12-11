@@ -31,7 +31,7 @@ pub struct Phase {
     pub sky_level: u8,
     /// `0..=sky_level`: the least level sky light is perceived at wherever any reaches.
     pub sky_floor: u8,
-    /// The backdrop, and what fog fades to.
+    /// The backdrop, and what fog fades lit places toward, by their sky light.
     pub sky_colour: [u8; 3],
     /// The hue of sky light, of full value: its brightest channel is 255.
     pub light_colour: [u8; 3],

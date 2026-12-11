@@ -110,7 +110,7 @@ change misreads):
   - `phases`: a keyed map (D-KXNRJ3JUHPPXMNEZ), `<content pack>:<name>` to `{ at_hour, sky_level, sky_colour,
     light_colour }`, two to `MAX_DAY_PHASES` (16) of them at distinct hours. Between two phases, in the order of
     `at_hour` around the day, every value goes linearly. `sky_level` is 0..=`MAX_LIGHT`, the moon's level at night;
-    `sky_colour` is the backdrop and what fog fades to; `light_colour` is the hue of sky light on faces and actors, a
+    `sky_colour` is the backdrop and what fog fades lit places toward, by their sky light (D-UHPLHWSKSBGO7K5L); `light_colour` is the hue of sky light on faces and actors, a
     full-value colour (its brightest channel 255, checked at load), so that it changes hue and never the level the
     check compares (Part 5).
 
@@ -670,8 +670,8 @@ the GPU check once it lands.
   6 measures it first on the reference machine, against the spike's measured shadow pass.
 - **Coarse terrain** under a beam or a light: the pooled grids and the walk follow `mesh_coarse`'s rule; the GPU
   check covers it once task 5 lands; until then the CPU test covers the pooled grids.
-- **Fog in caves** (B-VRP67MFGP7V6DLPL) stays: by night the fog is the night sky's colour and reads dark; by day far
-  cave walls still glow.
+- **Fog in caves**: settled by task/cave-fog (D-UHPLHWSKSBGO7K5L). Fog fades a lit place toward the sky only as far
+  as sky light reaches it, so far cave walls fade into the dark by day as by night.
 - **Brightness and gamma** (B-JY4HKYVLDYMUESVT) is untouched and matters more once night is black.
 - **A client of another build** computes the sky with its own `day.rs`. The handshake does not compare builds
   (D-SD7M4DRPYS7VCG7N); the golden table makes a change to the arithmetic a visible test change.

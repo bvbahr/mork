@@ -1,5 +1,5 @@
 // Carried light in a cave by day (scripts/glow.sh glow-cave-day), the evidence for how fog fades a lit place no
-// sky light reaches (task/cave-fog): glow-cave.jsonnet's carrier walked into its tunnel in a world started at
+// sky light reaches (D-UHPLHWSKSBGO7K5L): glow-cave.jsonnet's carrier walked into its tunnel in a world started at
 // noon, with fog from 2 m to 14 m, so that the walls its glowstick lights, a few metres round it, lie in the fog.
 // The first viewpoint looks down the tunnel from its mouth by the pit, 9 m short of the carrier, and holds until
 // the carrier has stopped (L-FH5GKM55Y3M6E3HQ); 'behind' is glow-cave's; 'open' looks across the open basin

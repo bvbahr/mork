@@ -12,9 +12,9 @@
 /* The sky of a frame (`MorkView::sky`) as the world's shaders take it: one uniform block, set each
    frame, beside each pass's own, so the time of day moves the picture with no other upload. */
 typedef struct SkyUniforms {
-    /* The sky's colour, sRGB, which fog fades lit places to; and sky light's share of the brightest
-       level, from the sky's level unrounded, so the picture is never darker than the sim
-       (D-DN5S2O3ILYK6OQWP). */
+    /* The sky's colour, sRGB, which fog fades lit places toward by their sky light (`fade`,
+       D-UHPLHWSKSBGO7K5L); and sky light's share of the brightest level, from the sky's level
+       unrounded, so the picture is never darker than the sim (D-DN5S2O3ILYK6OQWP). */
     float sky[4];
     /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows;
        and the sky's floor, the least level sky light is drawn at wherever any reaches, unrounded. */

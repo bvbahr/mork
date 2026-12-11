@@ -28,6 +28,8 @@ case "$1" in
     *) frames_check_needs=actors ;;
 esac
 # glow-cave-day's first viewpoint holds until its carrier has stopped, so its visit hears more ticks.
-ticks=300
-[ "$1" != glow-cave-day ] || ticks=600
+case "$1" in
+    glow-cave-day) ticks=600 ;;
+    *) ticks=300 ;;
+esac
 frames_run "$1" "$1" "$ticks" synced

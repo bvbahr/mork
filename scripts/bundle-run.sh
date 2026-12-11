@@ -21,7 +21,7 @@ runs="scenarios scenario-world frame frame-unsynced frame-players frame-eyes cro
 # doll-grounded, pitch, walkers, action and first-person are evidence of the doll (its size against the world, its
 # pitch, its gait as others see it, its strike, itself seen from its eyes), sky-day and sky-night of the sky at noon and at midnight, sky-day-enclosed and
 # sky-night-enclosed of an unlit tunnel then, glow and glow-unlit of a player by night with the glowstick and
-# without, glow-cave and glow-cave-unlit the same in a hollow under rock, glow-cave-day the first by day in fog,
+# without, glow-cave and glow-cave-unlit the same in a hollow under rock, glow-cave-day glow-cave by day in fog,
 # glow-hand of a player that took a dimmer glowstick into its hand, and darkened-terrain and darkened-actors of the
 # never-darker check failing a shader darkened on purpose, not measurements.
 measurements="scenarios scenario-world frame frame-unsynced frame-players frame-eyes crowd dig ui-screen shot world trial-actors trial-view trial-players"
