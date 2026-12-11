@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-08
-awaiting: owner
 success_criteria:
   - The stamp records the CPU governor (scaling_governor of every core; says when cores differ); a run whose governor is unknown is refused like an unknown GPU, one off powersave is flagged
   - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of the 120 s', prints the other processes' share of the machine's CPU during it, the governor and whether it held the build host's measurement lock exclusively; a run not under the lock held exclusively is unmeasured and its time left unjudged; a measured run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 % or the governor is unknown or not powersave
@@ -44,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Waiting on access to the measuring host: deb15 (D-P3OJF4OCK3VFPXCE, owner 2026-12-11) has no ssh access from the build host yet (agent1's key, host key SHA256:AB6WnGmeT/NaC0Bye1xbpLAAn8PTZXDWxQjou2vqGAA to confirm) and needs a checkout with the toolchain. Then the judged run there at main, mise run test --measured, bare; its first counted run is the new baseline, and the 120 s budget is reviewed against it (owner, keep-then-review).
+The measuring host deb15 is reachable from the build host (agent1@deb15.local, host key confirmed by the owner 2026-12-11); its checkout ~/devel/mork takes pushes of main (receive.denyCurrentBranch updateInstead), as it has no Gitea key. Set it up (mise, toolchain, its untracked mise.local.toml with MORK_BUILD under /scratch and its own MORK_MEASURE_LOCK), give the build host one command that pushes main there and runs the measured suite (host from the build host's untracked config), and take the first counted run: the new baseline, the 120 s budget reviewed against it (owner, keep-then-review). deb15 also carries other agents' sessions (agent2's browser tests), so the quiet wait may run long.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
