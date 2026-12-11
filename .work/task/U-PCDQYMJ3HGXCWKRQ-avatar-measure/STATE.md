@@ -75,3 +75,4 @@ frame-eyes' player now looks down at -0.18 turns, which reaches the roof and kee
 - 2026-12-11 review: seats checked before they are stopped, eyes shots tested, a running shot from the eyes
 - 2026-12-11 main merged in with test-shape; three judged scenarios runs give the perf line with its spread
 - 2026-12-11 re-check: frame-eyes' pitch -0.18, so its own body strikes and builds all visit; build beats at 30 ticks
+- 2026-12-11 first-person.sh shoots the steepest look play allows and a jump, for the owner's sheet
