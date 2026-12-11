@@ -21,7 +21,7 @@ The C client links the Rust shared core through cbindgen (D-EXHBTKQYWWCHTYMC). T
 ## Decision
 - The C client does only what needs a GPU, an audio device, a window or a person: upload, draw, play, UI and input. Every rule, all parsing, meshing, lighting, posing, prediction, worldgen and networking live in the core.
 - The core knows nothing about graphics. It produces data in neutral layouts (vertex data, pose palettes, image bytes as the asset holds them), and the client alone chooses GPU formats, pipelines and texture compression.
-- The client owns the memory budget. It lends the core a process, a content and a session block, each sized by its own footprint call (D-VJ4AJBXXRDPTBKNA), and hands the process block to init with the API digest, the generated header's checksum. A digest mismatch is an error.
+- The client owns the memory budget. It lends the core a process, a content and a session block, each sized by its own footprint call (D-VJ4AJBXXRDPTBKNA), and hands the process block to init. First it has the core agree the API digest, the generated header's checksum; until a digest agreed, the core refuses every call that would cross a struct the header lays out (D-MCHY5XMDLE43RFHO).
 - The interface uses opaque handles, fixed-layout plain data and explicit tagged unions. The client asks and the core never calls back. Views are borrowed and stay valid until the next pump.
 - The core aborts on panic, loudly, with as much diagnostics as possible. Expected failures are result codes.
 - The API is called from the client's main thread only. The core runs its own fixed worker pool, and calls may be parallel inside. The client keeps its own threads only for what must be in C, such as the audio callback.

@@ -289,9 +289,9 @@ $frames_reported_on_work" "$frames_client_log" || true
 }
 
 # frames_gates: the gates frames_run's frames must pass once its verdict has not voided it; each that
-# does not fails the run (frames_fail): every line the run reports is there, the GPU timed its frames,
-# on a real display the frames came as their sync says, and every viewpoint was shot while the session
-# was held (frames_held).
+# does not fails the run (frames_fail): every line the run reports is there, its memory at exit as the
+# harness reads it, the GPU timed its frames, on a real display the frames came as their sync says, and
+# every viewpoint was shot while the session was held (frames_held).
 frames_gates() {
     [ "$frames_ticks" != window ] || [ -n "$frames_window" ] || frames_fail "the client reported no window"
     frames_wanted_all=$frames_reported
@@ -306,6 +306,10 @@ $frames_reported_on_work"
     done
     set +f
     IFS=$frames_old_ifs
+    # The line the harness reads resident and GPU memory from (trial/logs.rs `memory`), which every
+    # visit prints as it ends, whether it opened a window or not; the system always says resident.
+    grep -qE '^memory at exit: resident [0-9]+ bytes; gpu memory ([0-9]+ bytes|unknown)$' "$frames_client_log" \
+        || frames_fail "the client did not report its memory at exit as the harness reads it"
 
     # `timing gpu [gpu timer]: ... <counted> counted` and `untimed gpu frames: <untimed> of <frames>`.
     frames_gpu_counted=$(awk '/^timing gpu \[/ { print $(NF - 1) }' "$frames_client_log")

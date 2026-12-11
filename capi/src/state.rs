@@ -80,8 +80,7 @@ const GOODBYE_PATIENCE: Duration = Duration::from_secs(3);
 const GOODBYE_POLL: Duration = Duration::from_millis(1);
 
 /// Whether a client's header carries this library's digest; `MorkResult::DigestMismatch` when it
-/// does not. The one comparison of the digest: `mork_core_check_digest` asks it first, and
-/// `footprint` again for the client that did not.
+/// does not. The one comparison of the digest, which `mork_core_check_digest` asks.
 pub const fn check_digest(api_digest: u32) -> Result<(), MorkResult> {
     if api_digest == MORK_API_DIGEST { Ok(()) } else { Err(MorkResult::DigestMismatch) }
 }
@@ -89,10 +88,6 @@ pub const fn check_digest(api_digest: u32) -> Result<(), MorkResult> {
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
 pub struct MorkConfig {
-    /// The client's `MORK_API_DIGEST`. It is the first field, so the core reads it where any
-    /// header puts it, before it believes the rest of the layout; one left 0 matches no stamped
-    /// library.
-    pub api_digest: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
     /// Threads that build chunks; from the client's content.
@@ -122,8 +117,6 @@ pub struct MorkConfig {
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
 }
-
-const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
 
 impl MorkConfig {
     /// Fails with the reason when a value the client's content handed over is outside what the
@@ -639,7 +632,6 @@ const ROWS_AT: usize = size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT);
 const _: () = assert!(BLOCK_ALIGNMENT.is_multiple_of(align_of::<FrameRow>()));
 
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
-    check_digest(config.api_digest)?;
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
     let rows = config.profiling.frames_kept as usize * size_of::<FrameRow>();

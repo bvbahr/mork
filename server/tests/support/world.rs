@@ -420,9 +420,9 @@ impl<'a> Crowd<'a> {
     }
 
     /// Each player walks straight on, its own way round the compass, for `ticks`, the suite's span or
-    /// more, so that they leave one another behind and each walks into ground that no one held. The
-    /// sim waits for loads (D-EPAZAW7B2F6GAWUE), so no walker stalls once the ground around them all
-    /// was held first.
+    /// more, so that they leave one another behind and each walks into ground that no one held, all
+    /// of it held first. The steps stalled for chunks show whether the loads the content allows keep
+    /// ahead of walkers who diverge.
     pub fn walk(&mut self, ticks: u64, checks: &mut Checks) {
         assert!(ticks >= SUITE.walk_ticks, "the walk's floor holds over the suite's span or a longer one");
         wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
@@ -457,10 +457,10 @@ impl<'a> Crowd<'a> {
         checks.check("walk", sent > 0, || "nothing was sent to the walkers".to_owned());
         let refused = after.inputs_refused - before.inputs_refused;
         checks.check("walk", refused == 0, || format!("{refused} inputs refused"));
-        let stalled = after.steps_stalled - before.steps_stalled;
-        checks.check("walk", stalled == 0, || {
-            format!("{stalled} steps stalled for chunks: the loads the content allows fell behind walkers who diverge")
-        });
+        // Reported and compared, judged nowhere: where each walker is at a tick follows when the host
+        // let it join and send, so whether the loads keep ahead of them all does too
+        // (D-XZPKTZAKR3B25SHE).
+        report("walk.steps_stalled", after.steps_stalled - before.steps_stalled, "steps");
     }
 
     /// Every player leaves, and the server frees every seat.

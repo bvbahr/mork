@@ -1114,6 +1114,7 @@ static void cleanup(void)
     }
     if (app.host.core != nullptr) {
         printf("builds: %" PRIu64 " asked of the server\n", app.dig.asked);
+        report_memory();
     }
     /* A play run that failed writes one too: the frames up to the failure are the ones to send. */
     if (app.host.core != nullptr && for_play()) {

@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -44,7 +43,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Awaiting the owner: run drive-calls/deb15-powersave.sh as root on deb15; asked on drive-calls/2026-12-11-deb15-powersave (dert shelf). Then the judged run is repeated from .claude/worktrees/judged at main, with mise run test --measured, bare, and the 120 s budget is reviewed against its time (owner, keep-then-review)
+The measuring host deb15 is reachable from the build host (agent1@deb15.local, host key confirmed by the owner 2026-12-11); its checkout ~/devel/mork takes pushes of main (receive.denyCurrentBranch updateInstead), as it has no Gitea key. Set it up (mise, toolchain, its untracked mise.local.toml with MORK_BUILD under /scratch and its own MORK_MEASURE_LOCK), give the build host one command that pushes main there and runs the measured suite (host from the build host's untracked config), and take the first counted run: the new baseline, the 120 s budget reviewed against it (owner, keep-then-review). deb15 also carries other agents' sessions (agent2's browser tests), so the quiet wait may run long.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -95,3 +94,6 @@ Awaiting the owner: run drive-calls/deb15-powersave.sh as root on deb15; asked o
 - 2026-12-09 judged run 3 stopped unjudged: another project loaded rob1 (load 18 on 8 cores), lock released; the next waits for a quiet rob1, from a dedicated checkout (overarching review 6, F6)
 - 2026-12-09 task/quiet-before-lock: the measured run is `mise run test --measured`, bare; it waits for quiet without the lock and takes it once quiet (criteria 4, 5 and Next reworded)
 - 2026-12-10 judged run 4 on deb15 void at once: governor schedutil, no powersave on intel_cpufreq; held for the owner
+- 2026-12-11 owner (drive-calls/2026-12-11-deb15-powersave, ran: done): deb15 runs intel_pstate active, governor powersave, applied at boot by cpu-powersave.service; takes effect on deb15's next boot
+- 2026-12-11 the powersave governor is live on deb15 now as well as at boot (the script sets it at once)
+- 2026-12-11 owner (chat, 2026-12-11): the suite is measured on deb15, a quiet host, not on the build host gpc21, a development machine always under load; D-P3OJF4OCK3VFPXCE

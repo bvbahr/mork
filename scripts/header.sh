@@ -84,7 +84,8 @@ stamped=$header.stamped
 awk -v digest="$digest" '/^#endif.*MORK_CORE_H/ {
         print "/* The digest of what crosses the C API: the checksum of this header, which the core built beside"
         print "   it carries too. A client whose header carries a different digest gets MorkResult_DigestMismatch"
-        print "   from mork_core_check_digest, which it calls first. */"
+        print "   from mork_core_check_digest, which it calls first: until that agrees, every call that takes or"
+        print "   fills a struct this header lays out and takes no handle gets MorkResult_DigestMismatch too. */"
         print "#define MORK_API_DIGEST " digest "u"
         print ""
     }
