@@ -37,7 +37,6 @@ Read less with the same coverage and cadence, e.g. walk only the supervisor's su
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The close is held on the reference machine's figure: a view trial deployed of 4335c5a0 (`mise run deploy U-3WTB5CTBAC2SBPKF trial-view`; a rung run alone gives no `polls`, as only the driver polls), its report's `polls.cpu_us` over `polls.count` against L-VCVFIH5LDN32DY64's 7.4 to 9.6 ms.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -60,6 +59,7 @@ The close is held on the reference machine's figure: a view trial deployed of 43
   | 6 | 2.90 to 1.65 | 4282 | 1.65 to 0.90 | 559 |
 
   Pairs 5 and 6 waited for a 1-minute load under 3 before their full scan (pairs 3 and 4's wait was broken and did not hold); the host's load rose during pair 5 all the same. In the two quiet pairs the walk costs 0.26 and 0.56 ms a pass against the full scan's 4.6 and 4.3; over all six, 0.25 to 0.58 ms against 4.3 to 8.4.
+- CPU a pass, the reference machine: a view trial deployed of 4335c5a0 (`mise run deploy U-3WTB5CTBAC2SBPKF trial-view`, measured, exit 0, 440 s; a rung run alone gives no `polls`, as only the driver polls), its report's `polls.cpu_us` over `polls.count`: 0.95 to 1.21 ms a run over its 9 rung runs (32 to 192 m, the real server and client below the supervisor), 1.08 ms over all 1125 passes, against L-VCVFIH5LDN32DY64's 7.4 to 9.6 ms for the full scan there. The report: /scratch/agent1/mork/5734970dbaa5/deploy/U-3WTB5CTBAC2SBPKF-4335c5a0e5/trial-view/run/trials/view/report.json.
 - `env -u MORK_OUT mise run check`: passed, 20 s of 60. `mise run test`: passed, 817 tests, the suite 84 s of its 151 s (unjudged on the build host); no known flake showed.
 
 ## Harvest
@@ -69,12 +69,13 @@ The close is held on the reference machine's figure: a view trial deployed of 43
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done: a pass reads only the run's processes and threads, 0.26 and 0.56 ms of CPU a pass against the full scan's 4.6 and 4.3 in the build host's two quiet pairs (Evidence). Gap: a pass's cost now grows with the run's threads, one read of each thread's list, not with the machine's processes; a run of hundreds of threads would cost a few ms again. Disposition: the backlog item below.
-- [ ] backlog: perf: the poll's pass reads one children list a thread; where a rung run's threads grow to hundreds, read only the threads that start processes, or the list of a process's threads once a run, after the reference figure on a real view rung shows the cost matters.
-- [ ] learning: amend L-VCVFIH5LDN32DY64: the poll's pass walks the supervisor's subtree (`Find`), its CPU 0.26 and 0.56 ms a pass on the build host against the full scan's 4.6 and 4.3 ms, and the reference figure (Evidence); B-YJNWLJNVBZNCWEA4 is done.
+- [ ] perf: done: a pass reads only the run's processes and threads: 1.08 ms of CPU a pass on the reference machine's view trial against the full scan's 7.4 to 9.6 ms, and 0.26 and 0.56 ms against 4.6 and 4.3 in the build host's two quiet pairs (Evidence). Gap: a pass's cost now grows with the run's threads, one read of each thread's list, not with the machine's processes; the view trial's server and client already make it 1.08 ms there, about 0.4 % of one thread at a pass every 250 ms. Disposition: the backlog item below.
+- [ ] backlog: perf: the poll's pass reads one children list a thread of the rung run (1.08 ms a pass on the reference view trial); should a run's threads grow to hundreds, read only the lists of threads that start processes.
+- [ ] learning: amend L-VCVFIH5LDN32DY64: the poll's pass walks the supervisor's subtree (`Find`), 1.08 ms of CPU a pass on the reference machine's view trial (0.95 to 1.21 a run) against the full scan's 7.4 to 9.6; B-YJNWLJNVBZNCWEA4 is done.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the poll walks the supervisor's subtree; build host figures taken, the reference figure left to the lead
 - 2026-12-11 phase execute → finalize
+- 2026-12-11 review FIX FIRST answered: per-thread test, the lists' own races named, `Find`, the reference figure taken
