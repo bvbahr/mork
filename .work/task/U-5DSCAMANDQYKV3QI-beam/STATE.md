@@ -69,13 +69,15 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
   U-5DSCAMANDQYKV3QI frame-beam|frame-beam-glow` at efa6b71d42 (AMD VERDE, radeonsi, Mesa 25.0.7; powersave; run lock
   held; 128 m view distance). `frame-beam`: the eyes run's eight seats on `content/sets/beam.jsonnet`, the windowed
   client wielding the flashlight over the roof it builds at beside the seven's glowsticks; `frame-beam-glow`: the same
-  with the glowstick, the control. p99 / mean in ms (logs gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-beam-runs):
+  with the glowstick, the control. p99 / mean in ms (logs in the build host's scratch, named after the unit,
+  `-beam-runs`):
   - Order A B B A B A A B (A beam), all eight valid (exit 0, other processes 0.5 to 1.4 %).
   - beam: terrain 7.49-7.74 / 5.91-5.98; GPU 10.24-10.50. glowstick: terrain 4.80-5.25 / 3.50-3.93; GPU 7.55-8.00.
     Actors 1.65 p99 in both.
   - The beam adds 2.3-2.9 ms at terrain p99 (the open-box probe 3.3-3.6). Verdict: misses the 7 ms share by 0.5 to
     0.75 ms; GPU within its 14.
-  - Probes, not kept (diffs and logs gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-<probe>.patch and -<probe>-runs):
+  - Probes, not kept (diffs and logs in the build host's scratch, named after the unit, `-<probe>.patch` and
+    `-<probe>-runs`):
     - block8, coarse blocks of 8 voxels, A B B A, the first beam run void (missed its 'connect-to-near-meshed' gate):
       beam 7.55-7.62 / 6.17 (one run), glowstick 5.06-5.25 / 3.90-3.98; no saving.
     - unwalked, the beam lit with no walk, A B B A, the first beam run void likewise: beam 5.25-5.31 / 4.00 (one run),
@@ -85,8 +87,8 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
     - The glowstick arm ran 4.54-4.67 in the build without the walk and 4.80-5.25 in the three with it (across
       sessions): the walk's code may cost about 0.5 ms a frame with no beam drawn.
   - The owner's call returns with the numbers: sheet drive-calls/2026-12-11-beam-measured (`dert check` sound), its
-    options checked by pi (anthropic/claude-fable-5-2) in passes, every finding applied
-    (gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-measured-check*.out).
+    options checked by pi (anthropic/claude-fable-5-2) in passes, every finding applied (in the build host's scratch,
+    named after the unit, `-measured-check*.out`).
 - Criterion 2, the cone tests: `world::cone` (the walk in the box equal to the world's) and the replica's beam tests
   (turning in place, moving within and across voxels, a late box dropped, a third beam waiting) pass.
 

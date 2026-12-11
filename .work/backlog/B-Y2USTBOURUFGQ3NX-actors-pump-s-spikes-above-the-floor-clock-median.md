@@ -9,4 +9,4 @@ Above the floor-clock median actors-pump spikes up to 1.55 times on the referenc
 
 ## Notes
 - Candidates: interrupt time this kernel charges to the interrupted thread; a busy hyperthread sibling.
-- Logs: /scratch/agent1/mork/U-PAZSVJZ3RHP6ZTM2/logs on the build host.
+- Logs: in the build host's scratch, named after U-PAZSVJZ3RHP6ZTM2, under `logs`.

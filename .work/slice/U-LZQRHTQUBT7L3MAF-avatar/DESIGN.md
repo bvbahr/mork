@@ -45,9 +45,9 @@ bones by the same `bind` data (`bind.wears.rest`), so one assembler serves the b
 
 **The kind's model.** On main a kind's entry holds its model as `<asset pack>/<name>` (`KindModel`,
 `core/src/content/actors.rs`) beside its habitus (`MorkHabitus`, `core/src/content/habitus.rs`), and both are tuning:
-`ActorsContent::feed_structural` hashes only the kind keys, so a model is covered by the full digest and not by the
-structural identity (D-X2RP3UPR2HQ62XAI). The doll is named the same way: the player kind's model becomes
-`'skelly.body/player'`. No tagged form: whether a name is a mob or a doll is the pinned manifest's to say, in its
+`ActorsContent::feed_structural` hashes the kind keys and the mechanisms each selects, not its model or habitus, so
+a model is covered by the full digest and not by the structural identity (D-X2RP3UPR2HQ62XAI). The doll is named the
+same way: the player kind's model becomes `'skelly.body/player'`. No tagged form: whether a name is a mob or a doll is the pinned manifest's to say, in its
 `models` entries of kind `mob` and its `dolls` entries, and restating it in content would be a second copy.
 
 A name found as a mob loads a `Humanoid`, one found as a doll loads a doll; a name in neither, in both, or in an asset pack

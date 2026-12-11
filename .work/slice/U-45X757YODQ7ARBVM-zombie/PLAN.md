@@ -146,7 +146,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**
      - `content/local/server.libsonnet` spawns one `mork.bestiary:zombie_1` at a fixed point near the spawn row (owner, 2026-12-11).
-     - Deploy to the demo server (`/scratch/agent1/mork-demo`) and announce it to the owner.
+     - Deploy to the demo server (with the demo data folder the host's config names, AGENTS.md's Drive) and announce it to the owner.
 
   **Done when:**
   - every step's tests pass;
