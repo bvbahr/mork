@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-45X757YODQ7ARBVM
 owner:
   - BR
@@ -39,9 +39,10 @@ Ready for review and CI (steps 1-3 complete; server half comes in a later unit).
   - `core/src/world/light.rs`: `ActorBox::begin_from`, `flood_world`, `voxel_light`, `flood_carried`.
   - `core/src/world/perception.rs`: `BodyLight` (365-byte packed nibbles), `Viewer`, `Verdict`, `perceive`.
   - `core/src/world/perception/tests.rs`: 13 tests covering every PLAN 1.3 case (threshold & below, per-voxel range, out-of-sight cull without light, opaque wall hidden, unheld chunk walk, unavailable box chunk/tops & above-world-top lit, own & other carrier lights, beam lit/blocked, lit-hidden vs dark-visible, FOV-edge straddle, noon full range, base night open/overhang/cave, candle vs glowstick).
+- Review (astra): merge after the Musts; M1, M2, S1, S2, N1 fixed in 2da3a840..6bd49768, verified fixed with no new defects (verify verdict: merge). CI: 48893104985 (85885574..90c04b03) and 48895704239 (6bd49768) green, linux and windows. mise run test on the branch: 886 Rust tests passed, 0 failed.
 
 ## Harvest
-- [ ] perf: pure-core half of task 1 (steps 1-3) adds no tick-path allocations: `SightRanges` is built once at load, `BodyLight` packs 729 nibbles into 365 bytes with no heap allocation, `ActorBox::begin_from`/`flood_carried` reuse existing buffers, and `Viewer::in_range_and_fov` culls out-of-sight targets before light is computed; full tick performance is measured in the server half of task 1 (`scenario-world`).
+- [x] perf: pure-core half of task 1 (steps 1-3) adds no tick-path allocations: `SightRanges` is built once at load, `BodyLight` packs 729 nibbles into 365 bytes with no heap allocation, `ActorBox::begin_from`/`flood_carried` reuse existing buffers, and `Viewer::in_range_and_fov` culls out-of-sight targets before light is computed; full tick performance is measured in the server half of task 1 (`scenario-world`).
 
 ## Log
 - 2026-12-11 initialized
@@ -54,3 +55,4 @@ Ready for review and CI (steps 1-3 complete; server half comes in a later unit).
 - 2026-12-11 review S1: asserted exact diagnostics for bad spawn key, x, z and heading bounds with an identical valid control in content::server tests
 - 2026-12-11 review S2: added mixed-level and exact-boundary per-voxel range tests, held-start intermediate-unheld walk test, and 9x9x9 BodyLight nibble-packing/reuse round-trip test
 - 2026-12-11 review N1: replaced discarded setup comments in perception fixture tests with the actual geometry
+- 2026-12-12 phase execute → finalize
