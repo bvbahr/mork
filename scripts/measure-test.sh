@@ -6,7 +6,8 @@
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
-# drawn run hands the gate its render path; that a world run's log puts each line its scenarios
+# drawn run hands the gate its render path, and a stamped run whose server, seat or window does not
+# start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
@@ -414,16 +415,19 @@ mkdir -p "$startup/bin" "$startup/cargo/release" "$startup_out/linux" "$startup_
 }
 chmod +x "$startup/cargo/release/mork-server" "$startup_out/linux/client" "$startup_out/linux/client-window" \
     "$startup/bin/xset" "$startup/harness"
-# started <quiet|loaded> <what> <server: fail|listen> <script> [<argument>...]: the script's run on a
-# quiet host fails as its start did (exit 1), and on a loaded one is void, its stamp ended either way,
-# with no GPU or render path named.
+# started <quiet|loaded> <what> <the line its start says> <server: fail|listen> <script> [<argument>...]:
+# the script's run on a quiet host fails as its start did (exit 1), and on a loaded one is void, its stamp
+# ended either way with no GPU or render path named, though an earlier run's client log named a GPU.
 started() {
     case $1 in
         quiet) want=1 started_voids=0 started_stamp=$work/counts.stamp ;;
         loaded) want=$void started_voids=1 started_stamp=$work/busy.stamp ;;
     esac
-    started_what=$2 started_server=$3 started_script=$4
-    shift 4
+    started_what=$2 started_said=$3 started_server=$4 started_script=$5
+    shift 5
+    for started_log in play ui-screen frame frame-players; do
+        echo "$radeon" > "$startup_out/run/$started_log-client.log"
+    done
     : > "$startup/ended"
     status=0
     env PATH="$startup/bin:$PATH" MORK_OUT="$startup_out" CARGO_TARGET_DIR="$startup/cargo" MORK_RUN_DIR="" \
@@ -432,20 +436,25 @@ started() {
         MORK_MEASURE_LOCK="" TEST_OTHERS_PERCENT=7 "$here/scripts/$started_script" "$@" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
         || { echo "measure-test: $started_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -q "^$started_said" "$work/out" \
+        || { echo "measure-test: $started_what did not say '$started_said':" >&2; cat "$work/out" >&2; failed=1; }
     lines=$(grep -c " is void, neither pass nor fail: other processes used more than 7 %" "$work/out" || true)
     [ "$lines" -eq "$started_voids" ] \
         || { echo "measure-test: $started_what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
     [ "$(cat "$startup/ended")" = "ended with status 1" ] \
         || { echo "measure-test: $started_what ended its stamp as: $(cat "$startup/ended")" >&2; cat "$work/out" >&2; failed=1; }
 }
-# An earlier shot's log names a GPU, which the shot whose display does not wake must not stamp.
-echo "$radeon" > "$startup_out/run/play-client.log"
-started quiet "a shot whose display does not wake, after a shot that drew" listen play.sh "$startup_out/shot.png"
-started loaded "a shot whose server does not start" fail play.sh "$startup_out/shot.png"
-started quiet "ui-screen whose server does not start" fail ui-screen.sh 10
-started loaded "ui-screen whose display does not wake" listen ui-screen.sh 10
-started quiet "a frame run whose seat does not join" listen frame-players.sh players
-started loaded "a frame run whose server does not start" fail frame.sh 10
+# Each kind of start in each caller once, and each caller both quiet and loaded: how the verdict judges
+# a failure does not depend on which start failed.
+unwoken="could not wake X display :0"
+unstarted="the server did not start"
+started quiet "a shot whose display does not wake" "$unwoken" listen play.sh "$startup_out/shot.png"
+started loaded "a shot whose server does not start" "$unstarted" fail play.sh "$startup_out/shot.png"
+started quiet "ui-screen whose server does not start" "$unstarted" fail ui-screen.sh 10
+started loaded "ui-screen whose display does not wake" "$unwoken" listen ui-screen.sh 10
+started quiet "a frame run whose seat does not join" "the player logging to .* did not join" listen frame-players.sh players
+started loaded "a frame run whose server does not start" "$unstarted" fail frame.sh 10
+started quiet "a frame run whose display does not wake" "$unwoken" listen frame.sh 10
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;

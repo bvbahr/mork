@@ -23,15 +23,15 @@ shopt -s inherit_errexit
 # host, which a run that cannot start need not hold.
 [ -s "$(world_identity linux)" ] \
     || { echo "world: no optimised world tests from the current build; \`build.sh linux --bundle\` builds them" >&2; exit 1; }
+# The test binary was built elsewhere, so the content is where this checkout has it compiled; a set
+# that is not there ends the run before its stamp begins, which only its verdict follows.
+MORK_CONTENT=$(content_dir base)
+export MORK_CONTENT
 mkdir -p "$run_dir"
 budget_run_wait world
 stamp=$run_dir/world.stamp
 harness stamp begin "$stamp" release $$ \
     "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"
-
-# The test binary was built elsewhere, so the content is where this checkout has it compiled.
-MORK_CONTENT=$(content_dir base)
-export MORK_CONTENT
 
 log=$run_dir/world.log
 status=0

@@ -236,8 +236,8 @@ process_stop() {
 # and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
 # A server that does not start is stopped, server_pid left empty, and server_start fails, saying why:
 # unguarded, the script ends; a stamped run carries the failure to its verdict (budget.sh's gate), so
-# its stamp still ends. Its caller may handle the failure, which turns errexit off in here, so each
-# step that can fail is guarded.
+# its stamp still ends. Its caller may handle the failure, which turns errexit off in here, so the
+# steps whose failure must stop the start are guarded.
 server_start() {
     server_pid=""
     log_fresh "$1"
@@ -264,8 +264,8 @@ server_start() {
 # server_end <run status>: ends the server server_start started (server_pid) before the run's stamp
 # ends, as its CPU time counts in the run's own only once it has ended, and sets server_status. After
 # a run that passed, it waits for the server, and server_status is the server's; a run that failed
-# leaves it waiting on its session, so it is stopped, and server_status is 0, the run's failure being
-# the run's. A server that did not start has nothing to end.
+# leaves it waiting on its session, so it is stopped, and server_status is 0, as the run has failed
+# already. A server that did not start has nothing to end.
 server_end() {
     server_status=0
     [ -n "$server_pid" ] || return 0
@@ -418,8 +418,8 @@ window_fresh() {
 # source this file have theirs. It plays a player new to every server, who is asked whether to trust
 # its key: the arguments answer with --ui-clicks. One that fails before its client runs, its content
 # missing or its display asleep, says why and fails with render_path empty and its log empty
-# (window_fresh). Its caller handles its failure, which turns errexit off in here, so each step that
-# can fail is guarded.
+# (window_fresh). Its caller handles its failure, which turns errexit off in here, so the steps whose
+# failure must stop the start are guarded.
 window_client() {
     window_log=$1 window_seconds=$2
     shift 2

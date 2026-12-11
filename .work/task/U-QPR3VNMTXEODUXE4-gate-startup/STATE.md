@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-11
 success_criteria:
-  - 'A server, a headless player or a windowed client that fails to start inside a stamped run (frames.sh''s frames_run, ui-screen.sh, play.sh''s shot) reaches the gate''s verdict: on a quiet host the run fails with the startup''s status, on a loaded one it is void (exit 3); scripts/measure-test.sh proves each kind of failure in each of the three callers, both ways'
+  - 'A server, a headless player or a windowed client that fails to start inside a stamped run (frames.sh''s frames_run, ui-screen.sh, play.sh''s shot) reaches the gate''s verdict: on a quiet host the run fails with the startup''s status, on a loaded one it is void (exit 3); scripts/measure-test.sh proves each kind of failure in each of the three callers, and each caller both quiet and loaded'
   - Such a run's stamp is ended, as drawing nothing (headless), even when an earlier run left a client log naming a GPU; nothing between a stamp's begin and its end exits the script
   - server_start and player_join return their failure rather than exit, so an unguarded call still ends its script; frames.sh, ui-screen.sh and play.sh carry the run's status through server_end, `harness stamp-end` and budget_run_verdict the same way, and play.sh keeps no `${render_path:-}` guard
   - '`env -u MORK_OUT mise run check` and `mise run test` pass on the final commit, and a pi review''s findings are answered'
@@ -49,10 +49,13 @@ D-V5L3RY3OGNJDL3DT has a measured run's verdict come before its client's or serv
 - server_start and player_join return their failure instead of exiting (an unguarded call under set -e still ends the script). frames.sh, ui-screen.sh and play.sh's shot carry it as the run's status through server_end, `harness stamp-end` and budget_run_verdict. frames.sh's sync-word check moves before the stamp begins. Tests prove a quiet startup failure fails and a loaded one is void. From overarching review 20.
 
 ## Next
-A negative control of measure-test.sh's startup cases on the old scripts, then check, test and a pi review.
+Check and test on the final commit, then report to the lead.
 
 ## Evidence
-- scripts/measure-test.sh passes with the six startup cases (`started`): each of the three callers, each kind of startup failure, quiet and loaded.
+- scripts/measure-test.sh's seven startup cases (`started`) pass: the shot (display quiet, server loaded), ui-screen (server quiet, display loaded), a frame run (seat quiet, server loaded, display quiet). Each wants exit 1 quiet and the void line and exit 3 loaded, the line its own start says, and its stamp ended as `ended with status 1` with no GPU and no render path, though every client log named a GPU before the run.
+- Negative controls: on the scripts of e6bb97da all six first cases fail (wrong exit, no void, stamp not ended or ended naming the earlier GPU), taking 35 s for the ten-second waits on a dead server; with window_fresh keeping its log, all seven fail as naming a GPU.
+- Cost: the seven cases take about 1.3 s of measure-test.sh on the loaded build host.
+- pi review (anthropic/claude-fable-5-2): no Must; its six Shoulds fixed (ui-screen's frames checked before the stamp, world.sh's content_dir before its stamp, a frame run's window case, each case's own start line, every client log seeded with a GPU, the guard comments made true), and its nits (play.sh prints its log after stamp-end as the others do, server_end's wording, frames_seat keeps player_join's status, the header).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -61,13 +64,14 @@ A negative control of measure-test.sh's startup cases on the old scripts, then c
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: no game performance surface: the change is the measurement glue's handling of a run that does not start, which moves no figure, so no measured run was taken. The suite gains six script runs of stand-ins in measure-test.sh (cost in Evidence); no gap left.
+- [ ] perf: no game performance surface: the change is the measurement glue's handling of a run that does not start, which moves no figure, so no measured run was taken. The suite gains seven script runs of stand-ins in measure-test.sh, about 1.3 s on the build host (Evidence); no gap left.
 - [ ] decision: D-V5L3RY3OGNJDL3DT's Consequences gain that nothing ends a stamped script between its stamp's begin and end: server_start, player_join and window_client fail rather than exit, and window_fresh leaves a run whose client never ran stamped as drawing nothing; refs env.sh#server_start, env.sh#window_fresh (the lead's edit on main).
 - [ ] learning: a bash function called where its failure is handled (`f || status=$?`) runs with errexit off throughout, under set -e and inherit_errexit alike, so a helper meant to return its failure guards each step itself (server_start's content_dir, frames_seat's player_join).
-- [ ] backlog: B-MAD5VM4UTP2MHXDP's one server helper: client-test.sh's start_server and window-ui.sh's serve wait the full ten seconds on a server that died, as server_log_address now stops at once only when given the server's pid (a note on B-MAD5, the lead's).
+- [ ] backlog: B-MAD5VM4UTP2MHXDP's one server helper: client-test.sh's start_server and window-ui.sh's serve still wait the full ten seconds on a server that died; server_log_address stops at once when given the server's pid, which the one helper would pass (a note on B-MAD5, the lead's).
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 B-QCG4VN2KZZ4TX5TD folded in
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 env.sh's startup helpers fail rather than exit; frames.sh, ui-screen.sh and play.sh carry a startup failure to the verdict
+- 2026-12-11 pi review answered; criterion 1 says what the cases prove: each kind in each caller, each caller both ways

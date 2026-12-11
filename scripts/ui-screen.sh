@@ -15,7 +15,16 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
 frames=${1:-$frames_standing_ticks}
+case "$frames" in
+    *[!0-9]* | "") echo "ui-screen: '$frames' is not a count of frames" >&2; exit 2 ;;
+esac
+# Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
+# start's slack.
+guard=$((frames_guard_base_seconds + 2 * frames / 30))
+server_log=$run_dir/ui-screen-server.log
+log=$run_dir/ui-screen-client.log
 
+# Whatever can end the run is settled before its stamp begins, which only its verdict follows.
 display_needed ui-screen
 assets_needed ui-screen
 mkdir -p "$run_dir"
@@ -23,14 +32,9 @@ cd "$here"
 budget_run_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
 harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
-log=$run_dir/ui-screen-client.log
 window_fresh "$log"
 
 # A server or client that does not start is the run's failure, judged after its verdict.
-server_log=$run_dir/ui-screen-server.log
-# Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
-# start's slack.
-guard=$((frames_guard_base_seconds + 2 * frames / 30))
 status=0
 server_start "$server_log" "$guard" skewed || status=$?
 if [ "$status" -eq 0 ]; then

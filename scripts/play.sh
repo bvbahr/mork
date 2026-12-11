@@ -21,12 +21,13 @@ mkdir -p "$run_dir"
 cd "$here"
 
 if [ -n "$shot" ]; then
+    client_log=$run_dir/play-client.log
+    # Whatever can end the run is settled before its stamp begins, which only its verdict follows;
+    # the stamp opens before the server starts, so that it covers the whole run.
     mkdir -p "$(dirname "$shot")"
-    # The stamp opens before the server starts, so that it covers the whole run.
     budget_run_wait shot
     stamp=$run_dir/play.stamp
     harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
-    client_log=$run_dir/play-client.log
     window_fresh "$client_log"
 
     # A server or client that does not start is the run's failure, judged after its verdict.
@@ -36,7 +37,6 @@ if [ -n "$shot" ]; then
         window_client "$client_log" 60 --ui-clicks trust --shot "$shot" "$address" || status=$?
     fi
     server_end "$status"
-    cat "$client_log"
 
     # The shot is reported under the stamp that names the GPU that drew it, which is ended for the
     # verdict whatever the machine did meanwhile, and the shot is judged void before anything fails
@@ -45,7 +45,7 @@ if [ -n "$shot" ]; then
     run_status=$status
     [ "$server_status" -eq 0 ] || run_status=$server_status
     harness stamp-end "$stamp" $$ "$run_status" "$client_log" "$render_path" || exit $?
-    cat "$stamp"
+    cat "$client_log" "$stamp"
     budget_run_verdict shot "$stamp" "" "$render_path"
     [ "$status" -eq 0 ] || exit "$status"
     [ "$server_status" -eq 0 ] || { echo "the server ended with status $server_status" >&2; exit "$server_status"; }

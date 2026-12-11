@@ -47,8 +47,9 @@
 # processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a
 # measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor
 # ran. That verdict comes before anything fails the run, a server, seat or client that did not start,
-# its client's failure and its frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
-# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-grounded
+# its client's failure and its frames' gates among them, so that a measurement that did not hold
+# reads as void, to be run again, never as a failed workload (frames_judge). A run that measures
+# nothing, evidence such as doll-grounded
 # or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
 # the machine left refused fails nothing there.
 
@@ -171,7 +172,7 @@ frames_seat_ticks=1000000
 # that does not join fails it, as player_join does.
 frames_seated=""
 frames_seat() {
-    player_join "$@" --ticks "$frames_seat_ticks" || return 1
+    player_join "$@" --ticks "$frames_seat_ticks" || return
     frames_seated="$frames_seated $player_pid"
 }
 
