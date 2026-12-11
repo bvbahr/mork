@@ -79,7 +79,8 @@ frames_unsynced_work_tenths=8
 frames_unsynced_interval_tenths=9
 
 # The starts of the lines a run reports, one a line. Each must be there: a missing one is an
-# instrument that went quiet. The timings among them are taken on every frame.
+# instrument that went quiet. The timings among them are taken on every frame, or, as pump and
+# terrain-pages, on every frame a session is held, which every visit's frames are.
 frames_reported='mark launch-to-init:
 mark content-seed:
 mark content-footprint:
@@ -99,6 +100,8 @@ timing gpu-upload [
 timing gpu-actors [
 timing gpu-terrain [
 timing terrain-upload [
+timing terrain-pages [
+timing terrain-cull [
 timing frame [
 timing frame-interval [
 timing draw [
