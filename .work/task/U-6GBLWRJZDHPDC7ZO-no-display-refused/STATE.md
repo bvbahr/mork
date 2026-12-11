@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -82,12 +82,14 @@ The lead takes the review's fixes in, then finalizes.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: stamp the evidence runs that draw (pitch, walkers, action, first-person) and give them the gate's verdict, so they reach the renderer check (verdict.rs#run_verdict): on a MORK_DISPLAY with a software GL they pass where doll-grounded is refused; for instance pitch and walkers through frames_run with frames_seats
-- [ ] perf: no performance surface. The refusal runs before anything is started; budget_run_display adds one `bundle-run.sh --drawn` listing (milliseconds) to each bundled run, scenarios run and trial, and deploy one ssh call after a run that exits 2. No work left undone and no gaps.
-- [ ] process: B-O3PMNQODPBSEHZOK's note that bundle-run.sh "sources budget.sh only" was stale (it sources env.sh first), and its claim that display_needed brings the renderer check does not hold; a backlog note's mechanism, and not only its line numbers, needs checking against the code
+- [x] backlog (B-HYBVQ3IN6YLZISO6): stamp the evidence runs that draw (pitch, walkers, action, first-person) and give them the gate's verdict, so they reach the renderer check (verdict.rs#run_verdict): on a MORK_DISPLAY with a software GL they pass where doll-grounded is refused; for instance pitch and walkers through frames_run with frames_seats
+- [x] perf (in the closing commit): no performance surface. The refusal runs before anything is started; budget_run_display adds one `bundle-run.sh --drawn` listing (milliseconds) to each bundled run, scenarios run and trial, and deploy one ssh call after a run that exits 2. No work left undone and no gaps.
+- [x] process (in the closing commit; dev-drive already asks that a backlog item's code be checked before promotion): B-O3PMNQODPBSEHZOK's note that bundle-run.sh "sources budget.sh only" was stale (it sources env.sh first), and its claim that display_needed brings the renderer check does not hold; a backlog note's mechanism, and not only its line numbers, needs checking against the code
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 a run that draws with no display is refused before it waits, bundled or not; check and suite pass
 - 2026-12-11 review (no Must): scenarios.sh and trial.sh refuse first, deploy says a run was refused, criterion 2 reworded by the lead
+- 2026-12-11 merged to main (branch CI 48834742889; check and the suite at the merge, 104 s of 151)
+- 2026-12-11 phase execute → finalize
