@@ -341,3 +341,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: merged slice/perf-hud's review-34 items (figures-off, the profile heap's Harvest decision; review-fix merge, not counted; check 52 s, suite 75 s)
 - 2026-12-11 drive: merged slice/test-shape step 5 (one shared world for crowd and viewer, per-test limits in CI; pi verify: all fixed, 4 nits to a worker); merge 2 of 3 since the review at 118c53ba; check 39 s, suite 90 s
 - 2026-12-11 drive: night step 5 (task/check) reviewed by pi and fixed; its frame cost needs the reference machine's compositor off again (drifted on, D-RU5O) — asked on drive-calls/2026-12-11-rob1-compositor (http://10.11.1.21:8765/_/s/3r56wxgrlg)
+- 2026-12-11 drive: night step 5 (task/check d5154be4) fixed after pi review and verify; all 11 check runs pass on the reference machine's GPU (radeonsi); merge waits on the owner's merge-order answer (drive-calls/2026-12-11-rob1-compositor)
