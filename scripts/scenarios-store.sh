@@ -33,6 +33,8 @@ fi
 keep() {
     git -C "$store" rev-parse --is-inside-work-tree > /dev/null 2>&1 || return 0
     git -C "$store" add -- "$1"
+    # Pinning the id already pinned changes nothing, and nothing is committed.
+    ! git -C "$store" diff --cached --quiet -- "$1" || return 0
     git -C "$store" commit -q -m "$2" -- "$1"
     git -C "$store" push -q || echo "scenarios-store: the store's commit \"$2\" is not pushed yet" >&2
 }

@@ -105,8 +105,8 @@ budget_run_listed() {
 # The gate, the one way a run of bundle-run.sh's waits and is judged (D-V5L3RY3OGNJDL3DT), which the
 # frame runs (frames.sh), ui-screen.sh, world.sh and play.sh's shot go through, and scenarios.sh's
 # parts: budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended
-# (`harness stamp-end`) and its numbers are out, which also checks what a drawn run's client drew with (the
-# harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and
+# (`harness stamp-end`) and its numbers are out, which also checks what a drawn run's client drew
+# with (the harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and
 # hands the answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait,
 # its lock and its verdict together; and bundle-run.sh writes the same answer into the run's logs
 # (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no

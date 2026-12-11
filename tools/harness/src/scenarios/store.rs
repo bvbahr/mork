@@ -614,10 +614,10 @@ pub enum Owed {
     /// A valid main-line run recorded but not compared: compare it, which takes no run.
     Compare(String),
     /// What only the lead or the owner can give: an anchor to compare with, or a look at a head that
-    /// ran its attempts without a valid run.
+    /// ran its attempts, or at a confirmation that came back void or broken.
     Held(String),
     /// A valid main-line run that did not compare clean, the oldest: run its commit again, confirming
-    /// it. Its confirmation settles it whatever its verdict, so it is owed once.
+    /// it. A valid confirmation settles it; one that is not holds the store, so it is run once unattended.
     Confirm {
         id: String,
         commit: String,
@@ -635,24 +635,38 @@ pub enum Owed {
 const COVERED: [(&str, &str); 2] = [("world", "world"), ("the drawn pair", "frame-unsynced")];
 
 /// What a valid main-line run that confirms none owes, if anything: its comparison, an anchor to
-/// compare it with, or a confirmation, unless one was made, whatever it came to.
+/// compare it with, or a confirmation, unless a valid one was made. A confirmation that came back void
+/// or broken holds the store for a person to look, as a second one would spend the machine on the
+/// same doubt.
 fn owes(entry: &Entry, all: &[Entry], anchors: &Anchors) -> Option<Owed> {
     if entry.compared.is_none() {
         return Some(Owed::Compare(entry.id.clone()));
     }
     let anchor = anchors.values().any(|id| *id == entry.id);
-    if anchor || entry.clean() || all.iter().any(|later| later.confirms.as_deref() == Some(&entry.id)) {
+    let confirmations: Vec<&Entry> = all.iter().filter(|later| later.confirms.as_deref() == Some(&entry.id)).collect();
+    if anchor || entry.clean() || confirmations.iter().any(|confirmation| confirmation.valid()) {
         return None;
     }
+    if let Some(last) = confirmations.last() {
+        return Some(Owed::Held(format!(
+            "{}'s confirmation {} came back {}: look at it, then confirm {} by hand \
+             (MORK_SCENARIOS_CONFIRMS={})",
+            entry.id, last.id, last.verdict, entry.id, entry.id
+        )));
+    }
     if !entry.referenced() {
-        // A run compared before an anchor of its setup was pinned owes nothing more.
-        return References::chosen(entry, all, anchors).anchor.is_none().then(|| {
-            Owed::Held(format!(
+        // A run compared before an anchor of its setup was pinned has no flag to confirm, but a
+        // breach is absolute, so it is confirmed once an anchor lets the store go on.
+        if References::chosen(entry, all, anchors).anchor.is_none() {
+            return Some(Owed::Held(format!(
                 "{} on {} has no anchor for its setup, so {} was compared with nothing: pin one within every \
                  budget (scenarios-store.sh pin <id>)",
                 entry.run, entry.machine, entry.id
-            ))
-        });
+            )));
+        }
+        if entry.verdict != FAILED {
+            return None;
+        }
     }
     Some(Owed::Confirm { id: entry.id.clone(), commit: entry.commit.clone(), run: entry.run.clone() })
 }
@@ -680,7 +694,7 @@ pub fn owed(
         if tried < ATTEMPTS {
             owed
         } else {
-            Owed::Held(format!("main's head {head} was run {tried} times with no valid run of what it owes"))
+            Owed::Held(format!("main's head {head} was run {tried} times, as often as it may be, and still owes a run"))
         }
     };
     match main.last() {
@@ -975,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmation_is_owed_once_whatever_it_comes_to() {
+    fn a_confirmation_that_comes_back_void_or_broken_holds_the_store_for_a_look() {
         let work = work("store-confirm-void");
         let store = work.join("store");
         let anchors = Anchors::new();
@@ -985,13 +999,38 @@ mod tests {
         write_json(&store.join(RUNS).join(&flagged).join(COMPARE_JSON), &flags).unwrap();
         let owed_now = || owed(&entries(&store).unwrap(), &anchors, "2026-12-11", "c1", |_| Ok(Vec::new())).unwrap();
         assert!(matches!(owed_now(), Owed::Confirm { .. }));
-        recorded(&store, &logs(&work, 3, None, "c1"), Kind::Main, Some(&flagged), 60).unwrap();
+        let void = recorded(&store, &logs(&work, 3, None, "c1"), Kind::Main, Some(&flagged), 60).unwrap();
         assert!(
-            matches!(owed_now(), Owed::Run(why) if why.starts_with("the drawn pair")),
-            "a void confirmation settles the run it confirms, and is no retry's reason"
+            matches!(owed_now(), Owed::Held(why) if why.contains(&void) && why.contains("came back void")),
+            "a void confirmation neither confirms nor clears, and is not run again unattended"
         );
+        let broken = recorded(&store, &logs(&work, 101, None, "c1"), Kind::Main, Some(&flagged), 120).unwrap();
+        assert!(matches!(owed_now(), Owed::Held(why) if why.contains(&broken) && why.contains("came back broken")));
         let all = entries(&store).unwrap();
         assert!(!stands(&all[0], &anchors), "a run its confirmation did not measure stays out of every baseline");
+        recorded(&store, &logs(&work, 0, Some(500), "c1"), Kind::Main, Some(&flagged), 180).unwrap();
+        assert!(
+            matches!(owed_now(), Owed::Run(why) if why.starts_with("the drawn pair")),
+            "a valid confirmation, made by hand, settles it"
+        );
+    }
+
+    #[test]
+    fn a_breach_compared_before_any_anchor_is_confirmed_once_one_is_pinned() {
+        let work = work("store-breach-unanchored");
+        let store = work.join("store");
+        let anchor = recorded(&store, &logs(&work, 0, Some(500), "c0"), Kind::Main, None, 0).unwrap();
+        let breach = recorded(&store, &logs(&work, 1, Some(9000), "c1"), Kind::Main, None, 60).unwrap();
+        let unreferenced = json!({ "flags": [], "references": { "baseline": [], "anchor": null } });
+        for id in [&anchor, &breach] {
+            write_json(&store.join(RUNS).join(id).join(COMPARE_JSON), &unreferenced).unwrap();
+        }
+        let owed_now = || {
+            owed(&entries(&store).unwrap(), &anchors(&store).unwrap(), "2026-12-11", "c1", |_| Ok(Vec::new())).unwrap()
+        };
+        assert!(matches!(owed_now(), Owed::Held(why) if why.contains("no anchor")));
+        pin(&store, &anchor, &mut Vec::new()).unwrap();
+        assert_eq!(owed_now(), Owed::Confirm { id: breach, commit: "c1".into(), run: "scenario-world".into() });
     }
 
     #[test]
