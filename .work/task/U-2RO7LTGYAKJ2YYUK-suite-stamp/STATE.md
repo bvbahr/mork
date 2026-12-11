@@ -97,3 +97,4 @@ The measuring host deb15 is reachable from the build host (agent1@deb15.local, h
 - 2026-12-11 owner (drive-calls/2026-12-11-deb15-powersave, ran: done): deb15 runs intel_pstate active, governor powersave, applied at boot by cpu-powersave.service; takes effect on deb15's next boot
 - 2026-12-11 the powersave governor is live on deb15 now as well as at boot (the script sets it at once)
 - 2026-12-11 owner (chat, 2026-12-11): the suite is measured on deb15, a quiet host, not on the build host gpc21, a development machine always under load; D-P3OJF4OCK3VFPXCE
+- 2026-12-11 owner (chat, 2026-12-11): the measuring host is agent1@deb19.lan, not deb15, which runs development workloads too; deb19 is on intel_pstate active, powersave, near idle
