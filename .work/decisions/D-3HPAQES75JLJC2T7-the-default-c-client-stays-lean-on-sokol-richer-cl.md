@@ -14,7 +14,7 @@ refs:
 # D-3HPAQES75JLJC2T7 The default C client stays lean on sokol; richer clients come later on the C API
 
 ## Context
-The client is C on sokol (D-EXHBTKQYWWCHTYMC). Play on the dig slice raised the platform layer (mouse look, later gamepads and audio) and the graphics ceiling (sokol_gfx is a portable subset over GL 3.3, D3D11, Metal and WebGPU, with no bindless, and indirect drawing (`sg_draw_indirect`) only as a draw call, not a GPU-driven pipeline), and SDL3 with or without SDL_GPU was weighed. Measured headroom on rob1 is wide (terrain GPU p99 about 5 of 7 ms, frame CPU p99 3.6 of 8 ms at a 128 m view).
+The client is C on sokol (D-EXHBTKQYWWCHTYMC). Play on the dig slice raised the platform layer (mouse look, later gamepads and audio) and the graphics ceiling (sokol_gfx is a portable subset over GL 3.3, D3D11, Metal and WebGPU, with no bindless, and indirect drawing (`sg_draw_indirect`) only as a draw call, not a GPU-driven pipeline), and SDL3 with or without SDL_GPU was weighed. Measured headroom on the reference machine is wide (terrain GPU p99 about 5 of 7 ms, frame CPU p99 3.6 of 8 ms at a 128 m view).
 
 ## Decision
 The default client stays on sokol and stays lean: it carries what play and measurement need and works within sokol's constraints, using a native escape hatch for a single pass before considering another library. A better or more ambitious client is a separate client, written by us or by others, against the core's C API once that API is settled.

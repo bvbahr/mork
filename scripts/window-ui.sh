@@ -19,8 +19,9 @@
 #   folder and the system's error, its screen shot into window-ui-shots/cache-unusable.
 # - The devtools panel, pressed by keys alone as the player plays: it must open and close on the
 #   devtools key and switch flight on and off where the server grants it, in the visit that trusted
-#   the new server; and on a server that grants it to nobody say so, keep it off and close on
-#   Escape, in the visit that trusted the changed key afresh.
+#   the new server, its shots beside the trust screens'; and on a server that grants it to nobody
+#   say so, keep it off and close on Escape, in the visit that trusted the changed key afresh, its
+#   shots into window-ui-shots/forget.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -89,9 +90,9 @@ grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 ended 'started 2 clean 0 declined 2 lost 0'
 echo "ok: window UI declined, retried and quit"
 
-# Once in the world, the same visit opens the devtools panel by the keyboard alone: the devtools key
-# opens it, Down comes to its first tool, Space switches flight on and again off, and the key closes
-# it; the server grants each mode in turn. Each key's shot is named for its step, as all share the
+# The player trusts a new server; once in the world, that visit opens the devtools panel by the
+# keyboard alone: the devtools key opens it, Down comes to its first tool, Space switches flight on
+# and again off, and the key closes it; the server grants each mode in turn. Each key's shot is named for its step, as all share the
 # stage, and shows the screen the key is pressed on.
 serve trusted 1 127.0.0.1:0
 client trusted --ticks 10 --ui-clicks leave,retry,trust,key:devtools,key:down,key:space,key:space,key:devtools \
@@ -102,7 +103,7 @@ grep -q "^not trusting the server's key" "$log" || fail "leaving did not refuse 
 grep -q "^trusting the server's key" "$log" || fail "trusting did not take the key"
 grep -q '^joined' "$log" || fail "the client did not join once it trusted the server"
 grep -q '^ui: devtools panel opened' "$log" || fail "the devtools key did not open the panel"
-modes=$(grep -E '^(devtools: flight asks for|movement:) mode' "$log" | tr '\n' ';')
+modes=$({ grep -E '^(devtools: flight asks for|movement:) mode' "$log" || true; } | tr '\n' ';')
 [ "$modes" = 'devtools: flight asks for mode fly;movement: mode fly;devtools: flight asks for mode walk;movement: mode walk;' ] \
     || fail "Space on the panel's flight did not switch flight on and off, each granted: $modes"
 grep -q '^ui: devtools panel closed' "$log" || fail "the devtools key did not close the panel"
@@ -117,7 +118,7 @@ done
 echo "ok: window UI asked to trust, left, was asked again and trusted"
 echo "ok: window UI's devtools panel opened, switched flight on and off and closed, by the keyboard alone"
 
-# It grants the devtools to nobody, for the visit that forgets the key and joins it below: the
+# This server grants the devtools to nobody, for the visit that forgets the key and joins it below: the
 # clients refused before then never reach its content.
 serve changed 1 "$address" devtools-denied
 # The later --player is the one the client takes: the player who trusted the last server.
