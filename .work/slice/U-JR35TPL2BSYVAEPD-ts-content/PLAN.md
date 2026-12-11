@@ -27,7 +27,7 @@
 
        The Jsonnet copies of those libraries stay, as libraries of `base.jsonnet` and the sets over it, until the port deletes them; main never sees both. The seven compiled folders are byte-identical (`diff -r`, DESIGN.md section 4) to what their `.jsonnet` sets compiled to at the branch's base.
      - tools/content's tests run on TypeScript overlays of the test set: overlay, rules, identity, new_block, sets, dolls and actors. `overlay.rs` holds a case for each rule and TypeScript addition of DESIGN.md section 2.
-     - `mise.toml` pins `"npm:typescript" = "7.0.2"`, or the 6.x fallback with the reason. `content/tsconfig.json` (the options of DESIGN.md section 3), `content/package.json` and `content/lib/text.d.ts` are in place. `mise run check` runs "content typecheck" and the standing negative check on `tools/content/impure`, and stays within its budget.
+     - `mise.toml` pins `"npm:typescript" = "7.0.2"`, or the 6.x fallback with the reason. `content/tsconfig.json` (the options of DESIGN.md section 3), `content/package.json` and `content/lib/text.d.ts` are in place. `mise run check` runs "content typecheck" and the standing negative check on `tools/content/impure`, and, as owner call 7 rules, the evaluator's typecheck (DESIGN.md section 3), and stays within its budget.
      - Evidence holds:
        - the evaluator's wall time for the seven sets and for 45 Workers;
        - tools/content's test time;
@@ -37,7 +37,7 @@
    - Criteria:
      - Every set is `content/sets/<name>.content.ts` and every library a `.ts`. `git ls-files '*.jsonnet' '*.libsonnet'` is empty. `rsjsonnet-front` and `rsjsonnet-lang` are out of `tools/content/Cargo.toml` and `Cargo.lock`, and mork-content compiles only `.content.ts`.
      - The comparison of DESIGN.md section 4: every set compiled at the port's base (the last Jsonnet commit) and at the tip, in two worktrees, into scratch roots. `diff -r` is empty, with the same set names and byte-identical files, and the commands and their output are in Evidence. A difference of one unit in the last place goes to the lead (DESIGN.md, Risks), not into a waiver.
-     - The content edits of any branch merged into the slice branch before the port ends are carried, the playtest set excepted (owner call 2).
+     - The content edits of any branch merged into the slice branch before the port ends are carried, the playtest set excepted, which is written after the port (the owner, 2026-12-11).
      - Every place DESIGN.md section 5, "Names to update", lists is updated. The report lists every durable record whose refs or text name a Jsonnet path, with its new path, for the lead.
      - The cold compile and the cold build of mork-content are timed on the build host at the base and the tip, median of five, the host's load noted, as DESIGN.md section 4 defines them. Both are in Evidence.
      - `mise run check` and the suite pass, and the branch's CI passes on linux and windows.
