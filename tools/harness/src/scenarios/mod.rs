@@ -53,7 +53,7 @@ pub type Figures = BTreeMap<String, Measured>;
 pub const ONCE: &str = "s";
 
 /// The units a count is given in, which a budget held in counts judges.
-const COUNTS: [&str; 3] = ["ticks", "loads", "frames"];
+const COUNTS: [&str; 4] = ["ticks", "loads", "frames", "steps"];
 
 /// What the world scenario prints for a check of its own that failed (`support::world::Checks`): a
 /// run that did not do what it measures, so its figures are not the scenario's.
@@ -448,6 +448,10 @@ pub mod tests {
         assert!(tick.figures.contains_key("roof.clean.tick.cpu.p95"), "{tick:?}");
         let in_pages = world_log(500, 0, 80).replace("walk.missed_ticks 0 ticks", "walk.missed_ticks 0 pages");
         assert!(judged_logs(&in_pages, &frame).unwrap_err().contains("not judged in"), "no count but listed units");
+        for unit in ["ticks", "loads", "frames", "steps"] {
+            let count = Measured { value: 1.0, unit: unit.into() };
+            assert_eq!(in_unit(&count, Unit::Count), Some(1.0), "the world scenario counts {unit}");
+        }
     }
 
     #[test]
