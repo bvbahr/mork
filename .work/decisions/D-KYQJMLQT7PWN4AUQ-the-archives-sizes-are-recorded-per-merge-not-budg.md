@@ -21,4 +21,4 @@ Neither archive's size has a budget or a gate (the owner, sheet bundle-cost, 202
 A size has no player-facing cost to bound it yet, so a budget would only be a number to move; but a size that grows unseen is found late (the unpacked bundle grew from 214 to 241 MiB with nothing flagging it), so a record per merge lets a growth be bisected and traced to its commit after the fact.
 
 ## Consequences
-A merge to main records the sizes; a budget on either, later, is a change to this decision.
+A merge to main records the sizes (task/size-trend's step in AGENTS.md's integrate bullet); a budget on either, later, is a change to this decision.

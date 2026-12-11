@@ -23,6 +23,7 @@ In: the script and its mise task; the harness subcommand that measures an unpack
 Out: any budget or gate on a size (the owner's answer: none); shrinking the bundle (B-QC7NA3U4P2F2E7IH); how the archives travel (B-DESVNV74LLHNZ2MQ); a chart or report over the file.
 
 ## Context & constraints
+- Origin: D-KYQJMLQT7PWN4AUQ (the owner, sheet bundle-cost): for each merge to main, both archives' sizes kept on the dert shelf as structured data. Related: B-QC7NA3U4P2F2E7IH, L-MNGZW3YWSG5JLMI5.
 - bundle-archive.sh builds (or reuses the build) and writes `$out/mork-bundle-<name>.tar.gz`, which unpacks to `mork-bundle-<name>/` with the build's identity first in its `provenance`; it removes its unpacked folder once packed. trial.sh writes `$out/trials-<host>-<name>.tar.gz`, holding `trials/` and, from a bundle, the bundle's `provenance`.
 - task/bundle-cost measured (the build host, indicative): the bundle 61.7 MB packed, 253 MB unpacked, 76 % of that the binaries' debug info; `mise run bundle` 72 s cold, about 8 s with the build made, 6 s of it the tar.
 - The shelf is shared between users and is a git repository kept in sync with its origin; the scenarios store lives there too and is committed and pushed by scenarios-store.sh.
