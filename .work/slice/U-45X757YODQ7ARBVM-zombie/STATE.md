@@ -18,7 +18,7 @@ Milestone criterion 6 (PLAN slice 12), as the frontier's tracer while night wait
 
 ## Scope
 In:
-- a zombie kind in shared content that selects sight and hunt mechanisms, with a shared `seen_from_level`;
+- a zombie kind in shared content that selects sight and hunt mechanisms, with a shared `seen_from_level` and a sight range that shrinks with worse light;
 - perception in core, from the client's own light code (sky, block, carried; cone in code and module tests only);
 - residency's column tops, and one availability policy for perception's inputs;
 - a server mobs table stepped after players, with a bounded per-tick light table;
@@ -63,7 +63,7 @@ Out:
 
 
 ## Next
-Owner answered the sheet (2026-12-11): seen-level level-4 (tunable; encourage carried lights thoughtfully; sight range shrinks with worse light), zombie-values shambler-slow named mork.bestiary zombie_1 (variants to come), no-ground freeze, at-reach stop, demo-zombies one-fixed, chase-stance show. Next: fold these into DESIGN/PLAN (light-dependent sight range is new), short review, then task 1 to the coder.
+short review of the folded answers, then task 1 to the coder
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -77,13 +77,15 @@ Owner answered the sheet (2026-12-11): seen-level level-4 (tunable; encourage ca
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: perception is a pure core function over the client's own light code (an ActorBox flood under residency's tops, carried point lights as sources of one flood, cone beams through `Beam::light_at`), so that the sim and the picture cannot drift (D-DN5S2O3ILYK6OQWP); cone perception is played only once beam's actor lighting and never-darker work land
-- [ ] decision: a target is seen iff one voxel of its body is within range and field of view, in line of sight, and lit at or above `seen_from_level`
+- [ ] decision: a target is seen iff one voxel of its body is in the field of view, lit at or above `seen_from_level`, within the viewer's range at that voxel's light, and in line of sight; a cull on the full range and field comes first, so a target out of sight costs no light
 - [ ] decision: what the sim does not hold it neither sees through nor lights: a target whose box chunk or column tops are not held is unseen for the tick and counted, never guessed as open sky or generated on the tick; chunks beyond the world's vertical span are laid from tops as the client lays them
-- [ ] decision: `seen_from_level` is one shared level for every viewer, at the top of actors.json, chosen against the shipped curve (owner question 1)
+- [ ] decision: `seen_from_level` is one shared level for every viewer, at the top of actors.json, chosen against the shipped curve: 4, so a moonlit player in the open is seen and only shade and caves hide (owner, 2026-12-11, against the recommended 5, to encourage carried lights used thoughtfully)
+- [ ] decision: sight range shrinks with worse light: a voxel lit at `L` is seen within `R × (s + (1 − s)(L − t)/(MAX_LIGHT − t))` from the threshold `t` up and not below it, linear in level because the picture's levels are even steps on screen; `R` is the kind's `sight.range_m`, `s` the shared `seen_range_at_threshold`, turned at load into a 16-entry table per kind (owner, 2026-12-11: "sight range is impaired by worse lighting conditions")
+- [ ] decision: a mob kind's key names its variant (`mork.bestiary:zombie_1`), so later variants sit beside it without a rename that renumbers kinds (owner, 2026-12-11)
 - [ ] decision: a kind selects mechanisms by optional content entries (`sight`, `hunt`); hunt requires sight; their values are tuning
 - [ ] decision: mobs are actors stepped by the same `step` from a `MoveInput` their brain writes, after the players and in id order, with their extra state in a server mobs table keyed by actor slot
-- [ ] decision: each target's light is computed at most once a tick into a bounded table of lit-voxel bits keyed by actor slot, with tick and incarnation, from one perception scratch made at start
-- [ ] decision: every actor steps only where residency holds around it (D-4CXQJOFPTWSCCYRH widened), so mobs beyond players' reach stall until horde's tiers (owner question 3)
+- [ ] decision: each target's light is computed at most once a tick into a bounded table of per-voxel levels keyed by actor slot, with tick and incarnation, from one perception scratch made at start
+- [ ] decision: every actor steps only where residency holds around it (D-4CXQJOFPTWSCCYRH widened), so a mob without held ground freezes where it stands, neither despawned nor given residency, until horde's tiers move it (owner, 2026-12-11)
 - [ ] decision: residency holds its columns' seed tops, built on the generation pool with the column's load and published under residency's deterministic contract, so perception adds no generation on the tick
 - [ ] decision: line of sight is the beam's `Walk` through a narrow public query beside it; `OpacityBox::walk` keeps using `Walk` directly
 - [ ] decision: one `Sim::spawn_mob`, called from server content's keyed `world.mobs` (sorted-key order) and from the operator desk; the desk's spawn and removal keep its queue contract and cap, return typed errors, remove only a mob of matching id and incarnation, and mobs hold at most `capacity.actors` less `capacity.players`
@@ -109,3 +111,7 @@ Owner answered the sheet (2026-12-11): seen-level level-4 (tunable; encourage ca
 - 2026-12-11 design revised after the re-verify (R1 to R4); awaiting the owner's sheet drive-calls/2026-12-11-zombie
 - 2026-12-11 design revised after the third verify (F1 to F4)
 - 2026-12-11 design revised after the fourth verify: desk shapes measured as stress shapes, player targets valid, lock wording
+- 2026-12-11 owner (2026-12-11): seen-level 4, not the recommended 5, tunable in content: "this is ofc tunable; but we want to encourage use of flashlights etc, but thoughtfully. Nevertheless, sight range is impaired by worse lighting conditions wrt visibility too"
+- 2026-12-11 owner (2026-12-11): zombie-values shambler-slow (3.0 m/s, 12 m at full light, 120°, gives up after 5 s), drawn as `skelly.bestiary/shambler`, named `mork.bestiary.zombie_1` as "just `zombie` would be confusing when we add new variants", read as the key `mork.bestiary:zombie_1`
+- 2026-12-11 owner (2026-12-11): no-ground freeze; at-reach stop; demo-zombies one-fixed; chase-stance show
+- 2026-12-11 answers folded into DESIGN and PLAN: sight range shrinks with worse light (new), night phases reworked for level 4 with a candle-against-glowstick range phase, verdicts in the new test order

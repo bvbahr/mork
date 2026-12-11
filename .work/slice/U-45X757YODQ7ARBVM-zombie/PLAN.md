@@ -10,12 +10,14 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
 
 - [ ] **1. Tracer: one zombie hunts by sight and light.** End to end and playable. Narrow in scope, full in quality. Glowstick light only in play.
   1. **Content.**
-     - `KindContent` gains optional `sight {range_m, field_of_view_deg}` and `hunt {give_up_s}`. `ActorsContent` gains `seen_from_level`. Server content gains `world.mobs`, a keyed map of namespaced spawn names to `{kind, x, z, heading_deg}`. All are validated at load as DESIGN lists, with `MAX_SIGHT_METRES` a new core bound.
-     - `mork.bestiary` gains `zombie` (model `skelly.bestiary/shambler`, habitus, sight, hunt) with owner question 2's values.
-     - `mork.deadvox` sets `seen_from_level` from owner question 1.
-     - The test set gains `mork.test:hunter`: sight 12 m with a 360° field, so that the scenarios turn on light and distance while the field of view is held by module tests; give up after 2 s; walk 2.0 m/s.
+     - `KindContent` gains optional `sight {range_m, field_of_view_deg}` and `hunt {give_up_s}`. `ActorsContent` gains `seen_from_level` and `seen_range_at_threshold`. Server content gains `world.mobs`, a keyed map of namespaced spawn names to `{kind, x, z, heading_deg}`. All are validated at load as DESIGN lists, with `MAX_SIGHT_METRES` a new core bound.
+     - Core makes, at load, each sighted kind's table of 16 squared ranges, one per light level, from its `range_m`, `seen_from_level` and `seen_range_at_threshold` (DESIGN, Sight range shrinks with worse light).
+     - `mork.bestiary` gains `zombie_1` (model `skelly.bestiary/shambler`, habitus walking 3.0 m/s, sight 12 m in a 120° field, hunt giving up after 5 s; owner, 2026-12-11).
+     - `mork.deadvox` sets `seen_from_level` 4 and `seen_range_at_threshold` 0.4.
+     - The test set gains `mork.test:hunter`: sight 12 m with a 360° field, so that the scenarios turn on light and distance while the field of view is held by module tests; give up after 2 s; walk 2.0 m/s. The test pack sets its own `seen_from_level` 4 and `seen_range_at_threshold` 0.4.
      - Tests (content module tests):
-       - each load error, including a spawn of an unknown kind or one without `hunt`, and more spawns than the mobs' room;
+       - each load error, including a spawn of an unknown kind or one without `hunt`, more spawns than the mobs' room, and a `seen_range_at_threshold` of 0 or above 1;
+       - the range table: 0 below the threshold, `s × R` at it, `R` at `MAX_LIGHT`, rising with level, and `R` at every lit level when the threshold is `MAX_LIGHT`;
        - spawns read in sorted-key order;
        - the test set and deadvox load.
   2. **Line of sight.**
@@ -30,18 +32,24 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - the `SkyLevels`;
      - an opacity function that reports unheld chunks.
 
-     It answers seen, unseen or unavailable, and fills the body's lit-voxel bits.
+     - the viewer kind's range table.
+
+     It answers in the order of the tests (DESIGN, The order of the tests): unavailable, out of sight, dark, hidden or seen, and fills the body's per-voxel levels.
      - `ActorBox` gains a per-voxel light read beside `actor_light`, and a carried flood of several sources (`Flood::flood_blocks`).
      - Tests (core module), one for each way a target is seen, unseen or unavailable:
-       - lit at exactly the threshold is seen, and one level below is not (D-IKUFEJPLYD5D3JUI's consequence);
-       - out of range, and outside the field of view;
-       - behind an opaque voxel;
+       - lit at exactly the threshold is seen within `s × R`, and one level below is not seen at any distance (D-IKUFEJPLYD5D3JUI's consequence);
+       - one voxel's level decides its own range: a voxel lit at level `L` is seen at `range(L)` and not just beyond it;
+       - beyond the full range, and outside the field of view (out of sight, no light computed);
+       - behind an opaque voxel (hidden, its light computed);
        - a walk into an unheld chunk;
        - a box chunk unheld inside the world (unavailable), and a box reaching above the world's top (laid from tops, lit);
        - lit only by its own carried light, and lit only by another carrier's;
        - lit by a beam;
        - lit voxel hidden while the visible voxel is dark;
-       - noon and night sky over open ground.
+       - a target straddling the field's edge, its voxels inside the field dark and its voxels outside lit, within range and in line of sight: not seen, as every test holds on one voxel;
+       - noon sky over open ground, seen at the full range;
+       - the base night's `SkyLevels` (moon 4, floor 2): a target in the open seen within `s × R` and not beyond; one under an overhang (the floor) and one in a cave (no sky) not seen at any distance;
+       - a carrier seen from further with a brighter carried light (the candle's level against the glowstick's).
   4. **Server light inputs.**
      - Residency holds the seed tops of each held column, built by the generation pool as part of that column's load and published `load_ticks` after they are sent. Reads give them under the sky store's heights. The sim gives perception its `SkyLevels` from `Day::sky_at` at the tick. `ServerOptions` gains each item's light from shared content.
      - Tests (residency and sim module tests) of the server's assembled inputs against the core model:
@@ -55,7 +63,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - `Sim::spawn_mob` stands a mob from a generalised `spawn_state`, within the mobs' room (`capacity.actors` less `capacity.players`). It is called:
        - for `world.mobs` at start, in sorted-key order;
        - from the desk (`Server::spawn_mob`, `Server::despawn_mob`). These are two new desk `Request`s with typed replies, under the desk's existing queue contract and its `desk_requests_per_tick` cap (DESIGN, The desk's mob requests).
-     - `run_tick` steps mobs after players, in id order, with the same `step`. A mob outside held chunks stalls (`mobs_stalled`). Perception is counted as DESIGN, What perception counts, says:
+     - `run_tick` steps mobs after players, in id order, with the same `step`. A mob outside held chunks freezes where it stands, counted as a stall (`mobs_stalled`), and is neither despawned nor given residency (owner, 2026-12-11). Perception is counted as DESIGN, What perception counts, says:
        - `hunt_ticks` (every completed tick with a mob in the table) and `perception_lights` (successful evaluations) are published as one `u64`, 32 bits each, wrapping, read by wrapping differences;
        - `perception_unavailable` is a counter apart.
      - The verdict table (`capacity.actors`² entries of tick, both incarnations, verdict and lit count) is made with the block and counted in `heap_bytes` and the size test. Each mob's pass writes the entries of the targets it evaluated.
@@ -66,7 +74,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - a target lost: walk to the last seen point, stand, forget after `give_up_s`;
        - the target despawned, and the target back as a new incarnation (dropped either way);
        - a target reacquired after it was lost, before and after giving up;
-       - stop at reach;
+       - stop at reach, and nothing more;
        - the stall;
        - each target's light computed once per tick however many mobs ask;
        - two runs from the same start step alike;
@@ -78,7 +86,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
          - both fields wrap independently;
          - unavailable attempts are counted apart;
        - the perception read:
-         - each verdict (unavailable, hidden, dark with zero lit voxels, seen), at the tick it names, as the mob perceived it on that tick even after the mob has moved;
+         - each verdict (unavailable, out of sight, dark with zero lit voxels, dark with lit voxels too far for their light, hidden, seen), at the tick it names, as the mob perceived it on that tick even after the mob has moved;
          - not evaluated for a pair the last tick did not evaluate;
          - a player as the target is accepted and answered with its verdict;
          - no such mob for an id out of range, a free slot, a player given as the mob, and a stale incarnation after the slot is reused;
@@ -97,14 +105,18 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - The hunter's positions come from a player's actors frames (L-T3JN3IRE76XQBCEZ).
        - Lit and dark come from the desk's perception read (`Server::perception(hunter, player)`), the server's assembled inputs:
          - **dark** is evaluated, available, with zero body voxels at or above the threshold;
+         - **too far for its light** is evaluated, available and dark, with some body voxels at or above the threshold;
          - **lit** is evaluated, available and seen.
+       - The test set's night (level 2) is below the threshold of 4, so in these phases open ground is dark and only a carried light is seen (DESIGN, What the test set's night shows).
+       - Every distance a phase places a player at comes from core's range table for `mork.test:hunter` at the candle's and the glowstick's levels, with a margin of the body's extent, not from a figure.
        - A phase starts, and judges, only once the players stand, and only on reads whose tick is later than its barrier: the actors frame's tick that shows a move or a hand, or for the lamp's removal, the tick named by the perception read taken after the edit's reply.
        - "Did not chase" is judged only over ticks on which the read reports the target evaluated and available, and `perception_unavailable` does not grow across the phase.
      - **Phases:**
-       1. **dark only:** B, empty-handed, is the only player within the hunter's sight, and A is far off. B is shown dark, and the hunter does not move over two seconds.
-       2. **dark nearer:** A, lit, enters sight farther away than B, who stays dark. The hunter walks to A, never toward B.
-       3. **swap:** A empties its hand and B takes up the glowstick. A is shown dark and B lit, and the hunter turns to B. This is also the control that B's place was in the hunter's sight all along.
-       4. **lost before contact:** while the hunter is still several metres short of B, B empties its hand and walks away in the dark, out of sight. The hunter walks to where it last saw B, not after B. It stands there, and does not go after B once `give_up_s` has passed.
+       1. **dark only:** B, empty-handed, is the only player within the hunter's full range and field, and A is far off. B is shown dark, and the hunter does not move over two seconds.
+       2. **too far for a candle:** A, wielding the candle, stands farther than B, beyond the candle's range but within the glowstick's. A is shown too far for its light and B dark, and the hunter does not move over two seconds.
+       3. **a brighter light:** A, where it stands, takes up the glowstick. A is shown lit, and the hunter walks to A, never toward B. This is the control that a carried light makes its carrier seen from further away.
+       4. **swap:** A empties its hand and B takes up the glowstick. A is shown dark and B lit, and the hunter turns to B. This is also the control that B's place was in the hunter's sight all along.
+       5. **lost before contact:** while the hunter is still several metres short of B, B empties its hand and walks away in the dark, out of sight. The hunter walks to where it last saw B, not after B. It stands there, and does not go after B once `give_up_s` has passed.
 
      The daylight control (seen by sky light alone) is the shared world's noon `hunt` phase (step 7).
   7. **The shared world's hunt phase and the client.**
@@ -133,7 +145,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - `server/tests/allocation.rs` asserts that ticks with a hunting mob allocate nothing.
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**
-     - `content/local/server.libsonnet` spawns zombies as owner question 5 answers.
+     - `content/local/server.libsonnet` spawns one `mork.bestiary:zombie_1` at a fixed point near the spawn row (owner, 2026-12-11).
      - Deploy to the demo server (`/scratch/agent1/mork-demo`) and announce it to the owner.
 
   **Done when:**
@@ -149,7 +161,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - It also reports, from the `desk` phase, what the named desk stress shapes cost against the budget. It claims nothing about ticks they do not cover: successful placement at the window's end, state-dependent edits, and the tick's work outside the desk. A shape over budget is reported with its figures; how to cap the desk is then a decision for the lead.
   - Over budget, the next steps are DESIGN's in order: cache the box flood, then stagger.
 
-- [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; owner question 6).
+- [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; the owner chose to show it, 2026-12-11).
   - A hunting mob's chase bit rides in an idle bit of the last-build kind byte. `ActorWire` carries it, and `put_actor` and `last_build()` keep the byte's other values and refuse a malformed one.
   - The client sets `Motion.chasing` from it.
   - **Done when:**
@@ -186,7 +198,7 @@ None planned. The lead may cut task 1's steps into task units if the coder needs
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):
   - task 1's night phases, with the shared world's noon hunt phase as the daylight control;
-  - the core module tests of the threshold and of each way to be lit, hidden or unavailable.
+  - the core module tests of the threshold, the light-dependent range, and each way to be lit, out of sight, dark, hidden or unavailable.
 - **Criterion 2** (kind and perception from content, posed by the composer on every client):
   - the content module tests of the kind, `sight`, `hunt`, `seen_from_level` and `world.mobs`;
   - task 1's `capi` remotes test.
