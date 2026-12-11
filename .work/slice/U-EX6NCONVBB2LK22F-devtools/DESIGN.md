@@ -60,7 +60,7 @@ No binding in the content or the client takes F12, and the content check refuses
 
 ## Risks & open questions
 - The tracer is wide: a node, an intent argument, keyboard navigation, content, the step, the wire and the sim. Its two halves (server and core; client and UI) are cut so they can be built and reviewed apart and meet in the tracer's last step (PLAN.md).
-- Keyboard navigation in Dear ImGui moves focus in a way the scripted UI shots must wait for (L-NAOHFXKG7EB6FDVD's three-frame lag, L-VQUQGAEQS4P3WFES), and the shots must press keys, which the clicks option (`Options.ui_clicks`) does not yet do.
+- Keyboard navigation in Dear ImGui moves focus in a way the scripted UI shots must wait for; the clicks option presses keys (task/devtools-tracer), and when its key-timing learning is harvested it is written against L-NAOHFXKG7EB6FDVD's three-frame lag (L-VQUQGAEQS4P3WFES).
 - Flying lets a player reach chunks faster than the server loads them; the step already waits while the chunks around the actor are not held, so the player hangs rather than falls through, which play will judge.
 - The input's wire layout and `ActorState` change, so the protocol digest changes (D-4Y4EBIKXBMFBDA77): every client and server rebuild together, which pre-alpha accepts.
 - Memory (D-PSG42SGCEEZ762OS): the view model's tool list is sized by a capacity in the client's content, bounded by the core, and lives in the UI's block with the view model; the draw list's own bounds hold the panel's tree; nothing the panel does allocates after the block freezes.

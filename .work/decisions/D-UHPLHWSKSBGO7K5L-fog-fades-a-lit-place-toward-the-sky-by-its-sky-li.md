@@ -22,7 +22,7 @@ By day fog faded every lit place toward the sky's colour, so a glowstick-lit tun
 - Fog is outside the never-darker rule of D-DN5S2O3ILYK6OQWP and D-XYRAJCMSOPZD7246: those hold the light a surface is drawn by, before fog, and the check judges that light (light_check.h), not what fog makes of it.
 
 ## Why
-- A cave lit by blocks or a glow then fades into the dark around it, not into a haze of the sky underground, the darkness the game rests on (D-DN5S2O3ILYK6OQWP).
+- Short of the fog's last stretch, a cave lit by blocks or a glow fades into the dark around it, not into a haze of the sky underground, the darkness the game rests on (D-DN5S2O3ILYK6OQWP); over that stretch the view's edge is hidden instead, even where a lit place has no sky light (the owner, 2026-12-11, soften).
 - The sky's colour already carries the hour, so the place's sky light is taken under a full sky: open ground fades to the sky at every hour, as before, and night is not darkened twice.
 - Fog is distance, not light: the picture hides nothing the game exposes nearer than the fog, and at the fog's end everything is hidden anyway, whatever colour it ends in.
 

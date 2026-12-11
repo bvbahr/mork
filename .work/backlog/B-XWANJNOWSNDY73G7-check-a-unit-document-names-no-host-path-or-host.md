@@ -9,5 +9,7 @@ Records name hosts only by role (the reference machine, the owner's desktop, the
 
 ## Notes
 - Scope: `.work/` documents, open units' first; what counts as a host path or a host name comes from the host's own config, so that the check names no host either.
-- Waits under the pull rule unless the lead counts it a defect on main.
-- Review 40 found it again in a document written the same hour as review 39's fixes: count it a defect on main.
+- A defect on main (overarching review 40): pump-worst's Why (review 41, finding 4) is the fifth recurrence.
+- Not a small change: the open units' documents (limits, night, the milestone's PLAN and the project's) name the
+  reference machine as where a measurement ran, so the check would fail on main the day it lands. It lands with
+  B-THWL2U7EGBVZKMYO's sweep, or after the owner narrows the rule there to present-tense claims.

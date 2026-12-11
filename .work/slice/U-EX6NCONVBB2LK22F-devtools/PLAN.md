@@ -2,7 +2,8 @@
 
 ## Steps
 - [x] The owner's sheet answered (drive-calls/2026-12-11-devtools); DESIGN.md and the criteria follow each ruling
-- [ ] Task 1, the tracer, merged and on the demo server for the owner's play
+- [x] Task 1, the tracer, merged: the server and core half (6d0b76bf), the client half (e3a5f371)
+- [ ] Task 1 on the demo server for the owner's play, with its note beside the milestone and the direction review
 - [ ] Tasks 2 to 4, each when it is pulled, in parallel with each other and with the frontier
 - [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 

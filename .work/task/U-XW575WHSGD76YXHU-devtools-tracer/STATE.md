@@ -51,7 +51,7 @@ Out:
 - AGENTS.md, Adding a test: the step's behaviour is tested in its module; grant and denial extend the walk scenarios' servers rather than start new ones.
 
 ## Next
-Awaiting the owner: the panel's look and feel and flight's feel are theirs to judge, from the shots in Evidence and in play on the demo server once the lead merges: where the panel stands (top right), its words ("Devtools", "Flight", "This server does not grant it to you."), that the keyboard cursor shows only once a key moves it (Down comes to the first tool), that closing the panel gives mouse look back, and the base flight speeds. The Harvest stays for the task's finalize.
+Awaiting the owner: the client half is merged (e3a5f371); the panel's look and feel and flight's feel are theirs to judge, from the shots in Evidence and in play on the demo server once the lead restarts it on a build that holds the merge (the project Log, review 41's finding 2): where the panel stands (top right), its words ("Devtools", "Flight", "This server does not grant it to you."), that the keyboard cursor shows only once a key moves it (Down comes to the first tool), that closing the panel gives mouse look back, and the base flight speeds. The Harvest stays for the task's finalize.
 
 ## Evidence
 - Core step (criterion 1): a flier is never grounded, so the flag does not flicker as it rests on a floor; `core/src/movement.rs` module tests `a_flier_rises_hangs_and_sinks_at_its_climb_speed_and_keeps_its_mode`, `a_ceiling_stops_a_flier_rising`, `a_flier_moves_across_at_its_flight_speed_and_a_wall_stops_it_and_it_slides_along_it`, `a_flier_does_not_step_onto_a_ledge_and_a_walker_of_a_kind_with_no_flight_walks`, and the determinism test stepping a flier too.

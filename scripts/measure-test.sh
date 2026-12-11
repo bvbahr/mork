@@ -7,8 +7,9 @@
 # run that draws with no display must ask for by name (display_needed), refused otherwise, bundled
 # or not, before it waits or starts anything (budget_run_display), and deployed, with no logs to fetch;
 # while one drawn by a software renderer on a named display is refused before its verdict (the
-# harness's gate), and every drawn run hands the gate its render path, and bundle-run.sh's drawn list
-# names every run that draws, and a stamped run whose server, seat or window does not
+# harness's gate), and every stamped drawn run (frames, ui-screen, the shot) hands the gate its
+# render path, though bundle-run.sh's drawn list, which the display refusal asks, is not itself
+# checked against the scripts that draw; and a stamped run whose server, seat or window does not
 # start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures

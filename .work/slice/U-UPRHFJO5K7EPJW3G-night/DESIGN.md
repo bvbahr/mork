@@ -670,10 +670,10 @@ the GPU check once it lands.
   6 measures it first on the reference machine, against the spike's measured shadow pass.
 - **Coarse terrain** under a beam or a light: the pooled grids and the walk follow `mesh_coarse`'s rule; the GPU
   check covers it once task 5 lands; until then the CPU test covers the pooled grids.
-- **Fog in caves**: settled by task/cave-fog and task/fog-soften (D-UHPLHWSKSBGO7K5L). Fog fades a lit place toward
-  the sky only as far as sky light reaches it, so far cave walls fade into the dark by day as by night; over the fog's
-  last stretch (`view.json`'s `fog.to_sky`) it turns to the sky's colour whatever the sky light, so the view's end
-  melts into the sky.
+- **Fog in caves**: settled by task/cave-fog and task/fog-soften (D-UHPLHWSKSBGO7K5L). Short of the fog's
+  last stretch (`view.json`'s `fog.to_sky`), fog fades a lit place toward the sky only as far as sky light reaches it,
+  so cave walls fade into the dark by day as by night; over that stretch it turns every lit place to the sky's colour,
+  so the view's end melts into the sky. Unlit places stay black.
 - **Brightness and gamma** (B-JY4HKYVLDYMUESVT) is untouched and matters more once night is black.
 - **A client of another build** computes the sky with its own `day.rs`. The handshake does not compare builds
   (D-SD7M4DRPYS7VCG7N); the golden table makes a change to the arithmetic a visible test change.
