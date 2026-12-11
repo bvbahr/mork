@@ -770,7 +770,7 @@ pub fn due(root: &Path, store: &Path, head: &str, out: &mut dyn Write) -> Done {
 /// How far each budget is from its figures over the last `runs` main-line runs that stand for their
 /// commits, of each run on each machine apart: the share of the budget the worst figure took, latest,
 /// median, worst, and the median of the older half against the newer, the evidence for proposing to
-/// move a budget (B-6CKU3HWAWI3IKXAE). The owner rules.
+/// move a budget (D-XZPKTZAKR3B25SHE). The owner rules.
 pub fn headroom(store: &Path, runs: usize, out: &mut dyn Write) -> Done {
     let (all, anchors) = (entries(store)?, anchors(store)?);
     let mut taken: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
