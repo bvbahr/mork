@@ -4,7 +4,7 @@
 # difference of instants or of `clock::now_ns`, the server's lateness compared or its overruns
 # counted in a source file's test module, a read in support, in a module a test declares, on a line
 # that begins with code that looks like a comment or after a comment closed on it; a marker that is
-# not one (Rust's `report`, a marker line with more on it); a window read once more than it is
+# not one (Rust's `report`, C's `measure`, a marker line with more on it); a window read once more than it is
 # listed, and a listed window no test has any more. And that it passes a marked read, a read under a
 # marker line, a listed window, a read named in a comment or a string, and production code, before
 # a test module or after one declared in a file of its own. That a `Wall` cannot be compared at all
@@ -78,8 +78,9 @@ expect like-a-comment fail "server/tests/tally.rs:2 $unmarked" "server/tests/tal
 plant not-markers server/tests/marks.rs 'fn marks() {' '    let took = started.elapsed(); // wall: report' \
     '    // wall: guard plus anything' '    assert!(started.elapsed() < LIMIT);' \
     '    std::thread::sleep(FRAME); // wall: pace, and more' '}'
+plant not-markers client/src/ui_test_main.c 'uint64_t start = now_ms(); /* wall: measure */'
 expect not-markers fail "server/tests/marks.rs:2 $unmarked" "server/tests/marks.rs:4 $unmarked" \
-    "server/tests/marks.rs:5 $unmarked"
+    "server/tests/marks.rs:5 $unmarked" "client/src/ui_test_main.c:1 $unmarked"
 
 plant declared-modules core/src/lib.rs '#[cfg(test)] mod checks;' '#[cfg(test)]' 'pub(crate) mod helpers;' \
     'pub fn now() -> Instant { Instant::now() }' '#[cfg(test)]' '#[path = "elsewhere/placed.rs"]' 'mod placed;'
@@ -106,7 +107,8 @@ plant passes server/tests/waits.rs 'fn waits() {' '    std::thread::sleep(FRAME)
     '    let closed = timeout(HANG_GUARD, peer.closed());' '    std::thread::sleep(WINDOW);' \
     '    std::thread::sleep(WINDOW);' '    /* Instant::now() in a block comment is not read,' \
     '       nor here: Instant::now() */ let said = "nor Instant::now() in a string";' \
-    "    let quote = '\"'; let path = r#\"a \"raw\" .elapsed() string\"#;" '}'
+    "    let quote = '\"'; let path = r#\"a \"raw\" .elapsed() string\"#;" \
+    '    let window = Instant::now(); // wall: measure' '}'
 plant passes .config/wall-windows.txt 'server/tests/waits.rs: std::thread::sleep(WINDOW);' \
     'server/tests/waits.rs: std::thread::sleep(WINDOW);'
 plant passes client/src/ui_test_main.c 'uint64_t start = now_ms(); /* wall: report */' \

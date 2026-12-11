@@ -11,8 +11,47 @@
     { "kpi": "actors.gpu-share", "limit_us": 4000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "resident", "limit_bytes": 2147483648, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "gpu-memory", "limit_bytes": 1073741824, "ref": "D-CBCY4M2MH23FPM7A" },
-    { "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A" }
+    {
+      "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["viewer.join_to_playable", "stepping.slowest"]
+    },
+    { "kpi": "pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["viewer.pump.p99_high"] },
+    {
+      "kpi": "world.tick", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["tick.cpu.p99", "tick.cpu.p95", "desk.full_tick.cpu"], "each_phase": true
+    },
+    {
+      "kpi": "world.load_overruns", "limit_count": 0, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["load_overruns"],
+      "each_phase": true
+    },
+    {
+      "kpi": "world.missed_ticks", "limit_count": 0, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["missed_ticks"],
+      "each_phase": true
+    },
+    {
+      "kpi": "world.generation", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["generation.work.p99"],
+      "each_phase": true
+    },
+    {
+      "kpi": "world.steady", "limit_kbit": 256, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["walk.steady", "stand.busiest", "roof.clean.steady", "roof.lossy.steady"]
+    },
+    {
+      "kpi": "world.burst", "limit_kbit": 8000, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["peak", "build.busiest", "roof.clean.burst", "roof.lossy.burst"]
+    },
+    { "kpi": "world.edit_drawn", "limit_count": 4, "ref": "D-RST3TMLDWCF77PJZ", "figures": ["viewer.edit_drawn.frames"] }
   ],
+  "scenarios": {
+    "world": [
+      "world.tick", "world.load_overruns", "world.missed_ticks", "world.generation", "world.steady", "world.burst",
+      "world.edit_drawn", "join", "pump.p99"
+    ],
+    "frame-unsynced": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join"],
+    "frame-players": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
+    "frame-eyes": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
+    "ui-screen": ["frame.p99", "system.max"]
+  },
   "trials": {
     "actors": {
       "rungs": [64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096],

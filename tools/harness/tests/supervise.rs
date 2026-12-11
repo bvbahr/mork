@@ -16,7 +16,8 @@ const HANG: Duration = Duration::from_secs(60);
 /// A run's work folder, with the two FIFOs the test holds the run by, removed with it. Every open
 /// of a FIFO, the test's and the run's, is one that does not wait for the other end, so a test that
 /// fails at any point leaves nothing blocked: the orphan's read ends as the test's end of `hold`
-/// closes, and the script writes to `told` whether or not the test still reads it.
+/// closes, and the script writes to `told` whether or not the test still reads it. Only an orphan
+/// that reaches `hold` after the test has given up on it, a minute late, waits there for good.
 struct Work {
     folder: PathBuf,
     /// The orphan the run leaves reads this until the test lets go of its end.

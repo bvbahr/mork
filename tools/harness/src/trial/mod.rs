@@ -4,8 +4,8 @@
 //! Its results are held as deploy holds a run's logs (`hold`), and several machines' reports of one
 //! trial read side by side (`compare`).
 
-mod logs;
-mod plan;
+pub mod logs;
+pub mod plan;
 mod report;
 mod rung;
 mod walk;
@@ -96,6 +96,9 @@ pub fn evidence(folder: &Path) -> Result<Evidence, Exit> {
     let failed = report::outcome_word(&Outcome::Failed);
     let mut found = Vec::new();
     reports(folder, &mut found);
+    // The held folder's own report is a judged scenarios run's, beside its logs (scripts/scenarios.sh);
+    // a trial's is in the trial's folder below it (scripts/trial.sh).
+    found.retain(|file| *file != folder.join(REPORT_JSON));
     found.sort();
     let mut evidence = Evidence::default();
     for file in found {
@@ -157,6 +160,8 @@ mod tests {
             fs::write(trial.join(REPORT_JSON), serde_json::json!({ "rungs": rungs }).to_string()).unwrap();
         };
         write(serde_json::json!([rung(32, "void"), rung(48, "capped-memory"), rung(64, "ran"), rung(96, "ran")]));
+        // A judged scenarios run's report, beside its logs, lists no rungs and is not a trial's.
+        fs::write(folder.join(REPORT_JSON), serde_json::json!({ "verdict": "passed" }).to_string()).unwrap();
         assert_eq!(
             evidence(&folder).unwrap(),
             Evidence {
@@ -164,6 +169,14 @@ mod tests {
                 excused: vec![trial.join(stamp(32)), trial.join(stamp(48))]
             }
         );
+        // However the folder is spelled: relative to here, or as `trials/..`, as `hold .` from trials/ is.
+        let here = std::env::current_dir().unwrap();
+        let relative =
+            here.components().skip(1).map(|_| "..").collect::<PathBuf>().join(folder.strip_prefix("/").unwrap());
+        for spelled in [relative.clone(), relative.join("trials/view/.."), folder.join("trials/..")] {
+            let found = evidence(&spelled).unwrap();
+            assert_eq!((found.counted.len(), found.excused.len()), (2, 2), "{}", spelled.display());
+        }
         for value in [32, 48, 64, 96] {
             fs::create_dir_all(trial.join(format!("rungs/{value}-1"))).unwrap();
             fs::write(trial.join(stamp(value)), "broken\n").unwrap();

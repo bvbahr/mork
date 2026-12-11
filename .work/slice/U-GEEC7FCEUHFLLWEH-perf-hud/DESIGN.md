@@ -172,7 +172,7 @@ can open says what a stutter was before any tool is run.
 - **The rows**, a line naming the columns and then a line per frame, oldest first, each saying whether a profile was
   written in it. The columns are every timing, named by the core's timing names, so a timing added later is a
   column, not a new format, and a reader refuses a column it does not know as it refuses a misspelt timing today
-  (`tools/harness/src/trial/logs.rs#TIMINGS`).
+  (`tools/harness/src/timing.rs#TIMINGS`).
 
 It goes to `profiles/` in the player folder, named by when it was taken; the folder keeps the newest few and the core
 removes the oldest as it writes, a bound like every other. The client says the path it wrote in its log and, for a
@@ -228,13 +228,15 @@ must agree, and the suite's play run says so: it has the real client write a pro
   owner settled the levels' reading and the log under the table on `drive-calls/2026-12-10-debug-text`.
 - A global allocator in the client's library conflicts with a test binary that links it and installs its own. The
   feature is the guard; task 3 proves the workspace's tests and the client both link.
-- The worker totals are read while workers record, so a job's count and its sum can fall in neighbouring rows
-  (`Histogram::record` is two adds). A row is one frame's reading, not an invariant; the reader must not assert that
-  a row's sum divides by its count.
+- The worker totals are read while workers record. A duration being recorded may be in the micros and not yet the
+  count, never the reverse, so a boundary that waits for the count to grow takes every duration's micros with it or
+  before it (`core/src/metrics.rs#Histogram::totals`). A row may therefore hold a job's micros a frame before its
+  count; it is one frame's reading, not an invariant, and the reader must not assert that a row's sum divides by its
+  count.
 - The host's name and CPU model are read by the core on Linux as the harness reads them
   (`tools/harness/src/machine.rs`), a second reading the harness's crate rule forces; where the system does not say,
   the part says unknown.
 - Each new call changes the API digest, and the content's new values change the client's content types: client,
   core and content move together, as the header check enforces.
 - Criterion 3 is judged on the reference machine against p99s that move by a tenth of a millisecond between rounds
-  (L-TREXIWCPV5R5QWPQ), so the A/B is interleaved rounds of one build, shown against hidden, not one run of each.
+  (L-TREXIWCPV5R5QWPQ), so the A/B is interleaved rounds of one build, figures shown (`figures-shown`) against the state lines alone (`figures-off`), not one run of each.

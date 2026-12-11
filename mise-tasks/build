@@ -3,7 +3,7 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/../scripts/env.sh"
-# The runs that build first (run, frame, shot, bench) read a compiled set and draw the actors from
+# The runs that build first (run, frame, shot) read a compiled set and draw the actors from
 # the unpacked assets, so the build task makes both for the checkout. build.sh does not: the suite
 # and a deploy, which call it, compile content and unpack the assets once around their builds.
 "$here/scripts/content.sh"

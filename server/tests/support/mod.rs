@@ -19,8 +19,7 @@ use std::time::Duration;
 use mork_capi::actors::ContentFailure;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
-    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult,
-    MorkSessionState, MorkView,
+    self, CoreApi, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -39,6 +38,7 @@ use mork_core::panic_hook;
 use mork_core::protocol::Message;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
+use mork_core::thread_cpu;
 use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::codec::chunk_hash;
 use mork_core::world::light::sky;
@@ -46,13 +46,13 @@ use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::worldgen::block_at;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
-use mork_core::{clock, thread_cpu};
 use mork_server::stats::ServerStats;
 use mork_server::{Server, ServerOptions};
 use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
 mod ledger;
+pub mod world;
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(1);
 
@@ -244,7 +244,6 @@ impl ScriptedClient {
         let cache_dir =
             CString::new(cache.to_str().expect("a temporary folder's path is text")).expect("no NUL in a path");
         let config = MorkConfig {
-            api_digest: MORK_API_DIGEST,
             net_threads: 1,
             worker_threads: 2,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
@@ -784,11 +783,6 @@ impl ScriptedClient {
         self.core().ignore_ticks(ignore);
     }
 
-    /// How many answers have waited for a buffer of the core's inbox, read without a pump.
-    pub fn parks_waited(&mut self) -> u64 {
-        self.core().parks_waited()
-    }
-
     pub fn core(&mut self) -> &mut CoreApi {
         // SAFETY: the core lives in our block until `drop`, and `&mut self` makes this the only borrow.
         unsafe { CoreApi::of(self.core) }
@@ -1108,20 +1102,43 @@ pub fn level(
     fill(server, &above, AIR);
 }
 
-/// The tick budget's p99 (D-CBCY4M2MH23FPM7A) for a server ticking at `tick_hz`, on the sim
-/// thread's CPU. The budget is for the release build `scripts/world.sh` runs. A debug build is held
-/// to its period, which is what keeping its rate means: a coarse empirical guard against a gross
-/// regression, not a portable guarantee, as thread CPU follows the host's speed too. It stays at
-/// least three times the worst debug p99 recorded at any call site (D-XZPKTZAKR3B25SHE), which
-/// leaves it at the period.
+/// The p99 the suite holds the ticks of a server ticking at `tick_hz` to, on the sim thread's CPU:
+/// its period, which is what keeping its rate means, in any build. A coarse empirical guard against a
+/// gross regression, not a portable guarantee, as thread CPU follows the host's speed too; it stays
+/// at least three times the worst debug p99 recorded at any call site (D-XZPKTZAKR3B25SHE), which
+/// leaves it at the period. The tick budget itself (`tick_budget`) is the measured run's to judge.
 pub fn tick_p99_limit(tick_hz: u32) -> Duration {
-    if cfg!(debug_assertions) { Duration::from_secs(1) / tick_hz } else { Duration::from_millis(8) }
+    Duration::from_secs(1) / tick_hz
 }
 
-/// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on, and
-/// the wall clock beside it.
+/// The limit of the game's budget `kpi` (D-CBCY4M2MH23FPM7A) as the harness's trials.json gives it,
+/// the one place the budgets are written, under `limit`, the key of the unit the caller reads it in
+/// (`limit_us`, `limit_kbit`): the measured run judges its figures by them, and a test that judges a
+/// run of its own, as the players trial does its rungs, reads them here.
+pub fn budget(kpi: &str, limit: &str) -> u64 {
+    let trials: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tools/harness/trials.json")).expect("trials.json is JSON");
+    let budget = trials["budgets"]
+        .as_array()
+        .and_then(|budgets| budgets.iter().find(|budget| budget["kpi"] == kpi))
+        .unwrap_or_else(|| panic!("trials.json has no budget {kpi}"));
+    budget[limit].as_u64().unwrap_or_else(|| panic!("trials.json's budget {kpi} gives no {limit}"))
+}
+
+/// The tick budget's p99 on the sim thread's CPU (D-CBCY4M2MH23FPM7A).
+pub fn tick_budget() -> Duration {
+    Duration::from_micros(budget("world.tick", "limit_us"))
+}
+
+/// A player's steady downstream budget, in kbit/s (D-CBCY4M2MH23FPM7A).
+pub fn steady_budget() -> u64 {
+    budget("world.steady", "limit_kbit")
+}
+
+/// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on. Its wall
+/// clock is the measured run's figure (`scenario::world`).
 pub fn tick_busy(stats: &ServerStats) -> String {
-    format!("tick busy [{}] {}, [{}] {}", thread_cpu::CLOCK, stats.busy_cpu, clock::WALL, stats.busy_wall)
+    format!("tick busy [{}] {}", thread_cpu::CLOCK, stats.busy_cpu)
 }
 
 /// The rate the busiest connection sent at between two readings of the server's connections,
@@ -1177,35 +1194,26 @@ pub fn generation_work(stats: &ServerStats) -> String {
 /// That clock leaves out the sim's own waits, a load the generation threads had not finished when
 /// it fell due (`load_overruns`) and a tick skipped (`missed_ticks`). Both are wall-time bounds by
 /// nature, the load's deadline running on threads that share the cores with the scenario's own
-/// clients (B-LCRKFUSRH743OFQ5), so the suite holds them in a release build alone, the one
-/// `scripts/world.sh` runs, until the measured scenario judges them (D-XZPKTZAKR3B25SHE).
-///
-/// The wall clock of the tick's work is reported, not judged: beside the scenario's own clients it
-/// counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6).
+/// clients (B-LCRKFUSRH743OFQ5), so the measured run judges them, held to none (trials.json), and the
+/// suite does not (D-XZPKTZAKR3B25SHE). So is the wall clock of the tick's work: beside the
+/// scenario's own clients it counts their turns on the CPU too (L-2F3F3OPZ7SQ2PKS6).
 pub fn assert_tick_budget(stats: &ServerStats, tick_hz: u32) {
-    assert_eq!(
-        stats.busy_cpu.count(),
-        stats.ticks,
-        "the sim thread's CPU went unread on some ticks: {}",
-        tick_busy(stats)
-    );
-    let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
-    assert!(p99 <= limit, "tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats));
-    if cfg!(not(debug_assertions)) {
-        assert_sim_never_waited(stats);
-    }
+    let broken = tick_budget_broken(stats, tick_hz);
+    assert!(broken.is_empty(), "{}", broken.join("; "));
 }
 
-/// No load the sim waited for and no tick skipped (owner, 2026-12-08). The threads keep ahead of the
-/// loads: the content's loads a tick across its generation threads, each a chunk's generation,
-/// well inside the load ticks' deadline (D-EPAZAW7B2F6GAWUE). A load goes before every answer
-/// (`Queue::push`), though it may wait for an answer a thread is already building. The generation
-/// queue's lock, when the sim sends a load (`Jobs::push`), has no bound of its own: `missed_ticks`
-/// catches it only when a tick ends a whole period late. The desk never makes the sim wait:
-/// `Desk::serve` takes it with a `try_lock` and replies under that hold.
-fn assert_sim_never_waited(stats: &ServerStats) {
-    assert_eq!(stats.load_overruns, 0, "the sim waited for loads the threads had not finished: {}", tick_busy(stats));
-    assert_eq!(stats.missed_ticks, 0, "the sim skipped ticks: {}", tick_busy(stats));
+/// What of the tick budget (`assert_tick_budget`) the ticks of a server ticking at `tick_hz` broke,
+/// each said whole.
+pub fn tick_budget_broken(stats: &ServerStats, tick_hz: u32) -> Vec<String> {
+    let mut broken = Vec::new();
+    if stats.busy_cpu.count() != stats.ticks {
+        broken.push(format!("the sim thread's CPU went unread on some ticks: {}", tick_busy(stats)));
+    }
+    let (p99, limit) = (stats.busy_cpu.percentile(0.99), tick_p99_limit(tick_hz));
+    if p99 > limit {
+        broken.push(format!("tick p99 is {p99:?}, over {limit:?}: {}", tick_busy(stats)));
+    }
+    broken
 }
 
 /// A server on a free local port with the given tick rate and link conditions.

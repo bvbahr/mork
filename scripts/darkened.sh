@@ -12,7 +12,7 @@ case "${1:-}" in
     terrain) darkened_set=day ;;
     actors)
         darkened_set=glow
-        frames_watched=1
+        frames_seats=("")
         ;;
     *) echo "usage: darkened.sh terrain|actors" >&2; exit 2 ;;
 esac

@@ -1,9 +1,11 @@
 //! mork's test harness: the measurement law. The stamp every measurement carries (stamp.rs, with the
 //! identity of the code in identity.rs and the machine's figures in machine.rs), the measurement
 //! lock (lock.rs), the wait for a quiet host (wait.rs), the verdicts on a run (verdict.rs), the
-//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), a play
+//! trials that walk a load over runs of today's scripts to find a machine's limits (trial/), the
+//! measured scenarios judged by their budgets and kept and compared in the results store (scenarios/), a play
 //! profile read back (profile.rs), both reading the client's timing lines (timing.rs), and the
-//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times (`suite_times.rs`). The
+//! suite's shape: its ledger of server tests (ledger.rs) and its tests' times and the shared world's
+//! targets (`suite_times.rs`). The
 //! scripts reach it through env.sh's `harness`: in a checkout `cargo run -p mork-harness`, in a
 //! bundle the release binary build.sh built for it. `MORK_ROOT`, which that function sets, is the
 //! folder the scripts run from: a checkout, or a bundle laid out like one.
@@ -13,6 +15,7 @@ mod ledger;
 mod lock;
 mod machine;
 mod profile;
+mod scenarios;
 mod stamp;
 mod suite_times;
 mod sys;
@@ -90,15 +93,38 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                and reaps all it leaves, and says how the script ended in the file
   trial compare <report.json>...
                                the reports of one trial from several machines, side by side
+  scenarios judge <folder> <scenarios|scenario-world>
+                               judges a run of the measured scenarios whose logs are in <folder>: void
+                               unless each part's stamp verifies, then each figure against the budgets
+                               trials.json names for its part; writes report.json and report.md there,
+                               and fails when a figure broke its budget
+  scenarios record <deploy logs> <store> <main|branch|bisect> [<id it confirms>]
+                               keeps the run deploy brought back as a new entry of the results store,
+                               void runs too, and says its id
+  scenarios compare <store> <id>
+                               compares the entry with the median of the last settled main-line runs and
+                               the pinned anchor (a confirming run with the references of the run it
+                               confirms), and writes the comparison into the entry, once
+  scenarios pin <store> <id>   makes the entry the anchor of its run on its machine
+  scenarios due <store> <main's head commit>
+                               what the daily run owes: confirm <id> <commit> <run>, retry, run, skip or
+                               capped, each but confirm with why
+  scenarios headroom <store> <runs>
+                               each budget's share taken over the last settled main-line runs, the
+                               evidence for proposing to move a budget
   profile <file>               reads a play profile, which the client writes to profiles/ in its player
                                folder: what made it, that it is no measurement, and the frames that
                                stood out, with their systems and heap counts; fails on a line that does
                                not read as its kind or a column it does not know
   ledger <servers.txt>         fails unless the ledger of server tests keeps its form and names only tests
                                that `cargo nextest list --message-format json`, on stdin, listed
-  suite-times <junit> [<main's junit>...]
-                               the Rust tests' count, test-seconds, slowest tests and the tests added and
-                               removed, from nextest's junit report, against main's, newest first";
+  suite-times <targets> <junit> [<main's junit>...]
+                               the Rust tests' count, test-seconds, slowest tests, the tests added and
+                               removed, the phases of the tests that report them and the tests with a
+                               pinned target against it, from nextest's junit report, against main's,
+                               newest first
+  suite-targets <targets> <junit>
+                               fails unless each test with a pinned target ran within it";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.
@@ -219,11 +245,26 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         ["trial", "hold", folder] => trial::hold(Path::new(folder)),
         ["trial", "supervise", ended, script, arguments @ ..] => trial::supervise(Path::new(ended), script, arguments),
         ["trial", "compare", files @ ..] if !files.is_empty() => trial::compare(files, out),
+        ["scenarios", "judge", folder, run] => scenarios::judge(&root()?, Path::new(folder), run, out),
+        ["scenarios", "record", logs, store, kind, confirms @ ..] if confirms.len() <= 1 => scenarios::record(
+            Path::new(logs),
+            Path::new(store),
+            scenarios::Kind::parse(kind)?,
+            confirms.first().copied(),
+            out,
+        ),
+        ["scenarios", "compare", store, id] => scenarios::compare(&root()?, Path::new(store), id, out),
+        ["scenarios", "pin", store, id] => scenarios::pin(Path::new(store), id, out),
+        ["scenarios", "due", store, head] => scenarios::due(&root()?, Path::new(store), head, out),
+        ["scenarios", "headroom", store, runs] => scenarios::headroom(Path::new(store), parse(runs)?, out),
         ["profile", file] => profile::show(file, &fs::read_to_string(file)?, out),
         ["ledger", file] => ledger::check(file, &fs::read_to_string(file)?, &io::read_to_string(io::stdin())?, out),
-        ["suite-times", run, main @ ..] => {
+        ["suite-times", targets, run, main @ ..] => {
             let main: Vec<String> = main.iter().map(fs::read_to_string).collect::<Result<_, _>>()?;
-            suite_times::show(&fs::read_to_string(run)?, &main, out)
+            suite_times::show(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, &main, out)
+        }
+        ["suite-targets", targets, run] => {
+            suite_times::hold(&fs::read_to_string(targets)?, &fs::read_to_string(run)?, out)
         }
         _ => Err(Exit::usage()),
     }

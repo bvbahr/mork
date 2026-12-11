@@ -555,7 +555,7 @@ mod tests {
         (said, refused)
     }
 
-    /// The gate's verdict on a run (world, bench or shot by name; whether it measures is the gate's
+    /// The gate's verdict on a run (world, scenarios or shot by name; whether it measures is the gate's
     /// answer, which budget.sh gives from bundle-run.sh's lists and measure-test.sh proves) whose stamp
     /// and render path are given, with or without the lock held exclusively: it exits counted or void.
     #[test]
@@ -592,7 +592,7 @@ mod tests {
         file.unlock().unwrap();
         judged(0, "an unmeasured run that measures off powersave", "world", &performance, "", "", Yes);
         judged(VOID, "an unmeasured run that measures beside busy other processes", "world", &busy, "", "", Yes);
-        judged(VOID, "a bench beside busy other processes", "bench", &busy, "", "", Yes);
+        judged(VOID, "the world scenario beside busy other processes", "scenario-world", &busy, "", "", Yes);
         judged(VOID, "an unmeasured run that measures whose stamp does not hold", "world", &unknown_power, "", "", Yes);
         judged(VOID, "a shot on a display whose stamp does not hold", "shot", &unknown_power, "", "", Yes);
         judged(0, "a software shot whose stamp does not hold", "shot", &unknown_power, "", "", Nothing);
@@ -739,8 +739,8 @@ mod tests {
         held(
             false,
             "a measurement's logs whose stamp was refused",
-            "bench",
-            Some(("bench", Yes)),
+            "scenario-world",
+            Some(("scenario-world", Yes)),
             Some(&unknown_power),
         );
         held(
@@ -750,12 +750,18 @@ mod tests {
             Some(("shot", Nothing)),
             Some(&unknown_power),
         );
-        held(true, "a measurement's logs whose stamp holds", "bench", Some(("bench", Yes)), Some(&counts));
-        held(false, "logs that do not say whether the run measures", "bench", None, Some(&unknown_power));
+        held(
+            true,
+            "a measurement's logs whose stamp holds",
+            "scenario-world",
+            Some(("scenario-world", Yes)),
+            Some(&counts),
+        );
+        held(false, "logs that do not say whether the run measures", "scenario-world", None, Some(&unknown_power));
         held(
             false,
             "logs that hold another run's answer",
-            "bench",
+            "scenario-world",
             Some(("client-test", Nothing)),
             Some(&unknown_power),
         );
@@ -766,7 +772,7 @@ mod tests {
             Some(("client-test", Nothing)),
             None,
         );
-        held(false, "a measurement's logs with no stamp", "bench", Some(("bench", Yes)), None);
+        held(false, "a measurement's logs with no stamp", "scenario-world", Some(("scenario-world", Yes)), None);
     }
 
     #[test]

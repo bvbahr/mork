@@ -36,9 +36,23 @@ two copies of it that drift apart (owner, 2026-12-08).
   times several agents, spends GitHub's API limit); its linux and windows jobs are the suite a merge needs (check and
   test are steps of linux)
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
-- test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
-- build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and the suite's time is judged (D-4DCUEZRCVRYPM5K4, D-RU5OXNOXJ2EKDEIZ)
+- test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare, on the measuring host, as the build host's load would void it: see measuring host, below), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
+- build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and run the suite unmeasured (D-RU5OXNOXJ2EKDEIZ)
+- measuring host: a quiet machine the agents do not develop on, named in the build host's `CLAUDE.local.md`, where the suite's measured run is taken and its time judged (D-P3OJF4OCK3VFPXCE, D-4DCUEZRCVRYPM5K4); the build host takes it there with `mise run suite-measure [commit]`, so that the run is of a commit, not of a working tree, and its judgement stays the suite's own, with the build host's config pointing `MORK_SUITE_HOST` at it (`scripts/suite-measure.sh`)
 - reference machine: rob1 (the owner, 2026-12-10, while britkab2 is under maintenance; it builds nothing), where every other measurement is taken and every budget of the game judged; its hardware and what a measured run there needs are in its decision (`dev-proc find reference machine`). Records, docs and code call it the reference machine and name it only here and in its decision. A measurement runs there through `mise run deploy <unit> <run>`, bare: deploy builds here, ships a bundle and runs it there, and the run waits for a quiet machine without the reference machine's measurement lock, then takes it exclusively itself, as the suite's measured run does, while a run there that measures nothing takes it exclusively without the wait and is never void (`scripts/deploy.sh`, `scripts/bundle-run.sh`), with the host's config pointing `MORK_DEPLOY_HOST` and `MORK_DEPLOY_LOCK` at it
+- measured scenarios: the game's budgets are judged by `mise run deploy <unit> scenarios` (`scenario-world` for the
+  world alone), which fails at once on any figure over its budget and keeps every judged or void run in the results store
+  the host's config names (`MORK_SCENARIOS_STORE`), as a branch's claim unless `MORK_SCENARIOS_KIND` says main or
+  bisect, compared with the last standing main-line runs (as many as `tools/harness/src/scenarios/store.rs`'s
+  `BASELINE_RUNS`) and the pinned anchor (`scripts/scenarios-store.sh
+  pin <id>`, the lead's or the owner's to move; with none pinned the daily run is held). A main-line run that is
+  flagged or failed is run again on its commit (`MORK_SCENARIOS_CONFIRMS=<its id>`) before anything is filed, and
+  only a confirmed one enters a baseline. The build host's `mork-scenarios.timer` (`scripts/scenarios-daily.sh
+  --install`) runs main daily: comparisons owed, confirmations and void retries first, then main's head unless every
+  commit since each scenario's last valid main-line run changed only `.work/` or Markdown outside `content/`; at most
+  store.rs's `DAILY_CAP` runs a day hold the reference machine, a void one that held its lock counted. The order of the other runs of a
+  day is the lead's rule: units' claims first, then confirmations, then bisect midpoints. Budget headroom over the
+  runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
 - integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes
@@ -78,14 +92,16 @@ It checks:
 1. code against records: accepted decisions still hold and their refs point at the code that carries them; no code
    acts against or outside a decision; learnings still true; every cornerstone (`importance: cornerstone`) read in full
    and the code checked against it, and each decision's importance checked against what now rests on it (a local
-   decision several units now lean on is re-ranked; a change to a cornerstone is a call for the owner)
+   decision several units now lean on is raised to structural by the review itself and listed in its report; lowering
+   or removing a rank, and every cornerstone move, are the owner's calls; D-DIFJIZBEBYFBX2NZ)
 2. records against each other: contradicting or silently superseded decisions; backlog items stale, done or duplicated
 3. code against itself: the codebase is homogeneous: the same term for the same thing everywhere (code, comments, docs,
    content), one way of doing one thing, patterns that diverged between slices, shortcuts that became tech debt
 4. docs against code: PILLARS.md, AGENTS.md, open units' docs and code comments against what the code does
-5. the suite against the rule for adding a test (below): the test times of the merges' CI runs since the last review
-   (`scripts/suite-times.sh`) and the entries `server/tests/servers.txt` gained since, each reason judged against the
-   shared scenarios that could have held the test
+5. the suite against the rule for adding a test (below): a fresh suite run's test times held against main's last
+   passing CI runs (`scripts/suite-times.sh <junit>`, run by the lead and saved beside the report) and the entries
+   `server/tests/servers.txt` gained since the last review, each reason judged against the shared scenarios that could
+   have held the test
 
 Either side can be wrong. A mismatch is not settled by assuming the docs are right: sometimes the code is wrong,
 sometimes the docs rest on an incorrect assumption. Each finding says which side is wrong and why.
@@ -112,6 +128,8 @@ cheaper path, and skipping it shows at the merge (D-XZPKTZAKR3B25SHE).
 5. The suite's growth shows at every merge against main (`scripts/suite-times.sh`), and the lead reads it before
    merging, in the linux job's summary or, as no API gives a summary, its "Test times against main" step's log
    (`gh run view <run> --log`).
+6. A unit's performance claim uses the smallest existing measured run that answers it, `scenario-world` before
+   `scenarios` and either before a run of its own.
 
 ## Performance is accounted for in every unit
 

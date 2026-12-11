@@ -18,11 +18,15 @@
 #       synthetic  an `Instant::now()` that only anchors synthetic instants (Rust)
 #       count      a count no clock decides: a wall statistic's samples, or events of a run that
 #                  steps without one (Rust)
-#       report     a reading that is only printed, in C, which has no `Wall` (test-support/src/wall.rs)
+#       measure    a reading of an ignored measure, run by hand or by a trial, which prints its
+#                  figures and fails a suite on none of them (Rust)
+#       report     a reading that is only printed, in C, which has no `Wall`
+#                  (test-support/src/wall.rs)
 #   - or a window that decides an outcome, listed in .config/wall-windows.txt as `<path>: <the line,
-#     trimmed>` until the step of slice/test-shape that removes it, once for each line of the file
-#     that reads so. A line more than the list names fails, and so does an entry no line uses, so
-#     the list only shrinks.
+#     trimmed>`, once for each line of the file that reads so. The list is empty: a window is a
+#     wall bound the suite has not yet moved to a measured figure, and a new one is not added. A
+#     line more than the list names fails, and so does an entry no line uses, so the list only
+#     shrinks.
 # Run from a checkout's top, or with the top of another git work tree to check
 # (scripts/wall-check-test.sh).
 set -euo pipefail
@@ -154,7 +158,7 @@ AWK
 windows_file=.config/wall-windows.txt
 reads='Instant::now|\.elapsed\(\)|duration_since\(|SystemTime|now_ns\(|sleep(_until)?\(|timeout\(|(now|sleep)_ms\('
 reads+='|\.(busy_wall|lateness|uptime|age|load_overruns|missed_ticks)([^A-Za-z0-9_]|$)|sent_kbit_per_s'
-rust_marker='// wall: (guard|pace|synthetic|count)'
+rust_marker='// wall: (guard|pace|synthetic|count|measure)'
 c_marker='/\* wall: (guard|pace|report) \*/'
 
 failed=0

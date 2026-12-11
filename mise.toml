@@ -26,7 +26,8 @@ jactionlint = "2.7.0"
 
 [env]
 # Every build writes under MORK_BUILD. It defaults to the checkout's ignored build/ folder; a host
-# that wants it elsewhere sets MORK_BUILD in its own mise config, so no repo file names a host path.
+# that wants it elsewhere sets MORK_BUILD in its global mise config, so no repo file names a host path;
+# MORK_OUT below reads it only from a config loaded before this file (L-VZFRS2LFXK5QTIMU).
 MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 # Checkouts share MORK_BUILD, so each keeps its artefacts (header, binaries, run logs, cargo output)
 # in a folder keyed by its own path (env.sh's checkout_key states the same rule; prune-builds-test.sh
@@ -39,9 +40,9 @@ CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # that enables .githooks) and the suite's own steps (not its builds, which a cold cache makes slow)
 # fail beyond. check's holds wherever it runs.
 CHECK_BUDGET_SECONDS = "60"
-# The whole suite's, held off CI, judged on the build host at each overarching review and
-# milestone measure.
-TEST_BUDGET_SECONDS = "120"
+# The whole suite's, held off CI, judged on the measuring host at each overarching review and
+# milestone measure (D-4DCUEZRCVRYPM5K4).
+TEST_BUDGET_SECONDS = "151"
 # The most of the machine's CPU, in percent, that other processes may use during such a run for its
 # time to count; above it the run is void (D-4DCUEZRCVRYPM5K4, test.sh).
 TEST_OTHERS_PERCENT = "7"

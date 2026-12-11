@@ -1,0 +1,626 @@
+//! The world, set up once (D-XZPKTZAKR3B25SHE): a server and its players, behind `world::crowd` and
+//! `world::viewer` in the suite and `scenario::world` on the reference machine. It has two roles, as
+//! eight clients meshing the full view in one process would measure the clients starving the server
+//! (L-2F3F3OPZ7SQ2PKS6): the crowd, players at a short view distance, and the viewer, one client at
+//! the full one. The roof's worlds (world.rs's `roof`), which need a server of their own, are
+//! phases in the same shape, which the measured scenario runs after the shared world's.
+//!
+//! A phase says its checks rather than asserting them, so that a test names every check that failed,
+//! by phase, at its end; a wait that hangs still ends the test there, naming what it waited for. Each
+//! phase reports its seconds (`phase`), so that one that grows shows by name at every merge.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use mork_capi::state::MorkConnState;
+use mork_core::build::{Build, Denied};
+use mork_core::movement::MoveInput;
+use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
+use mork_core::session::MorkSessionSpec;
+use mork_core::world::block::MorkBlockId;
+use mork_core::world::{ChunkPos, VoxelPos};
+use mork_server::Server;
+use mork_server::stats::ServerStats;
+use mork_test_support::wall::{HangGuard, Kbit, Spread, Stopwatch, Wall, report};
+
+use super::{PeakRate, ScriptedClient, busiest, start_server_with, wait_for};
+
+pub const TICK_HZ: u32 = 30;
+/// The players a server is sized for (D-CBCY4M2MH23FPM7A).
+pub const CROWD: usize = 8;
+/// The crowd's view distance, in metres across and up: short enough for eight clients in one
+/// process, and still several times the answers each may have in flight.
+const CROWD_VIEW_M: (u32, u32) = (40, 24);
+/// Two metres apart, so that the players build in one another's reach and see one another.
+const SPAWN_SPACING_VOXELS: i32 = 4;
+/// Where the players look from their eyes as they build: down at the ground around them.
+const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
+/// Why a build among others may change nothing: another player changed the voxel first, or moved
+/// since it was aimed. The rest say the build or the server is wrong; how many fall to each allowed
+/// reason follows the clients' timing (L-IR7E26O44WORR6HL), so none is counted.
+const DENIED_AMONG_OTHERS: [Denied; 6] =
+    [Denied::OutOfReach, Denied::Empty, Denied::Taken, Denied::Occupied, Denied::Floating, Denied::Unseen];
+/// How far the walkers go on average into ground no one held, over the suite's span or a longer one.
+/// A wall of the terrain stops a walker for good, so the distance grows far less than the ticks
+/// walked: over the measured run's 1000 ticks they went 25.8 to 26.6 m, against 23.3 m over the
+/// suite's 300. A floor of the span walked, not a speed of an input.
+const LEAST_MEAN_WALKED_M: f32 = 12.0;
+/// Rounds of 2 ms the crowd's burst is read over: 20 ms at the least.
+const PEAK_ROUNDS: u32 = 10;
+
+/// A frame of the client at 60 Hz: one pump each.
+const FRAME: Duration = Duration::from_micros(16_667);
+/// Frames the viewer's burst is read over: 20 ms at the least.
+const PEAK_FRAMES: u32 = 2;
+/// How far the viewer walks, in chunks, and the frames each chunk of the way takes: a chunk in half
+/// a second is some three times as fast as a player walks, so play asks less of the stream and the
+/// workers than this does.
+const WALKED_CHUNKS: i32 = 6;
+const FRAMES_PER_CHUNK: u32 = 30;
+/// Frames before the meshes are counted as stuck.
+const SETTLE_FRAMES: u32 = 600;
+
+/// How long the phases that count ticks run: the suite's, and the measured run's, long enough for a
+/// tick p99 (DESIGN, measure mode).
+#[derive(Clone, Copy)]
+pub struct Spans {
+    pub walk_ticks: u64,
+    pub build_ticks: u64,
+}
+
+pub const SUITE: Spans = Spans { walk_ticks: 300, build_ticks: 240 };
+pub const MEASURED: Spans = Spans { walk_ticks: 1000, build_ticks: 1000 };
+
+/// The checks of a run, each named by its phase; the test asserts them once, at its end.
+#[derive(Default)]
+pub struct Checks {
+    failed: Vec<String>,
+}
+
+impl Checks {
+    /// Notes that `holds` failed in `phase`, as `what` says.
+    pub fn check(&mut self, phase: &str, holds: bool, what: impl FnOnce() -> String) {
+        if !holds {
+            self.failed.push(format!("{phase}: {}", what()));
+        }
+    }
+
+    /// Notes every part of the tick budget the server's ticks broke (`support::tick_budget_broken`).
+    pub fn tick_budget(&mut self, stats: &ServerStats) {
+        let broken = super::tick_budget_broken(stats, TICK_HZ);
+        self.failed.extend(broken.into_iter().map(|broken| format!("ticks: {broken}")));
+    }
+
+    /// Panics naming every check that failed.
+    pub fn assert_all(self) {
+        assert!(self.failed.is_empty(), "checks failed:\n  {}", self.failed.join("\n  "));
+    }
+
+    /// Prints every check that failed, for a measured run, which asserts nothing it measures.
+    pub fn print(self) {
+        for failed in self.failed {
+            println!("check failed: {failed}");
+        }
+    }
+}
+
+/// Runs the phase `name` and reports its seconds, `phase.<name>.seconds`.
+pub fn phase<T>(name: &str, run: impl FnOnce() -> T) -> T {
+    let took = Stopwatch::start();
+    let done = run();
+    took.wall().report(&format!("phase.{name}.seconds"));
+    done
+}
+
+/// A server for the world: its players spawn close together.
+pub fn start_world_server() -> Server {
+    start_server_with(TICK_HZ, None, |mut content| {
+        content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
+        content
+    })
+}
+
+/// A view a client opens: its session's spec, where it looks from first, and how far.
+pub type View = (MorkSessionSpec, ChunkPos, MorkViewDistance);
+
+fn crowd_view() -> View {
+    super::client_view_distance_with(|client| {
+        (client.world.view_distance.horizontal_m, client.world.view_distance.vertical_m) = CROWD_VIEW_M;
+    })
+}
+
+/// Whether the client has a mesh, as it holds it, of every chunk within its view distance.
+pub fn is_drawn(world: &MorkWorldStats) -> bool {
+    world.view_distance_meshed == world.view_distance_chunks
+}
+
+/// How far the view distance is drawn: its chunks meshed of all of them.
+pub fn drawn(world: &MorkWorldStats) -> (u64, u64) {
+    (world.view_distance_meshed.into(), world.view_distance_chunks.into())
+}
+
+/// Pumps the players until every one's view distance is drawn: how long that took.
+fn all_drawn(players: &mut [ScriptedClient], what: &str) -> Wall {
+    let mut guard = HangGuard::start();
+    let mut opened = vec![false; players.len()];
+    loop {
+        for (player, opened) in players.iter_mut().zip(&mut opened) {
+            let world = player.view().world;
+            *opened |= world.view_distance_chunks > 0 && is_drawn(&world);
+        }
+        let count = opened.iter().filter(|&&opened| opened).count();
+        if count == players.len() {
+            return guard.wall();
+        }
+        guard.saw((count as u64, players.len() as u64));
+        guard.check(what);
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
+    }
+}
+
+/// Opens the players' view distances at once, each from `start`, and pumps them all until every one
+/// is drawn: how long that took.
+pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_distance: MorkViewDistance) -> Wall {
+    for player in &mut *players {
+        player.look_from(start, view_distance);
+    }
+    all_drawn(players, "the view distances to open")
+}
+
+/// Enters the server at `address` as `joining`, opens `view` and pumps it, and `idle`, until the view
+/// distance is drawn: how long that took from the start of the join.
+pub fn join_and_open(
+    address: SocketAddr,
+    joining: &mut ScriptedClient,
+    idle: &mut [ScriptedClient],
+    view: View,
+) -> Wall {
+    let (spec, start, view_distance) = view;
+    let mut guard = HangGuard::start();
+    joining.enter(address);
+    joining.begin_world(&spec);
+    joining.look_from(start, view_distance);
+    loop {
+        let world = joining.view().world;
+        if world.view_distance_chunks > 0 && is_drawn(&world) {
+            return guard.wall();
+        }
+        guard.saw(drawn(&world));
+        guard.check("the view distance to open");
+        for player in &mut *idle {
+            player.view();
+        }
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
+    }
+}
+
+/// How long the players took from asking to join until the last of them was welcomed by the server,
+/// and until the last was stepping, which waits for the ground around it to be held.
+struct Joined {
+    welcomed: Wall,
+    stepping: Wall,
+}
+
+/// The players join at once, and trust a server new to them as soon as they are asked.
+fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
+    let started = Stopwatch::start();
+    for player in players.iter_mut() {
+        player.connect(server.local_addr());
+    }
+    let mut welcomed = vec![false; players.len()];
+    let mut all_welcomed = None;
+    // The input each stands still by, sent once it is told of its player: applied, it has stepped.
+    let mut still = vec![None; players.len()];
+    let mut stepping = vec![false; players.len()];
+    let mut guard = HangGuard::start();
+    loop {
+        guard.saw((stepping.iter().filter(|&&stepped| stepped).count() as u64, players.len() as u64));
+        guard.check("the players to step");
+        for (n, player) in players.iter_mut().enumerate() {
+            let view = player.view();
+            let (state, told, applied) = (view.state, view.player.tick > 0, view.player.applied_seq);
+            match state {
+                MorkConnState::Trusting => player.trust(true),
+                MorkConnState::AwaitingContent => assert!(player.answer_content_stage().is_none(), "the content loads"),
+                MorkConnState::Connected => {
+                    welcomed[n] = true;
+                    match still[n] {
+                        None if told => still[n] = Some(player.walk(MoveInput::default())),
+                        Some(seq) if applied >= seq => stepping[n] = true,
+                        _ => {}
+                    }
+                }
+                MorkConnState::Connecting => {}
+                other => panic!("player {n} did not join: {other:?}"),
+            }
+        }
+        if all_welcomed.is_none() && !welcomed.contains(&false) {
+            all_welcomed = Some(started.wall());
+        }
+        if !stepping.contains(&false) {
+            let stepping = started.wall();
+            return Joined { welcomed: all_welcomed.unwrap_or(stepping), stepping };
+        }
+        std::thread::sleep(Duration::from_millis(2)); // wall: pace
+    }
+}
+
+/// What a player builds on the `turn`th turn: it breaks what it looks at, then places against what it
+/// looks at, by turns, looking a different way each time.
+pub fn build_of(client: &mut ScriptedClient, turn: usize, placed: MorkBlockId) -> Option<Build> {
+    let aim = client.aim(AIMS[(turn / 2) % AIMS.len()])?;
+    if turn.is_multiple_of(2) { Some(aim.breaking()) } else { aim.placing(placed) }
+}
+
+/// Pumps every player until each has heard the server's last tick (`ServerStats::last_tick`), or the
+/// next if that was a period skipped, which no client hears. A player that waited unpumped stamps its
+/// inputs late and aims from a world that has moved on, which is the test's staleness, not the
+/// server's (L-IR7E26O44WORR6HL). The tick is the server's, read after the wait: a client's ring of
+/// events that filled while it waited holds the ticks of when it filled.
+pub fn pump_current(server: &Server, players: &mut [ScriptedClient]) {
+    let last = server.stats().last_tick();
+    for player in players {
+        player.pump_until("the player to hear the server's tick", |view| view.last_server_tick >= last);
+    }
+}
+
+/// Pumps the players, each doing `each` once a round of 2 ms, until the server has ticked `ticks`
+/// more times: a span of the sim's time, which a slow host stretches and does not shorten. The peak
+/// rate any one connection was sent at over the span.
+fn for_ticks(
+    server: &Server,
+    ticks: u64,
+    players: &mut [ScriptedClient],
+    mut each: impl FnMut(usize, &mut ScriptedClient),
+) -> Kbit {
+    let until = server.stats().ticks + ticks;
+    let (mut guard, mut peak) = (HangGuard::start(), PeakRate::start(server, PEAK_ROUNDS));
+    loop {
+        let now = server.stats().ticks;
+        if now >= until {
+            return peak.peak();
+        }
+        guard.saw((now, until));
+        guard.check(format_args!("{ticks} ticks to go by"));
+        for (n, player) in players.iter_mut().enumerate() {
+            each(n, player);
+        }
+        peak.frame(server);
+        std::thread::sleep(Duration::from_millis(2)); // wall: pace
+    }
+}
+
+/// The bytes sent to every connection between two reads of the server's stats.
+fn bytes_sent(before: &ServerStats, after: &ServerStats) -> u64 {
+    let sent = |stats: &ServerStats| stats.connections.iter().map(|connection| connection.sent_bytes).sum::<u64>();
+    sent(after).saturating_sub(sent(before))
+}
+
+/// The crowd: players at the short view distance, on the world's server.
+pub struct Crowd<'a> {
+    server: &'a Server,
+    pub players: Vec<ScriptedClient>,
+}
+
+impl<'a> Crowd<'a> {
+    pub fn start(server: &'a Server, players: usize) -> Self {
+        Self { server, players: (0..players).map(|_| ScriptedClient::start(None)).collect() }
+    }
+
+    /// The players join at once as strangers, who are asked about the server's key, all leave, and
+    /// join again as players the server knows, who come back to their characters. A stranger's
+    /// question costs the server no session.
+    pub fn join(&mut self, checks: &mut Checks) {
+        let sessions = self.server.stats().sessions_started;
+        let strangers = join_together(self.server, &mut self.players);
+        self.leave();
+        let known = join_together(self.server, &mut self.players);
+        for (who, joined) in [("strangers", strangers), ("known", known)] {
+            joined.welcomed.report(&format!("join.{who}.welcomed.slowest"));
+            joined.stepping.report(&format!("join.{who}.stepping.slowest"));
+        }
+        let (started, players) = (self.server.stats().sessions_started - sessions, self.players.len() as u64);
+        checks.check("join", started == 2 * players, || {
+            format!("{started} sessions started for {players} players joining twice")
+        });
+    }
+
+    /// Every player opens the crowd's view at once, each asking for more chunks and columns than the
+    /// answers it may have in flight.
+    pub fn open(&mut self) {
+        let (spec, start, view_distance) = crowd_view();
+        for player in &mut self.players {
+            player.begin_world(&spec);
+        }
+        open_together(&mut self.players, start, view_distance).report("open.drawn");
+    }
+
+    /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`: how
+    /// long that took. The answers a tick may start are shared among the clients that want them, not
+    /// among those that have a seat (D-GMUQHCL2EVCVVUDV), so it opens as a lone client would.
+    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Wall {
+        join_and_open(self.server.local_addr(), joining, &mut self.players, view)
+    }
+
+    /// The last player leaves, and a new one joins among the others and opens the crowd's view.
+    pub fn join_last_among_the_others(&mut self) {
+        let mut last = self.players.pop().expect("a crowd");
+        last.disconnect();
+        last.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+        drop(last);
+        let others = self.players.len() as u64;
+        wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
+        let mut joining = ScriptedClient::start(None);
+        self.join_among(&mut joining, crowd_view()).report("join_among.drawn");
+        self.players.push(joining);
+    }
+
+    /// Pumps every player once, each standing still: a frame of an idle crowd.
+    pub fn frame(&mut self) {
+        for player in &mut self.players {
+            player.walk_once_a_tick(MoveInput::default());
+            player.view();
+        }
+    }
+
+    /// The players stand where they are for `ticks`, gathered in one another's view: what a player is
+    /// sent while the others stand, beside what it is sent while they build.
+    pub fn stand(&mut self, ticks: u64) {
+        let (before, took) = (self.server.stats(), Stopwatch::start());
+        for_ticks(self.server, ticks, &mut self.players, |_, player| player.walk_once_a_tick(MoveInput::default()));
+        busiest(&before.connections, &self.server.stats().connections, took.wall()).report("stand.busiest");
+    }
+
+    /// The players, gathered where they spawned, each following the chunks around itself, break and
+    /// place at the ground about them at every tick for `ticks`. Every build the server took is
+    /// accounted for, applied or ignored, and a build is denied only as builds among others are.
+    pub fn build(&mut self, ticks: u64, checks: &mut Checks) {
+        let (_, _, view_distance) = crowd_view();
+        for player in &mut self.players {
+            let [x, y, z] = player.player().position.chunk;
+            player.look_from(ChunkPos::new(x, y, z), view_distance);
+        }
+        all_drawn(&mut self.players, "the chunks around each player");
+        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
+        pump_current(self.server, &mut self.players);
+
+        let placed = super::placed_block();
+        let (before, took, mut sent) = (self.server.stats(), Stopwatch::start(), 0_u64);
+        let peak = for_ticks(self.server, ticks, &mut self.players, |_, player| {
+            let built = player.build_once_a_tick(|player, tick| {
+                build_of(player, usize::try_from(tick).expect("a short run"), placed)
+            });
+            sent += u64::from(built);
+        });
+        let (after, over) = (self.server.stats(), took.wall());
+        let taken = |stats: &ServerStats| stats.edits_applied + stats.builds_ignored();
+        let done = wait_for(
+            "the server to take every build",
+            || self.server.stats(),
+            |stats| taken(stats) - taken(&before) == sent,
+        );
+        let applied = done.edits_applied - before.edits_applied;
+        report("build.sent", sent, "builds");
+        report("build.applied", applied, "builds");
+        busiest(&before.connections, &after.connections, over).report("build.busiest");
+        Kbit::of(bytes_sent(&before, &after), over).report("build.all_players");
+        peak.report("build.peak");
+        let shown = self.players.iter_mut().map(ScriptedClient::edit_timing).max_by_key(|shown| shown.p99_high_us);
+        if let Some(shown) = shown {
+            report("build.edit_shown.p99_high.slowest", shown.p99_high_us, "us");
+            println!("build: the edits shown by the slowest player {shown}");
+        }
+        checks.check("build", applied > 0, || format!("none of {sent} builds changed the world"));
+        for (reason, denied) in done.denials() {
+            let denied = denied - before.denied_for(reason);
+            checks.check("build", denied == 0 || DENIED_AMONG_OTHERS.contains(&reason), || {
+                format!("{denied} builds denied as {reason:?}, which a build among others never is")
+            });
+        }
+    }
+
+    /// Each player walks straight on, its own way round the compass, for `ticks`, the suite's span or
+    /// more, so that they leave one another behind and each walks into ground that no one held, all
+    /// of it held first. The steps stalled for chunks show whether the loads the content allows keep
+    /// ahead of walkers who diverge.
+    pub fn walk(&mut self, ticks: u64, checks: &mut Checks) {
+        assert!(ticks >= SUITE.walk_ticks, "the walk's floor holds over the suite's span or a longer one");
+        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
+        let from: Vec<_> = self.players.iter_mut().map(|player| player.player().position).collect();
+        let way = u16::try_from(65536 / self.players.len()).expect("a turn is shared among a few");
+        let (before, took) = (self.server.stats(), Stopwatch::start());
+        let peak = for_ticks(self.server, ticks, &mut self.players, |n, player| {
+            let yaw = way * u16::try_from(n).expect("a few players");
+            // Jumping, so that the hills of the terrain do not stop a walker for the run.
+            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true });
+        });
+        let (after, over) = (self.server.stats(), took.wall());
+        let walked: Vec<f32> = self
+            .players
+            .iter_mut()
+            .zip(&from)
+            .map(|(player, from)| {
+                let [x, _, z] = from.to(&player.player().position);
+                x.hypot(z)
+            })
+            .collect();
+        #[allow(clippy::cast_precision_loss)] // a few players
+        let mean = walked.iter().sum::<f32>() / walked.len() as f32;
+        let least = LEAST_MEAN_WALKED_M;
+        let sent = bytes_sent(&before, &after);
+        report("walk.mean_walked", mean, "m");
+        busiest(&before.connections, &after.connections, over).report("walk.steady");
+        peak.report("walk.peak");
+        checks.check("walk", mean >= least, || {
+            format!("they walked {walked:?} m, {mean:.1} m on average, under {least:.1} m")
+        });
+        checks.check("walk", sent > 0, || "nothing was sent to the walkers".to_owned());
+        let refused = after.inputs_refused - before.inputs_refused;
+        checks.check("walk", refused == 0, || format!("{refused} inputs refused"));
+        // Reported and compared, judged nowhere: where each walker is at a tick follows when the host
+        // let it join and send, so whether the loads keep ahead of them all does too
+        // (D-XZPKTZAKR3B25SHE).
+        report("walk.steps_stalled", after.steps_stalled - before.steps_stalled, "steps");
+    }
+
+    /// Every player leaves, and the server frees every seat.
+    pub fn leave(&mut self) {
+        for player in &mut self.players {
+            player.disconnect();
+        }
+        for player in &mut self.players {
+            player.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+        }
+        wait_for("every seat to be free", || self.server.stats(), |stats| stats.seats_taken == 0);
+    }
+}
+
+/// The viewer: one client at the client's own view distance.
+pub struct Viewer {
+    pub client: ScriptedClient,
+    pub view: View,
+}
+
+impl Viewer {
+    pub fn start() -> Self {
+        Self { client: ScriptedClient::start(None), view: super::client_view_distance() }
+    }
+
+    /// Joins, alone, and stands until the view distance is drawn: join to playable, as one client has
+    /// it (D-CBCY4M2MH23FPM7A).
+    pub fn join(&mut self, server: &Server) {
+        let (spec, start, view_distance) = self.view;
+        let joining = Stopwatch::start();
+        let client = &mut self.client;
+        client.enter(server.local_addr());
+        client.stepping();
+        client.begin_world(&spec);
+        client.look_from(start, view_distance);
+        let near = client.stand_until_with(
+            "the near part of the view distance",
+            |view| (view.world.near_meshed.into(), view.world.near_chunks.into()),
+            |view| view.world.near_chunks > 0 && view.world.near_meshed == view.world.near_chunks,
+        );
+        client.stand_until_with(
+            "the first view distance",
+            |view| drawn(&view.world),
+            |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world),
+        );
+        joining.wall().report("viewer.join_to_playable");
+        near.report("viewer.near_drawn");
+        self.joined();
+    }
+
+    /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency,
+    /// if it sent any while the view distance arrived, its pump's CPU over that time, and the session
+    /// the view distance takes.
+    pub fn joined(&mut self) {
+        let (spec, ..) = self.view;
+        let client = &mut self.client;
+        let latency = client.take_input_latency();
+        if !latency.is_empty() {
+            Spread::of(latency).report("viewer.join.input_latency");
+        }
+        report("viewer.session.bytes", client.session_bytes(), "bytes");
+        report("viewer.session.tables_bytes", Tables::bytes(&spec).expect("the spec is accepted"), "bytes");
+        let pump = client.pump_timing();
+        report("viewer.join.pump.p99_high", pump.p99_high_us, "us");
+        println!("viewer join: pump {pump}");
+    }
+
+    /// The view distance walked in a straight line, `WALKED_CHUNKS` chunks of `FRAMES_PER_CHUNK`
+    /// frames each, with `each_frame` done on every frame besides: the chunks of each step arrive
+    /// while the client draws, within its session, and the pump that takes them stays within a
+    /// system's share of the frame.
+    pub fn walk(&mut self, server: &Server, checks: &mut Checks, mut each_frame: impl FnMut()) {
+        let (spec, start, view_distance) = self.view;
+        let client = &mut self.client;
+        client.take_input_latency();
+        let first = client.view().world;
+        let mut peak = PeakRate::start(server, PEAK_FRAMES);
+        let mut most_pages = first.pages_live;
+        let mut frame = |client: &mut ScriptedClient| {
+            client.walk_once_a_tick(MoveInput::default());
+            let world = client.view().world;
+            most_pages = most_pages.max(world.pages_live);
+            each_frame();
+            peak.frame(server);
+            std::thread::sleep(FRAME); // wall: pace
+            world
+        };
+        let (mut missing_at_step, mut looks) = (Vec::new(), Vec::new());
+        for step in 1..=WALKED_CHUNKS {
+            // Saying where it looks from is a system of the client's frame too, reported rather than
+            // held to a p99 that six samples cannot show.
+            let looking = Stopwatch::start();
+            client.look_from(ChunkPos::new(start.x + step, start.y, start.z), view_distance);
+            looks.push(looking.wall());
+            let mut world = first;
+            for _ in 0..FRAMES_PER_CHUNK {
+                world = frame(client);
+            }
+            missing_at_step.push(world.view_distance_chunks - world.view_distance_meshed);
+        }
+        let (mut guard, mut frames_behind) = (HangGuard::start(), 0_u32);
+        loop {
+            let world = frame(client);
+            if is_drawn(&world) {
+                break;
+            }
+            frames_behind += 1;
+            guard.saw(drawn(&world));
+            guard.check("the view distance to arrive after the walk");
+        }
+        let (world, workers, pumps) = {
+            let view = client.view();
+            (view.world, view.workers, view.pumps)
+        };
+        let pump = client.pump_timing();
+        report("viewer.walk.frames_behind", frames_behind, "frames");
+        report("viewer.pump.p99_high", pump.p99_high_us, "us");
+        peak.peak().report("viewer.walk.peak");
+        Spread::of(client.take_input_latency()).report("viewer.walk.input_latency");
+        Spread::of(looks).report("viewer.walk.look_from");
+        report("viewer.pages_live.drawn", first.pages_live, "pages");
+        report("viewer.pages_live.most", most_pages, "pages");
+        println!(
+            "viewer walk: chunks of the view distance not drawn as each step ended {missing_at_step:?}; pump {pump}; \
+             mesh jobs {}; column jobs {}",
+            client.mesh_timing(),
+            client.column_timing()
+        );
+        checks.check("viewer.walk", world.wants_refused == 0, || {
+            format!("the server refused {} of what the view distance wants", world.wants_refused)
+        });
+        checks.check(
+            "viewer.walk",
+            world.chunks_wanted <= spec.resident_chunks && world.columns_held <= spec.columns,
+            || format!("{} chunks wanted and {} columns held, past {spec:?}", world.chunks_wanted, world.columns_held),
+        );
+        checks.check("viewer.walk", world.chunks_let_go > 0, || "the walk let no chunk go".to_owned());
+        checks.check("viewer.walk", pump.count == pumps, || {
+            format!("the API thread's CPU went unread on some pumps: {pump}")
+        });
+        checks.check("viewer.walk", workers.out_of_pages == 0, || "the session's pages ran out on the walk".to_owned());
+    }
+
+    /// The server edits the chunk the viewer looks from, and the client lights and meshes it again,
+    /// in frames counted from the one the edit arrives on, so that the link's latency is not in them:
+    /// a figure, which the measured run holds to its budget (trials.json's `world.edit_drawn`). The
+    /// surface it edits has faces to draw.
+    pub fn edit_drawn(&mut self, server: &Server, checks: &mut Checks) {
+        let client = &mut self.client;
+        let (_, start, _) = self.view;
+        checks.check("viewer.edit_drawn", client.live_pages() > 0, || "the surface has no faces to draw".to_owned());
+        let centre = ChunkPos::new(start.x + WALKED_CHUNKS, start.y, start.z);
+        let at = VoxelPos::new(centre.x * 16 + 5, centre.y * 16 + 5, centre.z * 16 + 5);
+        let edit = server.edit(at, super::lamp()).expect("the edit is allowed").expect("the voxel was not a lamp");
+        client.frames_until(FRAME, SETTLE_FRAMES, |client| {
+            client.held(centre).is_some_and(|(state, _)| state.version >= edit.version)
+        });
+        let frames = client.frames_until(FRAME, SETTLE_FRAMES, |client| {
+            client.mesh_version(centre).is_some_and(|version| version >= edit.version)
+        });
+        report("viewer.edit_drawn.frames", frames, "frames");
+    }
+}

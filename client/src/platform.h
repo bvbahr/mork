@@ -68,8 +68,10 @@ bool process_cpu_ns(uint64_t *out);
 
 /* The GPU memory the process's own graphics contexts hold, in bytes, stored in `out`: on Linux the
    sum of the `drm-total-*` keys its DRM file descriptors report in /proc/self/fdinfo, each client
-   once however many descriptors share it. False when the system will not say: on Windows, and with
-   a driver that reports no such keys. */
+   once however many descriptors share it. False when the system will not say: on Windows, with a
+   driver that reports no such keys, and where the keys sum to nothing, as a process that draws holds
+   some: a PRIME offload's render GPU (the reference machine's Radeon) shows no descriptor there,
+   only the display GPU's, which holds none of the client's memory. */
 bool gpu_memory_bytes(uint64_t *out);
 
 #endif

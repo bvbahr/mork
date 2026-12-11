@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build, run a bench, shot or check on MORK_DEPLOY_HOST from a bundle, bring the logs back: mise run deploy <unit> <run>"
+#MISE description="Build, run a measurement, shot or check on MORK_DEPLOY_HOST from a bundle, bring the logs back: mise run deploy <unit> <run>"
 set -euo pipefail
 shopt -s inherit_errexit
 exec scripts/deploy.sh "$@"

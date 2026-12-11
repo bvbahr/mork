@@ -14,13 +14,13 @@ case "${1:-}" in
     glow | glow-unlit | glow-cave | glow-cave-unlit | glow-hand) ;;
     *) echo "usage: glow.sh glow|glow-unlit|glow-cave|glow-cave-unlit|glow-hand" >&2; exit 2 ;;
 esac
-frames_watched=1
 frames_check=1
 # A player stands where it spawns, under the open sky: in the cave sets the watched player walks forward into
 # a tunnel until the rock stops it (content/sets/glow-cave.jsonnet).
 case "$1" in
-    glow-cave | glow-cave-unlit) frames_watched_args=(--hold forward --pace 0.3) ;;
-    glow-hand) frames_watched_args=(--hand 1) ;;
+    glow-cave | glow-cave-unlit) frames_seats=("--hold forward --pace 0.3") ;;
+    glow-hand) frames_seats=("--hand 1") ;;
+    *) frames_seats=("") ;;
 esac
 # Every set's shots show the watched player, and those with a glowstick what it lights.
 case "$1" in

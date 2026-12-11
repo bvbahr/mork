@@ -9,7 +9,7 @@ refs:
   - tools/harness/src/stamp.rs
   - tools/harness/src/machine.rs
   - scripts/bundle.sh
-  - scripts/bench.sh
+  - scripts/scenarios.sh
 ---
 
 # D-RD4M4XKIL3AKTVZI Every measurement records the machine, its load and the code it measured

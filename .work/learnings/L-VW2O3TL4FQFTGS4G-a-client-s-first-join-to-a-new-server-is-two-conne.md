@@ -3,7 +3,7 @@ date: 2026-12-10
 read_if:
   - you measure the client's heap across joins
 refs:
-  - server/tests/allocation.rs#a_join_with_a_fetch_leaves_no_net_heap_on_the_client
+  - server/tests/allocation.rs#a_join_fetches_the_content_once_and_the_joins_after_take_it_from_the_cache
 ---
 
 # L-VW2O3TL4FQFTGS4G A client's first join to a new server is two connections, and the first drains after its close

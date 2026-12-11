@@ -5,10 +5,11 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - in play, the debug text shows fps, frame time, per-system CPU time, GPU time by pass and allocation churn, each over a recent window, from the same instruments the measured runs report
   - a key (and quitting) writes a profile file of the recent frames, naming commit, content and machine, to the player folder; the harness reads it
-  - the standing frame run's figures do not move beyond run-to-run spread with the figures shown
+  - the standing frame run's figures do not move beyond run-to-run spread with the figures shown, but for the draw cost the owner accepted provided the figures are inactive when hidden (drive-calls/2026-12-10-night-floor, debug-text-cost)
   - the owner approves the layout from shots on a dert sheet
   - check, suite and CI green
 ---
@@ -53,11 +54,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Task 5 is in code (`harness profile`, the suite's play step reads the quit's profile). Open: a profile from the
-owner's play, sent through dert's Drop page and read by the lead with `harness profile`, the last of task 5's
-shown-by; then task 6, close out.
+Awaiting the owner: a profile from the owner's play, asked on drive-calls/2026-12-11-play-profile (dert shelf), sent through dert's Drop page and read by the lead with harness profile, the last of task 5's shown-by; then task 6, close out.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -115,7 +112,8 @@ shown-by; then task 6, close out.
   compact lines and with the table, and the visit's log gives way to the table.
 - Criterion 3, the frame run on the reference machine (build e8d3a4e593, eight rounds ABBA, 2026-12-10
   21:43 to 21:55 UTC, each valid: other processes at most 1.5 % of the CPU during a run), p99's lower bound and the
-  mean, figures shown (rounds 1, 4, 5, 8) against hidden (2, 3, 6, 7):
+  mean, figures shown (`figures-shown`, rounds 1, 4, 5, 8) against the state lines alone (`figures-off`, 2, 3, 6,
+  7):
   - `frame` p99 3392 to 3680 us against 3200 to 4352, mean 1598 to 1698 against 1593 to 1657: within the spread.
   - `gpu` p99 6528 to 7296 us against 6528 to 7424: within the spread.
   - `ui` p99 59 to 78 us against 64 to 71: within the spread.
@@ -135,7 +133,7 @@ shown-by; then task 6, close out.
   refused; rows counting more than their summary disagree; the frames that stand out are found (an interval, a GPU
   time moved back), the capture's passed over, and past ten the worst shown in order. The heap's columns are checked
   against the writer's list (`capi/src/timings.rs`).
-- Task 5's review fixed (review-ph5), in the same tests over a made-up profile written for each cause, its last row
+- Task 5's review fixed (review-task5.md), in the same tests over a made-up profile written for each cause, its last row
   `under-way` and marked the capture's as the writer marks it: a quit's last frame is read as the game's, its CPU and
   the GPU's times arrived in it counted and eligible to stand out; a key's is passed over as the stall and no GPU time
   arrived in it, so the frames whose times would have are said not arrived; a GPU result arrived as none is said
@@ -144,7 +142,7 @@ shown-by; then task 6, close out.
   (`tools/harness/src/timing.rs`), and a timing the code names that `TIMINGS` does not hold panics
   (`a_name_the_code_holds_that_is_no_timing_fails_loudly`). Read on the suite's quit profile (build 5a3ac8eede): 198
   frames, none passed over, the join's first frame the one that stood out, said untimed on the GPU (the session's
-  first frame never is timed). The verify's fixes (fix-verify): a quit whose last row counted no `frame`, a failure's,
+  first frame never is timed). The verify's fixes (review-task5-verify.md): a quit whose last row counted no `frame`, a failure's,
   reads it as cut short, no GPU time arrived in it (`a_failed_quits_last_frame_is_cut_short_and_no_gpu_time_arrived_in_it`).
 - Task 5's review fixes, check (22 s of 60) and the suite (86 s of 120) green at this commit's tree; the play step 4 s,
   as before; `window ui` 25 s against 15 s the run before, the host's load at 17 from other worktrees' builds.
@@ -155,6 +153,8 @@ shown-by; then task 6, close out.
   at 1287.7 ms, `frame-interval` and `gpu` 2.0x).
 - Task 5, check (32 s of 60) and the suite (74 s of 120) green at this commit's tree; the suite's play step read its
   quit's profile (build 5a3ac8eede, 198 frames, the join's first frame the one that stood out).
+- Tasks 2 to 5, CI green on main: run 48660909159 at 994d4231, holding tasks 1 to 4 (merged at 2478c256), and run
+  48666946357 at 8efc4998, holding task 5 (merged at f88dbc00).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -165,7 +165,7 @@ shown-by; then task 6, close out.
 -->
 - [ ] decision: the per-frame rows live in the core beside the histograms, and the debug text, the profile and the reports read that one source (DESIGN.md, One source)
 - [ ] decision: a play profile names its build, content and machine but is no stamp and is never judged against a budget
-- [ ] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice
+- [x] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice (done by fix/review-34: B-HFQL names the one counting mechanism, `mork-heap`)
 - [ ] perf: (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
 - [ ] perf: criterion 3 on the reference machine, eight rounds ABBA at e8d3a4e593: the figures shown cost `draw` some 13 us mean and
   45 us p99 (432 to 480 against 400 to 424), beyond the rounds' spread; `frame`, `gpu` and `ui` within it
@@ -187,7 +187,8 @@ shown-by; then task 6, close out.
 - [ ] decision: the frame a profile is written in is marked in its row, and the debug text's figures pass it over,
   its time included, so the frame rate is the game's
 - [ ] decision: a histogram's count is its last write, released, and its running totals read the count first, so a
-  boundary that waits for the count to grow takes every job whole (review task 2, S1)
+  boundary that waits for the count to grow takes every duration's micros with it or before it (review task 2, S1;
+  `core/src/metrics.rs#totals`)
 - [ ] decision: the profile's GPU trail is the GPU timer's ring depth (`GPU_TIMER_RING`), which the client hands to
   `mork_core_write_profile`: a frame's times are read as its query comes round, that many frames later
 - [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
@@ -210,6 +211,7 @@ shown-by; then task 6, close out.
   carried until the next
 - [ ] decision: a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
   written in a frame, and a data point needs no player's keys' durability (verify of task 1's review, nits)
+- [x] decision (D-N7PZZQLOWDUEVKMN, overarching review 35, finding 12): a profile capture, asked for by the player (the profile key), formats its rows and prunes old profiles on mork's own Rust heap, in the frame it is written in; that heap is transient, freed before mork_core_write_profile returns, and the row it falls in is marked (capture); the always-on path (the frame's row, the boundary, the recent figures) allocates nothing. It is a transient exception beside a load's (D-VJ4AJBXXRDPTBKNA) under D-PSG42SGCEEZ762OS.
 - [x] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
   interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Cause`: a
   quit's last row is shown as the game's frame, its capture mark set aside; a key's stays the stall)
@@ -227,8 +229,9 @@ shown-by; then task 6, close out.
   together when the content loads, and against the keys the client holds for the walk and for freeing the pointer
   (Escape), which the core lists (`MorkHeldKey`) and the client asserts are its own; they move into content with
   B-VXMLRC5DXCKQLQL7
-- [ ] backlog: a note on B-VXMLRC5DXCKQLQL7, and D-UHPSJ722ZYLIDYK3's consequences, that the function keys' names
+- [x] backlog: a note on B-VXMLRC5DXCKQLQL7, and D-UHPSJ722ZYLIDYK3's consequences, that the function keys' names
   and the clash check against the held keys landed with this slice; what is left is the held keys into content
+  (done by fix/review-34)
 - [ ] decision: the text's cadence is at most the recent window, so the resident change it shows spans a reading
 - [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
@@ -265,23 +268,24 @@ shown-by; then task 6, close out.
   boundary; the profile names the GPU's trail and marks the capture's row
 - 2026-12-10 task 3 done: the shipped client counts the Rust heap through `mork-heap`, each row holding the frame's
   allocations, frees and bytes, the live bytes and the resident bytes
-- 2026-12-10 task 2's review fixed (findings in the lead's scratchpad): S1 to S3, N1, N3 to N5 and N7 in code or
+- 2026-12-10 task 2's review fixed (review-task2.md): S1 to S3, N1, N3 to N5 and N7 in code or
   docs; N2 and N6 said where they hold; N8's figures are task 3's
 - 2026-12-10 task 1's verify fixed: D-GFA2WEPZTFD5MWA7 and D-NBONQOCRU2UWE2FN name `mork_core_timing_line`; a
   profile is a plain write, so no sync stalls the frame, no draft is left behind and none is replaced; `Draft`
   stays in trust.rs, its only user; an F9 in a scripted run's last frame stays unwritten, as a scripted run writes
   no profile
-- 2026-12-10 task 3's review fixed (findings in the lead's scratchpad, review-ph3): V1 a test of the boundary's take
+- 2026-12-10 task 3's review fixed (review-task3.md): V1 a test of the boundary's take
   on every run; T1 the suite's play run fails unless the shipped library counted an allocation; T2 the resident
   bytes read with a descriptor into the stack, its cost in the perf line; the nits in docs and code, a resident
   reading before the first frame dropped as documented, `window_ms` bounded from 1 already; V2 the lead accepts at
   the merge
 - 2026-12-10 task 4 in code: the compact lines and the table at the text's cadence, the four levels on F3, F9 from
-  content, the start levels, cadence and profile's showing as content, the sets figures-shown and figures-hidden for
+  content, the start levels, cadence and profile's showing as content, the sets figures-shown and figures-hidden (now figures-off) for
   criterion 3's rounds, the manual's keys
 - 2026-12-10 criterion 3's first round timed out on the reference machine, its display's VT inactive; the rounds
   wait for the display
-- 2026-12-10 task 3's fixes and task 4 reviewed (review-ph4, no Must): the levels a content cycle, both readings on
+- 2026-12-10 task 3's fixes and task 4 reviewed (review-task4.md, no Must; the verify before the merge,
+  review-task4-verify.md, no Must): the levels a content cycle, both readings on
   the sheet `drive-calls/2026-12-10-debug-text`, the base content the owner's three steps as written until the
   answer; the log gives way to the table; the walk's keys refused to the controls; the cadence a tested function;
   the worst heap request shown and the heap window's frame count dropped; the profile's line the text's, its first
@@ -293,12 +297,16 @@ shown-by; then task 6, close out.
   alone (four-table-beside-state); the log gives way to the table (log-gives-way); the reference machine's display
   is on screen
 - 2026-12-10 criterion 3's eight rounds on the reference machine: `draw` beyond the spread by some 45 us at p99, the rest within it
-- 2026-12-10 2026-12-10 tasks 1-4 merged to main (2478c256); criterion 3's draw cost asked on drive-calls/2026-12-10-night-floor (question debug-text-cost)
+- 2026-12-10 tasks 1-4 merged to main (2478c256); criterion 3's draw cost asked on drive-calls/2026-12-10-night-floor (question debug-text-cost)
 - 2026-12-10 owner (drive-calls/2026-12-10-night-floor, debug-text-cost): accept the draw cost, provided the figures are inactive when hidden
 - 2026-12-10 task 5 in code: `harness profile` reads a play profile and shows the frames that stood out; the
   suite's play step reads the quit's profile through it; the manual says how a profile is sent back
-- 2026-12-10 task 5's review fixed (review-ph5, S1 to S4 and the nits): the frame under way read by the cause, the
+- 2026-12-10 task 5's review fixed (review-task5.md, S1 to S4 and the nits): the frame under way read by the cause, the
   GPU's arrival by it and an untimed result said, the timing line one module, a renamed timing a loud failure, the
   parts in their order, the reader private, the manual's data folder `$XDG_DATA_HOME` first
-- 2026-12-10 task 5's fix verify answered (fix-verify): a failed quit's last frame cut short, untimed said plainly,
+- 2026-12-10 task 5's fix verify answered (review-task5-verify.md): a failed quit's last frame cut short, untimed said plainly,
   a key in the last frame named in `Cause::Quit`, the word helper local to each reader
+- 2026-12-11 review 34's items for the slice (findings 3, 5, 8, 9): CI runs in Evidence, the reviews named beside
+  the unit, the profile's transient heap a Harvest decision, the docs in the code's words, the set that shows the
+  state lines alone named figures-off
+- 2026-12-11 fix/review-35 (overarching review 35, finding 12): the profile capture's transient heap recorded as D-N7PZZQLOWDUEVKMN, which D-VJ4AJBXXRDPTBKNA now names beside a load's

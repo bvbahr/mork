@@ -4,7 +4,7 @@ read_if:
   - you measure latency or counts with scripted clients in a server test
   - a server test waits for its scripted clients to reach the current tick
 refs:
-  - server/tests/world.rs#pump_current
+  - server/tests/support/world.rs#pump_current
   - server/src/stats.rs#last_tick
 ---
 
