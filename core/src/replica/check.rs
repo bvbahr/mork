@@ -1,0 +1,398 @@
+//! The never-darker check on the GPU (slice/night DESIGN part 5, D-DN5S2O3ILYK6OQWP): a check
+//! run's picture, read back pixel by pixel as the light each pixel's colour is built from and the
+//! point it shows, judged against the sim's light there. The sim's light is found afresh from the
+//! replica, never from what the picture drew: each chunk's neighbourhood flooded again, each
+//! carried light's grid flooded again from its carrier, so a picture darkened however its inputs
+//! were made fails. The replica must be what the frame drew, so only a settled frame is judged.
+
+// Voxel coordinates of points a view distance from the eye are a few thousand, and a grid's side a
+// few dozen: every cast between them, floats and indices is exact, and an index is checked
+// non-negative before it is cast.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
+use crate::actors::arena::{Arena, Full};
+use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
+use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
+use crate::world::coords::{EDGE, VOXELS_PER_METRE};
+use crate::world::light::{
+    ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
+    carried_corner, grid_index, perceived, perceived_with,
+};
+use crate::world::{ChunkPos, VoxelPos};
+
+use super::{NO_ENTRY, Replica};
+
+/// How far below the sim's level a pixel may be drawn and pass: float noise between the shader's
+/// level and the sim's whole one, as the spike's check allowed.
+pub const LEVEL_TOLERANCE: f32 = 0.02;
+
+/// How near a voxel's side, in voxels, a point is too near to say which voxel it shows; and how near
+/// a side's plane the eye is to see that side edge-on.
+pub const EDGE_MARGIN: f64 = 0.01;
+
+/// One pixel of a check run's picture: the brightest channel of the light its colour is built
+/// from, before the shading by facing, linear, under the frame's light curve; and the point it
+/// shows, in metres from the eye.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MorkLightSample {
+    pub brightness: f32,
+    pub seen: [f32; 3],
+}
+
+/// The frame a check run's picture was drawn from: where the eye was, and the view's
+/// `settle_epoch` and `clock_tick`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MorkLightFrame {
+    pub eye: MorkPosition,
+    pub settle_epoch: u64,
+    pub clock_tick: u64,
+}
+
+/// What the check found. Unless `settled`, the frame was not judged and the rest is 0 but
+/// `unheld_carrier`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MorkLightCheck {
+    pub settled: u8,
+    /// 1 when a carrier's box was not all held, so its light could not be found afresh and the
+    /// settled frame was not judged.
+    pub unheld_carrier: u8,
+    /// Pixels judged, and of those, ones the sim lights, ones a carried light lights brighter than
+    /// the sky and the blocks do, and ones inside a voxel rather than on its side: actors' surfaces,
+    /// as terrain is drawn on voxels' sides only.
+    pub judged: u32,
+    pub lit: u32,
+    pub carried: u32,
+    pub actors: u32,
+    /// Pixels too near a voxel's edge to say which voxel they show, or showing none that is open.
+    pub skipped: u32,
+    /// Pixels in a chunk the client does not hold.
+    pub outside: u32,
+    /// Pixels drawn darker than the sim by more than `LEVEL_TOLERANCE`.
+    pub darker: u32,
+    /// The most levels a pixel was drawn below the sim, and the voxel it showed.
+    pub worst: f32,
+    pub worst_voxel: [i32; 3],
+}
+
+/// A sample's place in the check's order: by chunk, so that each neighbourhood is flooded once.
+#[derive(Clone, Copy, Debug, Default)]
+struct Order {
+    chunk: [i32; 3],
+    index: u32,
+}
+
+/// A frame the check cannot judge: a sample that is no pixel of a picture the core can read, or
+/// more of them than the check was made for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadSamples;
+
+/// What the check keeps, laid in the process block when the core is started for checks
+/// (D-PSG42SGCEEZ762OS), for at most `pixels` samples a frame.
+pub struct LightCheck<'a> {
+    /// The samples' order, the first of them a frame's.
+    order: &'a mut [Order],
+    volume: LightVolume<Arena<'a>>,
+    actor_box: ActorBox<Arena<'a>>,
+    /// The carried lights' grids, flooded afresh, and their lowest corners, the first `carriers` of
+    /// them a frame's.
+    grids: &'a mut [u8],
+    corners: &'a mut [VoxelPos],
+    carriers: usize,
+}
+
+impl<'a> LightCheck<'a> {
+    pub fn in_arena(arena: &Arena<'a>, pixels: u32) -> Result<Self, Full> {
+        let Oracle { volume, actor_box, grids, corners } = Oracle::in_arena(arena)?;
+        let order = arena.slice(pixels as usize, Order::default())?;
+        Ok(Self { order, volume, actor_box, grids, corners, carriers: 0 })
+    }
+
+    /// The bytes it takes of a block, at the block alignment: the oracle's, measured, and the order's
+    /// laid past them, counted rather than measured, as it grows with the picture.
+    pub fn bytes(pixels: u32) -> usize {
+        let oracle = Arena::measure(|arena| Oracle::in_arena(arena).map(drop)).expect("the heap makes any buffer");
+        oracle + (pixels as usize * size_of::<Order>()).next_multiple_of(BLOCK_ALIGNMENT)
+    }
+
+    /// The carried level at `v`: the brightest of the grids there.
+    fn carried(&self, v: VoxelPos) -> u8 {
+        let side = CARRIED_GRID_SIDE as i32;
+        self.corners[..self.carriers].iter().enumerate().fold(0, |most, (at, corner)| {
+            let [x, y, z] = [v.x - corner.x, v.y - corner.y, v.z - corner.z];
+            if [x, y, z].iter().all(|&d| (0..side).contains(&d)) {
+                let grid = &self.grids[at * CARRIED_LIGHT_BYTES..];
+                most.max(grid[grid_index(x as usize, y as usize, z as usize)])
+            } else {
+                most
+            }
+        })
+    }
+}
+
+/// The pieces of a `LightCheck` that do not grow with the picture, laid first.
+struct Oracle<'a> {
+    volume: LightVolume<Arena<'a>>,
+    actor_box: ActorBox<Arena<'a>>,
+    grids: &'a mut [u8],
+    corners: &'a mut [VoxelPos],
+}
+
+impl<'a> Oracle<'a> {
+    fn in_arena(arena: &Arena<'a>) -> Result<Self, Full> {
+        Ok(Self {
+            volume: LightVolume::made_in(arena)?,
+            actor_box: ActorBox::made_in(arena)?,
+            grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
+            corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
+        })
+    }
+}
+
+/// The point a sample shows, in world voxels.
+fn voxel_point(eye: &MorkPosition, seen: [f32; 3]) -> [f64; 3] {
+    let per_metre = f64::from(VOXELS_PER_METRE);
+    std::array::from_fn(|axis| {
+        f64::from(eye.chunk[axis]) * EDGE as f64 + (f64::from(eye.offset[axis]) + f64::from(seen[axis])) * per_metre
+    })
+}
+
+/// The chunk whose neighbourhood a sample is judged in: a point within `EDGE_MARGIN` of a chunk's
+/// face lies on a side there, which shows the open voxel on the eye's side, so it is judged in the
+/// chunk on that side of the face, by the way the eye looks along that axis, never in the one behind
+/// it, which may not be held; at any angle, as a nudge along the ray would not be at a grazing one.
+fn front_chunk(eye: &MorkPosition, seen: [f32; 3]) -> [i32; 3] {
+    let point = voxel_point(eye, seen);
+    let edge = EDGE as f64;
+    std::array::from_fn(|axis| {
+        let face = (point[axis] / edge).round();
+        if (point[axis] - face * edge).abs() < EDGE_MARGIN {
+            face as i32 - i32::from(seen[axis] > 0.0)
+        } else {
+            (point[axis] / edge).floor() as i32
+        }
+    })
+}
+
+/// The level a pixel of linear brightness `brightness` was drawn at, under a light curve of `exponent`
+/// over `MAX_LIGHT` levels, as the view gives the shaders (`MorkViewSettings::max_light`).
+fn drawn_level(brightness: f32, exponent: f32) -> f32 {
+    f32::from(MAX_LIGHT) * brightness.powf(1.0 / exponent)
+}
+
+impl Replica {
+    /// Judges `samples`, a picture drawn from `frame`, under the sky the sim perceives by at its
+    /// tick, `sky`, and the light curve of the core's content, `exponent`: never the picture's word
+    /// for either, as a curve said steeper would hide a darker picture. A frame is judged only while
+    /// the replica is settled at the epoch it was drawn at: every change to what a frame draws moves
+    /// the epoch, so the replica is then what it drew.
+    pub fn check_light(
+        &self,
+        check: &mut LightCheck,
+        frame: &MorkLightFrame,
+        samples: &[MorkLightSample],
+        sky: SkyLevels,
+        exponent: f32,
+    ) -> Result<MorkLightCheck, BadSamples> {
+        let fits = samples.len() <= check.order.len();
+        if !fits || !frame.eye.is_valid() || !samples.iter().all(|sample| self.within_view(&frame.eye, sample)) {
+            return Err(BadSamples);
+        }
+        if self.ending || !self.settled() || frame.settle_epoch != self.settle_epoch {
+            return Ok(MorkLightCheck::default());
+        }
+        if !self.flood_carried(check) {
+            return Ok(MorkLightCheck { unheld_carrier: 1, ..MorkLightCheck::default() });
+        }
+        let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
+        let order = &mut check.order[..samples.len()];
+        for (index, (at, sample)) in order.iter_mut().zip(samples).enumerate() {
+            *at = Order { chunk: front_chunk(&frame.eye, sample.seen), index: index as u32 };
+        }
+        order.sort_unstable_by_key(|order| order.chunk);
+        let mut from = 0;
+        while from < samples.len() {
+            let chunk = check.order[from].chunk;
+            let to = from + check.order[from..samples.len()].iter().take_while(|order| order.chunk == chunk).count();
+            if self.flood_neighbourhood(&mut check.volume, ChunkPos::new(chunk[0], chunk[1], chunk[2])) {
+                for at in from..to {
+                    let sample = samples[check.order[at].index as usize];
+                    judge(check, &mut out, &frame.eye, sample, sky, exponent);
+                }
+            } else {
+                out.outside += (to - from) as u32;
+            }
+            from = to;
+        }
+        Ok(out)
+    }
+
+    /// Whether `sample` is a pixel the check can read: a brightness of 0 to 1, a point within the
+    /// view distance of the eye's chunk, one chunk over for the held volume's centre lagging it.
+    fn within_view(&self, eye: &MorkPosition, sample: &MorkLightSample) -> bool {
+        let brightness = sample.brightness;
+        if !(0.0..=1.0).contains(&brightness)
+            || !sample.seen.iter().all(|d| d.is_finite() && d.abs() <= MAX_MOVE_METRES)
+        {
+            return false;
+        }
+        let Some(within) = self.within else { return true };
+        let point = voxel_point(eye, sample.seen);
+        let chunks: [i32; 3] = std::array::from_fn(|axis| {
+            let at = (point[axis].floor() as i32).div_euclid(EDGE as i32);
+            (at - eye.chunk[axis]).abs()
+        });
+        chunks[0] <= within.horizontal + 1 && chunks[2] <= within.horizontal + 1 && chunks[1] <= within.vertical + 1
+    }
+
+    /// Floods every published carried light's grid afresh from its carrier, as held; false when one
+    /// carrier's box is not all held.
+    fn flood_carried(&self, check: &mut LightCheck) -> bool {
+        let (table, width) = (self.api.table(), self.api.width());
+        check.carriers = 0;
+        for job in self.carriers() {
+            let Some(job) = job else { return false };
+            let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
+            check.actor_box.begin(job.body, tops);
+            for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+                let Some(bytes) = self.api.held_chunk(source) else { return false };
+                check.actor_box.lay(n, |index| width.block(bytes, index), table);
+            }
+            let at = check.carriers * CARRIED_LIGHT_BYTES;
+            check.actor_box.carried(job.eye, job.level, &mut check.grids[at..at + CARRIED_LIGHT_BYTES]);
+            check.corners[check.carriers] = carried_corner(job.eye);
+            check.carriers += 1;
+        }
+        true
+    }
+
+    /// Lays and floods the neighbourhood of the chunk at `pos` as held; false when the chunk is not
+    /// held, or a column its light depends on has no tops yet.
+    fn flood_neighbourhood<S: Store>(&self, volume: &mut LightVolume<S>, pos: ChunkPos) -> bool {
+        let Some(entry) = self.entry_of(pos).map(|index| &self.tables.entries[index]) else { return false };
+        if entry.resident.is_none()
+            || entry.columns.iter().any(|&column| !self.tables.columns[column as usize].is_lit())
+        {
+            return false;
+        }
+        volume.begin(pos, entry.columns.map(|column| self.settled_tops(column)));
+        let (table, width) = (self.api.table(), self.api.width());
+        for (n, &neighbour) in entry.neighbours.iter().enumerate().filter(|(_, n)| **n != NO_ENTRY) {
+            let held = self.tables.entries[neighbour as usize].resident;
+            if let Some(bytes) = held.and_then(|held| self.api.held_chunk(held.slot)) {
+                volume.lay(n, width.blocks(bytes), table);
+            }
+        }
+        volume.flood(table);
+        true
+    }
+
+    /// A column record's tops, while the replica is settled.
+    #[allow(unsafe_code)] // read on the API thread while no job is out to write them
+    fn settled_tops(&self, column: u32) -> &ColumnTops {
+        assert!(!self.pool.has_tasks_out(), "the check reads tops only while settled");
+        // SAFETY: no job is out, and none is requested while the reference lives, as `self` is borrowed.
+        unsafe { self.api.held_tops(column) }
+    }
+}
+
+/// Judges one pixel, `sample` seen from `eye`, against the sim's light where it is: on a voxel's
+/// side, the open voxel in front of it, or the dimmer of two open ones, as a coarse face is drawn
+/// from the brightest of the cells on both sides (`Mesher::mesh_coarse`); inside a voxel, as an
+/// actor's surface is, that voxel's. A side seen edge-on, its plane through the eye, is skipped: it
+/// has no area to draw, and the pixels a rasterizer still gives it carry its corners' values
+/// extrapolated, its point and its light alike, anywhere along its line.
+fn judge(
+    check: &LightCheck,
+    out: &mut MorkLightCheck,
+    eye: &MorkPosition,
+    sample: MorkLightSample,
+    sky: SkyLevels,
+    exponent: f32,
+) {
+    let point = voxel_point(eye, sample.seen);
+    let near = |at: f64| {
+        let part = at - at.floor();
+        part < EDGE_MARGIN || part > 1.0 - EDGE_MARGIN
+    };
+    let on: [bool; 3] = point.map(near);
+    let across = on.iter().filter(|&&on| on).count();
+    let edge_on =
+        (0..3).any(|axis| on[axis] && f64::from(sample.seen[axis]).abs() * f64::from(VOXELS_PER_METRE) < EDGE_MARGIN);
+    if across > 1 || edge_on {
+        out.skipped += 1;
+        return;
+    }
+    let inside = point.map(|at| at.floor() as i32);
+    let candidates: [Option<VoxelPos>; 2] = match on.iter().position(|&on| on) {
+        None => [Some(VoxelPos::new(inside[0], inside[1], inside[2])), None],
+        Some(axis) => {
+            let plane = point[axis].round() as i32;
+            let side = |at: i32| {
+                let mut voxel = inside;
+                voxel[axis] = at;
+                Some(VoxelPos::new(voxel[0], voxel[1], voxel[2]))
+            };
+            [side(plane - 1), side(plane)]
+        }
+    };
+    let sim = candidates
+        .into_iter()
+        .flatten()
+        .filter_map(|voxel| {
+            let v = check.volume.index_of(voxel)?;
+            let (light, carried) = (check.volume.light(v), check.carried(voxel));
+            let by_carried = carried > perceived(light, sky);
+            (!check.volume.opaque(v)).then(|| (perceived_with(light, sky, carried), voxel, by_carried))
+        })
+        .min_by_key(|(level, ..)| *level);
+    let Some((level, voxel, by_carried)) = sim else {
+        out.skipped += 1;
+        return;
+    };
+    out.judged += 1;
+    out.lit += u32::from(level > 0);
+    out.carried += u32::from(by_carried);
+    out.actors += u32::from(across == 0);
+    let shortfall = f32::from(level) - drawn_level(sample.brightness, exponent);
+    if shortfall > LEVEL_TOLERANCE {
+        out.darker += 1;
+    }
+    if shortfall > out.worst {
+        out.worst = shortfall;
+        out.worst_voxel = [voxel.x, voxel.y, voxel.z];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A side on a chunk's face is judged in the chunk in front of it, from either side, even where
+    /// the rasterizer puts its point a hair past the face, into a chunk that may not be held.
+    #[test]
+    fn a_side_on_a_chunks_face_is_judged_in_the_chunk_in_front_of_it() {
+        let face = EDGE as f64;
+        // The chunk along x of a point at `point_x`, `along_z` voxels away along z, seen from `eye_x`.
+        let seen_from = |eye_x: i32, point_x: f64, along_z: f64| {
+            let eye = MorkPosition::of_voxel_centre([eye_x, 5, 5]);
+            #[allow(clippy::cast_possible_truncation)] // near the eye
+            let metres = |voxels: f64| (voxels / f64::from(VOXELS_PER_METRE)) as f32;
+            front_chunk(&eye, [metres(point_x - (f64::from(eye_x) + 0.5)), 0.0, metres(along_z)])[0]
+        };
+        assert_eq!(seen_from(10, face + 0.004, 0.0), 0, "seen from below, past the face");
+        assert_eq!(seen_from(10, face - 0.004, 0.0), 0);
+        assert_eq!(seen_from(EDGE as i32 + 10, face - 0.004, 0.0), 1, "seen from above, past the face");
+        assert_eq!(seen_from(EDGE as i32 + 10, face + 0.004, 0.0), 1);
+        // A grazing view: the eye half a voxel off the face's plane, the point 200 voxels on.
+        assert_eq!(seen_from(EDGE as i32 - 1, face + 0.009, 200.0), 0, "grazing, from below");
+        assert_eq!(seen_from(EDGE as i32, face - 0.009, 200.0), 1, "grazing, from above");
+    }
+}

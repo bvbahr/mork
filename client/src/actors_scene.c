@@ -44,12 +44,13 @@ bool actors_scene_assets(const Options *options, bool wanted, bool world, const 
 }
 
 bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint32_t kind, uint32_t remotes,
-                       const MorkViewSettings *view)
+                       const MorkViewSettings *view, LightCheckShading check)
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
     scene->capacity = count + remotes;
     scene->lit_as = view;
+    scene->check = check;
     return crowd_alloc(&scene->crowd, count, kind);
 }
 
@@ -63,7 +64,8 @@ static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as)
+        || !actors_render_init(&scene->renderer, scene->core, scene->capacity, view.row_floats, scene->lit_as,
+                               scene->check)
         || !crowd_spawn(&scene->crowd, scene->core, corner)) {
         return false;
     }

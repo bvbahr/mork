@@ -37,7 +37,7 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner's pick on the lead's sheet (shots below): darken lit fog by sky light (f8238315) or keep main's.
+Darken (the owner's pick) on main's merge: check and test, then the frame cost against the merge base's on the reference machine, and the cave views shot again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,3 +61,5 @@ Held for the owner's pick on the lead's sheet (shots below): darken lit fog by s
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 glow-cave-day: a glowstick-lit tunnel by day in fog from 2 m, and open ground in the same fog
 - 2026-12-11 main's look shot on the reference machine (166db78c); fog darkened by sky light: `fade` hazes to the sky's colour at the place's sky light's brightness under a full sky
+- 2026-12-11 owner (sheet cave-fog, fog): darken
+- 2026-12-11 main merged (task/check): fog fades the checked colour, after the light factor the check reads

@@ -23,4 +23,4 @@ mork-core and mork-server are built at opt-level 2 in dev builds as in release; 
 The tests no longer measure the game's timing (D-XZPKTZAKR3B25SHE): `.config/wall-windows.txt` lists no wall window left, and the measured scenarios judge the game's timing on the reference machine. Optimising the packages under test keeps the suite fast with their checks on, and the suite's coarse CPU limits lean on it; the test code and the rest of the workspace keep a plain debug build.
 
 ## Consequences
-A bound that holds only because of this is coupled to the profile (B-LCRKFUSRH743OFQ5). Bounds the release build can keep and a debug build cannot, as an edit drawn within 4 frames, are held in the measured `world` scenario on the reference machine, and a debug run only checks the outcome.
+A bound that holds only because of this is coupled to the profile (D-XZPKTZAKR3B25SHE). Bounds the release build can keep and a debug build cannot, as an edit drawn within 4 frames, are held in the measured `world` scenario on the reference machine, and a debug run only checks the outcome.

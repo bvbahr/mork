@@ -9,7 +9,7 @@
 # header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
 # beside them, the licence of the font the client draws its text in; with linux, `window-close`,
 # which closes a window as a window manager does (window-play.sh). --bundle, with linux only, adds
-# the server's optimised world scenarios, `world-test`, which only a bundle runs, not the suite, and
+# the server's optimised world tests, `world-test`, which only a bundle runs, not the suite, and
 # the release harness, `mork-harness`, which a bundle runs in place of a checkout's (env.sh's harness).
 # The top of the variant's folder holds this build's files alone, which a bundle ships whole.
 # The build also records the code it was made from beside the client and the server, and
@@ -33,7 +33,7 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform core_digest crash_log launch visit visit_log report camera walk dig headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target sky carried terrain actors_render crowd actors_scene walk dig ui_window"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render screen_text"
@@ -145,7 +145,7 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     # The library the C client links counts the process's heap with its own allocator; the Rust
     # binaries and tests that link the library do not take it.
     cargo build --release $cargo_target -p mork-capi -p mork-server --features mork-capi/heap-counts
-    # The world scenarios, optimised, for the runs on other machines (bundle-run.sh's `world`), and
+    # The world tests, optimised, for the runs on other machines (bundle-run.sh's `world`), and
     # the harness those runs are stamped and judged by, which a bundle cannot build.
     if [ "$for_bundle" = yes ]; then
         cargo test --release -p mork-server --test world --no-run --message-format=json > "$out/world-test.json"
@@ -272,7 +272,7 @@ if [ "$variant" = linux ]; then
         # The test binary the build just made names itself in the build's messages, among the
         # binaries it built for it.
         world_test=$(sed -n '/"kind":\["test"\]/s/.*"executable":"\([^"]*\)".*/\1/p' "$out/world-test.json")
-        [ -f "$world_test" ] || { echo "build: the world scenarios were not built" >&2; exit 1; }
+        [ -f "$world_test" ] || { echo "build: the world tests were not built" >&2; exit 1; }
         cp "$world_test" "$dir/world-test"
         cp "$target_dir/mork-harness" "$dir/mork-harness"
         built="$built, for the bundle $dir/world-test and $dir/mork-harness"

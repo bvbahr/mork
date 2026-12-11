@@ -19,8 +19,7 @@ use std::time::Duration;
 use mork_capi::actors::ContentFailure;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
-    self, CoreApi, MORK_API_DIGEST, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult,
-    MorkSessionState, MorkView,
+    self, CoreApi, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -245,7 +244,6 @@ impl ScriptedClient {
         let cache_dir =
             CString::new(cache.to_str().expect("a temporary folder's path is text")).expect("no NUL in a path");
         let config = MorkConfig {
-            api_digest: MORK_API_DIGEST,
             net_threads: 1,
             worker_threads: 2,
             link_latency_ms: link.map_or(0, |link| u32::try_from(link.latency.as_millis()).expect("a short latency")),
@@ -260,6 +258,8 @@ impl ScriptedClient {
             pump: client.pump,
             profiling: client.profiling,
             content_cache_entries: client.content_cache_entries,
+            check_pixels: 0,
+            check_light_exponent: 0.0,
         };
         let footprint = state::footprint(&config).expect("the config is accepted");
         let block = Lent::new(footprint.bytes, footprint.alignment);

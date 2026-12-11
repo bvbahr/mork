@@ -362,7 +362,12 @@ impl Replica {
             (before.body, before.eye, before.level, before.colour) != (actor.body, actor.eye, actor.level, actor.colour)
         });
         slot.due |= moved;
-        if actor.level == 0 && slot.carried.is_some() {
+        let put_away = actor.level == 0 && slot.carried.is_some();
+        if moved {
+            self.unsettle();
+        }
+        if put_away {
+            let slot = &mut self.tables.lights[at];
             // Put away: withdrawn at once, not when the next job is done.
             slot.carried = None;
             self.light_changed(at);
@@ -387,6 +392,7 @@ impl Replica {
 
     /// Frees the slot of an actor gone: its light is withdrawn, and a job under way is an orphan.
     fn withdraw_light(&mut self, at: usize) {
+        self.unsettle();
         let slot = &mut self.tables.lights[at];
         let had = slot.carried.is_some();
         if slot.job.is_some() {
@@ -403,6 +409,7 @@ impl Replica {
     }
 
     fn light_changed(&mut self, at: usize) {
+        self.unsettle();
         self.lights.changes += 1;
         self.tables.lights[at].changed_at = self.lights.changes;
     }
@@ -576,6 +583,8 @@ impl Replica {
             return;
         }
         slot.actor_light = Some(found);
+        self.unsettle();
+        let slot = &mut self.tables.lights[at];
         let (had, colour) = (slot.carried, slot.job_colour);
         // A light put away while the job ran stays away; one changed while it ran is published as it
         // was asked for, and the job its change made due publishes the new one.
@@ -588,6 +597,20 @@ impl Replica {
         if slot.carried.is_some() || had.is_some() {
             self.light_changed(at);
         }
+    }
+
+    /// The job that would light the box of each actor whose carried light is published, as held now;
+    /// `None` for one whose box cannot be lit now.
+    pub(super) fn carriers(&self) -> impl Iterator<Item = Option<LightJob>> + '_ {
+        self.tables.lights.iter().filter_map(|slot| {
+            let actor = slot.actor.filter(|actor| slot.carried.is_some() && actor.level > 0)?;
+            Some(self.light_job_for(actor, slot.carried))
+        })
+    }
+
+    /// No slot is due a new light or being lit.
+    pub(super) fn lights_settled(&self) -> bool {
+        self.tables.lights.iter().all(|slot| !slot.due && slot.job.is_none())
     }
 
     /// The light the body of actor `id`, `incarnation` stands in, once its slot was lit.

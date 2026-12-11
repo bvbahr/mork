@@ -14,13 +14,15 @@ use std::ptr::{NonNull, addr_of, addr_of_mut};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use mork_core::actors::arena::Arena;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkFirstPersonEye;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{self, Aim, Build, Look};
 use mork_core::content::{
-    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WORKER_THREADS,
-    MIN_CONTENT_CACHE_ENTRIES, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, SharedContent, between, within,
+    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_THREADS, MAX_WINDOW_EDGE,
+    MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, SharedContent,
+    between, within,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
@@ -30,7 +32,10 @@ use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::protocol::ActorWire;
 use mork_core::protocol::{Decline, MorkDeclineDetail};
-use mork_core::replica::{ChunkView, LitActor, MorkViewDistance, MorkWorldStats, Replica, TooWide, WantError};
+use mork_core::replica::{
+    BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
+    MorkWorldStats, Replica, TooWide, WantError,
+};
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
 };
@@ -80,8 +85,7 @@ const GOODBYE_PATIENCE: Duration = Duration::from_secs(3);
 const GOODBYE_POLL: Duration = Duration::from_millis(1);
 
 /// Whether a client's header carries this library's digest; `MorkResult::DigestMismatch` when it
-/// does not. The one comparison of the digest: `mork_core_check_digest` asks it first, and
-/// `footprint` again for the client that did not.
+/// does not. The one comparison of the digest, which `mork_core_check_digest` asks.
 pub const fn check_digest(api_digest: u32) -> Result<(), MorkResult> {
     if api_digest == MORK_API_DIGEST { Ok(()) } else { Err(MorkResult::DigestMismatch) }
 }
@@ -89,10 +93,6 @@ pub const fn check_digest(api_digest: u32) -> Result<(), MorkResult> {
 /// How the client sizes and configures the core. Plain data, filled in by the client.
 #[repr(C)]
 pub struct MorkConfig {
-    /// The client's `MORK_API_DIGEST`. It is the first field, so the core reads it where any
-    /// header puts it, before it believes the rest of the layout; one left 0 matches no stamped
-    /// library.
-    pub api_digest: u32,
     /// Threads of the core's runtime, its networking; from the client's content.
     pub net_threads: u32,
     /// Threads that build chunks; from the client's content.
@@ -121,9 +121,18 @@ pub struct MorkConfig {
     pub profiling: MorkProfiling,
     /// The most entries the content cache keeps; from `MorkSettings::content_cache_entries`.
     pub content_cache_entries: u32,
+    /// The pixels of the render target a check run judges each frame of
+    /// (`mork_core_check_light`), whose storage init lays in the process block; 0 for a client that
+    /// runs no check.
+    pub check_pixels: u32,
+    /// The exponent of the light curve the check run's shaders draw by, from
+    /// `MorkViewSettings::light_exponent`: the core judges every frame by it, never by a frame's
+    /// word. The view content is the client's own and the core keeps none of it (its settings are
+    /// loaded for the client, `mork_core_load_settings`), so this is the client's word, given once;
+    /// a client passing a steeper curve than it draws by could hide a darker picture. Read only with
+    /// `check_pixels`.
+    pub check_light_exponent: f32,
 }
-
-const _: () = assert!(core::mem::offset_of!(MorkConfig, api_digest) == 0);
 
 impl MorkConfig {
     /// Fails with the reason when a value the client's content handed over is outside what the
@@ -134,6 +143,11 @@ impl MorkConfig {
         self.remote_easing.validate().map_err(|why| format!("remote_easing.{why}"))?;
         self.pump.validate().map_err(|why| format!("pump.{why}"))?;
         self.profiling.validate().map_err(|why| format!("profiling.{why}"))?;
+        between("check_pixels", self.check_pixels, 0, MAX_WINDOW_EDGE * MAX_WINDOW_EDGE)?;
+        let exponent = self.check_light_exponent;
+        if self.check_pixels > 0 && !(exponent > 0.0 && exponent.is_finite()) {
+            return Err(format!("check_light_exponent {exponent} is not a positive number"));
+        }
         between(
             "content_cache_entries",
             self.content_cache_entries,
@@ -574,6 +588,13 @@ pub struct MorkView {
     /// this is `Absent`.
     pub session: MorkSessionState,
     pub world: MorkWorldStats,
+    /// The replica's settle epoch, which every change to what a frame draws moves: a check run judges
+    /// a frame drawn from a settled view at its epoch (`mork_core_check_light`). 0 while no session's
+    /// world is held.
+    pub settle_epoch: u64,
+    /// 1 while what a frame draws now is what the replica holds, nothing out or due, so a frame drawn
+    /// from this view may be judged. 0 otherwise, and while no session's world is held.
+    pub settled: u8,
     pub workers: MorkWorkerStats,
     /// Everything the client's socket has carried since init.
     pub link: MorkLinkStats,
@@ -629,6 +650,15 @@ pub struct CoreApi {
     /// What the last content call that failed would tell a server, its client folders taken out;
     /// what `decline_join` sends.
     kept_detail: MorkDeclineDetail,
+    /// The never-darker check, for a client started for checks.
+    check: Option<Check>,
+}
+
+/// The never-darker check's storage, laid in the process block at init, and the exponent of the
+/// light curve it judges by (`MorkConfig::check_light_exponent`).
+struct Check {
+    storage: LightCheck<'static>,
+    light_exponent: f32,
 }
 
 const _: () = assert!(align_of::<MorkCore>() == BLOCK_ALIGNMENT);
@@ -639,11 +669,17 @@ const ROWS_AT: usize = size_of::<MorkCore>().next_multiple_of(BLOCK_ALIGNMENT);
 const _: () = assert!(BLOCK_ALIGNMENT.is_multiple_of(align_of::<FrameRow>()));
 
 pub fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
-    check_digest(config.api_digest)?;
     conditions(config).ok_or(MorkResult::BadArgument)?;
     config.validate().map_err(|_| MorkResult::BadArgument)?;
+    let check_bytes = if config.check_pixels > 0 { LightCheck::bytes(config.check_pixels) } else { 0 };
+    Ok(MorkFootprint { bytes: check_at(config) + check_bytes, alignment: BLOCK_ALIGNMENT })
+}
+
+/// Where the never-darker check's storage starts in the process block: past the frames' rows, to
+/// the block's end.
+fn check_at(config: &MorkConfig) -> usize {
     let rows = config.profiling.frames_kept as usize * size_of::<FrameRow>();
-    Ok(MorkFootprint { bytes: (ROWS_AT + rows).next_multiple_of(BLOCK_ALIGNMENT), alignment: BLOCK_ALIGNMENT })
+    (ROWS_AT + rows).next_multiple_of(BLOCK_ALIGNMENT)
 }
 
 /// The link conditions the config asks for, clean ones included; `None` when they are out of range.
@@ -719,7 +755,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     // SAFETY: the block is large enough and aligned, checked above. `shared` is written first,
     // in its place, because `api` refers to it, as it does to the pool and the timings, which are
     // made in their places too, the timings over the frames' rows past the core, which zeroed bytes
-    // make empty; the block outlives the runtime, which `shutdown` ends before the client frees it.
+    // make empty, and the check's storage past them; the block outlives the runtime, which `shutdown`
+    // ends before the client frees it, and the check, which lives in the API beside it.
     unsafe {
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
@@ -734,6 +771,12 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
         let pool: &'static Pool = &*pool_at.as_ptr();
         let workers = (0..config.worker_threads).map(|index| workers::spawn(index, pool, &shared.inbox)).collect();
+        let check = (config.check_pixels > 0).then(|| {
+            let at = check_at(config);
+            let arena = Arena::fill(block.add(at), needed - at).expect("the block and its places are aligned");
+            let storage = LightCheck::in_arena(&arena, config.check_pixels).expect("the footprint measured the check");
+            Check { storage, light_exponent: config.check_light_exponent }
+        });
         let api = CoreApi {
             shared,
             pool,
@@ -755,6 +798,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             cache: Some(cache.clone()),
             server: None,
             kept_detail: MorkDeclineDetail::NONE,
+            check,
         };
         addr_of_mut!((*at).api).write(api);
         handle.spawn(client::drive(
@@ -1143,6 +1187,23 @@ impl CoreApi {
         })
     }
 
+    /// Judges a check run's picture of `frame` (slice/night DESIGN part 5): `BadArgument` for a core
+    /// started without the check's storage or samples it cannot read, `BadState` while no connected
+    /// session's world is held.
+    pub fn check_light(
+        &mut self,
+        frame: &MorkLightFrame,
+        samples: &[MorkLightSample],
+    ) -> Result<MorkLightCheck, MorkResult> {
+        let Check { storage, light_exponent } = self.check.as_mut().ok_or(MorkResult::BadArgument)?;
+        let connected = self.view.state == MorkConnState::Connected && self.view.server_tick_hz > 0;
+        let replica = self.replica.as_ref().filter(|replica| connected && !replica.is_ending());
+        let (Some(replica), Some(day)) = (replica, self.actors.day()) else { return Err(MorkResult::BadState) };
+        let time = day.time(self.game_time_at_start_ms, self.view.server_tick_hz, frame.clock_tick);
+        let sky = day.sky(time.ms_of_day).sim_levels();
+        replica.check_light(storage, frame, samples, sky, *light_exponent).map_err(|BadSamples| MorkResult::BadArgument)
+    }
+
     /// The light slots, until the next pump.
     pub fn light_slots(&self) -> Result<MorkLightSlots, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -1464,6 +1525,9 @@ impl CoreApi {
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
             self.view.world = replica.stats();
+            (self.view.settle_epoch, self.view.settled) = (replica.settle_epoch(), u8::from(replica.settled()));
+        } else {
+            (self.view.settle_epoch, self.view.settled) = (0, 0);
         }
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
@@ -1611,6 +1675,8 @@ impl MorkView {
             trust: MorkTrust::NONE,
             session: MorkSessionState::Absent,
             world: MorkWorldStats::default(),
+            settle_epoch: 0,
+            settled: 0,
             workers: MorkWorkerStats::default(),
             link: MorkLinkStats::default(),
             pumps,

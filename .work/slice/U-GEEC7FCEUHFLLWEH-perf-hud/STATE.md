@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - in play, the debug text shows fps, frame time, per-system CPU time, GPU time by pass and allocation churn, each over a recent window, from the same instruments the measured runs report
   - a key (and quitting) writes a profile file of the recent frames, naming commit, content and machine, to the player folder; the harness reads it
@@ -53,7 +54,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 
 
 ## Next
-Task 5 is in code. Open: a profile from the owner's play, asked on drive-calls/2026-12-11-play-profile (dert shelf), sent through dert's Drop page and read by the lead with harness profile, the last of task 5's shown-by; then task 6, close out.
+Awaiting the owner: a profile from the owner's play, asked on drive-calls/2026-12-11-play-profile (dert shelf), sent through dert's Drop page and read by the lead with harness profile, the last of task 5's shown-by; then task 6, close out.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

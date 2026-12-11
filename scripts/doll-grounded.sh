@@ -7,5 +7,5 @@ set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
-frames_watched=1
+frames_seats=("")
 frames_run doll-grounded doll-grounded 300 synced

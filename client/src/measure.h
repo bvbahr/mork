@@ -12,12 +12,14 @@
    and prints `mark measure-open`. It closes after `window_ms` and `least_frames` frames, whichever is
    later, or at `longest_ms` short of its frames, and prints
 
-     window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes;
-       gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks at open, <resident>/<meshed>/<chunks>
-       at close, <pages> live pages, <runs> runs drawn[; not whole at close][; short of <n> frames]
+     window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; view <resident>/<meshed>/<chunks>
+       chunks at open, <resident>/<meshed>/<chunks> at close, <pages> live pages, <runs> runs drawn[; not whole
+       at close][; short of <n> frames]
 
-   on one line. The live pages are every mesh page the core holds, seen or not; the runs drawn are
-   the terrain renderer's own count for the window's last frame (terrain.h), the load it drew. A
+   on one line. Memory is not in it: the blocks are frozen when they are made (D-PSG42SGCEEZ762OS),
+   not over a window, so every visit, measured or not, says it once as it ends (report_memory). The
+   live pages are every mesh page the core holds, seen or not; the runs drawn are the terrain
+   renderer's own count for the window's last frame (terrain.h), the load it drew. A
    view never whole within `longest_ms` of the camera's arrival closes it unopened:
      window: none, the view was not whole in <ms> ms; view <resident>/<meshed>/<chunks> chunks
    Its close ends the visit (window_main.c), and the scripts read a short or unopened window as a

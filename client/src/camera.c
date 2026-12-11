@@ -141,11 +141,19 @@ bool camera_on_player(Camera *camera, const MorkPlayer *player, float eye_height
     return true;
 }
 
+void camera_path_keep(CameraPath *path, bool kept, uint64_t now_ms)
+{
+    if (path->kept && !kept) {
+        path->since_ms = now_ms;
+    }
+    path->kept = kept;
+}
+
 bool camera_path_step(CameraPath *path, uint64_t now_ms, Camera *camera, int32_t *ended)
 {
     *ended = -1;
     uint32_t at = path->at;
-    if (!path->started || path->done) {
+    if (!path->started || path->done || path->kept) {
         return place(path, at, at, 0, camera);
     }
     uint64_t elapsed = now_ms - path->since_ms;

@@ -8,6 +8,7 @@
   "camera": {
     "near_m": 0.05,
     "travel_ms": 2500,
+    "check_settle_frames": 120,
     "viewpoints": [
       { "name": "near", "eye_m": [2, 11, -4], "target_m": [12, 4, 6], "hold_ms": 1500 },
       { "name": "far", "eye_m": [-4, 18, -4], "target_m": [16, 8, 16], "hold_ms": 1500 },

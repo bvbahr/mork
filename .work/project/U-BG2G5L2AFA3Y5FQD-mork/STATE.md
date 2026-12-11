@@ -348,3 +348,17 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: main green at a18a0709 (CI 48685072022, linux and windows), which holds test-shape step 6's merge
 - 2026-12-11 drive: merged fix/review-35 (review-fix merge, not counted; merge 0 of 3 since the review at a18a0709); check 34 s, suite 86 s. Night's PLAN:179 bench cite (F2) and night STATE's Next and hand line (F10) go with task/check's merge
 - 2026-12-11 drive: task/roof-phase merged at c26fbc9b, merge 1 of 3 since the review at a18a0709
+- 2026-12-11 drive: task/avatar-measure U-PCDQYMJ3HGXCWKRQ started (avatar task 7); cave-fog shots in, sheet being checked
+- 2026-12-11 drive: task/digest-gate merged at 3a204e30, merge 2 of 3 since the review at a18a0709; cave-fog gated on drive-calls/2026-12-11-cave-fog; two flakes filed
+- 2026-12-11 drive: slice/test-shape step 6 merged at 418ca3fd, merge 3 of 3 since the review at a18a0709 (overarching review due)
+- 2026-12-11 review 36: overarching review of 49fa6f2b..6fba6059 (0 Must, 5 Should, 4 Nit; review-overarching-2026-12-11b.md); finding 1 goes to task/suite-stamp, the rest to fix/review-36; no measured suite run exists between review 35's and suite-stamp's first on the measuring host
+- 2026-12-11 drive: fix/review-36 merged (findings 1 in part, 3, 4, 5, 6, 8; review 35's finding 7); test passed unmeasured (92 s); the owner's calls (findings 7, 9) and the suite's budget on drive-calls/2026-12-11-review-36
+- 2026-12-11 drive: task/suite-stamp merged: mise run suite-measure runs the suite on the measuring host; first counted run 131 s of 120
+- 2026-12-11 owner (sheet review-36, rerank-route): direct (D-DIFJIZBEBYFBX2NZ). The pending ranks of D-WBK5FRXWG7ZVCJJW, D-GFA2WEPZTFD5MWA7, D-NBONQOCRU2UWE2FN and D-6APLHSJFZUOZ2F3A are the next overarching review's to apply
+- 2026-12-11 drive: task/suite-stamp closed: the suite's budget is 151 s on the measuring host (owner, measure-then-set), a counted run at 131 s; review-36's other answers applied (D-MCHY structural, D-DIFJ, D-CBCY's edit bursts)
+- 2026-12-11 drive: task/avatar-measure merged: eight animated players within every frame budget on the reference machine; held on the owner's frames question
+- 2026-12-11 drive: task/shot-out closed: mise run shot's default lands in the checkout's own folder
+- 2026-12-11 drive: owner (sheet cave-fog, fog): darken; task/cave-fog (branch worktree-agent-a8c79324f38503c08, f8238315) resumes once task/check merges, as both edit terrain.c, actors_render.c, bundle-run.sh and glow.sh
+- 2026-12-11 drive: owner's scenario-breaches answers applied: test-shape released, with task/join-split, task/terrain-spike and task/first-frame under it
+- 2026-12-11 drive: task/avatar-measure closed: eight animated players within every frame budget, the owner accepting the frames' gaps; slice/avatar held on the feel, in play later
+- 2026-12-11 drive: task/check merged: the night's light judged on the GPU; finalize next

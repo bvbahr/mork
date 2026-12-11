@@ -5,6 +5,8 @@
 // The calls are the C API's, and C passes raw pointers.
 #![allow(unsafe_code)]
 
+mod common;
+
 use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::MaybeUninit;
@@ -24,14 +26,14 @@ use mork_capi::{
     mork_core_actor_despawn, mork_core_actor_kinds, mork_core_actor_mesh, mork_core_actor_set_head_yaw,
     mork_core_actor_set_motion, mork_core_actor_spawn, mork_core_actor_start_attack, mork_core_actor_start_flinch,
     mork_core_actors_pump, mork_core_actors_view, mork_core_aim, mork_core_cache_folder, mork_core_check_digest,
-    mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
-    mork_core_content_release, mork_core_content_seed, mork_core_decline_join, mork_core_disconnect,
-    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_known_servers,
-    mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui,
-    mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin,
-    mork_core_session_end, mork_core_session_footprint, mork_core_shutdown, mork_core_timing_line,
-    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_want_chunk,
-    mork_position_moved, mork_position_to,
+    mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
+    mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_decline_join,
+    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
+    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
+    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_footprint, mork_core_shutdown,
+    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_recent_frames, mork_core_recent_heap,
@@ -43,8 +45,7 @@ use mork_core::actors::stamp::{STAMP_FILE, Stamp};
 use mork_core::actors::table::{MorkActorHandle, MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, MorkRemoteEasing,
-    SharedContent,
+    CacheNotes, ClientContent, ContentCache, ContentOrigin, Local, MAX_DRAWN_ACTORS, MorkProfiling, SharedContent,
 };
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
@@ -53,12 +54,14 @@ use mork_core::net::MorkFailure;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY};
 use mork_core::protocol::Message;
-use mork_core::replica::MorkViewDistance;
+use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_test_support::Scratch;
 use mork_test_support::wall::{HANG_GUARD, HangGuard};
 use tokio::runtime::{Builder, Runtime};
+
+use crate::common::{CHECK_PIXELS, config, content_folder};
 
 /// What an out-param holds before a call, to see whether the call wrote it.
 const SENTINEL: usize = 0x05e4_71e1;
@@ -73,21 +76,6 @@ fn text_of(text: &[c_char]) -> String {
 /// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
     MorkAnnouncement::of_this_build(shared())
-}
-
-/// The test content pack under the local files every set has (common.libsonnet), which the core's
-/// mechanisms are tested on.
-fn content_folder() -> std::path::PathBuf {
-    mork_test_support::content::compiled("test")
-}
-
-/// The player of the tests that join no server: a key in the target's temporary folder, made by
-/// the first run and read by the next, which no pin is ever written beside.
-fn idle_player() -> &'static CStr {
-    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
-        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-idle-player")).expect("no NUL in a path")
-    });
-    &FOLDER
 }
 
 /// A player of their own for a test that joins a server: a key, and the pins it is asked to
@@ -105,32 +93,10 @@ impl Player {
     }
 }
 
-/// The content cache of the cores of the tests: a folder in the target's temporary folder, which
-/// the tests' processes share, as the cache is made to be shared.
-fn idle_cache() -> &'static CStr {
-    static FOLDER: std::sync::LazyLock<CString> = std::sync::LazyLock::new(|| {
-        CString::new(concat!(env!("CARGO_TARGET_TMPDIR"), "/c_api-cache")).expect("no NUL in a path")
-    });
-    &FOLDER
-}
-
-fn config() -> MorkConfig {
-    let client = ClientContent::load(&content_folder()).expect("the test content loads");
-    MorkConfig {
-        api_digest: MORK_API_DIGEST,
-        net_threads: 1,
-        worker_threads: 1,
-        link_latency_ms: 0,
-        link_loss_permille: 0,
-        link_seed: 0,
-        crash_log_path: null(),
-        player_dir: idle_player().as_ptr(),
-        cache_dir: idle_cache().as_ptr(),
-        remote_easing: MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200 },
-        pump: client.pump,
-        profiling: client.profiling,
-        content_cache_entries: client.content_cache_entries,
-    }
+/// Has the core agree this test's digest, as a client does first: the calls that take or fill a
+/// struct the header lays out and take no handle are refused until it has (`digest_gate.rs`).
+fn agree() {
+    assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok, "the test's digest is the core's");
 }
 
 /// The test content's shared content, loaded once.
@@ -170,6 +136,7 @@ impl Drop for Block {
 }
 
 fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
+    agree();
     let mut footprint = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     // SAFETY: the config and the out-param are valid.
     match unsafe { mork_core_footprint(config, &raw mut footprint) } {
@@ -183,6 +150,7 @@ fn footprint(config: &MorkConfig) -> Result<MorkFootprint, MorkResult> {
 
 /// `mork_core_init` with whatever the caller says: the handle comes back with the result.
 fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *mut MorkCore) {
+    agree();
     let mut core = SENTINEL as *mut MorkCore;
     // SAFETY: the block, where there is one, is a live allocation of `len` bytes; the config is
     // valid or null, and a null `why` asks for no reason.
@@ -197,6 +165,7 @@ fn init(block: *mut u8, len: usize, config: *const MorkConfig) -> (MorkResult, *
 /// `mork_core_init` as `player`, and the reason it gives, into a buffer of stale bytes that only
 /// what the core writes ends: its handle comes back with the result.
 fn init_explained(block: &Block, player: &Player) -> (MorkResult, *mut MorkCore, String) {
+    agree();
     let config = MorkConfig { player_dir: player.dir.as_ptr(), ..config() };
     let mut core = SENTINEL as *mut MorkCore;
     let mut why = [b'?'.cast_signed(); 1024];
@@ -321,11 +290,6 @@ fn the_api_gives_an_error_for_what_it_cannot_run_and_allows_one_core_at_a_time()
         ("no block", init(null_mut(), 0, &config()), MorkResult::BadBlock),
         ("a block too small", init(first.0, 8, &config()), MorkResult::BadBlock),
         ("no config", init(first.0, first.1.size(), null()), MorkResult::BadArgument),
-        (
-            "another API digest",
-            init(first.0, first.1.size(), &MorkConfig { api_digest: MORK_API_DIGEST.wrapping_add(1), ..config() }),
-            MorkResult::DigestMismatch,
-        ),
     ] {
         assert_eq!(result, expected, "{what}");
         assert!(core.is_null(), "{what} leaves no handle");
@@ -858,6 +822,83 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
+/// What `mork_core_check_light` writes, or its error, for which it writes nothing.
+fn check_light(
+    core: *mut MorkCore,
+    frame: Option<&MorkLightFrame>,
+    samples: *const MorkLightSample,
+    count: u32,
+) -> Result<MorkLightCheck, MorkResult> {
+    let unwritten = MorkLightCheck { settled: 7, judged: 7, worst: 7.0, ..MorkLightCheck::default() };
+    let mut out = unwritten;
+    let frame = frame.map_or(null(), std::ptr::from_ref);
+    // SAFETY: the handle is live or one the API gives an error for, the frame a reference or null,
+    // `samples` valid for `count` or null, and `out` valid for a write.
+    match unsafe { mork_core_check_light(core, frame, samples, count, &raw mut out) } {
+        MorkResult::Ok => Ok(out),
+        error => {
+            assert_eq!(out, unwritten, "an error writes nothing");
+            Err(error)
+        }
+    }
+}
+
+/// The never-darker check judges only what the core was started to check and only while a
+/// connected session's world is held, refusing what is no pixel of a picture; its judging
+/// (core/src/replica/check.rs) is the replica's tests', and every shot's in the shot suite.
+#[test]
+fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
+    let server = StubServer::start();
+    let announcement = announcement();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+    let session = Block::of(&session_footprint(core, Some(&SPEC), Some(&announcement)).expect("accepted"));
+    let pixel = MorkLightSample { brightness: 1.0, seen: [0.0, 0.0, 1.0] };
+    let pixels = [pixel; CHECK_PIXELS as usize + 1];
+    let frame = MorkLightFrame::default();
+    assert_eq!(check_light(null_mut(), Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no core");
+    assert_eq!(check_light(core, Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadState), "no session");
+    server.join(core);
+    // SAFETY: the handle is live, the block valid for its length, the spec a reference.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size(), &SPEC) }, MorkResult::Ok);
+    assert_eq!(pump(core), MorkResult::Ok);
+
+    assert_eq!(check_light(core, None, pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no frame");
+    assert_eq!(check_light(core, Some(&frame), null(), 1), Err(MorkResult::BadArgument), "no pixels");
+    // SAFETY: the handle is live, and a null `out` is refused before it is written.
+    let no_out = unsafe { mork_core_check_light(core, &raw const frame, pixels.as_ptr(), 1, null_mut()) };
+    assert_eq!(no_out, MorkResult::BadArgument);
+    let past = check_light(core, Some(&frame), pixels.as_ptr(), CHECK_PIXELS + 1);
+    assert_eq!(past, Err(MorkResult::BadArgument), "more pixels than it was started for");
+    let unreadable = |sample: MorkLightSample| check_light(core, Some(&frame), &raw const sample, 1);
+    assert_eq!(unreadable(MorkLightSample { brightness: -0.1, ..pixel }), Err(MorkResult::BadArgument));
+    assert_eq!(unreadable(MorkLightSample { seen: [f32::NAN, 0.0, 0.0], ..pixel }), Err(MorkResult::BadArgument));
+    let far = MorkLightSample { seen: [0.0, 0.0, f32::from(u16::MAX)], ..pixel };
+    assert_eq!(unreadable(far), Err(MorkResult::BadArgument), "past the view distance");
+
+    // SAFETY: the handle is live; the view is valid until the next pump.
+    let view = unsafe { &*mork_core_view(core) };
+    let drawn = MorkLightFrame { settle_epoch: view.settle_epoch, clock_tick: view.clock_tick, ..frame };
+    let none = check_light(core, Some(&drawn), null(), 0).expect("no pixels is a picture of none");
+    assert_eq!((none.settled, none.judged), (view.settled, 0));
+    let moved = MorkLightFrame { settle_epoch: view.settle_epoch + 1, ..drawn };
+    assert_eq!(check_light(core, Some(&moved), pixels.as_ptr(), 1).map(|out| out.settled), Ok(0), "another epoch");
+
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    assert_eq!(check_light(core, Some(&drawn), pixels.as_ptr(), 1), Err(MorkResult::BadState));
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    let unchecked = MorkConfig { player_dir: player.dir.as_ptr(), check_pixels: 0, ..config() };
+    let unchecked_block = Block::of(&footprint(&unchecked).expect("the config is accepted"));
+    let (result, core) = init(unchecked_block.0, unchecked_block.1.size(), &raw const unchecked);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(check_light(core, Some(&frame), null(), 0), Err(MorkResult::BadArgument), "not started to check");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
 #[test]
 fn connect_leaves_the_session_to_the_client() {
     let server = StubServer::start();
@@ -1208,14 +1249,25 @@ fn the_digest_check_takes_only_this_cores_digest() {
     }
 }
 
+/// A core started for checks holds the check's storage in its process block (D-PSG42SGCEEZ762OS), a full
+/// picture's samples and the oracle; one started for none holds none of it.
 #[test]
-fn the_footprint_tells_a_digest_mismatch_from_a_bad_config() {
+fn the_footprint_counts_the_checks_storage_in_the_process_block() {
+    let unchecked = footprint(&MorkConfig { check_pixels: 0, check_light_exponent: 0.0, ..config() })
+        .expect("a core that runs no check needs no curve");
+    let full_picture = 1280 * 720;
+    let checked = footprint(&MorkConfig { check_pixels: full_picture, ..config() }).expect("the config is accepted");
+    assert_eq!(checked.bytes, unchecked.bytes + LightCheck::bytes(full_picture));
+    let samples = full_picture as usize * size_of::<MorkLightSample>();
+    assert!(LightCheck::bytes(full_picture) > samples, "the samples' order and the oracle besides");
+}
+
+#[test]
+fn the_footprint_gives_an_error_for_a_bad_config() {
     assert!(footprint(&config()).is_ok());
-    assert_eq!(
-        footprint(&MorkConfig { api_digest: !MORK_API_DIGEST, ..config() }).err(),
-        Some(MorkResult::DigestMismatch)
-    );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
+    let no_curve = MorkConfig { check_light_exponent: 0.0, ..config() };
+    assert_eq!(footprint(&no_curve).err(), Some(MorkResult::BadArgument), "a check by no light curve");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }
@@ -1800,6 +1852,7 @@ fn a_load_without_an_asset_folder_holds_the_content_and_no_kinds() {
 #[test]
 fn the_settings_are_loaded_or_explained() {
     let load = |dir: &CString| {
+        agree();
         let mut settings = MaybeUninit::<MorkSettings>::zeroed();
         let mut why = [b'?'.cast_signed(); 256];
         why[255] = 0;
@@ -2049,6 +2102,7 @@ fn the_ui_mod_is_handed_over_into_the_clients_memory_on_success_only() {
         script: &mut [u8],
         capacity: usize,
     ) -> MorkResult {
+        agree();
         let mut why = [b'?'.cast_signed(); 256];
         why[255] = 0;
         // SAFETY: the strings are NUL-terminated, the buffers valid for at least the lengths given.
@@ -2221,6 +2275,7 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
 
 #[test]
 fn a_position_moves_across_chunks_through_the_c_api() {
+    agree();
     let at = MorkPosition { chunk: [0, 0, 0], offset: [7.5, 0.0, 0.25] };
     let mut out = MorkPosition { chunk: [9; 3], offset: [1.0; 3] };
     // SAFETY: the pointers are references.

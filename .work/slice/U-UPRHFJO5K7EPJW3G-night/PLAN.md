@@ -102,7 +102,7 @@ Changes:
   changed slots copied; the fragment stages sample each slot's grid (the brighter of the front voxel and the blend; a
   coarse face its pooled cell) and combine sources channel by channel; actors drawn by their actor light and the
   grids, their shares as shading; `ActorLightContent`'s doc rewritten.
-- `scripts/`: a night shot run with a watched player carrying the glowstick (`frames_watched`).
+- `scripts/`: a night shot run with a watched player carrying the glowstick (`frames_seats`).
 - The demo: `client-manual.md` on the shelf says night falls about 11 minutes after the server starts and the
   glowstick is wielded from spawn.
 Holds: by day, a glowstick adds light only where it is brighter than the sky, channel by channel; actors in a cave are
@@ -147,9 +147,9 @@ Changes:
   settled frame only, by an oracle computed afresh from the replica (neighbourhoods and grids flooded again, beams
   walked), each point against the curve of `perceived`, skipping edge points, with a named tolerance.
 - The shot suite runs the check over every viewpoint, by day, by night, with and without the glowstick; a darker
-  pixel fails the run with its voxel; a shot that does not settle within `CHECK_SETTLE_FRAMES` fails as such.
+  pixel fails the run with its voxel; a shot that does not settle within `camera.check_settle_frames` fails as such.
 - D-DN5S2O3ILYK6OQWP's consequence ("until a GPU check returns") is the lead's to update; B-3KNEWSGNVUHM32VD closes.
-Shown by: the check passing on every shot in CI's GPU job; a test that a shader made darker on purpose fails it, one
+Shown by: the check passing on every sky and glow shot in CI's scenarios, drawn in software, and on the reference machine's GPU; a test that a shader made darker on purpose fails it, one
 for terrain and one for actors; an edit and a carrier's move between drawing and readback giving `unsettled`; the counts (samples, lit, skipped, worst) in each shot's log.
 Perf: the check runs only in check runs; the standing frame run unchanged. Its own time per shot is stated.
 

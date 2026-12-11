@@ -5,6 +5,7 @@
 
 #include "camera.h"
 #include "carried.h"
+#include "light_check.h"
 #include "sky.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
@@ -59,10 +60,10 @@ typedef struct ActorsRenderer {
 bool actors_render_supported(void);
 
 /* Uploads every kind's mesh and makes room for `capacity` actors of at most `row_floats` palette
-   floats each, lit and fogged as `view` says. False, after saying why on stderr, when the core
-   gives an error or the GPU refuses. */
+   floats each, lit and fogged as `view` says, and drawn as `check` says for the light check. False,
+   after saying why on stderr, when the core gives an error or the GPU refuses. */
 bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capacity, uint32_t row_floats,
-                        const MorkViewSettings *view);
+                        const MorkViewSettings *view, LightCheckShading check);
 void actors_render_shutdown(ActorsRenderer *renderer);
 
 /* Copies the view's palette rows and placements to the GPU, before the frame's draws of them. They

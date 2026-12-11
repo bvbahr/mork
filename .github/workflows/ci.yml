@@ -87,7 +87,7 @@ jobs:
         run: mise run check
       # MORK_CI holds the suite to its CI budget, which counts every step it runs but the
       # software-drawn ones, which a runner's speed swings most (scripts/test.sh); the whole suite's
-      # budget is judged on the build host (AGENTS.md, Drive).
+      # budget is judged on the measuring host (AGENTS.md, Drive).
       - name: Test
         id: test
         run: mise run test
@@ -121,14 +121,17 @@ jobs:
       # The scenarios the suite leaves out, drawn for their shots on what the suite built and
       # unpacked: the doll standing as another player beside blocks of known size, the standing
       # viewpoints (the open sky and the cave among them) in a world started at noon and in one
-      # started at midnight, and an unlit tunnel deep in fog then, the actors trial's crowd at 30
+      # started at midnight, and an unlit tunnel deep in fog then, a player standing at night with a
+      # glowstick and without, each of those judged by the never-darker check, and that check
+      # failing the terrain and the actors darkened on purpose (scripts/darkened.sh), the actors
+      # trial's crowd at 30
       # actors, enough for a shot (its rungs run on the reference machine; under the software
       # renderer its measured window may close short, which a software run reports and does not
       # judge), three players' dolls looking up, level and down, scripted walkers standing,
       # strafing, walking, backing, jumping and running as a second client sees them, and two
       # players' dolls striking as they break and place beside one standing by, and a player's own
       # doll seen from its eyes, looking ahead and down, walking, breaking and placing. A failed draw
-      # fails the job. The step is the named run outside the suite and its 120 s (D-4DCUEZRCVRYPM5K4):
+      # fails the job. The step is the named run outside the suite and its 151 s (D-4DCUEZRCVRYPM5K4):
       # the drawn scenarios do not fit the suite's budget, so they stay here; B-ZMJ5UBTQ43G7MLIE adds
       # the frame scenario. Under the software renderer frames.sh judges no refresh, but its check
       # that the GPU timed all but 5% of the frames holds: the doll close up, the tighter case since
@@ -140,6 +143,10 @@ jobs:
           mise exec -- scripts/sky.sh night
           mise exec -- scripts/sky.sh day-enclosed
           mise exec -- scripts/sky.sh night-enclosed
+          mise exec -- scripts/glow.sh glow
+          mise exec -- scripts/glow.sh glow-unlit
+          mise exec -- scripts/darkened.sh terrain
+          mise exec -- scripts/darkened.sh actors
           mise exec -- scripts/crowd.sh 30
           mise exec -- scripts/pitch.sh
           mise exec -- scripts/walkers.sh

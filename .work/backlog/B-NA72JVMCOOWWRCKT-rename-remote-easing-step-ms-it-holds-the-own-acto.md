@@ -6,6 +6,3 @@ created: 2026-12-11
 
 ## Why
 content's remote_easing.step_ms also holds the own actor's rise seen from its eyes, the one case that is not remote (review 32, finding 6). From task/step-ease (U-A6JUQW4VHHAANC7Q).
-
-## Notes
-TODO

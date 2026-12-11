@@ -281,6 +281,8 @@ pub struct MorkViewSettings {
     pub actor_sky_below_share: f32,
     pub actor_sky_above_share: f32,
     pub travel_ms: u32,
+    /// The frames a check run's shot may wait at its viewpoint for a settled view.
+    pub check_settle_frames: u32,
     pub viewpoint_count: u32,
     pub viewpoints: [MorkViewpoint; MORK_MAX_VIEWPOINTS],
     /// 1 when the last viewpoint is measured, over `measure`; 0, and `measure` all zero, when none is.
@@ -331,6 +333,7 @@ impl MorkViewSettings {
             actor_sky_below_share: content.actor_light.sky_below,
             actor_sky_above_share: content.actor_light.sky_above,
             travel_ms: content.camera.travel_ms,
+            check_settle_frames: content.camera.check_settle_frames,
             viewpoint_count: u32::try_from(content.camera.viewpoints.len())
                 .expect("the content check bounded the viewpoints"),
             viewpoints,

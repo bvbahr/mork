@@ -222,9 +222,10 @@ pub fn judged(plan: &Plan, parts: &[Part], read: impl Fn(Part) -> Result<String,
     let mut judged = Judged::default();
     for &part in parts {
         let log = read(part)?;
-        match part {
-            Part::World => judged.world(plan, &world_figures(&log)?)?,
-            Part::FrameUnsynced | Part::UiScreen => judged.drawn(plan, part, &Logs::read(&log)?)?,
+        if part.drawn() {
+            judged.drawn(plan, part, &Logs::read(&log)?)?;
+        } else {
+            judged.world(plan, &world_figures(&log)?)?;
         }
     }
     Ok(judged)
@@ -392,7 +393,8 @@ pub mod tests {
                              "each_phase": true},
                             {"kpi": "world.steady", "limit_kbit": 256, "ref": "D", "figures": ["walk.steady"]}],
                 "scenarios": {"world": ["world.tick", "world.missed_ticks", "world.steady", "join"],
-                              "frame-unsynced": ["gpu.p99", "gpu-memory", "join"], "ui-screen": ["gpu.p99"]}}"#,
+                              "frame-unsynced": ["gpu.p99", "gpu-memory", "join"], "frame-players": ["gpu.p99"],
+                              "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"]}}"#,
         )
         .unwrap()
     }

@@ -21,15 +21,19 @@ typedef struct WorldTarget {
     sg_view colour_texture;
     sg_sampler sampler;
     sg_pipeline blit;
+    /* In a check run, the second colour the world's pipelines write (light_check.h); else none. */
+    sg_image check;
+    sg_view check_attachment;
 } WorldTarget;
 
 /* Whether the graphics backend in use is one the world has shaders for. */
 bool world_target_supported(void);
 
-/* False, after saying why on stderr, when the GPU refuses the target or its blit. */
-bool world_target_init(WorldTarget *target, int width, int height);
+/* With the check's target too when `checked`. False, after saying why on stderr, when the GPU
+   refuses the target or its blit. */
+bool world_target_init(WorldTarget *target, int width, int height, bool checked);
 
-/* Begins the world's pass, cleared to `sky`; the caller ends it. */
+/* Begins the world's pass, cleared to `sky`, and the check's target to no surface; the caller ends it. */
 void world_target_begin(const WorldTarget *target, sg_color sky);
 
 /* Inside a pass on the window `window_width` by `window_height`: the world, as large as it fits

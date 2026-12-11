@@ -51,10 +51,6 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
 {
     uint64_t cpu_ns = 0;
     bool cpu = measure->cpu_known && process_cpu_ns(&cpu_ns) && cpu_ns >= measure->cpu_ns;
-    uint64_t resident = 0;
-    bool resident_known = resident_bytes(&resident);
-    uint64_t gpu_memory = 0;
-    bool gpu_memory_known = gpu_memory_bytes(&gpu_memory);
     double seconds = (double)elapsed_ns / (double)NANOS_PER_SECOND;
     printf("window: %" PRIu64 " frames over %" PRIu64 " ms, %.1f fps; ", measure->frames, elapsed_ns / NANOS_PER_MILLI,
            seconds > 0.0 ? (double)measure->frames / seconds : 0.0);
@@ -62,16 +58,6 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
         printf("process cpu %" PRIu64 " ms; ", (cpu_ns - measure->cpu_ns) / NANOS_PER_MILLI);
     } else {
         printf("process cpu unknown; ");
-    }
-    if (resident_known) {
-        printf("resident %" PRIu64 " bytes; ", resident);
-    } else {
-        printf("resident unknown; ");
-    }
-    if (gpu_memory_known) {
-        printf("gpu memory %" PRIu64 " bytes; ", gpu_memory);
-    } else {
-        printf("gpu memory unknown; ");
     }
     printf("view %" PRIu32 "/%" PRIu32 "/%" PRIu32 " chunks at open, %" PRIu32 "/%" PRIu32 "/%" PRIu32
            " at close, %" PRIu32 " live pages, %" PRIu32 " runs drawn",

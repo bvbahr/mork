@@ -3,9 +3,10 @@
 # wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
 # the budget holds depends on where the suite runs:
 # - Off CI, the run carries a stamp, and only a measured run has its time judged against
-#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on the build host, where
-#   the cycle it keeps lean runs (AGENTS.md, Drive): at each overarching review and each milestone
-#   measure, the lead runs `mise run test --measured` there, bare.
+#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on the measuring host, a
+#   quiet machine apart from the build host, whose load would void the run (D-P3OJF4OCK3VFPXCE): at
+#   each overarching review and each milestone measure, the lead runs `mise run test --measured`
+#   there, bare, through `mise run suite-measure` on the build host (suite-measure.sh).
 #   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
 #   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
 #   file names it. A measured run takes that lock itself, as deploy's measurements take the target's, so
@@ -47,7 +48,7 @@ case "${1-}:$#" in
 esac
 measure_lock=${MORK_MEASURE_LOCK:-}
 if [ "${MORK_CI:-0}" = 1 ]; then
-    [ "$measured" = no ] || die "a run on CI is not measured; --measured is for the build host"
+    [ "$measured" = no ] || die "a run on CI is not measured; --measured is for the measuring host"
 elif [ "$measured" = yes ]; then
     [ -n "$measure_lock" ] || die "a measured run takes the lock MORK_MEASURE_LOCK names in the host's mise config, which names none"
     # Assigned first, so that a harness that did not build fails the script rather than answer.
@@ -171,7 +172,7 @@ step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 
 if [ "${MORK_CI:-0}" = 1 ]; then
-    echo "the suite took $budget_spent s of the $whole_budget s it is held to on the build host"
+    echo "the suite took $budget_spent s of the $whole_budget s it is held to on the measuring host"
     budget_hold "the suite but its drawn steps" "$budget_spent_undrawn" \
         "${CI_TEST_BUDGET_SECONDS:?CI_TEST_BUDGET_SECONDS is set in mise.toml}"
     # The shared world's tests, each against its target, which is in seconds of CI's runner.
