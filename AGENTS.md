@@ -27,7 +27,7 @@ two copies of it that drift apart (owner, 2026-12-08).
 - roles: Opus subagents design; code is written by the coder model and every review (unit and design reviews, verify
   passes, the check of a recommendation to the owner, the overarching review) is done by the review model, both models
   the host's `CLAUDE.local.md` sets, through pi started in the branch's worktree (or the repo top) so the owner can
-  watch and step in. A review runs with `--tools read,grep,find,ls`. Those tools cannot run git, so the brief carries what git
+  watch and step in. A review runs with `--tools read,grep,find,ls,report`, read-only apart from reporting its progress. Those tools cannot run git, so the brief carries what git
   would say (the diff, the log, the files changed), and names the review's output: findings for a review, a verdict per
   finding for a verify, a verdict per recommendation for a check before the owner's sheet. A unit review's brief also
   carries its dispatched CI run's test times (Adding a test, item 5) and the diff of `server/tests/servers.txt`, and asks
