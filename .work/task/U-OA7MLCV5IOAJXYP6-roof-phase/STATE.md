@@ -27,13 +27,16 @@ Another branch edits D-CBCY4M2MH23FPM7A and trials.json for world.generation, st
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-One measured `scenarios` run on the reference machine (`mise run deploy U-OA7MLCV5IOAJXYP6 scenarios`), its roof figures and verdict into Evidence.
+The criteria hold for the roof (Evidence); the lead's review, then finalize. The judged run failed on the shared world's join, which this branch does not touch, and a whole `scenarios` run breaks on frame-unsynced's `resident` (Harvest), so neither run passed as a whole.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Release run on the build host (gpc21), `build.sh linux --bundle` then `world.sh --ignored --exact scenario::world`: the test passed in 124 s with no check failed; void as a measurement (others 30.1 % of the CPU), as the build host's runs are. Roof figures, against world.burst's 8,000 and world.steady's 256 kbit/s: `roof.clean.burst` 561, `roof.lossy.burst` 460, `roof.clean.steady` 86, `roof.lossy.steady` 84; each roof phase's ticks within the each-phase budgets: tick CPU p95 847 and 831 µs (219 and 238 ticks), no load overrun or missed tick, generation work p99 120 and 139 µs. The clean link's client applied 8,193 deltas for 8,193 edits and fetched no column again; the client settled 3.05 s (clean) and 3.16 s (lossy) after the first voxel.
 - The suite's roof tests in debug: both pass (clean burst 429, steady 85; lossy burst 436, steady 84 kbit/s; settled 3.04 and 3.20 s). Their checks still assert: with the clean link's delta check planted off by one, the test panicked naming `roof.clean: the client applied 8193 deltas for 8193 edits`; the tick budget is `Checks::tick_budget` over the server's run, as the crowd's and viewer's.
 - `env -u MORK_OUT mise run check` passes (35 s of 60); `mise run test` passes, 811 Rust tests passed and 7 skipped, the suite 104 s of 120.
+- Reference machine, at 253be133 (clean, release bundle, powersave, on AC):
+  - `mise run deploy U-OA7MLCV5IOAJXYP6 scenarios`: every part valid (others 0.4 %, 0.8 % and 1.2 % of the CPU), and the world part's roof figures the same as below (clean burst 606, steady 86; lossy burst 481, steady 84 kbit/s; tick CPU p95 4,735 and 4,415 µs; no overrun or missed tick). The judge broke on another part before any verdict: `frame-unsynced's logs give no resident`, as the whole-visit client prints no `window:` line, which the `resident` KPI is read from. Stored as broken, 20261211T074749Z-scenarios; the other worker's two runs at dbf2cd9a broke alike (20261211T073327Z, 20261211T074106Z).
+  - So the roof was judged by `mise run deploy U-OA7MLCV5IOAJXYP6 scenario-world`, the smallest run that holds it: valid (others 0.0 % of the CPU over the run, 0.6 % before it), judged, report.json in `$MORK_OUT/deploy/U-OA7MLCV5IOAJXYP6-253be13385/scenario-world/run/`. The roof's figures held: world.burst `roof.clean.burst` 608 and `roof.lossy.burst` 452 of 8,000 kbit/s; world.steady `roof.clean.steady` 85 and `roof.lossy.steady` 84 of 256 kbit/s; world.tick `roof.clean.tick.cpu.p95` 4,863 and `roof.lossy` 4,479 µs of 8,000 (224 and 247 ticks); world.load_overruns and world.missed_ticks 0 in both; world.generation 695 and 887 µs of 8,000. The run failed on one figure outside the roof: `join`, `viewer.join_to_playable` 5.39 s over 5 s, which the shared world's viewer gives before the roof's servers start; the other worker's runs at dbf2cd9a read 5.38 and 5.43 s there too.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -42,7 +45,13 @@ One measured `scenarios` run on the reference machine (`mise run deploy U-OA7MLC
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: done, the roof's four rates and its ticks judged in the measured world scenario on the reference machine, all within budget (burst 452 to 608 of 8,000, steady 84 to 86 of 256 kbit/s). Gap: the roof's tick CPU p95 is 4.5 to 4.9 ms of the 8 ms budget there, under the laying desk's doubled edits a tick (`support::LAYING_DESK_FACTOR`), the most of any phase but the desk's own (7.1 ms); watched by the daily run, no backlog item, as it holds.
+- [ ] backlog: `scenarios` cannot be judged on main: `frame-unsynced`'s `resident` (and `gpu-memory`) are read from the client's `window:` line (tools/harness/src/trial/logs.rs, `Kpi::Resident`), which a whole-visit frame-unsynced run does not print; every whole run so far broke there (20261211T073327Z, 074106Z, 074749Z). A defect on main from test-shape's step 6 (the review's "frame-unsynced judges resident, gpu-memory"); the lead's to file or fix.
+- [ ] backlog: `join` breaks on the reference machine, `viewer.join_to_playable` 5.38 to 5.51 s against 5 s in all four world runs today (this branch's two, the other worker's two), the viewer joining among the seven-player crowd; the owner's call whether the scenario's join or the budget is wrong (D-CBCY4M2MH23FPM7A says a slice that finds a join number wrong proposes a change).
+- [ ] decision: the roof's figures are named by its phase (`roof.<link>.burst`, `.steady`), as every scenario figure is (`<phase>.<figure>`), not `world.roof.<link>.*`; the slice's PLAN (risks) and STATE (Harvest) name the old ones and call the rates unjudged, the lead's to update on main.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
+- 2026-12-11 253be133: the roof a phase of `scenario::world` and of its suite tests; trials.json's world.burst and world.steady hold its four rates
+- 2026-12-11 measured on the reference machine: `scenarios` broke on frame-unsynced's resident (not the roof's); `scenario-world` judged the roof within every budget, the run failed on the shared world's join
