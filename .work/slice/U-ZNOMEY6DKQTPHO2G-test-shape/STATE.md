@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-10
+awaiting: owner
 success_criteria:
   - 'A structural decision, planned, designed and reviewed before any code changes, and accepted by the owner, says: what the correctness suite may assert (no wall-clock bound but hang guards and lower bounds on timers the code owns), where and how performance is judged (shared scenarios measured on the reference machine, recorded per D-RD4M4XKIL3AKTVZI and compared run to run), and the rule for adding a test (extend a shared scenario first; a new one names why it could not)'
   - 'DESIGN.md inventories every wall-clock or host-timed assertion in the suite (server/tests and elsewhere) and gives each its fate: a deterministic proxy in the suite (counts, simulated time, CPU time), a measure in a shared scenario, or removal with the reason; the code then matches that inventory and rg finds no wall-clock assertion left in the suite outside its hang guards and its lower bounds on timers the code owns'
@@ -68,6 +69,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
+Awaiting the owner: the join and system.max breaches on drive-calls/2026-12-11-scenario-breaches (dert shelf), then the anchor pin and the timer. The lead also ticks step 3's clauses as their CI run and release bundle come, without lifting the hold.
 Step 3 waits on two clauses, the lead's to tick: its comparison on the first CI run on main that shows the change against kept test times, its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout. Step 6 waits on:
 - the owner's answer on `join` (`viewer.join_to_playable` 5.43 to 5.56 s against 5 s in every run) and `system.max` (terrain-upload 3,368 µs in one frame of the first run, 1,850 to 2,720 µs since), asked on drive-calls/2026-12-11-scenario-breaches;
 - then a run within every budget, pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run);
@@ -221,3 +223,4 @@ The walk's stalls are no longer failed anywhere: the suite's check is gone, and 
 - 2026-12-11 the runs' breaks fixed: memory said once at each visit's end; the walk's stalls a measured figure held to none; a count in steps; GPU memory that sums to nothing unknown; logs-hold reads trial reports alone. main merged (task/roof-phase; the roof judged as `roof.<link>.burst|steady` in scenario::world). Two runs on the reference machine at cef9da99, judged failed on `join` alone and recorded, not pinned (Evidence). gpc21 (not judged, no lock): `env -u MORK_OUT mise run check` passes (27 s of 60); `mise run test` passes, the suite 87 s of 120, rust tests 33 s, 812 passed and 7 skipped, 211.6 test-seconds, crowd 21.5 s, viewer 10.8 s
 - 2026-12-11 pi's review of the branch (0 Must) fixed at the coordinator's rulings: the walk's stalls reported and compared, judged by no budget, and D-4CXQJOFPTWSCCYRH left as it was; a resident the client could not read breaks the instrument; logs-hold skips the held folder's own report however it is spelled; every drawn visit fails without the memory line the harness reads; a compare refused names the report's schema; the memory's why in measure.h alone; PLAN step 6's Done-when settled. One run on the reference machine at d57773d0 (Evidence). gpc21 (not judged, no lock): `env -u MORK_OUT mise run check` passes (36 s of 60); `mise run test` passes, the suite 86 s of 120, rust tests 31 s, 812 passed and 7 skipped, 200.6 test-seconds, crowd 21.6 s, viewer 8.4 s
 - 2026-12-11 step 6's fixes merged at 418ca3fd after pi review (0 Must, 7 Should, all fixed; stalls reported not judged, resident unknown breaks the instrument, logs-hold by folder, the exit line checked on every drawn visit); test 813 passed, 103 s of 120 at load 41; latest run 20261211T085812Z failed on join alone; walk stalls → B-T3QKKNJTFWB4FWHF, GPU memory → B-FOYAMUIRWG6ZJ7LT
+- 2026-12-11 drive: held on the owner's breaches answer; step 6 is merged
