@@ -130,13 +130,17 @@ frames_shoot() {
     frames_viewpoints=$run_dir/$1-viewpoints
     frames_shoot_seconds=$2
     frames_shoot_last=$run_dir/$1.png
-    frames_shoot_seen=(--viewpoint-shots "$frames_viewpoints")
-    [ "${frames_eyes:-0}" != 1 ] || frames_shoot_seen=(--eyes "$run_dir/$1-eyes.png")
+    frames_shoot_eyes=$run_dir/$1-eyes.png
     shift 2
     rm -rf -- "$frames_viewpoints"
-    mkdir -p "$frames_viewpoints"
+    if [ "${frames_eyes:-0}" = 1 ]; then
+        frames_shots_arguments=(--eyes "$frames_shoot_eyes")
+    else
+        mkdir -p "$frames_viewpoints"
+        frames_shots_arguments=(--viewpoint-shots "$frames_viewpoints")
+    fi
     window_client "$frames_client_log" "$frames_shoot_seconds" --ui-clicks trust --shot "$frames_shoot_last" \
-        "${frames_shoot_seen[@]}" "$@"
+        "${frames_shots_arguments[@]}" "$@"
 }
 
 # Ticks a seated player asks for: more than any run lasts, as it is stopped, not ended.
@@ -151,12 +155,19 @@ frames_seat() {
     frames_seated="$frames_seated $player_pid"
 }
 
-# frames_seats_held: fails, saying why, unless every player frames_seat seated is still playing: one who left
-# before the last shot is missing from it.
-frames_seats_held() {
+# frames_seats_playing: whether every player frames_seat seated is still playing: one who left before the last
+# shot is missing from it, and from the frames measured after it left.
+frames_seats_playing() {
     for frames_seated_pid in $frames_seated; do
-        kill -0 "$frames_seated_pid" 2> /dev/null || frames_fail "a seated player left before the shots were taken"
+        kill -0 "$frames_seated_pid" 2> /dev/null || return 1
     done
+}
+
+frames_seats_left_why="a seated player left before the shots were taken"
+
+# frames_seats_held: fails, saying why, unless every player frames_seat seated is still playing.
+frames_seats_held() {
+    frames_seats_playing || frames_fail "$frames_seats_left_why"
 }
 
 # frames_held: fails, saying why, unless the client of the last frames_shoot shot a viewpoint and shot
@@ -215,6 +226,12 @@ frames_run() {
         echo "the client outlived its guard of $frames_guard s; does content's measure outlast MAX_MEASURE_MS, or its visit.timeout_ms $frames_guard_base_seconds s?" >&2
     elif [ "$frames_status" -eq 124 ]; then
         echo "the client outlived its guard of $frames_guard s; is content's visit.timeout_ms longer than $frames_guard_base_seconds s?" >&2
+    fi
+    # A seat that left fails the run as its client would, so that the verdict on the measurement still
+    # comes first (frames_judge).
+    if ! frames_seats_playing; then
+        echo "$frames_seats_left_why" >&2
+        [ "$frames_status" -ne 0 ] || frames_status=1
     fi
     for frames_seated_pid in $frames_seated; do
         kill "$frames_seated_pid" 2> /dev/null || true

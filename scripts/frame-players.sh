@@ -5,7 +5,9 @@
 # Each reads the frame over a whole visit of the standing frame's ticks: `players` from the frame-players set's one
 # viewpoint, which frames all eight dolls, the windowed client's own drawn whole as a camera path draws it; `eyes`
 # from the eighth player's eyes on the frame-eyes set, looking down at its own body as it builds, so that the frame
-# holds the own body's fill. Neither waits on the refresh: their work is what is judged (frames.sh).
+# holds the own body's fill. Neither waits on the refresh: their work is what is judged (frames.sh). Neither judges
+# the join, as frame-unsynced does: the windowed client joins as the seven seats load the same world on the same
+# machine, so its join measures their load as much as its own.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -14,8 +16,9 @@ shopt -s inherit_errexit
 # A walk is 0.3 of the way, the doll's walk gait's pace (walkers.sh); one that goes somewhere turns as it goes, so
 # that it goes round within 1.4 m of its seat, short of the next one 2 m off. The builders build at the roof ahead
 # of them at differing beats, placing more often than they break, so that what they stack stays within their reach
-# (first-person.sh's placer), each about once a second: a strike lasts about half of that, and the chunks an edit
-# touches are meshed again before the next, so that the view comes whole, as the run's marks wait for it to.
+# (first-person.sh's placer): at 20 ticks a second the quickest builds about 1.6 times a second and the slowest about
+# 1.3, so that the chunks an edit touches are meshed again before the next, and the view comes whole, as the run's
+# marks wait for it to.
 frames_seats=(
     "--hold forward,turn-left --pace 0.3"
     "--hold right,turn-left --pace 0.3"

@@ -66,7 +66,8 @@ pub enum Part {
     FrameUnsynced,
     /// The eight players a server is sized for, all in view (frame-players.sh players).
     FramePlayers,
-    /// The eight players, seen from the eyes of one looking down at its own body (frame-players.sh eyes).
+    /// The eight players' world seen from the eyes of one looking down, only its own body in view
+    /// (frame-players.sh eyes).
     FrameEyes,
     /// The UI held on a screen (ui-screen.sh).
     UiScreen,

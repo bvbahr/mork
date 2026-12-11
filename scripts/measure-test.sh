@@ -148,7 +148,8 @@ frames_judged() {
     # It exits with its verdict, so it runs in a shell of its own, unmeasured, whose $0 is in scripts/
     # for env.sh to find the checkout by.
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' bash -euc \
+    frames_eyes=${frames_judged_eyes:-0} MORK_DISPLAY=$frames_judged_display TEST_OTHERS_PERCENT=7 MORK_MEASURE_LOCK='' \
+        bash -euc \
         '. "$1/scripts/env.sh"; . "$here/scripts/frames.sh"
         eval "harness_real() $(declare -f harness | tail -n +2)"
         harness() { [ "$1" = stamp-end ] || harness_real "$@"; }
@@ -209,6 +210,17 @@ frames_judged 1 "a frame run that shot no viewpoint" "$work/counts.stamp" \
     "$work/frames-unshot.log" 0 "the client shot no viewpoint" doll-grounded ""
 frames_judged 1 "a frame run that shot a viewpoint after its session ended" "$work/counts.stamp" \
     "$work/frames-ended.log" 0 "a viewpoint was shot after the session ended" doll-grounded ""
+# A run from the eyes (frames_eyes=1) shoots no viewpoint, and passes on its one shot from the eyes, taken while
+# its session held; it fails when that shot is missing, or was taken once its session ended.
+eyes_shot="shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before"
+{ cat "$work/frames-unshot.log"; echo "$eyes_shot, session held"; } > "$work/frames-eyes-held.log"
+{ cat "$work/frames-unshot.log"; echo "$eyes_shot, session ended"; } > "$work/frames-eyes-ended.log"
+frames_judged_eyes=1 frames_judged 0 "a run from the eyes shot while its session held" "$work/counts.stamp" \
+    "$work/frames-eyes-held.log" 0 "window: 1200 frames" doll-grounded ""
+frames_judged_eyes=1 frames_judged 1 "a run from the eyes that shot nothing" "$work/counts.stamp" \
+    "$work/frames-unshot.log" 0 "the client did not shoot from its eyes while its session held" doll-grounded ""
+frames_judged_eyes=1 frames_judged 1 "a run from the eyes shot after its session ended" "$work/counts.stamp" \
+    "$work/frames-eyes-ended.log" 0 "the client did not shoot from its eyes while its session held" doll-grounded ""
 # Evidence drawn by llvmpipe is refused on a named display as a measurement is, and is not off one,
 # where a software renderer is what was asked for.
 frames_judged 2 "an evidence frame run drawn by llvmpipe on a named display" "$work/llvmpipe.stamp" \
