@@ -129,15 +129,14 @@ fn crowd_member(table: &mut Table<'_>, rigs: &Rigs<'_>, n: u32) -> MorkActorHand
     handle
 }
 
-/// `count` of the crowd spread over a new table of `capacity`, every `capacity / count`th slot holding one and the
-/// slots between left free, which a table fills lowest first.
-fn spread_crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32, capacity: u32) -> Vec<MorkActorHandle> {
+/// Spawns `count` of the crowd spread over a new table of `capacity`, every `capacity / count`th slot holding one and
+/// the slots between left free, which a table fills lowest first.
+fn spread_crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32, capacity: u32) {
     let stride = capacity / count;
-    let mut crowd = Vec::new();
     let mut between = Vec::new();
     for slot in 0..count * stride {
         if slot.is_multiple_of(stride) {
-            crowd.push(crowd_member(table, rigs, slot / stride));
+            crowd_member(table, rigs, slot / stride);
         } else {
             between.push(table.spawn(rigs, 0, slot, FAR, 0.0).expect("room"));
         }
@@ -145,7 +144,6 @@ fn spread_crowd(table: &mut Table<'_>, rigs: &Rigs<'_>, count: u32, capacity: u3
     for handle in between {
         table.despawn(handle).expect("a live actor");
     }
-    crowd
 }
 
 #[test]
@@ -652,7 +650,8 @@ fn a_pump_and_the_calls_between_pumps_allocate_nothing() {
 }
 
 /// What a pump costs the thread's CPU, of one crowd in a table of its own size and spread over a large table, so the
-/// two figures differ by what the table's size adds. A local figure, judged nowhere:
+/// two figures differ by the pump's walk over every slot: about 2 us at 1024 slots on the build host, too little to
+/// keep a list of the live for, as the client sizes its table to its crowd. A local figure, judged nowhere:
 /// `cargo test --release -p mork-core --test actor_table -- --ignored --exact pump_cost`.
 #[test]
 #[ignore = "a measurement, run by name"]
