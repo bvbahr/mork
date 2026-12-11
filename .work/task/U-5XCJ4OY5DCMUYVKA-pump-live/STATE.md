@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -59,11 +59,13 @@ Review, then finalize: the lead closes criterion 1 as measured and rejected and 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: the pump's walk over every slot was measured on the build host (`pump_cost`): about 2.1 us p50 at 1024 slots for 32 actors. Not changed: the client sizes its table to its crowd, so the walk is a few passes over a full table, microseconds of a 3 ms share, and a live list would cost a second index for no gain there. Not done: a reading on the reference machine, which was busy and has nothing of this unit's to judge. Gap: actors-pump's worst frame there (3.3 to 4.9 ms at 192 to 256 actors, against 3 ms) stands; it is B-3FGUTOQCAHMLI2S6's question (noted there) and slice/limits' backlog line.
-- [ ] learning: the actor pump's walk over its capacity is microseconds (about 2 us for 1024 slots and the base kinds on the build host) and the client's table is sized to its crowd, so the walk never explained actors-pump's milliseconds; read: when actors-pump goes over its share, or a live list for the actor table is proposed; refs core/tests/actor_table.rs#pump_cost.
+- [x] perf (in the closing commit): the pump's walk over every slot was measured on the build host (`pump_cost`): about 2.1 us p50 at 1024 slots for 32 actors. Not changed: the client sizes its table to its crowd, so the walk is a few passes over a full table, microseconds of a 3 ms share, and a live list would cost a second index for no gain there. Not done: a reading on the reference machine, which was busy and has nothing of this unit's to judge. Gap: actors-pump's worst frame there (3.3 to 4.9 ms at 192 to 256 actors, against 3 ms) stands; it is B-3FGUTOQCAHMLI2S6's question (noted there) and slice/limits' backlog line.
+- [x] learning (L-3BRX7IV4VTFUCQIC): the actor pump's walk over its capacity is microseconds (about 2 us for 1024 slots and the base kinds on the build host) and the client's table is sized to its crowd, so the walk never explained actors-pump's milliseconds; read: when actors-pump goes over its share, or a live list for the actor table is proposed; refs core/tests/actor_table.rs#pump_cost.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the rows' test and the bench committed and read on the walk over every slot; the live walk in their place
 - 2026-12-11 review (pi, M1/M2): the live list dropped, criterion 1 measured and rejected; the test, the bench and the learning stay; the re-read noted on B-3FGUTOQCAHMLI2S6
+- 2026-12-11 merged to main (branch CI 48825900448, its check rerun after a cold-fetch overrun; check and the suite at the merge, 106 s of 151); criterion 1 closed as measured and rejected
+- 2026-12-11 phase execute → finalize
