@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -38,9 +39,7 @@ The owner, on the terrain-cull sheet's fog-horizon question (2026-12-11): soften
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held for the owner's look at the shots (drive-calls/2026-12-11-fog-soften), which the lead puts on a sheet: whether the softened end reads right, and whether `fog.to_sky` 0.5 is the stretch. Then finalize.
+Awaiting the owner's look: drive-calls/2026-12-11-fog-soften on the shelf (look: ship at 0.5, longer or shorter; crown: backlog or leave). Then the lead applies the stretch if changed, files the crown item if asked, records the harvest and closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -72,3 +71,4 @@ Held for the owner's look at the shots (drive-calls/2026-12-11-fog-soften), whic
 - 2026-12-11 the base's frame run on the reference machine (88cc3781); fog's last stretch turns to the sky's colour, `fog.to_sky` 0.5
 - 2026-12-11 the change's frame run on the reference machine; shots on the shelf, held for the owner's look
 - 2026-12-11 pi's review through the lead: no Must; the Shoulds and Nits fixed, the decision, the learning and slice/night's DESIGN amended
+- 2026-12-11 merged to main (branch CI 48838851125; check and the suite at the merge, 94 s of 151); held for the owner's look
