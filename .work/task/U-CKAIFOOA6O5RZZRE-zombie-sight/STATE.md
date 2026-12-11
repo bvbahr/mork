@@ -26,21 +26,26 @@ Out: PLAN.md task 1 steps 4-8 (server light inputs, mobs table, hunt, desk reque
 - Pure core only; no server behavior added; `OpacityBox::walk` and beam tests stay untouched.
 
 ## Next
-Step 3: Perception in core (`ActorBox` per-voxel light read, `Flood::flood_blocks`, and pure perception function + tests).
+Ready for review and CI (steps 1-3 complete; server half comes in a later unit).
 
 ## Evidence
 - Step 1 (Content, commit `85885574`): `mise run check` clean (29 s); `mise run test` passed (870 Rust tests, 8 doc tests, 1461 C checks, 43 content sets compiled and validated).
   - `core/src/content/actors/tests.rs`: `sight_and_hunt_bounds_and_thresholds_are_validated`, `sight_range_table_scales_from_threshold_to_full_light`, `base_and_test_sets_load_with_zombie_and_hunter`.
   - `core/src/content/server.rs`: `mob_spawns_are_validated_and_ordered_by_key`.
-- Step 2 (Line of sight): `mise run check` clean (58 s); `mise run test` passed (871 Rust tests, 8 doc tests, 1461 C checks).
+- Step 2 (Line of sight, commit `637c52b5`): `mise run check` clean (58 s); `mise run test` passed (871 Rust tests, 8 doc tests, 1461 C checks).
   - `core/src/world/cone.rs`: `line_of_sight_clear` over `Walk::new(from, to).clear(frame, opaque)`; `OpacityBox::walk` and existing beam tests untouched.
   - `core/src/world/cone/tests.rs`: `line_of_sight_clear_agrees_with_beam_light_at_on_cases_ends_and_ties`.
+- Step 3 (Perception in core): `mise run check` clean (30 s); `mise run test` passed (884 Rust tests, 8 doc tests, 1461 C checks linux + asan, 597/600 UI checks).
+  - `core/src/world/light.rs`: `ActorBox::begin_from`, `flood_world`, `voxel_light`, `flood_carried`.
+  - `core/src/world/perception.rs`: `BodyLight` (365-byte packed nibbles), `Viewer`, `Verdict`, `perceive`.
+  - `core/src/world/perception/tests.rs`: 13 tests covering every PLAN 1.3 case (threshold & below, per-voxel range, out-of-sight cull without light, opaque wall hidden, unheld chunk walk, unavailable box chunk/tops & above-world-top lit, own & other carrier lights, beam lit/blocked, lit-hidden vs dark-visible, FOV-edge straddle, noon full range, base night open/overhang/cave, candle vs glowstick).
 
 ## Harvest
-- [ ] perf: pure-core steps 1-2 (content schemas, `SightRanges` table built at load, `line_of_sight_clear` sharing `Walk`); full tick performance is measured in the server half of task 1.
+- [ ] perf: pure-core half of task 1 (steps 1-3) adds no tick-path allocations: `SightRanges` is built once at load, `BodyLight` packs 729 nibbles into 365 bytes with no heap allocation, `ActorBox::begin_from`/`flood_carried` reuse existing buffers, and `Viewer::in_range_and_fov` culls out-of-sight targets before light is computed; full tick performance is measured in the server half of task 1 (`scenario-world`).
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 step 1 (content): added sight/hunt, seen_from_level/seen_range_at_threshold, SightRanges/SightTable, world.mobs, zombie_1 and test hunter; check and test green
 - 2026-12-11 step 2 (line of sight): added line_of_sight_clear in world::cone over Walk, verified against Beam::light_at; check and test green
+- 2026-12-11 step 3 (perception in core): added ActorBox multi-source carried flood and per-voxel reads, BodyLight, Viewer, Verdict, perceive and 13 module tests; check and test green

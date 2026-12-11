@@ -1,0 +1,501 @@
+use super::*;
+use crate::content::ConeContent;
+use crate::content::tests_support::{test_block, test_shared};
+use crate::world::block::AIR;
+use crate::world::coords::{AREA, MAX_Y};
+use crate::world::light::NO_TOP;
+
+const OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
+const PITCH_DARK: SkyLevels = SkyLevels { level: 0, floor: 0 };
+const NOON_SKY: SkyLevels = SkyLevels { level: MAX_LIGHT, floor: 0 };
+const BASE_NIGHT: SkyLevels = SkyLevels { level: 4, floor: 2 };
+const TEST_NIGHT: SkyLevels = SkyLevels { level: 2, floor: 0 };
+
+/// A viewer at world metres `[x, y, z]` facing `yaw` with `fov` degrees and `ranges`.
+fn viewer_at(metres: [f32; 3], yaw: u16, fov: f32, ranges: SightRanges) -> Viewer {
+    let origin = MorkPosition { chunk: [0, 0, 0], offset: [0.0; 3] };
+    Viewer { eye: origin.moved(metres).expect("in world"), yaw, field_of_view_deg: fov, ranges }
+}
+
+/// A single-voxel body at `v`.
+fn unit_body(v: VoxelPos) -> Body {
+    Body { low: v, high: v }
+}
+
+/// World-space metres of voxel `v`'s centre.
+fn voxel_centre_m(v: VoxelPos) -> [f32; 3] {
+    [(v.x as f32 + 0.5) * VOXEL_METRES, (v.y as f32 + 0.5) * VOXEL_METRES, (v.z as f32 + 0.5) * VOXEL_METRES]
+}
+
+/// Runs `perceive` in a world where every chunk and column is held, blocks come from `block_at`,
+/// and column tops are `tops`.
+#[allow(clippy::too_many_arguments)]
+fn run_world(
+    viewer: &Viewer,
+    body: Body,
+    sky: SkyLevels,
+    point_lights: &[(VoxelPos, u8)],
+    beams: &[Beam],
+    tops: &ColumnTops,
+    block_at: impl Fn(VoxelPos) -> MorkBlockId,
+) -> (Verdict, BodyLight) {
+    let table = test_shared().table();
+    let block_at = &block_at;
+    let mut actor_box = ActorBox::new();
+    let mut out = BodyLight::empty(body);
+    let verdict = perceive(
+        viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        sky,
+        point_lights,
+        beams,
+        |_, dst| {
+            *dst = *tops;
+            true
+        },
+        |chunk| Some(move |i| block_at(chunk.voxel(i))),
+        |v| table.opaque(block_at(v)),
+    );
+    (verdict, out)
+}
+
+#[test]
+fn lit_at_threshold_is_seen_within_scaled_range_and_below_threshold_is_never_seen() {
+    let ranges = SightRanges::new(12.0, 4, 0.4); // range(4) = 4.8 m
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+
+    // At exactly threshold (level 4): seen within s * R (4.7 m), dark just beyond (4.9 m).
+    let near = viewer_at([centre[0], centre[1], centre[2] - 4.7], 0, 120.0, ranges);
+    let (v, light) = run_world(&near, body, PITCH_DARK, &[(target, 4)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(light.level(target), 4);
+
+    let far = viewer_at([centre[0], centre[1], centre[2] - 4.9], 0, 120.0, ranges);
+    let (v, light) = run_world(&far, body, PITCH_DARK, &[(target, 4)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Dark);
+    assert_eq!(light.lit_count(4), 1);
+
+    // One level below threshold (level 3): not seen at ANY distance, even distance 0.
+    for dist in [0.0, 0.5, 2.0] {
+        let at = viewer_at([centre[0], centre[1], centre[2] - dist], 0, 360.0, ranges);
+        let (v, light) = run_world(&at, body, PITCH_DARK, &[(target, 3)], &[], &OPEN_TOPS, |_| AIR);
+        assert_eq!(v, Verdict::Dark, "level 3 at distance {dist} must not be seen");
+        assert_eq!(light.level(target), 3);
+        assert_eq!(light.lit_count(4), 0);
+    }
+}
+
+#[test]
+fn each_voxel_level_decides_its_own_range() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+
+    for level in [4u8, 5, 8, 12, MAX_LIGHT] {
+        let r = ranges.range_m(level);
+        let inside = viewer_at([centre[0], centre[1], centre[2] - (r - 0.05)], 0, 360.0, ranges);
+        let (v, _) = run_world(&inside, body, PITCH_DARK, &[(target, level)], &[], &OPEN_TOPS, |_| AIR);
+        assert_eq!(v, Verdict::Seen, "level {level} should be seen inside {r} m");
+
+        let outside = viewer_at([centre[0], centre[1], centre[2] - (r + 0.05)], 0, 360.0, ranges);
+        let (v, _) = run_world(&outside, body, PITCH_DARK, &[(target, level)], &[], &OPEN_TOPS, |_| AIR);
+        let expected = if level == MAX_LIGHT { Verdict::OutOfSight } else { Verdict::Dark };
+        assert_eq!(v, expected, "level {level} should not be seen beyond {r} m");
+    }
+}
+
+#[test]
+fn beyond_full_range_or_outside_fov_is_out_of_sight_without_computing_light() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    let table = test_shared().table();
+
+    let assert_culls_without_light = |viewer: &Viewer, label: &str| {
+        let mut actor_box = ActorBox::new();
+        let mut out = BodyLight::empty(body);
+        let called = std::cell::Cell::new(false);
+        let v = perceive(
+            viewer,
+            body,
+            &mut actor_box,
+            &mut out,
+            &table,
+            NOON_SKY,
+            &[],
+            &[],
+            |_, _| {
+                called.set(true);
+                false
+            },
+            |_| -> Option<fn(usize) -> MorkBlockId> {
+                called.set(true);
+                None
+            },
+            |_| false,
+        );
+        assert_eq!(v, Verdict::OutOfSight, "{label}");
+        assert!(!called.get(), "{label}: light inputs must not be queried when out of sight");
+    };
+
+    // Beyond full range (12.1 m > 12.0 m), facing target.
+    let too_far = viewer_at([centre[0], centre[1], centre[2] - 12.1], 0, 120.0, ranges);
+    assert_culls_without_light(&too_far, "beyond full range");
+
+    // Within range (5 m), facing directly away (+z when target is at -z).
+    let behind = viewer_at([centre[0], centre[1], centre[2] + 5.0], 0, 120.0, ranges);
+    assert_culls_without_light(&behind, "behind viewer");
+
+    // Just outside 120° FOV (65° off +z).
+    let angle = 65.0_f32.to_radians();
+    let off_side =
+        viewer_at([centre[0] - 5.0 * angle.sin(), centre[1], centre[2] - 5.0 * angle.cos()], 0, 120.0, ranges);
+    assert_culls_without_light(&off_side, "outside 120 deg FOV");
+}
+
+#[test]
+fn behind_opaque_voxel_is_hidden_with_light_computed() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let stone = test_block("stone");
+    let target = VoxelPos::new(0, 10, 10);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    let viewer = viewer_at([centre[0], centre[1], centre[2] - 4.0], 0, 120.0, ranges);
+
+    let (v, light) = run_world(&viewer, body, NOON_SKY, &[], &[], &OPEN_TOPS, |p| {
+        if p == VoxelPos::new(0, 10, 6) { stone } else { AIR }
+    });
+    assert_eq!(v, Verdict::Hidden);
+    assert_eq!(light.level(target), MAX_LIGHT, "light was computed before line of sight");
+    assert_eq!(light.lit_count(4), 1);
+}
+
+#[test]
+fn walk_into_unheld_chunk_is_blocked() {
+    let ranges = SightRanges::new(24.0, 4, 0.4);
+    let target = VoxelPos::new(40, 10, 0); // chunk x = 2
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    // Viewer 20 m away along -x (x = 0, chunk x = 0), looking +x (quarter turn).
+    let quarter = u16::try_from(crate::movement::YAW_STEPS / 4).expect("quarter turn");
+    let viewer = viewer_at([centre[0] - 20.0, centre[1], centre[2]], quarter, 120.0, ranges);
+    let table = test_shared().table();
+    let mut actor_box = ActorBox::new();
+    let mut out = BodyLight::empty(body);
+    // Chunk (0, 0, 0) is outside target's ActorBox (origin x = 26 -> chunks 1..=4), so target's
+    // light box is fully held, while the walk starts in unheld chunk (0, 0, 0).
+    let unheld = ChunkPos::new(0, 0, 0);
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |_, dst| {
+            *dst = OPEN_TOPS;
+            true
+        },
+        |chunk| (chunk != unheld).then_some(|_| AIR),
+        |p| p.chunk() == unheld,
+    );
+    assert_eq!(v, Verdict::Hidden, "walk entering an unheld chunk is blocked");
+    assert_eq!(out.level(target), MAX_LIGHT);
+}
+
+#[test]
+fn unheld_in_world_box_chunk_is_unavailable_and_box_above_world_top_is_lit() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let table = test_shared().table();
+
+    // Missing in-world chunk of the box -> Unavailable.
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    let viewer = viewer_at([centre[0], centre[1], centre[2] - 4.0], 0, 120.0, ranges);
+    let mut actor_box = ActorBox::new();
+    let mut out = BodyLight::empty(body);
+    let missing_chunk = ChunkPos::new(0, 0, 0);
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |_, dst| {
+            *dst = OPEN_TOPS;
+            true
+        },
+        |chunk| (chunk != missing_chunk).then_some(|_| AIR),
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Unavailable);
+
+    // Missing column tops -> Unavailable.
+    let missing_col = ColumnPos::new(0, 0);
+    let v = perceive(
+        &viewer,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |col, dst| {
+            if col == missing_col {
+                return false;
+            }
+            *dst = OPEN_TOPS;
+            true
+        },
+        |_| Some(|_| AIR),
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Unavailable);
+
+    // Target near MAX_Y so its ActorBox extends above the world's top: out-of-world chunks are not
+    // requested, stay open from tops, and the target is lit and seen.
+    let high_target = VoxelPos::new(0, MAX_Y - 2, 0);
+    let high_body = unit_body(high_target);
+    let high_centre = voxel_centre_m(high_target);
+    let high_viewer = viewer_at([high_centre[0], high_centre[1], high_centre[2] - 4.0], 0, 120.0, ranges);
+    let mut high_out = BodyLight::empty(high_body);
+    let v = perceive(
+        &high_viewer,
+        high_body,
+        &mut actor_box,
+        &mut high_out,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |_, dst| {
+            *dst = OPEN_TOPS;
+            true
+        },
+        |chunk| {
+            assert!(chunk.in_world(), "chunks above MAX_Y must not be requested");
+            Some(|_| AIR)
+        },
+        |_| false,
+    );
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(high_out.level(high_target), MAX_LIGHT);
+}
+
+#[test]
+fn lit_only_by_own_carried_light_or_another_carrier() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    let viewer = viewer_at([centre[0], centre[1], centre[2] - 4.0], 0, 120.0, ranges);
+
+    // Dark with no carried light.
+    let (v, _) = run_world(&viewer, body, PITCH_DARK, &[], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Dark);
+
+    // Lit by own carried light (level 8 at target).
+    let (v, light) = run_world(&viewer, body, PITCH_DARK, &[(target, 8)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(light.level(target), 8);
+
+    // Lit only by another carrier 2 voxels away (8 - 2 = 6 >= 4).
+    let other = VoxelPos::new(2, 10, 0);
+    let (v, light) = run_world(&viewer, body, PITCH_DARK, &[(other, 8)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(light.level(target), 6);
+
+    // Multi-source flood takes the maximum of both carriers.
+    let close = VoxelPos::new(-1, 10, 0);
+    let (_, both) = run_world(&viewer, body, PITCH_DARK, &[(other, 8), (close, 9)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(both.level(target), 8, "max(8 - 2, 9 - 1) = 8");
+}
+
+#[test]
+fn lit_by_a_beam_and_dark_when_beam_is_blocked() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let stone = test_block("stone");
+    let target = VoxelPos::new(0, 10, 10);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    let viewer = viewer_at([centre[0], centre[1], centre[2] - 4.0], 0, 120.0, ranges);
+
+    // Beam at (0, 10, 2) shining along +z toward target (distance 8 voxels = 4 m out of 10 m).
+    let beam_origin = MorkPosition { chunk: [0, 0, 0], offset: [0.0; 3] }
+        .moved(voxel_centre_m(VoxelPos::new(0, 10, 2)))
+        .expect("in world");
+    let cone = ConeContent { half_angle_degrees: 30, range_m: 10 };
+    let beam = Beam::new(cone, 12, &beam_origin, 0, 0);
+
+    let (v, light) = run_world(&viewer, body, PITCH_DARK, &[], &[beam], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
+    assert!(light.level(target) >= 4, "beam lights target: got {}", light.level(target));
+
+    // A wall between the beam and the target (not between viewer and target) blocks the beam.
+    let (v, light) = run_world(&viewer, body, PITCH_DARK, &[], &[beam], &OPEN_TOPS, |p| {
+        if p == VoxelPos::new(0, 10, 4) { stone } else { AIR }
+    });
+    assert_eq!(v, Verdict::Dark);
+    assert_eq!(light.level(target), 0);
+}
+
+#[test]
+fn lit_voxel_hidden_while_visible_voxel_is_dark() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let stone = test_block("stone");
+    // Two-voxel wide body: x = 0 (lit, hidden behind wall) and x = 1 (dark, visible).
+    let body = Body { low: VoxelPos::new(0, 10, 10), high: VoxelPos::new(1, 10, 10) };
+    let viewer = viewer_at([0.5, 5.25, 2.25], 0, 120.0, ranges);
+    // Wall blocks viewer -> (0, 10, 10) AND blocks the point light from reaching (1, 10, 10).
+    let wall = |p: VoxelPos| {
+        let between_viewer_and_lit = p == VoxelPos::new(0, 10, 8);
+        // Enclose (1, 10, 10) from the x=0 side and far sides except the viewer side (-z) so
+        // light at (0, 10, 10) of level 4 drops below 4 before reaching (1, 10, 10).
+        // Even simpler: point light level 4 at (0, 10, 10) gives level 4 at (0, 10, 10) and
+        // level 3 at (1, 10, 10), which is below threshold 4!
+        if between_viewer_and_lit { stone } else { AIR }
+    };
+    let (v, light) = run_world(&viewer, body, PITCH_DARK, &[(VoxelPos::new(0, 10, 10), 4)], &[], &OPEN_TOPS, wall);
+    assert_eq!(light.level(VoxelPos::new(0, 10, 10)), 4, "hidden voxel is lit");
+    assert_eq!(light.level(VoxelPos::new(1, 10, 10)), 3, "visible voxel is below threshold");
+    assert_eq!(v, Verdict::Hidden);
+}
+
+#[test]
+fn target_straddling_fov_edge_dark_inside_and_lit_outside_is_not_seen() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    // Viewer at (0, 5.25, 0) facing +z with 90° FOV (half-angle 45°, so x <= z is inside FOV).
+    let viewer = viewer_at([0.0, 5.25, 0.0], 0, 90.0, ranges);
+    // Body spans x = 3..=4 at z = 4 (centres x = 1.75 m inside FOV and x = 2.25 m outside FOV, z = 2.25 m).
+    // Wait: at z = 2.25 m, x = 1.75 m is 37.9° (inside 45°), x = 2.75 m (voxel x = 5) is 50.7° (outside 45°).
+    // Use body x = 3..=5 at z = 4: x=3 (1.75 m, 37.9° in FOV), x=4 (2.25 m, 45°), x=5 (2.75 m, 50.7° out of FOV).
+    // Place level 4 light at (5, 10, 4): (5, 10, 4) has level 4 (outside FOV), (4, 10, 4) has level 3, (3, 10, 4) has level 2.
+    let body = Body { low: VoxelPos::new(3, 10, 4), high: VoxelPos::new(5, 10, 4) };
+    let lit_outside = VoxelPos::new(5, 10, 4);
+    let (v, light) = run_world(&viewer, body, PITCH_DARK, &[(lit_outside, 4)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(light.level(lit_outside), 4);
+    assert_eq!(light.level(VoxelPos::new(4, 10, 4)), 3);
+    assert_eq!(light.level(VoxelPos::new(3, 10, 4)), 2);
+    assert_eq!(v, Verdict::Dark, "lit voxel is outside FOV while voxels inside FOV are dark");
+}
+
+#[test]
+fn noon_sky_over_open_ground_is_seen_at_full_range() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+
+    let inside = viewer_at([centre[0], centre[1], centre[2] - 11.9], 0, 120.0, ranges);
+    let (v, light) = run_world(&inside, body, NOON_SKY, &[], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(light.level(target), MAX_LIGHT);
+
+    let outside = viewer_at([centre[0], centre[1], centre[2] - 12.1], 0, 120.0, ranges);
+    let (v, _) = run_world(&outside, body, NOON_SKY, &[], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::OutOfSight);
+}
+
+#[test]
+fn base_night_open_overhang_and_cave() {
+    let ranges = SightRanges::new(12.0, 4, 0.4); // at moon level 4: range = 4.8 m
+    let stone = test_block("stone");
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+
+    // Open ground: sky 15 -> perceived 4 -> seen within 4.8 m, dark beyond.
+    let near = viewer_at([centre[0], centre[1], centre[2] - 4.7], 0, 120.0, ranges);
+    let (v, light) = run_world(&near, body, BASE_NIGHT, &[], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Seen);
+    assert_eq!(light.level(target), 4);
+
+    let far = viewer_at([centre[0], centre[1], centre[2] - 5.0], 0, 120.0, ranges);
+    let (v, _) = run_world(&far, body, BASE_NIGHT, &[], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v, Verdict::Dark);
+
+    // Under an overhang (roof at y = 14 over x = -2..=2, z = -2..=2): sky light reaches indirectly
+    // at < 15 -> scaled to <= 3, floored at 2 -> below threshold 4, so dark even at 1 m.
+    let roof = |p: VoxelPos| {
+        if p.y == 14 && (-2..=2).contains(&p.x) && (-2..=2).contains(&p.z) { stone } else { AIR }
+    };
+    let roof = &roof;
+    let mut roof_tops = OPEN_TOPS;
+    for z in -2..=2 {
+        for x in -2..=2 {
+            let v = VoxelPos::new(x, 14, z);
+            if v.chunk().x == 0 && v.chunk().z == 0 {
+                roof_tops[v.column_index()] = 14;
+            }
+        }
+    }
+    let close = viewer_at([centre[0], centre[1], centre[2] - 1.0], 0, 120.0, ranges);
+    let table = test_shared().table();
+    let mut actor_box = ActorBox::new();
+    let mut out = BodyLight::empty(body);
+    let v = perceive(
+        &close,
+        body,
+        &mut actor_box,
+        &mut out,
+        &table,
+        BASE_NIGHT,
+        &[],
+        &[],
+        |col, dst| {
+            *dst = if col == ColumnPos::new(0, 0) { roof_tops } else { OPEN_TOPS };
+            true
+        },
+        |chunk| Some(move |i| roof(chunk.voxel(i))),
+        |p| table.opaque(roof(p)),
+    );
+    assert_eq!(v, Verdict::Dark, "under an overhang at base night is below threshold");
+    assert!(out.level(target) >= 2 && out.level(target) < 4, "floored at 2, below 4: got {}", out.level(target));
+
+    // Sealed cave (solid roof everywhere at y = 20): no sky light reaches -> perceived 0 -> dark.
+    let cave_tops = [20; AREA];
+    let (v, light) = run_world(&close, body, BASE_NIGHT, &[], &[], &cave_tops, |p| if p.y == 20 { stone } else { AIR });
+    assert_eq!(v, Verdict::Dark);
+    assert_eq!(light.level(target), 0);
+}
+
+#[test]
+fn brighter_carried_light_is_seen_from_further_candle_vs_glowstick() {
+    let ranges = SightRanges::new(12.0, 4, 0.4);
+    let candle_level = 5;
+    let glowstick_level = 8;
+    let candle_range = ranges.range_m(candle_level);
+    let glowstick_range = ranges.range_m(glowstick_level);
+    assert!(candle_range < glowstick_range);
+    let mid = (candle_range + glowstick_range) * 0.5;
+
+    let target = VoxelPos::new(0, 10, 0);
+    let body = unit_body(target);
+    let centre = voxel_centre_m(target);
+    let viewer = viewer_at([centre[0], centre[1], centre[2] - mid], 0, 360.0, ranges);
+
+    let (v_candle, light_candle) =
+        run_world(&viewer, body, TEST_NIGHT, &[(target, candle_level)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v_candle, Verdict::Dark, "candle at {mid} m is past {candle_range} m");
+    assert_eq!(light_candle.level(target), candle_level);
+    assert_eq!(light_candle.lit_count(4), 1);
+
+    let (v_glow, light_glow) =
+        run_world(&viewer, body, TEST_NIGHT, &[(target, glowstick_level)], &[], &OPEN_TOPS, |_| AIR);
+    assert_eq!(v_glow, Verdict::Seen, "glowstick at {mid} m is within {glowstick_range} m");
+    assert_eq!(light_glow.level(target), glowstick_level);
+}

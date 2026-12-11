@@ -15,7 +15,8 @@
 
 use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::coords::{
-    AREA, ChunkPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index, local_xyz,
+    AREA, ChunkPos, ColumnPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index,
+    local_xyz,
 };
 use crate::actors::arena::{Arena, Full};
 use crate::content::MAX_BODY_METRES;
@@ -615,6 +616,46 @@ impl<S: Store> ActorBox<S> {
         }
     }
 
+    /// Starts the box of `body` from the tops `column_tops` writes for each chunk column the box
+    /// meets, returning `false` if any column's tops are unavailable.
+    pub fn begin_from(&mut self, body: Body, mut column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool) -> bool {
+        assert!(body.fits(), "a body fits its box");
+        let origin = body.box_origin();
+        self.origin = origin;
+        let first = origin.chunk();
+        let n = ACTOR_BOX_SIDE;
+        let mut col_tops = [NO_TOP; AREA];
+        for dz in 0..ACTOR_BOX_CHUNKS_A_SIDE {
+            for dx in 0..ACTOR_BOX_CHUNKS_A_SIDE {
+                let col = ColumnPos::new(first.x + dx as i32, first.z + dz as i32);
+                if !column_tops(col, &mut col_tops) {
+                    return false;
+                }
+                let x_low = ((col.x << SHIFT) - origin.x).max(0);
+                let x_high = ((col.x << SHIFT) + EDGE as i32 - origin.x).min(n as i32);
+                let z_low = ((col.z << SHIFT) - origin.z).max(0);
+                let z_high = ((col.z << SHIFT) + EDGE as i32 - origin.z).min(n as i32);
+                for z in z_low..z_high {
+                    let lz = (origin.z + z).rem_euclid(EDGE as i32) as usize;
+                    for x in x_low..x_high {
+                        let lx = (origin.x + x).rem_euclid(EDGE as i32) as usize;
+                        self.tops[x as usize + n * z as usize] = col_tops[column_index(lx, lz)];
+                    }
+                }
+            }
+        }
+        for y in 0..n {
+            for z in 0..n {
+                let row = Flood::<ACTOR_BOX_SIDE>::index(0, y, z);
+                for x in 0..n {
+                    self.ids[row + x] = AIR;
+                    self.flood.opaque[row + x] = origin.y + y as i32 <= self.tops[x + n * z];
+                }
+            }
+        }
+        true
+    }
+
     /// Lays in the box's voxels of its chunk `n` (`box_chunk`), `block` giving the chunk's block at
     /// each voxel index.
     pub fn lay(&mut self, n: usize, block: impl Fn(usize) -> MorkBlockId, table: &MorkBlockTable) {
@@ -648,22 +689,63 @@ impl<S: Store> ActorBox<S> {
             .then(|| Flood::<ACTOR_BOX_SIDE>::index(x as usize, y as usize, z as usize))
     }
 
+    /// Lights the box by the sky and the blocks for `body` without reading out the body's voxels;
+    /// callers then read individual voxels with `voxel_light`.
+    pub fn flood_world(&mut self, table: &MorkBlockTable, body: Body) {
+        assert_eq!(body.box_origin(), self.origin, "the box is the body's");
+        self.flood.flood_all(&self.tops, self.origin.y, &self.ids, table, &mut self.sources);
+    }
+
+    /// The light at world voxel `v` from the box's last flood; `v` must lie inside the box.
+    pub fn voxel_light(&self, v: VoxelPos) -> Light {
+        let at = self.index_of(v).expect("voxel is in the box");
+        self.flood.light(at)
+    }
+
     /// Lights the box by the sky and the blocks and gives the light over the voxels of `body`, the
     /// box was begun for: exact, as every path of light to them lies in the box.
     pub fn actor_light(&mut self, table: &MorkBlockTable, body: Body) -> ActorLight {
-        assert_eq!(body.box_origin(), self.origin, "the box is the body's");
-        self.flood.flood_all(&self.tops, self.origin.y, &self.ids, table, &mut self.sources);
+        self.flood_world(table, body);
         let mut lit = ActorLight::default();
         for y in body.low.y..=body.high.y {
             for z in body.low.z..=body.high.z {
                 for x in body.low.x..=body.high.x {
-                    let v = self.index_of(VoxelPos::new(x, y, z)).expect("the body is in its box");
-                    let light = self.flood.light(v);
+                    let light = self.voxel_light(VoxelPos::new(x, y, z));
                     lit = ActorLight { sky: lit.sky.max(sky(light)), block: lit.block.max(block(light)) };
                 }
             }
         }
         lit
+    }
+
+    /// Lights the box's block channel by every carried point light `(eye, level)` in `point_lights`
+    /// that falls in an open voxel of the box, in one multi-source flood; callers read the carried
+    /// level of each voxel with `block(self.voxel_light(v))`.
+    pub fn flood_carried(&mut self, point_lights: &[(VoxelPos, u8)]) {
+        let origin = self.origin;
+        self.flood.light.fill(0);
+        self.sources.clear();
+        for &(eye, level) in point_lights {
+            if level == 0 {
+                continue;
+            }
+            let Some(v) = self.index_of(eye) else { continue };
+            if !self.flood.opaque(v) {
+                self.sources.push(v as u32);
+            }
+        }
+        self.flood.flood_blocks(&mut self.sources, |v| {
+            let v = v as usize;
+            let (x, rest) = (v % ACTOR_BOX_SIDE, v / ACTOR_BOX_SIDE);
+            let (z, y) = (rest % ACTOR_BOX_SIDE, rest / ACTOR_BOX_SIDE);
+            let world = VoxelPos::new(origin.x + x as i32, origin.y + y as i32, origin.z + z as i32);
+            point_lights
+                .iter()
+                .filter(|&&(eye, _)| eye == world)
+                .map(|&(_, level)| level.min(MAX_LIGHT))
+                .max()
+                .unwrap_or(0)
+        });
     }
 
     /// Lights the box by a point light of `level` at `eye` alone, and writes its grid, centred on
