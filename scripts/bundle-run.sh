@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements,
-# `--drawn` for the measurements that draw, `--recorded` for the ones the results store keeps. The lists below are where the runs are named; whether a
-# run measures is budget.sh's budget_run_measures' answer from them and the run's environment.
+# `--drawn` for the measurements that draw, `--recorded` for the ones the results store keeps. The
+# lists below are where the runs are named; whether a run measures is budget.sh's
+# budget_run_measures' answer from them and the run's environment.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them. That answer goes
 # into its logs first (budget_run_tell), by which deploy holds them: a run that measures must bring
 # back a complete stamp (`harness logs-hold`), one that measures nothing need not.
@@ -27,7 +28,7 @@ measurements="scenarios scenario-world frame frame-unsynced crowd dig ui-screen 
 # without either they are refused (env.sh's display_needed).
 drawn="scenarios frame frame-unsynced crowd dig ui-screen shot trial-actors trial-view"
 # The measured scenarios, which deploy.sh keeps in the results store once they are back
-# (scenarios-record.sh): the scenarios whole, and the world alone, undrawn, for a claim it answers.
+# (scenarios-store.sh): the scenarios whole, and the world alone, undrawn, for a claim it answers.
 recorded="scenarios scenario-world"
 # shellcheck disable=SC2086 # the lists are words
 case "${1:-}" in

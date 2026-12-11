@@ -42,14 +42,15 @@ two copies of it that drift apart (owner, 2026-12-08).
 - measured scenarios: the game's budgets are judged by `mise run deploy <unit> scenarios` (`scenario-world` for the
   world alone), which fails at once on any figure over its budget and keeps every run, void ones too, in the results
   store the host's config names (`MORK_SCENARIOS_STORE`), as a branch's claim unless `MORK_SCENARIOS_KIND` says main
-  or bisect, compared with the last five settled main-line runs and the pinned anchor (`harness scenarios pin`, the
-  lead's or the owner's to move). A main-line run that is flagged or failed is run again on its commit
-  (`MORK_SCENARIOS_CONFIRMS=<its id>`) before anything is filed, and only a confirmed one enters a baseline. The build
-  host's `mork-scenarios.timer` (`scripts/scenarios-daily.sh --install`) runs main daily: confirmations and void
-  retries first, then main's head unless every commit since each scenario's last valid main-line run changed only
-  `.work/` or Markdown outside `content/`; at most 4 runs a day hold the reference machine, a void one that held its
-  lock counted. A day's runs go units' claims first, then confirmations, then bisect midpoints. Budget headroom over
-  the runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
+  or bisect, compared with the last five standing main-line runs and the pinned anchor (`scripts/scenarios-store.sh
+  pin <id>`, the lead's or the owner's to move; with none pinned the daily run is held). A main-line run that is
+  flagged or failed is run again on its commit (`MORK_SCENARIOS_CONFIRMS=<its id>`) before anything is filed, and
+  only a confirmed one enters a baseline. The build host's `mork-scenarios.timer` (`scripts/scenarios-daily.sh
+  --install`) runs main daily: comparisons owed, confirmations and void retries first, then main's head unless every
+  commit since each scenario's last valid main-line run changed only `.work/` or Markdown outside `content/`; at most
+  4 runs a day hold the reference machine, a void one that held its lock counted. The order of the other runs of a
+  day is the lead's rule: units' claims first, then confirmations, then bisect midpoints. Budget headroom over the
+  runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
 - integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes

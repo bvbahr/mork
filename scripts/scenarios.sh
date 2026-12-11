@@ -8,7 +8,7 @@
 # judged by the budgets trials.json names for each part (`harness scenarios judge`), which writes
 # report.json and report.md beside the logs, and fails when a figure broke its budget. bundle-run.sh
 # runs it as `scenarios` and `scenario-world`, and deploy.sh keeps what it brings back in the results
-# store (scenarios-record.sh).
+# store (scenarios-store.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

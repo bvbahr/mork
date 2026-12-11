@@ -10,7 +10,7 @@
 # answer in them says the run measures nothing. That answer comes back in the logs (bundle-run.sh),
 # as only the run's own environment there, MORK_DEPLOY_ENV's display or software render among it,
 # decides it (budget.sh's budget_run_measures, `harness logs-hold`). The measured scenarios' logs
-# (bundle-run.sh's recorded) then go into the results store (scenarios-record.sh, which says what of
+# (bundle-run.sh's recorded) then go into the results store (scenarios-store.sh, which says what of
 # the host's config it reads).
 # It takes its locks itself, so it is run bare, never under a flock(1) of the caller's: the build
 # holds this host's measurement lock (MORK_MEASURE_LOCK, when the host names one) shared, as every
@@ -183,7 +183,7 @@ else
     # A measured scenario's logs that hold go into the results store, and a void run's (exit 3), whose
     # stamp does not hold, as void; logs that cannot be kept fail the deploy, as the run would be lost.
     if { [ "$held" -eq 0 ] || [ "$status" -eq 3 ]; } && budget_run_listed --recorded "$run"; then
-        "$here/scripts/scenarios-record.sh" "$logs" || [ "$status" -ne 0 ] || status=1
+        "$here/scripts/scenarios-store.sh" record "$logs" || [ "$status" -ne 0 ] || status=1
     fi
 fi
 echo "logs: $logs"
