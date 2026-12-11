@@ -373,7 +373,7 @@ impl MorkPumpLimits {
 
 /// The most frames the core keeps a row of: some eighteen minutes at 60 frames a second, past which
 /// a profile is no longer of a stutter just felt but a recording. It holds the rows, which the
-/// process block is sized to, to some 11 MB, and a profile's file to about as much.
+/// process block is sized to, to some 15 MB, and a profile's file to about as much.
 pub const MAX_FRAMES_KEPT: u32 = 1 << 16;
 /// The longest window the debug text's figures are over, in milliseconds: past it a figure answers
 /// for a minute of play and no longer for what the player just saw.

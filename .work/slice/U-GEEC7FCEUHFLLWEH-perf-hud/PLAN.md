@@ -75,7 +75,7 @@ churn).
     harness's reader disagree; a profile from the owner's play, read by the lead.
   - Perf: none of the game's; the suite's time for the play step before and after, against its budget (`mise.toml`).
 
-- [ ] **6. Close out.** Check, the suite (`mise run test`) and CI (`gh workflow run ci.yml --ref slice/perf-hud`)
+- [x] **6. Close out.** Check, the suite (`mise run test`) and CI (`gh workflow run ci.yml --ref slice/perf-hud`)
   green; the Harvest's `perf:` line; the decisions and learnings the Harvest names, reported to the lead.
 
 ## Children

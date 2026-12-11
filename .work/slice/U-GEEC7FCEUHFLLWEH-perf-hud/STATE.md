@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -53,7 +53,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 
 
 ## Next
-Task 6, close out: check and the suite on this branch's tip, then finalize and harvest.
+Close: the harvest's pi review, then dev-proc close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -121,9 +121,9 @@ Task 6, close out: check and the suite on this branch's tip, then finalize and h
     Cost has it. The last round's shot shows the compact lines over the run.
 - Criterion 3, the owner's condition (the figures inactive when hidden), checked in `client/src/window_main.c`: at a
   level that shows no figures, hidden included, the window's walk and the lines' formatting are skipped
-  (`debug_text_step`, 955-958) and the lines are not drawn (`draw_text`, 316-319). What runs regardless is the
-  profile's one source, not the text's: the frame's row and the heap's counts at the boundary (1001,
-  `mork_core_frame_begin`), and the resident bytes read at the text's cadence, not each frame (946-954), so a
+  (`debug_text_step`) and the lines are not drawn (`draw_text`). What runs regardless is the
+  profile's one source, not the text's: the frame's row and the heap's counts at the boundary
+  (`mork_core_frame_begin`), and the resident bytes read at the text's cadence, not each frame (`debug_text_step`), so a
   profile's rows hold them whatever the text showed (DESIGN.md, Cost). No change was needed.
 - Task 5, the reader: `tools/harness/src/profile.rs`'s tests over a made-up profile: what made it and the frames read,
   the GPU's times moved back by the trail and none for the trail's last frames; a broken line fails the read (the
@@ -159,8 +159,9 @@ Task 6, close out: check and the suite on this branch's tip, then finalize and h
   UTC); the debug-text sheet then showed shots of the built levels, and the owner chose its four steps
   (`four-table-beside-state`) and the log giving way (`log-gives-way`) from them, without comment (2026-12-10 21:41
   UTC). The lines' formatting (`client/src/figures.c`) is unchanged since those shots (e1655916); e8d3a4e5 set the
-  cycle to the chosen four. The owner has since played the build and sent its profile back with no note.
+  cycle to the chosen four.
 - Criterion 5, CI on main green holding the whole slice: run 48800681985 at 00d9ffc7.
+- Task 6, check (41 s of 60) and the suite (100 s of 151, unmeasured) green at 8892f7df's clean tree; branch CI is the lead's before the merge.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -169,40 +170,40 @@ Task 6, close out: check and the suite on this branch's tip, then finalize and h
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the per-frame rows live in the core beside the histograms, and the debug text, the profile and the reports read that one source (DESIGN.md, One source)
-- [ ] decision: a play profile names its build, content and machine but is no stamp and is never judged against a budget
+- [x] decision (D-IQJ6MADYRW2U22CP, structural): the per-frame rows live in the core beside the histograms, and the debug text, the profile and the reports read that one source (DESIGN.md, One source)
+- [x] decision (D-57S2MQ6CN7OCSSDO): a play profile names its build, content and machine but is no stamp and is never judged against a budget
 - [x] backlog: a note on B-HFQL4VYHNZAJF3MU that the shipped client's counter and test-support's totals are one mechanism since this slice (done by fix/review-34: B-HFQL names the one counting mechanism, `mork-heap`)
-- [ ] perf: (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
-- [ ] perf: criterion 3 on the reference machine, eight rounds ABBA at e8d3a4e593: the figures shown cost `draw` some 13 us mean and
+- [x] perf (closing commit): (to be stated at close) the row's and the allocator's cost, and criterion 3's rounds
+- [x] perf (closing commit): criterion 3 on the reference machine, eight rounds ABBA at e8d3a4e593: the figures shown cost `draw` some 13 us mean and
   45 us p99 (432 to 480 against 400 to 424), beyond the rounds' spread; `frame`, `gpu` and `ui` within it
-- [ ] perf: task 1, a data point on the build host, software render, one run each: the frame run's `frame` mean 42350
+- [x] perf (closing commit): task 1, a data point on the build host, software render, one run each: the frame run's `frame` mean 42350
   us (p99 58368..58879) and `draw` mean 41469 us beside main a98ece9c's 47402 us (p99 70656..71679) and 46367 us;
   the process block 669568 bytes on main, 1274368 with 3600 rows kept
-- [ ] perf: the frames line walks the recent window once a frame for its three timings (`mork_core_recent_frames`
+- [x] perf (closing commit): the frames line walks the recent window once a frame for its three timings (`mork_core_recent_frames`
   takes an array), reading of each row in the window its start, the capture's mark beside it, and the three timings'
   cells, some three cache lines of its 208 bytes, the heap's counts last and not read: at 60 fps and the base set's
   1000 ms some 11 KB a frame, at 1000 fps some 190 KB, and at the bounds (65536 rows) some 12 MB, all of it in
   `draw`; since task 4 it is read at the text's cadence (base set 250 ms), with the heap's counts beside it, and not
   at all when the level shows no figures
-- [ ] perf: task 2, the frame's boundary (`frame_boundary::bench`, release, build host, one run): 61 ns p50, 77 ns
+- [x] perf (closing commit): task 2, the frame's boundary (`frame_boundary::bench`, release, build host, one run): 61 ns p50, 77 ns
   p99 a boundary on the thread's CPU, six histograms' totals read and differenced and a row begun; the row grows to
   176 bytes with the capture's mark, the process block to 1303424 bytes with 3600 rows kept
-- [ ] decision: a timing counted off the frame's calls (the workers' jobs, the edit shown) enters the rows as its
+- [x] decision (D-I5GSIHYGAOW5AU7W): a timing counted off the frame's calls (the workers' jobs, the edit shown) enters the rows as its
   histogram's running totals' growth between boundaries, so a job lands in the frame it finished in; a histogram
   keeps its count beside its buckets for it
-- [ ] decision: the frame a profile is written in is marked in its row, and the debug text's figures pass it over,
+- [x] decision (D-5QPEDHF3UKEQ3AYX): the frame a profile is written in is marked in its row, and the debug text's figures pass it over,
   its time included, so the frame rate is the game's
-- [ ] decision: a histogram's count is its last write, released, and its running totals read the count first, so a
+- [x] decision (in D-I5GSIHYGAOW5AU7W): a histogram's count is its last write, released, and its running totals read the count first, so a
   boundary that waits for the count to grow takes every duration's micros with it or before it (review task 2, S1;
   `core/src/metrics.rs#totals`)
-- [ ] decision: the profile's GPU trail is the GPU timer's ring depth (`GPU_TIMER_RING`), which the client hands to
+- [x] decision (D-NCJSPMDO3C5R73WT): the profile's GPU trail is the GPU timer's ring depth (`GPU_TIMER_RING`), which the client hands to
   `mork_core_write_profile`: a frame's times are read as its query comes round, that many frames later
-- [ ] decision: the client's content holds the profiling group, the rows kept, the recent window's length and the
+- [x] decision (D-XVWXYN6GFWMFU3RM): the client's content holds the profiling group, the rows kept, the recent window's length and the
   profiles a player's folder keeps, so no figure of the ring or the folder is a literal
-- [ ] backlog: a row's cell holds some 71 minutes (u32 microseconds) where the histogram keeps 2^40 us, so a frame
+- [x] backlog (B-AXYGBFVQIU2HCM7K): a row's cell holds some 71 minutes (u32 microseconds) where the histogram keeps 2^40 us, so a frame
   across a suspend reads less in its row than in the summary; widening the cells costs 80 bytes a row, half again,
   for a frame no stutter is, so the rows stay u32 until a reader needs it (review task 1, N3)
-- [ ] perf: task 3, the counting allocator (`heap::bench`, release, build host, one run, one thread so uncontended):
+- [x] perf (closing commit): task 3, the counting allocator (`heap::bench`, release, build host, one run, one thread so uncontended):
   an allocation of 64 bytes and its free 24 ns p50 counted against 5 ns the system's alone; the frame's boundary
   with the heap's counts taken (`frame_boundary::bench`, re-taken) 61 ns p50, 79 ns p99; the resident bytes' read
   on Linux, a descriptor into a stack buffer, some 2.0 us p50 on the thread's CPU (2.4 us p99) against 2.4 us
@@ -210,47 +211,47 @@ Task 6, close out: check and the suite on this branch's tip, then finalize and h
   1418688 bytes with 3600 rows kept; the frame run (software render, one run each, the same build with and without
   `heap-counts`): `pump` mean 275 us against 285, `mesh-job` mean 340 us against 345, `frame` mean 53405 us against
   54342, within run-to-run spread
-- [ ] decision: the process's heap totals are one leaf crate, `mork-heap`, which the client's library installs under
+- [x] decision (D-VAAD24RDEIIVB3Y6, structural): the process's heap totals are one leaf crate, `mork-heap`, which the client's library installs under
   `heap-counts` (named by `scripts/build.sh`) and test-support counts through; not in the core, where test-support's
   dev-dependency cycle would link two sets of totals
-- [ ] decision: a row's live bytes are the process's at the frame's end, and its resident bytes the last reading,
+- [x] decision (D-3VDU7EYUH6OTQACC): a row's live bytes are the process's at the frame's end, and its resident bytes the last reading,
   carried until the next
-- [ ] decision: a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
+- [x] decision (D-PIAEOLWOK77F3LCH): a profile is a plain write that never replaces a file (`File::create_new`), not synced: it is
   written in a frame, and a data point needs no player's keys' durability (verify of task 1's review, nits)
 - [x] decision (D-N7PZZQLOWDUEVKMN, overarching review 35, finding 12): a profile capture, asked for by the player (the profile key), formats its rows and prunes old profiles on mork's own Rust heap, in the frame it is written in; that heap is transient, freed before mork_core_write_profile returns, and the row it falls in is marked (capture); the always-on path (the frame's row, the boundary, the recent figures) allocates nothing. It is a transient exception beside a load's (D-VJ4AJBXXRDPTBKNA) under D-PSG42SGCEEZ762OS.
 - [x] backlog: task 5's reader takes a quit profile's last row, `under-way`, as the last frame with its CPU but no
   interval and none of the jobs after its boundary, not as an empty row (done in task 5, `profile.rs#Cause`: a
   quit's last row is shown as the game's frame, its capture mark set aside; a key's stays the stall)
-- [ ] decision: the reader reads the frame under way by the profile's cause: a quit's profile is written after its
+- [x] decision (D-LW2OXSGM5EGUZVDO): the reader reads the frame under way by the profile's cause: a quit's profile is written after its
   last frame, so that frame is the game's though the writer marks it the capture's, and cut short, holding none of
   the GPU's times, when it counted no `frame`, the quit a failure's; a key's is written as the frame begins, so its
   row is the capture's stall and holds none of the GPU's times (`profile.rs#Cause`)
-- [ ] backlog: the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
-- [ ] decision: the debug text's levels are a cycle in the client content, the base content's the owner's four
+- [x] backlog (B-L6DFM4FIGSZDCETQ): the profile's host and cpu-model are unknown on Windows (`core/src/machine.rs` reads /proc)
+- [x] decision (D-A3HBOSADRIICXLOX): the debug text's levels are a cycle in the client content, the base content's the owner's four
   (`drive-calls/2026-12-10-debug-text`): the state lines with the compact figures, with the table, the compact
   figures alone, nothing; play starts at the first, a scripted run at the state lines alone
-- [ ] decision: the visit's log gives way while the table shows beside the state lines, so the text fits a 720-line
+- [x] decision (in D-A3HBOSADRIICXLOX): the visit's log gives way while the table shows beside the state lines, so the text fits a 720-line
   window (the owner, the same sheet)
-- [ ] decision: no two controls share a key: the kit slot keys, the debug text's key and the profile's are checked
+- [x] decision (D-UHPSJ722ZYLIDYK3's consequences, updated): no two controls share a key: the kit slot keys, the debug text's key and the profile's are checked
   together when the content loads, and against the keys the client holds for the walk and for freeing the pointer
   (Escape), which the core lists (`MorkHeldKey`) and the client asserts are its own; they move into content with
   B-VXMLRC5DXCKQLQL7
 - [x] backlog: a note on B-VXMLRC5DXCKQLQL7, and D-UHPSJ722ZYLIDYK3's consequences, that the function keys' names
   and the clash check against the held keys landed with this slice; what is left is the held keys into content
   (done by fix/review-34)
-- [ ] decision: the text's cadence is at most the recent window, so the resident change it shows spans a reading
-- [ ] backlog: a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
+- [x] decision (in D-XVWXYN6GFWMFU3RM): the text's cadence is at most the recent window, so the resident change it shows spans a reading
+- [x] backlog (B-5TXNVR7YIQOGKJ7F): a deeper capture (a sampling profile from the join script, span events, or Tracy), pulled when a
   profile cannot explain a stutter
-- [ ] decision: the profile reader shows a frame as standing out when its interval, its main thread's CPU or its
+- [x] decision (D-ZLBCE3LC52AB4MYZ): the profile reader shows a frame as standing out when its interval, its main thread's CPU or its
   GPU's time is twice the profile's usual or more, the usual being the median over the frames that are whole and no
   capture's; at a steady refresh twice the interval is a frame a refresh late, and the median is moved little by the
   frames that stood out (`tools/harness/src/profile.rs#STANDS_OUT`)
-- [ ] decision: the reader refuses rows that count more of a timing than its summary does, and knows which timings
+- [x] decision (in D-ZLBCE3LC52AB4MYZ): the reader refuses rows that count more of a timing than its summary does, and knows which timings
   are the GPU's by the clock the profile's summaries name, so the file says what to move back by the trail
-- [ ] perf: task 5, none of the game's: the harness (dev build) reads the suite's 198-frame profile in 2 ms; the
+- [x] perf (closing commit): task 5, none of the game's: the harness (dev build) reads the suite's 198-frame profile in 2 ms; the
   suite's play step took 5 s on main (the suite 79 s of its 120 s budget) and 4 s with the read (the suite 74 s), one
   unmeasured run each on the build host, within the step's spread
-- [ ] backlog (perf): on Iris Xe the GPU's terrain pass spikes to 18 to 41 ms in about 4 % of frames without a missed
+- [x] backlog (perf, B-XOH63T5ZA743IE4T, waiting on a recurrence): on Iris Xe the GPU's terrain pass spikes to 18 to 41 ms in about 4 % of frames without a missed
   interval (the owner's play profile, task 5's Evidence); recorded if it recurs
 
 ## Log
@@ -318,3 +319,6 @@ Task 6, close out: check and the suite on this branch's tip, then finalize and h
   the unit, the profile's transient heap a Harvest decision, the docs in the code's words, the set that shows the
   state lines alone named figures-off
 - 2026-12-11 fix/review-35 (overarching review 35, finding 12): the profile capture's transient heap recorded as D-N7PZZQLOWDUEVKMN, which D-VJ4AJBXXRDPTBKNA now names beside a load's
+- 2026-12-11 phase execute → finalize
+- 2026-12-11 task 6: criteria checked against Evidence, check and suite green at 8892f7df, finalize, harvest recorded
+- 2026-12-11 the harvest's pi review (review-close.md: 1 Must, 8 Should, 9 Nit) fixed in the records and the perf line; MAX_FRAMES_KEPT's doc says the 224-byte rows' 15 MB
