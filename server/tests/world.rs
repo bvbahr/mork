@@ -1096,7 +1096,11 @@ mod scenario {
         content.capacity.players += more_seats;
         content.capacity.actors += more_seats;
         content.capacity.characters += more_characters;
-        mork_server::block_bytes(&content, &support::shared().items().spawn_kit(), support::shared().payload().len())
+        mork_server::block_bytes(
+            &content.config(),
+            &support::shared().items().spawn_kit(),
+            support::shared().payload().len(),
+        )
     }
 }
 

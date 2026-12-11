@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
-use mork_core::content::{ServerContent, ServerWorldContent, SpawnKit};
+use mork_core::content::{MobSpawn, ServerConfig, ServerWorldConfig, SpawnKit};
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
@@ -20,6 +20,30 @@ use crate::residency::Loads;
 use crate::server::ServerOptions;
 use crate::sim::Sim;
 use crate::stats::Counters;
+
+/// Resolved mob spawns from content, in sorted-key order, backed by a fixed array sized from the
+/// mobs' room (`capacity.actors - capacity.players`).
+pub(crate) struct MobSpawns {
+    slots: Box<[MobSpawn]>,
+    count: usize,
+}
+
+impl MobSpawns {
+    fn new(room: usize, spawns: &[MobSpawn]) -> Self {
+        assert!(spawns.len() <= room, "mob spawns ({}) exceed the mobs' room ({room})", spawns.len());
+        let slots: Box<[MobSpawn]> = (0..room).map(|i| spawns.get(i).copied().unwrap_or_default()).collect();
+        Self { slots, count: spawns.len() }
+    }
+
+    fn bytes(room: usize) -> usize {
+        room * size_of::<MobSpawn>()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // read by the server's start-up spawner in the server half of task 1
+    pub(crate) fn as_slice(&self) -> &[MobSpawn] {
+        &self.slots[..self.count]
+    }
+}
 
 /// What the sim, the generation threads and the network tasks share, each part with the rule for
 /// who may touch it.
@@ -38,6 +62,9 @@ pub(crate) struct Shared {
     /// The shared content's payload, as `SharedContent::load` read it at start, which every
     /// `ContentWant` is answered with: a clone shares it, so no connection copies it.
     pub(crate) payload: Bytes,
+    /// Resolved mob spawns from content, sized from the mobs' room.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the server's start-up spawner in the server half of task 1
+    pub(crate) mob_spawns: MobSpawns,
     /// Where edits and reads of the edited chunks wait for the sim.
     pub(crate) desk: Desk,
     pub(crate) jobs: Jobs,
@@ -49,18 +76,19 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(options: &ServerOptions, payload: &[u8]) -> Self {
+    fn new(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn]) -> Self {
         let capacity = &options.content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         // Made shared now, so that the clone of each answer allocates nothing.
         let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
         Self {
-            options: options.clone(),
+            options: *options,
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
             in_flight: Semaphore::new(capacity.joins_in_flight as usize),
             payload,
+            mob_spawns: MobSpawns::new(capacity.mob_room(), spawns),
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
             loads: Loads::new(capacity.loads_in_flight as usize),
@@ -72,13 +100,14 @@ impl Shared {
 
     /// The heap of a `Shared` made for `content` and a payload of `payload_bytes`, and the `Arc`
     /// around it.
-    fn bytes(content: &ServerContent, payload_bytes: usize) -> usize {
+    fn bytes(content: &ServerConfig, payload_bytes: usize) -> usize {
         let capacity = &content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         2 * size_of::<usize>()
             + size_of::<Self>()
             + payload_bytes
             + PAYLOAD_OWNER_BYTES
+            + MobSpawns::bytes(capacity.mob_room())
             + capacity.players as usize * Lane::bytes(capacity)
             + capacity.pending_joins as usize * size_of::<Gate>()
             + Desk::bytes(capacity.operator_requests as usize)
@@ -123,11 +152,12 @@ pub(crate) struct Block {
 }
 
 impl Block {
-    /// Allocates the block for `options`, with the shared content's `payload` to send kept in it.
-    pub(crate) fn allocate(options: &ServerOptions, payload: &[u8]) -> Self {
+    /// Allocates the block for `options`, with the shared content's `payload` and the resolved
+    /// `spawns` kept in it.
+    pub(crate) fn allocate(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn]) -> Self {
         let content = &options.content;
         Self {
-            shared: Arc::new(Shared::new(options, payload)),
+            shared: Arc::new(Shared::new(options, payload, spawns)),
             sim: Sim::new(content, options.blocks, options.worldgen, options.spawn_kit),
             workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect(),
         }
@@ -135,14 +165,14 @@ impl Block {
 
     /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots and a
     /// payload of `payload_bytes`: a function of their capacities and the payload's length alone.
-    pub(crate) fn bytes(content: &ServerContent, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
+    pub(crate) fn bytes(content: &ServerConfig, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
         Shared::bytes(content, payload_bytes)
             + Sim::heap_bytes(content, spawn_kit.slots())
             + workshops_bytes(&content.world)
     }
 }
 
-fn workshops_bytes(world: &ServerWorldContent) -> usize {
+fn workshops_bytes(world: &ServerWorldConfig) -> usize {
     world.generation_threads as usize * (size_of::<Workshop>() + Workshop::heap_bytes())
 }
 
@@ -171,13 +201,14 @@ pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
 
 /// Options of the test content, as `change` leaves it.
 #[cfg(test)]
-pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOptions {
+pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
     use mork_core::content::ServerLocal;
 
     let folder = mork_test_support::content::compiled("test");
     let shared = test_shared();
-    let ServerLocal { server: mut content } = ServerLocal::load(&folder, shared).expect("the test content loads");
+    let ServerLocal { server, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
+    let mut content = server.config();
     change(&mut content);
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
@@ -198,6 +229,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerContent)) -> ServerOpt
 
 #[cfg(test)]
 mod tests {
+    use mork_core::content::{MobSpawnContent, ServerLocal};
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
@@ -208,9 +240,9 @@ mod tests {
     static COUNTING: CountingAllocator = CountingAllocator;
 
     /// What allocating the block takes from this thread's heap, which nothing else touches.
-    fn allocated(options: &ServerOptions) -> usize {
+    fn allocated(options: &ServerOptions, spawns: &[MobSpawn]) -> usize {
         let before = thread_live_bytes();
-        let block = Block::allocate(options, test_shared().payload());
+        let block = Block::allocate(options, test_shared().payload(), spawns);
         let taken = thread_live_bytes() - before;
         drop(block);
         usize::try_from(taken).expect("allocating takes bytes")
@@ -220,7 +252,29 @@ mod tests {
     fn the_block_takes_exactly_the_bytes_its_capacities_declare() {
         let plain = options(|_| {});
         let payload = test_shared().payload();
-        assert_eq!(allocated(&plain), Block::bytes(&plain.content, &plain.spawn_kit, payload.len()));
+        let declared = Block::bytes(&plain.content, &plain.spawn_kit, payload.len());
+        assert_eq!(allocated(&plain, &[]), declared);
+
+        // Non-empty spawn content with varying key lengths resolves into fixed records in
+        // sorted-key order and stays within the exact capacity-declared block bytes.
+        let folder = mork_test_support::content::compiled("test");
+        let shared = test_shared();
+        let mut server = ServerLocal::load(&folder, shared).expect("the test content loads").server;
+        server.world.mobs.insert(
+            "mork.test:a_very_long_spawn_key_name_to_prove_no_strings_enter_the_block".to_string(),
+            MobSpawnContent { kind: "mork.test:hunter".to_string(), x: 10, z: -4, heading_deg: 90.0 },
+        );
+        server.world.mobs.insert(
+            "mork.test:a".to_string(),
+            MobSpawnContent { kind: "mork.test:hunter".to_string(), x: -2, z: 7, heading_deg: 180.0 },
+        );
+        let spawns = server.resolve_mob_spawns(shared.actors()).expect("spawns resolve");
+        assert_eq!(spawns.len(), 2);
+        assert_eq!(spawns[0].x, -2, "sorted-key order puts mork.test:a before the longer key");
+        assert_eq!(spawns[1].x, 10);
+        assert_eq!(allocated(&plain, &spawns), declared);
+        let block = Block::allocate(&plain, payload, &spawns);
+        assert_eq!(block.shared.mob_spawns.as_slice(), spawns.as_slice());
     }
 
     #[test]
@@ -233,14 +287,14 @@ mod tests {
             payload.len(),
             "the block grows by the payload alone"
         );
-        let block = Block::allocate(&plain, payload);
+        let block = Block::allocate(&plain, payload, &[]);
         let before = thread_live_bytes();
         let answer = block.shared.payload.clone();
         assert_eq!(thread_live_bytes(), before, "a clone shares the payload");
         assert_eq!(&answer[..], payload);
     }
 
-    type Change = fn(&mut ServerContent);
+    type Change = fn(&mut ServerConfig);
 
     /// Each capacity that sizes the block, changed alone. `joins_in_flight` sizes none of it: it is
     /// a count of the accept loop's permits, which hold no storage of their own.
@@ -271,7 +325,7 @@ mod tests {
             let payload = test_shared().payload().len();
             let bytes = Block::bytes(&changed.content, &changed.spawn_kit, payload);
             assert_ne!(bytes, Block::bytes(&plain.content, &plain.spawn_kit, payload), "{name} is not in the bytes");
-            assert_eq!(allocated(&changed), bytes, "{name} is not as declared");
+            assert_eq!(allocated(&changed, &[]), bytes, "{name} is not as declared");
         }
     }
 
@@ -281,7 +335,7 @@ mod tests {
         let plain = options(|_| {});
         let base = mork_core::content::SharedContent::load(&mork_test_support::content::compiled("base"))
             .expect("the base set's shared content loads");
-        let other = ServerOptions { spawn_kit: base.items().spawn_kit(), ..plain.clone() };
+        let other = ServerOptions { spawn_kit: base.items().spawn_kit(), ..plain };
         let more =
             other.spawn_kit.slots().checked_sub(plain.spawn_kit.slots()).expect("the base set's kits are larger");
         assert!(more > 0, "the base set's kits have more slots than the test set's");
@@ -291,6 +345,6 @@ mod tests {
             Block::bytes(&other.content, &other.spawn_kit, payload),
         );
         assert_eq!(other_bytes - plain_bytes, more * plain.content.capacity.characters as usize);
-        assert_eq!(allocated(&other), other_bytes);
+        assert_eq!(allocated(&other, &[]), other_bytes);
     }
 }

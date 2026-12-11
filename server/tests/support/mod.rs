@@ -1267,19 +1267,26 @@ pub fn start_server_with(
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
     let content = change(ServerContent { tick_hz, ..server_content() });
-    start_server_on(content, link, shared(), &content_announcement(), &Credential::generate(), ANY_PORT)
+    start_server_on(&content, link, shared(), &content_announcement(), &Credential::generate(), ANY_PORT)
 }
 
 /// A server on the content that announces `announcement` instead of what it is, to be
 /// joined by clients it does not agree with; it sends its own content to a client that asks.
 pub fn start_server_announcing(announcement: &MorkAnnouncement) -> Server {
-    start_server_on(server_content(), None, shared(), announcement, &Credential::generate(), ANY_PORT)
+    start_server_on(&server_content(), None, shared(), announcement, &Credential::generate(), ANY_PORT)
 }
 
 /// A server that proves it holds `key`, at `listen`: a server started again where it
 /// was, with the key it kept or with another.
 pub fn start_server_keyed(tick_hz: u32, key: &Credential, listen: SocketAddr) -> Server {
-    start_server_on(ServerContent { tick_hz, ..server_content() }, None, shared(), &content_announcement(), key, listen)
+    start_server_on(
+        &ServerContent { tick_hz, ..server_content() },
+        None,
+        shared(),
+        &content_announcement(),
+        key,
+        listen,
+    )
 }
 
 /// A server of a compiled content set other than the scenarios' own: what it sends, and the key it
@@ -1315,7 +1322,7 @@ pub fn start_server_in(folder: &Path, change: impl FnOnce(ServerContent) -> Serv
     let content = change(load_server_content(folder));
     let credential = Credential::generate();
     let announcement = MorkAnnouncement::of_this_build(shared_files);
-    let server = start_server_on(content, None, shared_files, &announcement, &credential, ANY_PORT);
+    let server = start_server_on(&content, None, shared_files, &announcement, &credential, ANY_PORT);
     SetServer { server, served: shared_files, key: credential.fingerprint() }
 }
 
@@ -1441,7 +1448,7 @@ pub const ANY_PORT: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::
 /// A server of `content` that runs on, and sends, the shared content `served`, and announces
 /// `announcement`.
 fn start_server_on(
-    content: ServerContent,
+    content: &ServerContent,
     link: Option<LinkConditions>,
     served: &SharedContent,
     announcement: &MorkAnnouncement,
@@ -1450,9 +1457,10 @@ fn start_server_on(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
+    let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
     let options = ServerOptions {
         listen,
-        content,
+        content: content.config(),
         blocks: served.table(),
         worldgen: served.worldgen(),
         habitus_table: served.actors().habitus_table(),
@@ -1464,7 +1472,7 @@ fn start_server_on(
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    Server::start(&options, served.payload(), key).expect("the server starts")
+    Server::start(options, served.payload(), &spawns, key).expect("the server starts")
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

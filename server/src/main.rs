@@ -24,7 +24,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{ServerLocal, SharedContent};
+use mork_core::content::{MobSpawn, ServerLocal, SharedContent};
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::Credential;
 use mork_server::{Server, ServerOptions};
@@ -62,12 +62,13 @@ fn reject_unknown(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// The server's options, and the shared content it sends a client that asks for it.
-fn options(args: &[String]) -> Result<(ServerOptions, SharedContent), String> {
+/// The server's options, shared content, and resolved mob spawns.
+fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpawn>), String> {
     reject_unknown(args)?;
     let folder = option::<PathBuf>(args, "--content")?.unwrap_or_else(|| PathBuf::from(DEFAULT_CONTENT));
     let shared = SharedContent::load(&folder).map_err(|error| error.to_string())?;
-    let ServerLocal { server: content } = ServerLocal::load(&folder, &shared).map_err(|error| error.to_string())?;
+    let ServerLocal { server, mob_spawns } = ServerLocal::load(&folder, &shared).map_err(|error| error.to_string())?;
+    let content = server.config();
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));
     let loss = f64::from(option::<u32>(args, "--link-loss-permille")?.unwrap_or(0)) / 1000.0;
@@ -91,7 +92,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent), String> {
         announcement: MorkAnnouncement::of_this_build(&shared),
         log: |line| println!("{line}"),
     };
-    Ok((options, shared))
+    Ok((options, shared, mob_spawns))
 }
 
 /// The server's key from its data folder, made there on the first run.
@@ -116,7 +117,7 @@ fn random_seed() -> u64 {
 fn main() -> ExitCode {
     mork_core::panic_hook::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (options, shared) = match options(&args) {
+    let (options, shared, mob_spawns) = match options(&args) {
         Ok(options) => options,
         Err(why) => {
             eprintln!("mork-server: {why}");
@@ -139,7 +140,7 @@ fn main() -> ExitCode {
         shared.payload().len()
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
-    let server = match Server::start(&options, shared.payload(), &key) {
+    let server = match Server::start(options, shared.payload(), &mob_spawns, &key) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot start on {}: {error}", options.listen);

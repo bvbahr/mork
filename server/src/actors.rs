@@ -542,7 +542,7 @@ mod tests {
     fn the_shipped_seats_spawn_heights() {
         let folder = mork_test_support::content::compiled("base");
         let shared = SharedContent::load(&folder).expect("the base set's shared content loads");
-        let ServerLocal { server: content } = ServerLocal::load(&folder, &shared).expect("the base set loads");
+        let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("the base set loads");
         let (table, worldgen, habitus_table) = (shared.table(), shared.worldgen(), shared.actors().habitus_table());
         let seed = content.world.terrain_seed;
         let world = ChunkStore::new(seed, worldgen, table.kinds, 1);

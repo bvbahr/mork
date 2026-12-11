@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MorkHabitusTable, ServerContent, SpawnKit};
+use mork_core::content::{MobSpawn, MorkHabitusTable, ServerConfig, SpawnKit};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
@@ -32,10 +32,10 @@ use crate::threads;
 /// How long a stopping server waits for its tasks.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ServerOptions {
     pub listen: SocketAddr,
-    pub content: ServerContent,
+    pub content: ServerConfig,
     /// What each block is: the server keeps the heights sky light starts from, which a block's
     /// opacity decides, and judges builds and walking by which blocks are solid. It is the
     /// clients' blocks content, which both read alike.
@@ -72,7 +72,7 @@ pub struct ServerOptions {
 /// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
 /// content's payload of `payload_bytes`, which the capacities and the payload's length alone
 /// decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
-pub fn block_bytes(content: &ServerContent, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
+pub fn block_bytes(content: &ServerConfig, spawn_kit: &SpawnKit, payload_bytes: usize) -> usize {
     Block::bytes(content, spawn_kit, payload_bytes)
 }
 
@@ -90,12 +90,21 @@ impl Server {
     /// asks for its content `payload`, its shared content as `SharedContent::payload` gives it,
     /// which the block keeps. Options the content's own checks refuse are refused here too, before
     /// anything starts: a palette, a worldgen or a habitus the code cannot run.
-    pub fn start(options: &ServerOptions, payload: &[u8], key: &Credential) -> io::Result<Self> {
+    pub fn start(options: ServerOptions, payload: &[u8], spawns: &[MobSpawn], key: &Credential) -> io::Result<Self> {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
-        let Block { shared, sim, workshops } = Block::allocate(options, payload);
+        let room = options.content.capacity.mob_room();
+        if spawns.len() > room {
+            return Err(refused(format!("mob spawns: {} exceeds the mobs' room ({room})", spawns.len())));
+        }
+        for (i, spawn) in spawns.iter().enumerate() {
+            if options.habitus_table.of(spawn.kind).is_none() {
+                return Err(refused(format!("mob spawn {i}: kind {} is not one of the kinds", spawn.kind)));
+            }
+        }
+        let Block { shared, sim, workshops } = Block::allocate(&options, payload, spawns);
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
             .thread_name(threads::NETWORK)
@@ -249,7 +258,8 @@ mod tests {
     /// Why `options` do not start a server, which they must not.
     fn start_error(options: &ServerOptions) -> String {
         let payload = crate::block::test_shared().payload();
-        let error = Server::start(options, payload, &Credential::generate()).err().expect("the options are refused");
+        let error =
+            Server::start(*options, payload, &[], &Credential::generate()).err().expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }

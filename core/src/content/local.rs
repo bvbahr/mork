@@ -7,8 +7,8 @@ use std::path::Path;
 
 use super::sealed::PeerLoad;
 use super::{
-    ClientContent, ContentError, DeclineContent, Local, ServerContent, SharedContent, StartFailureContent, UiContent,
-    ViewContent,
+    ClientContent, ContentError, DeclineContent, Local, MobSpawn, ServerContent, SharedContent, StartFailureContent,
+    UiContent, ViewContent,
 };
 
 impl PeerLoad for ServerLocal {}
@@ -31,16 +31,18 @@ fn broken(folder: &Path, why: &str) -> ContentError {
     ContentError::Invalid(format!("{}: {why}", folder.display()))
 }
 
-/// The server's local content: it holds the `ServerContent` file, `server.json`.
+/// The server's local content: it holds the `ServerContent` file, `server.json`, and its resolved
+/// mob spawns in sorted-key order.
 #[derive(Debug)]
 pub struct ServerLocal {
     pub server: ServerContent,
+    pub mob_spawns: Vec<MobSpawn>,
 }
 
 impl ServerLocal {
     /// Loads the server's local files from `folder` and holds them to `shared`: every kind's
     /// habitus and hunt fit the server's tick, every kind's sight fits `sim_reach.horizontal_m`,
-    /// and every mob spawn names a hunting kind.
+    /// and every mob spawn resolves to a hunting kind.
     pub fn load(folder: &Path, shared: &SharedContent) -> Result<Self, ContentError> {
         let server = ServerContent::load(folder)?;
         shared.actors().validate_against_tick(server.tick_hz).map_err(|why| broken(folder, &why))?;
@@ -48,8 +50,8 @@ impl ServerLocal {
             .actors()
             .validate_against_sim_reach(server.world.sim_reach.horizontal_m)
             .map_err(|why| broken(folder, &why))?;
-        server.validate_against_actors(shared.actors()).map_err(|why| broken(folder, &why))?;
-        Ok(Self { server })
+        let mob_spawns = server.resolve_mob_spawns(shared.actors()).map_err(|why| broken(folder, &why))?;
+        Ok(Self { server, mob_spawns })
     }
 }
 

@@ -117,6 +117,63 @@ pub struct MobSpawnContent {
     pub heading_deg: f32,
 }
 
+/// One resolved mob spawn, in sorted-key order from `world.mobs`: plain data with no strings,
+/// sized into the server's block from the mobs' room (`capacity.actors - capacity.players`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MobSpawn {
+    /// The actor kind's number (`ActorsContent::kind_number`).
+    pub kind: u8,
+    /// The voxel column to stand the mob in.
+    pub x: i32,
+    pub z: i32,
+    /// The mob's initial heading, in degrees.
+    pub heading_deg: f32,
+}
+
+/// The runtime world settings, plain `Copy` data without the content's raw `mobs` map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServerWorldConfig {
+    pub terrain_seed: u64,
+    pub max_edited_chunks: u32,
+    pub view_distance: ExtentContent,
+    pub generation_threads: u32,
+    pub digests_per_tick: u32,
+    pub column_digests_per_tick: u32,
+    pub desk_requests_per_tick: u32,
+    pub answers_per_tick: u32,
+    pub stream_kbit_per_s: u32,
+    pub sim_reach: ExtentContent,
+    pub chunk_loads_per_tick: u32,
+    pub load_ticks: u32,
+    pub interest: ExtentContent,
+}
+
+impl ServerWorldConfig {
+    /// The chunks the sim holds around one player.
+    pub fn resident_per_player(&self) -> u32 {
+        self.sim_reach.chunks()
+    }
+
+    /// The chunks a client follows when it sees the whole view distance: a box of chunks around
+    /// it, each side reaching as many whole chunks as cover the view distance's metres, and the
+    /// ring it keeps around that. At least nine: its own and the ring around it.
+    pub fn max_subscriptions(&self) -> u32 {
+        chunks_in_reach(self.view_distance.horizontal_m + KEPT_RING_METRES, self.view_distance.vertical_m)
+    }
+
+    /// How many chunks the sim holds each way around a player, horizontally and vertically.
+    pub fn sim_reach_chunks(&self) -> (i32, i32) {
+        let reach = |metres: u32| i32::try_from(reach_chunks(metres)).unwrap_or(i32::MAX);
+        (reach(self.sim_reach.horizontal_m), reach(self.sim_reach.vertical_m))
+    }
+
+    /// The columns a client follows when it sees the whole view distance: those of the chunks it
+    /// keeps, and the ring around them that the outermost chunks are lit from.
+    pub fn max_column_subscriptions(&self) -> u32 {
+        columns_lighting(self.view_distance.horizontal_m + KEPT_RING_METRES)
+    }
+}
+
 /// The world as the server makes it and tells it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -174,32 +231,48 @@ pub struct ServerWorldContent {
 }
 
 impl ServerWorldContent {
+    /// The runtime world settings, without the raw `mobs` spawn map.
+    pub fn config(&self) -> ServerWorldConfig {
+        ServerWorldConfig {
+            terrain_seed: self.terrain_seed,
+            max_edited_chunks: self.max_edited_chunks,
+            view_distance: self.view_distance,
+            generation_threads: self.generation_threads,
+            digests_per_tick: self.digests_per_tick,
+            column_digests_per_tick: self.column_digests_per_tick,
+            desk_requests_per_tick: self.desk_requests_per_tick,
+            answers_per_tick: self.answers_per_tick,
+            stream_kbit_per_s: self.stream_kbit_per_s,
+            sim_reach: self.sim_reach,
+            chunk_loads_per_tick: self.chunk_loads_per_tick,
+            load_ticks: self.load_ticks,
+            interest: self.interest,
+        }
+    }
+
     /// The world's mob spawns in sorted-key order.
     pub fn mob_spawns(&self) -> impl Iterator<Item = (&str, &MobSpawnContent)> {
         self.mobs.iter().map(|(key, spawn)| (key.as_str(), spawn))
     }
+
     /// The chunks the sim holds around one player.
     pub fn resident_per_player(&self) -> u32 {
-        self.sim_reach.chunks()
+        self.config().resident_per_player()
     }
 
-    /// The chunks a client follows when it sees the whole view distance: a box of chunks around
-    /// it, each side reaching as many whole chunks as cover the view distance's metres, and the
-    /// ring it keeps around that. At least nine: its own and the ring around it.
+    /// The chunks a client follows when it sees the whole view distance.
     pub fn max_subscriptions(&self) -> u32 {
-        chunks_in_reach(self.view_distance.horizontal_m + KEPT_RING_METRES, self.view_distance.vertical_m)
+        self.config().max_subscriptions()
     }
 
     /// How many chunks the sim holds each way around a player, horizontally and vertically.
     pub fn sim_reach_chunks(&self) -> (i32, i32) {
-        let reach = |metres: u32| i32::try_from(reach_chunks(metres)).unwrap_or(i32::MAX);
-        (reach(self.sim_reach.horizontal_m), reach(self.sim_reach.vertical_m))
+        self.config().sim_reach_chunks()
     }
 
-    /// The columns a client follows when it sees the whole view distance: those of the chunks it
-    /// keeps, and the ring around them that the outermost chunks are lit from.
+    /// The columns a client follows when it sees the whole view distance.
     pub fn max_column_subscriptions(&self) -> u32 {
-        columns_lighting(self.view_distance.horizontal_m + KEPT_RING_METRES)
+        self.config().max_column_subscriptions()
     }
 }
 
@@ -244,6 +317,14 @@ pub struct ServerCapacityContent {
     /// table takes the place of one not kept for good (`players.keep_character_after_s`), and is
     /// declined with `Decline::ServerFull` only when every character is kept or played now.
     pub characters: u32,
+}
+
+impl ServerCapacityContent {
+    /// How many actor slots are left for mobs once every player has a seat
+    /// (`actors - players`).
+    pub fn mob_room(&self) -> usize {
+        usize::try_from(self.actors.saturating_sub(self.players)).expect("a u32 fits in usize")
+    }
 }
 
 /// Where and how players enter the world and send their movement.
@@ -326,19 +407,61 @@ pub enum DevtoolsGrant {
     Nobody,
 }
 
+/// The runtime server settings, plain `Copy` data without the content's raw `world.mobs` map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServerConfig {
+    pub tick_hz: u32,
+    pub port: u16,
+    pub threads: u32,
+    pub idle_timeout_ms: u32,
+    pub join_patience_ms: u32,
+    pub content_patience_ms: u32,
+    pub capacity: ServerCapacityContent,
+    pub world: ServerWorldConfig,
+    pub players: ServerPlayersContent,
+    pub devtools: ServerDevtoolsContent,
+}
+
 impl ServerContent {
+    /// The runtime server settings, without the raw `world.mobs` spawn map.
+    pub fn config(&self) -> ServerConfig {
+        ServerConfig {
+            tick_hz: self.tick_hz,
+            port: self.port,
+            threads: self.threads,
+            idle_timeout_ms: self.idle_timeout_ms,
+            join_patience_ms: self.join_patience_ms,
+            content_patience_ms: self.content_patience_ms,
+            capacity: self.capacity,
+            world: self.world.config(),
+            players: self.players,
+            devtools: self.devtools,
+        }
+    }
+
+    /// Resolves `world.mobs`, in sorted-key order, into plain `MobSpawn` records, failing when a
+    /// spawn names a kind `actors` does not have or one without `hunt`.
+    pub fn resolve_mob_spawns(&self, actors: &ActorsContent) -> Result<Vec<MobSpawn>, String> {
+        self.world
+            .mobs
+            .iter()
+            .map(|(key, spawn)| {
+                let Some(kind) = actors.kinds.get(&spawn.kind) else {
+                    return Err(format!("world.mobs.{key}: kind {:?} is not one of the kinds", spawn.kind));
+                };
+                if kind.hunt.is_none() {
+                    return Err(format!("world.mobs.{key}: kind {} has no hunt", spawn.kind));
+                }
+                let kind = actors.kind_number(&spawn.kind).expect("kind was found in actors.kinds");
+                Ok(MobSpawn { kind, x: spawn.x, z: spawn.z, heading_deg: spawn.heading_deg })
+            })
+            .collect()
+    }
+
     /// Fails with the reason when a spawn in `world.mobs` names a kind `actors` does not have or
     /// one without `hunt`; the first such spawn is named by its key.
     pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
-        for (key, spawn) in &self.world.mobs {
-            let Some(kind) = actors.kinds.get(&spawn.kind) else {
-                return Err(format!("world.mobs.{key}: kind {:?} is not one of the kinds", spawn.kind));
-            };
-            if kind.hunt.is_none() {
-                return Err(format!("world.mobs.{key}: kind {} has no hunt", spawn.kind));
-            }
-        }
-        Ok(())
+        self.resolve_mob_spawns(actors).map(drop)
     }
 }
 
