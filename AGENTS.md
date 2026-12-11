@@ -22,11 +22,14 @@ two copies of it that drift apart (owner, 2026-12-08).
 ## Drive
 
 - parallel: what the host can carry, which each host sets under `## Drive` in its untracked `CLAUDE.local.md`, with
-  everything else that names the host: its paths, whether it builds and runs locally, and the review model
-- roles: Opus subagents design and code; every review (unit and design reviews, verify passes, the check of a
-  recommendation to the owner, the overarching review) runs through `pi -p --no-session --model <review-model> --tools
-  read,grep,find,ls @<brief>` from the repo top or the branch's worktree, with the review model the host's
-  `CLAUDE.local.md` sets, its stdout saved as the findings. Those tools cannot run git, so the brief carries what git
+  everything else that names the host: its paths, whether it builds and runs locally, the coder and review models and
+  the tmux session pi runs in
+- roles: Opus subagents design; code is written by the coder model and every review (unit and design reviews, verify
+  passes, the check of a recommendation to the owner, the overarching review) is done by the review model, both models
+  the host's `CLAUDE.local.md` sets. Every use of pi is interactive, never `pi -p` (it hangs outside a terminal): one new
+  tmux window per task in the host's session, started in the branch's worktree (or the repo top) with `pi --model
+  <model> @<brief>`, so the owner can watch and step in. The brief names the file pi writes its report or findings to,
+  which the lead waits on. A review runs with `--tools read,grep,find,ls`. Those tools cannot run git, so the brief carries what git
   would say (the diff, the log, the files changed), and names the review's output: findings for a review, a verdict per
   finding for a verify, a verdict per recommendation for a check before the owner's sheet. A unit review's brief also
   carries its dispatched CI run's test times (Adding a test, item 5) and the diff of `server/tests/servers.txt`, and asks
