@@ -44,7 +44,7 @@ Close the unit once its branch is integrated.
   - `mise run shot <scratchpad>/U-ZA5JGHCFKP3OQOFP-given/visit.png`, into a folder that did not exist, printed `shot saved to` that same path; play.sh made the folder.
 - Criterion 2 (check and test pass), at b2cb266f on gpc21, the loaded build host, so time was not judged:
   - `env -u MORK_OUT mise run check` exited 0 (36 s of its 60 s budget).
-  - `mise run test` exited 0 (unit-test 80 checks, ui-test 572 checks, 0 failed; 88 s of its 151 s budget). Neither known flake (B-EMEVXT7YPIUHKKVM, B-DK4TGFGXNF4FHYD2) came up.
+  - `mise run test` exited 0, the whole suite (unit-test 80 checks, ui-test 572 checks, 0 failed; 88 s of its 151 s budget). Neither known flake (B-EMEVXT7YPIUHKKVM, B-DK4TGFGXNF4FHYD2) came up.
 - No doc, AGENTS.md, test or record names the old default (rg for `shots/` and `run shot`), so nothing else needed to change.
 
 ## Harvest
@@ -54,6 +54,7 @@ Close the unit once its branch is integrated.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] perf: none; the change is the default path of one task's output file, run by no code in the game or the suite
 
 ## Log
 - 2026-12-11 initialized
