@@ -8,7 +8,9 @@
 #   sizes.sh results <archive>    a trial's results archive, come back from the machine it ran on
 # An archive that is already recorded adds nothing. The store is `sizes/` on the project's dert shelf
 # (`dert shelf`) unless MORK_SIZES_STORE names another folder; each line added is committed there and
-# pushed (shelf.sh).
+# pushed (shelf.sh), with the store's .gitattributes, which has git merge two clones' lines by keeping
+# both. The bare form's archive is made to be measured, not kept, so it is removed once measured: one a
+# merge would otherwise pile up in main's build folder.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -32,11 +34,7 @@ if [ -z "$store" ]; then
     store=$(cd "$here" && dert shelf)/sizes
 fi
 
-# What this leaves unfinished goes, however it ended.
-unpacked=""
-# shellcheck disable=SC2329 # called by the trap
-cleanup() { [ -z "$unpacked" ] || rm -rf -- "$unpacked"; }
-trap cleanup EXIT
+# What this leaves goes, however it ended (remove_on_exit, env.sh).
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -47,13 +45,18 @@ if [ -z "$archive" ]; then
         echo "sizes: the checkout has uncommitted changes, so its bundle's sizes would be no commit's" >&2
         exit 1
     fi
-    "$here/scripts/bundle-archive.sh"
+    # Named as bundle-archive.sh names it, after the build's stamp name.
     archive=$out/mork-bundle-$(printf '%s\n' "$identity" | harness stamp part - name).tar.gz
+    remove_on_exit "$archive"
+    "$here/scripts/bundle-archive.sh"
 fi
 [ -f "$archive" ] || { echo "sizes: $archive is no file" >&2; exit 1; }
 
 mkdir -p "$out"
 unpacked=$(mktemp -d "$out/sizes.XXXXXX")
+remove_on_exit "$unpacked"
 tar -C "$unpacked" -xzf "$archive"
 harness sizes record "$kind" "$archive" "$unpacked" "$store"
-shelf_keep "$store" sizes.jsonl "sizes: $(basename "$archive")" sizes
+merged="sizes.jsonl merge=union"
+grep -qxF "$merged" "$store/.gitattributes" 2> /dev/null || echo "$merged" >> "$store/.gitattributes"
+shelf_keep "$store" "sizes: $(basename "$archive")" sizes sizes.jsonl .gitattributes

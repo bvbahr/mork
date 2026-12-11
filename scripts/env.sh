@@ -201,7 +201,7 @@ world_identity() { echo "$(variant_dir "$1")/world-test.identity"; }
 libtest_lines() { sed -u 's/^\(test [^ ]* \.\.\.\) \(.\)/\1\n\2/'; }
 
 # stop_on_exit <pid>: the process is stopped when the script exits, with every other one named so;
-# remove_on_exit <folder>: the folder is removed then, after the processes are stopped, by the shell
+# remove_on_exit <path>: the folder or file is removed then, after the processes are stopped, by the shell
 # that named it, not by a subshell that inherits the list. The two are the one owner of the script's
 # EXIT trap among the helpers here, so a script that uses either, or a helper that does (server_start,
 # player_join), sets no EXIT trap of its own.
