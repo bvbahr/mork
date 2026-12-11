@@ -69,9 +69,9 @@ Read less with the same coverage and cadence, e.g. walk only the supervisor's su
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: done: a pass reads only the run's processes and threads: 1.08 ms of CPU a pass on the reference machine's view trial against the full scan's 7.4 to 9.6 ms, and 0.26 and 0.56 ms against 4.6 and 4.3 in the build host's two quiet pairs (Evidence). Gap: a pass's cost now grows with the run's threads, one read of each thread's list, not with the machine's processes; the view trial's server and client already make it 1.08 ms there, about 0.4 % of one thread at a pass every 250 ms. Disposition: the backlog item below.
-- [ ] backlog: perf: the poll's pass reads one children list a thread of the rung run (1.08 ms a pass on the reference view trial); should a run's threads grow to hundreds, read only the lists of threads that start processes.
-- [ ] learning: amend L-VCVFIH5LDN32DY64: the poll's pass walks the supervisor's subtree (`Find`), 1.08 ms of CPU a pass on the reference machine's view trial (0.95 to 1.21 a run) against the full scan's 7.4 to 9.6; B-YJNWLJNVBZNCWEA4 is done.
+- [x] perf: carried to slice/limits' Evidence; done: a pass reads only the run's processes and threads: 1.08 ms of CPU a pass on the reference machine's view trial against the full scan's 7.4 to 9.6 ms, and 0.26 and 0.56 ms against 4.6 and 4.3 in the build host's two quiet pairs (Evidence). Gap: a pass's cost now grows with the run's threads, one read of each thread's list, not with the machine's processes; the view trial's server and client already make it 1.08 ms there, about 0.4 % of one thread at a pass every 250 ms. Disposition: the backlog item below.
+- [x] backlog: B-3QG5W2WGPMNNQL4I, with the figure that makes it matter rather than a remedy; perf: the poll's pass reads one children list a thread of the rung run (1.08 ms a pass on the reference view trial); should a run's threads grow to hundreds, read only the lists of threads that start processes.
+- [x] learning: L-VCVFIH5LDN32DY64 amended: the poll's pass walks the supervisor's subtree (`Find`), 1.08 ms of CPU a pass on the reference machine's view trial (0.95 to 1.21 a run) against the full scan's 7.4 to 9.6; B-YJNWLJNVBZNCWEA4 is done.
 
 ## Log
 - 2026-12-11 initialized
