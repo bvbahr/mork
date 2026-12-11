@@ -66,6 +66,10 @@ pub struct FogContent {
     /// Where the fog starts and where it hides everything, in metres from the eye.
     pub start_m: f32,
     pub end_m: f32,
+    /// The last share of the fog's depth, in (0, 1], over which its haze turns from the place's sky
+    /// light to the sky's own colour, so that the view's end melts into the sky wherever the sky only
+    /// partly reaches, while nearer in fog keeps fading a place by its sky light (D-UHPLHWSKSBGO7K5L).
+    pub to_sky: f32,
 }
 
 /// What light looks like on a face: a level drawn at its share of the brightest level raised to
@@ -172,6 +176,10 @@ impl Content for ViewContent {
                 fog.start_m, fog.end_m
             ));
         }
+        let share = |value: f32| value > 0.0 && value <= 1.0;
+        if !share(fog.to_sky) {
+            return Err(format!("fog.to_sky {} is a share outside (0, 1]", fog.to_sky));
+        }
         between("camera.near_m", self.camera.near_m, MIN_NEAR_METRES, MAX_NEAR_METRES)?;
         let corner = self.near_corner_metres();
         if corner > FIRST_PERSON_CLEARANCE_METRES {
@@ -189,10 +197,9 @@ impl Content for ViewContent {
         if !(light.exponent > 0.0 && light.exponent.is_finite()) {
             return Err(format!("light.exponent {} is not a positive number", light.exponent));
         }
-        let share = |scale: f32| scale > 0.0 && scale <= 1.0;
         if !share(light.occluded) || !light.faces.into_iter().all(share) {
             return Err(format!(
-                "light.occluded {} or light.faces {:?} has a scale outside (0, 1]",
+                "light.occluded {} or light.faces {:?} has a share outside (0, 1]",
                 light.occluded, light.faces
             ));
         }
@@ -355,6 +362,10 @@ mod tests {
             ..base.clone()
         };
         assert!(sky_above(2.0).validate().is_err_and(|why| why.starts_with("actor_light.sky_above 2 ")));
+        let to_sky = |to_sky| ViewContent { fog: FogContent { to_sky, ..base.fog }, ..base.clone() };
+        assert!(to_sky(1.0).validate().is_ok());
+        assert_eq!(to_sky(0.0).validate(), Err("fog.to_sky 0 is a share outside (0, 1]".to_owned()));
+        assert!(to_sky(1.5).validate().is_err() && to_sky(f32::NAN).validate().is_err());
         let exponent = |exponent| ViewContent { light: LightCurveContent { exponent, ..base.light }, ..base.clone() };
         assert!(exponent(1.5).validate().is_ok());
         assert_eq!(exponent(0.0).validate(), Err("light.exponent 0 is not a positive number".to_owned()));

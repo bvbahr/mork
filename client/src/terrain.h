@@ -26,8 +26,7 @@
 /* How the world is lit, coloured and fogged, from content: the fragment stage's uniforms but the
    sky's (`SkyUniforms`), laid out as it takes them. */
 typedef struct TerrainLight {
-    /* Where the fog starts and where it hides everything, in metres. */
-    float fog[4];
+    Fog fog;
     /* The light curve, an occluded corner's share in its own slot. */
     LightCurve curve;
     /* Each face's share, by face; two vec4s. */

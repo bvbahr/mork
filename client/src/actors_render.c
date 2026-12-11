@@ -79,10 +79,9 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                   \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
-    "  float fogged = clamp((length(seen) - fog.x) / (fog.y - fog.x), 0.0, 1.0);\n"                                    \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
-    "  return fade(curve, lit_checked(lit, seen), level, sky_light_level, fogged);\n"                                  \
+    "  return fade(curve, fog, lit_checked(lit, seen), level, sky_light_level, length(seen));\n"                      \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */
@@ -252,7 +251,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
     const float *sun = view->sun_direction;
     renderer->lighting = (ActorLighting){
         .sun = { sun[0], sun[1], sun[2], 0.0f },
-        .fog = { view->fog_start_m, view->fog_end_m },
+        .fog = fog_of(view),
         .shares = { view->actor_sun_share, view->actor_sky_below_share, view->actor_sky_above_share },
         .curve = light_curve(view, 0.0f),
     };
