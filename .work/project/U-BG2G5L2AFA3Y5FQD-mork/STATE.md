@@ -370,3 +370,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/beam held on the owner's beam sheet (walk-all misses terrain's share); started task/view-unwhole from B-6ABBTLP6ZIG22BS7
 - 2026-12-11 drive: task/first-frame merged (the first frame judged against 3 s and split into its phases, CI 48780073753); held on the owner's first-frame sheet
 - 2026-12-11 drive: task/join-split merged (CI 48780129859), held on the owner's join-split sheet; task/beam's measurement merged, held on the beam sheet
+- 2026-12-11 drive: started task/bundle-cost from B-EUUGFBCFZL2CCRLN
