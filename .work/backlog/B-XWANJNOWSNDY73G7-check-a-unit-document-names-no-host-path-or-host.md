@@ -10,3 +10,4 @@ Records name hosts only by role (the reference machine, the owner's desktop, the
 ## Notes
 - Scope: `.work/` documents, open units' first; what counts as a host path or a host name comes from the host's own config, so that the check names no host either.
 - Waits under the pull rule unless the lead counts it a defect on main.
+- Review 40 found it again in a document written the same hour as review 39's fixes: count it a defect on main.

@@ -27,4 +27,4 @@ task/hand put the kit slot keys in the client's content (controls.kit_slot_keys)
 - Reading the joined content at the key crashed the client before a join (overarching review 32, finding 1); one judge at send keeps the bound in one place.
 
 ## Consequences
-- No two controls share a key: content checks the kit slot keys, the debug text's and the profile's (slice/perf-hud) together when it loads, and against the keys the client still holds for itself (the walk's and the pointer's), which the core lists (`MorkHeldKey`) and the client asserts are its own, so the two lists cannot part; moving those into content is B-VXMLRC5DXCKQLQL7's.
+- No two controls share a key: content checks every key it names (`ControlsContent::validate_keys`) together when it loads, and against the keys the client still holds for itself (the walk's and the pointer's), which the core lists (`MorkHeldKey`) and the client asserts are its own, so the two lists cannot part; moving those into content is B-VXMLRC5DXCKQLQL7's.
