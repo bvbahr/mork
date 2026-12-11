@@ -48,7 +48,8 @@ local habitus = {
   'actors.json': {
     kinds: contentPack.keyed(ids.test, {
       // Numbered before the player's kind, so that nothing takes a player to be kind 0; small, slow
-      // and flightless, so that nothing takes every actor to have the player's habitus.
+      // and flightless, so that nothing takes every actor to have the player's habitus. Its flight is
+      // null rather than left out, as the habitus it extends has one.
       crawler: {
         model: 'skelly.bestiary/bogling',
         habitus: habitus {

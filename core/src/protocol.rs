@@ -17,7 +17,10 @@
 //!   connection breaks the protocol;
 //! - the input stream (reliable, ordered), client to server, which the client opens once it is
 //!   welcomed: its `Input`s, nothing else. A server holds the control stream back while a client
-//!   asks for chunks faster than it answers, and a step must not wait behind those asks;
+//!   asks for chunks faster than it answers, and a step must not wait behind those asks. An input
+//!   may ask for a movement mode, which the `Welcome` said the server admits or why not: one it
+//!   does not admit is denied and the session goes on, while a mode the wire does not name is
+//!   malformed and ends it;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Actors` snapshot per
 //!   tick of the actors near the client, an `Edit` per edit of a chunk the client wants, and
 //!   `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height in a column
@@ -1707,19 +1710,19 @@ mod tests {
     fn an_input_s_mode_is_none_or_one_the_wire_names() {
         let input = plain_input();
         let at = mode_at(&input);
-        let modes = (0..=u8::MAX).map(|byte| {
-            let mut bytes = input.clone();
-            bytes[at] = byte;
-            match Message::decode(&bytes) {
-                Some(Message::Input { mode, .. }) => Some(mode),
-                _ => None,
-            }
-        });
-        let named: Vec<_> = modes.take_while(Option::is_some).flatten().collect();
-        assert_eq!(named, [None, Some(MorkMovementMode::Walk), Some(MorkMovementMode::Fly)]);
-        let mut unknown = input;
-        unknown[at] = u8::try_from(MOVEMENT_MODES + 1).expect("few modes");
-        assert_eq!(Message::decode(&unknown), None, "past the last mode");
+        let heard: Vec<_> = (0..=u8::MAX)
+            .map(|byte| {
+                let mut bytes = input.clone();
+                bytes[at] = byte;
+                match Message::decode(&bytes) {
+                    Some(Message::Input { mode, .. }) => Some(mode),
+                    _ => None,
+                }
+            })
+            .collect();
+        let (named, past) = heard.split_at(1 + MOVEMENT_MODES);
+        assert_eq!(named, [Some(None), Some(Some(MorkMovementMode::Walk)), Some(Some(MorkMovementMode::Fly))]);
+        assert!(past.iter().all(Option::is_none), "every byte past the last mode is refused");
     }
 
     /// An actor's mode shares its flags byte with its grounding and incarnation, each told apart.
@@ -1755,14 +1758,22 @@ mod tests {
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }
         .encode();
-        let mut bytes = welcome.clone();
-        *bytes.last_mut().expect("a welcome") = MorkModeAdmission::NotGranted as u8;
-        assert!(matches!(
-            Message::decode(&bytes),
-            Some(Message::Welcome { admissions: [_, MorkModeAdmission::NotGranted], .. })
-        ));
-        *bytes.last_mut().expect("a welcome") = 3;
-        assert_eq!(Message::decode(&bytes), None);
+        let first = welcome.len() - MOVEMENT_MODES;
+        let told = |mode: usize, byte: u8| {
+            let mut bytes = welcome.clone();
+            bytes[first + mode] = byte;
+            match Message::decode(&bytes) {
+                Some(Message::Welcome { admissions, .. }) => Some(admissions[mode]),
+                _ => None,
+            }
+        };
+        let unnamed = u8::try_from(MorkModeAdmission::all().len()).expect("few admissions");
+        for mode in 0..MOVEMENT_MODES {
+            for admission in MorkModeAdmission::all() {
+                assert_eq!(told(mode, admission as u8), Some(admission));
+            }
+            assert_eq!(told(mode, unnamed), None, "no admission has the value {unnamed}");
+        }
     }
 
     /// The bound is `pitch_is_valid`'s (core/src/movement.rs), named here by value: it judges which

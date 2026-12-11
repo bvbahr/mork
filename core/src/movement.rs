@@ -56,14 +56,6 @@ impl MorkMovementMode {
     pub fn of(value: u32) -> Option<Self> {
         Self::all().into_iter().find(|mode| *mode as u32 == value)
     }
-
-    /// The mode in a log line, by the name content and the docs know it by.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Walk => "walk",
-            Self::Fly => "fly",
-        }
-    }
 }
 
 /// Whether a server admits a movement mode for a player, and why not when it does not. The values
@@ -80,9 +72,14 @@ pub enum MorkModeAdmission {
 }
 
 impl MorkModeAdmission {
+    /// Every admission, by its value.
+    pub const fn all() -> [Self; 3] {
+        [Self::Admitted, Self::NotGranted, Self::KindCannot]
+    }
+
     /// The admission of a value; `None` for a value no admission has.
     pub fn of(value: u32) -> Option<Self> {
-        [Self::Admitted, Self::NotGranted, Self::KindCannot].into_iter().find(|admission| *admission as u32 == value)
+        Self::all().into_iter().find(|admission| *admission as u32 == value)
     }
 }
 
@@ -92,7 +89,7 @@ pub struct ActorState {
     pub position: MorkPosition,
     /// Metres a second.
     pub velocity: [f32; 3],
-    /// Whether the actor stood on something at the end of the last step.
+    /// Whether the actor stood on something at the end of the last step; a flier never does.
     pub grounded: bool,
     /// Which way the actor faces, in 65536ths of a turn.
     pub yaw: u16,
@@ -320,12 +317,11 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
         radius: habitus.radius,
         height: habitus.height,
     };
-    let (mut velocity, step_height) = match (state.mode, habitus.flight()) {
+    let flight = habitus.flight().filter(|_| state.mode == MorkMovementMode::Fly);
+    let (mut velocity, step_height) = match flight {
         // A flier rises over a ledge rather than step onto it.
-        (MorkMovementMode::Fly, Some(flight)) => (flying(flight, dt, state, input), None),
-        (MorkMovementMode::Walk | MorkMovementMode::Fly, _) => {
-            (walking(habitus, dt, state, input), state.grounded.then_some(habitus.step_height))
-        }
+        Some(flight) => (flying(flight, dt, state, input), None),
+        None => (walking(habitus, dt, state, input), state.grounded.then_some(habitus.step_height)),
     };
 
     let mut position = state.position.offset;
@@ -335,7 +331,9 @@ pub fn step<S: Solids>(habitus: &MorkHabitus, dt: f32, state: &ActorState, input
         }
     }
     let stopped = collider.slide(&mut position, Y, velocity[Y] * dt);
-    let grounded = stopped && velocity[Y] <= 0.0;
+    // A flier hangs where nothing holds it, so standing on the ground is a walker's alone; a flier
+    // that is on the floor at one tick and not the next, as it stops sinking, would flicker.
+    let grounded = flight.is_none() && stopped && velocity[Y] <= 0.0;
     if stopped {
         velocity[Y] = 0.0;
     }
@@ -738,8 +736,10 @@ mod tests {
 
         let sunk = run(&floor(), hung, SINK, 90);
         assert!((metres(&sunk)[Y] - (FLOOR_Y + SKIN)).abs() < 1e-3, "sank onto the floor, not through it");
-        assert!(sunk.grounded, "a flier sinking onto the floor stands on it");
         assert_eq!(sunk.mode, MorkMovementMode::Fly, "and flies on");
+        let rested = run(&floor(), sunk, MoveInput::default(), 10);
+        assert_eq!(rested.position, sunk.position, "resting on the floor");
+        assert!(!sunk.grounded && !rested.grounded, "a flier stands on nothing, sinking or not");
     }
 
     #[test]
