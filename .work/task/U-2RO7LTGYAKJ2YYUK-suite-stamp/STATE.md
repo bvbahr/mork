@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-08
+awaiting: owner
 success_criteria:
   - The stamp records the CPU governor (scaling_governor of every core; says when cores differ); a run whose governor is unknown is refused like an unknown GPU, one off powersave is flagged
   - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of the 120 s', prints the other processes' share of the machine's CPU during it, the governor and whether it held the host's measurement lock exclusively; a run not under the lock held exclusively is unmeasured and its time left unjudged; a measured run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 % or the governor is unknown or not powersave
@@ -43,7 +44,7 @@ From the overarching review of 2026-12-08 (part 1, B1). Read scaling_governor un
 
 
 ## Next
-Held for the owner: the measuring host's first counted run, the suite's baseline there, took 131 s against the 120 s budget (Evidence); keep 120 s or raise it is the owner's call (keep-then-review), which the lead asks. The budget stays as it is until then.
+Awaiting the owner: the suite's budget on the measuring host (three counted runs, 130 to 131 s, against 120), asked as suite-budget on drive-calls/2026-12-11-review-36 (dert shelf). On measure-then-set: 151 s in mise.toml, D-4DCU's title, first bullet and Consequences, test.sh's header and closing line; on raise-150 or raise-180 the same with that figure; on keep-120 a task to cut judged time. Then one counted run under the new budget, and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -62,6 +63,7 @@ Held for the owner: the measuring host's first counted run, the suite's baseline
 - Criterion 5, the measuring host's first counted run and the suite's baseline there (2026-12-11, main 2e2aa460, `mise run suite-measure` from the build host, by the lead): `other processes used 3.4 % of the machine's CPU over the 10 s under <lock> before the run started, after it waited 10 s for a quiet host`; `the suite took 131 s of its 120 s budget`, `the run held <the host's measure.lock> exclusively`, `other processes used 3.5 % of the machine's CPU during the run; a run counts with at most 7 %`, `governor powersave`; 813 tests run, 813 passed, every step passed; the run failed on its budget alone, `the suite is over its budget`, exit 1 there and from suite-measure. Steps: fixtures 38 s, rust tests 58, window without assets 15, window ui 29, window play 5, client asan 7, client linux 6; builds, not judged: rust tests 92, linux 140, asan 55, ui analyzer 100. 131 s against 120 is the owner's to judge (keep-then-review); the budget is unchanged. Log: scratchpad U-2RO7LTGYAKJ2YYUK-run1.log
 - suite-measure, enforced in measure-test.sh against deploy's stand-in target (a stand-in mise on the login shell's PATH): a void run's 3 comes back as 3, the suite at the pushed commit; a run behind the checkout's held lock says it waits, runs once the lock is let go and passes its 1 back; a checkout there with an untracked file says `suite-measure: not started: ... has changes of its own` and exits 2. Mutations caught: the run's status dropped (all three cases fail) and untracked files not counted (the last fails). Measurement glue 2 s; `env -u MORK_OUT mise run check` 21 s of 60, `mise run test` 92 s of 120, unmeasured, on the build host
 - Owner (drive-calls/2026-12-10-deb15-governor): deb15-governor answered with the comment 'dert a script that makes the change now and persistent between boots': drive-calls/deb15-powersave.sh on the dert shelf (intel_pstate active now and on the kernel command line through GRUB, powersave now and by a cpu-powersave.service oneshot), for the owner to run as root; deb15-suite-budget = keep-then-review (120 s kept, reviewed after the first counted run on deb15)
+- Counted runs 2 and 3 on the measuring host at main 3def85ec, with the merged mise run suite-measure, on the same checkout: 131 s and 130 s of 120, other processes 3.5 and 3.6 % (at most 7), governor powersave, lock held exclusively, 813 tests passed in each (rust tests 57.7 and 57.6 s); each failed on the budget alone, exit 1. A second run on a checkout already used went through the porcelain check. Spread of three: 130 to 131 s. Logs: scratchpad U-2RO7LTGYAKJ2YYUK-run2.log, -run3.log
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
