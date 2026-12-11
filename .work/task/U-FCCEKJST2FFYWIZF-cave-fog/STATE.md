@@ -37,10 +37,14 @@ Unlit fog is black since task/day (client/src/sky.h's fade, used by terrain.c), 
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Shoot glow-cave-day on this commit's look, fog darkened by the place's sky light, against 166db78c's (main's look); the owner picks on the lead's sheet.
+Held for the owner's pick on the lead's sheet (shots below): darken lit fog by sky light (f8238315) or keep main's.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Shots, reference machine's GPU, `mise run deploy U-FCCEKJST2FFYWIZF glow-cave-day`: main's look at 166db78c, fog by sky light at f8238315, in drive-calls/2026-12-11-cave-fog (dert shelf): tunnel, behind and open, each -before and -after.
+  - tunnel and behind: the glowstick-lit tunnel walls fade to a pale sky haze before, into the dark after; sky-lit walls at the pit's mouth are unchanged.
+  - open: ground under the full sky is pixel-identical; the only change is a distant overhang's underside, fogged out entirely, which before melted into the sky and after shows as a dull blue-grey shape, its sky light below full.
+- f8238315: `env -u MORK_OUT mise run check` and `mise run test` pass (the suite's time not judged: an unmeasured run).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,6 +53,8 @@ Shoot glow-cave-day on this commit's look, fog darkened by the place's sky light
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] perf: fog by sky light adds a curve evaluation (two pow) per terrain and actor fragment; not measured. If the owner picks it, `scenario-world` cannot answer (undrawn), so `scenarios` on the reference machine judges it before merge.
+- [ ] learning: fog by sky light keeps terrain sheltered from the sky (overhang undersides, cave mouths) from melting into the sky at the fog's end, so it shows against the sky where the view's chunks end.
 
 ## Log
 - 2026-12-11 initialized
