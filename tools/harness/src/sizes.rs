@@ -10,20 +10,28 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{FileExt, PermissionsExt};
-use std::path::Path;
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use crate::{Done, Exit, identity, machine, stamp};
 
-/// The file in the store that holds the lines.
-const LINES: &str = "sizes.jsonl";
+/// The file in the store that holds the trend, a line an archive.
+const TREND: &str = "sizes.jsonl";
 /// The form of a line; a change of what a line holds, or of what a key means, is a new one.
 const SCHEMA: u64 = 1;
 
 fn fail(said: impl Into<String>) -> Exit {
     Exit::fail(format!("sizes: {}", said.into()))
+}
+
+/// The failure of reading or writing `path`, for `map_err`: `doing` says what failed, as "cannot be
+/// read".
+fn failed(path: &Path, doing: &str) -> impl FnOnce(std::io::Error) -> Exit {
+    let path = path.display().to_string();
+    let doing = doing.to_owned();
+    move |error| fail(format!("{path} {doing}: {error}"))
 }
 
 /// Which archive a line measures.
@@ -76,17 +84,15 @@ struct Measured {
 
 /// Every regular file under `folder`, each with its path below it; links are not followed, as the
 /// archive holds them as links.
-fn files(folder: &Path, below: &Path, found: &mut Vec<(std::path::PathBuf, u64)>) -> Done {
-    let entries =
-        fs::read_dir(folder).map_err(|error| fail(format!("{} cannot be read: {error}", folder.display())))?;
-    for entry in entries {
-        let entry = entry?;
-        let kind = entry.file_type()?;
+fn files(folder: &Path, below: &Path, found: &mut Vec<(PathBuf, u64)>) -> Done {
+    for entry in fs::read_dir(folder).map_err(failed(folder, "cannot be read"))? {
+        let entry = entry.map_err(failed(folder, "cannot be read"))?;
+        let kind = entry.file_type().map_err(failed(&entry.path(), "cannot be read"))?;
         let path = below.join(entry.file_name());
         if kind.is_dir() {
             files(&entry.path(), &path, found)?;
         } else if kind.is_file() {
-            found.push((path, entry.metadata()?.len()));
+            found.push((path, entry.metadata().map_err(failed(&entry.path(), "cannot be read"))?.len()));
         }
     }
     Ok(())
@@ -186,17 +192,25 @@ fn measure(kind: Kind, root: &Path) -> Result<Measured, Exit> {
     }
     if kind == Kind::Results {
         let trials = root.join("trials");
-        let entries =
-            fs::read_dir(&trials).map_err(|error| fail(format!("{} cannot be read: {error}", trials.display())))?;
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
+        for entry in fs::read_dir(&trials).map_err(failed(&trials, "cannot be read"))? {
+            let entry = entry.map_err(failed(&trials, "cannot be read"))?;
+            if entry.file_type().map_err(failed(&entry.path(), "cannot be read"))?.is_dir() {
                 measured.trials.push(entry.file_name().to_string_lossy().into_owned());
             }
         }
         measured.trials.sort();
     }
     Ok(measured)
+}
+
+/// An archive's line, and what of it is said when it is recorded.
+#[derive(Debug)]
+struct Line {
+    json: Value,
+    name: String,
+    host: String,
+    packed: u64,
+    unpacked: u64,
 }
 
 /// The line for the archive, unpacked into `unpacked`: a bundle unpacks to one folder named as its
@@ -209,7 +223,7 @@ fn describe(
     unpacked: &Path,
     host: &str,
     date_of: impl Fn(&str) -> Result<String, Exit>,
-) -> Result<Value, Exit> {
+) -> Result<Line, Exit> {
     let file_name = archive.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let stem = file_name
         .strip_suffix(".tar.gz")
@@ -232,7 +246,8 @@ fn describe(
         stamp::part(&provenance, part).map_err(|_| fail(format!("{file_name}'s provenance has no '{part}'")))
     };
     let (commit, changes, name) = (part("commit")?, part("changes")?, part("name")?);
-    if commit.len() != 40 || !commit.chars().all(|digit| digit.is_ascii_hexdigit()) {
+    // As git writes a hash, in lower case, so that one commit is one key.
+    if commit.len() != 40 || !commit.chars().all(|digit| matches!(digit, '0'..='9' | 'a'..='f')) {
         return Err(fail(format!("{file_name}'s provenance names the commit '{commit}', which is no commit's hash")));
     }
     if changes != "clean" {
@@ -257,55 +272,66 @@ fn describe(
             })?,
     };
     let measured = measure(kind, &root)?;
-    let packed =
-        fs::metadata(archive).map_err(|error| fail(format!("{} cannot be read: {error}", archive.display())))?;
-    let mut line = json!({
+    let packed = fs::metadata(archive).map_err(failed(archive, "cannot be read"))?.len();
+    let mut json = json!({
         "schema": SCHEMA,
         "kind": kind.name(),
         "commit": commit,
         "date": date_of(&commit)?,
         "host": host,
         "name": name,
-        "packed": packed.len(),
+        "packed": packed,
         "unpacked": measured.unpacked,
         "parts": measured.parts,
     });
     match kind {
-        Kind::Bundle => line["debug"] = json!(measured.debug),
-        Kind::Results => line["trials"] = json!(measured.trials),
+        Kind::Bundle => json["debug"] = json!(measured.debug),
+        Kind::Results => json["trials"] = json!(measured.trials),
     }
-    Ok(line)
+    Ok(Line { json, name, host, packed, unpacked: measured.unpacked })
 }
 
-/// Gives a file or folder the store made the group's write, as the shelf is shared between users;
-/// its folder's set-group-id gives it the shelf's group.
+/// Gives a file or folder of the store the group's write, as the shelf is shared between users; its
+/// folder's set-group-id gives it the shelf's group.
 fn shared(path: &Path) -> Done {
-    let mut permissions = fs::metadata(path)?.permissions();
+    let mut permissions = fs::metadata(path).map_err(failed(path, "cannot be read"))?.permissions();
     permissions.set_mode(permissions.mode() | 0o020);
-    Ok(fs::set_permissions(path, permissions)?)
+    fs::set_permissions(path, permissions).map_err(failed(path, "cannot be given its group's write"))
+}
+
+/// Why the store's file cannot be opened: with the group's write lost, which git's writing it again
+/// (a pull) does, as it keeps no mode but the execute bit, the file's owner and mode say who can
+/// give it back.
+fn unopened(path: &Path, error: &std::io::Error) -> Exit {
+    let lost = fs::metadata(path).ok().filter(|metadata| metadata.mode() & 0o020 == 0);
+    fail(match lost {
+        Some(metadata) => format!(
+            "{} cannot be opened: {error}; it is uid {}'s, mode {:o}, and its group cannot write it: its owner records once, which gives it back, or runs chmod g+w on it",
+            path.display(),
+            metadata.uid(),
+            metadata.mode() & 0o7777
+        ),
+        None => format!("{} cannot be opened: {error}", path.display()),
+    })
 }
 
 /// Appends the line to the store's file unless a line of the same key is there; says whether it did.
 /// The file is read and appended to under its lock, so two recordings at once add one line.
 fn append(store: &Path, line: &Value) -> Result<bool, Exit> {
     if !store.is_dir() {
-        fs::create_dir_all(store).map_err(|error| fail(format!("{} cannot be made: {error}", store.display())))?;
+        fs::create_dir_all(store).map_err(failed(store, "cannot be made"))?;
         shared(store)?;
     }
-    let path = store.join(LINES);
-    let made = !path.exists();
-    let mut file = File::options()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(&path)
-        .map_err(|error| fail(format!("{} cannot be opened: {error}", path.display())))?;
-    if made {
+    let path = store.join(TREND);
+    let mut file =
+        File::options().read(true).append(true).create(true).open(&path).map_err(|error| unopened(&path, &error))?;
+    // Made now, or written again by git, the file is given back the group's write.
+    if file.metadata().map_err(failed(&path, "cannot be read"))?.mode() & 0o020 == 0 {
         shared(&path)?;
     }
-    file.lock()?;
+    file.lock().map_err(failed(&path, "cannot be locked"))?;
     let mut text = String::new();
-    file.read_to_string(&mut text)?;
+    file.read_to_string(&mut text).map_err(failed(&path, "cannot be read"))?;
     // A last line cut short, or edited by hand without its newline, would take the new line onto it.
     if !text.is_empty() && !text.ends_with('\n') {
         return Err(fail(format!("{} does not end in a whole line; mend its last line first", path.display())));
@@ -322,7 +348,7 @@ fn append(store: &Path, line: &Value) -> Result<bool, Exit> {
             return Ok(false);
         }
     }
-    file.write_all(format!("{line}\n").as_bytes())?;
+    file.write_all(format!("{line}\n").as_bytes()).map_err(failed(&path, "cannot be written"))?;
     Ok(true)
 }
 
@@ -342,24 +368,17 @@ pub fn record(root: &Path, kind: Kind, archive: &Path, unpacked: &Path, store: &
         )
     };
     let line = describe(kind, archive, unpacked, &machine::host(), date_of)?;
-    let said = format!(
-        "{} {} of {}",
-        line["kind"].as_str().unwrap_or_default(),
-        line["name"].as_str().unwrap_or_default(),
-        line["host"].as_str().unwrap_or_default()
-    );
-    if append(store, &line)? {
-        let (packed, total) =
-            (line["packed"].as_u64().unwrap_or_default(), line["unpacked"].as_u64().unwrap_or_default());
+    let (said, trend) = (format!("{} {} of {}", kind.name(), line.name, line.host), store.join(TREND));
+    if append(store, &line.json)? {
         writeln!(
             out,
             "sizes: {said} recorded in {}: {} packed, {} unpacked",
-            store.join(LINES).display(),
-            megabytes(packed),
-            megabytes(total)
+            trend.display(),
+            megabytes(line.packed),
+            megabytes(line.unpacked)
         )?;
     } else {
-        writeln!(out, "sizes: {said} is recorded in {} already, so nothing was added", store.join(LINES).display())?;
+        writeln!(out, "sizes: {said} is recorded in {} already, so nothing was added", trend.display())?;
     }
     Ok(())
 }
@@ -474,7 +493,7 @@ mod tests {
     fn a_bundles_line_holds_its_parts_its_debug_info_and_its_commit() {
         let work = work("sizes-bundle");
         let (archive, unpacked) = bundle(&work, "clean");
-        let line = describe(Kind::Bundle, &archive, &unpacked, "builder", date()).unwrap();
+        let line = describe(Kind::Bundle, &archive, &unpacked, "builder", date()).unwrap().json;
         let binaries = u64::try_from(elf(4000, 600).len() + elf(2000, 300).len()).unwrap();
         let other = 50 + 20 + u64::try_from(provenance("clean", "0123456789").len()).unwrap();
         assert_eq!(
@@ -506,7 +525,7 @@ mod tests {
         write(&unpacked.join("trials/view/report.json"), &[0; 60]);
         write(&unpacked.join("trials/actors/report.json"), &[0; 40]);
         write(&unpacked.join("provenance"), provenance("clean", "0123456789").as_bytes());
-        let line = describe(Kind::Results, &archive, &unpacked, "recorder", date()).unwrap();
+        let line = describe(Kind::Results, &archive, &unpacked, "recorder", date()).unwrap().json;
         let other = 100 + u64::try_from(provenance("clean", "0123456789").len()).unwrap();
         assert_eq!(line["host"], "tester");
         assert_eq!(line["trials"], json!(["actors", "view"]));
@@ -537,6 +556,8 @@ mod tests {
         let provenance_file = unpacked.join("mork-bundle-0123456789/provenance");
         write(&provenance_file, b"commit HEAD\nchanges clean\nname 0123456789\n");
         refused(&archive, &unpacked, "no commit's hash");
+        write(&provenance_file, b"commit 0123456789ABCDEF0123456789ABCDEF01234567\nchanges clean\nname 0123456789\n");
+        refused(&archive, &unpacked, "no commit's hash");
         write(&provenance_file, provenance("clean", "9876543210").as_bytes());
         refused(&archive, &unpacked, "is not named mork-bundle-9876543210, as its provenance names it");
         write(&provenance_file, provenance("clean", "0123456789").as_bytes());
@@ -561,18 +582,26 @@ mod tests {
         assert!(!append(&store, &results("tester", &["view"])).unwrap());
         assert!(append(&store, &results("tester", &["actors", "view"])).unwrap());
         assert!(append(&store, &results("owner", &["view"])).unwrap());
-        let text = fs::read_to_string(store.join(LINES)).unwrap();
+        let trend = store.join(TREND);
+        let text = fs::read_to_string(&trend).unwrap();
         let lines: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], bundle("a", 1));
-        for path in [store.clone(), store.join(LINES)] {
-            assert_ne!(fs::metadata(&path).unwrap().permissions().mode() & 0o020, 0, "{}", path.display());
-        }
+        let group_writes = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o020 != 0;
+        assert!(group_writes(&store) && group_writes(&trend));
 
-        fs::write(store.join(LINES), "{\"kind\":\"bundle\"}\nnot json\n").unwrap();
+        // Written again without the group's write, as a pull writes it, the file is given it back by its
+        // owner's next recording, and another user who cannot open it is told whose it is.
+        fs::set_permissions(&trend, fs::Permissions::from_mode(0o644)).unwrap();
+        let said = unopened(&trend, &std::io::Error::from(ErrorKind::PermissionDenied)).said.unwrap();
+        assert!(said.contains("mode 644, and its group cannot write it"), "{said}");
+        assert!(!append(&store, &bundle("a", 1)).unwrap());
+        assert!(group_writes(&trend));
+
+        fs::write(&trend, "{\"kind\":\"bundle\"}\nnot json\n").unwrap();
         let said = append(&store, &bundle("c", 1)).unwrap_err().said.unwrap();
         assert!(said.contains("line 2 is not JSON"), "{said}");
-        fs::write(store.join(LINES), "{\"kind\":\"bundle\"}").unwrap();
+        fs::write(&trend, "{\"kind\":\"bundle\"}").unwrap();
         let said = append(&store, &bundle("c", 1)).unwrap_err().said.unwrap();
         assert!(said.contains("does not end in a whole line"), "{said}");
     }
