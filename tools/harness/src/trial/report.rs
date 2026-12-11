@@ -529,8 +529,10 @@ pub fn compare(reports: &[Value]) -> Result<String, Exit> {
     let trial = &reports.first().ok_or_else(|| Exit::fail("trial compare: give it reports"))?["trial"];
     if let Some(other) = reports.iter().find(|report| report["trial"] != *trial || report["schema"] != REPORT_SCHEMA) {
         return Err(Exit::fail(format!(
-            "trial compare: the reports are not all of schema {REPORT_SCHEMA} and trial {}; one is of trial {}",
+            "trial compare: the reports are not all of schema {REPORT_SCHEMA} and trial {}; one is of schema {} \
+             and trial {}",
             cell(trial),
+            cell(&other["schema"]),
             cell(&other["trial"])
         )));
     }
@@ -874,6 +876,10 @@ pub mod tests {
         let mut players = report(false, 15_000);
         players["trial"] = "players".into();
         assert!(compare(&[report(false, 15_000), players]).is_err(), "two trials");
+        let mut older = report(false, 15_000);
+        older["schema"] = 1.into();
+        let refused = compare(&[report(false, 15_000), older]).unwrap_err().said.unwrap_or_default();
+        assert!(refused.ends_with("one is of schema 1 and trial view"), "{refused}");
         assert!(compare(&[]).is_err());
     }
 }
