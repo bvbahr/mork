@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -34,7 +34,6 @@ Promoted from backlog: B-CTMK6BEQ2XTF4SEV Cull terrain by chunk, not by page
 Culling runs on the main thread inside terrain-upload, a system held to 3 ms (D-CBCY4M2MH23FPM7A), and its cost grows with the view, so a longer view or more players only make it worse.
 
 ## Next
-Task 1, task/sector-cull (the tracer), is opened, not started: PLAN.md's first child. No question waits on the owner: nothing visible changes, the 3 ms budget is kept, and static allocation is kept (DESIGN, Open for the owner).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,3 +54,4 @@ Task 1, task/sector-cull (the tracer), is opened, not started: PLAN.md's first c
 ## Log
 - 2026-12-11 initialized from B-CTMK6BEQ2XTF4SEV on the owner's call (terrain-cull sheet, cull: scope-cull); terrain-spike's bound and judged-run criteria carried here
 - 2026-12-11 DESIGN.md and PLAN.md: sectors of 4 chunks grouped in the core, culled in the client; criteria sharpened to the sectors' bound as a test, the runs interleaved with the base, and the grouping's own test; an unjudged build-host benchmark (the unit's scratch folder) settled the sector's edge; pi review 1 found the high corner's rounding, the base passing the old mark, the unbounded total walk and the untested seam, all fixed; its verify found a wrong cold figure and the seam test's reach overstated, both fixed
+- 2026-12-11 phase initialize → execute
