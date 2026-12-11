@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -67,14 +67,15 @@ Measured, and the call is made: the counters are kept. Ready for finalize once t
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the workers' queue counters (`refused`, `most_out`) stay in `submit`. Their cost to it is inside the noise: the view trial's join, with and without them on the reference machine, differs by +19 ms at 160 m and -11 ms at 192 m against sds of 84 to 194 ms, and a generous bound is under about 1 ms per join. They are the trial driver's only view of queue pressure (refs: core/src/workers.rs#submit, tools/harness/src/trial/logs.rs#Queue)
-- [ ] learning: a limits trial's measured window opens once the view is whole, so it holds no worker jobs, and its pump figures cannot show what `submit` or the workers' queue cost. That cost lands before the window opens: in the join, and in the fill up to `measure-open` (refs: client/src/measure.c#measure_frame_end)
-- [ ] learning: update L-VCVFIH5LDN32DY64 and L-O4XVKRUNRQACBUCB. On main at de308a6e the reference machine's 160 m rung refuses nothing (at most 14,603 to 14,894 out) and joins in 4.78 to 5.28 s (mean 5.03, n=12). 192 m is now the first rung to fill the queue, with 7,712 to 8,495 refusals and a join of 5.71 to 6.19 s (n=8)
-- [ ] backlog (perf): the view trial's 160 m join on the reference machine is now 4.78 to 5.28 s (mean 5.03 s, n=12) against the 5 s budget (D-CBCY4M2MH23FPM7A), down from 5.64 s on 2026-12-09. slice/limits should take the whole view trial again, to see whether the view's limit has moved from 128 m
-- [ ] process: B-CNQQGNPQCVBJPYZ4 named the pump's window at 160 m as where the counters' cost would show, but that window runs no `submit` and 160 m no longer refuses. A perf item should name the figure whose span covers the code it asks about, and its numbers should be checked against current main before the item is run
-- [ ] perf: measured only, and no code changed. Done: the counters' cost to `submit` on the reference machine, at 160 and 192 m, ABBA, 20 runs, all counted; inside the noise. Not done: a direct timing of `submit` (it has no bench, and the join's noise is about a thousand times the bound). Gaps left: none for this unit; the view's moved join is the backlog item above
+- [x] decision (D-ZSEFQBKWHLFDFIZB): the workers' queue counters (`refused`, `most_out`) stay in `submit`. Their cost to it is inside the noise: the view trial's join, with and without them on the reference machine, differs by +19 ms at 160 m and -11 ms at 192 m against sds of 84 to 194 ms, and a generous bound is under about 1 ms per join. They are the trial driver's only view of queue pressure (refs: core/src/workers.rs#submit, tools/harness/src/trial/logs.rs#Queue)
+- [x] learning (L-YG7PPZD42HTXSBIM): a limits trial's measured window opens once the view is whole, so it holds no worker jobs, and its pump figures cannot show what `submit` or the workers' queue cost. That cost lands before the window opens: in the join, and in the fill up to `measure-open` (refs: client/src/measure.c#measure_frame_end)
+- [x] learning (both updated): update L-VCVFIH5LDN32DY64 and L-O4XVKRUNRQACBUCB. On main at de308a6e the reference machine's 160 m rung refuses nothing (at most 14,603 to 14,894 out) and joins in 4.78 to 5.28 s (mean 5.03, n=12). 192 m is now the first rung to fill the queue, with 7,712 to 8,495 refusals and a join of 5.71 to 6.19 s (n=8)
+- [x] backlog (B-PHRGSAWCU2PNIIMB) (perf): the view trial's 160 m join on the reference machine is now 4.78 to 5.28 s (mean 5.03 s, n=12) against the 5 s budget (D-CBCY4M2MH23FPM7A), down from 5.64 s on 2026-12-09. slice/limits should take the whole view trial again, to see whether the view's limit has moved from 128 m
+- [x] process (closing commit): B-CNQQGNPQCVBJPYZ4 named the pump's window at 160 m as where the counters' cost would show, but that window runs no `submit` and 160 m no longer refuses. A perf item should name the figure whose span covers the code it asks about, and its numbers should be checked against current main before the item is run
+- [x] perf: measured only, and no code changed. Done: the counters' cost to `submit` on the reference machine, at 160 and 192 m, ABBA, 20 runs, all counted; inside the noise. Not done: a direct timing of `submit` (it has no bench, and the join's noise is about a thousand times the bound). Gaps left: none for this unit; the view's moved join is the backlog item above
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 measured: 12 ABBA runs at 160 m and 8 at 192 m on the reference machine, all counted; the counters' cost is inside the noise; kept
+- 2026-12-11 phase execute → finalize
