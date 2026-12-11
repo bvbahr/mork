@@ -8,6 +8,7 @@
 /* The client's measurements, as lines a run's log is searched for (scripts/frame.sh):
      mark <name>: <ms> ms
      memory <block> frozen: block <bytes> bytes, footprints <bytes> bytes, resident <bytes> bytes
+     memory at exit: resident <bytes> bytes|unknown; gpu memory <bytes> bytes|unknown
      timing <name> [<clock>]: p50 <low>..<high> p99 <low>..<high> max <us> mean <us> us, <n> counted
      queue: <n> refused, at most <n> out of <capacity>
    A percentile is the bounds of the histogram bucket it fell in, so its precision is stated
@@ -25,6 +26,9 @@ void report_launch_mark(const char *name);
 void report_block_frozen(const char *block, uint64_t bytes);
 /* A block of `bytes` is the client's again. */
 void report_block_freed(uint64_t bytes);
+/* What the process holds resident and on the GPU as its visit ends, before any block is the client's
+   again: the memory a run is judged by, as each block was frozen long before. */
+void report_memory(void);
 
 /* Counts `nanos` for one of the client's own timings; an error is said on stderr. */
 void report_timing(MorkCore *core, MorkTiming timing, uint64_t nanos);

@@ -1,6 +1,6 @@
 //! A rung run's figures, read from the lines its run already prints (the limits slice's DESIGN.md,
-//! KPIs): the client's `timing` lines (timing.rs), its `window:` line (client/src/measure.h),
-//! its join mark and `queue:` line, the server's `tick busy` line (server/src/stats.rs), and the
+//! KPIs): the client's `timing` lines (timing.rs), its `window:` line (client/src/measure.h), its
+//! `memory at exit:` line (client/src/report.h), its join mark and `queue:` line, the server's `tick busy` line (server/src/stats.rs), and the
 //! players scenario's `players:` and `trial:` lines (server/tests/world.rs).
 //! And the verdict on a ran rung against the budgets, on each limit the trial reports.
 //!
@@ -19,8 +19,15 @@ use crate::trial::plan::{Judged, Limit, Plan, Unit};
 pub struct Window {
     pub frames: u64,
     pub fps: f64,
-    pub resident: u64,
-    /// `None` where the driver has no DRM fdinfo memory keys: not judged, never held.
+}
+
+/// What the client held as its visit ended, by its `memory at exit:` line: memory is frozen block by
+/// block (D-PSG42SGCEEZ762OS), not over a window, so a visit says it once, measured or not. Each is
+/// `None` where the system does not say: not judged, never held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Memory {
+    pub resident: Option<u64>,
+    /// `None` also where the driver has no DRM fdinfo memory keys.
     pub gpu_memory: Option<u64>,
 }
 
@@ -66,6 +73,8 @@ pub struct Logs {
     pub window: Option<Window>,
     /// The `window:` line whole, unopened ones too.
     pub window_line: Option<String>,
+    /// What the client held as it ended; `None` from a log with no such line.
+    pub memory: Option<Memory>,
     /// From connect to a playable view: the client's mark, or the players scenario's last joiner's.
     pub join_us: Option<u64>,
     /// The players scenario's own figures.
@@ -81,19 +90,25 @@ pub struct Logs {
     pub load: Vec<String>,
 }
 
-/// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; resident <bytes> bytes; gpu
-/// memory <bytes> bytes|unknown; view ...`.
+/// `window: <frames> frames over <ms> ms, <fps> fps; process cpu ...; view ...`.
 fn window(line: &str) -> Option<Window> {
-    let parts: Vec<&str> = line.strip_prefix("window: ")?.split("; ").collect();
-    let first: Vec<&str> = parts.first()?.split_whitespace().collect();
-    let part = |name: &str| parts.iter().find_map(|part| part.strip_prefix(name));
-    let gpu_memory = part("gpu memory ")?;
+    let first: Vec<&str> = line.strip_prefix("window: ")?.split("; ").next()?.split_whitespace().collect();
     Some(Window {
         frames: first.first()?.parse().ok()?,
         fps: first.get(first.iter().position(|word| *word == "fps")?.checked_sub(1)?)?.parse().ok()?,
-        resident: part("resident ")?.strip_suffix(" bytes")?.parse().ok()?,
-        gpu_memory: if gpu_memory == "unknown" { None } else { Some(gpu_memory.strip_suffix(" bytes")?.parse().ok()?) },
     })
+}
+
+/// `memory at exit: resident <bytes> bytes|unknown; gpu memory <bytes> bytes|unknown`.
+fn memory(line: &str) -> Option<Memory> {
+    let (resident, gpu_memory) = line.strip_prefix("memory at exit: resident ")?.split_once("; gpu memory ")?;
+    let bytes = |said: &str| -> Option<Option<u64>> {
+        match said {
+            "unknown" => Some(None),
+            _ => Some(Some(said.strip_suffix(" bytes")?.parse().ok()?)),
+        }
+    };
+    Some(Memory { resident: bytes(resident)?, gpu_memory: bytes(gpu_memory)? })
 }
 
 /// `mark connect-to-playable: <ms>.<thousandths> ms`, in microseconds.
@@ -172,6 +187,8 @@ impl Logs {
                     logs.window = Some(window(line).ok_or_else(|| broken(line))?);
                 }
                 logs.window_line = Some(line.to_owned());
+            } else if line.starts_with("memory at exit: ") {
+                logs.memory = Some(memory(line).ok_or_else(|| broken(line))?);
             } else if line.starts_with("mark connect-to-playable: ") {
                 logs.join_us = Some(join_us(line).ok_or_else(|| broken(line))?);
             } else if let Some(verdict) = line.strip_prefix("trial: ") {
@@ -212,7 +229,7 @@ pub enum Kpi {
     /// The actors' own share of the GPU's frame: `gpu-actors.p99` and `gpu-upload.p99` together, each
     /// on its upper bound.
     ActorsGpuShare,
-    /// The client's resident memory as its window closed.
+    /// The client's resident memory as its visit ended.
     Resident,
     /// Its GPU memory then, where the driver says.
     GpuMemory,
@@ -299,6 +316,10 @@ impl Kpi {
     /// The KPI's figure in a ran rung's logs, and for `system.max` the system that took it.
     pub fn figure(&self, logs: &Logs) -> (Figure, Option<String>) {
         let given = |figure: Option<u64>| figure.map_or(Figure::Missing, Figure::Is);
+        // The memory line's figure: missing with no line, unknown where the line says so.
+        let held = |figure: Option<Option<u64>>| {
+            figure.map_or(Figure::Missing, |said| said.map_or(Figure::Unknown, Figure::Is))
+        };
         let p99 = |name: &str| logs.timings.get(name).map(|timing| timing.p99[1]);
         match self {
             Self::Timing { name, percentile } => (
@@ -320,12 +341,8 @@ impl Kpi {
                 }
             }
             Self::ActorsGpuShare => (given(p99("gpu-actors").zip(p99("gpu-upload")).map(|(a, b)| a + b)), None),
-            Self::Resident => (given(logs.window.as_ref().map(|window| window.resident)), None),
-            Self::GpuMemory => match &logs.window {
-                Some(Window { gpu_memory: Some(bytes), .. }) => (Figure::Is(*bytes), None),
-                Some(_) => (Figure::Unknown, None),
-                None => (Figure::Missing, None),
-            },
+            Self::Resident => (held(logs.memory.map(|memory| memory.resident)), None),
+            Self::GpuMemory => (held(logs.memory.map(|memory| memory.gpu_memory)), None),
             Self::Join => (given(logs.join_us), None),
             Self::World => (Figure::Missing, None),
         }
@@ -431,14 +448,15 @@ pub mod tests {
         format!(
             "mark connect-to-playable: 2345.678 ms\n\
              actors: 0 drawn\n\
-             window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; resident {resident} bytes; gpu memory \
-             {gpu_memory}; view 100/100/100 chunks at open, 100/100/100 at close, 900 live pages, 300 runs drawn\n\
+             window: 1500 frames over 20012 ms, 74.9 fps; process cpu 30000 ms; view 100/100/100 chunks at open, \
+             100/100/100 at close, 900 live pages, 300 runs drawn\n\
              timing gpu [gpu timer]: p50 9000..9500 p95 11000..11500 p99 12000..{gpu_p99_high} max 13000 mean 9100 us, 1490 counted\n\
              timing frame [thread cpu]: p50 3000..3100 p95 4000..4100 p99 5000..5200 max 6000 mean 3000 us, 1500 counted\n\
              timing frame-interval [wall]: p50 13000..13500 p95 14000..14500 p99 15000..15500 max 16000 mean 13300 us, 1500 counted\n\
              timing draw [thread cpu]: p50 100..110 p95 200..210 p99 300..310 max 2900 mean 120 us, 1500 counted\n\
              timing terrain-upload [thread cpu]: p50 100..110 p95 200..210 p99 300..310 max 3100 mean 120 us, 1500 counted\n\
-             untimed gpu frames: 10 of 1500\n"
+             untimed gpu frames: 10 of 1500\n\
+             memory at exit: resident {resident} bytes; gpu memory {gpu_memory}\n"
         )
     }
 
@@ -457,18 +475,27 @@ pub mod tests {
             }
         );
         assert_eq!(logs.timings.len(), 5);
-        assert_eq!(
-            logs.window,
-            Some(Window { frames: 1500, fps: 74.9, resident: 300_000_000, gpu_memory: Some(200_000_000) })
-        );
+        assert_eq!(logs.window, Some(Window { frames: 1500, fps: 74.9 }));
+        assert_eq!(logs.memory, Some(Memory { resident: Some(300_000_000), gpu_memory: Some(200_000_000) }));
         assert_eq!(logs.join_us, Some(2_345_678));
         assert_eq!(logs.load, ["actors: 0 drawn"]);
         assert!(!logs.unopened());
         let unknown = Logs::read(&client_log(12_500, 1, "unknown")).unwrap();
-        assert_eq!(unknown.window.unwrap().gpu_memory, None);
+        assert_eq!(unknown.memory.unwrap().gpu_memory, None);
         let unopened = Logs::read("window: none, the view was not whole in 60000 ms; view 10/9/100 chunks\n").unwrap();
         assert!(unopened.unopened());
         assert_eq!(unopened.window, None);
+    }
+
+    #[test]
+    fn memory_is_read_from_the_end_of_a_visit_measured_or_not() {
+        let visit = "builds: 0 asked of the server\nmemory at exit: resident unknown; gpu memory 5 bytes\n";
+        let logs = Logs::read(visit).unwrap();
+        assert_eq!(logs.window, None);
+        assert_eq!(Kpi::Resident.figure(&logs).0, Figure::Unknown);
+        assert_eq!(Kpi::GpuMemory.figure(&logs).0, Figure::Is(5));
+        let silent = Logs::read("builds: 0 asked of the server\n").unwrap();
+        assert_eq!(Kpi::Resident.figure(&silent).0, Figure::Missing);
     }
 
     #[test]
@@ -476,7 +503,9 @@ pub mod tests {
         for broken in [
             "timing gpu [gpu timer]: p50 9000..9500 p95 11000 p99 12000..12500 max 13000 mean 9100 us, 1490 counted",
             "timing gpu [gpu timer]: p50 9000..9500 p95 11000..11500 p99 12000..12500 max 13000 mean 9100 us, 1490",
-            "window: 1500 frames over 20012 ms, 74.9 fps; resident many bytes; gpu memory unknown",
+            "window: many frames over 20012 ms, 74.9 fps; view 100/100/100 chunks",
+            "memory at exit: resident many bytes; gpu memory unknown",
+            "memory at exit: resident 5 bytes",
             "mark connect-to-playable: 2345.67 ms",
             "players: 4 seated, ...; window 10s of 300 ticks: tick busy [thread cpu] p50 1..2, [wall] p50 1..2",
         ] {

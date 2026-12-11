@@ -20,7 +20,8 @@ Ordering) closed the first three, the trial driver (unit 2) the fourth.
    Closed: a `window` run reads its figures over the measured window; a run of ticks still reads the whole visit.
 2. **No p95, no fps, no process figures.** `MorkSummary` carried p50 and p99 only; fps was nowhere; memory was
    read only at each block's freeze; the client's whole-process CPU and its GPU memory were not read at all.
-   Closed: `MorkSummary` carries p95, and the `window:` line fps, process CPU, resident and GPU memory.
+   Closed: `MorkSummary` carries p95, the `window:` line fps and process CPU, and the `memory at exit:` line
+   resident and GPU memory, which every visit prints, as memory is frozen per block, not over a window.
 3. **No void verdict outside the suite.** `frames_run` and `world.sh` never exited 3: a run taken on a loaded
    host passed as evidence (B-AHDLGENGYCIIONZC). budget.sh was not in the bundle, and the 7 % limit
    (`TEST_OTHERS_PERCENT`) lived in mise.toml, which no bundle carried. Closed for every frame run that measures
@@ -160,7 +161,7 @@ short. A window that reaches `longest_ms` short of `least_frames` closes there a
 which `frames_run` turns into a void rung run (exit 3): too few frames for a p99. At close the client prints
 
 ```
-window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; resident <bytes> bytes; gpu memory <bytes> bytes|unknown; view <resident>/<meshed>/<chunks> chunks at open, <resident>/<meshed>/<chunks> at close, <pages> live pages, <runs> runs drawn[; not whole at close][; short of <n> frames]
+window: <frames> frames over <ms> ms, <fps> fps; process cpu <ms> ms; view <resident>/<meshed>/<chunks> chunks at open, <resident>/<meshed>/<chunks> at close, <pages> live pages, <runs> runs drawn[; not whole at close][; short of <n> frames]
 ```
 
 (client/src/measure.h holds the line's contract.) The live pages are every mesh page the core holds, seen or
@@ -191,8 +192,8 @@ existing stamp, one per rung run.
 | client process CPU over the window | `window:` (new) | process CPU |
 | tick p50/p99, wall p99, lateness p99, missed | the server's stats print over the whole run, reported and not judged for actors and view; the scenario's window difference, judged, for players | thread CPU, wall |
 | load and others' share | the rung run's stamp: `load-before`, `load-after`, `others` | |
-| resident memory | `window:` (new) at close; `memory ... frozen:` lines | |
-| GPU memory | `window:` (new), from the client's own fdinfo | |
+| resident memory | `memory at exit:` as the visit ends; `memory ... frozen:` lines | |
+| GPU memory | `memory at exit:`, from the client's own fdinfo | |
 | bandwidth | server: steady kbit/s to the busiest player (players); client: `link` lines | |
 | join time | `mark connect-to-playable`, with first-chunk and near-meshed; players: the last joiner's | wall |
 | the load drawn | `actors:` (count, and triangles and bones drawn, new), view counts, live pages and runs drawn from `window:` | |
@@ -203,7 +204,7 @@ cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95
 **The report**, per trial run, in `out/run/trials/<trial>/`:
 - `report.json`, the machine-readable one:
   ```
-  { "schema": 1, "trial": "actors", "unit": "actors", "memory_cap_percent": 80,
+  { "schema": 2, "trial": "actors", "unit": "actors", "memory_cap_percent": 80,
     "machine": { <the first rung run's stamp, part by part>, "measured": true|false, "reference": true|false,
                  "deploy_target": <deploy's target>|null, "display": <the render path>, "composited": true|false },
     "budgets": [ { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" }, ... ],
@@ -211,7 +212,8 @@ cbindgen, its digest by the build, D-MCHY5XMDLE43RFHO), and report.c prints `p95
                  "verdicts": { "frame": { "verdict": "breaks", "figures": { "gpu.p99": 17400, ... }, "unjudged": [],
                                           "broke": [ { "kpi": "gpu.p99", "said": "17400 us over its 14000 us" } ] } },
                  "timings": { "frame-interval": { "p50": [lo, hi], "p95": [...], "p99": [...], "max": n, "mean": n, "counted": n }, ... },
-                 "window": { "frames": n, "fps": n, "resident_bytes": n, "gpu_memory_bytes": n|null }, "window_line": "window: ...",
+                 "window": { "frames": n, "fps": n }, "memory": { "resident_bytes": n|null, "gpu_memory_bytes": n|null },
+                 "window_line": "window: ...",
                  "join_us": n, "tick": { ... }, "own_share_us": n, "load": [ "actors: ..." ],
                  "scenario": { "tick.p99": n, "steady": n, "missed_ticks": n, "load_overruns": n }, "queue": { "refused": n, "most_out": n, "capacity": 16384 },
                  "polls": { "count": n, "elapsed_us": n, "longest_us": n, "cpu_us": n },
