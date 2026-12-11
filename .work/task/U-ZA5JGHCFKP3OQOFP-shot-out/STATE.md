@@ -60,3 +60,4 @@ Close the unit once its branch is integrated.
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 phase execute → finalize
+- 2026-12-11 drive: merged after pi review (its one Must, the perf line, fixed); check and test passed on the merge (81 s, unmeasured)
