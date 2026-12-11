@@ -39,7 +39,7 @@ The owner, on the terrain-cull sheet's fog-horizon question (2026-12-11): soften
 
 
 ## Next
-Awaiting the owner's look: drive-calls/2026-12-11-fog-soften on the shelf (look: ship at 0.5, longer or shorter; crown: backlog or leave). Then the lead applies the stretch if changed, files the crown item if asked, records the harvest and closes.
+Awaiting the owner's look: drive-calls/2026-12-11-fog-soften on the shelf (look: ship at 0.5, longer or shorter; crown: backlog or leave; lit-cave: narrow to sky-lit places or accept). Then the lead applies the stretch if changed, narrows the blend if asked (a unit of its own), files the crown item if asked, records the harvest and closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
