@@ -58,8 +58,6 @@ const TICK_HZ: u32 = 30;
 /// (D-NBONQOCRU2UWE2FN).
 const GENERATION_WORK_P99_LIMIT: Duration =
     if cfg!(debug_assertions) { Duration::from_millis(100) } else { Duration::from_millis(8) };
-/// A player's steady downstream budget.
-const STEADY_KBIT_LIMIT: u64 = 256;
 /// Edits one chunk takes within one tick, which the clients chain instead of fetching the chunk again.
 const EDITS_IN_ONE_TICK: i32 = 3;
 /// Frames of 2 ms a burst's rate is read over: 20 ms at the least. A burst peak is judged in the
@@ -648,7 +646,8 @@ fn an_edit_costs_the_tick_no_more_than_its_share_of_the_budget() {
         ("taking away", in_a_row, AIR),
         ("placing again", in_a_row, rock),
     ];
-    let share = support::tick_p99_limit(TICK_HZ) / support::desk_requests_per_tick();
+    let tick = if cfg!(debug_assertions) { support::tick_p99_limit(TICK_HZ) } else { support::tick_budget() };
+    let share = tick / support::desk_requests_per_tick();
     let limit = if cfg!(debug_assertions) { share.max(DEBUG_EDIT_LIMIT) } else { share };
 
     let server = start_server(TICK_HZ, None);
@@ -1257,13 +1256,13 @@ mod players_trial {
     /// The rung's verdict on the window's tick p99, its steady rate to the busiest player, and its
     /// wall-time counters: what broke and by how much, else host-bound, else holds.
     pub fn verdict(tick_p99: Duration, steady_kbit: u64, missed_ticks: u64, load_overruns: u64) -> String {
-        let limit = support::tick_p99_limit(TICK_HZ);
+        let (limit, steady_limit) = (support::tick_budget(), support::budget("world.steady"));
         let mut broke = Vec::new();
         if tick_p99 > limit {
             broke.push(format!("tick.p99 {tick_p99:?} over {limit:?}"));
         }
-        if steady_kbit > STEADY_KBIT_LIMIT {
-            broke.push(format!("steady {steady_kbit} kbit/s over {STEADY_KBIT_LIMIT}"));
+        if steady_kbit > steady_limit {
+            broke.push(format!("steady {steady_kbit} kbit/s over {steady_limit}"));
         }
         if !broke.is_empty() {
             format!("breaks {}", broke.join(", "))
@@ -1289,10 +1288,10 @@ mod players_trial {
 
     #[test]
     fn a_rung_breaks_on_its_budgets_and_is_host_bound_on_wall_time_alone() {
-        let over = support::tick_p99_limit(TICK_HZ) + Duration::from_millis(1);
+        let over = support::tick_budget() + Duration::from_millis(1);
         assert_eq!(verdict(Duration::ZERO, 0, 0, 0), "holds");
         assert!(verdict(over, 0, 3, 0).starts_with("breaks tick.p99"));
-        assert!(verdict(Duration::ZERO, STEADY_KBIT_LIMIT + 1, 0, 0).starts_with("breaks steady"));
+        assert!(verdict(Duration::ZERO, support::budget("world.steady") + 1, 0, 0).starts_with("breaks steady"));
         assert_eq!(verdict(Duration::ZERO, 0, 2, 1), "host-bound missed_ticks 2, load_overruns 1");
     }
 }

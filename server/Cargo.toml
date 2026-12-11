@@ -23,3 +23,5 @@ mork-heap = { path = "../heap" }
 # The counting allocator the allocation tests install, and the folders the scenarios' players
 # keep their keys and pins in.
 mork-test-support = { path = "../test-support" }
+# The game's budgets, read from the harness's trials.json, which the players trial judges its rungs by.
+serde_json = "1"

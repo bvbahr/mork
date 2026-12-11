@@ -1102,14 +1102,36 @@ pub fn level(
     fill(server, &above, AIR);
 }
 
-/// The tick budget's p99 (D-CBCY4M2MH23FPM7A) for a server ticking at `tick_hz`, on the sim
-/// thread's CPU. The budget is for the release build `scripts/world.sh` runs. A debug build is held
-/// to its period, which is what keeping its rate means: a coarse empirical guard against a gross
-/// regression, not a portable guarantee, as thread CPU follows the host's speed too. It stays at
-/// least three times the worst debug p99 recorded at any call site (D-XZPKTZAKR3B25SHE), which
-/// leaves it at the period.
+/// The p99 the suite holds the ticks of a server ticking at `tick_hz` to, on the sim thread's CPU:
+/// its period, which is what keeping its rate means, in any build. A coarse empirical guard against a
+/// gross regression, not a portable guarantee, as thread CPU follows the host's speed too; it stays
+/// at least three times the worst debug p99 recorded at any call site (D-XZPKTZAKR3B25SHE), which
+/// leaves it at the period. The tick budget itself (`budget("world.tick")`) is the measured run's to
+/// judge.
 pub fn tick_p99_limit(tick_hz: u32) -> Duration {
-    if cfg!(debug_assertions) { Duration::from_secs(1) / tick_hz } else { Duration::from_millis(8) }
+    Duration::from_secs(1) / tick_hz
+}
+
+/// The limit of the game's budget `kpi` (D-CBCY4M2MH23FPM7A), in its unit, as the harness's
+/// trials.json gives it, the one place the budgets are written: the measured run judges its figures
+/// by them, and a test that judges a run of its own, as the players trial does its rungs, reads them
+/// here.
+pub fn budget(kpi: &str) -> u64 {
+    let trials: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tools/harness/trials.json")).expect("trials.json is JSON");
+    let budget = trials["budgets"]
+        .as_array()
+        .and_then(|budgets| budgets.iter().find(|budget| budget["kpi"] == kpi))
+        .unwrap_or_else(|| panic!("trials.json has no budget {kpi}"));
+    ["limit_us", "limit_bytes", "limit_kbit", "limit_count"]
+        .iter()
+        .find_map(|unit| budget[unit].as_u64())
+        .unwrap_or_else(|| panic!("trials.json's budget {kpi} gives no limit"))
+}
+
+/// The tick budget's p99 on the sim thread's CPU (D-CBCY4M2MH23FPM7A).
+pub fn tick_budget() -> Duration {
+    Duration::from_micros(budget("world.tick"))
 }
 
 /// The ticks' work as a report gives it: the sim thread's CPU, which the budget is judged on. Its wall
