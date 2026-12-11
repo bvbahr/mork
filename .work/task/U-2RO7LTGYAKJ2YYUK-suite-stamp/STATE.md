@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-08
+awaiting: owner
 success_criteria:
   - The stamp records the CPU governor (scaling_governor of every core; says when cores differ); a run whose governor is unknown is refused like an unknown GPU, one off powersave is flagged
   - Off CI, scripts/test.sh stamps the whole suite's run and, beside 'the suite took N s of the 120 s', prints the other processes' share of the machine's CPU during it, the governor and whether it held the build host's measurement lock exclusively; a run not under the lock held exclusively is unmeasured and its time left unjudged; a measured run is judged void (neither pass nor fail, its own exit status or line) when the share is over 7 % or the governor is unknown or not powersave
