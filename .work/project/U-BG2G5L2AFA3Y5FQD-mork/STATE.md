@@ -422,3 +422,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: slice/zombie's design merged after five review rounds; held on the owner's sheet drive-calls/2026-12-11-zombie (questions 1-4 block task 1)
 - 2026-12-11 drive: task/zombie-sight coded (3 commits, check and test green locally); CI 48893104985 and the unit review are running
 - 2026-12-12 drive: task/zombie-sight merged and closed (5dd55a9c)
+- 2026-12-12 drive: task/zombie-sight merged, CI 48895704239; merge 3 of 3 since the review at a2e5d67d (the slice's two design merges change only .work/ and are not counted); overarching review 42 is due
