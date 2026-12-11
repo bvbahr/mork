@@ -167,50 +167,64 @@ pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_dista
     all_drawn(players, "the view distances to open")
 }
 
-/// A step of a wait, named, and whether the view's world shows it done.
-type Step = (&'static str, fn(&MorkWorldStats) -> bool);
-
-/// The steps of a view distance opening, after the session that holds it is begun, each ending at
-/// the first pump that sees it done: the first of its chunks held, all of them held, and all of them
-/// meshed, which is the view drawn. Meshing starts with the first chunk held, so the last step is
-/// only what meshing has left once the last chunk arrives.
-const OPENING: [Step; 3] = [
+/// The steps of a view distance opening, after the session that holds it is begun, each named and
+/// done when the view's world shows it: the first of its chunks held, its near part meshed, all of
+/// them held (where the C client's connect-to-playable ends, `visit.c`), and all of them meshed,
+/// which is the view drawn. Each ends at the first pump that sees it and every step before it done,
+/// so a step that a later one overtook ends with it, at nought. Meshing goes nearest first and
+/// starts with the first chunk held, so the last step is what meshing has left once the last chunk
+/// arrives.
+const OPENING: [Step; 4] = [
     ("first_held", |world| world.view_distance_resident > 0),
-    ("held", |world| world.view_distance_chunks > 0 && world.view_distance_resident == world.view_distance_chunks),
+    ("near_meshed", |world| world.near_chunks > 0 && world.near_meshed == world.near_chunks),
+    ("held", |world| world.view_distance_chunks > 0 && world.view_distance_resident >= world.view_distance_chunks),
     ("meshed", |world| world.view_distance_chunks > 0 && is_drawn(world)),
 ];
 
-/// Enters the server at `address` as `joining`, opens `view` and pumps it, and `idle`, until the view
-/// distance is drawn: how long each step took from the start of the join, the join's own
-/// (`ScriptedClient::join`), `session` beginning the view's session, and the view's opening
-/// (`OPENING`).
+type Step = (&'static str, fn(&MorkWorldStats) -> bool);
+
+/// Begins `joining`'s session for `view` and opens it, doing `each` with the client before every
+/// pump until the view distance is drawn, and laps onto `laps`, which timed the join before it,
+/// `session` beginning the session and then each step of `OPENING`.
+pub fn open(joining: &mut ScriptedClient, laps: &mut Laps, view: View, mut each: impl FnMut(&mut ScriptedClient)) {
+    let (spec, start, view_distance) = view;
+    joining.begin_world(&spec);
+    joining.look_from(start, view_distance);
+    laps.lap("session");
+    let (mut guard, mut steps) = (HangGuard::start(), OPENING.iter().peekable());
+    loop {
+        each(joining);
+        let view = joining.view();
+        assert!(view.state != MorkConnState::Failed, "the session failed ({:?}) while opening", view.failure);
+        let world = view.world;
+        while let Some(&(step, _)) = steps.next_if(|(_, done)| done(&world)) {
+            laps.lap(step);
+        }
+        if steps.peek().is_none() {
+            return;
+        }
+        guard.saw(drawn(&world));
+        guard.check("the view distance to open");
+        std::thread::sleep(Duration::from_millis(1)); // wall: pace
+    }
+}
+
+/// Enters the server at `address` as `joining` and opens `view`, pumping `idle` as it waits, until
+/// the view distance is drawn: how long each step took from the start of the join, the join's own
+/// (`ScriptedClient::join`) and the opening's (`open`).
 pub fn join_and_open(
     address: SocketAddr,
     joining: &mut ScriptedClient,
     idle: &mut [ScriptedClient],
     view: View,
 ) -> Laps {
-    let (spec, start, view_distance) = view;
     let mut laps = joining.enter(address);
-    joining.begin_world(&spec);
-    joining.look_from(start, view_distance);
-    laps.lap("session");
-    let (mut guard, mut steps) = (HangGuard::start(), OPENING.iter().peekable());
-    loop {
-        let world = joining.view().world;
-        while let Some(&(step, _)) = steps.next_if(|(_, done)| done(&world)) {
-            laps.lap(step);
-        }
-        if steps.peek().is_none() {
-            return laps;
-        }
-        guard.saw(drawn(&world));
-        guard.check("the view distance to open");
+    open(joining, &mut laps, view, |_| {
         for player in &mut *idle {
             player.view();
         }
-        std::thread::sleep(Duration::from_millis(1)); // wall: pace
-    }
+    });
+    laps
 }
 
 /// How long the players took from asking to join until the last of them was welcomed by the server,
@@ -371,7 +385,7 @@ impl<'a> Crowd<'a> {
         let others = self.players.len() as u64;
         wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
         let mut joining = ScriptedClient::start(None);
-        self.join_among(&mut joining, crowd_view()).report("join_among.drawn");
+        self.join_among(&mut joining, crowd_view()).wall().report("join_among.drawn");
         self.players.push(joining);
     }
 
@@ -506,39 +520,22 @@ impl Viewer {
         Self { client: ScriptedClient::start(None), view: super::client_view_distance() }
     }
 
-    /// Joins, alone, and stands until the view distance is drawn: join to playable, as one client has
-    /// it (D-CBCY4M2MH23FPM7A), in the join's steps (`ScriptedClient::join`), then `stepping` until
-    /// the player steps, `session` beginning the view's session, `near` until its near part is drawn
-    /// and `far` until the rest is.
+    /// Joins, alone, and stands until the view distance is drawn, in the join's steps
+    /// (`ScriptedClient::join`), then `stepping` until the player steps, and the opening's (`open`).
     pub fn join(&mut self, server: &Server) {
-        let (spec, start, view_distance) = self.view;
         let client = &mut self.client;
         let mut laps = client.enter(server.local_addr());
         client.stepping();
         laps.lap("stepping");
-        client.begin_world(&spec);
-        client.look_from(start, view_distance);
-        laps.lap("session");
-        client.stand_until_with(
-            "the near part of the view distance",
-            |view| (view.world.near_meshed.into(), view.world.near_chunks.into()),
-            |view| view.world.near_chunks > 0 && view.world.near_meshed == view.world.near_chunks,
-        );
-        laps.lap("near");
-        client.stand_until_with(
-            "the first view distance",
-            |view| drawn(&view.world),
-            |view| view.world.view_distance_chunks > 0 && is_drawn(&view.world),
-        );
-        laps.lap("far");
+        open(client, &mut laps, self.view, ScriptedClient::stand);
         laps.report("viewer.join_to_playable");
         self.joined();
     }
 
     /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency,
     /// if it sent any while the view distance arrived, its pump's CPU over that time, and the session
-    /// the view distance takes; and the workers' CPU on every job so far, with their jobs and counts
-    /// printed, which say how much of the view's opening was the workers' and what it asked of them.
+    /// the view distance takes; and the workers' CPU on every job so far, in seconds as one span is,
+    /// with their jobs and counts printed.
     pub fn joined(&mut self) {
         let (spec, ..) = self.view;
         let client = &mut self.client;
@@ -551,7 +548,7 @@ impl Viewer {
         let pump = client.pump_timing();
         report("viewer.join.pump.p99_high", pump.p99_high_us, "us");
         let (jobs, _) = client.worker_timings();
-        report("viewer.join.workers.cpu", jobs.total().as_micros(), "us");
+        report("viewer.workers.cpu", jobs.total().as_secs_f64(), "s");
         let (world, workers) = {
             let view = client.view();
             (view.world, view.workers)

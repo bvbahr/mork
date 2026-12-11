@@ -1,5 +1,5 @@
 //! Wall time in tests (D-XZPKTZAKR3B25SHE): a test asserts nothing a host's speed decides, so the
-//! wall time it measures is a `Wall`, and a rate over it a `Kbit`, which print and cannot be
+//! wall time it measures is a `Wall`, or `Laps` of them, and a rate over it a `Kbit`, which print and cannot be
 //! compared, and the default limit it puts on a wait is `HANG_GUARD`, which tells a hang from a
 //! slow host. A clock read anywhere else in test code, a shorter guard among them, says why on its
 //! line (`scripts/wall-check.sh`).
@@ -123,7 +123,9 @@ impl Stopwatch {
 }
 
 /// A span measured in steps, each from the end of the one before, so that a span over its budget
-/// says which step its time went to. The whole is the steps' sum, so the two never disagree.
+/// says which step its time went to. The whole is the steps' sum, so the two never disagree. A
+/// budget matches a figure by its name's end after a dot (`plan.rs#names`), so a step is named
+/// apart from every budgeted figure, lest the budget judge the step.
 pub struct Laps {
     started: Instant,
     last: Instant,
@@ -288,14 +290,13 @@ mod tests {
 
     #[test]
     fn a_span_in_laps_is_the_sum_of_its_steps_each_named_under_it() {
-        let started = Instant::now().checked_sub(Duration::from_millis(30)).expect("the clock reaches back"); // wall: synthetic
-        let laps = Laps {
-            started,
-            last: started + Duration::from_millis(30),
-            steps: vec![("connect", Duration::from_millis(10)), ("held", Duration::from_millis(20))],
-        };
-        let figures: Vec<_> = laps.figures("join").into_iter().map(|(name, took)| format!("{name} {took}")).collect();
-        assert_eq!(figures, ["join 30.00ms", "join.connect 10.00ms", "join.held 20.00ms"]);
+        let mut laps = Laps::start();
+        laps.lap("connect");
+        laps.lap("held");
+        let steps: Duration = laps.steps.iter().map(|(_, took)| *took).sum();
+        assert_eq!(laps.wall().0, steps);
+        let names: Vec<_> = laps.figures("join").into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["join", "join.connect", "join.held"]);
     }
 
     #[test]

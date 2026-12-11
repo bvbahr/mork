@@ -59,3 +59,4 @@ Awaiting the owner: the join split (sheet gpc21:/opt/coding/share/mork/drive-cal
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the join reported in its steps (0fb8b40f); three judged scenario-world runs, failed on join alone; the owner's sheet drive-calls/2026-12-11-join-split, checked through pi; awaiting the owner
+- 2026-12-11 the unit review's fixes: the suite's viewer and the scenario's join share one opening (`open`) with its near part a step, `near_meshed`, so `viewer.near_drawn` (the suite's near wait from its own start) is gone and `.near`/`.far` with it; the join's last step is `answer`; the workers' CPU is `viewer.workers.cpu` in seconds
