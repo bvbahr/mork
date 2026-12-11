@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -56,11 +56,11 @@ All on the reference machine, thread CPU, powersave (the owner's setting). Logs 
 - Checks on dd21712a with this state: `dp check` ok; `env -u MORK_OUT mise run check` passed, 29 s of 60 (check-5.log); `mise run test` passed, 104 s of 151 (test-2.log, on the build host, not judged); logs in /scratch/agent1/mork/U-PAZSVJZ3RHP6ZTM2.
 
 ## Harvest
-- [ ] perf: actors-pump on the reference machine at 192 / 256 actors p50 1.73 / 2.29 ms, max 2.0–2.9 ms, at the 800 MHz floor clock; the bench back to back 0.37 / 0.49 ms, after 5 ms idle 1.73 / 2.28 ms; 384 actors break 3 ms. No change to the client's figures. Not done: the spikes above the floor median are unexplained, the limits trial's 3.4 / 4.9 ms at 192 were not reproduced, and the composer's cycles go to the backlog.
-- [ ] learning: on powersave, a main-thread system's CPU in the client is read at the governor's floor clock (800 MHz and 4.7 times the bench's back-to-back time, when measured): the pump costs the bench's cycles there; set a bench beside a frame run at a pace with idle between iterations.
-- [ ] learning: anything run on the main thread just before a system raises the clock that system runs at; a diagnostic that reads /proc or sysfs before a timed scope halves it, so counters around a timed scope are read after it.
-- [ ] backlog: cut the composer's cycles per actor (about 7,000 in the pump): at the floor clock every cut raises the actors' limit in proportion.
-- [ ] backlog: actors-pump's spikes above the floor-clock median on the reference machine (up to 1.55 times, and the limits trial's 3.4 / 4.9 ms at 192, not reproduced on 2026-12-11): candidates the interrupt time this kernel charges to the interrupted thread, and a busy hyperthread sibling.
+- [x] perf (in the closing commit): actors-pump on the reference machine at 192 / 256 actors p50 1.73 / 2.29 ms, max 2.0–2.9 ms, at the 800 MHz floor clock; the bench back to back 0.37 / 0.49 ms, after 5 ms idle 1.73 / 2.28 ms; 384 actors break 3 ms. No change to the client's figures. Not done: the spikes above the floor median are unexplained, the limits trial's 3.4 / 4.9 ms at 192 were not reproduced, and the composer's cycles go to the backlog.
+- [x] learning (L-G7PS3MIVRPPJ5CTQ): on powersave, a main-thread system's CPU in the client is read at the governor's floor clock (800 MHz and 4.7 times the bench's back-to-back time, when measured): the pump costs the bench's cycles there; set a bench beside a frame run at a pace with idle between iterations.
+- [x] learning (L-EIHWGC6R7GBEUADI): anything run on the main thread just before a system raises the clock that system runs at; a diagnostic that reads /proc or sysfs before a timed scope halves it, so counters around a timed scope are read after it.
+- [x] backlog (B-YQYKVBXID4UQALRM): cut the composer's cycles per actor (about 7,000 in the pump): at the floor clock every cut raises the actors' limit in proportion.
+- [x] backlog (B-Y2USTBOURUFGQ3NX): actors-pump's spikes above the floor-clock median on the reference machine (up to 1.55 times, and the limits trial's 3.4 / 4.9 ms at 192, not reproduced on 2026-12-11): candidates the interrupt time this kernel charges to the interrupted thread, and a busy hyperthread sibling.
 
 ## Log
 - 2026-12-11 initialized
@@ -69,3 +69,5 @@ All on the reference machine, thread CPU, powersave (the owner's setting). Logs 
 - 2026-12-11 the bench times its pumps at a second pace, each after 5 ms of idle, as the client's main thread idles: the clock a pump runs at is the client's gap to the bench
 - 2026-12-11 measured: the client's pump runs at the reference machine's floor clock, which explains its p50 gap to the bench; the idle-paced bench matches it; the spikes above the floor median stay unexplained; the levers ranked, no change to the composer
 - 2026-12-11 review: the bench idles before each frame's script, as the client does; re-measured
+- 2026-12-11 merged to main (branch CI 48841329877; check and the suite at the merge, 91 s of 151)
+- 2026-12-11 phase execute → finalize

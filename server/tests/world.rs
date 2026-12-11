@@ -1769,7 +1769,7 @@ mod frame_boundary {
 /// composer's code compares; and each frame's work after the thread idles, as the client's main thread
 /// does for half its frame and more while the GPU works, the figure a frame run's actors-pump is set
 /// beside: a core left idle is clocked down, and the pump costs the same cycles at a lower clock (the
-/// actors-pump clock learning). One run a process, by name through `scripts/world.sh`: `--ignored
+/// L-G7PS3MIVRPPJ5CTQ). One run a process, by name through `scripts/world.sh`: `--ignored
 /// --exact actors_pump::bench`.
 mod actors_pump {
     use mork_core::actors::arena::OwnedBlock;
