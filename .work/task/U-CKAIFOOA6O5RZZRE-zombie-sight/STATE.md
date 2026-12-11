@@ -26,17 +26,21 @@ Out: PLAN.md task 1 steps 4-8 (server light inputs, mobs table, hunt, desk reque
 - Pure core only; no server behavior added; `OpacityBox::walk` and beam tests stay untouched.
 
 ## Next
-Step 2: Line of sight query in `core/src/world/cone.rs`.
+Step 3: Perception in core (`ActorBox` per-voxel light read, `Flood::flood_blocks`, and pure perception function + tests).
 
 ## Evidence
-- Step 1 (Content): `mise run check` clean (29 s); `mise run test` passed (870 Rust tests, 8 doc tests, 1461 C checks, 43 content sets compiled and validated).
+- Step 1 (Content, commit `85885574`): `mise run check` clean (29 s); `mise run test` passed (870 Rust tests, 8 doc tests, 1461 C checks, 43 content sets compiled and validated).
   - `core/src/content/actors/tests.rs`: `sight_and_hunt_bounds_and_thresholds_are_validated`, `sight_range_table_scales_from_threshold_to_full_light`, `base_and_test_sets_load_with_zombie_and_hunter`.
   - `core/src/content/server.rs`: `mob_spawns_are_validated_and_ordered_by_key`.
+- Step 2 (Line of sight): `mise run check` clean (58 s); `mise run test` passed (871 Rust tests, 8 doc tests, 1461 C checks).
+  - `core/src/world/cone.rs`: `line_of_sight_clear` over `Walk::new(from, to).clear(frame, opaque)`; `OpacityBox::walk` and existing beam tests untouched.
+  - `core/src/world/cone/tests.rs`: `line_of_sight_clear_agrees_with_beam_light_at_on_cases_ends_and_ties`.
 
 ## Harvest
-- [ ] perf: pure-core step 1 (content schemas and per-kind `SightRanges` table built once at load, no tick-path cost); full tick performance is measured in the server half of task 1.
+- [ ] perf: pure-core steps 1-2 (content schemas, `SightRanges` table built at load, `line_of_sight_clear` sharing `Walk`); full tick performance is measured in the server half of task 1.
 
 ## Log
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 step 1 (content): added sight/hunt, seen_from_level/seen_range_at_threshold, SightRanges/SightTable, world.mobs, zombie_1 and test hunter; check and test green
+- 2026-12-11 step 2 (line of sight): added line_of_sight_clear in world::cone over Walk, verified against Beam::light_at; check and test green
