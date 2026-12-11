@@ -80,6 +80,7 @@ D-DN5S2O3ILYK6OQWP asks for a check on every GPU that the picture is never darke
 - The check's GPU variant at e3e439c3, on the reference machine: glow-cave passes, behind 886046 judged (628925 carried, 16914 actors), above 885947 (207890 carried, 6823 actors), 0 outside, 0 darker, exit 0. Logs: $MORK_BUILD/U-FBJNSHRLHO5E46EF-runs/glow-cave/
 - At e3e439c3's code, under llvmpipe: sky day, night, day-enclosed, night-enclosed and glow, glow-unlit, glow-cave, glow-cave-unlit, glow-hand pass, 0 outside, 0 darker in every viewpoint; darkened.sh terrain fails every viewpoint (cave 868111 darker, worst 7.5 levels) and darkened.sh actors corner 10138, side 3728 darker, worst 4, as they should
 - At 90629217, main merged in: `mise run test` 819 passed; `env -u MORK_OUT mise run check` passes (32 s of 60)
+- CI run 48766476312 on 82180da1 passed (linux, windows): in software every sky and glow viewpoint 0 outside, 0 darker; darkened terrain and actors fail as they should
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
