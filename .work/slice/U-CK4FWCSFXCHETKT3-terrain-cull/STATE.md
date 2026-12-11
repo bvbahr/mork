@@ -43,6 +43,7 @@ Held before close on one thing: main's daily `scenarios` run after the tracer's 
 - Criterion 3, the same terrain drawn: the window scenarios' viewpoint shots of all six runs side by side on the shelf (U-7GX2YB3WF5RSG6WP/shots.md); far and horizon draw the same runs in all six, near and cave within the base runs' own spread (L-VVX6UCWSC4IZLENN), and the pixel differences part base runs from each other as much as base from slice. terrain_cull_test.c lists the same runs ring by ring as the page-by-page oracle over a scripted view; pages.rs's `the_live_pages_stay_grouped_by_sector_through_churn` holds every live page once in its chunk's sector; server/tests/support's `sky_light` asserts the contract on the C API's real view.
 - Criterion 4: `mise run check` and `mise run test` passed at the tracer's merge (the suite 89 s of 151) and on the branch's CI run 48812503295; at this finalize, on the harvest's tree, `dev-proc check` is ok, `env -u MORK_OUT mise run check` passes (55 s of 60) and `mise run test` passes (93 s of 151, unjudged on the build host; ui-test 572 checks, 0 failed).
 - Main's daily `scenarios` run after the merge: none yet. The store's runs end at 20261211T120125Z, before 840e3908; Next holds the close for it.
+- The daily scenarios run after 840e3908 is not one of the four criteria and none has run yet; the lead closes on the judged runs and the shots (task/cull-judged), which cover what it would confirm, and the next daily run checks main as for every merge
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -64,3 +65,4 @@ Held before close on one thing: main's daily `scenarios` run after the tracer's 
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 phase execute → finalize
 - 2026-12-11 harvested: D-DHZVLWI4XB3733HL (the sector cull's why, SECTOR_CHUNKS and L-HG74MGKXZUORH7OS re-pointed to it), L-C7YAFWHUQ3ZJT4MQ, B-FT756UI4Z2EMO6IA; check and test pass; the close waits on main's first daily scenarios run after 840e3908
+- 2026-12-11 finalize merged to main (branch CI 48823952452; check and the suite at the merge, 106 s of 151); closed by the lead
