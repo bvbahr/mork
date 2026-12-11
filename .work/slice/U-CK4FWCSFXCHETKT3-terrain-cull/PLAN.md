@@ -1,7 +1,7 @@
 # Plan
 
 ## Steps
-- [ ] Task 1, the tracer (task/sector-cull), merged: the sector cull end to end, its tests green
+- [x] Task 1, the tracer (task/sector-cull), merged: the sector cull end to end, its tests green
 - [x] Task 2 (task/cull-judged): the three judged runs and the shots, against the tracer's merge commit's first parent
 - [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 
