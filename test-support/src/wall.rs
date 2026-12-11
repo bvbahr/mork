@@ -1,8 +1,8 @@
 //! Wall time in tests (D-XZPKTZAKR3B25SHE): a test asserts nothing a host's speed decides, so the
 //! wall time it measures is a `Wall`, or `Laps` of them, and a rate over it a `Kbit`, which print
 //! and cannot be compared, and the default limit it puts on a wait is `HANG_GUARD`, which tells a
-//! hang from a slow host. A clock read anywhere else in test code, a shorter guard among them, says why on its
-//! line (`scripts/wall-check.sh`).
+//! hang from a slow host. A clock read anywhere else in test code, a shorter guard among them, says
+//! why on its line (`scripts/wall-check.sh`).
 
 use std::fmt;
 use std::time::{Duration, Instant};
