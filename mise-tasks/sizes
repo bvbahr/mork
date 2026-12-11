@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Record the bundle's sizes (or a given bundle or results archive's) in the shelf's size trend: mise run sizes [bundle|results <archive>]"
+set -euo pipefail
+shopt -s inherit_errexit
+exec scripts/sizes.sh "$@"

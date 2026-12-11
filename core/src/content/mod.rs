@@ -362,6 +362,17 @@ mod tests {
         assert!(MorkHabitus { reach: 6.0, ..habitus }.validate().is_ok());
         assert!(MorkHabitus { reach: 7.0, ..habitus }.validate().is_err(), "past the chunks held around it");
         assert!(MorkHabitus { reach: 0.0, ..habitus }.validate().is_err());
+
+        let flight = *habitus.flight().expect("the test player flies");
+        let flying = |flight| MorkHabitus { flight, ..habitus };
+        assert!(flying(MorkFlight::default()).validate().is_ok(), "a kind may not fly");
+        assert!(flying(MorkFlight { speed: 0.0, ..flight }).validate().is_err());
+        assert!(flying(MorkFlight { climb_speed: 65.0, ..flight }).validate().is_err());
+        assert!(flying(MorkFlight { able: 2, ..flight }).validate().is_err(), "a flag is 0 or 1");
+        assert!(flying(MorkFlight { able: 0, ..flight }).validate().is_err(), "no speeds on a kind that may not fly");
+        let swift = flying(MorkFlight { speed: 60.0, ..flight });
+        assert!(swift.validate_against_tick(30).is_ok());
+        assert!(swift.validate_against_tick(10).is_err(), "a flight's tick is held to the chunks around it too");
     }
 
     #[test]

@@ -11,6 +11,25 @@ fn habitus(walk_speed: f32) -> serde_json::Value {
     })
 }
 
+#[test]
+fn a_kind_flies_only_by_a_flight_part_its_habitus_states() {
+    let with = |flight| {
+        let mut habitus = habitus(1.0);
+        habitus["flight"] = flight;
+        serde_json::from_value::<MorkHabitus>(habitus)
+    };
+    let walker = with(serde_json::Value::Null).expect("a kind that may not fly");
+    assert_eq!(walker.flight(), None);
+    let flier = with(serde_json::json!({"speed": 8.0, "climb_speed": 4.0, "acceleration": 20.0})).expect("a flier");
+    assert_eq!(flier.flight().map(|flight| (flight.able, flight.speed)), Some((1, 8.0)));
+    assert!(with(serde_json::json!({"speed": 8.0, "climb_speed": 4.0})).is_err(), "every value of a flight is stated");
+    assert!(with(serde_json::json!({"speed": 8.0, "climb_speed": 4.0, "acceleration": 20.0, "able": 1})).is_err());
+    let mut silent = habitus(1.0);
+    silent.as_object_mut().expect("an object").remove("flight");
+    let silent = serde_json::from_value::<MorkHabitus>(silent).expect("a kind with no flight part");
+    assert_eq!(silent.flight(), None, "a kind flies only by content's saying so");
+}
+
 /// Actors whose player is `t:player`, of the kinds `(key, model)`, each walking as fast as its
 /// place in the list, plus one.
 fn actors(kinds: &[(&str, &str)]) -> Result<ActorsContent, String> {

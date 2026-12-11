@@ -17,7 +17,10 @@
 //!   connection breaks the protocol;
 //! - the input stream (reliable, ordered), client to server, which the client opens once it is
 //!   welcomed: its `Input`s, nothing else. A server holds the control stream back while a client
-//!   asks for chunks faster than it answers, and a step must not wait behind those asks;
+//!   asks for chunks faster than it answers, and a step must not wait behind those asks. An input
+//!   may ask for a movement mode, which the `Welcome` said the server admits or why not: one it
+//!   does not admit is denied and the session goes on, while a mode the wire does not name is
+//!   malformed and ends it;
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, an `Actors` snapshot per
 //!   tick of the actors near the client, an `Edit` per edit of a chunk the client wants, and
 //!   `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a height in a column
@@ -49,7 +52,7 @@ use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Look};
 use crate::content::{MAX_SHARED_CONTENT_BYTES, MAX_TICK_HZ};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
-use crate::movement::{ActorState, MoveInput, pitch_is_valid};
+use crate::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
@@ -480,6 +483,9 @@ pub enum Message {
         /// The game time at the sim's tick 0, in game milliseconds since the world began: with the
         /// shared content's day (`world::day`), the time and the sky of every tick.
         game_time_at_start_ms: u64,
+        /// Whether the server admits each movement mode for the player, by the mode's value, and why
+        /// not when it does not: the client offers what it may ask for, so it need not ask to learn.
+        admissions: [MorkModeAdmission; MOVEMENT_MODES],
     },
     /// What the player wants for one tick: `seq` counts the client's inputs from 1, and `tick` is
     /// the server tick it is made for. The sim applies it at that tick's start, or at the next
@@ -488,13 +494,17 @@ pub enum Message {
     /// the hand a character keeps is the server's and no client has to know it; which slots there
     /// are is the content's to say. A sender holds it below `u8::MAX`, the one slot the wire has no
     /// byte for, which no kit comes near (`content::MAX_KIT_SLOTS`). `build` is the block the player breaks or places as that tick
-    /// begins, which the server makes of the world or ignores.
+    /// begins, which the server makes of the world or ignores. `mode` is the movement mode the
+    /// player asks to move in from that tick on, sent only when the player chooses, as the hand is
+    /// (D-TKTNTXRXZDPJEZTA); the sim, not the session's reader, takes it or denies it, and a mode
+    /// the wire does not name is malformed.
     Input {
         seq: u32,
         tick: u64,
         input: MoveInput,
         hand: Option<u8>,
         build: Option<Build>,
+        mode: Option<MorkMovementMode>,
     },
     /// The join declined: by the server to a `Hello` it cannot serve or a `Join` it has no seat for,
     /// or by the client to an `Announce` it cannot play on; whoever sends it ends the connection
@@ -644,8 +654,8 @@ impl Tag {
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
-            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 8,
-            Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + HAND_BYTES + BUILD_BYTES,
+            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 8 + MOVEMENT_MODES,
+            Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + 1 + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
@@ -740,6 +750,25 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// An input's mode, `None` within when it chooses none; a mode the wire does not name is malformed.
+    // The outer `None` is the reader's malformed, as every read's is.
+    #[allow(clippy::option_option)]
+    fn mode(&mut self) -> Option<Option<MorkMovementMode>> {
+        match self.u8()?.checked_sub(1) {
+            None => Some(None),
+            Some(value) => MorkMovementMode::of(value.into()).map(Some),
+        }
+    }
+
+    /// A welcome's admissions, one a mode; an admission the wire does not name is malformed.
+    fn admissions(&mut self) -> Option<[MorkModeAdmission; MOVEMENT_MODES]> {
+        let mut admissions = [MorkModeAdmission::Admitted; MOVEMENT_MODES];
+        for admission in &mut admissions {
+            *admission = MorkModeAdmission::of(self.u8()?.into())?;
+        }
+        Some(admissions)
+    }
+
     /// An input's build, `None` within when it has none; what it does not name must be zeroed.
     // The outer `None` is the reader's malformed, as every read's is.
     #[allow(clippy::option_option)]
@@ -795,8 +824,9 @@ impl<'a> Reader<'a> {
         let (yaw, pitch, last_build, wielded) = (self.u16()?, self.pitch()?, self.last_build()?, self.u8()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
+        let mode = MorkMovementMode::of(((flags & MODE_MASK) >> MODE_SHIFT).into())?;
         let incarnation = flags >> INCARNATION_SHIFT;
-        let state = ActorState { position, velocity, grounded, yaw, pitch };
+        let state = ActorState { position, velocity, grounded, yaw, pitch, mode };
         Some(ActorWire { id, incarnation, kind, state, last_build, wielded })
     }
 
@@ -865,6 +895,15 @@ pub fn shared_content_in(bytes: &[u8]) -> Option<&[u8]> {
 /// content's to judge.
 const HAND_BYTES: usize = 1;
 const NO_HAND: u8 = 0;
+
+/// An input's mode: 0 when it chooses none, else the mode's value plus one, as its hand is.
+const MODE_BYTES: usize = 1;
+const NO_MODE: u8 = 0;
+
+/// A movement mode's value in the byte the wire carries it in.
+fn mode_byte(mode: MorkMovementMode) -> u8 {
+    u8::try_from(mode as u32).expect("a mode's value is below MOVEMENT_MODES")
+}
 
 /// An input's build: what it does, its voxel, the block it places and the look it was aimed along.
 /// What a build does not name is carried zeroed, so that an input's length is the tag's.
@@ -946,9 +985,16 @@ pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
     reader.0.is_empty().then_some(ColumnAnswer { column, state, payload })
 }
 
-/// An actor's flags byte: whether it stands on something, and above that bit its incarnation.
+/// An actor's flags byte: whether it stands on something, above that bit its movement mode, and
+/// above those its incarnation. The mode shares the byte, as a byte more of an actor would take an
+/// actor from the most a datagram carries (L-LV4XWVD3MPHJB3NI), and the incarnation gives it the
+/// bits (D-WVI7RZ4E2DOVIKAN); a mode value the bits hold that no mode has is malformed.
 const GROUNDED_FLAG: u8 = 1;
-const INCARNATION_SHIFT: u32 = 1;
+const MODE_SHIFT: u32 = 1;
+const MODE_BITS: u32 = 2;
+const MODE_MASK: u8 = ((1 << MODE_BITS) - 1) << MODE_SHIFT;
+const _: () = assert!(MOVEMENT_MODES <= 1 << MODE_BITS, "every mode fits an actor's mode bits");
+const INCARNATION_SHIFT: u32 = MODE_SHIFT + MODE_BITS;
 /// How many incarnations of an id the wire tells apart.
 pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
 
@@ -980,7 +1026,8 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     out.put_u16_le(actor.id);
     out.put_u8(actor.kind);
     let grounded = if actor.state.grounded { GROUNDED_FLAG } else { 0 };
-    out.put_u8(grounded | (actor.incarnation % INCARNATIONS) << INCARNATION_SHIFT);
+    let mode = mode_byte(actor.state.mode) << MODE_SHIFT;
+    out.put_u8(grounded | mode | (actor.incarnation % INCARNATIONS) << INCARNATION_SHIFT);
     put_pos(
         out,
         ChunkPos::new(actor.state.position.chunk[0], actor.state.position.chunk[1], actor.state.position.chunk[2]),
@@ -1125,7 +1172,7 @@ impl Message {
                 out.put_i16_le(i16::try_from(edit.top).expect("a height is inside the world"));
                 out.put_u64_le(edit.hash);
             }
-            Self::Input { seq, tick, input, hand, build } => {
+            Self::Input { seq, tick, input, hand, build, mode } => {
                 out.put_u32_le(*seq);
                 out.put_u64_le(*tick);
                 out.put_i8(input.forward);
@@ -1133,6 +1180,8 @@ impl Message {
                 out.put_u16_le(input.yaw);
                 out.put_i16_le(input.pitch);
                 out.put_u8(u8::from(input.jump));
+                out.put_u8(u8::from(input.descend));
+                out.put_u8(mode.map_or(NO_MODE, |mode| mode_byte(mode) + 1));
                 // The C API refuses a slot past the content's kit before an input is made, and no
                 // kit has u8::MAX slots: a slot the wire cannot carry is a sender's bug.
                 let byte = |slot: u8| slot.checked_add(1).expect("a sent hand is a kit slot, below MAX_KIT_SLOTS");
@@ -1149,13 +1198,24 @@ impl Message {
                 put_pos(out, *pos);
                 out.put_u8(u8::from(*full));
             }
-            Self::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms } => {
+            Self::Welcome {
+                tick_hz,
+                tick,
+                terrain_seed,
+                actor,
+                input_lead_ticks,
+                game_time_at_start_ms,
+                admissions,
+            } => {
                 out.put_u32_le(*tick_hz);
                 out.put_u64_le(*tick);
                 out.put_u64_le(*terrain_seed);
                 out.put_u16_le(*actor);
                 out.put_u32_le(*input_lead_ticks);
                 out.put_u64_le(*game_time_at_start_ms);
+                for admission in admissions {
+                    out.put_u8(u8::try_from(*admission as u32).expect("an admission's value is a byte"));
+                }
             }
             Self::ChunkState { pos, state, payload } => {
                 put_pos(out, *pos);
@@ -1211,20 +1271,21 @@ impl Message {
                 actor: reader.u16()?,
                 input_lead_ticks: reader.u32()?,
                 game_time_at_start_ms: reader.u64()?,
+                admissions: reader.admissions()?,
             },
-            Tag::Input => Self::Input {
-                seq: reader.u32()?,
-                tick: reader.u64()?,
-                input: MoveInput {
+            Tag::Input => {
+                let (seq, tick) = (reader.u32()?, reader.u64()?);
+                let input = MoveInput {
                     forward: reader.i8()?,
                     strafe: reader.i8()?,
                     yaw: reader.u16()?,
                     pitch: reader.pitch()?,
                     jump: reader.flag()?,
-                },
-                hand: reader.u8()?.checked_sub(1),
-                build: reader.build()?,
-            },
+                    descend: reader.flag()?,
+                };
+                let mode = reader.mode()?;
+                Self::Input { seq, tick, input, hand: reader.u8()?.checked_sub(1), build: reader.build()?, mode }
+            }
             Tag::Actors => {
                 let (header, actors) = actors_in(bytes)?;
                 return Some(Self::Actors { header, actors: actors.collect() });
@@ -1355,6 +1416,7 @@ mod tests {
                 grounded: true,
                 yaw: 40000,
                 pitch: -MAX_PITCH,
+                mode: MorkMovementMode::Fly,
             },
             last_build,
             wielded: u8::MAX,
@@ -1381,19 +1443,28 @@ mod tests {
                 actor: 3,
                 input_lead_ticks: 15,
                 game_time_at_start_ms: u64::MAX,
+                admissions: [MorkModeAdmission::Admitted, MorkModeAdmission::KindCannot],
             },
             Message::Input {
                 seq: u32::MAX,
                 tick: u64::MAX,
-                input: MoveInput { forward: -128, strafe: 127, yaw: u16::MAX, pitch: MAX_PITCH, jump: true },
+                input: MoveInput {
+                    forward: -128,
+                    strafe: 127,
+                    yaw: u16::MAX,
+                    pitch: MAX_PITCH,
+                    jump: true,
+                    descend: true,
+                },
                 hand: Some(u8::MAX - 1),
                 build: Some(Build::Place {
                     at: VoxelPos::new(i32::MIN, -1, i32::MAX),
                     block: MorkBlockId::MAX,
                     look: Look::new([i16::MIN, 0, i16::MAX]).expect("a look"),
                 }),
+                mode: Some(MorkMovementMode::Fly),
             },
-            Message::Input { seq: 1, tick: 2, input: MoveInput::default(), hand: None, build: None },
+            Message::Input { seq: 1, tick: 2, input: MoveInput::default(), hand: None, build: None, mode: None },
             Message::Input {
                 seq: 3,
                 tick: 4,
@@ -1403,6 +1474,7 @@ mod tests {
                     at: VoxelPos::new(5, i32::MIN, -6),
                     look: Look::new([0, -1, 0]).expect("a look"),
                 }),
+                mode: Some(MorkMovementMode::Walk),
             },
             Message::Actors { header: actors_header(), actors: vec![actor(1); MAX_ACTORS] },
             Message::Actors { header: ActorsHeader::default(), actors: Vec::new() },
@@ -1606,14 +1678,104 @@ mod tests {
         }
     }
 
+    /// An input that chooses nothing.
+    fn plain_input() -> Vec<u8> {
+        Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None, mode: None }.encode()
+    }
+
+    /// Where in an input its mode is: the byte before its hand.
+    fn mode_at(input: &[u8]) -> usize {
+        input.len() - BUILD_BYTES - HAND_BYTES - MODE_BYTES
+    }
+
+    /// Where in an input its jump is: the descend after it, then its mode.
+    fn jump_at(input: &[u8]) -> usize {
+        mode_at(input) - 2
+    }
+
     #[test]
     fn an_input_with_a_flag_or_a_build_that_is_not_one_is_refused() {
-        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None }.encode();
-        let (jump, build) = (input.len() - BUILD_BYTES - HAND_BYTES - 1, input.len() - BUILD_BYTES);
-        for (at, byte) in [(jump, 2), (build, PLACE + 1)] {
+        let input = plain_input();
+        let (jump, descend, build) = (jump_at(&input), jump_at(&input) + 1, input.len() - BUILD_BYTES);
+        for (at, byte) in [(jump, 2), (descend, 2), (build, PLACE + 1)] {
             let mut bytes = input.clone();
             bytes[at] = byte;
             assert_eq!(Message::decode(&bytes), None);
+        }
+    }
+
+    /// A mode the wire does not name is malformed and refused, so a session that sends one ends rather
+    /// than be denied: a denial is for a mode the server knows and does not admit (D-WBK5FRXWG7ZVCJJW's
+    /// verbs).
+    #[test]
+    fn an_input_s_mode_is_none_or_one_the_wire_names() {
+        let input = plain_input();
+        let at = mode_at(&input);
+        let heard: Vec<_> = (0..=u8::MAX)
+            .map(|byte| {
+                let mut bytes = input.clone();
+                bytes[at] = byte;
+                match Message::decode(&bytes) {
+                    Some(Message::Input { mode, .. }) => Some(mode),
+                    _ => None,
+                }
+            })
+            .collect();
+        let (named, past) = heard.split_at(1 + MOVEMENT_MODES);
+        assert_eq!(named, [Some(None), Some(Some(MorkMovementMode::Walk)), Some(Some(MorkMovementMode::Fly))]);
+        assert!(past.iter().all(Option::is_none), "every byte past the last mode is refused");
+    }
+
+    /// An actor's mode shares its flags byte with its grounding and incarnation, each told apart.
+    #[test]
+    fn an_actor_s_mode_is_told_beside_its_grounding_and_incarnation_and_an_unknown_one_is_refused() {
+        for mode in MorkMovementMode::all() {
+            for (grounded, incarnation) in [(false, 0), (true, INCARNATIONS - 1), (true, 5)] {
+                let mut one = actor(0);
+                one.state.mode = mode;
+                one.state.grounded = grounded;
+                one.incarnation = incarnation;
+                let bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![one] }.encode();
+                let heard = actors_in(&bytes).expect("one").1.next().expect("an actor");
+                assert_eq!((heard.state.mode, heard.state.grounded, heard.incarnation), (mode, grounded, incarnation));
+            }
+        }
+        let mut bytes = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(0)] }.encode();
+        // The flags are the byte after an actor's id and kind.
+        let flags = ACTORS_HEADER_BYTES + 3;
+        bytes[flags] |= MODE_MASK;
+        assert!(actors_in(&bytes).is_none(), "no mode has the value 3, and the frame is malformed");
+    }
+
+    /// The admissions are `MorkModeAdmission`'s (core/src/movement.rs), named here by value: it judges
+    /// which bytes decode from outside the protocol's source, so a reason appended to it fails here,
+    /// and the fix, in this file, moves `PROTOCOL_DIGEST`.
+    #[test]
+    fn a_welcome_s_admission_the_wire_does_not_name_is_refused() {
+        let welcome = Message::Welcome {
+            tick_hz: 30,
+            tick: 0,
+            terrain_seed: 0,
+            actor: 0,
+            input_lead_ticks: 0,
+            game_time_at_start_ms: 0,
+            admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+        }
+        .encode();
+        let first = welcome.len() - MOVEMENT_MODES;
+        let told = |mode: usize, byte: u8| {
+            let mut bytes = welcome.clone();
+            bytes[first + mode] = byte;
+            match Message::decode(&bytes) {
+                Some(Message::Welcome { admissions, .. }) => Some(admissions[mode]),
+                _ => None,
+            }
+        };
+        for mode in 0..MOVEMENT_MODES {
+            assert_eq!(told(mode, 0), Some(MorkModeAdmission::Admitted));
+            assert_eq!(told(mode, 1), Some(MorkModeAdmission::NotGranted));
+            assert_eq!(told(mode, 2), Some(MorkModeAdmission::KindCannot));
+            assert_eq!(told(mode, 3), None, "no admission has the value 3");
         }
     }
 
@@ -1622,9 +1784,9 @@ mod tests {
     /// fix, in this file, moves `PROTOCOL_DIGEST`.
     #[test]
     fn a_pitch_past_straight_up_or_down_is_refused() {
-        let input = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None }.encode();
+        let input = plain_input();
         // The pitch is the two bytes before the jump.
-        let pitch = input.len() - BUILD_BYTES - HAND_BYTES - 3;
+        let pitch = jump_at(&input) - 2;
         let actors = Message::Actors { header: ActorsHeader::default(), actors: vec![actor(1)] }.encode();
         // The pitch is the two bytes before an actor's last build and the item it wields.
         let last = actors.len() - 6;
@@ -1678,7 +1840,7 @@ mod tests {
     /// An input's hand is the byte before its build, and every byte is one: no choice, or a slot one below it.
     #[test]
     fn an_input_s_hand_is_the_byte_before_its_build_and_any_byte_decodes() {
-        let bytes = Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None }.encode();
+        let bytes = plain_input();
         let at = bytes.len() - BUILD_BYTES - HAND_BYTES;
         for (byte, hand) in [(0, None), (1, Some(0)), (2, Some(1)), (u8::MAX, Some(u8::MAX - 1))] {
             let mut bytes = bytes.clone();
@@ -1707,7 +1869,9 @@ mod tests {
 
     #[test]
     fn an_input_that_names_what_its_build_does_not_is_refused() {
-        let input = |build| Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build }.encode();
+        let input = |build| {
+            Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build, mode: None }.encode()
+        };
         let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
         // The last six bytes are the look, the two before them the block, and the four before
         // those the voxel's z.
@@ -1903,7 +2067,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 6_999_825_955_907_967_554, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 6_980_218_170_555_011_872, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

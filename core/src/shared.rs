@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
 use crate::inbox::{Inbox, Parcel};
-use crate::movement::MoveInput;
+use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use crate::net::MorkFailure;
 use crate::net::trust::{Fingerprint, Offer, Verdict};
 use crate::protocol::{ActorWire, ActorsHeader, Decline, MorkDeclineDetail, Refusal};
@@ -62,6 +62,7 @@ pub enum Command {
         input: MoveInput,
         hand: Option<u8>,
         build: Option<Build>,
+        mode: Option<MorkMovementMode>,
     },
 }
 
@@ -78,6 +79,8 @@ pub enum Event {
         input_lead_ticks: u32,
         /// The game time at the sim's tick 0 (`Message::Welcome`).
         game_time_at_start_ms: u64,
+        /// Whether the server admits each movement mode for the player (`Message::Welcome`).
+        admissions: [MorkModeAdmission; MOVEMENT_MODES],
     },
     /// An `Actors` datagram arrived: `count` `Actor` events, which follow at once, belong to it.
     /// Datagrams older than one already delivered are dropped, so frames only go forward.

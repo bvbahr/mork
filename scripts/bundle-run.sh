@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs one named measurement or check from inside a bundle: `bundle-run.sh <run> [args]`, or
 # `bundle-run.sh --list` for the names, `--measurements` for the ones that are measurements,
-# `--drawn` for the measurements that draw, `--recorded` for the ones the results store keeps. The
+# `--drawn` for the ones that draw, `--recorded` for the ones the results store keeps. The
 # lists below are where the runs are named; whether a run measures is budget.sh's
 # budget_run_measures' answer from them and the run's environment.
+# A run that draws with no display to draw on is refused (exit 2) before anything else
+# (budget_run_display): a refusal, unlike a void, is not mended by a quieter machine, so it waits for none.
 # Its logs and shots land under out/ of the bundle, where deploy.sh collects them. That answer goes
 # into its logs first (budget_run_tell), by which deploy holds them: a run that measures must bring
 # back a complete stamp (`harness logs-hold`), one that measures nothing need not.
@@ -25,9 +27,10 @@ runs="scenarios scenario-world frame frame-unsynced frame-players frame-eyes fra
 # glow-hand of a player that took a dimmer glowstick into its hand, and darkened-terrain and darkened-actors of the
 # never-darker check failing a shader darkened on purpose, not measurements.
 measurements="scenarios scenario-world frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow crowd dig ui-screen shot world trial-actors trial-view trial-players"
-# The measurements that draw: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY draws them in software, and
-# without either they are refused (env.sh's display_needed).
-drawn="scenarios frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow crowd dig ui-screen shot trial-actors trial-view"
+# The runs that draw, measurements and evidence alike: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY
+# draws them in software, which measures nothing, and without either they are refused (env.sh's
+# display_needed).
+drawn="scenarios frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow crowd doll-grounded pitch walkers action first-person sky-day sky-night sky-day-enclosed sky-night-enclosed glow glow-unlit glow-cave glow-cave-unlit glow-cave-day glow-hand darkened-terrain darkened-actors dig ui-screen shot trial-actors trial-view"
 # The measured scenarios, which deploy.sh keeps in the results store once they are back
 # (scenarios-store.sh): the scenarios whole, and the world alone, undrawn, for a claim it answers.
 recorded="scenarios scenario-world"
@@ -89,6 +92,7 @@ case "$run" in
     trial-actors | trial-view | trial-players) no_arguments "$@"; script=trial.sh; set -- "${run#trial-}" ;;
 esac
 
+budget_run_display "$run"
 # The folder of the run's logs, where deploy.sh looks for the answer whether it measures and for its
 # stamps; the answer is there before a void at the wait ends the run.
 mkdir -p "$MORK_OUT/run"

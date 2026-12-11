@@ -18,32 +18,86 @@ constexpr uint32_t STOP_WAIT_MS = 1000;
 constexpr size_t WHY_BYTES = 512;
 /* A verb of the command line's clicks, as long as it may be to name one. */
 constexpr size_t VERB_BYTES = 16;
+/* What names a step that presses a key rather than a button. */
+static const char KEY_STEP[] = "key:";
+constexpr size_t KEY_STEP_BYTES = sizeof KEY_STEP - 1;
+/* Frames a step waits at most, after a last step that asked the client for nothing, for the screen
+   to show what it did: such a step may change nothing on it, as a key that moves the keyboard to a
+   control. Dear ImGui takes a key a few frames after it is given (L-NAOHFXKG7EB6FDVD). */
+constexpr uint32_t KEY_SETTLE_FRAMES = 10;
+/* Frames a list is to have stood unchanged before a key's step is taken: a window that has just
+   appeared fits itself to what it holds over its first frames. */
+constexpr uint32_t KEY_STEADY_FRAMES = 3;
 
-/* --- the command line's clicks --------------------------------------------------------------- */
+/* --- the command line's steps ---------------------------------------------------------------- */
 
-/* The intent the next of `clicks` names, its length written to `length`; UI_INTENT_NONE when the
-   verb is no intent's. */
-static UiIntent next_click(const char *clicks, size_t *length)
+/* The keys a step may press, by name: the devtools key, whichever key content gives it, and the
+   keys that move between a window's controls and press them. */
+typedef enum : uint8_t {
+    STEP_KEY_NONE,
+    STEP_KEY_DEVTOOLS,
+    STEP_KEY_UP,
+    STEP_KEY_DOWN,
+    STEP_KEY_TAB,
+    STEP_KEY_SPACE,
+    STEP_KEY_ENTER,
+    STEP_KEY_ESCAPE,
+} StepKey;
+
+constexpr int STEP_KEYS = STEP_KEY_ESCAPE + 1;
+
+static const struct {
+    const char *name;
+    sapp_keycode code;
+} STEP_KEY_CODES[STEP_KEYS] = {
+    [STEP_KEY_DEVTOOLS] = { "devtools", SAPP_KEYCODE_INVALID }, [STEP_KEY_UP] = { "up", SAPP_KEYCODE_UP },
+    [STEP_KEY_DOWN] = { "down", SAPP_KEYCODE_DOWN },           [STEP_KEY_TAB] = { "tab", SAPP_KEYCODE_TAB },
+    [STEP_KEY_SPACE] = { "space", SAPP_KEYCODE_SPACE },        [STEP_KEY_ENTER] = { "enter", SAPP_KEYCODE_ENTER },
+    [STEP_KEY_ESCAPE] = { "escape", SAPP_KEYCODE_ESCAPE },
+};
+
+/* One of the command line's steps: a click on the button asking for `intent`, or a press of `key`. */
+typedef struct Step {
+    UiIntent intent;
+    StepKey key;
+    size_t length;
+} Step;
+
+/* The next of `clicks`, its length with it; neither an intent nor a key when it names none. A tool's
+   verb is no click's: the tools' toggles share it, and a step presses them by key. */
+static Step next_step(const char *clicks)
 {
-    *length = strcspn(clicks, ",");
+    Step step = { .length = strcspn(clicks, ",") };
+    if (step.length > KEY_STEP_BYTES && strncmp(clicks, KEY_STEP, KEY_STEP_BYTES) == 0) {
+        size_t length = step.length - KEY_STEP_BYTES;
+        for (int i = STEP_KEY_NONE + 1; i < STEP_KEYS; i++) {
+            const char *name = STEP_KEY_CODES[i].name;
+            if (strlen(name) == length && strncmp(clicks + KEY_STEP_BYTES, name, length) == 0) {
+                step.key = (StepKey)i;
+            }
+        }
+        return step;
+    }
     for (int i = UI_INTENT_NONE + 1; i < UI_INTENTS; i++) {
-        if (strlen(UI_INTENT_VERBS[i]) == *length && strncmp(clicks, UI_INTENT_VERBS[i], *length) == 0) {
-            return (UiIntent)i;
+        if (i != UI_INTENT_TOOL && strlen(UI_INTENT_VERBS[i]) == step.length
+            && strncmp(clicks, UI_INTENT_VERBS[i], step.length) == 0) {
+            step.intent = (UiIntent)i;
         }
     }
-    return UI_INTENT_NONE;
+    return step;
 }
 
 static bool clicks_valid(const char *clicks)
 {
     for (const char *at = clicks; at != nullptr && *at != '\0';) {
-        size_t length;
-        if (next_click(at, &length) == UI_INTENT_NONE) {
-            fprintf(stderr, "ui: --ui-clicks names '%.*s', which no button asks for\n",
-                    (int)(length < VERB_BYTES ? length : VERB_BYTES), at);
+        Step step = next_step(at);
+        if (step.intent == UI_INTENT_NONE && step.key == STEP_KEY_NONE) {
+            fprintf(stderr, "ui: --ui-clicks names '%.*s', which is no button's verb and no key:<up, down, tab,"
+                            " space, enter, escape or devtools>\n",
+                    (int)(step.length < VERB_BYTES ? step.length : VERB_BYTES), at);
             return false;
         }
-        at += length + (at[length] == ',');
+        at += step.length + (at[step.length] == ',');
     }
     return true;
 }
@@ -58,37 +112,138 @@ bool ui_window_settled(const UiWindow *ui)
     return clicks_made(ui) && (ui->stopped || ui->rendered_revision == ui->model.revision);
 }
 
-/* Presses the button of the next click once the last frame drew it, and lets go the frame after,
-   through Dear ImGui's input as the player's mouse would. */
-static void click(UiWindow *ui)
+bool ui_window_steps_left(const UiWindow *ui)
+{
+    return !clicks_made(ui);
+}
+
+/* Whether the screen shows what the last step did, so the next may be taken: a list drawn past the
+   model the step pressed on; or, when it asked the client for nothing, the while to show it. */
+static bool step_shown(const UiWindow *ui)
+{
+    return ui->rendered_revision > ui->clicked_revision || (!ui->step_asked && ui->since_step >= KEY_SETTLE_FRAMES);
+}
+
+/* Marks the step under way pressed, on the model it was pressed on: a key may change the model at
+   once, as the devtools key does. */
+static void step_pressed(UiWindow *ui)
+{
+    ui->pressing = true;
+    ui->clicked_revision = ui->model.revision;
+    ui->step_asked = false;
+}
+
+/* Lets go of the step under way, and moves on to the next. */
+static void step_done(UiWindow *ui, Step step)
+{
+    ui->pressing = false;
+    ui->held = 0;
+    ui->since_step = 0;
+    ui->step++;
+    ui->clicks += step.length + (ui->clicks[step.length] == ',');
+    if (step.key != STEP_KEY_NONE) {
+        printf("ui: pressed %s\n", STEP_KEY_CODES[step.key].name);
+    } else {
+        printf("ui: clicked %s\n", UI_INTENT_VERBS[step.intent]);
+    }
+    fflush(stdout);
+}
+
+/* Presses the button of a click once the last frame drew it, through Dear ImGui's input as the
+   player's mouse would. */
+static void press_button(UiWindow *ui, UiIntent intent)
+{
+    if (!step_shown(ui) || !ui->rendered.pressable[intent]) {
+        return;
+    }
+    /* A window that has just appeared may still be fitting itself to what it holds, and move its
+       button: the press waits until the button stands where it stood the frame before. */
+    const float *at = ui->rendered.at[intent];
+    bool steady = at[0] == ui->aim[0] && at[1] == ui->aim[1];
+    ui->aim[0] = at[0];
+    ui->aim[1] = at[1];
+    if (!steady || ui->held < ui->hold) {
+        ui->held += steady;
+        return;
+    }
+    simgui_add_mouse_pos_event(at[0], at[1]);
+    simgui_add_mouse_button_event(0, true);
+    step_pressed(ui);
+}
+
+static sapp_keycode step_key_code(const UiWindow *ui, StepKey key)
+{
+    return key == STEP_KEY_DEVTOOLS ? (sapp_keycode)ui->devtools_key : STEP_KEY_CODES[key].code;
+}
+
+/* A key as the player's keyboard gives it, to the UI's events (ui_window_event): the window's
+   other keys, the walk's and the pointer's, are not given it, so a scripted run leaves them be. */
+static void give_key(UiWindow *ui, sapp_keycode code, bool down)
+{
+    sapp_event event = {
+        .type = down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP,
+        .key_code = code,
+    };
+    ui_window_event(ui, &event);
+}
+
+/* Presses the key of a step once the window would take it: the devtools key while the player is in
+   the world, any other while the UI holds the input; and once the screen shows what the last step
+   did, and has stood still. The key goes down once the frame is laid out (give_pressed_key). */
+static void press_key(UiWindow *ui, StepKey key)
+{
+    bool taken = key == STEP_KEY_DEVTOOLS ? ui->in_world : ui_window_holds_input(ui);
+    if (!taken || !step_shown(ui) || ui->rendered_revision != ui->model.revision
+        || ui->rendered_frames < KEY_STEADY_FRAMES) {
+        return;
+    }
+    step_pressed(ui);
+}
+
+/* Gives the key of a step pressed this frame after the frame is laid out, so that the frame, and
+   its shot, show the screen the key is pressed on: Dear ImGui takes it with the next frame, and the
+   devtools key opens or closes the panel for the next. */
+static void give_pressed_key(UiWindow *ui)
+{
+    if (!ui->pressing) {
+        return;
+    }
+    Step step = next_step(ui->clicks);
+    if (step.key != STEP_KEY_NONE) {
+        give_key(ui, step_key_code(ui, step.key), true);
+    }
+}
+
+/* Takes the next step, pressing its button or key, and lets go the frame after. */
+static void take_step(UiWindow *ui)
 {
     if (clicks_made(ui)) {
         return;
     }
-    size_t length;
-    UiIntent intent = next_click(ui->clicks, &length);
+    ui->since_step++;
+    Step step = next_step(ui->clicks);
     if (ui->pressing) {
-        simgui_add_mouse_button_event(0, false);
-        ui->pressing = false;
-        ui->held = 0;
-        ui->clicked_revision = ui->model.revision;
-        ui->clicks += length + (ui->clicks[length] == ',');
-        printf("ui: clicked %s\n", UI_INTENT_VERBS[intent]);
-        fflush(stdout);
-    } else if (ui->rendered_revision > ui->clicked_revision && ui->rendered.pressable[intent]) {
-        /* A window that has just appeared may still be fitting itself to what it holds, and move
-           its button: the press waits until the button stands where it stood the frame before. */
-        const float *at = ui->rendered.at[intent];
-        bool steady = at[0] == ui->aim[0] && at[1] == ui->aim[1];
-        ui->aim[0] = at[0];
-        ui->aim[1] = at[1];
-        if (!steady || ui->held < ui->hold) {
-            ui->held += steady;
-            return;
+        if (step.key != STEP_KEY_NONE) {
+            give_key(ui, step_key_code(ui, step.key), false);
+        } else {
+            simgui_add_mouse_button_event(0, false);
         }
-        simgui_add_mouse_pos_event(at[0], at[1]);
-        simgui_add_mouse_button_event(0, true);
-        ui->pressing = true;
+        step_done(ui, step);
+    } else if (step.key != STEP_KEY_NONE) {
+        press_key(ui, step.key);
+    } else {
+        press_button(ui, step.intent);
+    }
+}
+
+void ui_window_shot_name(const UiWindow *ui, char *name, size_t bytes)
+{
+    const char *stage = UI_STAGE_NAMES[ui->model.stage];
+    Step step = clicks_made(ui) ? (Step){} : next_step(ui->clicks);
+    if (step.key == STEP_KEY_NONE) {
+        snprintf(name, bytes, "%s", stage);
+    } else {
+        snprintf(name, bytes, "%s-%" PRIu32 "-%s", stage, ui->step + 1, STEP_KEY_CODES[step.key].name);
     }
 }
 
@@ -116,42 +271,47 @@ static char *load_mod(const Options *options, MorkUiSettings *settings, size_t *
     return bytecode;
 }
 
-bool ui_window_open(UiWindow *ui, const Options *options)
+bool ui_window_open(UiWindow *ui, const Options *options, const MorkSettings *settings)
 {
-    *ui = (UiWindow){ .clicks = options->ui_clicks, .hold = options->ui_hold_frames };
+    *ui = (UiWindow){
+        .clicks = options->ui_clicks,
+        .hold = options->ui_hold_frames,
+        .devtools = &settings->devtools,
+        .devtools_key = settings->devtools_key,
+    };
     if (!clicks_valid(options->ui_clicks)) {
         return false;
     }
-    MorkUiSettings settings = {};
+    MorkUiSettings mod = {};
     size_t bytecode_bytes = 0;
-    char *bytecode = load_mod(options, &settings, &bytecode_bytes);
+    char *bytecode = load_mod(options, &mod, &bytecode_bytes);
     if (bytecode == nullptr) {
         return false;
     }
-    ui->look = settings.look;
+    ui->look = mod.look;
     UiHostConfig config = {
-        .script_name = settings.script_name,
+        .script_name = mod.script_name,
         .bytecode = bytecode,
         .bytecode_bytes = bytecode_bytes,
-        .script_heap_bytes = settings.script_heap_bytes,
-        .script_keeps_bytes = settings.script_keeps_bytes,
-        .frame_budget_ns = settings.frame_budget_ns,
-        .window_frames = settings.window_frames,
-        .load_budget_ns = settings.load_budget_ns,
-        .grace_ns = settings.grace_ns,
+        .script_heap_bytes = mod.script_heap_bytes,
+        .script_keeps_bytes = mod.script_keeps_bytes,
+        .frame_budget_ns = mod.frame_budget_ns,
+        .window_frames = mod.window_frames,
+        .load_budget_ns = mod.load_budget_ns,
+        .grace_ns = mod.grace_ns,
     };
     /* The host first, then Dear ImGui's heap. */
     size_t host_bytes = ui_host_footprint(&config);
-    ui->block_bytes = host_bytes + settings.draw_heap_bytes;
+    ui->block_bytes = host_bytes + mod.draw_heap_bytes;
     ui->block = block_alloc(ui->block_bytes, UI_HOST_ALIGNMENT);
     if (ui->block == nullptr) {
         fprintf(stderr, "ui: no memory for the UI's block of %zu bytes\n", ui->block_bytes);
         ui_host_free_bytecode(bytecode);
         return false;
     }
-    if (!ui_pool_init(&ui->draw_pool, (unsigned char *)ui->block + host_bytes, settings.draw_heap_bytes)) {
+    if (!ui_pool_init(&ui->draw_pool, (unsigned char *)ui->block + host_bytes, mod.draw_heap_bytes)) {
         fprintf(stderr, "ui: ui.json's draw heap of %" PRIu64 " KiB is too small for a pool\n",
-                settings.draw_heap_bytes >> 10);
+                mod.draw_heap_bytes >> 10);
         ui_window_close(ui);
         ui_host_free_bytecode(bytecode);
         return false;
@@ -270,10 +430,43 @@ static UiViewModel visiting(UiWindow *ui, const Visit *visit)
     return now;
 }
 
+static void devtools_show(UiWindow *ui, bool open)
+{
+    ui->devtools_open = open;
+    printf("ui: devtools panel %s\n", open ? "opened" : "closed");
+    fflush(stdout);
+}
+
+/* The devtools panel, open with content's tools while the player is in the world, `view` theirs:
+   each on while the player moves in its mode, and as the server admits that mode for them. It
+   closes as they leave the world. */
+static UiDevtools devtools_shown(UiWindow *ui, const MorkView *view)
+{
+    ui->in_world = view != nullptr;
+    if (!ui->in_world && ui->devtools_open) {
+        devtools_show(ui, false);
+    }
+    UiDevtools shown = { .open = ui->devtools_open };
+    if (!shown.open) {
+        return shown;
+    }
+    shown.tool_count = ui->devtools->tool_count;
+    for (uint32_t i = 0; i < shown.tool_count; i++) {
+        const MorkDevtool *tool = &ui->devtools->tools[i];
+        UiTool *to = &shown.tools[i];
+        snprintf(to->id, sizeof to->id, "%s", tool->id);
+        snprintf(to->words, sizeof to->words, "%s", tool->words.chars);
+        to->on = view->player.mode == tool->mode;
+        to->admission = view->mode_admissions[tool->mode];
+    }
+    return shown;
+}
+
 /* The view model of the client as it stands, a new revision whenever it shows something else. */
-static void observe(UiWindow *ui, const Visit *visit)
+static void observe(UiWindow *ui, const Visit *visit, const MorkView *view)
 {
     UiViewModel now = ui->not_started ? not_started(ui) : visiting(ui, visit);
+    now.devtools = devtools_shown(ui, view);
     if (ui->model.revision == 0 || !ui_view_model_same(&ui->model, &now)) {
         now.revision = ui->model.revision + 1;
         ui->model = now;
@@ -294,43 +487,91 @@ void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const 
     ui->player_folder = player_folder;
 }
 
+bool ui_window_holds_input(const UiWindow *ui)
+{
+    return ui->rendered.interactive || ui->model.devtools.open;
+}
+
+/* The devtools key is the panel's alone, down and up, while content offers the panel; and Escape
+   while the panel is open, so the press that closes it, which the walk and the pointer never see. */
+static bool devtools_event(UiWindow *ui, const sapp_event *event)
+{
+    bool key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
+    bool pressed = event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat;
+    if (!key || !ui->devtools->enabled) {
+        return false;
+    }
+    if ((uint32_t)event->key_code == ui->devtools_key) {
+        if (pressed && ui->in_world) {
+            devtools_show(ui, !ui->devtools_open);
+        }
+        return true;
+    }
+    if (event->key_code == SAPP_KEYCODE_ESCAPE && ui->devtools_open) {
+        if (pressed) {
+            devtools_show(ui, false);
+        }
+        return true;
+    }
+    return false;
+}
+
+/* Closes a panel the screen does not show: the UI mod drew no window for the model that opened it,
+   or its script is stopped. It would hold the player's input with nothing on screen to say why. */
+static void close_unseen_devtools(UiWindow *ui)
+{
+    bool drawn_for_it = ui->model.devtools.open && ui->rendered_revision == ui->model.revision;
+    if (ui->devtools_open && (ui->stopped || (drawn_for_it && !ui->rendered.windowed))) {
+        ui->devtools_open = false;
+        printf("ui: the UI shows no devtools panel, so it is closed\n");
+        fflush(stdout);
+    }
+}
+
 bool ui_window_event(UiWindow *ui, const sapp_event *event)
 {
-    if (!ui->rendered.interactive) {
+    if (devtools_event(ui, event)) {
+        return true;
+    }
+    if (!ui_window_holds_input(ui)) {
         return false;
     }
     simgui_handle_event(event);
     return true;
 }
 
-UiIntent ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit)
+UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const MorkView *view)
 {
     CpuScope scope = cpu_scope_begin();
-    observe(ui, visit);
+    bool held = ui_window_holds_input(ui);
+    observe(ui, visit, view);
     ui_host_post(ui->host, &ui->model);
-    UiHostView view = ui_host_view(ui->host);
-    for (uint32_t i = 0; core != nullptr && i < view.frames; i++) {
-        report_timing(core, MorkTiming_UiScript, view.frame_cpu_ns[i]);
+    UiHostView shown = ui_host_view(ui->host);
+    for (uint32_t i = 0; core != nullptr && i < shown.frames; i++) {
+        report_timing(core, MorkTiming_UiScript, shown.frame_cpu_ns[i]);
     }
-    click(ui);
+    take_step(ui);
     simgui_new_frame(&(simgui_frame_desc_t){
         .width = sapp_width(),
         .height = sapp_height(),
         .delta_time = sapp_frame_duration(),
         .dpi_scale = sapp_dpi_scale(),
     });
-    bool was_interactive = ui->rendered.interactive;
-    ui->rendered = ui_render(&view, &ui->look);
-    ui->rendered_revision = view.list->revision;
-    ui->stopped = view.disabled;
+    ui->rendered = ui_render(&shown, &ui->look);
+    ui->rendered_frames = ui->rendered_revision == shown.list->revision ? ui->rendered_frames + 1 : 0;
+    ui->rendered_revision = shown.list->revision;
+    ui->stopped = shown.disabled;
+    ui->step_asked |= ui->rendered.asked.intent != UI_INTENT_NONE;
+    close_unseen_devtools(ui);
+    give_pressed_key(ui);
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
-    if (was_interactive != ui->rendered.interactive) {
-        simgui_add_focus_event(ui->rendered.interactive);
+    if (held != ui_window_holds_input(ui)) {
+        simgui_add_focus_event(ui_window_holds_input(ui));
     }
     if (core != nullptr) {
         cpu_scope_end(core, MorkTiming_Ui, scope);
     }
-    return ui->rendered.intent;
+    return ui->rendered.asked;
 }
 
 void ui_window_flush(const UiWindow *ui)

@@ -114,14 +114,18 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
+    /* The mode the player moves in as last said (say_mode). */
+    MorkMovementMode mode_said;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
     Turn asked_turn;
     /* Whether the pointer was asked for and is not held yet, since when (now_ms), and whether its
-       refusal was said (watch_pointer). */
+       refusal was said (watch_pointer); whether the UI took it from the world, which it then hands
+       back (free_pointer_for_ui). */
     struct {
         bool asked;
         uint64_t asked_at_ms;
         bool refusal_said;
+        bool lent_to_ui;
     } pointer;
     Dig dig;
     bool content_failed;
@@ -187,7 +191,7 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
-        && terrain_init(&app.terrain, app.settings.session.mesh_pages, view, app.host.content,
+        && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
@@ -211,14 +215,16 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
 
 static void init(void)
 {
-    /* What the window and its graphics context took, apart from the rest of the first frame. */
+    /* What the window and its graphics context took, apart from the rest of the first frame. First in
+       init, as the first-frame budget leaves out the span from launch-to-main-end to here
+       (tools/harness/src/trial/logs.rs own_first_frame). */
     report_launch_mark("launch-to-init");
     sg_setup(&(sg_desc){ .environment = sglue_environment(), .logger.func = slog_func });
     gpu_report();
     display_report();
     gpu_timer_init();
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
-    if (!ui_window_open(&app.ui, &app.options)) {
+    if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
         app.ui_failed = true;
         sapp_quit();
         return;
@@ -308,7 +314,7 @@ static void draw_state(ScreenText *text, const MorkView *view)
     screen_text_line(text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
                      view->world.chunks_wanted);
     screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
-                     app.terrain.drawn_count, view->workers.out_of_pages);
+                     app.terrain.cull.drawn_count, view->workers.out_of_pages);
     screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd.count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -463,7 +469,7 @@ static const struct {
     { MorkHeldKey_A, WALK_LEFT },         { MorkHeldKey_D, WALK_RIGHT },
     { MorkHeldKey_Left, WALK_TURN_LEFT }, { MorkHeldKey_Right, WALK_TURN_RIGHT },
     { MorkHeldKey_Up, WALK_PITCH_UP },    { MorkHeldKey_Down, WALK_PITCH_DOWN },
-    { MorkHeldKey_Space, WALK_JUMP },
+    { MorkHeldKey_Space, WALK_JUMP },     { MorkHeldKey_LeftShift, WALK_DESCEND },
 };
 static_assert(sizeof KEYS / sizeof KEYS[0] + 1 == MORK_HELD_KEYS,
               "the walk and the pointer hold every key the core says the client holds");
@@ -471,7 +477,8 @@ static_assert((int)MorkHeldKey_W == SAPP_KEYCODE_W && (int)MorkHeldKey_A == SAPP
                   && (int)MorkHeldKey_S == SAPP_KEYCODE_S && (int)MorkHeldKey_D == SAPP_KEYCODE_D
                   && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT
                   && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP
-                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE,
+                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE
+                  && (int)MorkHeldKey_LeftShift == SAPP_KEYCODE_LEFT_SHIFT,
               "the held keys' codes are sokol's");
 
 static void walk_event(const sapp_event *event)
@@ -544,18 +551,31 @@ static bool pointer_event(const sapp_event *event)
         return true;
     case SAPP_EVENTTYPE_UNFOCUSED:
         free_pointer();
+        app.pointer.lent_to_ui = false;
         return true;
     default:
         return false;
     }
 }
 
-/* A screen with buttons takes the pointer back from the world in a run for play: the player needs it
-   to press them, and the clicks go to the screen, so none takes it again while it is up. */
+/* A screen with controls, or the devtools panel, takes the pointer back from the world in a run for
+   play: the player needs it to press them, and the clicks go to the screen, so none takes it again
+   while it is up. A pointer the world held is handed back as the screen goes, so that closing the
+   panel from the keyboard leaves the mouse looking as it did. */
 static void free_pointer_for_ui(void)
 {
-    if (for_play() && app.ui.rendered.interactive) {
+    if (!for_play()) {
+        return;
+    }
+    bool held = ui_window_holds_input(&app.ui);
+    if (held && sapp_mouse_locked()) {
+        app.pointer.lent_to_ui = true;
+    }
+    if (held) {
         free_pointer();
+    } else if (app.pointer.lent_to_ui) {
+        app.pointer.lent_to_ui = false;
+        take_pointer();
     }
 }
 
@@ -717,7 +737,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
         return false;
     }
     printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
-           app.settings.view.viewpoints[viewpoint].name, app.terrain.drawn_count, MORK_RUN_QUADS,
+           app.settings.view.viewpoints[viewpoint].name, app.terrain.cull.drawn_count, MORK_RUN_QUADS,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -820,14 +840,15 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
    it shows: the frame the click lands on is one its window has stood still for. */
 static bool save_ui_shot(void)
 {
-    const char *stage = UI_STAGE_NAMES[app.ui.model.stage];
+    char name[SHOT_PATH_CAPACITY];
+    ui_window_shot_name(&app.ui, name, sizeof name);
     char path[SHOT_PATH_CAPACITY];
-    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.ui_shots_dir, stage);
+    int written = snprintf(path, sizeof path, "%s/%s.png", app.options.ui_shots_dir, name);
     if (written < 0 || (size_t)written >= sizeof path || !shot_save(path, sapp_width(), sapp_height())) {
-        fprintf(stderr, "the shot of the UI at %s failed\n", stage);
+        fprintf(stderr, "the shot of the UI at %s failed\n", name);
         return false;
     }
-    printf("shot: ui %s\n", stage);
+    printf("shot: ui %s\n", name);
     return true;
 }
 
@@ -876,7 +897,7 @@ static bool save_eyes_shot(void)
     }
     printf("shot: eyes, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " builds asked, the last %" PRIu64
            " ms before, session %s\n",
-           app.terrain.drawn_count, MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
+           app.terrain.cull.drawn_count, MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -894,10 +915,38 @@ static bool shown(void)
     return visit_done(&app.visit) && viewpoints_flown && ui_window_settled(&app.ui);
 }
 
-/* What the player asked for through the UI. */
-static void act(UiIntent intent)
+/* The movement modes as the log names them. */
+static const char *const MODE_NAMES[MORK_MOVEMENT_MODES] = {
+    [MorkMovementMode_Walk] = "walk",
+    [MorkMovementMode_Fly] = "fly",
+};
+
+/* Asks the server to move the player in the mode of the devtool at `tool` in content's list, or
+   to walk again when they already move in it. */
+static void ask_tool(uint8_t tool, const MorkView *view)
 {
-    switch (intent) {
+    const MorkDevtool *asked = &app.settings.devtools.tools[tool];
+    MorkMovementMode mode = view->player.mode == asked->mode ? MorkMovementMode_Walk : asked->mode;
+    printf("devtools: %s asks for mode %s\n", asked->id, MODE_NAMES[mode]);
+    fflush(stdout);
+    walk_mode(&app.walk, mode);
+}
+
+/* Says when the server moves the player in another mode, as it grants one asked for. */
+static void say_mode(const MorkView *view)
+{
+    if (view->player.mode != app.mode_said) {
+        app.mode_said = view->player.mode;
+        printf("movement: mode %s\n", MODE_NAMES[app.mode_said]);
+        fflush(stdout);
+    }
+}
+
+/* What the player asked for through the UI; `view` is the player's while they are in the world, and
+   nullptr otherwise, when a tool asks for nothing. */
+static void act(UiAsk ask, const MorkView *view)
+{
+    switch (ask.intent) {
     case UI_INTENT_RETRY:
         if (visit_can_retry(&app.visit)) {
             visit_retry(&app.visit);
@@ -921,6 +970,11 @@ static void act(UiIntent intent)
         break;
     case UI_INTENT_BACK:
         ui_window_show_known_server(&app.ui, false);
+        break;
+    case UI_INTENT_TOOL:
+        if (view != nullptr) {
+            ask_tool(ask.tool, view);
+        }
         break;
     case UI_INTENT_NONE:
         break;
@@ -981,9 +1035,9 @@ static void event(const sapp_event *event)
         }
         return;
     }
-    /* The UI takes input only while a screen with buttons is up; otherwise every event is the
-       walk's. A key let go while the UI has the input still reaches the walk, so a key held
-       when a screen came up does not stay held. */
+    /* The UI takes the devtools key, and input only while a screen with controls or the devtools
+       panel is up; otherwise every event is the walk's. A key let go while the UI has the input
+       still reaches the walk, so a key held when a screen came up does not stay held. */
     if (ui_window_event(&app.ui, event)) {
         if (event->type == SAPP_EVENTTYPE_KEY_UP) {
             walk_event(event);
@@ -1030,8 +1084,9 @@ static void take_shots(int32_t viewpoint_ended)
    letterbox's colour, until the player quits: it is all they may ask for, as there is no visit. */
 static void not_started_frame(void)
 {
-    if (ui_window_update(&app.ui, nullptr, nullptr) == UI_INTENT_QUIT) {
-        act(UI_INTENT_QUIT);
+    UiAsk asked = ui_window_update(&app.ui, nullptr, nullptr, nullptr);
+    if (asked.intent == UI_INTENT_QUIT) {
+        act(asked, nullptr);
     }
     ui_window_flush(&app.ui);
     const float *letterbox = app.settings.view.letterbox_colour;
@@ -1154,7 +1209,8 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes();
+    app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
+                   || ui_window_steps_left(&app.ui);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -1162,7 +1218,9 @@ static void frame(void)
         sapp_request_quit();
         return;
     }
-    act(ui_window_update(&app.ui, core, &app.visit));
+    say_mode(view);
+    const MorkView *in_world = playing(view) ? view : nullptr;
+    act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
     free_pointer_for_ui();
     watch_pointer();
 
@@ -1227,7 +1285,7 @@ static void frame(void)
     take_shots(app.options.check_light ? check_frame(core, view) : viewpoint_ended);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
-    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.drawn_count)) {
+    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.cull.drawn_count)) {
         report_window(core, view);
     }
 }
@@ -1304,7 +1362,8 @@ sapp_desc sokol_main(int argc, char *argv[])
     }
     app.debug.level = for_play() ? app.settings.debug_text.play_start : app.settings.debug_text.scripted_start;
     /* From here to launch-to-init is sokol's: the window and the graphics context, whose making waits
-       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). */
+       for a suspended GPU to wake (L-QJRSJPSAI3AV32QW). Last in sokol_main, as the first-frame budget
+       leaves that span out. */
     report_launch_mark("launch-to-main-end");
     return (sapp_desc){
         .init_cb = init,

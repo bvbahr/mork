@@ -6,7 +6,8 @@
 # output, the exit status, the bundle's provenance, run/ and shots/. Whether the run passed or not,
 # the target's folder is removed afterwards, and the exit status is the run's, except that logs that
 # did not come back whole fail (a fetch that failed or was cut short, or no run/ or provenance among
-# them; what did arrive is kept), and so do logs that hold no complete stamp, unless the target's
+# them; what did arrive is kept; a run refused before it began, which made none, brings back only its
+# console and status), and so do logs that hold no complete stamp, unless the target's
 # answer in them says the run measures nothing. That answer comes back in the logs (bundle-run.sh),
 # as only the run's own environment there, MORK_DEPLOY_ENV's display or software render among it,
 # decides it (budget.sh's budget_run_measures, `harness logs-hold`). The measured scenarios' logs
@@ -154,11 +155,20 @@ status=$(cat "$logs/status")
 # left half written, is never carried off as a log. The fetch is whole only when both ends of the
 # stream say so, the target's tar and ssh by its status and the extraction here by its own: a
 # stream cut short loses later files of run/, the shots or the provenance while what came first
-# arrives. What arrived stays, for diagnosis.
+# arrives. What arrived stays, for diagnosis. A run refused before it began (exit 2, bundle-run.sh),
+# one that draws with no display among them, made no run/, so there are no logs to fetch: its reason
+# is in the console's.
+refused=no
 fetched=0
-remote "$host" "$(locked "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance")" \
-    | tar -xzf - -C "$logs" || fetched=$?
-if [ "$fetched" -ne 0 ] || [ ! -d "$logs/run" ] || [ ! -f "$logs/provenance" ]; then
+if [ "$status" -eq 2 ] && ! remote "$host" "test -d $folder/out/run"; then
+    refused=yes
+else
+    remote "$host" "$(locked "cd $folder && set -- -C out run && { [ ! -d out/shots ] || set -- \"\$@\" shots; } && tar --exclude='*-data' --exclude='*-player' -czf - \"\$@\" -C .. provenance")" \
+        | tar -xzf - -C "$logs" || fetched=$?
+fi
+if [ "$refused" = yes ]; then
+    echo "deploy: $run was refused on $host before it began, so it left no logs; why is in $logs/console.log" >&2
+elif [ "$fetched" -ne 0 ] || [ ! -d "$logs/run" ] || [ ! -f "$logs/provenance" ]; then
     echo "deploy: the logs did not come back whole from $host (fetch exit $fetched); what came is in $logs" >&2
     [ "$status" -ne 0 ] || status=1
 else

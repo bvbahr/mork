@@ -22,6 +22,8 @@ local ids = import '../packs.libsonnet';
     // Where block-game players look for the debug text; F9 sits clear of Alt+F4.
     "debug_text_key": "F3",
     "profile_key": "F9",
+    // Where browsers keep their developer tools; nothing else here takes it.
+    "devtools_key": "F12",
     // A tenth of a degree a count.
     "mouse": { "full_turn_counts": 3600, "invert_pitch": false }
   },
@@ -52,6 +54,13 @@ local ids = import '../packs.libsonnet';
     // A few times a second: the digits hold still long enough to read.
     "redraw_ms": 250,
     "profile_shown_ms": 5000
+  },
+  // On until BETA; the server still grants each mechanism or not (server.json's devtools.grant).
+  "devtools": {
+    "enabled": true,
+    "tools": [
+      { "id": "flight", "words": "Flight", "mechanism": "fly" }
+    ]
   },
   // Room past the base content's block for a server's content with more and larger kinds.
   "content_block_budget_kib": 65536,

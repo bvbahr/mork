@@ -12,7 +12,7 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
-use mork_core::movement::{MAX_PITCH, pitch_radians};
+use mork_core::movement::{MAX_PITCH, MorkMovementMode, pitch_radians};
 use mork_core::protocol::{ActorsHeader, LastBuild, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -360,8 +360,9 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
 /// The own actor `own`, standing at `CAMERA` as last told at tick 8 and seen `from_its_eyes`, up a step it walked a
 /// tick on, which the server lifts it a voxel at once: drawn where it stood, it rises to the step steadily, each frame's
 /// height the step less the lag the eye is lowered by, and stands on it within the content's time, counted in frames.
-/// A teleport is not eased, though it lands a step up, nor midway up a step; a rise past the step from the ground is
-/// one too, and a fall is not eased either: each is drawn where told at once.
+/// A flight and the coast of its landing, faster than a walk, leave the lag. A teleport is not eased, though it lands a
+/// step up, nor midway up a step; a rise past the step from the ground is one too, and a fall is not eased either:
+/// each is drawn where told at once.
 #[allow(clippy::float_cmp)] // heights placed exactly
 fn rises_up_a_step_from_its_eyes<'a>(
     rigs: &Rigs<'_>,
@@ -395,11 +396,27 @@ fn rises_up_a_step_from_its_eyes<'a>(
     walker.state = at([0.0, 2.0 * VOXEL_METRES, 0.4]);
     receive(remotes, rigs, table, &snapshot(10, &[walker]));
     from_its_eyes(remotes, table, frame);
-    assert!(remotes.own_step_lag() > 0.0, "midway up a second step");
+    let midway = remotes.own_step_lag();
+    assert!(midway > 0.0, "midway up a second step");
+    // Farther across in a tick than the kind walks, and no farther than it flies: flying, and then coasting as it
+    // lands, neither is a teleport.
+    let habitus = *remotes.habitus.of(own.kind).expect("the own kind's habitus");
+    let flight = habitus.flight().expect("the test pack's player flies");
+    #[allow(clippy::cast_precision_loss)] // a tick rate
+    let tick_seconds = 1.0 / TICK_HZ as f32;
+    let across = f32::midpoint(habitus.walk_speed, flight.speed) * tick_seconds;
+    for (tick, mode, what) in
+        [(11, MorkMovementMode::Fly, "a flight"), (12, MorkMovementMode::Walk, "a landing's coast")]
+    {
+        let z = 0.4 + across * f32::from(u8::try_from(tick - 10).expect("a few ticks"));
+        walker.state = ActorState { grounded: false, mode, ..at([0.0, 2.0 * VOXEL_METRES, z]) };
+        receive(remotes, rigs, table, &snapshot(tick, &[walker]));
+        assert_eq!(remotes.own_step_lag(), midway, "{what} is no teleport");
+    }
     for (tick, metres, grounded, what) in [
-        (11, [0.0, 3.0 * VOXEL_METRES, 20.0], true, "a teleport a step up"),
-        (12, [0.0, 5.0 * VOXEL_METRES, 20.2], true, "a rise past the step"),
-        (13, [0.0, 0.0, 20.2], false, "a fall"),
+        (13, [0.0, 3.0 * VOXEL_METRES, 20.0], true, "a teleport a step up"),
+        (14, [0.0, 5.0 * VOXEL_METRES, 20.2], true, "a rise past the step"),
+        (15, [0.0, 0.0, 20.2], false, "a fall"),
     ] {
         walker.state = ActorState { grounded, ..at(metres) };
         receive(remotes, rigs, table, &snapshot(tick, &[walker]));

@@ -283,6 +283,24 @@ pub struct ServerContent {
     pub capacity: ServerCapacityContent,
     pub world: ServerWorldContent,
     pub players: ServerPlayersContent,
+    pub devtools: ServerDevtoolsContent,
+}
+
+/// Who may use this server's developer tools, which move a player as no game's rules do.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerDevtoolsContent {
+    /// Which players the server grants the tools' movement modes, flight among them: a server a
+    /// game is played on grants them to nobody, one it is built on to everyone.
+    pub grant: DevtoolsGrant,
+}
+
+/// Which players a server grants its developer tools.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DevtoolsGrant {
+    Everyone,
+    Nobody,
 }
 
 impl Content for ServerContent {
@@ -380,10 +398,29 @@ mod tests {
 
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "keep_character_after_s": 600}"#;
 
+    const DEVTOOLS: &str = r#""devtools": {"grant": "everyone"}"#;
+
     fn server_with(capacity: &str, tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
         ServerContent::parse(&format!(
-            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, "content_patience_ms": 30000, {capacity}, {world}, {PLAYERS}}}"#
+            r#"{{"tick_hz": {tick_hz}, "port": 1, "threads": 2, "idle_timeout_ms": {idle_timeout_ms}, "join_patience_ms": 5000, "content_patience_ms": 30000, {capacity}, {world}, {PLAYERS}, {DEVTOOLS}}}"#
         ))
+    }
+
+    #[test]
+    fn the_devtools_are_granted_to_everyone_or_nobody_and_the_base_grants_everyone() {
+        let fine = world(8, 64, 4, 1000);
+        let granting = |devtools: &str| {
+            let json = format!(
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {fine}, {PLAYERS}, {devtools}}}"#
+            );
+            ServerContent::parse(&json).map(|server| server.devtools.grant)
+        };
+        assert_eq!(granting(DEVTOOLS), Ok(DevtoolsGrant::Everyone));
+        assert_eq!(granting(r#""devtools": {"grant": "nobody"}"#), Ok(DevtoolsGrant::Nobody));
+        assert!(granting(r#""devtools": {"grant": "admins"}"#).is_err(), "no grant the server cannot judge");
+        assert!(granting(r#""devtools": {}"#).is_err());
+        let base = ServerContent::load(&base()).expect("the base server content loads");
+        assert_eq!(base.devtools.grant, DevtoolsGrant::Everyone);
     }
 
     fn server(tick_hz: u32, idle_timeout_ms: u32, world: &str) -> Result<ServerContent, String> {
@@ -512,7 +549,7 @@ mod tests {
     fn a_join_waits_a_bounded_while() {
         let parses = |patience_ms: u32| {
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, "content_patience_ms": 30000, {CAPACITY}, {}, {PLAYERS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": {patience_ms}, "content_patience_ms": 30000, {CAPACITY}, {}, {PLAYERS}, {DEVTOOLS}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -525,7 +562,7 @@ mod tests {
     fn a_content_stage_waits_a_bounded_while() {
         let parses = |patience_ms: u32| {
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": {patience_ms}, {CAPACITY}, {}, {PLAYERS}, {DEVTOOLS}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -540,7 +577,7 @@ mod tests {
             let players =
                 PLAYERS.replace(r#""keep_character_after_s": 600"#, &format!(r#""keep_character_after_s": {seconds}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}, {DEVTOOLS}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).is_ok()
@@ -555,7 +592,7 @@ mod tests {
             let players =
                 PLAYERS.replace(r#""spawn_spacing_voxels": 8"#, &format!(r#""spawn_spacing_voxels": {spacing}"#));
             let json = format!(
-                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}}}"#,
+                r#"{{"tick_hz": 20, "port": 1, "threads": 2, "idle_timeout_ms": 5000, "join_patience_ms": 5000, "content_patience_ms": 30000, {CAPACITY}, {}, {players}, {DEVTOOLS}}}"#,
                 world(1, 1, 1, 1)
             );
             ServerContent::parse(&json).map(drop)

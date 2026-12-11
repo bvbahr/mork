@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The windowed client's UI on joins that end before the world, under a virtual X server:
-# `window-ui.sh`. The client presses the base UI mod's buttons as a player would, through the UI's
-# input, and shoots each screen it presses one on into the run's window-ui-shots folder.
+# The windowed client's UI, on joins that end before the world and, for the devtools, in it, under
+# a virtual X server: `window-ui.sh`. The client presses the base UI mod's buttons as a player
+# would, through the UI's input, and shoots each screen it presses one on into the run's
+# window-ui-shots folder.
 # - A server whose asset packs differ declines the join: the screen must say why in the words of
 #   the client's content and offer retry and quit. Retry must join again, to be declined again, and
 #   quit must end the client.
@@ -16,6 +17,11 @@
 #   and must end with status 1 once the player quits.
 # - A cache folder that cannot be written, a file where it should be: the same, its log naming the
 #   folder and the system's error, its screen shot into window-ui-shots/cache-unusable.
+# - The devtools panel, pressed by keys alone as the player plays: it must open and close on the
+#   devtools key and switch flight on and off where the server grants it, in the visit that trusted
+#   the new server, its shots beside the trust screens'; and on a server that grants it to nobody
+#   say so, keep it off and close on Escape, in the visit that trusted the changed key afresh, its
+#   shots into window-ui-shots/forget.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -84,21 +90,37 @@ grep -q '^ui: the player quit' "$log" || fail "quit did not end the client"
 ended 'started 2 clean 0 declined 2 lost 0'
 echo "ok: window UI declined, retried and quit"
 
+# The player trusts a new server; once in the world, that visit opens the devtools panel by the
+# keyboard alone: the devtools key opens it, Down comes to its first tool, Space switches flight on
+# and again off, and the key closes it; the server grants each mode in turn. Each key's shot is named for its step, as all share the
+# stage, and shows the screen the key is pressed on.
 serve trusted 1 127.0.0.1:0
-client trusted --ticks 10 --ui-clicks leave,retry,trust --shot "$run_dir/window-ui-trusted.png"
+client trusted --ticks 10 --ui-clicks leave,retry,trust,key:devtools,key:down,key:space,key:space,key:devtools \
+    --shot "$run_dir/window-ui-trusted.png"
 trusting_player=$(player_folder "$log")
 grep -q "^not trusting the server's key" "$log" || fail "leaving did not refuse the key"
 [ "$(grep -c "^the server's key is new to this player" "$log")" -eq 2 ] || fail "the player was not asked again"
 grep -q "^trusting the server's key" "$log" || fail "trusting did not take the key"
 grep -q '^joined' "$log" || fail "the client did not join once it trusted the server"
+grep -q '^ui: devtools panel opened' "$log" || fail "the devtools key did not open the panel"
+modes=$({ grep -E '^(devtools: flight asks for|movement:) mode' "$log" || true; } | tr '\n' ';')
+[ "$modes" = 'devtools: flight asks for mode fly;movement: mode fly;devtools: flight asks for mode walk;movement: mode walk;' ] \
+    || fail "Space on the panel's flight did not switch flight on and off, each granted: $modes"
+grep -q '^ui: devtools panel closed' "$log" || fail "the devtools key did not close the panel"
 # The refusal costs the server nothing: the connection closes before a session would start.
 ended 'started 1 clean 1 declined 0 lost 0'
 for stage in trust untrusted; do
     [ -s "$shots/$stage.png" ] || fail "no shot of the $stage screen"
 done
+for shot in playing-5-down playing-6-space playing-7-space playing-8-devtools; do
+    [ -s "$shots/$shot.png" ] || fail "no shot of the devtools panel at $shot"
+done
 echo "ok: window UI asked to trust, left, was asked again and trusted"
+echo "ok: window UI's devtools panel opened, switched flight on and off and closed, by the keyboard alone"
 
-serve changed 1 "$address"
+# This server grants the devtools to nobody, for the visit that forgets the key and joins it below: the
+# clients refused before then never reach its content.
+serve changed 1 "$address" devtools-denied
 # The later --player is the one the client takes: the player who trusted the last server.
 client changed --ticks 10 --ui-clicks quit --player "$trusting_player"
 grep -q "^the server's key changed: it offers" "$log" || fail "the client did not refuse the changed key"
@@ -133,21 +155,32 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # The player turns to the known server, goes back, turns to it again and forgets the key they
-# trusted: the next join asks them afresh, and trusting joins.
+# trusted: the next join asks them afresh, and trusting joins. In the world, on this server that
+# grants flight to nobody, the devtools panel says so, its flight cannot be switched on, and Escape
+# closes it.
 forget_shots=$shots/forget
 mkdir -p "$forget_shots"
-client forget --ticks 10 --ui-clicks known-server,back,known-server,forget,retry,trust --ui-shots "$forget_shots" \
-    --shot "$run_dir/window-ui-forget.png" --player "$trusting_player"
+client forget --ticks 10 \
+    --ui-clicks known-server,back,known-server,forget,retry,trust,key:devtools,key:down,key:space,key:escape \
+    --ui-shots "$forget_shots" --shot "$run_dir/window-ui-forget.png" --player "$trusting_player"
 grep -q "^the server's key changed: it offers" "$log" || fail "the forget client did not meet the changed key"
 grep -q "^forgot the key trusted at $address" "$log" || fail "the key was not forgotten"
 grep -q "^the server's key is new to this player" "$log" || fail "the next join did not ask afresh"
 grep -q "^trusting the server's key" "$log" || fail "trusting after forgetting did not take the key"
 grep -q '^joined' "$log" || fail "the client did not join once it trusted the server's new key"
+grep -q '^ui: devtools panel opened' "$log" || fail "the devtools key did not open the panel"
+! grep -q '^devtools: ' "$log" || fail "a denied tool asked for its mode"
+! grep -q '^movement: mode fly' "$log" || fail "the player flew on a server that grants flight to nobody"
+grep -q '^ui: devtools panel closed' "$log" || fail "Escape did not close the panel"
 ended 'started 1 clean 1 declined 0 lost 0'
 for stage in changed known-server forgotten trust; do
     [ -s "$forget_shots/$stage.png" ] || fail "no shot of the $stage screen"
 done
+for shot in playing-8-down playing-9-space playing-10-escape; do
+    [ -s "$forget_shots/$shot.png" ] || fail "no shot of the denied devtools panel at $shot"
+done
 echo "ok: window UI forgot a changed key, was asked afresh and trusted"
+echo "ok: window UI's devtools panel said flight is not granted, kept it off and closed on Escape"
 
 # The same player's known servers file, damaged: no server can be judged, and the screen must name
 # the file to mend.

@@ -35,12 +35,14 @@ typedef enum : uint8_t {
     UI_DRAW_GROUP_END,
     UI_DRAW_SEPARATOR,
     UI_DRAW_SPACE,  /* `h` pixels of nothing, or the look's when UI_DRAW_LOOKS_HEIGHT */
+    UI_DRAW_TOGGLE, /* a toggle keyed `id`, on when UI_DRAW_ON; a press asks for `intent` */
 } UiDrawOp;
 
 enum : uint8_t {
-    UI_DRAW_DISABLED = 1 << 0, /* button: greyed out, and asks for nothing */
+    UI_DRAW_DISABLED = 1 << 0, /* button or toggle: greyed out, and asks for nothing */
     UI_DRAW_WRAP = 1 << 1,
     UI_DRAW_LOOKS_HEIGHT = 1 << 2,
+    UI_DRAW_ON = 1 << 3,
 };
 
 /* What the client is asked to do: the verbs a node's onClick may name. */
@@ -53,18 +55,27 @@ typedef enum : uint8_t {
     UI_INTENT_KNOWN_SERVER, /* show what the known servers say of the server whose key changed */
     UI_INTENT_FORGET,       /* forget the key trusted at its address, so the next join asks afresh */
     UI_INTENT_BACK,         /* from the known server to the screen of its changed key */
+    UI_INTENT_TOOL,         /* switch the devtools' `tool` on or off */
 } UiIntent;
 
-constexpr int UI_INTENTS = UI_INTENT_BACK + 1;
+constexpr int UI_INTENTS = UI_INTENT_TOOL + 1;
 /* The verb that names each intent; nullptr for UI_INTENT_NONE. Defined with the tree's build,
    which reads them. */
 extern const char *const UI_INTENT_VERBS[UI_INTENTS];
+
+/* What a control asks of the client: an intent, and for UI_INTENT_TOOL the tool, by its place in
+   the view model's list of them; 0 for any other. */
+typedef struct UiAsk {
+    UiIntent intent;
+    uint8_t tool;
+} UiAsk;
 
 typedef struct UiDrawCmd {
     UiDrawOp op;
     uint8_t slot;
     uint8_t flags;
     UiIntent intent;
+    uint8_t tool;
     /* Its text: an offset into UiDrawList.text, and a length. A title or label never holds a NUL
        or "##", which Dear ImGui would read as an id. */
     uint32_t text;

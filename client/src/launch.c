@@ -292,7 +292,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB,...] [--ui-shots DIR] [--ui-hold FRAMES] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
                         "[--check-light (windowed)] [--check-darken terrain|actors] [--actors N] ADDRESS\n",

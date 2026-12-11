@@ -41,12 +41,14 @@ typedef struct Options {
        as its camera holds the viewpoint; nullptr for none. A client asked for them flies every
        viewpoint before it quits, so it must not be run for play (options_for_play). */
     const char *viewpoint_shots_dir;
-    /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, comma
-       separated and in order, each once such a button is up: the scenarios play the player's part
-       with it. Nullptr for none. */
+    /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, and the
+       keys, as `key:<name>`, comma separated and in order, each once such a button is up or the UI
+       would take the key: the scenarios play the player's part with it. The visit stays in the
+       world until all are taken. Nullptr for none. */
     const char *ui_clicks;
-    /* The folder the windowed client writes a shot of the UI to, as `<stage>.png`, as each of those
-       clicks presses its button; nullptr for none. */
+    /* The folder the windowed client writes a shot of the UI to, as `<stage>.png`, or for a key
+       `<stage>-<step>-<key>.png`, as each of those steps presses its button or key: what the
+       screen shows before the step acts on it; nullptr for none. */
     const char *ui_shots_dir;
     /* Frames each of those buttons is left up before it is pressed, so that a run measures the UI
        with a screen up as long as it asks. */

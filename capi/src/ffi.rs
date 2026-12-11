@@ -50,7 +50,7 @@ use mork_core::content::CacheNotes;
 use mork_core::folders;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MoveInput, pitch_is_valid};
+use mork_core::movement::{MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
 use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
 use mork_core::session::MorkSessionSpec;
@@ -1288,12 +1288,16 @@ pub unsafe extern "C" fn mork_core_look_from(
 /// places as that tick begins: the server makes it of the world where its look meets the voxel
 /// from where the player stands as that tick begins and the rules allow it, and ignores it
 /// otherwise, and the chunk says which as any edit's does. One that looks nowhere or places a
-/// block that cannot be placed is `MorkResult_BadArgument` here. The input's sequence number is
-/// stored in `seq`, and the view's player says what became of it.
+/// block that cannot be placed is `MorkResult_BadArgument` here. `jump` rises and `descend` sinks a
+/// player that flies; a walker jumps off the ground and does nothing for `descend`. `mode`, when not
+/// null, is the `MorkMovementMode` the player asks to move in from that tick on, which the server
+/// grants or denies as the view's `mode_admissions` say, and the view's player says which it moves
+/// in; a value no mode has is `MorkResult_BadArgument`. The input's sequence number is stored in
+/// `seq`, and the view's player says what became of it.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `hand` and `build` null or valid; `seq`
-/// null or valid for a write.
+/// `core` must be null or a handle from `mork_core_init`; `hand`, `build` and `mode` null or valid;
+/// `seq` null or valid for a write.
 #[must_use = "an error means the input was not sent"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_send_input(
@@ -1304,20 +1308,23 @@ pub unsafe extern "C" fn mork_core_send_input(
     yaw: u16,
     pitch: i16,
     jump: u8,
+    descend: u8,
     hand: *const u8,
     build: *const MorkBuild,
+    mode: *const u32,
     seq: *mut u32,
 ) -> MorkResult {
-    let Some(jump) = flag(jump) else { return MorkResult::BadArgument };
+    let (Some(jump), Some(descend)) = (flag(jump), flag(descend)) else { return MorkResult::BadArgument };
     if !pitch_is_valid(pitch) {
         return MorkResult::BadArgument;
     }
     if seq.is_null() {
         return MorkResult::BadArgument;
     }
-    let input = MoveInput { forward, strafe, yaw, pitch, jump };
-    // SAFETY: the caller guarantees the handle, `hand` and `build` null or valid, and `seq` is valid
-    // for a write. `build` is read only once the handle is checked (the checklist above).
+    let input = MoveInput { forward, strafe, yaw, pitch, jump, descend };
+    // SAFETY: the caller guarantees the handle, `hand`, `build` and `mode` null or valid, and `seq`
+    // is valid for a write. `build` and `mode` are read only once the handle is checked (the
+    // checklist above).
     unsafe {
         enter(core, |api| {
             let build = match build.as_ref().map(MorkBuild::checked) {
@@ -1325,7 +1332,12 @@ pub unsafe extern "C" fn mork_core_send_input(
                 Some(build) => build,
                 None => None,
             };
-            deliver(seq, api.send_input(tick, input, hand.as_ref().copied(), build))
+            let mode = match mode.as_ref().map(|&value| MorkMovementMode::of(value)) {
+                Some(None) => return MorkResult::BadArgument,
+                Some(mode) => mode,
+                None => None,
+            };
+            deliver(seq, api.send_input(tick, input, hand.as_ref().copied(), build, mode))
         })
     }
 }
@@ -1390,7 +1402,8 @@ pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTe
     unsafe { enter(core, |api| deliver(out, api.terrain())) }
 }
 
-/// Says the client has copied the pages and taken the live list the last `mork_core_terrain` gave.
+/// Says the client has copied the pages and taken the live pages by sector that the last
+/// `mork_core_terrain` gave.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.

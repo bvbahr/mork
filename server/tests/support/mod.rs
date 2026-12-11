@@ -19,7 +19,8 @@ use std::time::Duration;
 use mork_capi::actors::ContentFailure;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
-    self, CoreApi, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView,
+    self, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer,
+    MorkResult, MorkSessionState, MorkView,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -30,7 +31,7 @@ use mork_core::build::{Aim, Build};
 use mork_core::content::{CacheNotes, ClientContent, Content, Local, MorkHabitus, ServerContent, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
-use mork_core::movement::MoveInput;
+use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
 use mork_core::net::server::{Listener, Pending, Traffic};
 use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, Pins};
@@ -156,6 +157,14 @@ impl Player {
     fn folder(&self) -> CString {
         CString::new(self.0.path().to_str().expect("a temporary folder's path is text")).expect("no NUL in a path")
     }
+}
+
+/// What an input chooses besides how the player moves.
+#[derive(Clone, Copy, Default)]
+struct Chosen {
+    hand: Option<u8>,
+    build: Option<Build>,
+    mode: Option<MorkMovementMode>,
 }
 
 pub struct ScriptedClient {
@@ -428,16 +437,28 @@ impl ScriptedClient {
     }
 
     /// The player once the sim steps it: a new player stands from the first word of it and steps
-    /// once the chunks around it are held, which an input applied says. The input stands still and
-    /// is stamped a few ticks past the last heard, inside the lead, so that it is not late on a busy
-    /// machine.
+    /// once the chunks around it are held, which an input applied says. The input stands still.
     pub fn stepping(&mut self) -> MorkPlayer {
-        const AHEAD_TICKS: u64 = 4;
         self.pump_until("the first word of the player", |view| view.player.tick > 0);
-        let tick = self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks));
+        let tick = self.tick_ahead();
         let still = self.send_input(tick, MoveInput::default());
         self.pump_until("the player to step", |view| view.player.applied_seq >= still);
         self.player()
+    }
+
+    /// Stands still and asks to move in `mode`; the player once the sim has applied the ask.
+    pub fn choose_mode(&mut self, mode: MorkMovementMode) -> MorkPlayer {
+        let tick = self.tick_ahead();
+        let chosen = self.send(tick, MoveInput::default(), Chosen { mode: Some(mode), ..Chosen::default() });
+        self.pump_until("the mode asked for to be applied", |view| view.player.applied_seq >= chosen);
+        self.player()
+    }
+
+    /// A tick a few past the last heard, inside the lead, for an input that must not be late even on
+    /// a busy machine.
+    fn tick_ahead(&mut self) -> u64 {
+        const AHEAD_TICKS: u64 = 4;
+        self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks))
     }
 
     /// `walk`, unless an input for the next tick has been sent already.
@@ -451,25 +472,25 @@ impl ScriptedClient {
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.
     pub fn send_input(&mut self, tick: u64, input: MoveInput) -> u32 {
-        self.send(tick, input, None, None)
+        self.send(tick, input, Chosen::default())
     }
 
     /// Stands still and takes the kit's `slot` into the hand, at the tick after the last one heard;
     /// the input's sequence number.
     pub fn choose_hand(&mut self, slot: u8) -> u32 {
         let tick = self.view().clock_tick + 1;
-        self.send(tick, MoveInput::default(), Some(slot), None)
+        self.send(tick, MoveInput::default(), Chosen { hand: Some(slot), ..Chosen::default() })
     }
 
     /// Stands still and builds, at the tick after the last one heard; the input's sequence number.
     pub fn build(&mut self, build: Build) -> u32 {
         let tick = self.view().clock_tick + 1;
-        self.send(tick, MoveInput::default(), None, Some(build))
+        self.send(tick, MoveInput::default(), Chosen { build: Some(build), ..Chosen::default() })
     }
 
     /// Stands still and builds at `tick`; the input's sequence number.
     pub fn build_at(&mut self, tick: u64, build: Build) -> u32 {
-        self.send(tick, MoveInput::default(), None, Some(build))
+        self.send(tick, MoveInput::default(), Chosen { build: Some(build), ..Chosen::default() })
     }
 
     /// Stands still and makes the build `choose` picks, unless an input for the next tick has been
@@ -481,7 +502,7 @@ impl ScriptedClient {
         }
         self.last_input_tick = tick;
         let build = choose(self, tick);
-        self.send(tick, MoveInput::default(), None, build);
+        self.send(tick, MoveInput::default(), Chosen { build, ..Chosen::default() });
         build.is_some()
     }
 
@@ -490,9 +511,9 @@ impl ScriptedClient {
         self.core().aim(direction).expect("a session is held and the player placed")
     }
 
-    fn send(&mut self, tick: u64, input: MoveInput, hand: Option<u8>, build: Option<Build>) -> u32 {
+    fn send(&mut self, tick: u64, input: MoveInput, Chosen { hand, build, mode }: Chosen) -> u32 {
         loop {
-            match self.core().send_input(tick, input, hand, build) {
+            match self.core().send_input(tick, input, hand, build, mode) {
                 Ok(seq) => {
                     self.unapplied.push_back((seq, Stopwatch::start()));
                     return seq;
@@ -725,27 +746,47 @@ impl ScriptedClient {
     }
 
     /// The sky light the client would draw: the sum of the sky levels at every corner of its live
-    /// quads, and how many quads there are.
+    /// quads, and how many quads there are. It walks the live pages as the client's cull does, by
+    /// sector, and asserts the contract the cull rests on (`MorkTerrain`) on the view the C API
+    /// hands out: each page's chunk lies in its sector's box, each chain is as long as its count,
+    /// and the counts add up to the live pages.
     pub fn sky_light(&mut self) -> (u64, usize) {
         let terrain = self.core().terrain().expect("a session is held");
         assert_eq!(self.core().terrain_taken(), MorkResult::Ok);
-        let (mut sum, mut quads) = (0, 0);
-        for at in 0..terrain.live_count as usize {
-            // SAFETY: the pointers are valid until the next pump, which this does not make, and
-            // the lists and regions are as long as the terrain says.
-            let (header, words) = unsafe {
-                let page = *terrain.live.add(at) as usize;
-                (
-                    std::slice::from_raw_parts(terrain.page_headers.add(4 * page), 4),
-                    std::slice::from_raw_parts(terrain.pages.add(3 * PAGE_QUADS * page), 3 * PAGE_QUADS),
-                )
-            };
-            let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
-            quads += count;
-            for quad in words.as_chunks::<3>().0.iter().take(count) {
-                sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
+        let page_count = terrain.page_count as usize;
+        // SAFETY: the pointers are valid until the next pump, which this does not make, and the
+        // lists and regions are as long as the terrain says.
+        let (sectors, next_live, headers, pages) = unsafe {
+            (
+                std::slice::from_raw_parts(terrain.sectors, terrain.sector_count as usize),
+                std::slice::from_raw_parts(terrain.next_live, page_count),
+                std::slice::from_raw_parts(terrain.page_headers, 4 * page_count),
+                std::slice::from_raw_parts(terrain.pages, 3 * PAGE_QUADS * page_count),
+            )
+        };
+        let (mut sum, mut quads, mut live) = (0, 0, 0);
+        for sector in sectors {
+            let (mut page, mut walked) = (sector.first, 0);
+            while page != MORK_NO_PAGE {
+                assert!(walked < sector.pages, "a sector's chain is no longer than its {} pages", sector.pages);
+                let page_at = page as usize;
+                let header = &headers[4 * page_at..4 * page_at + 4];
+                let within = (0..3)
+                    .all(|axis| (sector.low[axis]..sector.low[axis] + MORK_SECTOR_CHUNKS).contains(&header[axis]));
+                assert!(within, "page {page}'s chunk {:?} lies in the sector from {:?}", &header[..3], sector.low);
+                let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+                quads += count;
+                let words = &pages[3 * PAGE_QUADS * page_at..3 * PAGE_QUADS * (page_at + 1)];
+                for quad in words.as_chunks::<3>().0.iter().take(count) {
+                    sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
+                }
+                walked += 1;
+                page = next_live[page_at];
             }
+            assert_eq!(walked, sector.pages, "a sector's chain holds its count");
+            live += walked;
         }
+        assert_eq!(live, terrain.live_count, "the sectors' counts add up to the live pages");
         (sum, quads)
     }
 

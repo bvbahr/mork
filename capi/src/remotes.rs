@@ -75,10 +75,10 @@ impl StepLag {
     }
 }
 
-/// How much farther than its walk speed carries it an actor may be told to have moved and still be judged to have
-/// walked there, in metres: room for the wire's rounding of the positions told, a fraction of a millimetre
-/// (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
-const WALK_ROUNDING_METRES: f32 = 1e-3;
+/// How much farther than its kind's fastest speed carries it an actor may be told to have moved and still be judged
+/// to have moved there rather than teleported, in metres: room for the wire's rounding of the positions told, a
+/// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
+const MOVE_ROUNDING_METRES: f32 = 1e-3;
 
 struct Remote {
     id: u16,
@@ -106,14 +106,16 @@ impl Remote {
 
     /// Hears the own actor, of `habitus`, told to be at `to` `seconds` after it was last told, which the step lag
     /// follows: a step up it walked, on the ground at both ends, no higher than its step and no farther across than
-    /// its walk carries it, lags by the rise, for `step_seconds`; a move it could not have walked, farther across or
-    /// higher up from the ground at once, is a teleport, and ends the lag; any other, a walk, a jump or a fall, leaves
-    /// it as it is, so the view moves with the actor.
+    /// it moves, lags by the rise, for `step_seconds`; a move it could not have made, farther across or higher up
+    /// from the ground at once, is a teleport, and ends the lag; any other, a walk, a jump, a flight or a fall,
+    /// leaves it as it is, so the view moves with the actor. How far it moves is its kind's fastest, its flight's
+    /// when it has one, whatever its mode: a flier that lands coasts at its flight's speed until the air slows it.
     fn hear_step(&mut self, habitus: &MorkHabitus, to: &ActorState, seconds: f32, step_seconds: f32) {
         let [x, rise, z] = self.told.position.to(&to.position);
-        let walked = x.hypot(z) <= habitus.walk_speed * seconds + WALK_ROUNDING_METRES;
+        let fastest = habitus.flight().map_or(habitus.walk_speed, |flight| flight.speed.max(habitus.walk_speed));
+        let moved = x.hypot(z) <= fastest * seconds + MOVE_ROUNDING_METRES;
         let grounded = self.told.grounded && to.grounded;
-        if !walked || (grounded && rise > habitus.step_height) {
+        if !moved || (grounded && rise > habitus.step_height) {
             self.step = StepLag::default();
         } else if grounded && rise > 0.0 {
             self.step = StepLag { metres: self.step.metres + rise, seconds_left: step_seconds };
@@ -132,7 +134,7 @@ struct OwnBuild {
 pub struct Remotes {
     entries: Vec<Remote>,
     easing: Easing,
-    /// How each kind walks, which tells a step up from a teleport.
+    /// How each kind walks and flies, which tells a step up from a teleport.
     habitus: MorkHabitusTable,
     /// Seconds a tick of the server takes, which a build's age is told in.
     tick_seconds: f64,

@@ -4,9 +4,12 @@
 # is of other code, and refuses a checkout that moved since its build; that a frame run is judged
 # void before anything fails it (frames_judge), while evidence, which measures nothing
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
-# drawing measurement with no display must ask for by name (display_needed), while one drawn by a
-# software renderer on a named display is refused before its verdict (the harness's gate), and every
-# drawn run hands the gate its render path; that a world run's log puts each line its scenarios
+# run that draws with no display must ask for by name (display_needed), refused otherwise, bundled
+# or not, before it waits or starts anything (budget_run_display), and deployed, with no logs to fetch;
+# while one drawn by a software renderer on a named display is refused before its verdict (the
+# harness's gate), and every drawn run hands the gate its render path, and bundle-run.sh's drawn list
+# names every run that draws, and a stamped run whose server, seat or window does not
+# start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
@@ -21,7 +24,7 @@
 # run through cargo, as a deploy from a checkout runs it, builds nothing outside the build; and that
 # a trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR),
 # and that a trial run from a bundle leaves its results archive however it ended, keys left out
-# (trial.sh).
+# (trial.sh); and that the size trend records each archive once, by its commit (sizes.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -331,7 +334,8 @@ MORK_RUN_DIR=$work/rung bash -euc '. "$1/scripts/env.sh"; [ "$run_dir" = "$2" ]'
 # folder.
 bundle=$work/trial-bundle
 mkdir -p "$bundle/scripts" "$bundle/out/linux"
-cp "$here/scripts/env.sh" "$here/scripts/trial.sh" "$bundle/scripts/"
+cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$here/scripts/trial.sh" \
+    "$bundle/scripts/"
 echo "name trial-test" > "$bundle/provenance"
 # shellcheck disable=SC2016 # the stand-in expands its own arguments
 printf '%s\n' '#!/usr/bin/env bash' \
@@ -343,7 +347,9 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$bundle/out/linux/mork-harness"
 archive=$bundle/out/trials-$(uname -n)-trial-test.tar.gz
 status=0
-MORK_OUT=$bundle/out MORK_RUN_DIR="" "$bundle/scripts/trial.sh" view > "$work/out" 2>&1 || status=$?
+# A software trial, as the view trial draws and would be refused with no display.
+MORK_OUT=$bundle/out MORK_RUN_DIR="" MORK_DISPLAY="" MORK_SOFTWARE_RENDER=1 "$bundle/scripts/trial.sh" view \
+    > "$work/out" 2>&1 || status=$?
 [ "$status" -eq "$void" ] || { echo "measure-test: a void trial exited $status, not $void" >&2; cat "$work/out" >&2; failed=1; }
 grep -qxF "trial: results archive $archive ($(du -h "$archive" | cut -f1))" "$work/out" \
     || { echo "measure-test: a trial did not say its archive and size:" >&2; cat "$work/out" >&2; failed=1; }
@@ -352,6 +358,71 @@ for held in trials/view/report.md provenance; do
     grep -qx "$held" "$work/archived" || { echo "measure-test: the trial archive lacks $held" >&2; failed=1; }
 done
 ! grep -q -- '-data' "$work/archived" || { echo "measure-test: the trial archive holds a key folder" >&2; failed=1; }
+
+# The size trend records a bundle archive and a results archive once each, keyed to the commit their
+# provenance names, in a store on a shelf of the test's own, a git repository with no origin: each
+# line added is a commit there, the first with the store's merge attribute, whose push fails and is
+# said, and a recording that adds nothing commits nothing; one built from uncommitted changes is
+# refused and adds nothing, and a store in a repository git refuses fails with git's words (sizes.sh,
+# shelf.sh, `harness sizes`). The store is named for the whole block, so no call reaches `dert shelf`.
+made=$work/sizes-made
+shelf=$work/shelf
+sizes=$shelf/sizes/sizes.jsonl
+export MORK_SIZES_STORE=$shelf/sizes
+commit=$(git -C "$here" rev-parse HEAD)
+git init -q "$shelf"
+git -C "$shelf" config user.name measure-test
+git -C "$shelf" config user.email measure-test@localhost
+git -C "$shelf" config commit.gpgsign false
+mkdir -p "$made/mork-bundle-sizes-test/out/assets" "$made/results/trials/view"
+printf '%s\n' "commit $commit" "changes clean" "name sizes-test" > "$made/mork-bundle-sizes-test/provenance"
+echo asset > "$made/mork-bundle-sizes-test/out/assets/asset"
+tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
+cp "$made/mork-bundle-sizes-test/provenance" "$made/results/"
+echo shot > "$made/results/trials/view/shot.png"
+tar -C "$made/results" -czf "$made/trials-test-sizes-test.tar.gz" provenance trials
+# recorded <recorded|already> <bundle|results> <archive>
+recorded() {
+    status=0
+    "$here/scripts/sizes.sh" "$2" "$3" > "$work/out" 2>&1 || status=$?
+    case $1 in
+        recorded) said=" recorded in $sizes: " pushed="sizes: the store's commit \"sizes: $(basename "$3")\" is not pushed yet" ;;
+        already) said=" is recorded in $sizes already" pushed="" ;;
+    esac
+    { [ "$status" -eq 0 ] && grep -qF "$said" "$work/out" && { [ -z "$pushed" ] || grep -qxF "$pushed" "$work/out"; }; } \
+        || { echo "measure-test: $3 was not $1 (exit $status):" >&2; cat "$work/out" >&2; failed=1; }
+}
+recorded recorded bundle "$made/mork-bundle-sizes-test.tar.gz"
+recorded already bundle "$made/mork-bundle-sizes-test.tar.gz"
+recorded recorded results "$made/trials-test-sizes-test.tar.gz"
+recorded already results "$made/trials-test-sizes-test.tar.gz"
+printf '%s\n' "commit $commit" "changes 4b825dc642cb6eb9a060e54bf8d69288fbee4904" "name sizes-test" \
+    > "$made/mork-bundle-sizes-test/provenance"
+tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
+if "$here/scripts/sizes.sh" bundle "$made/mork-bundle-sizes-test.tar.gz" > "$work/out" 2>&1 \
+    || ! grep -q "built from uncommitted changes" "$work/out"; then
+    echo "measure-test: a bundle of uncommitted changes was not refused:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+[ -f "$sizes" ] && [ "$(grep -c "\"commit\":\"$commit\"" "$sizes" || true)" -eq 2 ] && [ "$(wc -l < "$sizes")" -eq 2 ] \
+    || { echo "measure-test: the size trend holds other than one bundle and one results line:" >&2; cat "$sizes" >&2; failed=1; }
+git -C "$shelf" log --format=%s > "$work/kept" 2>&1 || true
+printf '%s\n' "sizes: trials-test-sizes-test.tar.gz" "sizes: mork-bundle-sizes-test.tar.gz" | cmp -s - "$work/kept" \
+    || { echo "measure-test: the shelf's commits are not one a line added:" >&2; cat "$work/kept" >&2; failed=1; }
+[ -z "$(git -C "$shelf" status --porcelain)" ] \
+    || { echo "measure-test: the shelf is left with changes not committed:" >&2; git -C "$shelf" status --short >&2; failed=1; }
+[ "$(git -C "$shelf" check-attr merge -- sizes/sizes.jsonl)" = "sizes/sizes.jsonl: merge: union" ] \
+    || { echo "measure-test: the shelf does not merge the size trend's lines by keeping both" >&2; failed=1; }
+mkdir -p "$work/refused-shelf/sizes"
+echo "gitdir: $work/no-repository" > "$work/refused-shelf/.git"
+if MORK_SIZES_STORE=$work/refused-shelf/sizes "$here/scripts/sizes.sh" results "$made/trials-test-sizes-test.tar.gz" \
+    > "$work/out" 2>&1 || ! grep -q "^sizes: .*'s repository is refused, so .* is not committed: fatal: " "$work/out"; then
+    echo "measure-test: a store in a repository git refuses was not failed with git's words:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+unset MORK_SIZES_STORE
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.
@@ -382,6 +453,118 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
     cat "$work/out" >&2
     failed=1
 fi
+# So is evidence that draws and keeps no stamp, before it starts a server or makes its run folder, and
+# so are the drawn scenarios and a drawn trial, before their first part or rung, the world part's wait
+# for a quiet host among them (budget_run_display).
+# unbundled_refused <run> <script> [<argument>...]
+unbundled_refused() {
+    status=0
+    MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_OUT=$work/$1-out MORK_RUN_DIR="" "$here/scripts/$2" "${@:3}" \
+        > "$work/out" 2>&1 || status=$?
+    if ! { [ "$status" -eq 2 ] && grep -q "^$1 draws on a real display" "$work/out" && [ ! -e "$work/$1-out" ]; }; then
+        echo "measure-test: $1 with no display was not refused before it began (exit $status):" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+}
+for evidence in pitch walkers action first-person; do
+    unbundled_refused "$evidence" "$evidence.sh"
+done
+unbundled_refused scenarios scenarios.sh all
+unbundled_refused trial-view trial.sh view
+# A bundled run that draws is refused by bundle-run.sh itself, given the lock and no display, before its
+# answer is told or it waits (budget_run_display): a refusal is not a void, which a wait for a quiet host
+# could mend. The bundle is a stand-in whose harness records each call and whose run scripts are
+# missing, so a run that got past the refusal would call the harness and make its logs folder.
+refusing=$work/refusing-bundle
+mkdir -p "$refusing/scripts" "$refusing/out/linux"
+cp "$here/scripts/env.sh" "$here/scripts/budget.sh" "$here/scripts/bundle-run.sh" "$refusing/scripts/"
+: > "$refusing/measure.env"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$work/refusing-harness'" > "$refusing/out/linux/mork-harness"
+chmod +x "$refusing/out/linux/mork-harness"
+for bundled in frame shot pitch; do
+    status=0
+    MORK_DISPLAY="" MORK_SOFTWARE_RENDER="" MORK_MEASURE_LOCK="$lock" "$refusing/scripts/bundle-run.sh" "$bundled" > "$work/out" 2>&1 || status=$?
+    if ! { [ "$status" -eq 2 ] && grep -q "^$bundled draws on a real display" "$work/out" \
+        && [ ! -e "$work/refusing-harness" ] && [ ! -e "$refusing/out/run" ]; }; then
+        echo "measure-test: a bundled $bundled with a lock and no display was not refused before it waited (exit $status):" >&2
+        cat "$work/out" "$work/refusing-harness" >&2 2> /dev/null || true
+        failed=1
+    fi
+done
+
+# A stamped run whose server, seat or window does not start reaches the gate's verdict with its stamp
+# ended as drawing nothing (D-V5L3RY3OGNJDL3DT): on a quiet host it fails as its start did, on a loaded
+# one it is void. Each of the three callers, a frame run (frames_run), ui-screen and the shot, runs
+# whole in a build folder of stand-ins: a server that fails or listens and never ends, a headless client
+# that does not join, and an xset that cannot wake the display. A stand-in harness begins each stamp as
+# a judged stamp, quiet or loaded, waits for nothing and records how the run ended its stamp, as the
+# harness's own tests prove the end; it judges by the harness of this checkout.
+startup=$work/startup
+startup_out=$startup/out
+mkdir -p "$startup/bin" "$startup/cargo/release" "$startup_out/linux" "$startup_out/assets" "$startup_out/run" \
+    "$startup_out/content/base" "$startup_out/content/skewed" "$startup_out/content/frame-players"
+: > "$startup_out/assets/.unpacked"
+# shellcheck disable=SC2016 # the stand-ins expand their own arguments
+{
+    printf '%s\n' '#!/bin/sh' 'case $TEST_SERVER in' \
+        '    fail) echo "the address is in use"; exit 1 ;;' \
+        '    listen) echo "listening 127.0.0.1:9"; exec sleep 60 ;;' 'esac' > "$startup/cargo/release/mork-server"
+    printf '%s\n' '#!/bin/sh' 'echo "the server could not be reached"' 'exit 1' > "$startup_out/linux/client"
+    printf '%s\n' '#!/bin/sh' 'echo "the window client ran"' 'exit 1' > "$startup_out/linux/client-window"
+    printf '%s\n' '#!/bin/sh' 'echo "unable to open display" >&2' 'exit 1' > "$startup/bin/xset"
+    printf '%s\n' '#!/usr/bin/env bash' 'case $1 in' \
+        '    stamp) [ "$2" != begin ] || { cp "$TEST_STAMP" "$3"; exit 0; } ;;' \
+        '    stamp-end)' \
+        '        { echo "ended with status $4"; ! grep -qs "^gpu " "${5:-}" || echo "a GPU named"' \
+        '          [ -z "${6:-}" ] || echo "render path $6"; } > "$TEST_ENDED"; exit 0 ;;' \
+        '    run-wait) exit 0 ;;' 'esac' \
+        '[ -z "${TEST_HARNESS:-}" ] || exec "$TEST_HARNESS" "$@"' \
+        "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+        > "$startup/harness"
+}
+chmod +x "$startup/cargo/release/mork-server" "$startup_out/linux/client" "$startup_out/linux/client-window" \
+    "$startup/bin/xset" "$startup/harness"
+# started <quiet|loaded> <what> <the line its start says> <server: fail|listen> <script> [<argument>...]:
+# the script's run on a quiet host fails as its start did (exit 1), and on a loaded one is void, its stamp
+# ended either way with no GPU or render path named, though an earlier run's client log named a GPU.
+started() {
+    case $1 in
+        quiet) want=1 started_voids=0 started_stamp=$work/counts.stamp ;;
+        loaded) want=$void started_voids=1 started_stamp=$work/busy.stamp ;;
+    esac
+    started_what=$2 started_said=$3 started_server=$4 started_script=$5
+    shift 5
+    for started_log in play ui-screen frame frame-players; do
+        echo "$radeon" > "$startup_out/run/$started_log-client.log"
+    done
+    : > "$startup/ended"
+    status=0
+    env PATH="$startup/bin:$PATH" MORK_OUT="$startup_out" CARGO_TARGET_DIR="$startup/cargo" MORK_RUN_DIR="" \
+        MORK_HARNESS="$startup/harness" TEST_HARNESS="${MORK_HARNESS:-}" TEST_STAMP="$started_stamp" \
+        TEST_ENDED="$startup/ended" TEST_SERVER="$started_server" MORK_DISPLAY=:0 MORK_SOFTWARE_RENDER="" \
+        MORK_MEASURE_LOCK="" TEST_OTHERS_PERCENT=7 "$here/scripts/$started_script" "$@" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] \
+        || { echo "measure-test: $started_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -q "^$started_said" "$work/out" \
+        || { echo "measure-test: $started_what did not say '$started_said':" >&2; cat "$work/out" >&2; failed=1; }
+    lines=$(grep -c " is void, neither pass nor fail: other processes used more than 7 %" "$work/out" || true)
+    [ "$lines" -eq "$started_voids" ] \
+        || { echo "measure-test: $started_what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+    [ "$(cat "$startup/ended")" = "ended with status 1" ] \
+        || { echo "measure-test: $started_what ended its stamp as: $(cat "$startup/ended")" >&2; cat "$work/out" >&2; failed=1; }
+}
+# Each kind of start in each caller once, and each caller both quiet and loaded: how the verdict judges
+# a failure does not depend on which start failed.
+unwoken="could not wake X display :0"
+unstarted="the server did not start"
+started quiet "a shot whose display does not wake" "$unwoken" listen play.sh "$startup_out/shot.png"
+started loaded "a shot whose server does not start" "$unstarted" fail play.sh "$startup_out/shot.png"
+started quiet "ui-screen whose server does not start" "$unstarted" fail ui-screen.sh 10
+started loaded "ui-screen whose display does not wake" "$unwoken" listen ui-screen.sh 10
+started quiet "a frame run whose seat does not join" "the player logging to .* did not join" listen frame-players.sh players
+started loaded "a frame run whose server does not start" "$unstarted" fail frame.sh 10
+started quiet "a frame run whose display does not wake" "$unwoken" listen frame.sh 10
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;
@@ -612,16 +795,22 @@ echo "name deploy-test" > "$template/provenance"
 chmod +x "$deploying/out/linux/mork-harness" "$template/out/linux/mork-harness" "$template/scripts/client-test.sh" \
     "$checkout/scripts/build.sh" "$checkout/scripts/bundle.sh" "$deploying/bin/ssh"
 deployed=$deploying/out/deploy/deploy-test-deploy-test/client-test
+# deploy_run <run> [NAME=value...]: deploy.sh from the stand-in checkout to the stand-in target, the
+# words set for it, its output in $work/out and its exit in status.
+deploy_run() {
+    deploy_run_run=$1
+    shift
+    status=0
+    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
+        MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
+        MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs "$@" \
+        "$checkout/scripts/deploy.sh" deploy-test "$deploy_run_run" > "$work/out" 2>&1 || status=$?
+}
 # deployed_with <exit wanted> <what> <fetch: whole|cut|lost> <the run's status> <file the logs hold>...
 deployed_with() {
     want=$1 what=$2 fetch=$3 ran=$4
     shift 4
-    status=0
-    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
-        MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
-        MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs \
-        MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch" \
-        "$checkout/scripts/deploy.sh" deploy-test client-test > "$work/out" 2>&1 || status=$?
+    deploy_run client-test MORK_DEPLOY_ENV="TEST_DEPLOY_STATUS=$ran" TEST_DEPLOY_FETCH="$fetch"
     [ "$status" -eq "$want" ] || { echo "measure-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
     for kept in "$@"; do
         [ -e "$deployed/$kept" ] || { echo "measure-test: $what did not keep $kept:" >&2; cat "$work/out" >&2; failed=1; }
@@ -637,6 +826,18 @@ deployed_with 1 "a deploy of a run that passed whose fetch was cut short" cut 0 
 deployed_with 1 "a deploy of a run that passed whose connection dropped in the fetch" lost 0 run/client-test.log provenance
 deployed_with 5 "a deploy of a run that failed whose fetch was cut short" cut 5 run/client-test.log
 deployed_with 5 "a deploy of a run that failed whose logs came back whole" whole 5 run/client-test.log provenance
+# A run refused before it began (bundle-run.sh's exit 2), a shot with no display on the target, made no
+# logs folder: the deploy says it was refused, keeps its console and status, and fetches nothing.
+deploy_run shot MORK_DEPLOY_ENV="" MORK_DISPLAY="" MORK_SOFTWARE_RENDER=""
+refused_logs=$deploying/out/deploy/deploy-test-deploy-test/shot
+if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out" \
+    && grep -q "^deploy: shot was refused on target before it began" "$work/out" \
+    && ! grep -q "did not come back whole" "$work/out" && [ -f "$refused_logs/console.log" ] \
+    && [ "$(cat "$refused_logs/status")" = 2 ]; }; then
+    echo "measure-test: a deploy of a run refused before it began exited $status, or fetched or said otherwise:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
 
 # bundle-archive.sh, from the same stand-in checkout, archives the bundle of the build it made, which the
 # stand-in bundle takes only by the identity the build handed over.

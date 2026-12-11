@@ -1320,7 +1320,7 @@ mod players_trial {
         let yaw = (heading / std::f32::consts::TAU * 65536.0) as u32 as u16;
         #[allow(clippy::cast_possible_truncation)] // within 0..=127
         let forward = (distance(from, to) * 64.0).min(127.0) as i8;
-        MoveInput { forward, strafe: 0, yaw, pitch: 0, jump }
+        MoveInput { forward, strafe: 0, yaw, pitch: 0, jump, descend: false }
     }
 
     /// The rate the busiest player was sent at between two readings of the connections, in kilobits a
@@ -1755,6 +1755,146 @@ mod frame_boundary {
             thread_cpu::CLOCK,
             percentile(&each, 0.5).as_nanos(),
             percentile(&each, 0.99).as_nanos()
+        );
+    }
+}
+
+/// The actors' pump alone, `Table::pump`, over the actors trial's crowd: its kind from the trial's set
+/// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
+/// actors in the crowd run's shares of standing, walking, attacking and flinching (client/src/crowd.c),
+/// simplified to a motion set once, headings unwrapped, no jitter, and flinchers never among the
+/// standers. Only `Table::pump` is timed; the client's actors-pump scope also holds `actors.light` and
+/// the remotes' advance, small beside it. Each pump is timed on the thread's CPU, as the client's
+/// actors-pump is, at two paces: back to back with nothing else on the thread, what an A/B of the
+/// composer's code compares; and each frame's work after the thread idles, as the client's main thread
+/// does for half its frame and more while the GPU works, the figure a frame run's actors-pump is set
+/// beside: a core left idle is clocked down, and the pump costs the same cycles at a lower clock (the
+/// L-G7PS3MIVRPPJ5CTQ). One run a process, by name through `scripts/world.sh`: `--ignored
+/// --exact actors_pump::bench`.
+mod actors_pump {
+    use mork_core::actors::arena::OwnedBlock;
+    use mork_core::actors::manifest::Manifest;
+    use mork_core::actors::motion::Motion;
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::actors::rigs::Rigs;
+    use mork_core::actors::stamp::STAMP_FILE;
+    use mork_core::actors::table::{MorkActorHandle, Table};
+    use mork_core::content::{ClientContent, Local as _, SharedContent};
+    use mork_core::thread_cpu;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    /// The actors trial's rungs around the reference machine's limit (tools/harness/trials.json).
+    const COUNTS: [u32; 3] = [128, 192, 256];
+    /// Pumps untimed first, so that every attack and flinch has started once, then timed.
+    const UNTIMED: u32 = 600;
+    const TIMED: u32 = 3000;
+    /// The pump's step: a frame at the rate the crowd runs at near the limit.
+    const DT: f32 = 1.0 / 120.0;
+    /// The crowd's grid, metres between neighbours, and the camera's place, as the crowd run has them.
+    const SPACING: f32 = 2.6;
+    const CAMERA: MorkPosition = MorkPosition { chunk: [0, 0, 0], offset: [0.0, 0.0, 0.0] };
+    /// Pumps between an attacker's attacks and a flincher's flinches: about 3 s and 3.75 s at `DT`, the
+    /// middles of the crowd run's ranges.
+    const ATTACK_EVERY: u32 = 360;
+    const FLINCH_EVERY: u32 = 450;
+    /// The paces, by the thread's idle before each frame's script and pump: none, and the client's at the crowd's limit (its
+    /// main thread busy about 3.3 ms of a 7.7 ms frame at 192 actors on the reference machine).
+    const PACES: [(&str, Duration); 2] =
+        [("back to back", Duration::ZERO), ("after 5 ms idle", Duration::from_millis(5))];
+
+    /// One of the crowd, by its number: a fifth stand, the rest walk; a quarter attack, a fifth flinch,
+    /// each on a phase of its own, as the crowd run draws them.
+    struct Member {
+        handle: MorkActorHandle,
+        attacks: bool,
+        flinches: bool,
+        phase: u32,
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small counts
+    fn spawn(table: &mut Table<'_>, rigs: &Rigs<'_>, kind: u32, count: u32) -> Vec<Member> {
+        let columns = count.isqrt() + u32::from(count.isqrt().pow(2) < count);
+        (0..count)
+            .map(|n| {
+                let at = [(n % columns) as f32 + 0.5, 0.0, (n / columns) as f32 + 0.5].map(|metres| metres * SPACING);
+                let heading = n as f32 * 2.4;
+                let handle =
+                    table.spawn(rigs, kind, n, CAMERA.moved(at).expect("a short move"), heading).expect("room");
+                let speed = if n % 5 == 0 { 0.0 } else { 0.2 + 1.4 * (n % 7) as f32 / 6.0 };
+                let attacks = n % 4 == 0;
+                let motion = Motion::walking(speed, heading, attacks).expect("a valid motion");
+                table.set_motion(handle, motion).expect("a live actor");
+                table.set_head_yaw(handle, (n % 9) as f32 * 0.2 - 0.8).expect("a live actor");
+                Member { handle, attacks, flinches: n % 5 == 1, phase: n * 37 }
+            })
+            .collect()
+    }
+
+    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump.
+    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32) {
+        for member in crowd {
+            if member.attacks && (pump + member.phase).is_multiple_of(ATTACK_EVERY) {
+                table.start_attack(member.handle, 0.4).expect("a live actor");
+            }
+            if member.flinches && (pump + member.phase).is_multiple_of(FLINCH_EVERY) {
+                table.start_flinch(member.handle).expect("a live actor");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let set = mork_test_support::content::compiled("trial-actors");
+        let shared = SharedContent::load(&set).expect("the set's shared content loads");
+        let client = ClientContent::load(&set).expect("the set's client content loads");
+        let kind = client.actor_kind(shared.actors()).expect("a kind of the set").expect("the crowd is of one kind");
+        let assets = mork_test_support::assets::unpacked(STAMP_FILE);
+        let files = Manifest::load(&assets)
+            .and_then(|manifest| manifest.kind_files(&assets, &shared).map_err(|error| error.to_string()))
+            .expect("every kind is in the release");
+        let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files).expect("the kinds load"));
+        let rigs_arena = rigs_block.arena();
+        let rigs = Rigs::load(&rigs_arena, &files).expect("the kinds fit what was measured");
+        for count in COUNTS {
+            let mut table_block = OwnedBlock::new(Table::footprint(count, &rigs).expect("measured"));
+            let table_arena = table_block.arena();
+            let mut table = Table::new(&table_arena, count, &rigs, 1).expect("the table fits what was measured");
+            let crowd = spawn(&mut table, &rigs, u32::from(kind), count);
+            let mut pump = 0;
+            for (pace, idle) in PACES {
+                let mut each = Vec::with_capacity(TIMED as usize);
+                for timed in (0..UNTIMED + TIMED).map(|n| n >= UNTIMED) {
+                    if !idle.is_zero() {
+                        std::thread::sleep(idle); // wall: measure
+                    }
+                    script(&mut table, &crowd, pump);
+                    pump += 1;
+                    let started = thread_cpu::used();
+                    table.pump(&rigs, DT, CAMERA, None).expect("pumped");
+                    let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+                    if timed {
+                        each.push(took);
+                    }
+                }
+                print_pace(count, pace, &mut each);
+            }
+        }
+    }
+
+    fn print_pace(count: u32, pace: &str, each: &mut [Duration]) {
+        let mean = each.iter().sum::<Duration>() / u32::try_from(each.len()).expect("a few thousand pumps");
+        each.sort_unstable();
+        let us = |at: f64| percentile(each, at).as_micros();
+        println!(
+            "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us",
+            thread_cpu::CLOCK,
+            us(0.5),
+            us(0.99),
+            each.last().expect("timed pumps").as_micros(),
+            mean.as_micros()
         );
     }
 }

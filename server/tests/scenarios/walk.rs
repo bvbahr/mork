@@ -6,7 +6,8 @@
 use crate::support::{self, ScriptedClient, start_server, start_server_with, wait_for};
 use mork_capi::state::MorkPlayer;
 use mork_core::actors::position::MorkPosition;
-use mork_core::movement::MoveInput;
+use mork_core::content::DevtoolsGrant;
+use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
@@ -16,8 +17,8 @@ const TICK_HZ: u32 = 30;
 /// The wall's extent around the player's voxel: across, and from below the feet to above the head.
 const WALL_X: std::ops::RangeInclusive<i32> = -3..=3;
 const WALL_Y: std::ops::RangeInclusive<i32> = -2..=6;
-const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false };
-const STILL: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false };
+const FORWARD: MoveInput = MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 4, spare_slots: 2, actors: 4, columns: 9, mesh_pages: 64 };
 
@@ -96,7 +97,69 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     hold(&mut client, STILL, 15);
     let rest = client.player();
     assert_eq!(metres(&rest.position), to, "the player moved with nothing asked of it");
+
+    fly_under_a_ceiling_and_land(&server, &mut client, [vx, vy, vz], wall_z);
     server.stop();
+}
+
+/// The base grants the devtools' flight and the player's kind can fly: the player at the wall flies
+/// up until a ceiling placed over it stops it, hangs there, flies back the way it came at that
+/// height, and lands once it walks again. The flight itself is the core's tests'; this holds that the
+/// mode asked for over the wire is the one the sim steps and the snapshot tells.
+fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, [vx, vy, vz]: [i32; 3], wall_z: i32) {
+    const RISE: MoveInput = MoveInput { jump: true, ..STILL };
+    const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
+    let admitted = [MorkModeAdmission::Admitted; MOVEMENT_MODES];
+    assert_eq!(client.view().mode_admissions, admitted, "the welcome admits every mode to the base's player");
+
+    // The cleared room's top layer, over the way the player walked: some way above its head.
+    let ceiling_y = vy + headroom() - 1;
+    let ceiling: Vec<VoxelPos> =
+        WALL_X.flat_map(|x| (vz - 1..wall_z).map(move |z| VoxelPos::new(vx + x, ceiling_y, z))).collect();
+    support::fill(server, &ceiling, support::lamp());
+
+    let ground = metres(&client.player().position);
+    assert_eq!(
+        client.choose_mode(MorkMovementMode::Fly).mode,
+        MorkMovementMode::Fly,
+        "the player flies once it asks to"
+    );
+    hold(client, RISE, 30);
+    let hung = client.player();
+    let height = f64::from(support::player_habitus().height);
+    let under = f64::from(ceiling_y) * voxel() - height;
+    let at = metres(&hung.position);
+    assert_eq!(hung.mode, MorkMovementMode::Fly, "the player flies on with no mode asked for");
+    assert!(at[1] - ground[1] > 0.3, "the player rose {} m", at[1] - ground[1]);
+    assert!(
+        at[1] <= under + 1e-3,
+        "the player's head is at {} m, past the ceiling at {}",
+        at[1] + height,
+        under + height
+    );
+    assert!(at[1] >= under - 0.05, "the player stopped {} m under the ceiling", under - at[1]);
+    assert!(hung.grounded == 0, "a flier under a ceiling is not on the ground");
+
+    // Few enough ticks that it stops short of where the ground was levelled from, then until it hangs.
+    hold(client, BACK, 6);
+    hold(client, STILL, 15);
+    let across = metres(&client.player().position);
+    assert!(at[2] - across[2] > 0.5, "the player flew {} m back", at[2] - across[2]);
+    assert!((across[1] - at[1]).abs() < 1e-3, "a flier moving across fell or rose {} m", across[1] - at[1]);
+
+    assert_eq!(
+        client.choose_mode(MorkMovementMode::Walk).mode,
+        MorkMovementMode::Walk,
+        "the player walks once it asks to"
+    );
+    hold(client, STILL, 30);
+    let landed = client.player();
+    assert!(landed.grounded != 0, "a walker falls to the ground");
+    let down = metres(&landed.position);
+    assert!(
+        (down[1] - ground[1]).abs() < 1e-3,
+        "the player landed at {down:?}, off the floor it rose from at {ground:?}"
+    );
 }
 
 #[test]
@@ -243,15 +306,23 @@ const AHEAD_TICKS: u64 = 4;
 
 #[test]
 fn the_same_inputs_take_every_seat_to_the_same_place() {
-    // Seats that spawn apart walk on different ground, so these spawn together.
+    // Seats that spawn apart walk on different ground, so these spawn together; a server that grants
+    // nobody the devtools denies each the flight it asks for, and each walks on with the others.
     let server = start_server_with(TICK_HZ, None, |mut content| {
         content.players.spawn_spacing_voxels = 0;
+        content.devtools.grant = DevtoolsGrant::Nobody;
         content
     });
     let mut clients: Vec<ScriptedClient> = (0..WALKERS).map(|_| join(&server)).collect();
     for client in &mut clients {
         client.stepping();
+        let fly = MorkMovementMode::Fly as usize;
+        assert_eq!(client.view().mode_admissions[fly], MorkModeAdmission::NotGranted, "the welcome says why not");
+        let denied = client.choose_mode(MorkMovementMode::Fly);
+        assert_eq!(denied.mode, MorkMovementMode::Walk, "a seat denied flight walks on");
     }
+    let walkers = u64::try_from(WALKERS).expect("a few");
+    assert_eq!(server.stats().modes_denied, walkers, "each seat's ask to fly was denied once");
     let start = metres(&clients[0].player().position)[2];
     // Stamped by one schedule, so that no seat's input is earlier or later than another's.
     let first = clients.iter_mut().map(|client| client.view().last_server_tick).max().expect("walkers") + AHEAD_TICKS;
@@ -278,5 +349,6 @@ fn the_same_inputs_take_every_seat_to_the_same_place() {
     for rest in &rests[1..] {
         assert_eq!(rest.position, rests[0].position, "a seat ended elsewhere than the first");
     }
+    assert!(rests.iter().all(|rest| rest.mode == MorkMovementMode::Walk), "a seat denied flight flew");
     server.stop();
 }

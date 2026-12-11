@@ -207,6 +207,7 @@ fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
             input: MoveInput::default(),
             hand: Some(slots),
             build: None,
+            mode: None,
         };
         hostile.send(&input).await.expect("sent");
         let closed = tokio::time::timeout(HANG_GUARD, hostile.closed_with()).await; // wall: guard

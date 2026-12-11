@@ -71,6 +71,11 @@ pub const PAGE_QUADS: usize = 64;
 /// need not be listed. Smaller runs leave less of each unlisted, at more CPU work a frame.
 pub const RUN_QUADS: usize = 16;
 pub const PAGE_RUNS: usize = PAGE_QUADS / RUN_QUADS;
+/// The chunks along each edge of a sector, the cube of chunks the live pages are grouped in so the
+/// client's cull rejects a sector's pages with one test (`pages::PageList`). Larger sectors are
+/// fewer tests a frame but more pages examined at the frustum's edges; at 4 the two cost the
+/// least together (D-DHZVLWI4XB3733HL).
+pub const SECTOR_CHUNKS: i32 = 4;
 /// The facings a quad can have, `world::mesh::Quad::face`.
 pub const FACES: usize = 6;
 /// The bits of a page header's last word below its runs' faces: its quad count, at most `PAGE_QUADS`.

@@ -8,6 +8,7 @@ read_if:
 refs:
   - client/src/sky.h#SKY_GLSL
   - client/src/light_check.h#LIGHT_CHECK_GLSL
+  - core/src/content/view.rs#FogContent
 ---
 
 # D-UHPLHWSKSBGO7K5L Fog fades a lit place toward the sky by its sky light, and is outside never-darker
@@ -17,6 +18,7 @@ By day fog faded every lit place toward the sky's colour, so a glowstick-lit tun
 
 ## Decision
 - Fog fades a lit place toward the sky's colour as bright as the place's sky light is drawn under a full sky; a place no light reaches still fades to black.
+- Over the fog's last stretch the colour it fades toward turns to the sky's own, whatever the sky light (Consequences).
 - Fog is outside the never-darker rule of D-DN5S2O3ILYK6OQWP and D-XYRAJCMSOPZD7246: those hold the light a surface is drawn by, before fog, and the check judges that light (light_check.h), not what fog makes of it.
 
 ## Why
@@ -25,6 +27,6 @@ By day fog faded every lit place toward the sky's colour, so a glowstick-lit tun
 - Fog is distance, not light: the picture hides nothing the game exposes nearer than the fog, and at the fog's end everything is hidden anyway, whatever colour it ends in.
 
 ## Consequences
-- A place lit by blocks or a glow, with no sky light, goes black at the fog's end, by day too, the same as a place with no light at all.
-- Terrain the sky only partly reaches (overhang undersides, cave mouths) ends darker than the sky at the fog's end instead of melting into it, so with the shipped fog it can show where the view's terrain ends.
+- A place lit by blocks or a glow, with no sky light, fades toward black through the fog, by day too, as a place with no light at all does, until the fog's last stretch.
+- Over the fog's last stretch, a content share (`fog.to_sky`, `core/src/content/view.rs#FogContent`), the colour turns to the sky's whatever the sky light, so terrain the sky only partly reaches (overhang undersides, cave mouths) melts into the sky where the view ends instead of outlining that edge a few levels darker (the owner, 2026-12-11, terrain-cull sheet: soften; task/fog-soften, U-E3FTVRSC4XTMNAUQ). A lit place no sky light reaches turns toward the sky there too; the level-0 ramp keeps its edge with unlit places continuous.
 - Each terrain and actor fragment evaluates the light curve once more; the standing frame run on the reference machine measured it against its merge base and the scenarios against main, both inside their spread (`dev-proc dig U-FCCEKJST2FFYWIZF`).

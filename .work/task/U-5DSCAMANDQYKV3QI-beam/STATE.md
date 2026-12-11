@@ -44,14 +44,14 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1, the walk measured first (2026-12-11), on the reference machine through `mise run deploy
   U-5DSCAMANDQYKV3QI frame` (AMD VERDE, radeonsi, Mesa 25.0.7; powersave; run lock held; other processes 0.5 to 1.2 %;
-  every run valid, exit 0). A probe build, not kept (gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probe.patch, on
+  every run valid, exit 0). A probe build, not kept (in the build host's scratch, named after the unit, `-probe.patch`, on
   ec3a48fe): the terrain fragment stage walks `BEAM_PROBE_BEAMS` beams from the camera's eye along its forward, the
   design's cone (30° half angle, 20 m = 40 voxels, level 15 falling to 0), each through an open box of its own (83 a
   side, a bit a voxel, a storage read a voxel visited, an Amanatides-Woo walk capped at 80 steps), each beam's eye a
   hundredth of a voxel from the last so its set-up is not shared. The standing frame run (base set, the standing
   viewpoints that `content/sets/night.jsonnet` uses too, at the budget's 128 m view distance) stood in for task 7's
-  night run. Two interleaved rounds, 0, 1 and 7 beams; p99 / mean in ms (logs:
-  gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-runs/<b0|b1|b7>-<r1|r2>):
+  night run. Two interleaved rounds, 0, 1 and 7 beams; p99 / mean in ms (logs in the build host's scratch, named
+  after the unit, `-runs/<b0|b1|b7>-<r1|r2>`):
   - 0 beams: terrain 4.10-4.16 / 3.40 and 4.10-4.14 / 3.37; GPU 6.78-6.85 / 5.46 and 5.43.
   - 1 beam: terrain 7.42-7.49 / 4.45 and 7.62-7.68 / 4.52; GPU 9.73-9.86 / 6.50 and 9.86-9.98 / 6.58.
   - 7 beams: terrain 31.7-32.0 / 8.47 and 32.3-32.5 / 8.53; GPU 34.8-35.3 / 10.56 and 10.61; frame interval mean 19.5
@@ -63,7 +63,7 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
     visible face's walk is the length a real box's would be.
   - Verdict: walk-all misses terrain's 7 ms share with the own beam alone and the GPU's 14 ms with seven. The owner's
     call returns with the numbers: sheet drive-calls/2026-12-11-beam (`dert check` sound), its recommendation checked
-    by pi (anthropic/claude-fable-5-2; findings gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-sheet-check.txt, all
+    by pi (anthropic/claude-fable-5-2; findings in the build host's scratch, named after the unit, `-sheet-check.txt`, all
     applied to the sheet).
 - Core-then-measure, the walk on real boxes (2026-12-11), on the reference machine through `mise run deploy
   U-5DSCAMANDQYKV3QI frame-beam|frame-beam-glow` at efa6b71d42 (AMD VERDE, radeonsi, Mesa 25.0.7; powersave; run lock
@@ -146,3 +146,4 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
 - 2026-12-11 the beam drawn: `mork_core_beams` (pose and box a slot, boxes new with the light slots' changes), the client's mirror of the boxes (`client/src/beams.c`) and the terrain's walk through them, ported from `OpacityBox::walk`; the measurement's set (`content/sets/beam.jsonnet`, the flashlight in the kit's second slot, not base's) and runs (`frame-beam`, `frame-beam-glow`)
 - 2026-12-11 the walk on real boxes measured on the reference machine (eight runs counterbalanced; probes of 8-voxel blocks, of no walk and of a 12 m range): beam terrain p99 7.49-7.74 ms of 7, glowstick 4.80-5.25; misses by 0.5-0.75 ms, gated awaiting owner (drive-calls/2026-12-11-beam-measured)
 - 2026-12-11 code review (pi, anthropic/claude-fable-5-2): a box built for a voxel the eye has gone back out of is dropped, tested; the walk's reciprocal `precise`; the rest to Harvest
+- 2026-12-11 main merged in (fog-soften, sector-cull, pump-worst, no-display-refused, review-40-fixes): the terrain draw binds the beams' uniforms and draws the sector cull's runs; the window build keeps `beams` beside the headless `camera_view`; `frame-beam` and `frame-beam-glow` join main's drawn runs, evidence included

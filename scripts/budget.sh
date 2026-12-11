@@ -102,18 +102,32 @@ budget_run_listed() {
     "${here:?budget_run_listed needs env.sh}/scripts/bundle-run.sh" "$1" | grep -xF -- "$2" > /dev/null
 }
 
+# budget_run_display <run>: refuses a run that draws (bundle-run.sh's drawn) and has no display to
+# draw on, exit 2, by env.sh's display_needed, which its callers, bundle-run.sh, scenarios.sh and
+# trial.sh, source first. Each asks it before the run waits or starts anything, as a refused run
+# measures nothing and a quiet machine would not change that; scenarios.sh and trial.sh, whose parts
+# and rungs would each refuse, before the first of them.
+budget_run_display() {
+    ! budget_run_listed --drawn "$1" || display_needed "$1"
+}
+
 # The gate, the one way a run of bundle-run.sh's waits and is judged (D-V5L3RY3OGNJDL3DT), which the
 # frame runs (frames.sh), ui-screen.sh, world.sh and play.sh's shot go through, and scenarios.sh's
 # parts: budget_run_wait before its stamp begins, budget_run_verdict once its stamp has ended
 # (`harness stamp-end`) and its numbers are out, which also checks what a drawn run's client drew
-# with (the harness's, tools/harness/src/verdict.rs). Each asks budget_run_measures by the run's name and
+# with (the harness's, tools/harness/src/verdict.rs). bundle-run.sh refuses a run that draws with no
+# display before either (budget_run_display). Each asks budget_run_measures by the run's name and
 # hands the answer to the harness, so a run moved in or out of bundle-run.sh's lists moves its wait,
 # its lock and its verdict together; and bundle-run.sh writes the same answer into the run's logs
 # (budget_run_tell), by which deploy.sh holds them (`harness logs-hold`). The runs that keep no
-# stamp, pitch.sh, walkers.sh and client-test.sh, measure nothing and meet the gate only in bundle-run.sh: their
-# answer told, the lock taken without the wait. Each stamped script ends its server (env.sh's
+# stamp, pitch.sh, walkers.sh, action.sh, first-person.sh and client-test.sh, measure nothing and meet
+# the gate in bundle-run.sh: their answer told, the lock taken without the wait. The ones that draw
+# are refused with no display there too, as by their own display_needed; with no stamp, no verdict
+# checks what drew them. Each stamped script ends its server (env.sh's
 # server_end) and its stamp whatever its client did, and is judged before its client's or its
-# server's failure fails it, so that a measurement that did not hold reads as void.
+# server's failure fails it, so that a measurement that did not hold reads as void: a server, player
+# or client that did not start among them (server_start, player_join and window_client fail rather
+# than end the script), and nothing else ends the script between its stamp's begin and its end.
 
 # budget_answer <run>: the gate's answer for the run as the harness takes it, into budget_answer:
 # measures or nothing. A name that is not one of bundle-run.sh's ends the caller (budget_run_measures).

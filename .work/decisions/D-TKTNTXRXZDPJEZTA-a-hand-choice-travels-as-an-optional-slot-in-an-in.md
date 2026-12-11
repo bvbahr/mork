@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-10
 read_if:
   - you change how a player chooses what they hold
@@ -27,3 +28,4 @@ task/hand let a player choose a kit slot to hold (slice/night), the first input 
 
 ## Consequences
 - An input grows by one byte; the server adds one bound check an input.
+- A movement mode travels the same way, sent only when chosen (`Message::Input`'s `mode`). The wire refuses a mode it does not name, and the sim, not the session's reader, denies one the server does not admit.

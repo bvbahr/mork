@@ -25,3 +25,8 @@ LightCurve light_curve(const MorkViewSettings *view, float own)
 {
     return (LightCurve){ { view->light_exponent, own, (float)view->max_light, 0.0f } };
 }
+
+Fog fog_of(const MorkViewSettings *view)
+{
+    return (Fog){ { view->fog_start_m, view->fog_end_m, view->fog_to_sky, 0.0f } };
+}

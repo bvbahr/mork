@@ -26,10 +26,13 @@ use mork_core::content::{
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
-use mork_core::movement::{MAX_PITCH, MoveInput, YAW_STEPS};
+use mork_core::movement::{
+    MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
+};
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
+use mork_core::pages::MorkTerrainSector;
 use mork_core::protocol::ActorWire;
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{
@@ -37,7 +40,8 @@ use mork_core::replica::{
     MorkWorldStats, Replica, TooWide, WantError,
 };
 use mork_core::session::{
-    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS, Session,
+    ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS, PAGE_QUADS, RUN_QUADS,
+    SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
@@ -175,10 +179,17 @@ pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
 pub const MORK_YAW_STEPS: u32 = 65536;
 /// The steepest a player's `pitch` is, in the steps of its `yaw`: a quarter turn, straight up or down.
 pub const MORK_MAX_PITCH: i16 = 16384;
+/// How many movement modes there are, and so the entries of a table indexed by a mode's value.
+pub const MORK_MOVEMENT_MODES: usize = 2;
+/// How many admissions of a mode there are, and so the entries of a table indexed by an admission's
+/// value: a reason the wire appends makes it grow.
+pub const MORK_MODE_ADMISSIONS: usize = 3;
 
 const _: () = {
     assert!(MORK_YAW_STEPS == YAW_STEPS);
     assert!(MORK_MAX_PITCH == MAX_PITCH);
+    assert!(MORK_MOVEMENT_MODES == MOVEMENT_MODES);
+    assert!(MORK_MODE_ADMISSIONS == MODE_ADMISSIONS);
     assert!(MORK_PAGE_QUADS == PAGE_QUADS);
     assert!(MORK_RUN_QUADS == RUN_QUADS);
     assert!(MORK_PAGE_COUNT_BITS == PAGE_COUNT_BITS);
@@ -189,9 +200,29 @@ const _: () = {
     assert!(MORK_WORLD_HEIGHT_METRES == WORLD_HEIGHT_METRES);
 };
 
+/// The chunks along each edge of a sector, the cube of chunks the live pages are grouped in
+/// (`session::SECTOR_CHUNKS`), and the end of a sector's chain of pages (`session::NO_PAGE`): named
+/// again here as literals, as the constants above are.
+pub const MORK_SECTOR_CHUNKS: i32 = 4;
+pub const MORK_NO_PAGE: u32 = 0xffff_ffff;
+
+const _: () = {
+    assert!(MORK_SECTOR_CHUNKS == SECTOR_CHUNKS);
+    assert!(MORK_NO_PAGE == NO_PAGE);
+};
+
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
-/// the live pages, of which the client draws runs of those it sees. Valid until the next pump.
+/// the live pages by sector, of which the client draws runs of those it sees. Valid until the
+/// next pump.
+///
+/// The live pages are grouped so that a cull rejects a sector's pages with one test of its box,
+/// and the core holds to this contract, which the client's cull rests on: every live page is in
+/// exactly one sector's chain, which starts at the sector's `first` and follows `next_live` to
+/// `MORK_NO_PAGE`; its chunk, in its header, lies in that sector's box, from `low` to `low` plus
+/// `MORK_SECTOR_CHUNKS - 1` on each axis; a chain holds exactly its sector's `pages`; and the
+/// sectors' `pages` add up to `live_count`. There are never more sectors than the session spec's
+/// `resident_chunks`, and the pages of one chunk's mesh follow each other in their chain.
 #[repr(C)]
 pub struct MorkTerrain {
     /// How many pages each region holds: the session spec's `mesh_pages`.
@@ -202,7 +233,12 @@ pub struct MorkTerrain {
     pub pages: *const u32,
     pub dirty: *const u32,
     pub dirty_count: u32,
-    pub live: *const u32,
+    /// The sectors that hold live pages, in no order.
+    pub sectors: *const MorkTerrainSector,
+    pub sector_count: u32,
+    /// The page after each page in its sector's chain, or `MORK_NO_PAGE`: `page_count` of them,
+    /// meaningful for the live pages alone.
+    pub next_live: *const u32,
     pub live_count: u32,
 }
 
@@ -541,6 +577,9 @@ pub struct MorkPlayer {
     /// The item in the player's hand, a number among the items content's, 0 for an empty hand: as the
     /// server last said, not predicted.
     pub wielded: u8,
+    /// How the player moves, as the server last said: a mode asked for shows here once the server
+    /// has granted it, and never when it denied it.
+    pub mode: MorkMovementMode,
 }
 
 /// Read-only view of the core, borrowed: valid until the next pump.
@@ -568,6 +607,10 @@ pub struct MorkView {
     /// server's an input may be stamped; from its welcome, 0 before.
     pub player_actor: u32,
     pub input_lead_ticks: u32,
+    /// Whether the server admits each movement mode for the player, by the mode's value, and why
+    /// not when it does not, from its welcome; all zero, as admitted, before it, when there is no
+    /// player to move.
+    pub mode_admissions: [MorkModeAdmission; MORK_MOVEMENT_MODES],
     pub player: MorkPlayer,
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
@@ -1125,12 +1168,15 @@ impl CoreApi {
     /// `build` is the block the player breaks or places as that tick begins, if it does, which the
     /// player's own actor plays from now on; placing a block this world's players cannot place is a
     /// `BadArgument`.
+    /// `mode` is the movement mode the player asks to move in from that tick on, if it chooses one,
+    /// which the server grants or denies (the view's `mode_admissions` say which it will).
     pub fn send_input(
         &mut self,
         tick: u64,
         input: MoveInput,
         hand: Option<u8>,
         build: Option<Build>,
+        mode: Option<MorkMovementMode>,
     ) -> Result<u32, MorkResult> {
         // A placing and a hand are judged by the held content, which connect needed and the client may
         // since have let go.
@@ -1145,7 +1191,7 @@ impl CoreApi {
             return Err(MorkResult::BadArgument);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build }) {
+        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build, mode }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
@@ -1171,20 +1217,23 @@ impl CoreApi {
         Ok(build::aim_from(habitus, blocks, &self.view.player.position, look, |at| replica.block(at)))
     }
 
-    /// The mesh pages to copy and the live ones, until the next pump.
+    /// The mesh pages to copy and the live ones by sector, until the next pump.
     pub fn terrain(&mut self) -> Result<MorkTerrain, MorkResult> {
         let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         let (page_count, (headers, pages)) = (replica.page_count(), replica.page_regions());
         let view = replica.pages();
-        let count = |list: &[u32]| u32::try_from(list.len()).expect("pages are u32");
+        // Each count is at most the session's pages or chunks held, both u32.
+        let count = |count: usize| u32::try_from(count).expect("the session's capacities are u32");
         Ok(MorkTerrain {
             page_count,
             page_headers: headers.cast::<i32>(),
             pages: pages.cast::<u32>(),
             dirty: view.dirty.as_ptr(),
-            dirty_count: count(view.dirty),
-            live: view.live.as_ptr(),
-            live_count: count(view.live),
+            dirty_count: count(view.dirty.len()),
+            sectors: view.sectors.as_ptr(),
+            sector_count: count(view.sectors.len()),
+            next_live: view.next_live.as_ptr(),
+            live_count: count(view.live_count),
         })
     }
 
@@ -1566,8 +1615,17 @@ impl CoreApi {
 
     fn apply(&mut self, event: Event) {
         match event {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms } => {
+            Event::Connected {
+                tick_hz,
+                tick,
+                terrain_seed,
+                actor,
+                input_lead_ticks,
+                game_time_at_start_ms,
+                admissions,
+            } => {
                 self.view.server_tick_hz = tick_hz;
+                self.view.mode_admissions = admissions;
                 self.clock = Clock::welcomed(tick);
                 self.game_time_at_start_ms = game_time_at_start_ms;
                 self.view.join_tick = tick;
@@ -1620,6 +1678,7 @@ impl CoreApi {
                     let player = &mut self.view.player;
                     (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
                         (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw, wire.wielded);
+                    player.mode = own.mode;
                 }
             }
             Event::Closed => self.view.state = MorkConnState::Closed,
@@ -1675,6 +1734,7 @@ impl MorkView {
             terrain_seed: 0,
             player_actor: 0,
             input_lead_ticks: 0,
+            mode_admissions: [MorkModeAdmission::default(); MORK_MOVEMENT_MODES],
             player: MorkPlayer::default(),
             announcement: MorkAnnouncement::default(),
             held_content_matches: 0,

@@ -15,7 +15,16 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/frames.sh"
 frames=${1:-$frames_standing_ticks}
+case "$frames" in
+    *[!0-9]* | "") echo "ui-screen: '$frames' is not a count of frames" >&2; exit 2 ;;
+esac
+# Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
+# start's slack.
+guard=$((frames_guard_base_seconds + 2 * frames / 30))
+server_log=$run_dir/ui-screen-server.log
+log=$run_dir/ui-screen-client.log
 
+# Whatever can end the run is settled before its stamp begins, which only its verdict follows.
 display_needed ui-screen
 assets_needed ui-screen
 mkdir -p "$run_dir"
@@ -23,22 +32,21 @@ cd "$here"
 budget_run_wait ui-screen
 stamp=$run_dir/ui-screen.stamp
 harness stamp begin "$stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+window_fresh "$log"
 
-server_log=$run_dir/ui-screen-server.log
-# Two screens' frames, a refresh each at the slowest screen the scenario expects, 30 Hz, and the
-# start's slack.
-guard=$((frames_guard_base_seconds + 2 * frames / 30))
-server_start "$server_log" "$guard" skewed
+# A server or client that does not start is the run's failure, judged after its verdict.
+status=0
+server_start "$server_log" "$guard" skewed || status=$?
+if [ "$status" -eq 0 ]; then
+    window_client "$log" "$guard" --ui-clicks trust,quit --ui-hold "$frames" "$address" || status=$?
+fi
+server_end "$status"
 
-log=$run_dir/ui-screen-client.log
 fail() {
     echo "FAIL: $1:" >&2
     cat "$log" >&2
     exit 1
 }
-status=0
-window_client "$log" "$guard" --ui-clicks trust,quit --ui-hold "$frames" "$address" || status=$?
-server_end "$status"
 reported='memory ui frozen:
 timing frame [
 timing ui [
@@ -47,15 +55,15 @@ timing ui-script ['
 # The numbers are reported under the stamp, and the run is judged void before anything fails it, as
 # a frame run is (frames_judge): a measurement that did not hold is void whatever the run did.
 run_status=$status
-[ "$server_status" -eq 0 ] || run_status=1
+[ "$server_status" -eq 0 ] || run_status=$server_status
 harness stamp-end "$stamp" $$ "$run_status" "$log" "$render_path" || exit $?
 cat "$stamp"
 grep -E '^display: ' "$log" || true
 grep -F -- "$reported" "$log" || true
 budget_run_verdict ui-screen "$stamp" "" "$render_path"
 
-[ "$status" -eq 0 ] || fail "the client ended with status $status"
-[ "$server_status" -eq 0 ] || { echo "FAIL: the server failed:" >&2; cat "$server_log" >&2; exit 1; }
+[ "$status" -eq 0 ] || fail "the server or the client failed with status $status"
+[ "$server_status" -eq 0 ] || { echo "FAIL: the server ended with status $server_status:" >&2; cat "$server_log" >&2; exit "$server_status"; }
 grep -q '^declined: ' "$log" || fail "the join was not declined"
 grep -q '^ui: the player quit' "$log" || fail "the client did not quit from the screen"
 old_ifs=$IFS

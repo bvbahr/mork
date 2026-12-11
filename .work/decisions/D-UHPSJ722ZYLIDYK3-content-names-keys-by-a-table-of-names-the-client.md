@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-10
 read_if:
   - you add a key binding to content
@@ -7,6 +8,7 @@ read_if:
 refs:
   - core/src/content/keys.rs#key_code
   - core/src/content/keys.rs#HELD_KEYS
+  - core/src/content/client.rs#ControlsContent
   - client/src/kit_keys.c#kit_key_slot
   - client/src/walk.c#walk_step
 ---
@@ -25,4 +27,4 @@ task/hand put the kit slot keys in the client's content (controls.kit_slot_keys)
 - Reading the joined content at the key crashed the client before a join (overarching review 32, finding 1); one judge at send keeps the bound in one place.
 
 ## Consequences
-- Content refuses a key bound twice or one the client still holds for itself (the walk's and the pointer's); moving those into content is B-VXMLRC5DXCKQLQL7's.
+- No two controls share a key: content checks every key it names (`ControlsContent::validate_keys`) together when it loads, and against the keys the client still holds for itself (the walk's and the pointer's), which the core lists (`MorkHeldKey`) and the client asserts are its own, so the two lists cannot part; moving those into content is B-VXMLRC5DXCKQLQL7's.

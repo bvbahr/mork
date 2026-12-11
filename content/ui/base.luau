@@ -1,6 +1,7 @@
 --!strict
--- The base UI: what the player sees while the game joins a server, why a join ended, and why the
--- game did not start, when it did not. Its words and layout are this mod's to change; the reason a
+-- The base UI: what the player sees while the game joins a server, why a join ended, why the game
+-- did not start, when it did not, and the devtools panel while they play. Its words and layout are
+-- this mod's to change; the tools' words are the client content's (client.devtools); the reason a
 -- server gives is the content's (declines.json), as are the words for why the game did not start
 -- (start_failures.json).
 
@@ -57,6 +58,15 @@ local START_RESULT = "The engine's code for it: "
 local WIDTH = 520
 local PADDING = 8
 local MIDDLE = {0.5, 0.5}
+-- The devtools panel, in the top right corner, out of the way of the world's middle and of the
+-- debug text down the left; under each tool the server does not let the player use, why not.
+local DEVTOOLS = "Devtools"
+local CORNER = {1, 0}
+local INSET = {-16, 16}
+local DENIALS: {[types.Denial]: string} = {
+    ["not-granted"] = "This server does not grant it to you.",
+    ["kind-cannot"] = "Your kind cannot move so.",
+}
 
 -- Every screen is the one window, so a screen that follows another stands where it stood.
 local function titled(title: string, children: {Node | false}): Node
@@ -94,6 +104,24 @@ local function ended(lines: {Node | false}, more: Node?): Node
         SPACE,
         row(RETRY_BUTTON, QUIT_BUTTON, more),
     })
+end
+
+-- A tool's toggle, pressed off when the server does not let the player use it.
+local function toggle(tool: types.Tool): Node
+    return {
+        tag = "toggle", id = tool.id, label = tool.words, on = tool.on,
+        onClick = {verb = "tool", tool = tool.id}, disabled = not tool.usable,
+    }
+end
+
+-- Each tool, in content's order, and under it why it is denied, if it is.
+local function devtools(panel: types.Devtools): Node
+    local children: {Node | false} = {}
+    for i, tool in panel.tools do
+        children[2 * i - 1] = toggle(tool)
+        children[2 * i] = if tool.denied then text(DENIALS[tool.denied]) else false
+    end
+    return {tag = "window", id = "devtools", title = DEVTOOLS, anchor = CORNER, offset = INSET, children = children}
 end
 
 local function ui(vm: ViewModel): types.Screen
@@ -141,6 +169,8 @@ local function ui(vm: ViewModel): types.Screen
         return ended({server, text(KNOWN_SERVERS_UNUSABLE), text(KNOWN_SERVERS_ADVICE), text(vm.knownServers or "")})
     elseif vm.stage == "cache-unusable" then
         return ended({server, text(CACHE_UNUSABLE)})
+    elseif vm.devtools then
+        return devtools(vm.devtools)
     end
     return false
 end

@@ -10,6 +10,7 @@ mod actors;
 mod block;
 mod characters;
 mod desk;
+mod devtools;
 mod gate;
 mod generation;
 mod lane;

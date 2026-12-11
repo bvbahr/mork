@@ -467,7 +467,7 @@ impl<'a> Crowd<'a> {
         let peak = for_ticks(self.server, ticks, &mut self.players, |n, player| {
             let yaw = way * u16::try_from(n).expect("a few players");
             // Jumping, so that the hills of the terrain do not stop a walker for the run.
-            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true });
+            player.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: true, descend: false });
         });
         let (after, over) = (self.server.stats(), took.wall());
         let walked: Vec<f32> = self

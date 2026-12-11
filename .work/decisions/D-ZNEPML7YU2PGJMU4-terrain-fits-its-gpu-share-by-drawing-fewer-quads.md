@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-08
 read_if:
   - you change how chunks are meshed or drawn, or the view distance
@@ -8,7 +9,7 @@ refs:
   - core/src/world/mesh.rs#mesh_coarse
   - core/src/session.rs#RUN_QUADS
   - core/src/session.rs#page_header
-  - client/src/terrain.c#list_seen
+  - client/src/terrain_cull.c#terrain_cull_list
   - core/src/content/client.rs#mesh_pages
 ---
 

@@ -17,7 +17,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::trial::logs::{Figure, Logs, said};
+use crate::trial::logs::{Figure, Kpi, Logs, said};
 use crate::trial::plan::{Budget, Part, Plan, Unit, names};
 use crate::{Done, Exit, number, stamp, verdict};
 
@@ -51,6 +51,11 @@ pub type Figures = BTreeMap<String, Measured>;
 
 /// The unit of a span a run times once.
 pub const ONCE: &str = "s";
+
+/// The figure sokol's making of the window and graphics context is reported as, in a part that judges
+/// the first frame (the owner, 2026-12-11: a figure of its own, in no budget). The GPU's wake is in it
+/// when the client starts cold, as the owner ruled it falls inside sokol's span.
+const SOKOL_SPAN: &str = "sokol-span";
 
 /// The units a count is given in, which a budget held in counts judges.
 const COUNTS: [&str; 3] = ["ticks", "loads", "frames"];
@@ -182,10 +187,12 @@ impl Judged {
     }
 
     /// A drawn part judged on its client's log: every budget its part names, by the client's own KPI,
-    /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part
-    /// reads a mark, the client's other marks too, so that the span it holds shows which of its phases
-    /// moved. A part no budget reads a mark of keeps none: its launch marks swing by seconds with
-    /// whether it met the GPU asleep, which no budget of its counts.
+    /// with every timing's p99 kept as a figure for the comparison, and, where a budget of the part is
+    /// a span the client times once, the client's marks too, except those that are already a budget's
+    /// figure, so that the span it holds shows which of its phases moved, and where it judges the first
+    /// frame, sokol's span that the first frame leaves out (`Logs::sokol_span`). A part with no such
+    /// budget keeps none: its launch marks swing by seconds with whether it met the GPU asleep, which no
+    /// budget counts.
     fn drawn(&mut self, plan: &Plan, part: Part, logs: &Logs) -> Result<(), String> {
         let name = part.name();
         for (timing, figures) in &logs.timings {
@@ -193,13 +200,22 @@ impl Judged {
             let measured = Measured { value: figures.p99[1] as f64, unit: "us".into() };
             self.figures.insert(format!("{name}.{timing}.p99"), measured);
         }
-        let read: Vec<&str> = plan.scenario(part).iter().filter_map(|kpi| plan.budget_of(kpi)?.read.mark()).collect();
-        for (mark, span) in logs.marks.iter().filter(|(mark, _)| !read.is_empty() && !read.contains(&mark.as_str())) {
+        let reads: Vec<&Kpi> = plan.scenario(part).iter().filter_map(|kpi| Some(&plan.budget_of(kpi)?.read)).collect();
+        let spans = reads.iter().any(|kpi| kpi.once());
+        let figured: Vec<&str> = reads.iter().filter_map(|kpi| kpi.mark()).collect();
+        for (mark, span) in logs.marks.iter().filter(|(mark, _)| spans && !figured.contains(&mark.as_str())) {
             if let Some(micros) = span {
                 #[allow(clippy::cast_precision_loss)]
                 let measured = Measured { value: *micros as f64 / 1e6, unit: ONCE.into() };
                 self.figures.insert(format!("{name}.{mark}"), measured);
             }
+        }
+        if reads.iter().any(|kpi| matches!(kpi, Kpi::FirstFrame))
+            && let Some(micros) = logs.sokol_span()
+        {
+            #[allow(clippy::cast_precision_loss)]
+            let measured = Measured { value: micros as f64 / 1e6, unit: ONCE.into() };
+            self.figures.insert(format!("{name}.{SOKOL_SPAN}"), measured);
         }
         for kpi in plan.scenario(part) {
             let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
@@ -390,7 +406,7 @@ pub fn markdown(report: &Value) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::trial::logs::tests::client_log;
+    use crate::trial::logs::tests::{LAUNCH, REFERENCE_LAUNCH, client_log, reference_launch_woken_late};
 
     pub fn plan() -> Plan {
         Plan::parse(
@@ -398,7 +414,7 @@ pub mod tests {
                 "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D"},
                             {"kpi": "gpu-memory", "limit_bytes": 1000, "ref": "D"},
                             {"kpi": "join", "limit_us": 5000000, "ref": "D", "figures": ["viewer.join_to_playable"]},
-                            {"kpi": "first-frame", "limit_us": 3000000, "ref": "D"},
+                            {"kpi": "first-frame", "limit_us": 500000, "ref": "D"},
                             {"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99", "tick.cpu.p95"],
                              "each_phase": true},
                             {"kpi": "world.missed_ticks", "limit_count": 0, "ref": "D", "figures": ["missed_ticks"],
@@ -482,30 +498,38 @@ pub mod tests {
         );
         assert_eq!(judged.figures["frame-unsynced.draw.p99"].value, 310.0, "every timing is a figure");
         let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
-        assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 2_876_543.0);
+        assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 107_543.0, "the client's own span");
         assert_eq!(
             judged.figures["frame-unsynced.launch-to-init"],
             Measured { value: 0.2105, unit: ONCE.into() },
-            "a part whose budget reads a mark keeps the others, timed once"
+            "a part whose budget is a span timed once keeps the client's marks, timed once"
         );
-        for read in ["frame-unsynced.launch-to-first-frame", "frame-unsynced.connect-to-playable"] {
-            assert!(!judged.figures.contains_key(read), "{read} is its KPI's figure already");
-        }
+        assert_eq!(
+            judged.figures["frame-unsynced.launch-to-first-frame"],
+            Measured { value: 0.310_543, unit: ONCE.into() },
+            "the whole span from launch, reported and not judged"
+        );
+        assert_eq!(
+            judged.figures["frame-unsynced.sokol-span"],
+            Measured { value: 0.203, unit: ONCE.into() },
+            "sokol's span, a figure of its own and not judged"
+        );
+        assert!(!judged.figures.contains_key("frame-unsynced.connect-to-playable"), "the join's figure already");
         let players =
             super::judged(&plan(), &[Part::FramePlayers], |_| Ok(client_log(12_500, 300, "200 bytes"))).unwrap();
         assert!(
-            !players.figures.keys().any(|figure| figure.contains("launch-to")),
-            "no budget of the players' part reads a mark"
+            !players.figures.keys().any(|figure| figure.contains("launch-to") || figure.contains(SOKOL_SPAN)),
+            "no budget of the players' part is a span"
         );
 
-        let slow_start = client_log(12_500, 300, "200 bytes").replace("first-frame: 2876.543", "first-frame: 4304.196");
+        let slow_start = client_log(12_500, 300, "200 bytes").replace("first-frame: 310.543", "first-frame: 800.000");
         let broke = judged_logs(&world_log(500, 0, 80), &slow_start).unwrap().breaches;
         assert_eq!(
             broke,
             [Breach {
                 kpi: "first-frame".into(),
                 figure: "frame-unsynced.first-frame".into(),
-                said: "4.3042e+06 us over its 3000000 us".into()
+                said: "597000 us over its 500000 us".into()
             }]
         );
 
@@ -522,6 +546,24 @@ pub mod tests {
             ],
             "one missed tick breaks its budget of none"
         );
+    }
+
+    /// A GPU that wakes for longer than the whole budget fails nothing: the reference machine's launch
+    /// marks, as they were and with the wake stretched to 20 s, the whole span reported as it was.
+    #[test]
+    fn a_first_frame_holds_however_long_the_gpu_takes_to_wake() {
+        for (launch, whole) in [(REFERENCE_LAUNCH, 4.298_736), (&reference_launch_woken_late(), 20.298_736)] {
+            let frame = client_log(12_500, 300, "200 bytes").replace(LAUNCH, launch);
+            let judged = judged_logs(&world_log(500, 0, 80), &frame).unwrap();
+            assert_eq!(judged.breaches, [], "{launch}");
+            let first_frame = judged.held.iter().find(|held| held.kpi == "first-frame").unwrap();
+            assert_eq!(first_frame.figures["frame-unsynced.first-frame"], 98_785.0, "{launch}");
+            assert_eq!(
+                judged.figures["frame-unsynced.launch-to-first-frame"],
+                Measured { value: whole, unit: ONCE.into() },
+                "the whole span from launch, reported"
+            );
+        }
     }
 
     #[test]

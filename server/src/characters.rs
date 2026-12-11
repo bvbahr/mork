@@ -42,7 +42,8 @@ pub(crate) struct Character {
 
 impl Character {
     /// How the character's actor enters the world: where it was left, at rest, so that it lands
-    /// rather than carrying a fall across a session it was not in.
+    /// rather than carrying a fall across a session it was not in; and walking, so that a movement
+    /// mode is asked for again, of a server whose grant may have changed since.
     pub(crate) fn state(&self) -> ActorState {
         ActorState { position: self.position, yaw: self.yaw, ..ActorState::default() }
     }
@@ -215,6 +216,8 @@ impl Characters {
 
 #[cfg(test)]
 mod tests {
+    use mork_core::movement::MorkMovementMode;
+
     use super::*;
 
     /// Ticks of play after which the tests' characters are kept.
@@ -252,6 +255,7 @@ mod tests {
             grounded: true,
             yaw: 0x4000,
             pitch: 0,
+            mode: MorkMovementMode::Fly,
         }
     }
 
@@ -283,6 +287,7 @@ mod tests {
         assert_eq!(entered.position, at(7).position);
         assert_eq!(entered.yaw, at(7).yaw);
         assert_eq!(entered.velocity, [0.0; 3], "a character enters at rest");
+        assert_eq!(entered.mode, MorkMovementMode::Walk, "and walking, whatever it was granted before");
     }
 
     #[test]

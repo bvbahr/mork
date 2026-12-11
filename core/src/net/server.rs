@@ -18,7 +18,7 @@ use super::trust::{Credential, Fingerprint};
 use super::{Failure, MorkFailure, close, read_frame_if, socket, write_message};
 use crate::announcement::MorkAnnouncement;
 use crate::build::Build;
-use crate::movement::MoveInput;
+use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, Tag, encode_shared_content_header};
 
 pub struct Listener {
@@ -174,6 +174,18 @@ async fn read_client_message(stream: &mut RecvStream, frame: &mut Vec<u8>) -> Re
 /// Messages the client may have sent before the session task gets to them.
 const INBOUND_MESSAGES: usize = 64;
 
+/// What a welcome tells a client of its seat, as `Message::Welcome` says each.
+pub struct Welcome {
+    pub tick_hz: u32,
+    /// The tick the sim admitted the client on: it hears every tick after it and none before.
+    pub tick: u64,
+    pub terrain_seed: u64,
+    pub actor: u16,
+    pub input_lead_ticks: u32,
+    pub game_time_at_start_ms: u64,
+    pub admissions: [MorkModeAdmission; MOVEMENT_MODES],
+}
+
 pub struct Session {
     connection: Connection,
     /// The key the client proved it holds, which names the player.
@@ -243,19 +255,19 @@ impl Session {
         self.send(&Message::Announce { announcement: *announcement }).await.map(drop)
     }
 
-    /// Welcomes the client, telling it the tick rate and the tick it joins on: the tick the sim
-    /// admitted it on, so the client hears every tick after it and none before; and the game time
-    /// at the sim's tick 0, which with the tick numbers the client's sky.
-    pub async fn welcome(
-        &mut self,
-        tick_hz: u32,
-        tick: u64,
-        terrain_seed: u64,
-        actor: u16,
-        input_lead_ticks: u32,
-        game_time_at_start_ms: u64,
-    ) -> Result<(), Failure> {
-        let welcome = Message::Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms };
+    /// Welcomes the client to its seat.
+    pub async fn welcome(&mut self, welcome: Welcome) -> Result<(), Failure> {
+        let Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms, admissions } =
+            welcome;
+        let welcome = Message::Welcome {
+            tick_hz,
+            tick,
+            terrain_seed,
+            actor,
+            input_lead_ticks,
+            game_time_at_start_ms,
+            admissions,
+        };
         self.send(&welcome).await.map(drop)
     }
 
@@ -351,7 +363,9 @@ impl Inputs {
         };
         read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
         match Message::decode(&self.frame) {
-            Some(Message::Input { seq, tick, input, hand, build }) => Ok(Input { seq, tick, input, hand, build }),
+            Some(Message::Input { seq, tick, input, hand, build, mode }) => {
+                Ok(Input { seq, tick, input, hand, build, mode })
+            }
             _ => Err(Failure(MorkFailure::Protocol)),
         }
     }
@@ -371,6 +385,9 @@ pub struct Input {
     pub hand: Option<u8>,
     /// The block the player breaks or places as that tick begins.
     pub build: Option<Build>,
+    /// The movement mode the player asks to move in from that tick on, if it chose one; the sim
+    /// grants it or denies it.
+    pub mode: Option<MorkMovementMode>,
 }
 
 /// Sends datagrams to one client, and can say what the connection has carried.
