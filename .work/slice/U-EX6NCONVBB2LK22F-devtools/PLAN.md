@@ -1,10 +1,27 @@
 # Plan
 
 ## Steps
-- [ ] TODO
+- [ ] The owner's sheet answered (drive-calls/2026-12-11-devtools); DESIGN.md and the criteria follow each ruling
+- [ ] Task 1, the tracer, merged and on the demo server for the owner's play
+- [ ] Tasks 2 to 4, each when it is pulled, in parallel with each other and with the frontier
+- [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 
 ## Children
-<!-- For units above task: the child units this one will spawn, in order or by wave. -->
+Each a task under this slice, opened when it starts. Every one after the tracer depends on the tracer alone, so they can run in parallel with each other and with the other slices.
+
+1. **task/devtools-tracer**: F12 opens the panel; flight works end to end. Built in two halves that review apart and meet in its last step:
+   - server and core: `ActorState`'s mode (walk, fly), the habitus's optional `flight` part, the fly branch of `movement::step` with its module tests (rises, sinks, no gravity, stops at a wall, slides), the input's optional mode and its descend bit, the server's `devtools.grant` (`everyone`, `nobody`) with the refusal counted, the grants in `Welcome`, the mode in the snapshot; a phase of a shared server scenario: a granted player flies up and is stopped by a ceiling, an ungranted one keeps walking and keeps its connection. Rests on no sheet question.
+   - client and UI: `controls.devtools_key` and `devtools.enabled` and the tool list in the client's content, checked at load; the view model's `devtools`; the `tool` intent with its argument; the `toggle` node; keyboard navigation on the panel's window; the panel in `content/ui/base.luau`; the client sends the mode a toggle asks for and the held descend key; keys in the UI clicks option so a window UI scenario takes shots by key presses (F12, arrows, Space). Waits for the sheet's `panel-home`.
+   - Done when: in the windowed client on the demo server, F12, Down, Space toggles flight and F12 closes the panel, and the player flies; the scenario phase and the window UI shots are the evidence. Then the demo server for the owner's play, with the client manual updated.
+2. **task/devtools-noclip**: the noclip mode in the step (no box test, the world's heights and the held chunks still bound it), leaving it inside blocks turning to fly until the box is clear, its entry in the tool list; a phase of the shared scenario passes a player through a wall and turns noclip off inside it. The owner judges in play whether leaving it should lift the player instead.
+3. **task/devtools-playtest**: `content/sets/playtest.jsonnet` with the panel off and the grant `nobody`; the server prints its grant among its start lines and the client logs its devtools switch beside its build id; a bundle option that ships the playtest set as its content; a scenario phase where a client running the base content is refused flight by a playtest server. Shaped by the sheet's `playtest-flavour` and `debug-reach`.
+4. **task/devtools-operators**: the `operators` grant: a list of player fingerprints in the server's data folder, read at start, and the panel's reason naming it when the player is not on it. Shaped by the sheet's `grant`; pulled when a shared server outside our own needs it, or when survival-loop's single-player child server lands and its own player is to be granted.
+
+Later tools are not planned here: each is a task under this slice while it is open, or a backlog item after, and costs an entry in the tool list and its mechanism. Candidates heard so far: the F3 debug text's levels and the F9 profile as panel entries, time of day, a teleport.
 
 ## Verification
-TODO: how each success criterion will be shown to hold.
+- Keyboard: the window UI scenario's shots of the panel closed, opened, with flight toggled, and closed again, taken from key presses; linked in Evidence through dert.
+- Tools from content: the same scenario under the base set and a set that drops or reorders a tool, shots of both.
+- Flight, noclip, refusal: phases of a shared server scenario (AGENTS.md, Adding a test: extend before adding), asserting the mode and the position against the blocks; the step's own tests in `core/src/movement.rs`.
+- Flavour: the playtest phase's refusal, and the start lines and log of a playtest run.
+- Feel: the owner plays the tracer and then noclip on the demo server; their word goes in Evidence.

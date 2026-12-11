@@ -1,13 +1,65 @@
 # Design
 
 ## Problem
-TODO
+The owner wants every debug and developer tool in one panel opened with F12, worked from the keyboard, starting with flight (no gravity, still collides) and noclip (no collision), on by default until BETA and off in a playtest flavour. Four things in the game today shape where it goes:
+- The only UI path is the Luau one (D-KLDRXVXUNT5YLWRL, D-XWZZ4ZLC54CTEBWR): one script, `content/ui/base.luau`, returns a tree; C lowers it into a bounded draw list (`client/src/ui_draw_list.h`) that alone reaches Dear ImGui (`client/src/ui_render.c`). The script shows the join's screens and nothing while the player plays (`UI_STAGE_PLAYING`). A button acts only through an intent from a closed C list (`UiIntent`), and the UI takes the input only while a screen with a pressable button is up (`ui_window_event`, `free_pointer_for_ui`). Dear ImGui's keyboard navigation is not enabled.
+- The client's own keys go before the UI and the walk (`client/src/window_main.c#event`): the debug text's key (F3) and the profile's (F9) are content (`core/src/content/client.rs`, `controls`), checked at load against each other, the kit's keys and the keys the client holds (`core/src/content/keys.rs#HELD_KEYS`). F12 is bound by nothing.
+- The server steps every actor with one shared function (`core/src/movement.rs#step`): gravity, a jump, and a box that moves one axis at a time against `Solids`, where what the server does not hold is solid. A player's wishes reach it only as `Message::Input` (`core/src/protocol.rs`), which carries `MoveInput` (forward, strafe, yaw, pitch, jump) and two optional choices, the hand and a build; the server judges them at the tick (`server/src/sim.rs#step_player`) and tells the client back only through the `Actors` snapshot, whose `ActorWire.state` is the actor's `ActorState`.
+- A server knows a player only by their key's fingerprint (D-PGXHPDFUMPM7NPDX). It has no notion of an operator, and single-player's own child server is not built yet.
 
 ## Approach
-TODO
+
+### The panel: a Luau screen, with the mechanisms in the host (the owner's call, sheet question `panel-home`)
+Recommended: the panel is a screen of the base UI script, drawn through the existing path, so it is the same kind of thing as every other screen and a modder changes it the way they change any. The host gives it what a keyboard-first list of tools needs, each opening reasoned as D-XWZZ4ZLC54CTEBWR asks:
+- **The view model** gains `devtools`: whether the panel is open, and the tools in content's order, each with its id, its words, whether it is on, and whether the server grants it (`granted`; with a reason when not). Plain data, filled by the main thread like the rest (`client/src/ui_view_model.h`).
+- **One intent with an argument**, `{verb = "tool", tool = <id>}`: a tool's id is content, so the verbs stay a closed list and the id is checked against the tools content names when the tree is built (`client/src/ui_tree.c`), as an unknown verb is today.
+- **A `toggle` node** (a label, whether it is on, its intent, disabled): Dear ImGui's checkbox, the one control a list of switches needs. Buttons stay for actions.
+- **Keyboard navigation** on the panel's window: Dear ImGui's own (arrows and Tab move, Space or Enter toggles), turned on for the client's context and kept off the windows that do not want it by the window node's flag. The panel takes focus as it opens, so the first key press lands in it.
+- **The key** is content, `controls.devtools_key`, `"F12"` in the base, checked with the other keys at load. The client takes it first, as it takes F3 and F9, and it opens and closes the panel; Escape closes it too, as the UI then has the input. While the panel is open the UI holds the input, as any screen with buttons does, so the player stands still and the pointer is free.
+- **The tools are content**: a list in the client's local content, each entry an id, its words and the mechanism it drives (`fly`, `noclip` now), validated by the core at load like every other content. The game's choices (which tools show, their order and words) are content; the mechanisms are code. A modder adds a tool that drives a mechanism the engine has by an overlay of the list, and restyles or rearranges the panel in Luau. A mechanism nobody has built is a code change, as D-KLDRXVXUNT5YLWRL wants: a UI acts only through what the game admits.
+
+Why this over the alternatives:
+- It keeps the cornerstone as written: the base game's UI is Luau, a modder's tools reach the same panel, and the panel costs nothing while it is closed (a modal screen, D-KLDRXVXUNT5YLWRL's "modal screens run only while shown").
+- Every opening it makes (an argument on an intent, a toggle node, keyboard navigation) is one the inventory and every later screen need too, so the devtools pay down the UI's road rather than build beside it.
+- The script's frame budget, its allowlist and its bounded draw list already guard what a panel does each frame, so a tool list never costs the frame more than a screen may.
+
+Weighed and not recommended:
+- **Host-side C Dear ImGui** (the client calls Dear ImGui itself for the panel): the quickest way to rich widgets (plots, tables, inspectors), and nothing to open in the script's host. But it is UI outside the moddable path, which D-KLDRXVXUNT5YLWRL rules out for the base game, so it is a cornerstone exception that only the owner can make; every tool would be C, out of modders' reach; and it would be a second way of drawing windows, with its own look, input and focus rules beside the host's, the duplicate the tracer rule forbids.
+- **A hybrid** (the panel in Luau, some tools drawn by C inside it): a fit for a later tool whose data no tree can carry in budget (a frame-time plot, a chunk inspector), and the place to weigh it is that tool's task. Making it the frame now would open the C path before any tool needs it.
+
+### Debug mode, the playtest flavour and BETA (the owner's calls, sheet questions `playtest-flavour` and `debug-reach`)
+Debug mode is two switches, one per side, since each side only answers for itself:
+- **The client's**: whether the devtools key opens the panel (`devtools.enabled` in the client's local content). Showing the panel grants nothing: every tool that changes the world or the player is the server's to admit.
+- **The server's**: which tools it grants, and to whom (`devtools.grant` in the server's local content; next section). This is what makes a playtest a playtest: on a playtest server no client flies, whatever its own content says.
+
+Recommended: a flavour is a content set, not a second build. `content/sets/playtest.jsonnet` states what differs from the base: the client's panel off, the server's grant to nobody. A playtest bundle ships that set as its content; a playtest server is a server run with it. The binaries are the same, so the code that ships to playtesters is the code the suite tests, and there is no compiled path that only one flavour takes. A run says which it is where it says what it is: the server prints its grant among its start lines and the client logs its devtools switch beside its build id. Until BETA the base content has both on; reaching BETA turns them off in the base content, which is a criterion of whichever milestone the owner names BETA, recorded when it is opened.
+
+Weighed: compiling the devtools out of a playtest build (a build flag, its name in the stamp, D-SD7M4DRPYS7VCG7N) keeps the panel off a playtester's screen even if they edit their content. It buys nothing the server's grant does not already hold for any tool that acts on the world, and costs a second build of everything, tested only in part.
+
+What debug mode covers (recommended): the devtools panel and the tools in it. The F3 debug text and the F9 profile stay in every flavour: a playtest is where a frame drop is met, and a profile from a playtester is the evidence the perf work needs (slice/perf-hud).
+
+### Flight and noclip under the authoritative server (the owner's call on who is granted, sheet question `grant`)
+- **A movement mode is actor state.** `ActorState` gains its mode: walk, fly or noclip. It is what the step reads, so the server and, later, the client's prediction step it with one function (`core/src/movement.rs#step`), deterministic as D-276Z5EFVMZJ73CIW asks. It travels in the `Actors` snapshot with the rest of the state, so the own client learns that its mode changed and others see a player hang in the air rather than guess.
+- **The player asks through the input.** `Message::Input` gains an optional mode, sent only when the player changes it, as the hand is (D-TKTNTXRXZDPJEZTA): the change takes effect at the tick the input applies at, in order with the walk around it. A mode the wire does not name is a malformed input, judged in the session's reader like a hand past the kit.
+- **The server grants.** A mode the server does not grant this player is not a malformed input: the server leaves the mode as it was, steps the rest of the input and keeps the client (D-6QHJOSKYWLWC7E27), counting the refusal. Which tools it grants this player is in its `Welcome`, so the panel shows a tool it will not admit as not granted, with the reason, before the player tries; the snapshot's mode then shows each change it admitted.
+- **Who is granted.** Recommended: the server's local content names it, `devtools.grant`: `everyone` in the base content until BETA, `nobody` in the playtest set, and later `operators`, a list of player fingerprints in the server's data folder (operators task, PLAN.md), which single-player's child server fills with its own player when survival-loop builds it. A player on a server they do not own then gets what that server's operator chose, which before BETA is everything on our own servers and nothing on a playtest.
+- **How the modes step.** Fly: no gravity; the jump key rises and a descend key sinks, the walk's keys move across at a flight speed, and the box moves one axis at a time against the same `Solids` as the walk, so a flier stops at blocks, slides along walls and cannot enter what the server does not hold. Noclip: the same keys, no box test, so it passes through solid blocks; it still stays inside the world's heights and inside what the server holds around the player, as the step already waits while the chunks around the actor are not held. A kind's habitus says whether it may fly and at what speeds (an optional `flight` part, shared content both peers read): a kind without one is refused the mode, so flight stays a mechanism any kind may use, not a player special.
+- **Leaving noclip inside blocks.** The server never leaves an actor whose box overlaps solid voxels walking or flying: a noclip turned off there becomes fly until the box is clear, and the snapshot says so. Whether the player would rather be lifted to the nearest place they can stand is felt in play (the noclip task).
+- **The descend key** is held by the client as the walking keys are, Left Shift, added to `HELD_KEYS` so content cannot bind it elsewhere, and moves into content with the rest (B-VXMLRC5DXCKQLQL7). The input gains the matching bit beside `jump`.
+
+### F12 against the keys already bound
+No binding in the content or the client takes F12, and the content check refuses a second binding of it once it is `controls.devtools_key`. Outside the game: Windows treats F12 as a break key while a debugger is attached to the process, and Steam's overlay takes F12 for screenshots by default; neither is a clash today, both are reasons it is content and rebindable.
 
 ## Alternatives considered
-TODO: and why they lost. These are harvest candidates for decision records.
+- The panel in host-side C Dear ImGui, or a hybrid frame for it: see The panel. Harvest candidate for the panel's decision.
+- A compiled playtest build: see Debug mode.
+- A separate control message for the mode on the control stream: it would race the inputs it should be ordered with (a toggle mid-walk would land at a tick the client cannot tell), and a choice already travels in the input (D-TKTNTXRXZDPJEZTA).
+- The mode as client-side only (the client stops sending gravity): impossible under D-B55FU43Y54ZJ5EEM, where the server steps the player.
+- Flight as noclip with collision switched by a flag, one tool: the owner asked for two, and they differ in what the server lets the player reach.
 
 ## Risks & open questions
-- TODO
+- The tracer is wide: a node, an intent argument, keyboard navigation, content, the step, the wire and the sim. Its two halves (server and core; client and UI) are cut so they can be built and reviewed apart and meet in the tracer's last step (PLAN.md).
+- Keyboard navigation in Dear ImGui moves focus in a way the scripted UI shots must wait for (L-NAOHFXKG7EB6FDVD's three-frame lag, L-VQUQGAEQS4P3WFES), and the shots must press keys, which the clicks option (`Options.ui_clicks`) does not yet do.
+- Flying lets a player reach chunks faster than the server loads them; the step already waits while the chunks around the actor are not held, so the player hangs rather than falls through, which play will judge.
+- The input's wire layout and `ActorState` change, so the protocol digest changes (D-4Y4EBIKXBMFBDA77): every client and server rebuild together, which pre-alpha accepts.
+- The view model's tool list is sized by a capacity (D-PSG42SGCEEZ762OS), bounded in content.
