@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -28,7 +29,7 @@ The terrain step is one system under `system.max` (D-CBCY4M2MH23FPM7A); its part
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Held on the lead's call: the spike is the cull, not the pages copied or the pump (Evidence), and the cull has no per-frame bound short of drawing less. A bound on it is a visible change or the view distance's pages, the owner's; a cheaper cull (testing chunks or blocks of chunks, not pages) is a design change to the terrain renderer, for the lead to scope. Criteria 2 and 3 wait on that call.
+Awaiting the owner: how to meet 3 ms with the cull as the cost (sheet drive-calls/2026-12-11-terrain-cull, question cull). The spike is the cull, not the pages copied or the pump (Evidence), and the cull has no per-frame bound short of drawing less. A bound on it is a visible change or the view distance's pages, the owner's; a cheaper cull (testing chunks or blocks of chunks, not pages) is a design change to the terrain renderer, for the lead to scope. Criteria 2 and 3 wait on that call.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -77,3 +78,4 @@ Held on the lead's call: the spike is the cull, not the pages copied or the pump
 - 2026-12-11 three merge-base runs on the reference machine (Evidence); the terrain step's pages and cull timed apart (`terrain-pages`, `terrain-cull`) inside the whole `terrain-upload`
 - 2026-12-11 two split runs and three probes on the reference machine: the spike is the cull (Evidence); held on the lead's call, as a per-frame bound on the cull is the owner's and a cheaper cull a design change
 - 2026-12-11 review fixes: two base and two split runs taken in turn put the batches' frame p99 gap on the machine, not the split; the cull's cost per page restated as growing with the pages; the TerrainPages doc and frames.sh's comment made exact
+- 2026-12-11 the split merged to main; gated on the owner's sheet terrain-cull
