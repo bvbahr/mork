@@ -8,7 +8,8 @@
 # run may name the tests it runs, `--ignored --exact scenario::world` the world scenario,
 # `--ignored players_limit` the players trial's rung, whose count MORK_TRIAL_PLAYERS gives,
 # `--ignored --exact mesh_job::bench` times the mesh job alone over a fixed set of chunks,
-# `--ignored --exact frame_boundary::bench` the frame's boundary alone, and `--ignored --exact
+# `--ignored --exact frame_boundary::bench` the frame's boundary alone, `--ignored --exact
+# actors_pump::bench` the actors' pump alone over the actors trial's crowd, and `--ignored --exact
 # heap::bench` the client's counting allocator. When it measures, as budget.sh's
 # budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the
 # void rule's limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
