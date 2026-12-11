@@ -371,3 +371,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-11 drive: task/first-frame merged (the first frame judged against 3 s and split into its phases, CI 48780073753); held on the owner's first-frame sheet
 - 2026-12-11 drive: task/join-split merged (CI 48780129859), held on the owner's join-split sheet; task/beam's measurement merged, held on the beam sheet
 - 2026-12-11 drive: started task/bundle-cost from B-EUUGFBCFZL2CCRLN
+- 2026-12-11 review 37: overarching review of 6fba6059..cd11ae18 (0 Must, 4 Should, 5 Nit; review-overarching-2026-12-11c.md); findings 2 to 9 fixed on the review's branch, finding 1 (no counted suite run since 3def85ec) is B-3YKHKVQWC6WHS7YB; D-WBK5, D-GFA2, D-NBON, D-N7G7 and D-3HPA raised to structural, D-6APL stays local; no sheet. The merge count lapsed over ten merges since review 36 and restarts here: merge 0 of 3 since the review at cd11ae18
