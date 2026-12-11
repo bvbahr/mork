@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -62,11 +62,11 @@ Finalize: the decision (no size budgets; sizes recorded per merge to main as str
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: measured the bundle archive (61.7 MB; 76 % of it unpacked, 71 % packed, is the binaries' debug info), `mise run bundle` (gpc21, indicative: 72 s cold, 8.3 to 10 s with the build made), the unpacking (1.6 s) and the results archive (5.25 MB, 0.94 s after a full view trial) on the reference machine; the results archive's size now on trial.sh's line. Not done: `mise run bundle` on a quiet host (none builds it but the build host) and a results archive after all three trials (estimated from 0.58 MB a drawn rung run; the players trial draws none). Gaps: the bundle's size, B-QC7NA3U4P2F2E7IH; its bound, the owner's sheet.
-- [ ] decision (after the sheet): the packaging's figures: the archives' sizes are standing figures on the lines their scripts print (bundle-archive.sh, trial.sh), the packaging's times have none (the build's, or about a second); whether a size is bounded is the owner's answer on 2026-12-11-bundle-cost (refs scripts/trial.sh, scripts/bundle-archive.sh)
-- [ ] backlog: note on B-QC7NA3U4P2F2E7IH the measured split: `strip --strip-debug` on every binary, the server's included, takes the bundle from 253 to 61 MB unpacked and 61.7 to 17.8 MB packed
-- [ ] learning: a rung run's shots are stored almost uncompressed (2.77 MB a 1280x720 PNG, 0.29 MB gzipped on average), so they are the results archive's whole mass and gzip shrinks it about tenfold; a smaller archive starts at the PNG writer's compression (refs scripts/trial.sh)
-- [ ] process: a commit in the checkout while `mise run bundle` runs fails the bundle at `harness stamp unmoved` after the whole build (D-APOFYGVUKEGASUON); the rule says it of deploy (L-7AXGZLQWRJYLKZRV), and holds for the bundle too
+- [x] perf: measured the bundle archive (61.7 MB; 76 % of it unpacked, 71 % packed, is the binaries' debug info), `mise run bundle` (gpc21, indicative: 72 s cold, 8.3 to 10 s with the build made), the unpacking (1.6 s) and the results archive (5.25 MB, 0.94 s after a full view trial) on the reference machine; the results archive's size now on trial.sh's line. Not done: `mise run bundle` on a quiet host (none builds it but the build host) and a results archive after all three trials (estimated from 0.58 MB a drawn rung run; the players trial draws none). Gaps: the bundle's size, B-QC7NA3U4P2F2E7IH; its bound, the owner's sheet.
+- [x] decision (D-KYQJMLQT7PWN4AUQ, with the owner's answer: no budgets, sizes recorded per merge): the packaging's figures: the archives' sizes are standing figures on the lines their scripts print (bundle-archive.sh, trial.sh), the packaging's times have none (the build's, or about a second); whether a size is bounded is the owner's answer on 2026-12-11-bundle-cost (refs scripts/trial.sh, scripts/bundle-archive.sh)
+- [x] backlog (noted): note on B-QC7NA3U4P2F2E7IH the measured split: `strip --strip-debug` on every binary, the server's included, takes the bundle from 253 to 61 MB unpacked and 61.7 to 17.8 MB packed
+- [x] learning (L-MNGZW3YWSG5JLMI5): a rung run's shots are stored almost uncompressed (2.77 MB a 1280x720 PNG, 0.29 MB gzipped on average), so they are the results archive's whole mass and gzip shrinks it about tenfold; a smaller archive starts at the PNG writer's compression (refs scripts/trial.sh)
+- [x] process (closing commit): a commit in the checkout while `mise run bundle` runs fails the bundle at `harness stamp unmoved` after the whole build (D-APOFYGVUKEGASUON); the rule says it of deploy (L-7AXGZLQWRJYLKZRV), and holds for the bundle too
 
 ## Log
 - 2026-12-11 initialized
@@ -74,3 +74,4 @@ Finalize: the decision (no size budgets; sizes recorded per merge to main as str
 - 2026-12-11 measured the packaging; the results archive's size on trial.sh's line; the budgets' sheet, drive-calls/2026-12-11-bundle-cost, prepared and checked by pi; held awaiting the owner
 - 2026-12-11 review (pi, FIX FIRST, records only): the per-shot figure, the reference machine's timings called indicative with their log, evidence through dert, the scripts' comments
 - 2026-12-11 owner (sheet bundle-cost): bundle-bound none, results-bound none, each with: no budget or gate, but the trend must be recorded: for each merge to main the sizes recorded on the dert shelf as structured data, so they can be bisected and traced after the fact
+- 2026-12-11 phase execute → finalize
