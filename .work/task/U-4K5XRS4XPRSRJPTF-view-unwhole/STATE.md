@@ -74,3 +74,4 @@ The lead applies this text to the limits slice's DESIGN.md on main, in the merge
 - 2026-12-11 the lead's S1: `capped-whole` only on the third not-whole void in a row (`Outcome::Unwhole`, walk.rs `attempt`, `Rungs::reread`); the DESIGN.md text in Next widened (S2); `Outcome::ALL`
 - 2026-12-11 at 7b313c9e, a clean tree: `env -u MORK_OUT mise run check` exit 0 (25 s of 60), `mise run test` exit 0 (85 s of 151, unmeasured on the build host), harness `cargo test` 108 passed; the commit after it changes only this file
 - 2026-12-11 pi's recheck: MERGE; `Outcome::VoidUnwhole`, the lower-rung Confirm cap held by a test and filed (B-WE6BMSOP6SZZ4XLC), `void-unwhole` in the DESIGN text, the evidence test's void-unwhole rung
+- 2026-12-11 at d74b4ad9, a clean tree: `env -u MORK_OUT mise run check` exit 0 (23 s of 60), `mise run test` exit 0 (83 s of 151, unmeasured on the build host), harness `cargo test` 109 passed; the commit after it changes only this file
