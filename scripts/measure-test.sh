@@ -22,7 +22,7 @@
 # run through cargo, as a deploy from a checkout runs it, builds nothing outside the build; and that
 # a trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR),
 # and that a trial run from a bundle leaves its results archive however it ended, keys left out
-# (trial.sh).
+# (trial.sh); and that the size trend records each archive once, by its commit (sizes.sh).
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -353,6 +353,71 @@ for held in trials/view/report.md provenance; do
     grep -qx "$held" "$work/archived" || { echo "measure-test: the trial archive lacks $held" >&2; failed=1; }
 done
 ! grep -q -- '-data' "$work/archived" || { echo "measure-test: the trial archive holds a key folder" >&2; failed=1; }
+
+# The size trend records a bundle archive and a results archive once each, keyed to the commit their
+# provenance names, in a store on a shelf of the test's own, a git repository with no origin: each
+# line added is a commit there, the first with the store's merge attribute, whose push fails and is
+# said, and a recording that adds nothing commits nothing; one built from uncommitted changes is
+# refused and adds nothing, and a store in a repository git refuses fails with git's words (sizes.sh,
+# shelf.sh, `harness sizes`). The store is named for the whole block, so no call reaches `dert shelf`.
+made=$work/sizes-made
+shelf=$work/shelf
+sizes=$shelf/sizes/sizes.jsonl
+export MORK_SIZES_STORE=$shelf/sizes
+commit=$(git -C "$here" rev-parse HEAD)
+git init -q "$shelf"
+git -C "$shelf" config user.name measure-test
+git -C "$shelf" config user.email measure-test@localhost
+git -C "$shelf" config commit.gpgsign false
+mkdir -p "$made/mork-bundle-sizes-test/out/assets" "$made/results/trials/view"
+printf '%s\n' "commit $commit" "changes clean" "name sizes-test" > "$made/mork-bundle-sizes-test/provenance"
+echo asset > "$made/mork-bundle-sizes-test/out/assets/asset"
+tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
+cp "$made/mork-bundle-sizes-test/provenance" "$made/results/"
+echo shot > "$made/results/trials/view/shot.png"
+tar -C "$made/results" -czf "$made/trials-test-sizes-test.tar.gz" provenance trials
+# recorded <recorded|already> <bundle|results> <archive>
+recorded() {
+    status=0
+    "$here/scripts/sizes.sh" "$2" "$3" > "$work/out" 2>&1 || status=$?
+    case $1 in
+        recorded) said=" recorded in $sizes: " pushed="sizes: the store's commit \"sizes: $(basename "$3")\" is not pushed yet" ;;
+        already) said=" is recorded in $sizes already" pushed="" ;;
+    esac
+    { [ "$status" -eq 0 ] && grep -qF "$said" "$work/out" && { [ -z "$pushed" ] || grep -qxF "$pushed" "$work/out"; }; } \
+        || { echo "measure-test: $3 was not $1 (exit $status):" >&2; cat "$work/out" >&2; failed=1; }
+}
+recorded recorded bundle "$made/mork-bundle-sizes-test.tar.gz"
+recorded already bundle "$made/mork-bundle-sizes-test.tar.gz"
+recorded recorded results "$made/trials-test-sizes-test.tar.gz"
+recorded already results "$made/trials-test-sizes-test.tar.gz"
+printf '%s\n' "commit $commit" "changes 4b825dc642cb6eb9a060e54bf8d69288fbee4904" "name sizes-test" \
+    > "$made/mork-bundle-sizes-test/provenance"
+tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
+if "$here/scripts/sizes.sh" bundle "$made/mork-bundle-sizes-test.tar.gz" > "$work/out" 2>&1 \
+    || ! grep -q "built from uncommitted changes" "$work/out"; then
+    echo "measure-test: a bundle of uncommitted changes was not refused:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+[ -f "$sizes" ] && [ "$(grep -c "\"commit\":\"$commit\"" "$sizes" || true)" -eq 2 ] && [ "$(wc -l < "$sizes")" -eq 2 ] \
+    || { echo "measure-test: the size trend holds other than one bundle and one results line:" >&2; cat "$sizes" >&2; failed=1; }
+git -C "$shelf" log --format=%s > "$work/kept" 2>&1 || true
+printf '%s\n' "sizes: trials-test-sizes-test.tar.gz" "sizes: mork-bundle-sizes-test.tar.gz" | cmp -s - "$work/kept" \
+    || { echo "measure-test: the shelf's commits are not one a line added:" >&2; cat "$work/kept" >&2; failed=1; }
+[ -z "$(git -C "$shelf" status --porcelain)" ] \
+    || { echo "measure-test: the shelf is left with changes not committed:" >&2; git -C "$shelf" status --short >&2; failed=1; }
+[ "$(git -C "$shelf" check-attr merge -- sizes/sizes.jsonl)" = "sizes/sizes.jsonl: merge: union" ] \
+    || { echo "measure-test: the shelf does not merge the size trend's lines by keeping both" >&2; failed=1; }
+mkdir -p "$work/refused-shelf/sizes"
+echo "gitdir: $work/no-repository" > "$work/refused-shelf/.git"
+if MORK_SIZES_STORE=$work/refused-shelf/sizes "$here/scripts/sizes.sh" results "$made/trials-test-sizes-test.tar.gz" \
+    > "$work/out" 2>&1 || ! grep -q "^sizes: .*'s repository is refused, so .* is not committed: fatal: " "$work/out"; then
+    echo "measure-test: a store in a repository git refuses was not failed with git's words:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+unset MORK_SIZES_STORE
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.

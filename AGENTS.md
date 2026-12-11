@@ -55,7 +55,12 @@ two copies of it that drift apart (owner, 2026-12-08).
   runs is `harness scenarios headroom <store> <runs>`, the evidence for proposing a budget change to the owner
 - owner-only: feel and visuals judged in play, budgets and scope calls, anything sent to another project
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
-- integrate: merge to main once the branch tip builds and passes and a review is addressed; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes
+- integrate: merge to main once the branch tip builds and passes and a review is addressed; at the merge commit, before
+  anything else is committed in the main checkout, `mise run sizes` records its bundle's sizes on the shelf, as `mise
+  run sizes results <archive>` does a trial's results archive when one comes back (D-KYQJMLQT7PWN4AUQ); only the
+  lead runs the bare `mise run sizes`, as a line names its commit and not its branch, so a reader takes main's lines by
+  ancestry and the first line of a key; push main and prune merged branches, then their build outputs with `mise run prune-builds --remove`, unattended (the owner,
+  2026-12-09), reporting the unknown folders it lists with their sizes
 - demo: demo servers for the owner's play run from the `.claude/worktrees/demo` worktree (detached; check out the
   commit to play and build there), after `scripts/content.sh` there, as `mork-server --listen 0.0.0.0:7777 --content
   <MORK_OUT>/content/base --data <the host's demo data folder>`; the owner's client is built from the same commit; the
