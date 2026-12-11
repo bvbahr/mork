@@ -1,0 +1,31 @@
+---
+status: accepted
+importance: structural
+date: 2026-12-11
+read_if:
+  - you change what the never-darker check judges
+  - you change how a world stage builds its light
+  - you rely on the check to catch a darkened picture
+refs:
+  - client/src/light_check.h#LIGHT_CHECK_GLSL
+  - core/src/replica/check.rs#LightCheck
+  - core/src/replica/check.rs#EDGE_MARGIN
+---
+
+# D-YFHP4XFISQ2KNXGW The never-darker check judges the light factor a check run builds apart, and standing runs draw the fused product
+
+## Context
+D-DN5S2O3ILYK6OQWP promises a picture never darker than the sim, and only a CPU test of mesh corners stood behind it: a shader or a driver that darkens passed. task/check brought back a check on the GPU, in check runs only, and had to choose what value of a pixel it holds to the sim's light, and what a standing run pays for it.
+
+## Decision
+- The check judges the light factor a pixel's colour is built from, before the albedo, the shading by facing and occlusion and the fog, read back as linear brightness and inverted through the light curve to a level; a side is held to the dimmer of its open voxels, and a point within a hundredth of a voxel of two sides, or on a side seen edge-on, is skipped and counted.
+- Only a check run builds that factor apart: a run that does not check draws from one fused product with no such factor, the same product terrain draws without a check.
+
+## Why
+- The factor is what the sim's light becomes on screen; the albedo and the shading are content's, which make a dark stone dark without darkening the light, so judging the colour would fail honest pictures.
+- A level inverted from the factor is the sim's unit, so the oracle compares like with like and stays the core's rule (D-WAITJHUJJGGWCIPM).
+- A split product in standing runs cost the reference machine 0.13 ms of terrain GPU time for the same picture (L-PVU7ITZVPDPI4CKO); the fused form costs the GPU nothing, so the check's shader is free outside check runs. The frame thread's CPU outside check runs is not shown unchanged: its mean sits about 0.04 ms over the merge base's, inside its spread, open as B-XOSUYHHCYGKILRNI.
+
+## Consequences
+- What is built from the factor after it (albedo, shading, fog, the blit, the driver's colour path) is not judged; the darkening on purpose (`--check-darken`) proves the readback and the judging, not that.
+- The standing run's own product is not judged either: a fault in the standing `lit_surface` alone passes every check, until a standing guard holds a check run's colour shot against a standing one (B-SNPNB7R6DVM4DI5W).
