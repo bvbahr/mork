@@ -30,8 +30,7 @@ first_person() {
         || { echo "the client failed for $first_person_name:" >&2; cat "$first_person_log" >&2; exit 1; }
     grep -q '^shot: eyes, .*, session held$' "$first_person_log" \
         || { echo "the client shot $first_person_name not from its eyes while its session held" >&2; exit 1; }
-    kill "$server_pid" 2> /dev/null || true
-    wait "$server_pid" 2> /dev/null || true
+    process_stop "$server_pid"
 }
 
 first_person ahead 60 --pitch 0

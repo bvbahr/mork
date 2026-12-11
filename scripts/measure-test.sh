@@ -6,7 +6,8 @@
 # (budget_run_measures), is neither waited for nor judged void, nor is a software-drawn run, which a
 # drawing measurement with no display must ask for by name (display_needed), while one drawn by a
 # software renderer on a named display is refused before its verdict (the harness's gate), and every
-# drawn run hands the gate its render path; that a world run's log puts each line its scenarios
+# drawn run hands the gate its render path, and a stamped run whose server, seat or window does not
+# start reaches the verdict with its stamp ended; that a world run's log puts each line its scenarios
 # print at the start of its own line (libtest_lines); and that the measurement lock the harness
 # takes on the script's descriptor stays the script's (budget_wait_quiet), that a run that measures
 # does not wait again once it holds the lock (budget_run_wait), while one that measures nothing
@@ -382,6 +383,79 @@ if ! { [ "$status" -eq 2 ] && grep -q "^shot draws on a real display" "$work/out
     cat "$work/out" >&2
     failed=1
 fi
+
+# A stamped run whose server, seat or window does not start reaches the gate's verdict with its stamp
+# ended as drawing nothing (D-V5L3RY3OGNJDL3DT): on a quiet host it fails as its start did, on a loaded
+# one it is void. Each of the three callers, a frame run (frames_run), ui-screen and the shot, runs
+# whole in a build folder of stand-ins: a server that fails or listens and never ends, a headless client
+# that does not join, and an xset that cannot wake the display. A stand-in harness begins each stamp as
+# a judged stamp, quiet or loaded, waits for nothing and records how the run ended its stamp, as the
+# harness's own tests prove the end; it judges by the harness of this checkout.
+startup=$work/startup
+startup_out=$startup/out
+mkdir -p "$startup/bin" "$startup/cargo/release" "$startup_out/linux" "$startup_out/assets" "$startup_out/run" \
+    "$startup_out/content/base" "$startup_out/content/skewed" "$startup_out/content/frame-players"
+: > "$startup_out/assets/.unpacked"
+# shellcheck disable=SC2016 # the stand-ins expand their own arguments
+{
+    printf '%s\n' '#!/bin/sh' 'case $TEST_SERVER in' \
+        '    fail) echo "the address is in use"; exit 1 ;;' \
+        '    listen) echo "listening 127.0.0.1:9"; exec sleep 60 ;;' 'esac' > "$startup/cargo/release/mork-server"
+    printf '%s\n' '#!/bin/sh' 'echo "the server could not be reached"' 'exit 1' > "$startup_out/linux/client"
+    printf '%s\n' '#!/bin/sh' 'echo "the window client ran"' 'exit 1' > "$startup_out/linux/client-window"
+    printf '%s\n' '#!/bin/sh' 'echo "unable to open display" >&2' 'exit 1' > "$startup/bin/xset"
+    printf '%s\n' '#!/usr/bin/env bash' 'case $1 in' \
+        '    stamp) [ "$2" != begin ] || { cp "$TEST_STAMP" "$3"; exit 0; } ;;' \
+        '    stamp-end)' \
+        '        { echo "ended with status $4"; ! grep -qs "^gpu " "${5:-}" || echo "a GPU named"' \
+        '          [ -z "${6:-}" ] || echo "render path $6"; } > "$TEST_ENDED"; exit 0 ;;' \
+        '    run-wait) exit 0 ;;' 'esac' \
+        '[ -z "${TEST_HARNESS:-}" ] || exec "$TEST_HARNESS" "$@"' \
+        "CARGO_TARGET_DIR='$cargo_dir' exec cargo run --quiet --manifest-path '$here/Cargo.toml' -p mork-harness -- \"\$@\"" \
+        > "$startup/harness"
+}
+chmod +x "$startup/cargo/release/mork-server" "$startup_out/linux/client" "$startup_out/linux/client-window" \
+    "$startup/bin/xset" "$startup/harness"
+# started <quiet|loaded> <what> <the line its start says> <server: fail|listen> <script> [<argument>...]:
+# the script's run on a quiet host fails as its start did (exit 1), and on a loaded one is void, its stamp
+# ended either way with no GPU or render path named, though an earlier run's client log named a GPU.
+started() {
+    case $1 in
+        quiet) want=1 started_voids=0 started_stamp=$work/counts.stamp ;;
+        loaded) want=$void started_voids=1 started_stamp=$work/busy.stamp ;;
+    esac
+    started_what=$2 started_said=$3 started_server=$4 started_script=$5
+    shift 5
+    for started_log in play ui-screen frame frame-players; do
+        echo "$radeon" > "$startup_out/run/$started_log-client.log"
+    done
+    : > "$startup/ended"
+    status=0
+    env PATH="$startup/bin:$PATH" MORK_OUT="$startup_out" CARGO_TARGET_DIR="$startup/cargo" MORK_RUN_DIR="" \
+        MORK_HARNESS="$startup/harness" TEST_HARNESS="${MORK_HARNESS:-}" TEST_STAMP="$started_stamp" \
+        TEST_ENDED="$startup/ended" TEST_SERVER="$started_server" MORK_DISPLAY=:0 MORK_SOFTWARE_RENDER="" \
+        MORK_MEASURE_LOCK="" TEST_OTHERS_PERCENT=7 "$here/scripts/$started_script" "$@" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$want" ] \
+        || { echo "measure-test: $started_what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -q "^$started_said" "$work/out" \
+        || { echo "measure-test: $started_what did not say '$started_said':" >&2; cat "$work/out" >&2; failed=1; }
+    lines=$(grep -c " is void, neither pass nor fail: other processes used more than 7 %" "$work/out" || true)
+    [ "$lines" -eq "$started_voids" ] \
+        || { echo "measure-test: $started_what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
+    [ "$(cat "$startup/ended")" = "ended with status 1" ] \
+        || { echo "measure-test: $started_what ended its stamp as: $(cat "$startup/ended")" >&2; cat "$work/out" >&2; failed=1; }
+}
+# Each kind of start in each caller once, and each caller both quiet and loaded: how the verdict judges
+# a failure does not depend on which start failed.
+unwoken="could not wake X display :0"
+unstarted="the server did not start"
+started quiet "a shot whose display does not wake" "$unwoken" listen play.sh "$startup_out/shot.png"
+started loaded "a shot whose server does not start" "$unstarted" fail play.sh "$startup_out/shot.png"
+started quiet "ui-screen whose server does not start" "$unstarted" fail ui-screen.sh 10
+started loaded "ui-screen whose display does not wake" "$unwoken" listen ui-screen.sh 10
+started quiet "a frame run whose seat does not join" "the player logging to .* did not join" listen frame-players.sh players
+started loaded "a frame run whose server does not start" "$unstarted" fail frame.sh 10
+started quiet "a frame run whose display does not wake" "$unwoken" listen frame.sh 10
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;

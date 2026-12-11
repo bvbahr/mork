@@ -46,9 +46,10 @@
 # for a quiet host before it starts, and is void (exit 3) when its stamp does not hold, other
 # processes' share passed TEST_OTHERS_PERCENT, its window was short or never opened, or, on a
 # measured run (MORK_MEASURE_LOCK held exclusively), its governor is not powersave or a compositor
-# ran. That verdict comes before anything fails the run, its client's failure and its
-# frames' gates among them, so that a measurement that did not hold reads as void, to be run again,
-# never as a failed workload (frames_judge). A run that measures nothing, evidence such as doll-grounded
+# ran. That verdict comes before anything fails the run, a server, seat or client that did not start,
+# its client's failure and its frames' gates among them, so that a measurement that did not hold
+# reads as void, to be run again, never as a failed workload (frames_judge). A run that measures
+# nothing, evidence such as doll-grounded
 # or a software run, is stamped and neither waited for nor judged: its failure is its own, and a stamp
 # the machine left refused fails nothing there.
 
@@ -140,11 +141,8 @@ frames_p50() {
 # the unpacked asset packs, which must be there. Returns the client's status.
 frames_shoot() {
     assets_needed "$1"
-    frames_client_log=$run_dir/$1-client.log
-    frames_viewpoints=$run_dir/$1-viewpoints
+    frames_named "$1"
     frames_shoot_seconds=$2
-    frames_shoot_last=$run_dir/$1.png
-    frames_shoot_eyes=$run_dir/$1-eyes.png
     shift 2
     rm -rf -- "$frames_viewpoints"
     if [ "${frames_eyes:-0}" = 1 ]; then
@@ -157,15 +155,24 @@ frames_shoot() {
         "${frames_shots_arguments[@]}" "$@"
 }
 
+# frames_named <name>: the paths frames_shoot's visit of that name writes to, in the run folder.
+frames_named() {
+    frames_client_log=$run_dir/$1-client.log
+    frames_viewpoints=$run_dir/$1-viewpoints
+    frames_shoot_last=$run_dir/$1.png
+    frames_shoot_eyes=$run_dir/$1-eyes.png
+}
+
 # Ticks a seated player asks for: more than any run lasts, as it is stopped, not ended.
 frames_seat_ticks=1000000
 
 # frames_seat <log> <guard seconds> <content> [client arguments...]: a headless player for frames_shoot's client
 # to watch, playing as the arguments say (--pitch, --hold, --pace), who has joined once this returns, so that
-# the next takes the next seat. It asks for frames_seat_ticks, and is stopped when the script exits.
+# the next takes the next seat. It asks for frames_seat_ticks, and is stopped when the script exits. A player
+# that does not join fails it, as player_join does.
 frames_seated=""
 frames_seat() {
-    player_join "$@" --ticks "$frames_seat_ticks"
+    player_join "$@" --ticks "$frames_seat_ticks" || return
     frames_seated="$frames_seated $player_pid"
 }
 
@@ -211,21 +218,6 @@ frames_run() {
             set -- --ticks "$frames_ticks" "$@"
             ;;
     esac
-    mkdir -p "$run_dir"
-    cd "$here" || exit 1
-    budget_run_wait "$frames_name"
-    frames_stamp=$run_dir/$frames_name.stamp
-    harness stamp begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
-
-    frames_seat_count=0
-    [ -z "${frames_seats+set}" ] || frames_seat_count=${#frames_seats[@]}
-    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$((frames_seat_count + 1))"
-    for ((frames_at = 0; frames_at < frames_seat_count; frames_at++)); do
-        # shellcheck disable=SC2086 # a seat's arguments are words
-        frames_seat "$run_dir/$frames_name-seat-$((frames_at + 1)).log" "$frames_guard" "$frames_content" \
-            ${frames_seats[frames_at]}
-    done
-
     case "$frames_sync" in
         synced) unset vblank_mode ;;
         # Mesa's switch for the wait on the screen's refresh.
@@ -235,10 +227,33 @@ frames_run() {
     if [ "${frames_check:-0}" = 1 ]; then
         set -- --check-light ${frames_check_darken:+--check-darken "$frames_check_darken"} "$@"
     fi
+    # Whatever can end the run is settled before its stamp begins, which only its verdict follows
+    # (frames_judge): the visit's assets too, which frames_shoot would refuse once the stamp had begun.
+    assets_needed "$frames_name"
+    mkdir -p "$run_dir"
+    cd "$here" || exit 1
+    budget_run_wait "$frames_name"
+    frames_stamp=$run_dir/$frames_name.stamp
+    harness stamp begin "$frames_stamp" release $$ "$(client_identity linux)" "$(server_identity linux)"
+    frames_named "$frames_name"
+    window_fresh "$frames_client_log"
+
+    # A server, seat or client that does not start is the run's failure, judged after its verdict.
+    frames_status=0
+    frames_seat_count=0
+    [ -z "${frames_seats+set}" ] || frames_seat_count=${#frames_seats[@]}
+    server_start "$run_dir/$frames_name-server.log" "$frames_guard" "$frames_set" "$((frames_seat_count + 1))" \
+        || frames_status=$?
+    for ((frames_at = 0; frames_status == 0 && frames_at < frames_seat_count; frames_at++)); do
+        # shellcheck disable=SC2086 # a seat's arguments are words
+        frames_seat "$run_dir/$frames_name-seat-$((frames_at + 1)).log" "$frames_guard" "$frames_content" \
+            ${frames_seats[frames_at]} || frames_status=$?
+    done
     # The visit ends in a shot, which is what makes the windowed client quit on its own, once its
     # camera has flown content's viewpoints and shot each of them.
-    frames_status=0
-    frames_shoot "$frames_name" "$frames_guard" --content "$frames_content" "$@" "$address" || frames_status=$?
+    if [ "$frames_status" -eq 0 ]; then
+        frames_shoot "$frames_name" "$frames_guard" --content "$frames_content" "$@" "$address" || frames_status=$?
+    fi
     if [ "$frames_status" -eq 124 ] && [ "$frames_ticks" = window ]; then
         echo "the client outlived its guard of $frames_guard s; does content's measure outlast MAX_MEASURE_MS, or its visit.timeout_ms $frames_guard_base_seconds s?" >&2
     elif [ "$frames_status" -eq 124 ]; then
@@ -251,8 +266,7 @@ frames_run() {
         [ "$frames_status" -ne 0 ] || frames_status=1
     fi
     for frames_seated_pid in $frames_seated; do
-        kill "$frames_seated_pid" 2> /dev/null || true
-        wait "$frames_seated_pid" 2> /dev/null || true
+        process_stop "$frames_seated_pid"
     done
     server_end "$frames_status"
     if [ "$server_status" -ne 0 ]; then
