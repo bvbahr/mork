@@ -64,7 +64,7 @@ churn).
   - Perf: criterion 3. The standing frame run through `mise run deploy` on the reference machine, interleaved rounds
     of one build with the figures shown and off; `frame`, `draw`, `ui`, `gpu` p99 beside their spread between rounds.
 
-- [ ] **5. The harness reads a profile.**
+- [x] **5. The harness reads a profile.** Merged at f88dbc00; the owner's play profile read on 2026-12-11.
   - Changes: a `profile` command in `tools/harness` that reads the file's parts, summaries and rows, shifts the GPU
     columns by the trail, and prints what made it, that it is a play profile and no measurement, and the frames that
     stood out with their systems and heap counts; `scripts/window-play.sh` has its play run's quit profile read by

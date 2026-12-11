@@ -53,7 +53,7 @@ Open for design: a smoothed or windowed figure (mean and worst over the last sec
 
 
 ## Next
-Task 6, close out: check each criterion against Evidence (the layout's approval among them), suite and CI on main, then finalize.
+Task 6, close out: check and the suite on this branch's tip, then finalize and harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -155,6 +155,12 @@ Task 6, close out: check each criterion against Evidence (the layout's approval 
 - Tasks 2 to 5, CI green on main: run 48660909159 at 994d4231, holding tasks 1 to 4 (merged at 2478c256), and run
   48666946357 at 8efc4998, holding task 5 (merged at f88dbc00).
 - Task 5, the owner's play (drive-calls/2026-12-11-play-profile, sent through dert's Drop page, no note): `harness profile` reads profile-1796996589-247.txt (build b9ee4e4536, an i7-1185G7 with Iris Xe, quit's profile) whole: 2613 frames over 43.5 s, frame-interval median 16.6 ms (p99 22.0, max 44.5), frame CPU median 1.7 ms, GPU median 4.0 ms (gpu-terrain 3.0); heap usual 2 allocations and 349 bytes a frame, live 8.93 to 8.96 MB, resident 113 to 247 MB. 103 frames stood out: nearly all GPU-terrain spikes of 18 to 41 ms that the frame interval absorbed (16.5 ms), and one 34 ms CPU frame early (frame 75, visit 28.4 ms, at 1.2 s). Readout kept as read.txt in the build host's build folder, U-GEEC7FCEUHFLLWEH-owner-profile.
+- Criterion 4, the owner's word on the layout: the perf-hud sheet's mockups chose both layouts (2026-12-10 17:47
+  UTC); the debug-text sheet then showed shots of the built levels, and the owner chose its four steps
+  (`four-table-beside-state`) and the log giving way (`log-gives-way`) from them, without comment (2026-12-10 21:41
+  UTC). The lines' formatting (`client/src/figures.c`) is unchanged since those shots (e1655916); e8d3a4e5 set the
+  cycle to the chosen four. The owner has since played the build and sent its profile back with no note.
+- Criterion 5, CI on main green holding the whole slice: run 48800681985 at 00d9ffc7.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
