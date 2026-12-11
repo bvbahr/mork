@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-11
+awaiting: owner
 success_criteria:
   - 'measured first: the per-pixel walk of a beam through its box, on the reference machine from the night viewpoints, its GPU time per beam with the own beam and with the most beams a test set carries; if walk-all misses the reference machine''s share (D-CBCY4M2MH23FPM7A) the call goes back to the owner with the numbers before the rest is built'
   - 'the cone tests pass: the walk in the box equal to the sim''s; turning in place, moving within a voxel, crossing voxels and chunks, late completion'
@@ -37,7 +38,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Carry out core-then-measure: build the beam's core part now (the box's layout open to a coarse level); make the walk cheaper (a coarse level of the box, open air crossed a block at a step, the walk's answer kept equal to the sim's and tested), and measure it on real boxes on the reference machine against terrain's 7 ms with a beam beside a glowstick. The flashlight stays out of the base content and the spawn kit until the call comes back with the numbers.
+Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to 0.75 ms with a beam beside a glowstick (sheet drive-calls/2026-12-11-beam-measured on the shelf; recommended own-eyes: the own beam unwalked while the camera is at its eyes, the depth test its occlusion, measured first). The flashlight stays out of the base content and the spawn kit until the answer. Then: the answer's drawing of the beam, the cone job's input tests, `the_flashlight_wielded_is_seen_by_every_client`, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -64,6 +65,30 @@ Carry out core-then-measure: build the beam's core part now (the box's layout op
     call returns with the numbers: sheet drive-calls/2026-12-11-beam (`dert check` sound), its recommendation checked
     by pi (anthropic/claude-fable-5-2; findings gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-sheet-check.txt, all
     applied to the sheet).
+- Core-then-measure, the walk on real boxes (2026-12-11), on the reference machine through `mise run deploy
+  U-5DSCAMANDQYKV3QI frame-beam|frame-beam-glow` at efa6b71d42 (AMD VERDE, radeonsi, Mesa 25.0.7; powersave; run lock
+  held; 128 m view distance). `frame-beam`: the eyes run's eight seats on `content/sets/beam.jsonnet`, the windowed
+  client wielding the flashlight over the roof it builds at beside the seven's glowsticks; `frame-beam-glow`: the same
+  with the glowstick, the control. p99 / mean in ms (logs gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-beam-runs):
+  - Order A B B A B A A B (A beam), all eight valid (exit 0, other processes 0.5 to 1.4 %).
+  - beam: terrain 7.49-7.74 / 5.91-5.98; GPU 10.24-10.50. glowstick: terrain 4.80-5.25 / 3.50-3.93; GPU 7.55-8.00.
+    Actors 1.65 p99 in both.
+  - The beam adds 2.3-2.9 ms at terrain p99 (the open-box probe 3.3-3.6). Verdict: misses the 7 ms share by 0.5 to
+    0.75 ms; GPU within its 14.
+  - Probes, not kept (diffs and logs gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-<probe>.patch and -<probe>-runs):
+    - block8, coarse blocks of 8 voxels, A B B A, the first beam run void (missed its 'connect-to-near-meshed' gate):
+      beam 7.55-7.62 / 6.17 (one run), glowstick 5.06-5.25 / 3.90-3.98; no saving.
+    - unwalked, the beam lit with no walk, A B B A, the first beam run void likewise: beam 5.25-5.31 / 4.00 (one run),
+      glowstick 4.54-4.67 / 3.40-3.44; the walk is about 2.2-2.4 ms, the light 0.7 ms.
+    - range12, the flashlight's range 12 m, a warm-up run not counted then A B B A, all valid: beam 7.49-7.62 /
+      5.90-5.92, glowstick 5.12-5.18 / 3.82-3.88; no saving.
+    - The glowstick arm ran 4.54-4.67 in the build without the walk and 4.80-5.25 in the three with it (across
+      sessions): the walk's code may cost about 0.5 ms a frame with no beam drawn.
+  - The owner's call returns with the numbers: sheet drive-calls/2026-12-11-beam-measured (`dert check` sound), its
+    options checked by pi (anthropic/claude-fable-5-2) in passes, every finding applied
+    (gpc21:/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-measured-check*.out).
+- Criterion 2, the cone tests: `world::cone` (the walk in the box equal to the world's) and the replica's beam tests
+  (turning in place, moving within and across voxels, a late box dropped, a third beam waiting) pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,8 +100,23 @@ Carry out core-then-measure: build the beam's core part now (the box's layout op
 - [ ] learning: on the reference machine a per-pixel voxel walk of a flashlight's cone (20 m, one storage read a voxel)
   costs terrain about 3.3 to 3.6 ms at p99 for one beam covering much of the view and about 4 ms a beam with seven:
   three times the spike's shadow pass for the whole view, so a plain per-pixel walk does not fit beside terrain.
-- [ ] perf: done, the walk's GPU cost per beam on the reference machine (Evidence); not done, the rest of the line
-  (boxes' bytes and upload, the cone's sim query in `bench`, the shipped occlusion) waits on the owner's answer.
+- [ ] learning: on real boxes with a coarse level a bit a 4-voxel block the walk still costs terrain 2.2 to 2.4 ms at
+  p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it: the steps
+  beside surfaces, not open air or length, are the cost; the beam's light without the walk costs about 0.7 ms.
+- [ ] perf: done, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, and the boxes'
+  bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers `MAX_CONE_JOBS_OUT` ×
+  26 aligned blocks); not done,
+  the upload a frame, the cone's sim query in `bench`, the shipped occlusion with several beams, wait on the owner's
+  answer.
+- [ ] backlog: the cone jobs' chunk slots (`MAX_CONE_JOBS_OUT` × 343) are not yet reserved apart from streaming's, as
+  DESIGN part 4 asks (a cone job never takes a slot streaming needs).
+- [ ] backlog: the beam in the actors' pass (`actors_render.c`): actors are not lit by beams yet.
+- [ ] backlog: the never-darker check over beams, and a test pinning the GLSL walk to `OpacityBox::walk` as
+  `mesh.rs` pins the carried grid's copy.
+- [ ] backlog: criterion 3 (the cone job's input tests: missing chunks and columns, contention with streaming) and
+  criterion 4 (`the_flashlight_wielded_is_seen_by_every_client`) are not done.
+- [ ] backlog: the glowstick-only frames ran 0.3 to 0.5 ms faster in the build with no walk in the shader (across
+  sessions): whether the walk's code costs every frame (registers, occupancy) wants a same-session measurement.
 
 ## Log
 - 2026-12-11 initialized
@@ -86,3 +126,4 @@ Carry out core-then-measure: build the beam's core part now (the box's layout op
 - 2026-12-11 the cone light in the core (`world::cone`): the model, `LightShape::Cone` and its refusals, the opacity box with a coarse level a bit a 4-voxel block, its walk crossing a clear block in one move, tested equal to the world's walk
 - 2026-12-11 the beam in the replica (`replica::beams`): its pose told with the frame, its box built by cone jobs (two out at most, two buffers a light slot) around the eye's voxel and published with it; tested turning in place, moving within and across voxels, a late box dropped, a third beam waiting
 - 2026-12-11 the beam drawn: `mork_core_beams` (pose and box a slot, boxes new with the light slots' changes), the client's mirror of the boxes (`client/src/beams.c`) and the terrain's walk through them, ported from `OpacityBox::walk`; the measurement's set (`content/sets/beam.jsonnet`, the flashlight in the kit's second slot, not base's) and runs (`frame-beam`, `frame-beam-glow`)
+- 2026-12-11 the walk on real boxes measured on the reference machine (eight runs counterbalanced; probes of 8-voxel blocks, of no walk and of a 12 m range): beam terrain p99 7.49-7.74 ms of 7, glowstick 4.80-5.25; misses by 0.5-0.75 ms, gated awaiting owner (drive-calls/2026-12-11-beam-measured)
