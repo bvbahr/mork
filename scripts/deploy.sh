@@ -100,9 +100,7 @@ target=$(quote "MORK_DEPLOY_TARGET=$host")
 # asks for a password and reads nothing from here. The one that streams the bundle up is separate.
 # shellcheck disable=SC2029 # the command is built and quoted here, so it expands here
 remote() { ssh -o BatchMode=yes -n "$host" "$1"; }
-# remote_run <command>: the same on a terminal there, so that an interrupt here hangs up the run.
-# shellcheck disable=SC2029
-remote_run() { ssh -q -o BatchMode=yes -n -tt "$host" "$1"; }
+# The run itself goes through env.sh's remote_run, on a terminal there.
 
 # What this run left on either machine goes, however it ended.
 handed=""
@@ -146,12 +144,12 @@ tar -C "$bundle" -czf - . | ssh -o BatchMode=yes "$host" "$(locked "tar -xzf - -
 logs=$out/deploy/$unit-$version/$run
 rm -rf -- "$logs"
 mkdir -p -- "$logs"
-# The pseudo-terminal adds carriage returns, and the pipe hides the run's own exit status.
+# The pipe hides the run's own exit status.
 {
     code=0
-    remote_run "cd $folder && env $run_env$forwarded $target MORK_MEASURE_LOCK=$run_lock scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
+    remote_run "$host" "cd $folder && env $run_env$forwarded $target MORK_MEASURE_LOCK=$run_lock scripts/bundle-run.sh $(quote "$run" "$@")" || code=$?
     echo "$code" > "$logs/status"
-} | tr -d '\r' | tee "$logs/console.log"
+} | strip_cr | tee "$logs/console.log"
 status=$(cat "$logs/status")
 
 # Only the shots may be missing: a run that makes none. The folders the run's players and servers

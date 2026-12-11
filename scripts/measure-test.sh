@@ -15,7 +15,9 @@
 # its verdict; that deploy and bundle-archive bundle the build they made, by the identity it handed
 # them; and that deploy holds a run's logs to its stamp by the answer the run wrote into them
 # (budget_run_tell, `harness logs-hold`), a software shot's not, and fails when they do not come
-# back whole, keeping what arrived (deploy.sh, run against a stand-in target), and that a harness
+# back whole, keeping what arrived (deploy.sh, run against a stand-in target), that the suite's run
+# on the measuring host passes its status back, waits for another's and starts in no checkout with
+# changes of its own (suite-measure.sh, against the same target), and that a harness
 # run through cargo, as a deploy from a checkout runs it, builds nothing outside the build; and that
 # a trial is the measurement its rung runs are, each rung run in a folder of its own (MORK_RUN_DIR),
 # and that a trial run from a bundle leaves its results archive however it ended, keys left out
@@ -647,5 +649,65 @@ named=$(MORK_HARNESS='' harness stamp part "$template/provenance" name) || named
 written=$(find "$here/target" -newer "$built_since" -print -quit 2> /dev/null || true)
 [ -z "$written" ] \
     || { echo "measure-test: the harness through cargo built in $here/target ($written), outside the build" >&2; failed=1; }
+
+# suite-measure.sh, from a stand-in checkout of its own, pushes its commit to a checkout in the
+# stand-in target's home and runs the suite there in a login shell, whose ~/.profile puts a stand-in
+# mise first: that mise's status comes back as suite-measure's (3, a void run's, and 1), a run waits
+# while another holds the checkout's lock, and a checkout there with a file of its own starts nothing.
+measuring=$work/suite-measure
+target_checkout=$deploying/target/suite
+mkdir -p "$measuring/checkout/scripts" "$measuring/bin"
+cp "$here/scripts/suite-measure.sh" "$here/scripts/env.sh" "$measuring/checkout/scripts/"
+git -C "$measuring/checkout" init -q -b main
+git -C "$measuring/checkout" add scripts
+git -C "$measuring/checkout" -c user.name=measure-test -c user.email=measure-test@invalid commit -q -m measured
+measured_commit=$(git -C "$measuring/checkout" rev-parse HEAD)
+git init -q -b main "$target_checkout"
+git -C "$target_checkout" config receive.denyCurrentBranch updateInstead
+# shellcheck disable=SC2016 # the stand-in and the profile expand their own variables
+{
+    printf '%s\n' '#!/bin/sh' '[ "$*" = "run test --measured" ] || exit 99' 'echo "the suite at $(git rev-parse HEAD)"' \
+        'exit "$TEST_SUITE_STATUS"' > "$measuring/bin/mise"
+    printf '%s\n' "PATH='$measuring/bin':\$PATH" > "$deploying/target/.profile"
+}
+chmod +x "$measuring/bin/mise"
+# suite_measure <the suite's status>: suite-measure.sh against the stand-in target.
+suite_measure() {
+    env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
+        TEST_SUITE_STATUS="$1" "$measuring/checkout/scripts/suite-measure.sh"
+}
+# measured_with <exit wanted> <what> <the suite's status> <a line its output holds>
+measured_with() {
+    status=0
+    suite_measure "$3" > "$work/out" 2>&1 || status=$?
+    [ "$status" -eq "$1" ] || { echo "measure-test: $2 exited $status, not $1:" >&2; cat "$work/out" >&2; failed=1; }
+    grep -qxF -- "$4" "$work/out" || { echo "measure-test: $2 did not say '$4':" >&2; cat "$work/out" >&2; failed=1; }
+}
+measured_with "$void" "a void run on the measuring host" "$void" "the suite at $measured_commit"
+# The lock held here, the run says it waits; let go, it runs. Its lines come through a fifo, read up to
+# the wait and then to their end, so nothing here waits on time.
+exec 7>> "$target_checkout/.git/suite-measure.lock"
+flock 7
+mkfifo "$measuring/lines"
+suite_measure 1 > "$measuring/lines" 2>&1 7>&- &
+measuring_pid=$!
+exec 6< "$measuring/lines"
+waited=no
+while IFS= read -r line <&6; do
+    case $line in "suite-measure: waiting"*) waited=yes; break ;; esac
+done
+flock -u 7
+cat <&6 > "$work/out"
+exec 6<&- 7>&-
+status=0
+wait "$measuring_pid" || status=$?
+if [ "$waited" != yes ] || [ "$status" -ne 1 ] || ! grep -qxF "the suite at $measured_commit" "$work/out"; then
+    echo "measure-test: a run behind a held lock waited $waited and exited $status, not yes and 1:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+: > "$target_checkout/stray"
+measured_with 2 "a run in a checkout with a file of its own" 0 \
+    "suite-measure: not started: $target_checkout has changes of its own, so nothing is measured"
 
 exit "$failed"

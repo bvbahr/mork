@@ -473,9 +473,18 @@ display_refresh_hz() {
 # quote <word>...: the words as one shell-safe string, for a command line another host's shell reads
 # (deploy.sh, suite-measure.sh).
 quote() {
-    separator=""
-    for word in "$@"; do
-        printf "%s'%s'" "$separator" "$(printf %s "$word" | sed "s/'/'\\\\''/g")"
-        separator=" "
+    quote_separator=""
+    for quote_word in "$@"; do
+        printf "%s'%s'" "$quote_separator" "$(printf %s "$quote_word" | sed "s/'/'\\\\''/g")"
+        quote_separator=" "
     done
 }
+
+# remote_run <host> <command>: runs a command line, built and quoted here, on a terminal there, so
+# that an interrupt here, or a link that stays dead for a few minutes, hangs up the run there. It
+# never asks for a password and reads nothing from here; its status is the command's, or ssh's 255.
+# The terminal ends its lines with carriage returns, which strip_cr takes off.
+# shellcheck disable=SC2029 # the command is built and quoted here, so it expands here
+remote_run() { ssh -q -o BatchMode=yes -o ServerAliveInterval=60 -n -tt "$1" "$2"; }
+# strip_cr: its input with each line's carriage return taken off, line by line as the lines come.
+strip_cr() { sed -u 's/\r$//'; }
