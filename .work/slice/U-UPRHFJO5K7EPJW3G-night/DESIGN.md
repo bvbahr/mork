@@ -46,7 +46,7 @@ where task 1 took them; the parts below say what each task changes.
 | Items | `core/src/content/items.rs#ItemsContent`, `LightShape` | Item kinds numbered as D-KXNRJ3JUHPPXMNEZ says, their lights, `kit_slots` and the spawn kit; a light is a point only until task 6 (B-7HLZBAHHXMOUANL6). |
 | The actor on the wire | `protocol::ActorWire` | Each actor's last build and the item it wields, told every frame; the record is at its datagram's limit (L-LV4XWVD3MPHJB3NI). |
 | A flashlight | the spike only (06f11ca: `sim.rs#Cone`, a shadow pass, the GPU check) | D-ZS43UVPNS5JBWJAV budgets its shadow pass; nothing in mork. |
-| Frame runs | `scripts/frames.sh#frames_run`, `frames_watched`; the gate in `scripts/budget.sh` by `bundle-run.sh`'s lists | A run with a second, headless player the windowed client draws; a run measures only if `bundle-run.sh` lists it. |
+| Frame runs | `scripts/frames.sh#frames_run`, `frames_seats`; the gate in `scripts/budget.sh` by `bundle-run.sh`'s lists | A run with a second, headless player the windowed client draws; a run measures only if `bundle-run.sh` lists it. |
 
 What is missing, per criterion:
 
@@ -440,7 +440,7 @@ night. CI's scenarios draw in software (llvmpipe), so CI shows the check over Me
 driver is shown by the same check runs on the reference machine (`mise run deploy`).
 
 **Shots and frames.** The shot suite gains night viewpoints: open sky under the moon, a cave, and a watched player
-carrying a glowstick (`frames_watched`), then the flashlight. A night frame run (`scripts/night.sh`, on `frames_run`
+carrying a glowstick (`frames_seats`), then the flashlight. A night frame run (`scripts/night.sh`, on `frames_run`
 with a night content set, and listed among `bundle-run.sh`'s runs and measurements so the gate of `budget.sh` waits
 for and judges it as it does the standing frame run) measures the frame on the reference machine: the glowstick on
 the watched player, the own flashlight, the night sky.

@@ -102,7 +102,7 @@ Changes:
   changed slots copied; the fragment stages sample each slot's grid (the brighter of the front voxel and the blend; a
   coarse face its pooled cell) and combine sources channel by channel; actors drawn by their actor light and the
   grids, their shares as shading; `ActorLightContent`'s doc rewritten.
-- `scripts/`: a night shot run with a watched player carrying the glowstick (`frames_watched`).
+- `scripts/`: a night shot run with a watched player carrying the glowstick (`frames_seats`).
 - The demo: `client-manual.md` on the shelf says night falls about 11 minutes after the server starts and the
   glowstick is wielded from spawn.
 Holds: by day, a glowstick adds light only where it is brighter than the sky, channel by channel; actors in a cave are
