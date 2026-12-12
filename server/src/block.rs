@@ -334,12 +334,12 @@ mod tests {
     #[test]
     fn the_kits_slots_change_the_declared_bytes_by_a_byte_a_character_each_and_the_block_follows_them() {
         let plain = options(|_| {});
-        let base = mork_core::content::SharedContent::load(&mork_test_support::content::compiled("base"))
-            .expect("the base set's shared content loads");
-        let other = ServerOptions { spawn_kit: base.items().spawn_kit(), ..plain };
-        let more =
-            other.spawn_kit.slots().checked_sub(plain.spawn_kit.slots()).expect("the base set's kits are larger");
-        assert!(more > 0, "the base set's kits have more slots than the test set's");
+        // The test set's items with two more slots in a kit, whatever either set's game chooses.
+        let more = 2;
+        let mut items = test_shared().items().clone();
+        items.kit_slots += more;
+        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain };
+        let more = usize::from(more);
         let payload = test_shared().payload().len();
         let (plain_bytes, other_bytes) = (
             Block::bytes(&plain.content, &plain.spawn_kit, payload),

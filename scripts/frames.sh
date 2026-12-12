@@ -116,6 +116,9 @@ timing actors-pump [
 timing actors-script [
 timing ui [
 untimed gpu frames:'
+frames_exposure='beam-exposure all
+beam-exposure gpu-terrain
+beam-exposure gpu p99'
 # The timings taken only when there is work for them: a visit always has some, as the world is
 # meshed and the UI's script runs as it loads, but a measured window held on a still view may not.
 frames_reported_on_work='timing mesh-job [
@@ -312,15 +315,16 @@ frames_judge() {
     cat "$2"
     grep -E '^(display|window|actors|check): ' "$frames_client_log" || true
     grep -F -- "$frames_reported
-$frames_reported_on_work" "$frames_client_log" || true
+$frames_reported_on_work
+$frames_exposure" "$frames_client_log" || true
     echo "server:"
     grep -v '^listening ' "$run_dir/$1-server.log" || true
     budget_run_verdict "$1" "$2" "$frames_void_why" "$render_path"
     [ "$3" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$3"; }
-    frames_gates
+    frames_gates "$1"
 }
 
-# frames_gates: the gates frames_run's frames must pass once its verdict has not voided it; each that
+# frames_gates <name>: the gates frames_run's frames must pass once its verdict has not voided it; each that
 # does not fails the run (frames_fail): every line the run reports is there, its memory at exit as the
 # harness reads it, the GPU timed its frames, on a real display the frames came as their sync says, and
 # every viewpoint was shot while the session was held (frames_held).
@@ -329,6 +333,10 @@ frames_gates() {
     frames_wanted_all=$frames_reported
     [ "$frames_ticks" = window ] || frames_wanted_all="$frames_reported
 $frames_reported_on_work"
+    case "$1" in
+        frame-beam*) frames_wanted_all="$frames_wanted_all
+$frames_exposure" ;;
+    esac
     frames_old_ifs=$IFS
     IFS='
 '
@@ -374,7 +382,7 @@ $frames_reported_on_work"
 
 # frames_checked: fails, saying why, unless the light check judged every viewpoint the client of the last
 # frames_shoot shot, a shot without its counts having gone unjudged, and its viewpoints between them judged
-# some pixels of each kind frames_check_needs names (lit, carried, actors): a set made to show a carried
+# some pixels of each kind frames_check_needs names (lit, carried, beamed, coarse-beamed, actors): a set made to show a carried
 # light or an actor proves nothing of it when none of its judged pixels is one.
 frames_checked() {
     frames_shots=$(grep -c '^shot: viewpoint ' "$frames_client_log" || true)

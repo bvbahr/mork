@@ -18,6 +18,7 @@
 use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
+use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
@@ -35,14 +36,62 @@ pub const LEVEL_TOLERANCE: f32 = 0.02;
 /// a side's plane the eye is to see that side edge-on.
 pub const EDGE_MARGIN: f64 = 0.01;
 
+/// What an actor's fragment stage adds to its brightness, which marks the pixel a surface inside a
+/// voxel: the actor shader walks to the point it shows as it is, never nudged off a side as terrain's
+/// is, so the check judges it at that point.
+pub const ACTOR_SAMPLE: f32 = 2.0;
+
+/// What terrain's fragment stage adds to its brightness where the face is meshed coarse: a coarse
+/// face is drawn from the brightest of the cells it stands for, so it is judged by the brightest.
+pub const COARSE_SAMPLE: f32 = 4.0;
+
+/// What a pixel shows, as the mark added to its brightness says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Surface {
+    /// A fine face of terrain, lit from the voxel in front of it.
+    Fine,
+    /// A face of terrain meshed coarse, lit from the brightest cell on either side.
+    Coarse,
+    /// A surface inside an actor's voxel.
+    Actor,
+}
+
 /// One pixel of a check run's picture: the brightest channel of the light its colour is built
-/// from, before the shading by facing, linear, under the frame's light curve; and the point it
-/// shows, in metres from the eye.
+/// from, before the shading by facing, linear, under the frame's light curve, `ACTOR_SAMPLE` more
+/// for an actor's surface and `COARSE_SAMPLE` more for a coarse face; and the point it shows, in
+/// metres from the eye.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightSample {
     pub brightness: f32,
     pub seen: [f32; 3],
+}
+
+impl MorkLightSample {
+    fn surface(&self) -> Surface {
+        if self.brightness >= COARSE_SAMPLE {
+            Surface::Coarse
+        } else if self.brightness >= ACTOR_SAMPLE {
+            Surface::Actor
+        } else {
+            Surface::Fine
+        }
+    }
+
+    /// Whether the pixel shows an actor's surface.
+    fn is_actor(&self) -> bool {
+        self.surface() == Surface::Actor
+    }
+
+    /// The light's brightness, 0 to 1, whatever surface it is on.
+    fn light(&self) -> f32 {
+        self.brightness
+            - match self.surface() {
+                Surface::Fine => 0.0,
+                Surface::Coarse => COARSE_SAMPLE,
+                Surface::Actor => ACTOR_SAMPLE,
+            }
+    }
 }
 
 /// The frame a check run's picture was drawn from: where the eye was, and the view's
@@ -61,16 +110,21 @@ pub struct MorkLightFrame {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightCheck {
     pub settled: u8,
-    /// 1 when a carrier's box was not all held, so its light could not be found afresh and the
-    /// settled frame was not judged.
+    /// 1 when a carrier's or a beam's box was not all held, so its light could not be found afresh
+    /// and the settled frame was not judged.
     pub unheld_carrier: u8,
     /// Pixels judged, and of those, ones the sim lights, ones a carried light lights brighter than
-    /// the sky and the blocks do, and ones inside a voxel rather than on its side: actors' surfaces,
-    /// as terrain is drawn on voxels' sides only.
+    /// the sky and the blocks do, ones a beam lights brighter than all of those, and ones inside a
+    /// voxel rather than on its side: actors' surfaces, as terrain is drawn on voxels' sides only.
     pub judged: u32,
     pub lit: u32,
     pub carried: u32,
+    pub beamed: u32,
     pub actors: u32,
+    /// Of the judged, the pixels on a face meshed coarse, and of those the ones a beam lights
+    /// brighter than the rest.
+    pub coarse: u32,
+    pub coarse_beamed: u32,
     /// Pixels too near a voxel's edge to say which voxel they show, or showing none that is open.
     pub skipped: u32,
     /// Pixels in a chunk the client does not hold.
@@ -106,20 +160,32 @@ pub struct LightCheck<'a> {
     grids: &'a mut [u8],
     corners: &'a mut [VoxelPos],
     carriers: usize,
+    /// One beam's box, built afresh from the chunks held, and the levels the beams give each sample,
+    /// by sample, of the frame's.
+    box_words: &'a mut [u32],
+    beamed: &'a mut [BeamSides],
 }
+
+/// The level the beams give a point on a voxel's side when walked to from in front of the side, which
+/// is the eye's, and from behind it; both are the level at the point itself where it is on no side.
+type BeamSides = [u8; 2];
 
 impl<'a> LightCheck<'a> {
     pub fn in_arena(arena: &Arena<'a>, pixels: u32) -> Result<Self, Full> {
-        let Oracle { volume, actor_box, grids, corners } = Oracle::in_arena(arena)?;
+        let Oracle { volume, actor_box, grids, corners, box_words } = Oracle::in_arena(arena)?;
         let order = arena.slice(pixels as usize, Order::default())?;
-        Ok(Self { order, volume, actor_box, grids, corners, carriers: 0 })
+        let beamed = arena.slice(pixels as usize, [0; 2])?;
+        Ok(Self { order, volume, actor_box, grids, corners, carriers: 0, box_words, beamed })
     }
 
-    /// The bytes it takes of a block, at the block alignment: the oracle's, measured, and the order's
-    /// laid past them, counted rather than measured, as it grows with the picture.
+    /// The bytes it takes of a block, at the block alignment: the oracle's, measured, and what grows
+    /// with the picture laid past them, counted rather than measured.
     pub fn bytes(pixels: u32) -> usize {
         let oracle = Arena::measure(|arena| Oracle::in_arena(arena).map(drop)).expect("the heap makes any buffer");
-        oracle + (pixels as usize * size_of::<Order>()).next_multiple_of(BLOCK_ALIGNMENT)
+        let pixels = pixels as usize;
+        oracle
+            + (pixels * size_of::<Order>()).next_multiple_of(BLOCK_ALIGNMENT)
+            + (pixels * size_of::<BeamSides>()).next_multiple_of(BLOCK_ALIGNMENT)
     }
 
     /// The carried level at `v`: the brightest of the grids there.
@@ -143,6 +209,7 @@ struct Oracle<'a> {
     actor_box: ActorBox<Arena<'a>>,
     grids: &'a mut [u8],
     corners: &'a mut [VoxelPos],
+    box_words: &'a mut [u32],
 }
 
 impl<'a> Oracle<'a> {
@@ -152,6 +219,7 @@ impl<'a> Oracle<'a> {
             actor_box: ActorBox::made_in(arena)?,
             grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
             corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
+            box_words: arena.slice(BEAM_BOX_WORDS, 0)?,
         })
     }
 }
@@ -164,16 +232,57 @@ fn voxel_point(eye: &MorkPosition, seen: [f32; 3]) -> [f64; 3] {
     })
 }
 
+/// How far the shader nudges a point along its side's normal before it walks to it, in voxels
+/// (`client/src/beams.h`).
+const SIDE_NUDGE: f64 = 1.0 / 256.0;
+
+/// Which side of a voxel's plane the shader walks to a point on it from.
+#[derive(Clone, Copy)]
+enum Side {
+    /// The open voxel in front of it, the eye's.
+    Front,
+    /// The voxel behind it.
+    Behind,
+}
+
+/// `sample`'s point with each axis it is on a voxel's side along (within `EDGE_MARGIN`) moved to that
+/// side's plane and a `SIDE_NUDGE` into `side`: terrain's side is drawn lit by the beam as seen from
+/// the voxel in front of it (and, a coarse side, from behind it too), where an actor's surface is
+/// walked to as it is.
+fn nudged_into(eye: &MorkPosition, sample: &MorkLightSample, side: Side) -> [f32; 3] {
+    let seen = sample.seen;
+    if sample.is_actor() {
+        return seen;
+    }
+    let point = voxel_point(eye, seen);
+    let per_metre = f64::from(VOXELS_PER_METRE);
+    let toward_eye = match side {
+        Side::Front => -1.0,
+        Side::Behind => 1.0,
+    };
+    std::array::from_fn(|axis| {
+        let plane = point[axis].round();
+        if (point[axis] - plane).abs() >= EDGE_MARGIN {
+            return seen[axis];
+        }
+        let nudged = plane + toward_eye * SIDE_NUDGE * f64::from(seen[axis]).signum();
+        #[allow(clippy::cast_possible_truncation)] // a few metres from the eye
+        let moved = (f64::from(seen[axis]) + (nudged - point[axis]) / per_metre) as f32;
+        moved
+    })
+}
+
 /// The chunk whose neighbourhood a sample is judged in: a point within `EDGE_MARGIN` of a chunk's
 /// face lies on a side there, which shows the open voxel on the eye's side, so it is judged in the
 /// chunk on that side of the face, by the way the eye looks along that axis, never in the one behind
 /// it, which may not be held; at any angle, as a nudge along the ray would not be at a grazing one.
-fn front_chunk(eye: &MorkPosition, seen: [f32; 3]) -> [i32; 3] {
-    let point = voxel_point(eye, seen);
+/// An actor's surface is in the chunk its point is in.
+fn front_chunk(eye: &MorkPosition, sample: &MorkLightSample) -> [i32; 3] {
+    let (point, seen) = (voxel_point(eye, sample.seen), sample.seen);
     let edge = EDGE as f64;
     std::array::from_fn(|axis| {
         let face = (point[axis] / edge).round();
-        if (point[axis] - face * edge).abs() < EDGE_MARGIN {
+        if !sample.is_actor() && (point[axis] - face * edge).abs() < EDGE_MARGIN {
             face as i32 - i32::from(seen[axis] > 0.0)
         } else {
             (point[axis] / edge).floor() as i32
@@ -208,13 +317,14 @@ impl Replica {
         if self.ending || !self.settled() || frame.settle_epoch != self.settle_epoch {
             return Ok(MorkLightCheck::default());
         }
-        if !self.flood_carried(check) {
+        let carried = self.flood_carried(check);
+        if !carried || !self.light_beams(check, &frame.eye, samples)? {
             return Ok(MorkLightCheck { unheld_carrier: 1, ..MorkLightCheck::default() });
         }
         let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
         let order = &mut check.order[..samples.len()];
         for (index, (at, sample)) in order.iter_mut().zip(samples).enumerate() {
-            *at = Order { chunk: front_chunk(&frame.eye, sample.seen), index: index as u32 };
+            *at = Order { chunk: front_chunk(&frame.eye, sample), index: index as u32 };
         }
         order.sort_unstable_by_key(|order| order.chunk);
         let mut from = 0;
@@ -223,8 +333,8 @@ impl Replica {
             let to = from + check.order[from..samples.len()].iter().take_while(|order| order.chunk == chunk).count();
             if self.flood_neighbourhood(&mut check.volume, ChunkPos::new(chunk[0], chunk[1], chunk[2])) {
                 for at in from..to {
-                    let sample = samples[check.order[at].index as usize];
-                    judge(check, &mut out, &frame.eye, sample, sky, exponent);
+                    let index = check.order[at].index as usize;
+                    judge(check, &mut out, &frame.eye, samples[index], check.beamed[index], sky, exponent);
                 }
             } else {
                 out.outside += (to - from) as u32;
@@ -234,11 +344,10 @@ impl Replica {
         Ok(out)
     }
 
-    /// Whether `sample` is a pixel the check can read: a brightness of 0 to 1, a point within the
-    /// view distance of the eye's chunk, one chunk over for the held volume's centre lagging it.
+    /// Whether `sample` is a pixel the check can read: a light of 0 to 1, an actor's or not, a point
+    /// within the view distance of the eye's chunk, one chunk over for the held volume's centre lagging it.
     fn within_view(&self, eye: &MorkPosition, sample: &MorkLightSample) -> bool {
-        let brightness = sample.brightness;
-        if !(0.0..=1.0).contains(&brightness)
+        if !(0.0..=1.0).contains(&sample.light())
             || !sample.seen.iter().all(|d| d.is_finite() && d.abs() <= MAX_MOVE_METRES)
         {
             return false;
@@ -273,6 +382,41 @@ impl Replica {
         true
     }
 
+    /// Finds the level the beams give each of `samples`, seen from `eye`, afresh: each published
+    /// beam walked from its pose through a box built again from the chunks and tops held, never the
+    /// box the picture read. False when a beam's box is not all held; `BadSamples` when a sample's side
+    /// point, nudged off its plane, lies where the eye's position cannot move to (a sample at the edge of
+    /// what `within_view` allows).
+    fn light_beams(
+        &self,
+        check: &mut LightCheck,
+        eye: &MorkPosition,
+        samples: &[MorkLightSample],
+    ) -> Result<bool, BadSamples> {
+        let (table, width) = (self.api.table(), self.api.width());
+        let levels = &mut check.beamed[..samples.len()];
+        levels.fill([0; 2]);
+        for view in self.beams() {
+            let Some(job) = self.cone_job_for(view.slot as usize, view.held.centre, None) else { return Ok(false) };
+            let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
+            let mut writer = OpacityBoxWriter::begin(check.box_words, job.centre, tops);
+            for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+                let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
+                writer.lay(n, |index| width.block(bytes, index), table);
+            }
+            writer.finish();
+            let held = OpacityBox { words: check.box_words, centre: job.centre };
+            let beam = view.pose.beam;
+            for (levels, sample) in levels.iter_mut().zip(samples) {
+                for (level, side) in levels.iter_mut().zip([Side::Front, Side::Behind]) {
+                    let at = eye.moved(nudged_into(eye, sample, side)).ok_or(BadSamples)?;
+                    *level = (*level).max(held.light_at(&beam, beam.point(&at)));
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// Lays and floods the neighbourhood of the chunk at `pos` as held; false when the chunk is not
     /// held, or a column its light depends on has no tops yet.
     fn flood_neighbourhood<S: Store>(&self, volume: &mut LightVolume<S>, pos: ChunkPos) -> bool {
@@ -304,16 +448,18 @@ impl Replica {
 }
 
 /// Judges one pixel, `sample` seen from `eye`, against the sim's light where it is: on a voxel's
-/// side, the open voxel in front of it, or the dimmer of two open ones, as a coarse face is drawn
-/// from the brightest of the cells on both sides (`Mesher::mesh_coarse`); inside a voxel, as an
-/// actor's surface is, that voxel's. A side seen edge-on, its plane through the eye, is skipped: it
-/// has no area to draw, and the pixels a rasterizer still gives it carry its corners' values
-/// extrapolated, its point and its light alike, anywhere along its line.
+/// side, the open voxel in front of it, or, for a face meshed coarse, the brighter of the two open ones
+/// on either side, as it is drawn from the brightest of the cells on both sides (`Mesher::mesh_coarse`);
+/// each has the level the beams give it from its side. Inside a voxel, as an actor's surface is, that
+/// voxel's. A side seen edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
+/// rasterizer still gives it carry its corners' values extrapolated, its point and its light alike,
+/// anywhere along its line. `beam` is the levels the beams give the point from each side.
 fn judge(
     check: &LightCheck,
     out: &mut MorkLightCheck,
     eye: &MorkPosition,
     sample: MorkLightSample,
+    beam: BeamSides,
     sky: SkyLevels,
     exponent: f32,
 ) {
@@ -322,7 +468,8 @@ fn judge(
         let part = at - at.floor();
         part < EDGE_MARGIN || part > 1.0 - EDGE_MARGIN
     };
-    let on: [bool; 3] = point.map(near);
+    // An actor's surface is inside its voxel wherever its point lies: it is walked to as it is.
+    let on: [bool; 3] = if sample.is_actor() { [false; 3] } else { point.map(near) };
     let across = on.iter().filter(|&&on| on).count();
     let edge_on =
         (0..3).any(|axis| on[axis] && f64::from(sample.seen[axis]).abs() * f64::from(VOXELS_PER_METRE) < EDGE_MARGIN);
@@ -331,37 +478,48 @@ fn judge(
         return;
     }
     let inside = point.map(|at| at.floor() as i32);
-    let candidates: [Option<VoxelPos>; 2] = match on.iter().position(|&on| on) {
-        None => [Some(VoxelPos::new(inside[0], inside[1], inside[2])), None],
+    // Each voxel the point may show, the one in front first, with the level the beams give it: the
+    // walk to the point from the side the voxel is on.
+    let candidates: [Option<(VoxelPos, u8)>; 2] = match on.iter().position(|&on| on) {
+        None => [Some((VoxelPos::new(inside[0], inside[1], inside[2]), beam[0])), None],
         Some(axis) => {
             let plane = point[axis].round() as i32;
-            let side = |at: i32| {
+            let side = |at: i32, beam: u8| {
                 let mut voxel = inside;
                 voxel[axis] = at;
-                Some(VoxelPos::new(voxel[0], voxel[1], voxel[2]))
+                Some((VoxelPos::new(voxel[0], voxel[1], voxel[2]), beam))
             };
-            [side(plane - 1), side(plane)]
+            // The eye's side of the plane is the one in front: below it when the point is seen going up.
+            if sample.seen[axis] > 0.0 {
+                [side(plane - 1, beam[0]), side(plane, beam[1])]
+            } else {
+                [side(plane, beam[0]), side(plane - 1, beam[1])]
+            }
         }
     };
-    let sim = candidates
-        .into_iter()
-        .flatten()
-        .filter_map(|voxel| {
-            let v = check.volume.index_of(voxel)?;
-            let (light, carried) = (check.volume.light(v), check.carried(voxel));
-            let by_carried = carried > perceived(light, sky);
-            (!check.volume.opaque(v)).then(|| (perceived_with(light, sky, carried), voxel, by_carried))
-        })
-        .min_by_key(|(level, ..)| *level);
-    let Some((level, voxel, by_carried)) = sim else {
+    let coarse = sample.surface() == Surface::Coarse;
+    // A fine face is lit from the voxel in front of it alone; a coarse one is drawn from the brightest
+    // light that reaches the cells it stands for, so no darker than the brighter of the two sides.
+    let reads = if coarse { 2 } else { 1 };
+    let open = candidates.into_iter().take(reads).flatten().filter_map(|(voxel, beam)| {
+        let v = check.volume.index_of(voxel)?;
+        let (light, carried) = (check.volume.light(v), check.carried(voxel));
+        let by_carried = carried > perceived(light, sky);
+        let level = perceived_with(light, sky, carried);
+        (!check.volume.opaque(v)).then(|| (level.max(beam), voxel, by_carried, beam > level))
+    });
+    let Some((level, voxel, by_carried, by_beam)) = open.max_by_key(|(level, ..)| *level) else {
         out.skipped += 1;
         return;
     };
+    out.coarse += u32::from(coarse);
+    out.coarse_beamed += u32::from(coarse && by_beam);
     out.judged += 1;
     out.lit += u32::from(level > 0);
     out.carried += u32::from(by_carried);
-    out.actors += u32::from(across == 0);
-    let shortfall = f32::from(level) - drawn_level(sample.brightness, exponent);
+    out.beamed += u32::from(by_beam);
+    out.actors += u32::from(sample.is_actor());
+    let shortfall = f32::from(level) - drawn_level(sample.light(), exponent);
     if shortfall > LEVEL_TOLERANCE {
         out.darker += 1;
     }
@@ -385,7 +543,8 @@ mod tests {
             let eye = MorkPosition::of_voxel_centre([eye_x, 5, 5]);
             #[allow(clippy::cast_possible_truncation)] // near the eye
             let metres = |voxels: f64| (voxels / f64::from(VOXELS_PER_METRE)) as f32;
-            front_chunk(&eye, [metres(point_x - (f64::from(eye_x) + 0.5)), 0.0, metres(along_z)])[0]
+            let seen = [metres(point_x - (f64::from(eye_x) + 0.5)), 0.0, metres(along_z)];
+            front_chunk(&eye, &MorkLightSample { brightness: 0.5, seen })[0]
         };
         assert_eq!(seen_from(10, face + 0.004, 0.0), 0, "seen from below, past the face");
         assert_eq!(seen_from(10, face - 0.004, 0.0), 0);

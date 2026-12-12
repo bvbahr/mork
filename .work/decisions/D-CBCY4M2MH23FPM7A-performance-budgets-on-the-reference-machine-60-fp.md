@@ -14,6 +14,9 @@ refs:
   - server/tests/support/mod.rs#assert_tick_budget
   - server/src/residency.rs#wait_built
   - tools/harness/trials.json
+  - tools/harness/src/trial/plan.rs#parse_round
+  - tools/harness/src/trial/plan.rs#budget_for
+  - scripts/frame-players.sh
   - tools/harness/src/trial/logs.rs#own_first_frame
 ---
 
@@ -25,6 +28,7 @@ Every unit accounts for its performance (D-N7G7P7MV55V2NHX2) on the reference ma
 ## Decision
 The owner set the frame: rob1 holds 60 fps in play, with the world rendered at 1280x720 and scaled to the screen; the UI draws at native resolution. The rest follows from that frame and the 30 Hz sim:
 - Client frame, 16.7 ms: GPU at most 14 ms p99 (terrain and its shadows 7, actors 4, UI and post 1, the rest headroom); main-thread CPU at most 8 ms p99, with no single system over 3 ms in any frame, so meshing and streaming stay off the main thread.
+- Exception to 60 fps and those two GPU limits (owner, beam-limits, 2026-12-12): only the exact `frame-beams` run uses the terrain and whole-GPU p99 limits in its `trials.json` round. Each must hold independently in at least three of four distinct valid visits of the same build and workload. Every other scene, including the own beam and the separate coarse experiment, keeps the ordinary targets. Revisit when the beam traversal, coarse terrain workload or reference machine changes.
 - View distance, set by the owner (2026-12-04): 128 m horizontally and 48 m vertically on rob1, far terrain coarsened; every budget here is measured at that view distance.
 - Players: a server is sized for 8 and tested with 2 (owner, 2026-12-04).
 - Server tick, 33.3 ms at 30 Hz: at most 8 ms p99 under the milestone's own load, a quarter, so the single-player server's process (D-B55FU43Y54ZJ5EEM) and later hordes fit beside the client (B-5PIZLSVGDH6XIX45). A tick full of edits is still a tick, held to the same 8 ms (`desk.full_tick.cpu`, an edit's mean CPU times the edits a tick takes). World generation's work, which the sim waits on when a load falls due, at most 8 ms p99 (`world.generation`). Owner, 2026-12-11, scenario-budgets sheet.
@@ -35,6 +39,8 @@ Each is measured on the reference machine by the standing frame scenario and the
 
 ## Why
 60 fps on the 60 Hz screen is what "smooth on the reference machine" means for a first-person game. 720p keeps the measured fill cost and treats a 2013 GPU as the floor, not the showcase. The splits leave headroom because a budget fully spent on rob1 hitches on its worst frame. The server gets a quarter of its tick because hordes and the single-player server's process grow into the rest.
+
+The owner accepted missed refreshes with eight flashlights to keep every beam and its exact wall test. Exposure varies during loading and play: the round covers both eight-listed tails observed in the approval runs without treating the slowest visit as typical. It guarantees neither a display rate nor a worst-case bound.
 
 ## Consequences
 The sim thread's CPU time leaves out the sim's own waits, so the measured run judges them apart from it, each held to none (owner, 2026-12-08, overarching-4 sheet, tick-wait-bound = judge-overruns; `tools/harness/trials.json`): a wait for a chunk load the generation threads have not finished when it falls due (`wait_built`, D-EPAZAW7B2F6GAWUE), counted by `load_overruns`, and a tick skipped, counted by `missed_ticks`. The pump's and the actors' pump's CPU likewise leave out the API thread's waits for the pool's locks (`core/src/workers.rs#Pool`), which nothing holds apart yet (B-JYU2O6CFKXEM5CLF measures them); the frame interval alone shows them. The desk never makes the sim wait (`Desk::serve` takes it with a `try_lock` and replies under that hold); the generation queue's lock when it sends a load has no bound of its own and is caught by `missed_ticks` only when a tick ends a whole period late. Both counters are `world` figures judged on the reference machine, not suite assertions (D-XZPKTZAKR3B25SHE), as both are wall time by nature; the suite holds only the tick's CPU p99, to the tick's period (`server/tests/support/mod.rs#assert_tick_budget`). Terrain held its 7 ms at the 128 m view distance on rob1's Radeon, 4.8 to 5.5 ms p99 from every viewpoint the frame scenario flies, through coarse far meshes and runs that face away (D-ZNEPML7YU2PGJMU4); its cost followed the pages drawn when it was measured, before the client drew runs (L-GD2FKL5WRNUN7H5R). Remeshing left the main thread with the worker job (D-F63WDL4UOI764WSK). The framed Radeon crowd at 300 spawns exceeded 4 ms (actors and upload 4.571 ms, U-25AUAKLX5ZM3LGZ3), so horde still has draw cost to close (B-H4A3HQP4RZLBSDJG), not a miss at the working 128 (D-NDLPFZEBKPAENHEZ); shared-world draws up to nine dolls (about 1 ms estimated; measured at slice/avatar's eight-player run). Posing in the client (B-3FGUTOQCAHMLI2S6) and the UI script's p99 (B-XEFJO63PLFZXO4AF) fit the CPU budget today but are watched. The bandwidth numbers are a placeholder until they are set from a stated target connection (B-2A7BOWBMRMBGMAOP); the join numbers hold until a measurement on the reference machine shows one wrong, and a slice that finds one wrong proposes a change here rather than living over it.

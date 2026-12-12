@@ -139,6 +139,8 @@ pub(super) struct LightSlot {
 /// The light slots' share of the replica, beside its tables.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Lights {
+    /// The client's player, whose beam takes precedence over other actors' beams.
+    pub(super) own: u32,
     /// Actors of the frame being read that are yet to come.
     expecting: u8,
     /// Actors of the frame being read that found no slot free when told of: they take the slots of
@@ -320,7 +322,8 @@ fn box_chunks(body: Body) -> (ChunkPos, ChunkPos) {
 
 impl Replica {
     /// A frame of `count` actors begins; they follow one by one (`light_actor`).
-    pub fn light_frame(&mut self, count: u8) {
+    pub fn light_frame(&mut self, count: u8, own: u32) {
+        self.lights.own = own;
         self.lights.expecting = count;
         // A frame cut short by a lost datagram never ended: who waited in it is told of again.
         self.lights.waiting = [None; LIGHT_SLOTS as usize];

@@ -235,12 +235,13 @@ static const char *const TERRAIN_FS =
     "  return brightest;\n"
     "}\n"
     "void main() {\n"
+    "  int coarse = int(v_block >> 16);\n"
     "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
     "  float most = 0.0;\n"
     "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
     "  if (beam_count.x > 0) {\n"
-    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), curve, tint, most));\n"
+    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), coarse > 0, curve, tint, most));\n"
     "  }\n"
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
@@ -259,7 +260,7 @@ static const char *const TERRAIN_FS =
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen), level, v_light.x, length(v_seen)), 1.0);\n"
+    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */
@@ -284,7 +285,7 @@ static sg_pipeline make_pipeline(LightCheckShading check)
     if (source == nullptr) {
         return (sg_pipeline){};
     }
-    sg_shader shader = sg_make_shader(&(sg_shader_desc){
+    sg_shader_desc description = {
         .vertex_func.source = TERRAIN_VS,
         .fragment_func.source = source,
         .uniform_blocks[0] = {
@@ -336,7 +337,8 @@ static sg_pipeline make_pipeline(LightCheckShading check)
             },
         },
         .label = "terrain shader",
-    });
+    };
+    sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
        one depth, and its own faces never overlap at one. */
     return sg_make_pipeline(&(sg_pipeline_desc){

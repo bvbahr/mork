@@ -52,12 +52,20 @@ typedef enum {
 typedef struct GpuTimes {
     uint64_t ns[GPU_SPANS];
     bool timed[GPU_SPANS];
+    /* The number of the frame these times are of (gpu_timer_frame), which a result that comes late is
+       told by: it is not the frame that reads it. */
+    uint64_t frame;
 } GpuTimes;
 
 /* Bracket a frame's GPU work, its spans all inside. Begin stores in `times`, and returns true, the
    GPU times of the frame that last used this slot of the ring, when its results have come in. */
 bool gpu_timer_begin(GpuTimes *times);
 void gpu_timer_end(void);
+/* The number of the frame last begun, from 1, counting every frame gpu_timer_begin was called for, the
+   untimed first included, and not restarted by gpu_timer_restart; 0 before the first, or with no timer.
+   What ties something else counted in a frame to that frame's times, which arrive GPU_TIMER_RING frames
+   later. */
+uint64_t gpu_timer_frame(void);
 /* Bracket a span inside the frame, once a frame at most; outside a timed frame they do nothing. */
 void gpu_span_begin(GpuSpan span);
 void gpu_span_end(GpuSpan span);

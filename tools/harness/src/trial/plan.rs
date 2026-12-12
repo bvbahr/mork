@@ -188,6 +188,16 @@ pub struct Trial {
     pub limits: Vec<Limit>,
 }
 
+/// A manual round of distinct valid visits of one build and workload. Each KPI must pass
+/// independently. Its limits replace only the corresponding global limits for this exact run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Round {
+    pub name: String,
+    pub valid_visits: u64,
+    pub passes_per_kpi: u64,
+    pub budgets: Vec<Budget>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     /// A rung run whose process tree passes this share of the memory available as it starts is ended
@@ -195,6 +205,7 @@ pub struct Plan {
     pub memory_cap_percent: u64,
     pub budgets: Vec<Budget>,
     pub trials: Vec<Trial>,
+    pub rounds: Vec<Round>,
     /// The budgets that judge each part of the measured scenarios, by their KPIs.
     pub scenarios: Vec<(Part, Vec<String>)>,
 }
@@ -233,7 +244,7 @@ impl Plan {
     /// as content is at load (PILLARS.md).
     pub fn parse(read: &str) -> Result<Self, Exit> {
         let json: Value = serde_json::from_str(read).map_err(|error| bad(format!("is not JSON: {error}")))?;
-        fields(&json, "the file", &["schema", "memory_cap_percent", "budgets", "trials", "scenarios"])?;
+        fields(&json, "the file", &["schema", "memory_cap_percent", "budgets", "trials", "scenarios", "rounds"])?;
         if json["schema"] != 1 {
             return Err(bad("is not of schema 1"));
         }
@@ -253,7 +264,13 @@ impl Plan {
             return Err(bad(format!("gives budget {} twice", twice.1.kpi)));
         }
         let trials = json["trials"].as_object().ok_or_else(|| bad("trials is not an object"))?;
-        let mut plan = Self { memory_cap_percent, budgets, trials: Vec::new(), scenarios: Vec::new() };
+        let mut plan =
+            Self { memory_cap_percent, budgets, trials: Vec::new(), scenarios: Vec::new(), rounds: Vec::new() };
+        if let Some(rounds) = json.get("rounds") {
+            for (name, round) in fields(rounds, "rounds", &["frame-beams"])? {
+                plan.rounds.push(plan.parse_round(name, round)?);
+            }
+        }
         for (name, trial) in trials {
             let trial = plan.parse_trial(Kind::parse(name)?, trial)?;
             plan.trials.push(trial);
@@ -315,6 +332,28 @@ impl Plan {
             figures,
             each_phase,
         })
+    }
+
+    fn parse_round(&self, name: &str, round: &Value) -> Result<Round, Exit> {
+        fields(round, name, &["valid_visits", "passes_per_kpi", "limits_us"])?;
+        let valid_visits = count(&round["valid_visits"], "valid_visits")?;
+        let passes_per_kpi = count(&round["passes_per_kpi"], "passes_per_kpi")?;
+        if (passes_per_kpi, valid_visits) != (3, 4) {
+            return Err(bad(format!("round {name} requires three passes per KPI in four valid visits")));
+        }
+        let kpis = ["gpu-terrain.p99", "gpu.p99"];
+        let limits = &round["limits_us"];
+        fields(limits, "limits_us", &kpis)?;
+        let mut budgets = Vec::new();
+        for kpi in kpis {
+            let base = self.budget_of(kpi).ok_or_else(|| bad(format!("round {name} has no base budget for {kpi}")))?;
+            let limit = count(&limits[kpi], &format!("round {name}'s {kpi} limit"))?;
+            if limit == 0 {
+                return Err(bad(format!("round {name}'s {kpi} limit must be positive")));
+            }
+            budgets.push(Budget { limit, ..base.clone() });
+        }
+        Ok(Round { name: name.to_owned(), valid_visits, passes_per_kpi, budgets })
     }
 
     /// Each part of the measured scenarios and the budgets that judge it: the world scenario by
@@ -408,7 +447,13 @@ impl Plan {
     }
 
     pub fn budget_of(&self, kpi: &str) -> Option<&Budget> {
-        self.budgets.iter().find(|budget| budget.kpi == kpi)
+        self.budget_for(None, kpi)
+    }
+
+    /// Trials and shared scenarios have no round, even when they use the same content set.
+    pub fn budget_for(&self, round: Option<&str>, kpi: &str) -> Option<&Budget> {
+        let overrides = self.rounds.iter().find(|entry| Some(entry.name.as_str()) == round);
+        overrides.into_iter().flat_map(|entry| &entry.budgets).chain(&self.budgets).find(|budget| budget.kpi == kpi)
     }
 
     pub fn trial(&self, kind: Kind) -> Result<&Trial, Exit> {
@@ -443,6 +488,37 @@ mod tests {
         for budget in &plan.budgets {
             let cites = if budget.kpi == "world.edit_drawn" { "D-RST3TMLDWCF77PJZ" } else { "D-CBCY4M2MH23FPM7A" };
             assert_eq!(budget.cites, cites, "{} cites the record that sets it", budget.kpi);
+        }
+    }
+
+    #[test]
+    fn only_the_exact_beams_round_has_its_own_gpu_limits() {
+        let plan = checkout_plan();
+        let limits = |name| ["gpu-terrain.p99", "gpu.p99"].map(|kpi| plan.budget_for(Some(name), kpi).unwrap().limit);
+        assert_eq!(limits("frame-beams"), [24000, 27000]);
+        for name in ["frame-beam", "frame-beams-coarse", "frame-beams-probe", "frame-eyes", "other"] {
+            assert_eq!(limits(name), [7000, 14000], "{name}");
+        }
+        assert_eq!(plan.budget_of("gpu.p99").unwrap().limit, 14000);
+    }
+
+    #[test]
+    fn a_misspelt_round_a_different_visit_rule_or_invalid_limits_are_refused() {
+        let mut json: Value = serde_json::from_str(include_str!("../../trials.json")).unwrap();
+        let round = json["rounds"]["frame-beams"].clone();
+        json["rounds"]["frame-beems"] = round.clone();
+        assert!(Plan::parse(&json.to_string()).is_err());
+        for field in ["valid_visits", "passes_per_kpi", "limits_us"] {
+            json["rounds"] = serde_json::json!({"frame-beams": round});
+            json["rounds"]["frame-beams"][field] = 2.into();
+            assert!(Plan::parse(&json.to_string()).is_err(), "{field}");
+        }
+        for kpi in ["gpu-terrain.p99", "gpu.p99"] {
+            for invalid in [0.into(), (-1).into(), 1.5.into(), "1".into(), Value::Null] {
+                json["rounds"] = serde_json::json!({"frame-beams": round});
+                json["rounds"]["frame-beams"]["limits_us"][kpi] = invalid;
+                assert!(Plan::parse(&json.to_string()).is_err(), "{kpi}");
+            }
         }
     }
 
