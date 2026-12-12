@@ -45,10 +45,11 @@ Step 1's unguarded bound rules out 37–49% of remote fine walks in slow frames 
 with coarse from 8 m; the largest aggregate slow-group CPU rejection ratio is about 2.6% (0.17/6.54), not a
 per-frame maximum. All terrain walks there were fine. Step 2 built the shader skip only.
 
-The ordinary round below rules out this skip as a solution. It failed both shares in every many-beam run and
-lost the own-beam terrain pass (3/4 to 0/4). The many-beam miss remains open; return the numbers to the lead
-before any further design. Get a scene that actually walks coarse faces before pricing the second walk. Investigate
-the earlier near-meshed misses; none recurred in this round. No merge until the miss is resolved and CI passes.
+Walk-all restored: the skip failed both shares in every many-beam run and lost the own-beam terrain pass
+(3/4 to 0/4). Measure the optimistic saving from omitting remote traversal alone on `frame-beams`, retaining
+own occlusion, all candidate tests and lighting. Diagnostic only: a deliberately wrong picture. Get a scene
+that actually walks coarse faces before pricing the second walk. Investigate the earlier near-meshed misses;
+none recurred in the skip round. No merge until the miss is resolved and CI passes.
 
 The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
 7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
@@ -60,6 +61,16 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Walk-all restored, 2026-12-12
+
+Linked the clean 5dd4449d13 baseline's `beams.o` (renamed entry point) beside the restored identity build's
+object and called both shader builders with the count probe off: all 5,969 bytes of generated beam GLSL matched
+both ordinary and replay paths. The surrounding actor, terrain, carried and light-check shader literals matched
+in the objects too. Same-frame software replay using that verified reference, not separate live visits:
+`glow-beam`, `glow-beam-own`, `glow-beam-coarse`, both viewpoints, original, four colours, eight and full
+capacity, 24 byte-identical pairs. All six originals 0 darker, coarse-beamed 650 and 33,395 on the last set.
+17 cone tests and 1,508 Linux checks passed. Build-host scratch `U-5DSCAMANDQYKV3QI-walk-*`.
+
 ### Step 2: ordinary comparison, reference machine, 2026-12-12
 
 `mise run deploy U-5DSCAMANDQYKV3QI <run>`, A 5dd4449d13 walk-all, B cc921c2de7 skip, no probe or replay.
@@ -589,6 +600,10 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
   cases still fail both shares; the skip also lost the own-beam terrain pass. Coarse-walk cost and the earlier
   near-meshed misses remain open; no CPU cull built, no isolated selection or per-walk cost inferred.
+- [ ] learning: on radeonsi even the one-beam workload paid 1.797 ms more terrain mean with the selector.
+  A dynamically indexed per-fragment array (31 strength pairs) can raise register pressure or spill even when
+  no ranking is useful. Neither registers nor scratch were measured; extra instructions and control flow also
+  changed. Counted skippable walks alone do not predict a speedup.
 - [ ] learning: the eight-seat workload is not shader capacity (31 slots), and even an eight-seat run can have
   no eight-beam draws. Published/listed counts do not measure overlap or per-fragment walks.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
@@ -602,8 +617,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
   after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
   is rejected first), so they compare two shader variants; compare builds only within one interleaved round.
-- [ ] decision: coarse terrain's distance, for the owner (the sheet answered visual-ab; the shots are on the shelf,
-  `/opt/coding/share/mork/beam-coarse/`, awaiting the look): the figures are in Evidence; `[32, 64]` instead of
+- [x] decision: coarse terrain's distance stays at 48 m (owner, keep-48; the shots are on the shelf,
+  `/opt/coding/share/mork/beam-coarse/`): the figures are in Evidence; `[32, 64]` instead of
   `[48, 96]` moves both thresholds and took about 0.4 to 0.5 ms of terrain mean (cases not interleaved) and nothing of
   the beam's coarse faces, which only a boundary within about 20 m of a carrier reaches. The distance is named in
   D-CBCY4M2MH23FPM7A (every budget measured at the 128 m by 48 m view distance, far terrain coarsened) and
@@ -668,3 +683,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 step 2 review: independent occluders at eight and full shader capacity, guard limits and exposure gate scope checked before timing.
 - 2026-12-12 owner: coarse-look keep-48 (beam-coarse/beam-coarse.ask.json).
 - 2026-12-12 ordinary comparison: all 24 valid; skip fails both many-beam shares and own terrain.
+- 2026-12-12 restored walk-all, dropping the selector and its Rust model, retaining exposure and same-frame fixtures.

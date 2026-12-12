@@ -58,7 +58,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float sky_level = sky_lit(sky_light_level);\n"                                                                  \
     "  vec3 tint = vec3(0.0);\n"                                                                                       \
     "  float most = 0.0;\n"                                                                                            \
-    "  float level = 0.0;\n"                                                                   \
+    "  float level = max(sky_level, block_level);\n"                                                                   \
     "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
     "  float run = 0.0;\n"                                                                                             \
     "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
@@ -79,9 +79,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
     "  if (beam_count.x > 0) {\n"                                                                                      \
-    "    level = beam_light(p, vec3(0.0), false, curve, level, tint, most);\n"                                           \
+    "    level = max(level, beam_light(p, vec3(0.0), false, curve, tint, most));\n"                                           \
     "  }\n"                                                                                                            \
-    "  level = max(level, max(sky_level, block_level));\n"                                                              \
     "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                 \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \

@@ -20,7 +20,7 @@
 #define BEAM_PROBE_VALUE(x) BEAM_PROBE_TEXT(x)
 
 /* Intercept the walk at beam_at's call, after the cone and range test, taking its exact pre-walk level.
-   BEAMS_GLSL_ALL marks the point before each evaluation, even when only the back passes those tests.
+   BEAMS_GLSL_LIGHT marks the point before each evaluation, even when only the back passes those tests.
    Neither fragment stage discards or writes depth; test depth before the atomics count the fragment. */
 #define BEAM_PROBE_GLSL_WALK                                                                                           \
     "layout(early_fragment_tests) in;\n"                                                                               \
@@ -43,8 +43,10 @@
     "#define beam_clear(i, point) probe_walk(i, point, level)\n"                                                       \
     "#define beam_light beam_light_plain\n"
 
-/* The unsorted reference runs first. Count the opportunity in strongest-bound order, without the
-   shipping skip's numerical guard. The probe's first word is the own slot plus one, or zero for none. */
+/* The shipped light runs first. Count in the order the cull would walk: strongest bound first, taking the
+   actual result into each running maximum. At entry the tint calls in the remainder of either shader have
+   seen only carried lights, one call per colour run. Capture their level there too: the actor's `level`
+   already includes sky and block light. The probe's first word is the own slot plus one, or zero for none. */
 #define BEAM_PROBE_GLSL_LIGHT                                                                                          \
     "#undef beam_clear\n"                                                                                              \
     "#undef beam_light\n"                                                                                              \
@@ -55,8 +57,12 @@
     "int probe_counter(uint kind, int counter) {\n"                                                                    \
     "  return " BEAM_PROBE_VALUE(BEAM_PROBE_COUNTER_AT(int(kind), counter)) ";\n"                                      \
     "}\n"                                                                                                              \
-    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, float carried,\n"                                   \
-    "                 inout vec3 tint, inout float most) {\n"            \
+    "float probe_carried = 0.0;\n"                                                                                     \
+    "void probe_tint(inout vec3 tint, inout float most, vec4 curve, float level, vec3 colour) {\n"                     \
+    "  probe_carried = max(probe_carried, level);\n"                                                                   \
+    "  carried_tint(tint, most, curve, level, colour);\n"                                                              \
+    "}\n"                                                                                                              \
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {\n"            \
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
     "    probe_bound[i] = 0.0;\n"                                                                                      \
     "    probe_actual[i] = 0.0;\n"                                                                                     \
@@ -64,8 +70,8 @@
     "  }\n"                                                                                                            \
     "  vec3 run_tint = tint;\n"                                                                                        \
     "  float run_most = most;\n"                                                                                       \
-    "  float run_level = carried;\n"                                                                                    \
-    "  float result = beam_light_plain(p, normal, coarse, curve, carried, tint, most);\n"                                       \
+    "  float run_level = probe_carried;\n"                                                                             \
+    "  float result = beam_light_plain(p, normal, coarse, curve, tint, most);\n"                                       \
     "  uint kind = normal == vec3(0.0) ? " BEAM_PROBE_VALUE(BEAM_PROBE_ACTOR) "u : (coarse ? "                         \
     BEAM_PROBE_VALUE(BEAM_PROBE_COARSE) "u : " BEAM_PROBE_VALUE(BEAM_PROBE_FINE) "u);\n"                               \
     "  uint own = probe[0];\n"                                                                                         \
@@ -136,7 +142,8 @@
     "  }\n"                                                                                                            \
     "  atomicAdd(probe[probe_counter(kind, " BEAM_PROBE_VALUE(BEAM_PROBE_FRAGMENTS) ")], 1u);\n"                       \
     "  return result;\n"                                                                                               \
-    "}\n"
+    "}\n"                                                                                                              \
+    "#define carried_tint probe_tint\n"
 
 /* Adds the counters' view to a fragment stage's description at view slot `view`, when the probe is asked for. */
 void beam_probe_declare(sg_shader_desc *description, int view);

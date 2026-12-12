@@ -82,13 +82,13 @@ slow and fast, so that the counts of slow frames can be set against the fast one
 The runs are the round's: interleaved, valid runs only (a failed gate excluded and reported). The counts decide which
 opportunity, if either, is worth building and timing as step 2.
 
-#### Step 2: the exact cull
+#### Step 2: the exact cull (experiment at cc921c2de7, removed)
 
 The aim is a picture identical to the one drawn without it, not within a tolerance. The maxima argument assumes
 consistent arithmetic. The relative guard favours walking near ties but does not prove a bound on rounding across
 compiled shader paths. Same-frame replay tests byte identity on the renderer and scenes used, not universally.
 
-Step 1 did not justify the CPU cull. Only the shader skips a walk. Its bound per fragment and beam:
+Step 1 did not justify the CPU cull. Only the experimental shader skipped a walk. Its bound per fragment and beam:
 
 - The strength before any walk: the shader's `beam_strength` level, `beam_eye.w * (1 - apart / range) * fade`, where `fade`
   includes the soft cone edge (0.06 in cosine, `BEAM_EDGE_COSINE`), not the sim's hard cone: a hard cone would remove
@@ -98,7 +98,7 @@ Step 1 did not justify the CPU cull. Only the shader skips a walk. Its bound per
 - `BEAMS_GLSL_SKIP` saves both pre-walk strengths per slot and selects the largest remaining bound first, ties
   in list order. It feeds those same strengths into the result where clear, guarding close comparisons in favour
   of walking and testing both encodings rather than assuming rounding preserves their order. The probe counts
-  unguarded opportunities, not how many the shipping path takes. Fog is no cutoff: lighting precedes fog.
+  unguarded opportunities, not how many the experiment took. Fog is no cutoff: lighting precedes fog.
 - The invariant the shader must keep is on three maxima that the fragment's result is built from: the level
   (`brightest`, the largest beam level), the encoded strength (`most`, the largest `pow(brightness(level), 1/GAMMA)`)
   and the tint (`tint`, the channel-wise largest of `colour * encoded`). A beam may be skipped only if it cannot raise
@@ -118,7 +118,8 @@ wall, a beam out of view whose cone reaches into it, an actor and terrain alike;
 (`shader_clear` and `shader_beam_light` in `core/src/world/cone/tests.rs`) gets the cull and is held to the uncropped
 transcription over generated beams and faces. The GPU replay adds overlapping colours and independent synthetic
 walls both at the eight-seat workload size and at the shader's full `MORK_LIGHT_SLOTS` capacity. It compares the
-whole picture; it does not trace which individual rays hit each boundary.
+whole picture; it does not trace which individual rays hit each boundary. After dropping the selector the
+replay compares walk-all with itself; a future candidate must keep the reference pipeline on walk-all.
 
 #### The lit mask: exploratory, not an approved fallback
 
