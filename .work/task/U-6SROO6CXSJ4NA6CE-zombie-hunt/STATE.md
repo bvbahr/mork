@@ -25,7 +25,7 @@ Steps 1–3 merged on main (`5dd55a9c`): `core/src/world/perception.rs`, `core/s
 Static allocation (D-PSG42SGCEEZ762OS): all tables sized from capacities in `Block::allocate` and counted in `heap_bytes` / `block::tests`. No allocation on the tick path. No new server added (`server/tests/servers.txt`).
 
 ## Next
-Ready for lead review, CI dispatch, and measured `scenario-world` deploy on the reference machine.
+Fix on main before close: the measured scenario-world run aborted (reference machine, main 6d4421be, exit 134, 'hunter kind' at server/tests/support/world.rs:476 and world.rs:1085's lay_spawn_fixture): the scenario runs on the base content, which has mork.bestiary:zombie_1 but no mork.test:hunter. Take the hunting kind from the content the scenario runs on (a kind with sight and hunt), not by the test set's name; run scenario::world on base locally (MORK_CONTENT) to prove it; then the lead's measured run, harvest (perf note, the jobs-drain learning, the reviewer's mobs.rs backlog) and close. Logs: /scratch/agent1/mork/110e7de7b286/deploy/U-45X757YODQ7ARBVM-6d4421bec3/scenario-world/.
 
 ## Evidence
 - Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, all suites green.
@@ -63,3 +63,4 @@ Ready for lead review, CI dispatch, and measured `scenario-world` deploy on the 
 - 2026-12-12 review fix 3 (verify follow-up): exposed `mork_server::LAST_SEEN_ARRIVAL_M` and tightened `allocation.rs#exercise_hunt_lifecycle` to record tick-qualified `last_seen` (last `Seen` tick) and `h_lost` (first `Hidden` tick) more than reach apart, proving post-loss movement, arrival within `LAST_SEEN_ARRIVAL_M` before give-up, and standing still through give-up with 0 sim/gen allocations
 - 2026-12-12 review fix 3 (verify follow-up 2): required exact actors frame for `t_last_seen` and adjacent `t_lost == t_last_seen + 1` `Seen`→`Hidden` transition in `allocation.rs#hide_behind_corner` (clearing the southern corner wall after sealing `c0` so straight-line steering to `last_seen` cannot snag), and computed give-up deadline as `t_last_seen + give_up_ticks` in `assert_last_seen_arrival_and_stand`
 - 2026-12-12 merged to main 6d4421be (CI 48916209041 linux and windows; suite at the merge 97 s of 151, 907 Rust tests); measured scenario-world run queued
+- 2026-12-12 measured scenario-world aborted on the base content (mork.test:hunter missing); fix queued for the next free slot
