@@ -17,7 +17,7 @@
 /* The storage buffer's binding in the terrain's fragment stage, past the carried lights'. */
 #define BEAMS_BINDING 4
 
-/* The frame's beams as the fragment stage takes them: one uniform block, laid out as BEAMS_GLSL_HEAD
+/* The frame's beams as the fragment stage takes them: one uniform block, laid out as BEAMS_GLSL_DECLS
    declares it. Each beam is counted in the frame of its eye's chunk, as the sim's is, so that the
    walk's crossing times are the sim's; a fragment is moved into that frame by `frame`. */
 typedef struct BeamUniforms {
@@ -50,11 +50,13 @@ typedef struct BeamUniforms {
 /* The boxes' storage and the frame's beams, and how a fragment walks them; after CARRIED_GLSL, whose
    `carried_tint` it uses. `beam_clear` is the sim's walk (`OpacityBox::walk`): from the eye's voxel,
    a step a face the segment to the point crosses, the crossing times computed afresh from the voxel,
-   a tie stepping the highest axis first, and a clear 4-voxel block (or, in the lean variant, a clear
-   2-voxel sub-block inside an occupied 4-voxel block) crossed in one move to the voxel where the walk
-   leaves it. Its times are `precise`, so that no multiply and add are fused into a time the sim's
-   would not give. Split into parts joined at init (`beams_shader`), as C bounds the length of one
-   string literal. */
+   a tie stepping the highest axis first, and a clear 4-voxel block, or a clear 2-voxel sub-block
+   inside an occupied one, crossed in one move to the voxel where the walk leaves it. Its times are
+   `precise`, so that no multiply and add are fused into a time the sim's would not give. The walk
+   keeps few values live across its loop, as its cost is the fragment stage's: its position and steps
+   left packed a byte an axis, no dynamic indexing of a vector, the box's bounds checked once before
+   the loop, and a voxel's bit read from the word that holds its 2-voxel sub-block. Split into parts
+   joined at init (`beams_shader`), as C bounds the length of one string literal. */
 #define BEAMS_GLSL_DECLS                                                                                               \
     "const int BEAM_SIDE = " BEAMS_VALUE(MORK_BEAM_BOX_SIDE) ";\n"                                                     \
     "const int BEAM_BLOCK = " BEAMS_VALUE(MORK_BEAM_BLOCK) ";\n"                                                       \
@@ -71,125 +73,7 @@ typedef struct BeamUniforms {
     "bool beam_bit(uint at) {\n"                                                                                       \
     "  return (beams[at >> 5] >> (at & 31u) & 1u) != 0u;\n"                                                            \
     "}\n"
-#define BEAMS_GLSL_DEFAULT_HELPERS                                                                                     \
-    "float beam_time(vec3 eye, vec3 per_unit, ivec3 sign_of, int axis, int at) {\n"                                    \
-    "  precise float face = float(at + (sign_of[axis] > 0 ? 1 : 0));\n"                                                \
-    "  precise float time = (face - eye[axis]) * per_unit[axis];\n"                                                    \
-    "  return time;\n"                                                                                                 \
-    "}\n"                                                                                                              \
-    "bool beam_earlier(float a, int a_axis, float b, int b_axis) {\n"                                                  \
-    "  return a < b || (a == b && a_axis > b_axis);\n"                                                                 \
-    "}\n"
-#define BEAMS_GLSL_CLEAR                                                                                               \
-    "bool beam_clear(int i, vec3 eye, vec3 point) {\n"                                                                 \
-    "  ivec3 voxel = ivec3(floor(eye));\n"                                                                             \
-    "  precise vec3 per_unit = vec3(0.0);\n"                                                                           \
-    "  ivec3 sign_of = ivec3(0), left = ivec3(0);\n"                                                                   \
-    "  for (int axis = 0; axis < 3; axis++) {\n"                                                                       \
-    "    precise float delta = point[axis] - eye[axis];\n"                                                             \
-    "    per_unit[axis] = 1.0 / delta;\n"                                                                              \
-    "    if (delta > 0.0) {\n"                                                                                         \
-    "      sign_of[axis] = 1;\n"                                                                                       \
-    "      left[axis] = max(0, int(ceil(point[axis])) - 1 - voxel[axis]);\n"                                           \
-    "    } else if (delta < 0.0) {\n"                                                                                  \
-    "      sign_of[axis] = -1;\n"                                                                                      \
-    "      left[axis] = max(0, voxel[axis] - int(floor(point[axis])));\n"                                              \
-    "    }\n"                                                                                                          \
-    "  }\n"                                                                                                            \
-    "  uint base = uint(beam_frame[i].w) * BEAM_WORDS;\n"                                                              \
-    /* No walk takes more moves than the box has voxels across, three ways. */                                         \
-    "  for (int moves = 0; moves < 3 * BEAM_SIDE; moves++) {\n"                                                        \
-    "    ivec3 at = voxel - beam_origin[i].xyz;\n"                                                                     \
-    "    if (any(lessThan(at, ivec3(0))) || any(greaterThanEqual(at, ivec3(BEAM_SIDE)))) {\n"                          \
-    "      return false;\n"                                                                                            \
-    "    }\n"                                                                                                          \
-    "    ivec3 in_block = at / BEAM_BLOCK;\n"                                                                          \
-    "    uint block = uint(in_block.x + BEAM_BLOCKS * (in_block.z + BEAM_BLOCKS * in_block.y));\n"                     \
-    "    if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {\n"                                                     \
-    "      ivec3 within = at - in_block * BEAM_BLOCK;\n"                                                               \
-    "      uint sub = uint((within.x >> 1) + 2 * ((within.z >> 1) + 2 * (within.y >> 1)));\n"                          \
-    "      uint vox = uint((within.x & 1) + 2 * ((within.z & 1) + 2 * (within.y & 1)));\n"                             \
-    "      uint bit = block * uint(BEAM_BLOCK * BEAM_BLOCK * BEAM_BLOCK) + sub * 8u + vox;\n"                          \
-    "      if (beam_bit(base * 32u + bit)) {\n"                                                                        \
-    "        return false;\n"                                                                                          \
-    "      }\n"                                                                                                        \
-    "      int next = -1;\n"                                                                                           \
-    "      float when = 0.0;\n"                                                                                        \
-    "      for (int axis = 0; axis < 3; axis++) {\n"                                                                   \
-    "        float time = beam_time(eye, per_unit, sign_of, axis, voxel[axis]);\n"                                     \
-    "        if (left[axis] > 0 && (next < 0 || beam_earlier(time, axis, when, next))) {\n"                            \
-    "          next = axis;\n"                                                                                         \
-    "          when = time;\n"                                                                                         \
-    "        }\n"                                                                                                      \
-    "      }\n"                                                                                                        \
-    "      if (next < 0) {\n"                                                                                          \
-    "        return true;\n"                                                                                           \
-    "      }\n"                                                                                                        \
-    "      voxel[next] += sign_of[next];\n"                                                                            \
-    "      left[next] -= 1;\n"                                                                                         \
-    "      continue;\n"                                                                                                \
-    "    }\n"                                                                                                          \
-    /* The steps on each axis to its first voxel past the block, and when the last is taken; an axis   \
-       with fewer steps left stays in the block. */                                                                    \
-    "    int exit_axis = -1, to_exit = 0;\n"                                                                           \
-    "    float when = 0.0;\n"                                                                                          \
-    "    for (int axis = 0; axis < 3; axis++) {\n"                                                                     \
-    "      int to = sign_of[axis] > 0 ? (in_block[axis] + 1) * BEAM_BLOCK - at[axis]\n"                               \
-    "                                 : at[axis] - in_block[axis] * BEAM_BLOCK + 1;\n"                                 \
-    "      if (sign_of[axis] == 0 || to > left[axis]) {\n"                                                             \
-    "        continue;\n"                                                                                              \
-    "      }\n"                                                                                                        \
-    "      float time = beam_time(eye, per_unit, sign_of, axis, voxel[axis] + (to - 1) * sign_of[axis]);\n"            \
-    "      if (exit_axis < 0 || beam_earlier(time, axis, when, exit_axis)) {\n"                                        \
-    "        exit_axis = axis;\n"                                                                                      \
-    "        to_exit = to;\n"                                                                                          \
-    "        when = time;\n"                                                                                           \
-    "      }\n"                                                                                                        \
-    "    }\n"                                                                                                          \
-    "    if (exit_axis < 0) {\n"                                                                                       \
-    "      return true;\n"                                                                                             \
-    "    }\n"                                                                                                          \
-    "    for (int axis = 0; axis < 3; axis++) {\n"                                                                     \
-    "      while (axis != exit_axis && left[axis] > 0\n"                                                               \
-    "             && beam_earlier(beam_time(eye, per_unit, sign_of, axis, voxel[axis]), axis, when, exit_axis)) {\n"   \
-    "        voxel[axis] += sign_of[axis];\n"                                                                          \
-    "        left[axis] -= 1;\n"                                                                                       \
-    "      }\n"                                                                                                        \
-    "    }\n"                                                                                                          \
-    "    voxel[exit_axis] += to_exit * sign_of[exit_axis];\n"                                                          \
-    "    left[exit_axis] -= to_exit;\n"                                                                                \
-    "  }\n"                                                                                                            \
-    "  return true;\n"                                                                                                 \
-    "}\n"
-/* The beams' brightest level at `p`, in voxels from the camera's chunk's corner, nudged a 256th of a
-   voxel out of the face it lies on along `normal`, so that the walk ends in the voxel in front; their
-   colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
-   the picture is never darker where the walks agree. */
-#define BEAMS_GLSL_LIGHT                                                                                               \
-    "float beam_light(vec3 p, vec3 normal, vec4 curve, inout vec3 tint, inout float most) {\n"                         \
-    "  float brightest = 0.0;\n"                                                                                       \
-    "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
-    "    precise vec3 point = p + normal * (1.0 / 256.0) - vec3(beam_frame[i].xyz);\n"                                 \
-    "    vec3 to = point - beam_eye[i].xyz;\n"                                                                         \
-    "    float apart = length(to);\n"                                                                                  \
-    "    float range = beam_colour[i].w;\n"                                                                            \
-    "    if (apart >= range || dot(to, beam_look[i].xyz) < apart * beam_look[i].w) {\n"                                \
-    "      continue;\n"                                                                                                \
-    "    }\n"                                                                                                          \
-    "    float level = beam_eye[i].w * (1.0 - apart / range);\n"                                                       \
-    "    if (level > 0.0 && beam_clear(i, beam_eye[i].xyz, point)) {\n"                                                \
-    "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);\n"                                              \
-    "      brightest = max(brightest, level);\n"                                                                       \
-    "    }\n"                                                                                                          \
-    "  }\n"                                                                                                            \
-    "  return brightest;\n"                                                                                            \
-    "}\n"
-
-/* The leaner walk (task/beam probe): fewer live values across the loop (box-relative `at` and `left`
-   packed into two uints, `sign_of` dropped in favour of `per_unit`'s sign, `eye` and `origin` read
-   from uniforms, bounds checked once before the loop, no dynamic vector indexing) and a 2-voxel
-   middle level read from the same word as the voxel bit. Same walk as `OpacityBox::walk`. */
-#define BEAMS_GLSL_LEAN_HELPERS                                                                                        \
+#define BEAMS_GLSL_HELPERS                                                                                             \
     "float beam_exit_time(int a, int orig, float e, float inv, int to) {\n"                                            \
     "  precise float face = float(a + orig + (inv > 0.0 ? to : 1 - to));\n"                                            \
     "  precise float time = (face - e) * inv;\n"                                                                       \
@@ -208,7 +92,7 @@ typedef struct BeamUniforms {
     "    l -= 1;\n"                                                                                                    \
     "  }\n"                                                                                                            \
     "}\n"
-#define BEAMS_GLSL_LEAN_CLEAR                                                                                          \
+#define BEAMS_GLSL_CLEAR                                                                                               \
     "bool beam_clear(int i, vec3 point) {\n"                                                                           \
     "  vec3 eye = beam_eye[i].xyz;\n"                                                                                  \
     "  ivec3 orig = beam_origin[i].xyz;\n"                                                                             \
@@ -233,9 +117,11 @@ typedef struct BeamUniforms {
     "  uint p_at = uint(at0.x) | (uint(at0.y) << 8) | (uint(at0.z) << 16);\n"                                          \
     "  uint p_left = uint(left.x) | (uint(left.y) << 8) | (uint(left.z) << 16);\n"                                     \
     "  uint base = uint(beam_frame[i].w) * BEAM_WORDS;\n"                                                              \
+    /* No walk takes more moves than the box has voxels across, three ways. */                                         \
     "  for (int moves = 0; moves < 3 * BEAM_SIDE; moves++) {\n"                                                        \
     "    int ax = int(p_at & 0xffu), ay = int((p_at >> 8) & 0xffu), az = int((p_at >> 16) & 0xffu);\n"                 \
     "    uint block = uint((ax >> 2) + BEAM_BLOCKS * ((az >> 2) + BEAM_BLOCKS * (ay >> 2)));\n"                        \
+    /* The edge of the cell the walk crosses in one move: a clear block, a clear sub-block, a voxel. */                \
     "    int cell = 4;\n"                                                                                              \
     "    if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {\n"                                                     \
     "      uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];\n"                                            \
@@ -251,6 +137,8 @@ typedef struct BeamUniforms {
     "      }\n"                                                                                                        \
     "    }\n"                                                                                                          \
     "    int lx = int(p_left & 0xffu), ly = int((p_left >> 8) & 0xffu), lz = int((p_left >> 16) & 0xffu);\n"           \
+    /* The steps on each axis to its first voxel past the cell, and when the last is taken; an axis   \
+       with fewer steps left stays in the cell. */                                                                     \
     "    int m = cell - 1, exit_axis = -1, to_exit = 0;\n"                                                             \
     "    float when = 0.0;\n"                                                                                          \
     "    int to = per_unit.x > 0.0 ? cell - (ax & m) : (ax & m) + 1;\n"                                                \
@@ -292,7 +180,11 @@ typedef struct BeamUniforms {
     "  }\n"                                                                                                            \
     "  return true;\n"                                                                                                 \
     "}\n"
-#define BEAMS_GLSL_LEAN_LIGHT                                                                                          \
+/* The beams' brightest level at `p`, in voxels from the camera's chunk's corner, nudged a 256th of a
+   voxel out of the face it lies on along `normal`, so that the walk ends in the voxel in front; their
+   colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
+   the picture is never darker where the walks agree. */
+#define BEAMS_GLSL_LIGHT                                                                                               \
     "float beam_light(vec3 p, vec3 normal, vec4 curve, inout vec3 tint, inout float most) {\n"                         \
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);\n"                                                            \
     "  float brightest = 0.0;\n"                                                                                       \
@@ -331,11 +223,9 @@ bool beams_init(BeamLights *lights);
    that hold a beam. False, after saying why on stderr, when the core gives an error. */
 bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed);
 
-/* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, selected at
-   shader compile time by MORK_BEAM_WALK (`default` or unset: the standing walk; `off`: walk and beam
-   path compiled out; `lean`: fewer live values and a 2-voxel middle level), then `after`, written
-   into `out`, `capacity` bytes long. Null, after saying why on stderr, when MORK_BEAM_WALK is unknown
-   or the source does not fit. */
+/* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, then `after`,
+   written into `out`, `capacity` bytes long. Null, after saying why on stderr, when the source does
+   not fit. */
 const char *beams_shader(char *out, size_t capacity, const char *after);
 
 /* The beams whose box `camera` may see in a picture `aspect` times as wide as it is tall. */

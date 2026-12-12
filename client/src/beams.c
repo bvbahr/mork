@@ -1,12 +1,13 @@
 #include "beams.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
 static_assert((uint64_t)MORK_LIGHT_SLOTS * MORK_BEAM_BOX_WORDS * 32 <= UINT32_MAX,
               "every box's bits are numbered by the shader's uint");
+
+static_assert(MORK_BEAM_BOX_SIDE <= 255, "the shader's walk packs a position and its steps left a byte an axis");
 
 constexpr size_t BOX_BYTES = (size_t)MORK_BEAM_BOX_WORDS * sizeof(uint32_t);
 constexpr size_t BOXES_BYTES = (size_t)MORK_LIGHT_SLOTS * BOX_BYTES;
@@ -14,26 +15,12 @@ constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK
 
 const char *beams_shader(char *out, size_t capacity, const char *after)
 {
-    const char *env = getenv("MORK_BEAM_WALK");
-    const char *mode = env == nullptr || env[0] == '\0' ? "default" : env;
-    int written;
-    if (strcmp(mode, "default") == 0) {
-        written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_DEFAULT_HELPERS, BEAMS_GLSL_CLEAR,
+    int written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
                            BEAMS_GLSL_LIGHT, after);
-    } else if (strcmp(mode, "off") == 0) {
-        written = snprintf(out, capacity, "#define BEAM_WALK_OFF\n%s", after);
-    } else if (strcmp(mode, "lean") == 0) {
-        written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_LEAN_HELPERS,
-                           BEAMS_GLSL_LEAN_CLEAR, BEAMS_GLSL_LEAN_LIGHT, after);
-    } else {
-        fprintf(stderr, "beams: unknown MORK_BEAM_WALK '%s' (expected default, off or lean)\n", mode);
-        return nullptr;
-    }
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
     }
-    printf("beams: walk=%s\n", mode);
     return out;
 }
 

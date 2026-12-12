@@ -368,3 +368,225 @@ fn line_of_sight_clear_agrees_with_beam_light_at_on_cases_ends_and_ties() {
     }
     assert!(clear_count > 10 && blocked_count > 10, "{clear_count} clear, {blocked_count} blocked");
 }
+
+/// A box with the given voxels opaque, its coarse level set from them.
+fn box_of(opaque: &[[usize; 3]]) -> Vec<u32> {
+    let mut words = vec![0; BEAM_BOX_WORDS];
+    let open = [NO_TOP; AREA];
+    let writer = OpacityBoxWriter::begin(&mut words, VoxelPos::new(0, 0, 0), [&open; BEAM_BOX_COLUMNS]);
+    for &[x, y, z] in opaque {
+        let at = voxel_bit(x, y, z);
+        writer.words[at / 32] |= 1 << (at % 32);
+    }
+    writer.finish();
+    words
+}
+
+/// A walk crosses a clear block whole, a clear 2-voxel sub-block of an occupied block in two, and
+/// every other voxel one at a time; each of the block's eight sub-blocks is found in its own byte.
+#[test]
+fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel() {
+    let block = [40, 40, 40];
+    let at = |sub: usize, vox: usize| {
+        [0, 1, 2].map(|axis| block[axis] + 2 * (sub >> [0, 2, 1][axis] & 1) + (vox >> [0, 2, 1][axis] & 1))
+    };
+    let far = [4, 4, 4];
+    for sub in 0..8 {
+        for vox in 0..8 {
+            let words = box_of(&[at(sub, vox)]);
+            let held = OpacityBox { words: &words, centre: VoxelPos::new(0, 0, 0) };
+            assert_eq!(held.cell(far), Cell::Clear(BEAM_BLOCK as i32), "a block with no opaque voxel");
+            assert_eq!(held.cell(at(sub, vox)), Cell::Opaque, "sub-block {sub} voxel {vox}");
+            for other in (0..8).filter(|&other| other != vox) {
+                assert_eq!(held.cell(at(sub, other)), Cell::Clear(1), "sub-block {sub} beside voxel {vox}");
+            }
+            for other in (0..8).filter(|&other| other != sub) {
+                for any in 0..8 {
+                    assert_eq!(held.cell(at(other, any)), Cell::Clear(2), "sub-block {other}, {sub} occupied");
+                }
+            }
+        }
+    }
+}
+
+/// The shader's walk (`beam_clear`, client/src/beams.h) as the GPU runs it, step for step, in `f32`
+/// with no multiply and add fused, over the box `words` of one slot whose lowest voxel is `orig`
+/// voxels from the frame's. It is the nearest to running the GLSL that the suite has, which has no
+/// GL context: `the_shaders_walk_is_the_copy_here` ties the copy to the source, and what a GPU
+/// does with the arithmetic (division that is not correctly rounded, say) is for the frame runs.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+#[allow(clippy::float_cmp)] // a tie of two crossing times is exact equality, as in the shader
+fn shader_clear(words: &[u32], orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
+    let exit_time = |a: i32, k: usize, per_unit: f32, to: i32| {
+        let face = (a + orig[k] + if per_unit > 0.0 { to } else { 1 - to }) as f32;
+        (face - eye[k]) * per_unit
+    };
+    let voxel = eye.map(|at| at.floor() as i32);
+    let delta: [f32; 3] = std::array::from_fn(|k| point[k] - eye[k]);
+    let per_unit = delta.map(|d| 1.0 / d);
+    let mut left = [0; 3];
+    for k in 0..3 {
+        if delta[k] > 0.0 {
+            left[k] = (point[k].ceil() as i32 - 1 - voxel[k]).max(0);
+        } else if delta[k] < 0.0 {
+            left[k] = (voxel[k] - point[k].floor() as i32).max(0);
+        }
+    }
+    let mut at: [i32; 3] = std::array::from_fn(|k| voxel[k] - orig[k]);
+    let end: [i32; 3] = std::array::from_fn(|k| at[k] + if delta[k] > 0.0 { left[k] } else { -left[k] });
+    let side = BEAM_BOX_SIDE as i32;
+    if at.iter().chain(&end).any(|c| !(0..side).contains(c)) {
+        return false;
+    }
+    let blocks = BEAM_BLOCKS_A_SIDE as i32;
+    for _ in 0..3 * side {
+        let block = ((at[0] >> 2) + blocks * ((at[2] >> 2) + blocks * (at[1] >> 2))) as usize;
+        let coarse = BEAM_VOXEL_WORDS * 32 + block;
+        let mut cell = 4;
+        if words[coarse >> 5] >> (coarse & 31) & 1 != 0 {
+            let word = words[(block << 1) + ((at[1] >> 1) & 1) as usize];
+            let sub_bits = (word >> ((((at[0] >> 1) & 1) | (at[2] & 2)) << 3)) & 0xff;
+            if sub_bits == 0 {
+                cell = 2;
+            } else {
+                let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
+                if (sub_bits >> vox) & 1 != 0 {
+                    return false;
+                }
+                cell = 1;
+            }
+        }
+        let m = cell - 1;
+        let (mut exit, mut to_exit, mut when) = (None, 0, 0.0);
+        for k in 0..3 {
+            let to = if per_unit[k] > 0.0 { cell - (at[k] & m) } else { (at[k] & m) + 1 };
+            if to <= left[k] {
+                let time = exit_time(at[k], k, per_unit[k], to);
+                if exit.is_none() || time <= when {
+                    (exit, to_exit, when) = (Some(k), to, time);
+                }
+            }
+        }
+        let Some(exit) = exit else { return true };
+        if cell > 1 {
+            for k in (0..3).filter(|&k| k != exit) {
+                let (sign, off) = if per_unit[k] > 0.0 { (1, 1) } else { (-1, 0) };
+                while left[k] > 0 {
+                    let time = ((at[k] + orig[k] + off) as f32 - eye[k]) * per_unit[k];
+                    if !(time < when || (k > exit && time == when)) {
+                        break;
+                    }
+                    at[k] += sign;
+                    left[k] -= 1;
+                }
+            }
+        }
+        at[exit] += if per_unit[exit] > 0.0 { to_exit } else { -to_exit };
+        left[exit] -= to_exit;
+    }
+    true
+}
+
+/// `shader_clear`'s source in client/src/beams.h, line by line as the string literals hold them.
+const BEAMS_H: &str = include_str!("../../../../client/src/beams.h");
+const SHADER_WALK_GLSL: [&str; 38] = [
+    "precise float face = float(a + orig + (inv > 0.0 ? to : 1 - to));",
+    "precise float time = (face - e) * inv;",
+    "int sgn = inv > 0.0 ? 1 : -1;",
+    "int off = inv > 0.0 ? 1 : 0;",
+    "precise float face = float(a + orig + off);",
+    "precise float t = (face - e) * inv;",
+    "if (!(t < when || (tie_wins && t == when))) {",
+    "precise vec3 per_unit = 1.0 / delta;",
+    "if (delta.x > 0.0) { left.x = max(0, int(ceil(point.x)) - 1 - voxel.x); }",
+    "else if (delta.x < 0.0) { left.x = max(0, voxel.x - int(floor(point.x))); }",
+    "if (delta.y > 0.0) { left.y = max(0, int(ceil(point.y)) - 1 - voxel.y); }",
+    "else if (delta.y < 0.0) { left.y = max(0, voxel.y - int(floor(point.y))); }",
+    "if (delta.z > 0.0) { left.z = max(0, int(ceil(point.z)) - 1 - voxel.z); }",
+    "else if (delta.z < 0.0) { left.z = max(0, voxel.z - int(floor(point.z))); }",
+    "|| any(lessThan(end_at, ivec3(0))) || any(greaterThanEqual(end_at, ivec3(BEAM_SIDE)))) {",
+    "for (int moves = 0; moves < 3 * BEAM_SIDE; moves++) {",
+    "uint block = uint((ax >> 2) + BEAM_BLOCKS * ((az >> 2) + BEAM_BLOCKS * (ay >> 2)));",
+    "if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {",
+    "uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];",
+    "uint sub_bits = (word >> uint((((ax >> 1) & 1) | (az & 2)) << 3)) & 0xffu;",
+    "uint vox = uint((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2));",
+    "if (((sub_bits >> vox) & 1u) != 0u) {",
+    "int m = cell - 1, exit_axis = -1, to_exit = 0;",
+    "int to = per_unit.x > 0.0 ? cell - (ax & m) : (ax & m) + 1;",
+    "to = per_unit.y > 0.0 ? cell - (ay & m) : (ay & m) + 1;",
+    "to = per_unit.z > 0.0 ? cell - (az & m) : (az & m) + 1;",
+    "exit_axis = 0; to_exit = to; when = beam_exit_time(ax, orig.x, eye.x, per_unit.x, to);",
+    "if (exit_axis < 0 || ty <= when) { exit_axis = 1; to_exit = to; when = ty; }",
+    "if (exit_axis < 0 || tz <= when) { exit_axis = 2; to_exit = to; when = tz; }",
+    "if (exit_axis < 0) { return true; }",
+    "beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, true);",
+    "beam_advance(az, lz, orig.z, eye.z, per_unit.z, when, true);",
+    "beam_advance(ax, lx, orig.x, eye.x, per_unit.x, when, false);",
+    "beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, false);",
+    "ax += per_unit.x > 0.0 ? to_exit : -to_exit; lx -= to_exit;",
+    "ay += per_unit.y > 0.0 ? to_exit : -to_exit; ly -= to_exit;",
+    "az += per_unit.z > 0.0 ? to_exit : -to_exit; lz -= to_exit;",
+    "if (cell > 1) {",
+];
+
+#[test]
+fn the_shaders_walk_is_the_copy_here() {
+    for line in SHADER_WALK_GLSL {
+        assert!(BEAMS_H.contains(line), "client/src/beams.h no longer says `{line}`: change `shader_clear` to match");
+    }
+}
+
+#[test]
+fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
+    let mut seed = 5u32;
+    let mut next = || {
+        seed = mix(i32::try_from(seed % 1_000_000).expect("small"), 3, 13);
+        f32::from(u16::try_from(seed % 65_536).expect("16 bits")) / 65_536.0
+    };
+    let (mut clear, mut blocked) = (0, 0);
+    for (frame, centre) in [
+        (ChunkPos::new(0, 0, 0), [5, 9, 2]),
+        (ChunkPos::new(-3, 2, 7), [15, 0, 8]),
+        (ChunkPos::new(1, -1, -1), [0, 15, 15]),
+    ] {
+        let world = VoxelPos::new(frame.x * 16 + centre[0], frame.y * 16 + centre[1], frame.z * 16 + centre[2]);
+        let words = built(world);
+        let held = OpacityBox { words: &words, centre: world };
+        let origin = beam_box_origin(world);
+        let orig = [origin.x - (frame.x << SHIFT), origin.y - (frame.y << SHIFT), origin.z - (frame.z << SHIFT)];
+        let reach = BEAM_REACH as f32 - 1.0;
+        let mut agree = |eye: [f32; 3], point: [f32; 3]| {
+            let sim = held.walk(frame, Walk::new(eye, point));
+            assert_eq!(shader_clear(&words, orig, eye, point), sim, "eye {eye:?} point {point:?}");
+            if sim { clear += 1 } else { blocked += 1 }
+        };
+        for _ in 0..40 {
+            let eye: [f32; 3] = std::array::from_fn(|axis| centre[axis] as f32 + next());
+            // Voxel centres, and points on a voxel's faces and corners, every way from the eye.
+            for _ in 0..400 {
+                let snap = (next() * 3.0) as u8;
+                let point: [f32; 3] = std::array::from_fn(|axis| {
+                    let at = eye[axis] + (next() * 2.0 - 1.0) * reach;
+                    match snap {
+                        0 => at.floor() + 0.5,
+                        1 if axis == 0 => at.round(),
+                        _ => at,
+                    }
+                });
+                agree(eye, point);
+            }
+            // Along the axes and the diagonals from a voxel's middle, where steps tie.
+            let middle = centre.map(|at| at as f32 + 0.5);
+            for d in [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [-1.0, 1.0, -1.0]] {
+                for length in [3.0, 11.0, 27.0] {
+                    agree(middle, std::array::from_fn(|axis| middle[axis] + d[axis] * length));
+                }
+            }
+        }
+    }
+    assert!(
+        clear > 1000 && blocked > 1000,
+        "both clear and blocked walks were tried: {clear} clear, {blocked} blocked"
+    );
+}

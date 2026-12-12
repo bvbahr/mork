@@ -56,7 +56,9 @@ shift 2
 case "$unit" in
     ''|-*|*[!A-Za-z0-9-]*) die "a unit is letters, digits and dashes, not starting with a dash" ;;
 esac
-printf '%s\n' "$runs" | grep -qx -- "$run" || die "$usage"
+# A here-string, not a pipe: under pipefail a grep -q that exits at its first match fails the pipe
+# when printf is still writing, which refused valid runs on a loaded host.
+grep -qx -- "$run" <<< "$runs" || die "$usage"
 host=${MORK_DEPLOY_HOST:?MORK_DEPLOY_HOST names the ssh destination}
 remote_lock=${MORK_DEPLOY_LOCK:?MORK_DEPLOY_LOCK names the file every measured run on the target holds exclusively}
 remote_root=${MORK_DEPLOY_DIR:-mork-runs}
@@ -89,12 +91,10 @@ case "$remote_lock" in
     *) run_lock="\"\$HOME\"/$lock" ;;
 esac
 # What deploy passes on from here to the run there, when it is set: a trial's rung, MORK_TRIAL_PLAYERS
-# for the players scenario (world.sh), and MORK_BEAM_WALK for the beam walk probes (client/src/beams.c).
-# They are the caller's, and change from one deploy to the next, where MORK_DEPLOY_ENV is the host's
-# standing config for the target, so the two are kept apart.
+# for the players scenario (world.sh). It is the caller's, and changes from one deploy to the next,
+# where MORK_DEPLOY_ENV is the host's standing config for the target, so the two are kept apart.
 forwarded=""
 [ -z "${MORK_TRIAL_PLAYERS:-}" ] || forwarded=" $(quote "MORK_TRIAL_PLAYERS=$MORK_TRIAL_PLAYERS")"
-[ -z "${MORK_BEAM_WALK:-}" ] || forwarded="$forwarded $(quote "MORK_BEAM_WALK=$MORK_BEAM_WALK")"
 # And what the run is told of where it runs: the target deploy names, the reference machine (AGENTS.md,
 # Drive), which a trial's report records as its machine's provenance (MORK_DEPLOY_TARGET, trial/report.rs).
 target=$(quote "MORK_DEPLOY_TARGET=$host")

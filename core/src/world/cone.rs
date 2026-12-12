@@ -317,6 +317,14 @@ impl<'a> OpacityBoxWriter<'a> {
     }
 }
 
+/// What a walk meets at a voxel of a box: see `OpacityBox::cell`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cell {
+    Opaque,
+    /// A clear cell of this edge in voxels, a whole block, a 2-voxel sub-block or a voxel.
+    Clear(i32),
+}
+
 /// A beam's box as built: what the picture's walk reads.
 #[derive(Clone, Copy, Debug)]
 pub struct OpacityBox<'a> {
@@ -344,6 +352,22 @@ impl OpacityBox<'_> {
         (word >> (byte * 8)) & 0xff
     }
 
+    /// What the walk meets at the box's voxel `at`: the voxel itself when it is opaque, else the
+    /// edge of the largest clear cell around it that the walk crosses in one move. A 4-voxel block
+    /// with no opaque voxel is one; inside an occupied block, a 2-voxel sub-block with none is
+    /// another; else the voxel.
+    fn cell(&self, at: [usize; 3]) -> Cell {
+        if !self.block_opaque(at.map(|at| at / BEAM_BLOCK)) {
+            return Cell::Clear(BEAM_BLOCK as i32);
+        }
+        let sub = self.sub_bits(at);
+        if sub == 0 {
+            return Cell::Clear(2);
+        }
+        let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
+        if (sub >> vox) & 1 != 0 { Cell::Opaque } else { Cell::Clear(1) }
+    }
+
     /// `Beam::light_at` from the box: the same for an eye in the box's centre voxel, with a cone
     /// no longer than `MAX_CONE_RANGE_M`.
     pub fn light_at(&self, beam: &Beam, point: [f32; 3]) -> u8 {
@@ -356,25 +380,10 @@ impl OpacityBox<'_> {
     fn walk(&self, frame: ChunkPos, mut walk: Walk) -> bool {
         let origin = beam_box_origin(self.centre);
         let shift = [(frame.x << SHIFT) - origin.x, (frame.y << SHIFT) - origin.y, (frame.z << SHIFT) - origin.z];
-        let block = BEAM_BLOCK as i32;
         loop {
             let at: [i32; 3] = std::array::from_fn(|axis| walk.voxel[axis] + shift[axis]);
             assert!(at.iter().all(|&at| (0..BEAM_BOX_SIDE as i32).contains(&at)), "the walk stays in its box");
-            let in_block = at.map(|at| at / block);
-            let cell = if self.block_opaque(in_block.map(|at| at as usize)) {
-                let sub = self.sub_bits(at.map(|at| at as usize));
-                if sub == 0 {
-                    2
-                } else {
-                    let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
-                    if (sub >> vox) & 1 != 0 {
-                        return false;
-                    }
-                    1
-                }
-            } else {
-                block
-            };
+            let Cell::Clear(cell) = self.cell(at.map(|at| at as usize)) else { return false };
             if cell == 1 {
                 let Some(axis) = walk.next() else { return true };
                 walk.step(axis);
