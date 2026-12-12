@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -51,9 +51,10 @@ Watch branch CI and hand back for independent verification.
 - Re-review probes (undone): adding `set_boolean(L, "open", devtools->open);` immediately after outer table creation failed on the extra `Devtools.open`. Moving `uses` first, indenting JUnit inputs further and inserting a blank line between name and path passed; swapping the two upload names then failed on the PNG glob in place of JUnit.
 - Re-review verification: `mise run check` exceeded its time budget (83 s) then passed unchanged (49 s of 60). `mise run test` passed (151 s, unmeasured): 949 Rust tests passed, 10 skipped; doc, Linux, UI, window and ASan steps passed.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- CI 49024935198 on the main-merged tip passed all three jobs (crowd 31.1/42.0 s, viewer 8.0/19.8 s).
 
 ## Harvest
-- [ ] perf: No shipped runtime change. Checks are Rust tests only, with no new server or non-Rust suite step. No measured claim or outstanding performance gap.
+- [x] perf: No shipped runtime change. Checks are Rust tests only, with no new server or non-Rust suite step. No measured claim or outstanding performance gap.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -69,3 +70,5 @@ Watch branch CI and hand back for independent verification.
 - 2026-12-12 Review: checked upload inputs step by step and the report producer; read nextest with a test-only TOML reader and checked world membership and viewer's reserved threads.
 - 2026-12-12 Review: indexed beam packing and the script view; tied uniforms to uploads and the palette sampler to its bindings.
 - 2026-12-12 Re-review: walk the Devtools table from creation, retaining both sides of the tools loop. No YAML parser in workspace manifests or lockfile; read upload blocks by relative indentation, ignoring comments and blank lines.
+- 2026-12-12 reviewed (astra: fix first twice, fixed; final two findings read by the lead in 29fc2614)
+- 2026-12-12 phase execute → finalize
