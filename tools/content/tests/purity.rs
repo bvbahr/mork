@@ -214,11 +214,29 @@ fn a_library_that_cannot_be_loaded_fails_the_sets_importing_it_and_no_others() {
     std::os::unix::fs::symlink(root.join("nowhere.ts"), lib.join("dangling.ts")).expect("the dangling link is made");
 
     let importing = "import { Colour } from '../lib/unstrippable.ts'; export default { 'f.json': Colour.Red };";
-    let requests: Vec<serde_json::Value> =
-        [("first", importing), ("second", importing), ("third", "export default { 'f.json': { ok: true } };")]
-            .iter()
-            .map(|(name, source)| serde_json::json!({ "kind": "given", "name": name, "source": source }))
-            .collect();
+    let lines = evaluate_in(
+        root,
+        &[("first", importing), ("second", importing), ("third", "export default { 'f.json': { ok: true } };")],
+    );
+    assert_eq!(lines.len(), 3);
+    for (index, name) in ["first", "second"].iter().enumerate() {
+        assert_eq!(lines[index]["ok"], false, "{name} imports the library: {}", lines[index]);
+        let error = lines[index]["error"].as_str().expect("an error");
+        let prefix = format!("content/sets/{name}.content.ts (given): ");
+        assert!(error.starts_with(&prefix), "{name}'s error is attributed to {name}: {error}");
+        assert!(error.contains("content/lib/unstrippable.ts"), "{name}'s error names the library: {error}");
+        assert!(error.contains("TypeScript enum is not supported"), "{name}'s error says why: {error}");
+    }
+    assert_eq!(lines[2]["ok"], true, "the set that does not import it is evaluated, though a link in content/ dangles");
+}
+
+/// One evaluator run over the repository at `root`: the result line of each `(name, source)` set,
+/// in order.
+fn evaluate_in(root: &Path, sets: &[(&str, &str)]) -> Vec<serde_json::Value> {
+    let requests: Vec<serde_json::Value> = sets
+        .iter()
+        .map(|(name, source)| serde_json::json!({ "kind": "given", "name": name, "source": source }))
+        .collect();
     let output = Command::new("node")
         .arg("--disallow-code-generation-from-strings")
         .arg("--disable-warning=ExperimentalWarning")
@@ -240,21 +258,30 @@ fn a_library_that_cannot_be_loaded_fails_the_sets_importing_it_and_no_others() {
         })
         .expect("the evaluator runs");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+    String::from_utf8(output.stdout)
         .expect("UTF-8")
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON"))
-        .collect();
-    assert_eq!(lines.len(), 3);
-    for (index, name) in ["first", "second"].iter().enumerate() {
-        assert_eq!(lines[index]["ok"], false, "{name} imports the library: {}", lines[index]);
-        let error = lines[index]["error"].as_str().expect("an error");
-        let prefix = format!("content/sets/{name}.content.ts (given): ");
-        assert!(error.starts_with(&prefix), "{name}'s error is attributed to {name}: {error}");
-        assert!(error.contains("content/lib/unstrippable.ts"), "{name}'s error names the library: {error}");
-        assert!(error.contains("TypeScript enum is not supported"), "{name}'s error says why: {error}");
-    }
-    assert_eq!(lines[2]["ok"], true, "the set that does not import it is evaluated, though a link in content/ dangles");
+        .collect()
+}
+
+/// A UI script checked out with CRLF compiles to the bytes of the same script checked out with LF
+/// (DESIGN.md section 4): the one source read verbatim into the output.
+#[test]
+fn a_ui_script_with_crlf_line_endings_compiles_to_the_bytes_of_one_with_lf() {
+    let scratch = Scratch::new("content-purity-crlf");
+    let root = scratch.path();
+    let ui = root.join("content/ui");
+    std::fs::create_dir_all(&ui).expect("the ui folder is made");
+    std::fs::write(ui.join("lf.luau"), "local a = 1\nreturn a\n").expect("the LF script is written");
+    std::fs::write(ui.join("crlf.luau"), "local a = 1\r\nreturn a\r\n").expect("the CRLF script is written");
+
+    let source = "import lf from '../ui/lf.luau'; import crlf from '../ui/crlf.luau'; export default { 'ui.luau': crlf, 'lf.luau': lf };";
+    let lines = evaluate_in(root, &[("crlf", source)]);
+    assert_eq!(lines[0]["ok"], true, "{}", lines[0]);
+    let files = &lines[0]["value"];
+    assert_eq!(files["ui.luau"], "local a = 1\nreturn a\n", "{files}");
+    assert_eq!(files["ui.luau"], files["lf.luau"], "{files}");
 }
 
 #[test]

@@ -435,7 +435,9 @@ async function runWorker() {
           return moduleOf(modules.get(filePath), url);
         }
         if (filePath !== null && filePath.endsWith('.luau')) {
-          const text = fs.readFileSync(filePath, 'utf8');
+          // The one source read verbatim into the output: its line endings are the compile's, not the
+          // checkout's, so the bytes are the same on every platform (DESIGN.md section 4).
+          const text = fs.readFileSync(filePath, 'utf8').replaceAll('\r\n', '\n');
           return {
             format: 'module',
             source: `export default ${JSON.stringify(text)};\n`,

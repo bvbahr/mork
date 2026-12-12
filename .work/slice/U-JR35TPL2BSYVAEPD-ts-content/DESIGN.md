@@ -108,6 +108,8 @@ They run through mork-content, so they cover the library and the evaluator toget
 As today, whether a set is an overlay is not enforced. The base and test sets assemble packs, and the other sets overlay one of them by convention and review.
 
 ### 3. Purity
+The evaluator enforces purity for authored content: it keeps a repeatable compile from being broken by a slip, with the typecheck and the review beside it. It is not a sandbox for untrusted code, and no adversarial bypass of it has been sought. Mods and server-delivered content stay data, never executable TypeScript (D-KLDRXVXUNT5YLWRL), so nothing untrusted is ever evaluated.
+
 The rules are skelly ADR 0011's content module rules:
 - a module is a pure function of the files it imports;
 - its default export is its document;
@@ -160,15 +162,16 @@ So there are no registered pairs, no pair test and no `checkCompileOrder`. The t
 
 `scripts/content.sh` cannot target a scratch root, since `env.sh` fixes `content_root`. `diff -r` of the two roots must be empty: the same set names and byte-identical files, markers included. The command and its output go in the task's Evidence. The tracer runs the same comparison for the sets it ports.
 
-**Timing (criterion 5).** "Cold" is mork-content already built, run on an empty output root, so every set is evaluated, validated and placed. The figure is the median of five runs of the binary, at the base and at the tip, with a second figure for the cold build of mork-content alone, since rsjsonnet leaves the dependency graph.
-- The runs are taken on the build host, its load noted beside the figures. It is a build-step figure, not a game budget or the suite's time. The measuring host is reached only through `suite-measure`, which times the suite, and the suite's time there already includes the compile. This is the reading of criterion 5's "timed".
+**Timing (criterion 6).** "Cold" is mork-content already built, run on an empty output root, so every set is evaluated, validated and placed. The figure is the median of five runs of the binary, at the base and at the tip, with a second figure for the cold build of mork-content alone, since rsjsonnet leaves the dependency graph.
+- The runs are taken on the build host, its load noted beside the figures. It is a build-step figure, not a game budget or the suite's time. The measuring host is reached only through `suite-measure`, which times the suite, and the suite's time there already includes the compile. This is the reading of criterion 6's "timed".
 - Both figures go into Evidence, measured rather than claimed, whichever way they fall: a Worker per set may cost more than rsjsonnet saved, and validation may dominate.
 
 ### 5. The build and CI
 - **Build.** `scripts/content.sh` keeps one line, `cargo run --quiet -p mork-content -- "$content_root"`, and mork-content runs Node itself. Every caller (fixtures.sh, the build task, the bundle, the assets task) is unchanged, and content.sh remains the one place content is compiled.
 - **npm packages.** `typescript`, and `@types/node` for the JavaScript typecheck (owner call 7, typecheck-all), both used only by check. Each is pinned exactly in `mise.toml` through mise's npm backend, as `"npm:typescript" = "7.0.2"` is; the probe installed typescript in 1.4 s. There is no `package-lock.json` and no `node_modules` in the repository.
 - **Fixtures.** `scripts/fixtures.sh --key` hashes the compiled `actors.json` and the Node version. Both are unchanged by a byte-identical port, so the CI fixture cache stays valid by the port alone; typing the four `tools/fixtures/*.mjs` files (call 7) regenerates the CI fixture cache once.
-- **Windows CI.** The windows job only cross-builds (`mise run build-windows`) and compiles no content. Its mise step now also installs the npm packages, which takes seconds. A Windows bundle's content is compiled on the Linux host that bundles it. No Windows host compiles content, and the evaluator uses `node:path` and `node:url` anyway.
+- **Windows CI.** The windows job only cross-builds (`mise run build-windows`) and compiles no content. Its mise step now also installs the npm packages, which takes seconds. A Windows bundle's content is compiled on the Linux host that bundles it. No Windows host compiles content, and the evaluator uses `node:path` and `node:url` anyway. So a green Windows job proves the cross-build only, not a native Windows content compile.
+- **Line endings.** The one source whose bytes reach the output verbatim is a `.luau` file under `content/ui/`, which the evaluator imports as text. The evaluator turns its CRLF into LF as it reads it, so a checkout with `core.autocrlf` or a zip made on Windows compiles to the same bytes as a Linux one. This was chosen over a `.gitattributes`, which only governs git checkouts, leaves an editor, an archive or a copy to chance, and has no test; the compile is the one place all content passes through. TypeScript sources need no such care: a template literal's value has its CRLF read as LF by the language itself, and nothing else of them is copied. A test in `purity.rs` compiles a CRLF and an LF copy of one file to equal text.
 - **The bundle.** It carries compiled sets as before; neither the evaluator nor TypeScript ships.
 - **Out of scope.** `tools/fixtures/reference.mjs` compiles skelly's own Jsonnet inside skelly's pinned checkout to make reference fixtures. That is skelly's content and skelly's evaluator, in skelly's checkout: it is neither mork content nor part of mork's build, so criterion 1 does not reach it.
 - **Names to update.** Sets named by their `.jsonnet` file move to `.content.ts`. The places, all on the port's branch:
