@@ -391,6 +391,9 @@ static bool fdinfo_memory(FILE *info, uint64_t seen[DRM_CLIENTS], size_t *seen_c
             }
         }
     }
+    if (ferror(info)) {
+        return false;
+    }
     if (bytes == 0 || !has_client) {
         return true;
     }
@@ -399,9 +402,10 @@ static bool fdinfo_memory(FILE *info, uint64_t seen[DRM_CLIENTS], size_t *seen_c
             return true;
         }
     }
-    if (*seen_count < DRM_CLIENTS) {
-        seen[(*seen_count)++] = client;
+    if (*seen_count == DRM_CLIENTS) {
+        return false;
     }
+    seen[(*seen_count)++] = client;
     return !ckd_add(total, *total, bytes);
 }
 #endif

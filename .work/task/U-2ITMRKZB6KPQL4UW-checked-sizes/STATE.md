@@ -59,3 +59,4 @@ Independent review and integration by the lead; no server ledger changes.
 - Audited external sizes, checked the unbounded arithmetic and added module tests and widening lints.
 - Initial check and unmeasured suite passed. Recheck after the cleanup and ring edits found GCC flagged the initialized decline fixture's strlen-sized memcpy. Switched that test copy to bounded formatting and separated the decline and ring exercises; no analyzer exemption.
 - 2026-12-12 phase execute → finalize: serial check, suite and all CI jobs passed; ready for review.
+- 2026-12-12 reviewed (astra: merge; its nit fixed by the lead: fdinfo_memory refuses a read error and a client past the dedup table)
