@@ -30,8 +30,7 @@ In:
 - AGENTS.md's rule for adding a test, and the overarching review's check of it.
 
 Remaining plan:
-- Step 3's comparison and release bundle clauses have evidence below, for the lead to tick.
-- Step 6: the owner kept the 5 s join budget at every wanted chunk held, with the meshing tail report-only (task/join-split, U-SIZEWKKV65V2NFZN). Step 6 still needs a run within every budget pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run), then the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), with its first run in Evidence; until an anchor is pinned, the store holds it.
+- Step 6: the manual comparison predates the pin. The timer's first run must show the comparison against the standing anchor.
 - The walk's stalls are seen, not failed: `walk.steps_stalled` is only reported and compared in the store until the Harvest item's fixes land.
 
 Out:
@@ -74,7 +73,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Awaiting the owner: enable mork-scenarios.timer on the build host (systemctl --user enable --now mork-scenarios.timer); the lead then records its first run and its comparison against the anchor 20261212T224335Z-scenarios, pinned by the lead 2026-12-12 after reviewing all 15 budgets in Evidence. Step 3's change-against-main clause and the release world-test from a bundle still await the lead's check.
+Awaiting the owner: enable mork-scenarios.timer on the build host (systemctl --user enable --now mork-scenarios.timer); the lead then records its first run and its comparison against the anchor 20261212T224335Z-scenarios, pinned by the lead 2026-12-12 after reviewing all 15 budgets in Evidence.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -197,7 +196,7 @@ All 15 judged budgets held. GPU memory was unjudged in all three frame visits (B
 - [x] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed, and confirmed by a second valid run against the same references, is a performance backlog item the lead files, naming the commit or range; a unit's claim uses the smallest existing measured run that answers it.
 - [x] decision: on the owner's answers to questions 5 and 7, reword criteria 1, 2 and 5 as DESIGN.md proposes (done on the branch, 2026-12-10, at the lead's word).
 - [x] backlog: B-DK4TGFGXNF4FHYD2 resolved by task/bundle-wait (d4f36655).
-- [ ] perf: suite-stamp judged the merged suite and the owner settled its budget (Evidence). The loaded runs and bundle smoke measure no budget. Full daily scenario comparisons remain unproved until the pin and first timer run; world-only passes are not full-run headroom.
+- [ ] perf: suite-stamp judged the merged suite and the owner settled its budget (Evidence). The loaded runs and bundle smoke measure no budget. Full daily scenario comparisons remain unproved until the first timer run; world-only passes are not full-run headroom.
 - [ ] learning: a hang guard set at about 2× normal acts as a wall bound. `STEP_LIMIT` (20 s) against a 10 to 11 s CI test aborted CI run 48538913471. Set guards from the slowest run seen, several times over.
 - [ ] learning: a count is host-independent only when it is read after an event the code emits after the free, on the thread that frees or ordered after it. A shared group's byte total is not, because the counting allocator charges a free to the freeing thread and quinn frees connection state in its driver after a drain timer, with no hook. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed. Nor can a size threshold pick out a payload: each join opens a quinn endpoint whose receive buffer is one block of 1,472 × 64 GRO segments × 32 = 3,014,656 bytes when the kernel accepts `UDP_GRO`, 47,104 without, against a test payload of about 24 KB. That block, still live when the fetched join was read, is the cause of CI run 48548226154 (fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]). Assert a free where the code orders it: a section with no `.await` runs on one thread, so that thread's own live bytes hold it.
 - [ ] learning: the build host's awk is mawk and CI's is gawk, which takes a `-v` value's backslashes for escapes: a regex passed that way broke only on CI (run 48600371115), and silently, as `< <(…)` drops the command's status. Pass a pattern through `ENVIRON`, and read a tool's output through `$(…)`, which `inherit_errexit` fails on.
