@@ -19,8 +19,43 @@ const WORKER_TIMEOUT_MS = 10_000;
 
 /**
  * @typedef {{ kind: 'file', path: string } | { kind: 'given', name: string, source: string }} SetRequest
- * @typedef {{ repoRoot: string, request: SetRequest }} WorkerInput
+ * @typedef {{ code: string } | { failure: string }} Stripped A module's JavaScript, or why its types
+ *   could not be stripped, which is the error of the set that imports it.
+ * @typedef {{ repoRoot: string, request: SetRequest, modules: Map<string, Stripped>, given: Stripped | null }} WorkerInput
+ *   `modules` holds every TypeScript module of `content/` by its absolute path, `given` the source
+ *   of a given set.
  */
+
+/**
+ * Strips the types of one module. Stripping happens once here, in the main thread, rather than in
+ * every Worker: Node's stripper (amaro) costs each isolate that uses it a start-up of its own,
+ * which was most of what a Worker cost beyond its realm.
+ * @param {string} source
+ * @returns {Stripped}
+ */
+function strip(source) {
+  try {
+    return { code: module.stripTypeScriptTypes(source) };
+  } catch (error) {
+    return { failure: error instanceof Error ? (error.stack ?? error.message) : String(error) };
+  }
+}
+
+/**
+ * Strips every TypeScript module under `dir`, by absolute path, into `modules`.
+ * @param {string} dir
+ * @param {Map<string, Stripped>} modules
+ */
+function stripTree(dir, modules) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      stripTree(entryPath, modules);
+    } else if (entry.name.endsWith('.ts')) {
+      modules.set(entryPath, strip(fs.readFileSync(entryPath, 'utf8')));
+    }
+  }
+}
 
 /**
  * @param {unknown} error
@@ -279,12 +314,31 @@ function snapshotValue(value, at, active) {
   return out;
 }
 
+/**
+ * The loaded module for a TypeScript module's stripped form, which fails as the module's import
+ * does when its types could not be stripped or it is not one of content's.
+ * @param {Stripped | null | undefined} stripped
+ * @param {string} url
+ * @returns {{ format: 'module', source: string, shortCircuit: true }}
+ */
+function moduleOf(stripped, url) {
+  if (stripped === null || stripped === undefined) {
+    throw new Error(`Cannot find module '${url}'`);
+  }
+  if ('failure' in stripped) {
+    const error = new Error(`types of ${url} cannot be stripped`);
+    error.stack = `${error.message}:\n${stripped.failure}`;
+    throw error;
+  }
+  return { format: 'module', source: stripped.code, shortCircuit: true };
+}
+
 async function runWorker() {
   if (parentPort === null) {
     throw new Error('worker started without parentPort');
   }
   const port = parentPort;
-  const { repoRoot, request } = /** @type {WorkerInput} */ (workerData);
+  const { repoRoot, request, modules, given } = /** @type {WorkerInput} */ (workerData);
   const realRepo = fs.realpathSync(repoRoot);
   const contentDir = path.join(realRepo, 'content');
   const assetsDir = path.join(realRepo, 'assets');
@@ -310,12 +364,10 @@ async function runWorker() {
     displayName = `content/sets/${request.name}.content.ts (given)`;
   }
 
-  const warmupUrl = `${selfUrl}?warmup=1`;
-
   try {
     module.registerHooks({
       resolve(specifier, context, _nextResolve) {
-        if (context.parentURL === selfUrl && (specifier === entryUrl || specifier === warmupUrl)) {
+        if (context.parentURL === selfUrl && specifier === entryUrl) {
           return { url: specifier, shortCircuit: true };
         }
         if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
@@ -355,11 +407,11 @@ async function runWorker() {
         throw new Error(`import refused (disallowed file type): ${specifier}`);
       },
       load(url, context, nextLoad) {
-        if (url === warmupUrl) {
-          return { format: 'module-typescript', source: 'const _warmup: number = 0; export {};', shortCircuit: true };
-        }
         if (request.kind === 'given' && url === entryUrl) {
-          return { format: 'module-typescript', source: request.source, shortCircuit: true };
+          return moduleOf(given, url);
+        }
+        if (url.startsWith('file://') && url.endsWith('.ts')) {
+          return moduleOf(modules.get(fileURLToPath(url)), url);
         }
         if (url.startsWith('file://') && url.endsWith('.luau')) {
           const text = fs.readFileSync(fileURLToPath(url), 'utf8');
@@ -372,10 +424,6 @@ async function runWorker() {
         return nextLoad(url, context);
       },
     });
-
-    // Warm up Node's TypeScript stripper (amaro) before installing denials, because its lazy
-    // initialization reads FinalizationRegistry internally.
-    await import(warmupUrl);
 
     denyOutsideReads();
 
@@ -403,17 +451,23 @@ async function runWorker() {
 /**
  * @param {string} repoRoot
  * @param {SetRequest} request
+ * @param {Map<string, Stripped>} modules
  * @param {number} timeoutMs
  * @returns {Promise<string>}
  */
-function evaluateInWorker(repoRoot, request, timeoutMs) {
+function evaluateInWorker(repoRoot, request, modules, timeoutMs) {
   return new Promise((resolve) => {
     const displayName =
       request.kind === 'file'
         ? request.path
         : `content/sets/${request.name}.content.ts (given)`;
     const worker = new Worker(new URL(import.meta.url), {
-      workerData: /** @type {WorkerInput} */ ({ repoRoot, request }),
+      workerData: /** @type {WorkerInput} */ ({
+        repoRoot,
+        request,
+        modules,
+        given: request.kind === 'given' ? strip(request.source) : null,
+      }),
       stdout: true,
       stderr: true,
       env: { ...process.env, TZ: 'UTC' },
@@ -543,8 +597,11 @@ async function runMain() {
   }
 
   const requests = /** @type {SetRequest[]} */ (parsed);
+  /** @type {Map<string, Stripped>} */
+  const modules = new Map();
+  stripTree(path.join(fs.realpathSync(repoRoot), 'content'), modules);
   const lines = await Promise.all(
-    requests.map((request) => evaluateInWorker(repoRoot, request, timeoutMs)),
+    requests.map((request) => evaluateInWorker(repoRoot, request, modules, timeoutMs)),
   );
 
   const output = lines.length === 0 ? '' : `${lines.join('\n')}\n`;

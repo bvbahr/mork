@@ -93,6 +93,8 @@ const FAILING: &[(&str, &str, &str)] = &[
         "import * as x from '../../tools/content/evaluate.mjs'; export default { 'f.json': !!x };",
         "import refused (disallowed file type)",
     ),
+    // Types that cannot be stripped fail the set that imports them, not the run
+    ("ts_enum", "enum E { A } export default { 'f.json': E.A };", "TypeScript enum is not supported"),
     // JSON-unrepresentable values
     ("json_undefined", "export default { 'f.json': { a: undefined } };", "undefined is not representable"),
     ("json_array_hole", "const a = [1, , 3]; export default { 'f.json': a };", "array hole is not representable"),

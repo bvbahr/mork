@@ -50,6 +50,8 @@ Before the slice merges: a counted suite run on the measuring host (CI's suite r
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The suite's growth on the measuring host (153 s and 152 s against a 151 s budget; rust tests 71 s against main's 68 s) was CPU, not the long server tests: their times in the slowest-tests tables match main's (crowd 29.0 s, allocation 27.0 s against 26.7 s, night 17.9 s). What grew is what four-core runs of mork-content's 28 tests take beside them. Each Worker started Node's type stripper (amaro) for itself, about 35 ms of CPU a Worker, and the crate starts about 150 Workers (a purity run's 54, an identity run's 24, the two-runs test's 24, ...). The build host's relative figures, `cargo nextest run -p mork-content` user plus system CPU seconds, loaded: 20.8 before, 16.0 after (wall 7.7 to 5.4 s); one evaluator run of the 43 real sets: 3.9 CPU seconds before, 2.1 after, byte-identical output.
+- Change: the evaluator strips the types of every module under `content/` once, in the main thread, and hands the Workers the JavaScript, so no Worker loads the stripper. A module whose types cannot be stripped fails the sets that import it, as before, with a case in `purity.rs`; the isolation, the import rules and the denials are untouched. Cost: a run of one set pays stripping of all 70 modules, about 40 ms. `overlay.rs`'s tests with several cases evaluate them in one run, as `identity.rs` already did: every case and assertion is kept, 6 Node starts fewer. A Worker cap was tried and dropped: it moved system time to user time and saved no CPU.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

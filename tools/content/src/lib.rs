@@ -209,7 +209,10 @@ fn run_evaluator(
     let repo = repo_root();
     let script = repo.join("tools/content/evaluate.mjs");
     let mut cmd = Command::new(node);
-    cmd.arg("--disallow-code-generation-from-strings").arg(&script).arg(&repo);
+    cmd.arg("--disallow-code-generation-from-strings")
+        .arg("--disable-warning=ExperimentalWarning")
+        .arg(&script)
+        .arg(&repo);
     if let Some(ms) = timeout_ms {
         cmd.arg("--timeout-ms").arg(ms.to_string());
     }
