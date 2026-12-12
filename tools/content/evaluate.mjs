@@ -19,8 +19,8 @@ const WORKER_TIMEOUT_MS = 10_000;
 
 /**
  * @typedef {{ kind: 'file', path: string } | { kind: 'given', name: string, source: string }} SetRequest
- * @typedef {{ code: string } | { failure: string }} Stripped A module's JavaScript, or why its types
- *   could not be stripped, which is the error of the set that imports it.
+ * @typedef {{ code: string } | { failure: string }} Stripped A module's JavaScript, or why it could
+ *   not be read or its types not be stripped, which is the error of each set that imports it.
  * @typedef {{ repoRoot: string, request: SetRequest, modules: Map<string, Stripped>, given: Stripped | null }} WorkerInput
  *   `modules` holds every TypeScript module of `content/` by its absolute path, `given` the source
  *   of a given set.
@@ -47,12 +47,29 @@ function strip(source) {
  * @param {Map<string, Stripped>} modules
  */
 function stripTree(dir, modules) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  /** @type {fs.Dirent[]} */
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    // An unreadable folder holds no module an import can find, which fails that import alone.
+    return;
+  }
+  for (const entry of entries) {
     const entryPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       stripTree(entryPath, modules);
     } else if (entry.name.endsWith('.ts')) {
-      modules.set(entryPath, strip(fs.readFileSync(entryPath, 'utf8')));
+      // A module that cannot be read fails the sets that import it, as one that cannot be
+      // stripped does, and no others.
+      /** @type {Stripped} */
+      let stripped;
+      try {
+        stripped = strip(fs.readFileSync(entryPath, 'utf8'));
+      } catch (error) {
+        stripped = { failure: String(error) };
+      }
+      modules.set(entryPath, stripped);
     }
   }
 }
@@ -316,7 +333,8 @@ function snapshotValue(value, at, active) {
 
 /**
  * The loaded module for a TypeScript module's stripped form, which fails as the module's import
- * does when its types could not be stripped or it is not one of content's.
+ * does when it could not be read or its types not be stripped, or when it is not one of content's:
+ * a `.ts` module is never left to Node's own loader.
  * @param {Stripped | null | undefined} stripped
  * @param {string} url
  * @returns {{ format: 'module', source: string, shortCircuit: true }}
@@ -326,7 +344,7 @@ function moduleOf(stripped, url) {
     throw new Error(`Cannot find module '${url}'`);
   }
   if ('failure' in stripped) {
-    const error = new Error(`types of ${url} cannot be stripped`);
+    const error = new Error(`${url} cannot be loaded`);
     error.stack = `${error.message}:\n${stripped.failure}`;
     throw error;
   }
@@ -410,11 +428,14 @@ async function runWorker() {
         if (request.kind === 'given' && url === entryUrl) {
           return moduleOf(given, url);
         }
-        if (url.startsWith('file://') && url.endsWith('.ts')) {
-          return moduleOf(modules.get(fileURLToPath(url)), url);
+        // Classified by the decoded, normalized path, as `resolve` does, so that a `.ts` module the
+        // table lacks is refused and never handed to Node's own loader.
+        const filePath = url.startsWith('file:') ? path.resolve(fileURLToPath(url)) : null;
+        if (filePath !== null && filePath.endsWith('.ts')) {
+          return moduleOf(modules.get(filePath), url);
         }
-        if (url.startsWith('file://') && url.endsWith('.luau')) {
-          const text = fs.readFileSync(fileURLToPath(url), 'utf8');
+        if (filePath !== null && filePath.endsWith('.luau')) {
+          const text = fs.readFileSync(filePath, 'utf8');
           return {
             format: 'module',
             source: `export default ${JSON.stringify(text)};\n`,

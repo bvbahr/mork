@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use mork_content::evaluate_given;
+use mork_test_support::Scratch;
 use mork_test_support::wall::HangGuard;
 
 /// `(name, source, expected error substring)` for every denial and refusal that must fail.
@@ -197,6 +198,61 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
     let proxy_files = results[FAILING.len() + 3].as_ref().expect("snapshot_proxy succeeds");
     let proxy_json: serde_json::Value = serde_json::from_str(&proxy_files["f.json"]).expect("JSON");
     assert_eq!(proxy_json, serde_json::json!({ "x": 1 }), "the output is the validated snapshot, not a second read");
+}
+
+/// A module whose types cannot be stripped, or that cannot be read, fails each set that imports it,
+/// naming it, and no other set, whether or not another module of content/ is unreadable. It needs a
+/// repository of its own to hold such modules.
+#[test]
+fn a_library_that_cannot_be_loaded_fails_the_sets_importing_it_and_no_others() {
+    let scratch = Scratch::new("content-purity-library");
+    let root = scratch.path();
+    let lib = root.join("content/lib");
+    std::fs::create_dir_all(&lib).expect("the library folder is made");
+    std::fs::write(lib.join("unstrippable.ts"), "export enum Colour { Red }\n").expect("the library is written");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("nowhere.ts"), lib.join("dangling.ts")).expect("the dangling link is made");
+
+    let importing = "import { Colour } from '../lib/unstrippable.ts'; export default { 'f.json': Colour.Red };";
+    let requests: Vec<serde_json::Value> =
+        [("first", importing), ("second", importing), ("third", "export default { 'f.json': { ok: true } };")]
+            .iter()
+            .map(|(name, source)| serde_json::json!({ "kind": "given", "name": name, "source": source }))
+            .collect();
+    let output = Command::new("node")
+        .arg("--disallow-code-generation-from-strings")
+        .arg("--disable-warning=ExperimentalWarning")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("evaluate.mjs"))
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut evaluator| {
+            let stdin = evaluator.stdin.take().expect("stdin");
+            let sent = std::thread::spawn(move || {
+                let mut stdin = stdin;
+                stdin.write_all(serde_json::Value::Array(requests).to_string().as_bytes())
+            });
+            let output = evaluator.wait_with_output();
+            sent.join().expect("the request is sent").expect("the request is written");
+            output
+        })
+        .expect("the evaluator runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .expect("UTF-8")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+    assert_eq!(lines.len(), 3);
+    for (index, name) in ["first", "second"].iter().enumerate() {
+        assert_eq!(lines[index]["ok"], false, "{name} imports the library: {}", lines[index]);
+        let error = lines[index]["error"].as_str().expect("an error");
+        assert!(error.contains("content/lib/unstrippable.ts"), "{name}'s error names the library: {error}");
+        assert!(error.contains("TypeScript enum is not supported"), "{name}'s error says why: {error}");
+    }
+    assert_eq!(lines[2]["ok"], true, "the set that does not import it is evaluated, though a link in content/ dangles");
 }
 
 #[test]
