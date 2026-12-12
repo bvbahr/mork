@@ -40,7 +40,7 @@ runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OX
 The owner ruled (beam-round, Log): two walks for the own beam; the lighting contract amended (D-YFHP4XFISQ2KNXGW and
 D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
 first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
-(`/opt/coding/share/mork/beam-coarse/`). The branch does not merge until the many-beam case is resolved: eight
+(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look). The branch does not merge until the many-beam case is resolved: eight
 flashlights, the base kit's, miss the terrain share and the GPU's (both valid runs, 15 and 25 ms of terrain p99).
 Then CI on the tip (no run of it yet), and a repeat of the many-beam case that records the beams published and
 visible and why runs miss the near-meshed mark.
@@ -490,3 +490,4 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 - 2026-12-12 owner (2026-12-12, beam-round): light-contract = amend (D-YFHP4XFISQ2KNXGW's brighter coarse rule and D-ZS43UVPNS5JBWJAV's per-pixel walk for every beam, both to the branch's rules)
 - 2026-12-12 owner (2026-12-12, beam-round): many-beams = cheap-remote (a cheaper path for others' beams that keeps wall occlusion and never-darker)
 - 2026-12-12 owner (2026-12-12, beam-round): coarse-distance = visual-ab (shots at 48 and 32 first)
+- 2026-12-12 coarse-look-48 and coarse-look-32 (software render, same viewpoints, daylight) shot to `/opt/coding/share/mork/beam-coarse/`; `DESIGN.md` `## Remote beams` written, recommending counts first, an exact cull second, a conservative lit mask third; for review before any build
