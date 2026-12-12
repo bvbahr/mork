@@ -1039,7 +1039,6 @@ mod tests {
         assert_eq!(compared_as(&plan, "walk.missed_ticks", "ticks"), Compared::Allowance(1.0));
         assert_eq!(compared_as(&plan, "walk.ticks", "ticks"), Compared::Shown);
         assert_eq!(compared_as(&plan, "viewer.join_to_playable", "s"), Compared::Shown);
-        assert_eq!(compared_as(&plan, "viewer.join.meshing_tail", "s"), Compared::Shown);
         assert_eq!(compared_as(&plan, "phase.walk.seconds", "s"), Compared::Shown);
         assert_eq!(compared_as(&plan, "walk.tick.cpu.p99", "us"), Compared::Share(0.10));
         assert_eq!(compared_as(&plan, "server.block", "bytes"), Compared::Share(0.05));

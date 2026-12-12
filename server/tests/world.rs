@@ -1235,7 +1235,7 @@ fn players_limit() {
         .parse()
         .expect("MORK_TRIAL_PLAYERS is a count");
     let (server, mut seated, mut viewer, opened) = players_trial::seat(players);
-    let (joined, tail) = (opened.join.wall(), opened.meshing_tail);
+    let (joined, tail) = (opened.join.wall(), opened.meshing_tail.wall());
     let circle = players_trial::Circle::around(&mut viewer, &mut seated);
     let all = seated.len() + 1;
     let mut gathered = 0;
