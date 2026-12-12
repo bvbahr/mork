@@ -67,7 +67,7 @@ typedef struct UiViewModel {
     /* The player's known servers file, at the stage that asks them to mend it; empty otherwise. */
     char known_servers[VISIT_PATH_BYTES];
     /* Why the game did not start, at the stage that says so, and what the player is told of it:
-       content's text for it (start_failures.json); MorkStartFailure_None and empty otherwise. */
+       the text named by start_failures.json; MorkStartFailure_None and empty otherwise. */
     MorkStartFailure start_failure;
     char start_reason[MORK_TEXT_BYTES];
     /* The player's folder, when it is their key that cannot be used, and what the core answered,

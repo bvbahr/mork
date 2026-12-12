@@ -259,7 +259,7 @@ impl Decline {
         at
     }
 
-    /// The reason in a log line: the field of `declines.json` that holds its words, which an
+    /// The reason in a log line: the field of `declines.json` that names its text, which an
     /// operator or a modder already knows it by.
     pub const fn name(self) -> &'static str {
         match self {

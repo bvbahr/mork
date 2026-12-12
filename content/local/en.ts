@@ -1,0 +1,65 @@
+import { keyed } from '../lib/pack.ts';
+import { ids } from '../packs.ts';
+
+// The base language. Each {} takes the next display value supplied by the screen.
+const knownServer = 'Known server';
+
+export default keyed(ids.ui, {
+  protocol_digest:
+    "This server speaks another network protocol than your game does. Update the game, or ask the server's host to.",
+  worldgen_version:
+    'This server builds its terrain with another version of the world generator than your game does, so you would not see the same world.',
+  server_full:
+    "This server has no place left for another player. Try again later, or ask the server's host for more places.",
+  asset_pack_missing:
+    "This server's creatures are drawn with art your game lacks, or has in another version. Install your game's art again, or ask the server's host which version it uses.",
+  content_unusable:
+    "Your game cannot run this server's content: your game's own settings name something it lacks, or it needs more memory than your game gives it. Ask the server's host which content it runs.",
+  content_mismatch:
+    "This server sent other game content than it announced. Try again, or tell the server's host.",
+
+  key_unusable:
+    "Your key, which is who you are to every server, cannot be used: the game could not read or make it in your folder, or others than you may read it. The game's output says which, and how to mend it.",
+  no_memory:
+    'The game could not set aside the memory it needs. Close other programs, then start the game again.',
+  config_error:
+    "The game's content asks for more than the game can run. Use the content that came with the game.",
+  core_not_started:
+    "The game's engine did not start. Start the game again; if it fails again, the game's output says why.",
+  start_cache_unusable:
+    "The game could not use its cache folder, where it keeps the content it plays. Make room or give the game the folder; the game's output says which folder, and why.",
+
+  joining: 'Joining a server',
+  connecting: 'Connecting to {}',
+  declined: 'Turned away by {}',
+  failed: 'The connection to the server ended.',
+  retry: 'Try again',
+  quit: 'Quit',
+  new_server: 'You have not played on this server before. It proves who it is with this key:',
+  trust_advice: 'Trust it if this is the key its operator gave you. Once you do, the game refuses this address if its key ever changes.',
+  trust: 'Trust and join',
+  leave: 'Leave',
+  changed: "This server's key is not the one you trusted at its address. Another server may be posing as it, so the game did not join it.",
+  offered: 'Offered: {}',
+  trusted: 'Trusted: {}',
+  known_server: knownServer,
+  changed_advice: `If its operator told you the key changed, forget the key you trusted under ${knownServer}. The game then asks you about the new key.`,
+  untrusted: "You did not trust this server's key, so the game did not join it.",
+  trusting: 'You trust this key at this address:',
+  forget_advice: "Forget it only on its operator's word that the server's key changed. The next time you join, the game asks whether you trust the key the server offers, as it did the first time.",
+  forget: 'Forget this server',
+  back: 'Back',
+  forgetting: 'Forgetting the key you trusted at this address.',
+  forgotten: 'You trust no key at this address now. When you try again, the game asks whether you trust the key the server offers: trust it only if it is the key its operator gave you.',
+  known_servers_unusable: 'The game could not read or write the file of the servers you trust, so it cannot tell this server from one posing as it.',
+  known_servers_advice: 'Repair the file, or remove it to trust each server afresh, then try again:',
+  cache_unusable: "The game could not use its cache folder to keep this server's content. Its output says which folder or file, and why; free some space or fix its permissions, then try again.",
+  not_started: 'The game did not start',
+  player_folder: 'Your folder, which keeps your key and the servers you trust:',
+  start_result: "The engine's code for it: {}",
+  tool_label: '[{}] {}',
+  devtools: 'Devtools',
+  flight: 'Flight',
+  not_granted: 'This server does not grant it to you.',
+  kind_cannot: 'Your kind cannot move so.',
+});

@@ -368,7 +368,7 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on
 /// `MorkResult_NoPlayerKey`, the core's words for the client's log of what is wrong with the
 /// player's key (which file, what is wrong with it, and what mends it), empty otherwise; the
-/// player is told content's words for it (`start_failures.json`). `MorkResult_DigestMismatch`
+/// player is told the words named by `start_failures.json`. `MorkResult_DigestMismatch`
 /// until `mork_core_check_digest` has agreed.
 ///
 /// # Safety

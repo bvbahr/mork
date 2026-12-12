@@ -6,6 +6,7 @@ import client from '../local/client.ts';
 import view from '../local/view.ts';
 import declines from '../local/declines.ts';
 import startFailures from '../local/start_failures.ts';
+import en from '../local/en.ts';
 import ui from '../local/ui.ts';
 import baseLuau from '../ui/base.luau';
 import typesLuau from '../ui/types.luau';
@@ -17,6 +18,7 @@ export default {
   'view.json': view,
   'declines.json': declines,
   'start_failures.json': startFailures,
+  'text.json': { language: 'en', languages: { en } },
   'ui.json': ui,
   'ui/base.luau': baseLuau,
   'ui/types.luau': typesLuau,

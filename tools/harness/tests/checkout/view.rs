@@ -17,14 +17,25 @@ fn declared(table: &str) -> BTreeMap<&'static str, String> {
     fields
 }
 
-// The string setters that index a name table publish one of the unions checked by test_types.
+// Name tables publish the unions checked by test_types. For direct strings the source
+// decides whether a script may display the value; a tool id is only a control key.
 fn string_type(value: &str) -> &'static str {
-    match value.split('[').next().expect("string source") {
+    let source = value.strip_suffix(");").expect("string setter");
+    match source.split('[').next().expect("string source") {
         "UI_STAGE_NAMES" => "Stage",
         "UI_DECLINE_NAMES" => "Decline",
         "UI_START_FAILURE_NAMES" => "StartFailure",
         "UI_DENIAL_NAMES" => "Denial",
-        field if field.starts_with("view->") || field.starts_with("tool->") => "string",
+        "tool->id" => "string",
+        "tool->words"
+        | "tool->key"
+        | "view->address"
+        | "view->reason"
+        | "view->key"
+        | "view->pinned"
+        | "view->known_servers"
+        | "view->start_reason"
+        | "view->player_folder" => "Text",
         _ => panic!("unknown source {value}"),
     }
 }

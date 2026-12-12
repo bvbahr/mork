@@ -314,6 +314,7 @@ bool ui_window_open(UiWindow *ui, const Options *options, const MorkSettings *se
         .script_name = mod.script_name,
         .bytecode = bytecode,
         .bytecode_bytes = bytecode_bytes,
+        .translations = settings->translations,
         .script_heap_bytes = mod.script_heap_bytes,
         .script_keeps_bytes = mod.script_keeps_bytes,
         .frame_budget_ns = mod.frame_budget_ns,

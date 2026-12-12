@@ -11,5 +11,6 @@ export const ids = {
   dayCycle: 'mork.day-cycle',
   chemicalLights: 'mork.chemical-lights',
   lightSources: 'mork.light-sources',
+  ui: 'mork.ui',
   test: 'mork.test',
 } as const;

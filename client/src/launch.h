@@ -136,7 +136,7 @@ typedef struct Host {
 } Host;
 
 /* Why host_open did not start the core, as data: the player's words for it are the content's
-   (start_failures.json, MorkSettings.start_failure_texts), the core's own on stderr. */
+   (MorkSettings.start_failure_texts), the core's own on stderr. */
 typedef struct HostFailure {
     MorkStartFailure kind;
     /* What the core answered, where that code is all the player can pass on of why

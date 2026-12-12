@@ -8,8 +8,8 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND, MorkDebugText,
-    MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, UiColourContent,
-    UiLookContent, ViewContent, WindowColoursContent,
+    MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MouseContent, OPAQUE_UI_PERCENT, StartFailure, TextContent,
+    UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::Decline;
@@ -23,6 +23,7 @@ use crate::state::MorkDecline;
 // constants from this crate alone, and as literals. The assertions below hold each to the core's.
 pub const MORK_BUILD_ID_BYTES: usize = 20;
 pub const MORK_TEXT_BYTES: usize = 256;
+pub const MORK_TRANSLATION_BYTES: usize = 16384;
 pub const MORK_DECLINE_DETAIL_BYTES: usize = 192;
 
 /// How many entries the decline texts hold: one per decline code up to the highest, which start at
@@ -80,6 +81,7 @@ const _: () = {
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
+    assert!(MORK_TRANSLATION_BYTES == mork_core::content::MORK_TRANSLATION_BYTES);
     assert!(MORK_DECLINE_DETAIL_BYTES == mork_core::protocol::MORK_DECLINE_DETAIL_BYTES);
     assert!(MORK_DECLINE_TEXTS == Decline::highest_code() as usize + 1);
     assert!(MORK_START_FAILURE_TEXTS == StartFailure::all().len() + 1);
@@ -194,6 +196,9 @@ pub struct MorkSettings {
     /// The key code that opens and closes the devtools panel, held to the same rules.
     pub devtools_key: u32,
     pub devtools: MorkDevtools,
+    /// The selected language for the UI script: pairs of NUL-terminated strings (id, words),
+    /// then an empty id. The content check bounds the whole table, including that final NUL.
+    pub translations: [c_char; MORK_TRANSLATION_BYTES],
     /// How the mouse turns the player while the window holds the pointer.
     pub mouse: MorkMouseSettings,
     pub window_width: u32,
@@ -249,7 +254,7 @@ pub struct MorkDevtools {
 }
 
 impl MorkDevtools {
-    fn from_content(content: &DevtoolsContent) -> Self {
+    fn from_content(content: &DevtoolsContent, text: &TextContent) -> Self {
         let unset = MorkDevtool {
             id: [0; MORK_DEVTOOL_ID_BYTES],
             words: MorkText::EMPTY,
@@ -266,7 +271,7 @@ impl MorkDevtools {
                 *char = c_char::from_ne_bytes([byte]);
             }
             (tool.words, tool.key_code, tool.mode) =
-                (MorkText::of(&entry.words), entry.key_code(), entry.mechanism.mode());
+                (MorkText::of(text.resolve(&entry.words)), entry.key_code(), entry.mechanism.mode());
         }
         Self {
             enabled: u8::from(content.enabled),
@@ -416,15 +421,26 @@ impl MorkSettings {
     }
 
     fn from_content(local: &ClientLocal) -> Self {
-        let ClientLocal { client: content, view, declines, start_failures } = local;
+        let ClientLocal { client: content, view, declines, start_failures, text } = local;
+        let mut translations = [0; MORK_TRANSLATION_BYTES];
+        let mut at = 0;
+        for (id, words) in text.selected() {
+            for value in [id, words] {
+                for byte in value.bytes() {
+                    translations[at] = c_char::from_ne_bytes([byte]);
+                    at += 1;
+                }
+                at += 1;
+            }
+        }
         let mut decline_texts = [MorkText::EMPTY; MORK_DECLINE_TEXTS];
         for decline in Decline::all() {
-            decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(declines.text(decline));
+            decline_texts[MorkDecline::from(decline) as usize] = MorkText::of(text.resolve(declines.text_id(decline)));
         }
         let mut start_failure_texts = [MorkText::EMPTY; MORK_START_FAILURE_TEXTS];
         for failure in StartFailure::all() {
             start_failure_texts[MorkStartFailure::from_start(failure) as usize] =
-                MorkText::of(start_failures.text(failure));
+                MorkText::of(text.resolve(start_failures.text_id(failure)));
         }
         Self {
             net_threads: content.net_threads,
@@ -439,7 +455,8 @@ impl MorkSettings {
             debug_text_key: content.controls.debug_text_key_code(),
             profile_key: content.controls.profile_key_code(),
             devtools_key: content.controls.devtools_key_code(),
-            devtools: MorkDevtools::from_content(&content.devtools),
+            devtools: MorkDevtools::from_content(&content.devtools, text),
+            translations,
             mouse: MorkMouseSettings::from_content(content.controls.mouse),
             window_width: content.window.width,
             window_height: content.window.height,
@@ -719,6 +736,7 @@ mod tests {
     fn the_base_content_becomes_settings() {
         let settings = base();
         assert!(settings.net_threads >= 1 && settings.window_width > 0 && settings.window_height > 0);
+        assert_eq!(settings.devtools.tools[0].words, MorkText::of("Flight"));
     }
 
     #[test]

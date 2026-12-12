@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Content, LocalFile, named_text, validate_player_text};
+use super::{Content, LocalFile, named_text, validate_entry_key};
 
 /// Why the client could not start its core, so that it can tell its player. A code the client
 /// names, and the words the player reads come from content (`StartFailureContent`), as a join's
@@ -27,9 +27,8 @@ impl StartFailure {
     }
 }
 
-/// `start_failures.json`: what a player is told for each way the game may fail to start, and what
-/// they can do about it, so the words are content and the client only says which failure it was.
-/// Local, as `declines.json` is.
+/// `start_failures.json`: the text id for each way the game may fail to start, so the client
+/// only says which failure it was. Local, as `declines.json` is.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct StartFailureContent {
@@ -41,12 +40,12 @@ pub struct StartFailureContent {
 }
 
 impl StartFailureContent {
-    /// The words for `failure`.
-    pub fn text(&self, failure: StartFailure) -> &str {
+    /// The text id for `failure`.
+    pub fn text_id(&self, failure: StartFailure) -> &str {
         self.named_text(failure).1
     }
 
-    /// The field that holds the words for `failure`, and the words; a failure added has none until
+    /// The field that holds the text id for `failure`, and the id; a failure added has none until
     /// this says so.
     fn named_text(&self, failure: StartFailure) -> (&'static str, &str) {
         match failure {
@@ -66,7 +65,7 @@ impl Content for StartFailureContent {
     fn validate(&self) -> Result<(), String> {
         StartFailure::all().into_iter().try_for_each(|failure| {
             let (field, text) = self.named_text(failure);
-            validate_player_text(field, text)
+            validate_entry_key(field, text)
         })
     }
 }
@@ -79,20 +78,18 @@ mod tests {
     #[test]
     fn start_failure_texts_are_held_as_decline_texts_are() {
         let said = |text: &str| StartFailureContent {
-            key_unusable: "x".to_owned(),
-            no_memory: "x".to_owned(),
-            config_error: "x".to_owned(),
-            core_not_started: "x".to_owned(),
+            key_unusable: "a:x".to_owned(),
+            no_memory: "a:x".to_owned(),
+            config_error: "a:x".to_owned(),
+            core_not_started: "a:x".to_owned(),
             cache_unusable: text.to_owned(),
         };
-        assert!(said("Das Spiel startete nicht: 古い").validate().is_ok());
-        assert!(said("").validate().is_err_and(|why| why.starts_with("the text for cache_unusable ")));
-        assert!(said("two\nlines").validate().is_err());
-        assert!(said(&"ä".repeat(128)).validate().is_err());
+        assert!(said("a:x").validate().is_ok());
+        assert!(said("Cannot start").validate().is_err_and(|why| why.starts_with("cache_unusable ")));
         let named: Vec<_> = StartFailure::all().into_iter().map(|failure| said("y").named_text(failure).0).collect();
         assert_eq!(named, ["key_unusable", "no_memory", "config_error", "core_not_started", "cache_unusable"]);
         let keyed: serde_json::Map<String, serde_json::Value> =
-            named.into_iter().map(|field| (field.to_owned(), "x".into())).collect();
+            named.into_iter().map(|field| (field.to_owned(), "a:x".into())).collect();
         let parsed = StartFailureContent::parse(&serde_json::Value::Object(keyed).to_string());
         assert!(parsed.is_ok(), "each name is its key in start_failures.json: {parsed:?}");
     }

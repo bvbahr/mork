@@ -3,7 +3,7 @@
 -- the client passes the shape of content/ui/types.luau.
 local types = require("@mork/types")
 
-type ViewModel = {health: string}
+type ViewModel = {health: types.Text}
 
 local function ui(vm: ViewModel): types.Screen
     return {tag = "text", text = vm.health}
