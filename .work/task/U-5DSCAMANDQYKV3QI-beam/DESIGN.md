@@ -5,7 +5,7 @@
 Why: the owner ruled (beam-round, many-beams = cheap-remote) for a cheaper path for others' beams that keeps wall
 occlusion and the never-darker guarantee. The base kit has every player wield a flashlight, and the eight-flashlight
 case misses the terrain share and the GPU's; the own beam, walked per pixel, holds both. The owner's walk-all ruling
-(beam-occlusion) is no budget exception, so the miss is open. The diagnostic count and shader skip are built; the skip is not timed.
+(beam-occlusion) is no budget exception, so the miss is open. The ordinary comparison in `STATE.md` rules out the shader skip as a solution.
 
 ### What is known
 
@@ -24,7 +24,8 @@ case misses the terrain share and the GPU's; the own beam, walked per pixel, hol
 
 ### What is unknown
 
-- How the ordinary builds compare in exposure and time, including the cost of selection and the own-beam case.
+- The cost of selection apart from walks saved. The skip lost the own-beam terrain pass, and the many-beam
+  workloads still miss both shares with unequal exposure between builds.
 - The cost of the coarse back walk: neither eight-flashlight workload demonstrated positive coarse attempts.
 - Why two of four eight-flashlight runs miss the near-meshed mark.
 - What a shadow map limited to a beam's reach costs: the spike's 1.1 ms is for the whole view, and seven limited views
@@ -40,9 +41,8 @@ case misses the terrain share and the GPU's; the own beam, walked per pixel, hol
 
 ### Recommendation
 
-Count first (step 1), and let the counts say which of the two cull opportunities below is worth measuring; neither
-count proves a timing saving, which only a timed build of the cull can show. The mask stays an exploration; it is not
-a fallback.
+Step 1 justified timing the shader skip, not the CPU cull. Step 2 failed the fixed screen (`STATE.md`); the
+mask stays an exploration, not an approved fallback.
 
 #### Step 1: count, diagnostic build only
 

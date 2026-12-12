@@ -40,19 +40,15 @@ runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OX
 The owner ruled (beam-round, Log): two walks for the own beam; the lighting contract amended (D-YFHP4XFISQ2KNXGW and
 D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
 first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
-(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look).
+(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken; owner keeps 48 m).
 Step 1's unguarded bound rules out 37–49% of remote fine walks in slow frames at the base distance and 45–50%
 with coarse from 8 m; the largest aggregate slow-group CPU rejection ratio is about 2.6% (0.17/6.54), not a
 per-frame maximum. All terrain walks there were fine. Step 2 built the shader skip only.
 
-Time baseline 5dd4449d against the skip, both ordinary builds (no probe, no identity replay), interleaved as below
-on `frame-beams`, `frame-beams-coarse` and the own-beam control `frame-beam`. Apply the 3-of-4 rules separately
-per workload, build and metric; record all gate results and exclusions, terrain mean and p99 and GPU p99 beside
-`beam-exposure` (all published/listed pairs including zero, both tails). Report any exposure imbalance; never use
-exposure-filtered timings for acceptance. Get a scene that actually walks coarse faces before drawing conclusions
-about their cost. Investigate the earlier near-meshed misses.
-The branch does not merge until the many-beam miss is resolved (both valid base runs, 15 and 25 ms of terrain p99,
-also over the GPU share) and CI passes on the tip.
+The ordinary round below rules out this skip as a solution. It failed both shares in every many-beam run and
+lost the own-beam terrain pass (3/4 to 0/4). The many-beam miss remains open; return the numbers to the lead
+before any further design. Get a scene that actually walks coarse faces before pricing the second walk. Investigate
+the earlier near-meshed misses; none recurred in this round. No merge until the miss is resolved and CI passes.
 
 The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
 7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
@@ -64,6 +60,61 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Step 2: ordinary comparison, reference machine, 2026-12-12
+
+`mise run deploy U-5DSCAMANDQYKV3QI <run>`, A 5dd4449d13 walk-all, B cc921c2de7 skip, no probe or replay.
+One round 15:57:29–16:26:53 UTC; turn number then build, M `frame-beams`, C `frame-beams-coarse`, O `frame-beam`
+in that order each turn. Local run ids; build-host scratch `U-5DSCAMANDQYKV3QI-time-<id>/logs/` and `-time-round.log`.
+Every gate passed (ok = exit 0 including near-meshed); all 24 held the lock exclusively, other CPU 0.2–0.6%,
+none excluded or retried. Unfiltered µs, p99 upper bucket. Published = listed for every pair. All = frame counts
+for 0/0, 1/1, …, 8/8 (own ends at 1/1); tails = pair:count, e.g. 5:2 means two 5/5 draws. Both tails include
+the nearest-rank p99 sample, none truncated; per-sample ns in `console.log`.
+
+| id | gate | terrain mean | terrain p99 | GPU p99 | all | terrain tail | GPU tail |
+|---|---|---:|---:|---:|---|---|---|
+| M1A | ok | 6208 | 10495 | 13183 | 241 2 70 1 22 1778 1 0 23 | 5:2 6:1 8:19 | 5:2 6:1 8:19 |
+| M2B | ok | 9388 | 24319 | 27391 | 37 0 231 1 84 7 10 7 1134 | 8:16 | 8:16 |
+| M3B | ok | 10136 | 18943 | 21759 | 270 1 59 0 12 6 1148 0 0 | 6:15 | 6:15 |
+| M4A | ok | 7794 | 14847 | 17919 | 215 2 61 1 19 41 1481 0 0 | 6:19 | 6:19 |
+| M5B | ok | 8900 | 17919 | 20991 | 234 1 65 0 9 3 36 111 1184 | 8:17 | 8:17 |
+| M6A | ok | 8923 | 24063 | 26879 | 257 1 73 2 4 1 32 55 1203 | 8:17 | 8:17 |
+| M7A | ok | 7658 | 15487 | 18175 | 249 1 86 0 23 6 10 1474 0 | 7:19 | 7:19 |
+| M8B | ok | 9128 | 17919 | 20735 | 207 1 71 0 10 3 13 836 463 | 7:8 8:8 | 7:6 8:10 |
+| C1A | ok | 7406 | 15359 | 18431 | 263 2 75 29 2 17 12 1497 0 | 7:19 | 7:19 |
+| C2B | ok | 7401 | 15231 | 18175 | 221 2 65 4 3 1 1568 0 0 | 6:19 | 6:19 |
+| C3B | ok | 10401 | 24575 | 27391 | 248 0 68 1 8 2 2 60 1080 | 8:15 | 8:15 |
+| C4A | ok | 7809 | 18943 | 22271 | 28 0 154 1 66 0 3 2 1559 | 8:19 | 8:19 |
+| C5B | ok | 10521 | 24063 | 26879 | 39 0 204 1 68 125 76 388 529 | 8:15 | 8:15 |
+| C6A | ok | 8545 | 21503 | 24831 | 43 0 168 2 98 8 62 110 1210 | 8:17 | 8:17 |
+| C7A | ok | 7493 | 18687 | 21503 | 272 1 78 1 16 210 5 23 1230 | 8:19 | 8:19 |
+| C8B | ok | 7800 | 14335 | 17151 | 237 0 80 0 4 1 14 99 1363 | 7:2 8:16 | 7:2 8:16 |
+| O1A | ok | 5037 | 7423 | 10198 | 251 2154 | 1:25 | 1:25 |
+| O2B | ok | 6500 | 9471 | 12287 | 262 1742 | 1:20 | 1:20 |
+| O3B | ok | 6471 | 9215 | 12159 | 232 1798 | 1:21 | 1:21 |
+| O4A | ok | 4931 | 6719 | 9471 | 286 2154 | 1:25 | 1:25 |
+| O5B | ok | 6959 | 9855 | 12671 | 246 1684 | 1:20 | 1:20 |
+| O6A | ok | 4655 | 6399 | 9343 | 258 2238 | 1:25 | 1:25 |
+| O7A | ok | 4937 | 6783 | 9727 | 252 2200 | 1:25 | 1:25 |
+| O8B | ok | 6819 | 9215 | 12159 | 225 1755 | 1:20 | 1:20 |
+
+Fixed rule: passes out of four per metric. Terrain means below average the four run means equally. Exposure
+means pool frames within the build and workload, separately for the window and each tail; no timing filtered.
+
+| case | terrain ≤7 ms | GPU ≤14 ms | terrain mean ms | listed all / terrain tail / GPU tail |
+|---|---|---|---:|---|
+| M A | 0 fail | 1 fail | 7.646 | 5.33 / 7.16 / 7.16 |
+| M B | 0 fail | 0 fail | 9.388 | 6.01 / 7.41 / 7.44 |
+| C A | 0 fail | 0 fail | 7.813 | 6.47 / 7.74 / 7.74 |
+| C B | 0 fail | 0 fail | 9.031 | 6.00 / 7.40 / 7.40 |
+| O A | 3 pass | 4 pass | 4.890 | 0.89 / 1 / 1 |
+| O B | 0 fail | 4 pass | 6.687 | 0.88 / 1 / 1 |
+
+Skip had more exposure on M but less on C, yet higher average terrain time on both. Listing is not fragment
+overlap or visibility: neither difference isolates selection cost or savings per walk. Own tails were uniformly
+one beam; even there B's lowest terrain p99 exceeded A's highest and its terrain mean rose 1.797 ms. No evidence
+that the skip solves the miss. C still does not demonstrate a coarse walk.
+
+### Implementation and earlier evidence
 - Review: `BEAMS_GLSL_SKIP` uses a 2^-20 relative margin, not a proven error bound. `carried_tint` encodes
   retained strengths again; byte identity on software renders is not a guarantee across compiled GPU paths.
   `frames.sh` requires the three exposure lines only for `frame-beam*`, keeping them visible for other runs.
@@ -535,9 +586,11 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   count run. A coarse-distance setting alone does not demonstrate coverage of the two-side path.
 - [ ] learning: comparing replays of a single GPU frame holds poses and streaming fixed; separate visits do not.
   For timings, compare ordinary published/listed distributions and both tails; publication does not prove a walk.
-- [ ] perf: step 2 skips dominated walks with fixed per-fragment storage and records exposure in bounded CPU
-  storage. No timing claim: measure selection cost against walks saved, including the own-beam control. Many-beam
-  budgets, coarse-walk cost and the near-meshed misses remain open; the CPU cull was not built.
+- [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
+  cases still fail both shares; the skip also lost the own-beam terrain pass. Coarse-walk cost and the earlier
+  near-meshed misses remain open; no CPU cull built, no isolated selection or per-walk cost inferred.
+- [ ] learning: the eight-seat workload is not shader capacity (31 slots), and even an eight-seat run can have
+  no eight-beam draws. Published/listed counts do not measure overlap or per-fragment walks.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
   boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
   `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
@@ -613,3 +666,5 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 probe review fixes: early fragment tests, own actor by slot, coarse diagnostic, carried maxima and per-side histograms, unsupported backend refusal, barrier before every slot reuse, timer-independent windows and shared bin formula. Local proof in Evidence; not deployed.
 - 2026-12-12 step 1 deployed P1 C1 P2 C2, four valid diagnostics; counts favour timing the shader skip on both workloads.
 - 2026-12-12 step 2 review: independent occluders at eight and full shader capacity, guard limits and exposure gate scope checked before timing.
+- 2026-12-12 owner: coarse-look keep-48 (beam-coarse/beam-coarse.ask.json).
+- 2026-12-12 ordinary comparison: all 24 valid; skip fails both many-beam shares and own terrain.
