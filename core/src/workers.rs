@@ -304,11 +304,10 @@ fn work(pool: &Pool, inbox: &Inbox) {
         // SAFETY: a job exists only while `in_flight` counts it, and the client gets the session
         // block back only after that count reaches zero, so the pointer is live.
         let session = unsafe { &*pool.session.load(Acquire) };
-        // SAFETY: this worker holds the task's job, and the side lives only for it.
-        let side = unsafe { session.worker_side() };
         let started = thread_cpu::used();
-        side.mark_writing(task);
-        let (work, outcome) = if side.is_cancelled(task) {
+        // SAFETY: this worker holds the task's job, and the side lives only for it.
+        let side = unsafe { session.worker_side(task) };
+        let (work, outcome) = if side.is_cancelled() {
             (None, Outcome::Cancelled)
         } else {
             match task {
@@ -338,7 +337,7 @@ fn work(pool: &Pool, inbox: &Inbox) {
         pool.latency.record(Duration::from_nanos(finished.saturating_sub(session.requested_ns(task))));
         // Counted first, so a client that sees the completion also sees it in the stats.
         count(&pool.counters, work, outcome);
-        side.finish(task, outcome);
+        side.finish(outcome);
         assert!(
             pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
             "the done are some of the tasks out, so the queue has room"

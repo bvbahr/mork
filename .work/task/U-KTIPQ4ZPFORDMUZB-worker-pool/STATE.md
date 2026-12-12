@@ -15,14 +15,14 @@ success_criteria:
 # task/worker-pool
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Make the worker pool's startup and handoff safe at the boundaries of client-owned memory.
 
 ## Scope
-In: TODO
-Out: TODO
+In: core worker startup, C API init errors, ticket ordering and single-use completion.
+Out: scheduling, queue sizes, sim and worldgen, budgets.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Keep the fixed process/session blocks and pump-only publication (D-PSG42SGCEEZ762OS, D-AHGQ7ATNXARUGNTS).
 
 ### Origin
 Promoted from backlog: B-LKVKKCLVMZG56H7A The core's worker pool: a failed spawn, unpaired Release stores, and a finish that can run twice
@@ -38,11 +38,11 @@ From the worker spike's reviews, checked against the core on 2026-12-09 (backlog
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Handle failed worker starts and test partial startup, then check, suite and branch CI.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- `ApiSide::state` is the only state load. Free checks (lights and beams) read no output; Queued and Writing are progress only. The jobs lock orders inputs. The terminal Release pairs with this Acquire before output reads (replica completions and held chunks); delivery also takes the done lock.
+- `WorkerSide::is_cancelled` reads both flags only to skip work, never to access data. Completion is still required. `WorkerSide::finish` has a compile-fail example for a second call.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,3 +55,4 @@ From the worker spike's reviews, checked against the core on 2026-12-09 (backlog
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 Bound the worker handle to one task, consumed it at finish and audited the ticket readers.
