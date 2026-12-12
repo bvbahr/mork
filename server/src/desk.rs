@@ -218,33 +218,74 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
+    use mork_test_support::wall::HangGuard;
+
     use super::*;
+
+    /// Unblocks callers still waiting on `desk` when a scoped-thread test panics, so
+    /// `thread::scope` joins instead of hanging behind the panic.
+    struct DrainOnPanic<'a>(&'a Desk);
+
+    impl Drop for DrainOnPanic<'_> {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                return;
+            }
+            let mut guard = self.0.lock();
+            while let Some((id, req)) = guard.requests.pop_front() {
+                let reply = match req {
+                    Request::Edit { .. } => Reply::Edit(Ok(None)),
+                    Request::EditedState { .. } => Reply::EditedState(None),
+                    Request::ColumnState { .. } => Reply::ColumnState(mork_core::world::sky::UNTOUCHED),
+                    Request::SpawnMob { .. } => Reply::SpawnMob(Err(SpawnMobError::NoRoom)),
+                    Request::DespawnMob { .. } => Reply::DespawnMob(Err(DespawnMobError::NotFound)),
+                    Request::Perception { .. } => {
+                        Reply::Perception(PerceptionReply { tick: 0, state: PerceptionState::NotEvaluated })
+                    }
+                };
+                if let Some(place) = guard.replies.iter_mut().find(|place| place.is_none()) {
+                    *place = Some((id, reply));
+                }
+            }
+            drop(guard);
+            self.0.changed.notify_all();
+        }
+    }
 
     fn queued(desk: &Desk) -> usize {
         desk.lock().requests.len()
     }
 
     fn wait_until_queued(desk: &Desk, requests: usize) {
+        let mut guard = HangGuard::start();
         while queued(desk) < requests {
+            guard.saw((queued(desk) as u64, requests as u64));
+            guard.check(format_args!("{requests} desk requests to queue"));
             std::thread::yield_now();
         }
     }
 
     /// A tick of the sim's that serves at most `most` and counts the requests it answered. A tick
     /// that finds a caller holding the desk takes none, and the callers the tick before woke may
-    /// hold it: such a tick is made again.
-    fn tick(desk: &Desk, most: usize) -> usize {
+    /// hold it: such a tick is made again, bounded by `HangGuard`.
+    fn serve_tick(desk: &Desk, most: usize, mut answer: impl FnMut(Request) -> Reply) -> usize {
+        let guard = HangGuard::start();
         loop {
             let mut answered = 0;
-            desk.serve(most, |_| {
+            desk.serve(most, |req| {
                 answered += 1;
-                Reply::EditedState(None)
+                answer(req)
             });
             if answered > 0 {
                 return answered;
             }
+            guard.check(format_args!("desk to serve up to {most} requests"));
             std::thread::yield_now();
         }
+    }
+
+    fn tick(desk: &Desk, most: usize) -> usize {
+        serve_tick(desk, most, |_| Reply::EditedState(None))
     }
 
     #[test]
@@ -257,6 +298,7 @@ mod tests {
                     scope.spawn(move || desk.edited_state(ChunkPos::new(x, 0, 0)))
                 })
                 .collect();
+            let _drain = DrainOnPanic(&desk);
             wait_until_queued(&desk, 5);
             assert_eq!((tick(&desk, 3), queued(&desk)), (3, 2), "the cap's worth answered, the rest still waiting");
             assert_eq!((tick(&desk, 3), queued(&desk)), (2, 0));
@@ -278,6 +320,7 @@ mod tests {
                     }
                 });
             }
+            let _drain = DrainOnPanic(&desk);
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2, "a tick answers each caller once, though its cap has room for more");
             wait_until_queued(&desk, 2);
@@ -289,16 +332,10 @@ mod tests {
     fn perception_read_takes_a_desk_place_and_counts_against_the_cap() {
         let desk = Desk::new(8);
         let handle = ActorHandle { id: 0, incarnation: 1 };
-        let serve_tick = |most: usize, tick_num: u64| loop {
-            let mut served = 0;
-            desk.serve(most, |_| {
-                served += 1;
+        let answer_perception = |tick_num: u64| {
+            move |_: Request| {
                 Reply::Perception(PerceptionReply { tick: tick_num, state: PerceptionState::NotEvaluated })
-            });
-            if served > 0 {
-                return served;
             }
-            std::thread::yield_now();
         };
         std::thread::scope(|scope| {
             let callers: Vec<_> = (0..4)
@@ -307,9 +344,14 @@ mod tests {
                     scope.spawn(move || desk.perception(handle, handle))
                 })
                 .collect();
+            let _drain = DrainOnPanic(&desk);
             wait_until_queued(&desk, 4);
-            assert_eq!((serve_tick(2, 7), queued(&desk)), (2, 2), "perception reads count against the cap");
-            assert_eq!((serve_tick(2, 8), queued(&desk)), (2, 0));
+            assert_eq!(
+                (serve_tick(&desk, 2, answer_perception(7)), queued(&desk)),
+                (2, 2),
+                "perception reads count against the cap"
+            );
+            assert_eq!((serve_tick(&desk, 2, answer_perception(8)), queued(&desk)), (2, 0));
             for caller in callers {
                 let reply = caller.join().expect("no panic");
                 assert_eq!(reply.state, PerceptionState::NotEvaluated);

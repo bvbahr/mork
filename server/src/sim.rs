@@ -1401,6 +1401,10 @@ mod tests {
     use crate::gate::Outcome;
     use crate::stats::ServerStats;
 
+    /// Tick ceiling for single-threaded residency settling in tests so a scheduling regression
+    /// fails by name rather than looping forever.
+    const MAX_SETTLE_TICKS: u64 = 128;
+
     fn is_solid(id: MorkBlockId) -> bool {
         test_shared().table().solid(id)
     }
@@ -2042,6 +2046,7 @@ mod tests {
         let mut tick = 1u64;
         let seed = options.content.world.terrain_seed;
         while !sim.residency.is_settled() {
+            assert!(tick <= MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
             while let Some(Job::Load { slot }) = shared.jobs.take() {
                 shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
             }
@@ -2136,6 +2141,7 @@ mod tests {
         let seed = options.content.world.terrain_seed;
         let mut tick = 0u64;
         while !sim.residency.is_settled() {
+            assert!(tick < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
             tick += 1;
             sim.run_tick(&shared, tick);
             while shared.lanes[0].outbox.pop().is_some() {}
@@ -2254,8 +2260,13 @@ mod tests {
         }
 
         fn settle(&mut self) {
+            let start = self.tick;
             self.step_tick();
             while !self.sim.residency.is_settled() {
+                assert!(
+                    self.tick - start < MAX_SETTLE_TICKS,
+                    "arena residency did not settle within {MAX_SETTLE_TICKS} ticks"
+                );
                 self.step_tick();
             }
         }
@@ -2498,6 +2509,7 @@ mod tests {
         let mut tick = 0u64;
         let mut saw_unavailable = false;
         while !sim.residency.is_settled() {
+            assert!(tick < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
             let before_s = shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
             tick += 1;
             sim.run_tick(&shared, tick);
@@ -2655,7 +2667,9 @@ mod tests {
 
         // Settle residency, catching an Unavailable verdict along the way.
         let mut saw_unavailable = false;
+        let settle_start = tick;
         while !sim.residency.is_settled() {
+            assert!(tick - settle_start < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
             step_tick(&mut sim, &mut tick);
             if matches!(
                 sim.perception(m_handle, p_handle).state,
@@ -2681,7 +2695,12 @@ mod tests {
         sim.actors.get_mut(p_id).expect("p").wielded = candle;
         sim.actors.get_mut(p_id).expect("p").state = standing(8.0, 0.0);
         step_tick(&mut sim, &mut tick);
+        let settle_start = tick;
         while !sim.residency.is_settled() {
+            assert!(
+                tick - settle_start < MAX_SETTLE_TICKS,
+                "residency did not settle after candle move within {MAX_SETTLE_TICKS} ticks"
+            );
             step_tick(&mut sim, &mut tick);
         }
         match sim.perception(m_handle, p_handle) {
@@ -2697,7 +2716,12 @@ mod tests {
         sim.actors.get_mut(p_id).expect("p").wielded = glowstick;
         sim.actors.get_mut(p_id).expect("p").state = standing(5.0, 0.0);
         step_tick(&mut sim, &mut tick);
+        let settle_start = tick;
         while !sim.residency.is_settled() {
+            assert!(
+                tick - settle_start < MAX_SETTLE_TICKS,
+                "residency did not settle after glowstick move within {MAX_SETTLE_TICKS} ticks"
+            );
             step_tick(&mut sim, &mut tick);
         }
         match sim.perception(m_handle, p_handle) {

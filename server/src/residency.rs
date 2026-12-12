@@ -613,15 +613,31 @@ mod tests {
             }
         }
 
+        /// Tick ceiling for single-threaded residency settling in tests so a scheduling regression
+        /// fails by name rather than looping forever.
+        const MAX_SETTLE_TICKS: u64 = 128;
+
         fn ticks_until_held_around(&mut self, centre: ChunkPos) -> u64 {
+            let start = self.tick;
             while !self.residency.holds_around(centre) {
+                assert!(
+                    self.tick - start < Self::MAX_SETTLE_TICKS,
+                    "residency did not hold around {centre:?} within {} ticks",
+                    Self::MAX_SETTLE_TICKS
+                );
                 self.tick();
             }
             self.tick
         }
 
         fn settle(&mut self) {
+            let start = self.tick;
             while !self.residency.is_settled() {
+                assert!(
+                    self.tick - start < Self::MAX_SETTLE_TICKS,
+                    "residency did not settle within {} ticks",
+                    Self::MAX_SETTLE_TICKS
+                );
                 self.tick();
             }
         }
