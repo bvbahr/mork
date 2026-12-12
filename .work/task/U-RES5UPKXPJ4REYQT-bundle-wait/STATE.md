@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -54,13 +54,15 @@ Review the bundle fix. The three-pass criterion remains open: hand the cache fai
 
 - [Run 1](http://10.11.1.21:8765/_/s/tj737dmi4q) failed in `build linux` before measurement glue: I ran a second check concurrently, and the generated header defined `MORK_API_DIGEST` twice. The same error failed that check's C analysis. The initial cold check passed every stage but took 250 s of 60; `mise run check` alone after run 3 passed in 17 s.
 - [Run 2](http://10.11.1.21:8765/_/s/fu6ieksbbu) passed measurement glue (4 s), then `content::cache::tests::placings_together_from_threads_leave_whole_entries_within_the_bound` failed at `core/src/content/cache/tests.rs:323` with `Unwritable` (File exists, os error 17). Run 3 passed measurement glue (3 s) and the rest of the suite.
+- Three consecutive whole-suite runs on gpc21 at f6672c20, run by the lead one after another with nothing else in this checkout (2026-12-12, 18:57-19:04): load 18.3, 20.0, 11.9; all pass, 938 passed and 9 skipped each; suite 135, 97 and 94 s of 151; no rerun. Logs /scratch/agent1/mork/U-RES5UPKXPJ4REYQT-serial. Review (bundle-wait-review): the change passes; its Must was these runs; its Should is B-JFXWCTK3AA5HLI52.
 
 ## Harvest
 - [x] perf: test synchronization only; no new case, polling delay, production path or budget change. The loaded runs check correctness, not performance. No performance gap identified.
-- [ ] backlog: lead to triage run 2's concurrent cache placement failure (Evidence); outside this task.
-- [ ] process: I overlapped check and test on the same checkout. Both generate `mork_core.h`; the header got two digest definitions. Keep those commands serial in one checkout.
+- [x] backlog: lead to triage run 2's concurrent cache placement failure (Evidence); outside this task. → B-JFXWCTK3AA5HLI52
+- [x] process: → L-BZNCOJTZ6AWDXIY5. I overlapped check and test on the same checkout. Both generate `mork_core.h`; the header got two digest definitions. Keep those commands serial in one checkout.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 Replaced both cases' polling window and shared output. Direct proofs passed; one of three suites passed, no retries.
+- 2026-12-12 phase execute → finalize
