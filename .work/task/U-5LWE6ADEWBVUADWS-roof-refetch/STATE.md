@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -53,11 +53,13 @@ Promoted from backlog: B-TTSVHDLKAKABMINS The roof world test refetches columns 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: a "clean link loses nothing" premise does not hold for datagrams: QUIC may lose, reorder or evict them even on a clean link, and the server's outbox drops them under host load, so a test that counts repairs on a clean link flakes unless it is a reported figure; the outbox's drop count proves no delivery either
-- [ ] backlog: should the outbox's depth let a tick's 24 edits' datagrams through when the network task is late, or is dropping and repairing the intended price at load (owner call: capacity.outbox)
-- perf: no performance surface beyond three reported figures; no gaps left
+- [x] learning: a "clean link loses nothing" premise does not hold for datagrams: QUIC may lose, reorder or evict them even on a clean link, and the server's outbox drops them under host load, so a test that counts repairs on a clean link flakes unless it is a reported figure; the outbox's drop count proves no delivery either → L-WSVEY3N6VL7LSZIF
+- [x] backlog: should the outbox's depth let a tick's 24 edits' datagrams through when the network task is late, or is dropping and repairing the intended price at load (owner call: capacity.outbox) → B-AWEQFBBJFWFMBFGA
+- [x] perf (closing commit): no performance surface beyond three reported figures; no gaps left
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 cause found (outbox drops), the roof's clean-link counts become figures
+- 2026-12-12 merged (f6ac250b), merge CI 48930590087; harvested
+- 2026-12-12 phase execute → finalize
