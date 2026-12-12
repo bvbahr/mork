@@ -205,13 +205,13 @@ pub struct ServerWorldContent {
     pub column_digests_per_tick: u32,
     /// The most the sim takes from the operator's desk in one tick, in edits: every request weighs
     /// one, except a mob spawn, which weighs `desk_spawn_weight`. A flood of requests makes the
-    /// desk wait and never the tick overrun.
+    /// desk wait rather than fill the tick.
     pub desk_requests_per_tick: u32,
     /// What a mob spawn weighs against `desk_requests_per_tick`: the cost of its search for a
-    /// standing place in edits, so a tick of failed spawns stays inside the tick budget. Measured
-    /// on the reference machine at the search fixture (`desk.cpu_per_failed_spawn` against
-    /// `desk.cpu_per_edit` of the world scenario), and so only as good as that fixture
-    /// (D-6SOY4R5SXJMLFWWL).
+    /// standing place in edits. The ratio of the world scenario's `desk.cpu_per_failed_spawn` to
+    /// its `desk.cpu_per_edit` on the reference machine suggests candidates; the one chosen is
+    /// the one whose admitted stress shapes the scenario judges inside the tick budget. It holds
+    /// for that fixture only, and is no guarantee that no tick overruns (D-6SOY4R5SXJMLFWWL).
     pub desk_spawn_weight: u32,
     /// The most answers the sim starts in a tick. Each seated client may start an equal part of
     /// them; what is left is shared, round after round, among those that want more. So a lone

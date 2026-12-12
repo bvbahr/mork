@@ -1120,7 +1120,8 @@ mod scenario {
         (hunter, expected_places, expected_columns)
     }
 
-    /// The worst ticks the desk allows, `DESK_ROUNDS` times each: a budget's worth of fresh-chunk
+    /// Measured stress shapes of the desk (not a proof that no tick can overrun), `DESK_ROUNDS`
+    /// times each: a budget's worth of fresh-chunk
     /// edits, of failing spawns at the search fixture (as many as the budget holds at the spawn's
     /// weight), and those spawns with the edits the budget has left, made together so that they
     /// share ticks (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is measured).
