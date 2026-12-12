@@ -449,3 +449,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: slice/ts-content closed: content is TypeScript, Jsonnet gone; D-AMIDXHPWYNKEHYTE (supersedes D-4YGMDV6C6WHJW46H) and D-VYQSZ5MVJX4GJ46N
 - 2026-12-12 owner's call, from slice/ts-content: the failed CI check took 107 s of its 60 s budget, 74 s of it C analysis and 1 s JavaScript typechecking (both content checks 0 s), so the overrun is not TypeScript's; the 60 s budget is not raised implicitly and is the owner's to judge
 - 2026-12-12 drive: suite-headroom and ts-content merged and closed; merged main 141/151 s on deb19, CI green
+- 2026-12-12 drive: beam's full walk misses terrain's 7 ms share (sheet beam-share); limits' settle runs leave the actors' frame limit unsettled (sheet actors-limit); both await the owner

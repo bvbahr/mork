@@ -1,6 +1,7 @@
 ---
 phase: execute
 parent: U-UPRHFJO5K7EPJW3G
+awaiting: owner
 owner:
   - BR
   - claude
