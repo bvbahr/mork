@@ -40,12 +40,14 @@ runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OX
 The owner ruled (beam-round, Log): two walks for the own beam; the lighting contract amended (D-YFHP4XFISQ2KNXGW and
 D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
 first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
-(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look); the step-1 count
-probe (`frame-beams-probe`, `frame-beams-coarse-probe`) awaits verification of the review fixes, then interleaved
-runs on the reference machine under its lock. The branch does not merge until the many-beam case is resolved: eight
-flashlights, the base kit's, miss the terrain share and the GPU's (both valid runs, 15 and 25 ms of terrain p99).
-Then CI on the tip (no run of it yet), and a repeat of the many-beam case that records the beams published and
-visible and why runs miss the near-meshed mark.
+(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look); step 1 counted below. Recommend timing the exact shader skip on both eight-flashlight workloads,
+not the CPU cull. In slow frames the bound rules out 37–49% of remote fine walks at the base distance and 45–50%
+with coarse from 8 m; the cone test rejects at most about 3% of listed beams. All terrain walks here are fine.
+Keep both coarse evaluations and the colour bounds; check picture identity and never-darker, then compare without
+instrumentation, interleaved against baseline including the own-beam control (`DESIGN.md`, step 2). Get a scene
+that actually walks coarse faces before drawing conclusions about them. Investigate the earlier near-meshed misses.
+The branch does not merge until the many-beam miss is resolved (both valid base runs, 15 and 25 ms of terrain p99,
+also over the GPU share) and CI passes on the tip.
 
 The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
 7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
@@ -418,6 +420,62 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   0.01 cone rejects; of 158,154,116 fine fragments the own beam attempted 66,431,068, clear 57,977,473,
   skippable 1,457,513. A smoke test only, not a performance result. Neither shader discards or writes depth.
 
+### Step 1: eight-flashlight counts, reference machine, 2026-12-12
+
+`mise run deploy` under the lock, clean b8af281220, P = `frame-beams-probe`, C = `frame-beams-coarse-probe`
+(coarse from 8 m). Diagnostic runs have no scenario-store id: local ids below in order, deploy starts UTC, logs in
+build-host scratch `U-5DSCAMANDQYKV3QI-proberun/<id>-1/`. All valid (exit 0, near-meshed present, other CPU
+below), none excluded or retried. Each also had one unmatched frame (no beams or fragments), four unread at end,
+none undrawn or from before the window. Slow = instrumented terrain over 7 ms, fast = at most 7 ms. Beam means
+are published/listed/cone-rejected per frame as printed (0.00 need not mean exactly zero).
+
+| id | start | other CPU | slow frames | slow beams | fast frames | fast beams |
+|---|---|---:|---:|---|---:|---|
+| P1 | 15:01:48 | 0.2% | 495 | 4.85/4.85/0.00 | 145 | 0/0/0 |
+| C1 | 15:03:27 | 0.3% | 488 | 5.83/5.83/0.02 | 188 | 0/0/0 |
+| P2 | 15:04:20 | 0.4% | 440 | 6.64/6.64/0.06 | 165 | 0/0/0 |
+| C2 | 15:05:15 | 0.3% | 484 | 6.54/6.54/0.17 | 109 | 1.56/1.56/0 |
+
+Slow totals: attempted/clear with positive level/skippable (skip can include clear walks). Remote = weighted
+unique histogram minus own. Each coarse row counts fragments once; front and back each independently had zero
+attempts, so both splits are zero on each side. Fast: no walks of any kind, no fragments except C2 fine 1,139,156.
+
+| id | kind | fragments | own | remote | skippable % of remote / % of all |
+|---|---|---:|---|---|---|
+| P1 | fine | 458774611 | 189724540/161318190/31107768 | 278579523/217734687/102854697 | 36.9% / 28.6% |
+| C1 | fine | 312654876 | 185946838/160117510/38509801 | 303553081/251675216/136552311 | 45.0% / 35.8% |
+| P2 | fine | 393524060 | 169092537/134632603/36925442 | 314390029/270405788/154893904 | 49.3% / 39.7% |
+| C2 | fine | 311117873 | 174807090/147599603/36077681 | 323469059/277682122/162933039 | 50.4% / 39.9% |
+| P1 | coarse | 23064781 | 0/0/0 | 0/0/0 | — |
+| C1 | coarse | 160852596 | 0/0/0 | 0/0/0 | — |
+| P2 | coarse | 21056667 | 0/0/0 | 0/0/0 | — |
+| C2 | coarse | 145164251 | 0/0/0 | 0/0/0 | — |
+| P1 | actors | 8786206 | 8414164/8414164/0 | 0/0/0 | — / 0% |
+| C1 | actors | 7571241 | 7213636/7213636/266936 | 1311603/1311603/998579 | 76.1% / 14.8% |
+| P2 | actors | 7893976 | 7547710/7547710/355522 | 2373860/2373860/1910366 | 80.5% / 22.8% |
+| C2 | actors | 9095574 | 8130996/8130996/115067 | 2754657/2754657/2236717 | 81.2% / 21.6% |
+
+Unique beams per fragment, slow frames. Entries are fragment counts for 0, 1, 2, … beams, trailing zeros omitted.
+A/C/S count all beams attempted/clear/skippable. O counts remote attempts **where own attempts**, so O[0] is own
+alone, O[1] own plus one, etc. Recovered from A and remote-attempt histogram R: O[k] = sum through k of R − A
+(own moves a fragment up one bin); checked sums against own attempts. No overflow bins populated. For coarse and
+fast, A/C/S have only bin 0 (fragment counts above), O empty.
+
+| id | kind | A | C | S | O |
+|---|---|---|---|---|---|
+| P1 | fine | 172447271 159169299 82822342 33868457 10451501 15741 | 206671975 154761999 72882152 19323107 5119637 15741 | 358566780 71604316 23468137 5119637 15741 | 105732013 61216906 14278450 8481430 15741 |
+| C1 | fine | 37695860 131258236 88219329 41215201 13176957 1086164 3129 | 69071790 123337354 81121533 31040621 7330576 749873 3129 | 190302169 79529229 33693682 8376794 749873 3129 | 90557841 63351944 22229242 9019418 785264 3129 |
+| P2 | fine | 138603929 105137640 90779203 41532604 15177470 2280456 12758 | 170466876 97776091 81954687 31810975 9669912 1832761 12758 | 265529812 79375487 35270701 11502541 1832761 12758 | 67386701 66686042 24678990 8871770 1460521 8513 |
+| C2 | fine | 42848086 122985761 84494575 41981368 14438203 3617617 749604 2659 | 70522614 115135323 81731360 31989890 8636154 2448455 651418 2659 | 182452130 78089998 35139640 11759714 3022314 651418 2659 | 89307976 48830257 23999242 10490836 1690577 485543 2659 |
+| P1 | actors | 372042 8414164 | 372042 8414164 | 8786206 | 8414164 |
+| C1 | actors | 311517 5994209 1265515 | 311517 5994209 1265515 | 6305726 1265515 | 5948121 1265515 |
+| P2 | actors | 238294 5389794 2265888 | 238294 5389794 2265888 | 5628088 2265888 | 5281822 2265888 |
+| C2 | actors | 561705 7029266 657422 847181 | 561705 7029266 657422 847181 | 7590971 657422 847181 | 7007868 275947 847181 |
+
+The fast group supplies no comparable walking workload. The counts do not price a walk, sorting, bounds or GPU
+divergence, establish savings or budget compliance, explain earlier p99 scatter or gate failures, or show what
+happens with eight overlapping beams. The instrumented split need not match ordinary frames.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -435,14 +493,18 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 - [ ] perf: D-PSG42SGCEEZ762OS — even disabled, the probe adds 96 KiB of static shader source capacity
   (six arrays grow by 16 KiB each) plus fixed probe state (25,360 bytes in the Linux build by `nm -S`), no
   steady-state allocation or resize. Only the diagnostic creates the four 2,500-byte GPU counter buffers at init
-  and runs the atomics and readback. Its times cannot establish a saving; the reference-machine counts remain open.
+  and runs the atomics and readback. Its times cannot establish a saving.
+- [ ] learning: moving the coarse boundary to 8 m gave many more coarse fragments but no coarse walks in either
+  count run. A coarse-distance setting alone does not demonstrate coverage of the two-side path.
+- [ ] perf: step 1 found 103–163 million skippable remote fine walks per run, little extra CPU rejection and no
+  coarse attempts. Time the exact shader skip without counters; many-beam budgets and coarse-walk cost remain open.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
   boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
   `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
   percentiles of batch averages, not of single queries), and the shipped occlusion on the reference machine with the
   own beam (4 of 4 valid runs hold the 7 ms share) and with eight flashlights (0 of 2 valid runs, terrain p99 15 and 25
-  ms). Not measured: the beams' upload apart from the aggregate upload spans, the beams published and visible in the
-  eight-flashlight frame, and why its runs vary; the perf criterion is not complete.
+  ms). Not measured: the beams' upload apart from the aggregate upload spans and why eight-flashlight runs
+  vary; the perf criterion is not complete.
 - [ ] learning: on the reference machine the two walks and the front-only build are not told apart on the own beam: the
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
   after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
@@ -454,8 +516,8 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   D-CBCY4M2MH23FPM7A (every budget measured at the 128 m by 48 m view distance, far terrain coarsened) and
   D-ZNEPML7YU2PGJMU4 (`coarse_beyond_m`); a change of it is an owner's call on those.
 - [ ] backlog: the eight-flashlight frame (`frame-beams`) varies from 9 to 25 ms of terrain p99 between runs of one
-  build and fails its near-meshed gate in two of four: record the beams published and visible and the lit coarse
-  pixels, and find why the mark is missed, before the share is ruled on.
+  build and fails its near-meshed gate in two of four: step 1 counted publication, listing and coarse walks;
+  find why the mark is missed before the share is ruled on.
 - [x] decision: the never-darker check's coarse-face rule: done 2026-12-12 on the owner's beam-round answers.
   D-YFHP4XFISQ2KNXGW now says a coarse face is held to the brighter of its two open voxels and a fine face to the front
   voxel (`judge`, `core/src/replica/check.rs`), and D-ZS43UVPNS5JBWJAV that every beam is occluded by a per-pixel walk
@@ -507,3 +569,4 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 - 2026-12-12 the beam count probe built (`--beam-probe`, run `frame-beams-probe`, `client/src/beam_probe*.{c,h}`): a diagnostic, kept out of the shipping shaders, bindings and acceptance runs; its counts decide which of the two cull opportunities, if either, is worth building (`DESIGN.md` `## Remote beams`, step 1)
 - 2026-12-12 coarse-look-48 and coarse-look-32 (software render, same viewpoints, daylight) shot to `/opt/coding/share/mork/beam-coarse/`; `DESIGN.md` `## Remote beams` written, recommending counts first, then an exact cull, with a lit mask only as an exploration; for review before any build
 - 2026-12-12 probe review fixes: early fragment tests, own actor by slot, coarse diagnostic, carried maxima and per-side histograms, unsupported backend refusal, barrier before every slot reuse, timer-independent windows and shared bin formula. Local proof in Evidence; not deployed.
+- 2026-12-12 step 1 deployed P1 C1 P2 C2, four valid diagnostics; counts favour timing the shader skip on both workloads.
