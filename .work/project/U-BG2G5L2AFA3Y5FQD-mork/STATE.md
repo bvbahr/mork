@@ -454,3 +454,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: reserved-key list merged (devtools-keys); limits' pump-spike finding under astra review; task/flake-hunt started from B-43HEZHLN7VXEVTIQ
 - 2026-12-12 drive: owner answered pump-spikes (cycles; spawn weight 23) and beam-round (two walks, amend D-YFHP and D-ZS43, walk-all, cheap remote beams, coarse shots first); zombie-hunt merged pending CI
 - 2026-12-12 drive: limits cycles gated on the owner's perf setting; beam fixes reviewed (fix first) and the coarse-look sheet raised; join-split rerun and demo zombie started
+- 2026-12-12 drive: zombie-hunt closed; d3d11-actors scrapped (D-URTLLUTTZOJWYH3K, Windows world path B-QIIXAJKYZDVFKWZY to the owner); demo server runs demo-zombie; join budget sheet raised; delegation now pi-herder astra only (owner)

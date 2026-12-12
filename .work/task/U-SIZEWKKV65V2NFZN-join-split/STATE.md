@@ -28,7 +28,7 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
 
 
 ## Next
-Sheet next pass: drive-calls/2026-12-12-join-budget.ask.json, as astra's review drafted it (pi-herder/mork.joinsplit-review.01M9NBMEXRHNMW19KYGHX9AG4Q.7.md): J1 keep 5 s (recommended) or reconsider after settled main-line runs (it also governs the stepping join); J2 keep reporting the meshing tail (recommended), a separate tail limit (a margin the owner picks), or limit the whole opening. No anchor promise: an anchor shows join seconds, never flags them. The mesh cost stays on the backlog (B-HKPRXIFXOVUGRAIA).
+Awaiting the owner: drive-calls/2026-12-12-join-budget.ask.json (join-budget, meshing-tail).
 
 ## Evidence
 - Criterion 1, the split. Three judged `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` at 0f3553ba, none void (powersave, others 0.4 to 0.5 % of the CPU during the run): `20261211T115049Z`, `20261211T115837Z`, `20261211T120125Z-scenario-world`, each failed on `join` alone. Each step of `viewer.join_to_playable`, min to max, seconds (share of the whole):
