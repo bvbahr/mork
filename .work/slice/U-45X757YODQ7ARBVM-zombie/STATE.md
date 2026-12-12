@@ -15,26 +15,26 @@ success_criteria:
 # slice/zombie
 
 ## Purpose
-Milestone criterion 6 (PLAN slice 12), as the frontier's tracer while night waits on the owner's play: the server simulates one zombie that perceives players by sight and light, from content values, and chases them by steering and collision only (enemies are dumb, D-T5XZ24HUDQ6WR2KP; pathing is horde's).
+Milestone criterion 6 (PLAN slice 12), as the frontier's hunt tracer: the server simulates one zombie that perceives players by sight and light, from content values, and chases them by steering and collision only (enemies are dumb, D-T5XZ24HUDQ6WR2KP; pathing is horde's).
 
 ## Scope
 In:
 - a zombie kind in shared content that selects sight and hunt mechanisms, with a shared `seen_from_level` and a sight range that shrinks with worse light;
-- perception in core, from the client's own light code (sky, block, carried; cone in code and module tests only);
+- perception in core, from the client's own light code (sky, block, carried; cone coverage here is by module test);
 - residency's column tops, and one availability policy for perception's inputs;
 - a server mobs table stepped after players, with a bounded per-tick light table;
 - mob spawns from server content (a keyed map) and from the operator desk;
 - hunt phases in `night.rs`'s glowstick test, with the nightfall set's night held, and the shared world's measured hunt phase;
 - the chase stance on the wire;
 - wander and climbing when blocked;
-- retiring the direct mob calls from the public header (B-TMKXP2T44GQ4IJ27, unless the lead splits it out);
+- retiring the direct mob calls from the public header (PLAN task 4);
 - the owner's play.
 
 Out:
 - contact, attack and damage (survival-loop);
 - flow fields, activity tiers and abstract hordes (horde);
 - a game spawn rule (backlog);
-- playable cone hunting and a flashlight in content (gated on task/beam's actor lighting and never-darker work, and its owner gate);
+- judging cone hunting in play and supplying the flashlight (night shipped the flashlight and the never-darker checks);
 - persisting mobs (11b);
 - smarter stalkers (D-T5XZ24HUDQ6WR2KP).
 
@@ -57,19 +57,19 @@ Out:
   - the C API as a contract.
 - **Resources:**
   - the pinned bestiary's `shambler` model;
-  - task/beam's `Beam::light_at` and its walk (merged; the owner chose another bounded probe round);
+  - `Beam::light_at` and its walk (beam closed with night, 82a90e40);
   - the shared world scenario, and the nightfall set's clock;
   - the reference machine for the measured run, through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`.
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
-- What remains: finish task/zombie-hunt's base-content fix and measured scenario-world run, then task 1 step 8, the demo hand-off.
-
 
 ## Next
-Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content set demo-zombie (load content/sets/demo-zombie in the client so the hash matches). Every other criterion holds.
+The lead redeploys the demo with the owner's one-fixed zombie (the set had shipped two). Then awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content set demo-zombie (load content/sets/demo-zombie in the client so the hash matches). Play does not close tasks 2–4: show the chase stance (the owner's choice; D-WVI7RZ4E2DOVIKAN still needs amendment), wander and climb, and retire the crowd bench's direct actor calls.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Design reviewed in five rounds by the review model (verdicts in the session scratchpad, U-45X757YODQ7ARBVM-verify{,2..5}.md); the close-out check: ready to code task 1 once the owner answers questions 1-4
+- Sight and light merged at 5dd55a9c. The base-content hunt fix (24adcc54) and weighted desk (d29d548e) shipped before zombie-hunt closed (a6845fac).
+- Three `scenario-world` runs at 544f8ffa on the reference machine passed: [143239Z](http://10.11.1.21:8765/_/s/fzmpexizz3), [143652Z](http://10.11.1.21:8765/_/s/lhp7d2xvzu), [144439Z](http://10.11.1.21:8765/_/s/caywqeb3g2). CPU p99 was 355–379 µs hunting against 299–315 µs standing eight. The desk's CPU p95 was 5,759–5,887 µs of 8,000.
 - Demo server on gpc21:7777 runs content set demo-zombie (main eaf59a45): two zombie_1 at 10 m and 17 m off the spawn; a client join under xvfb counted 3 actors. The client must load the same set (content/sets/demo-zombie) for the hash to match.
 
 ## Harvest
@@ -79,7 +79,7 @@ Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: perception is a pure core function over the client's own light code (an ActorBox flood under residency's tops, carried point lights as sources of one flood, cone beams through `Beam::light_at`), so that the sim and the picture cannot drift (D-DN5S2O3ILYK6OQWP); cone perception is played only once beam's actor lighting and never-darker work land
+- [ ] decision: perception is a pure core function over the client's own light code (an ActorBox flood under residency's tops, carried point lights as sources of one flood, cone beams through `Beam::light_at`), so that the sim and the picture cannot drift (D-DN5S2O3ILYK6OQWP); the glowstick tests do not establish how cone hunting feels
 - [ ] decision: a target is seen iff one voxel of its body is in the field of view, lit at or above `seen_from_level`, within the viewer's range at that voxel's light, and in line of sight; a cull on the full range and field comes first, so a target out of sight costs no light
 - [ ] decision: what the sim does not hold it neither sees through nor lights: a target whose box chunk or column tops are not held is unseen for the tick and counted, never guessed as open sky or generated on the tick; chunks beyond the world's vertical span are laid from tops as the client lays them
 - [ ] decision: `seen_from_level` is one shared level for every viewer, at the top of actors.json, chosen against the shipped curve: 4, so a moonlit player in the open is seen and only shade and caves hide (owner, 2026-12-11, against the recommended 5, to encourage carried lights used thoughtfully)
@@ -94,7 +94,7 @@ Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content
 - [ ] decision: one `Sim::spawn_mob`, called from server content's keyed `world.mobs` (sorted-key order) and from the operator desk; the desk's spawn and removal keep its queue contract and cap, return typed errors, remove only a mob of matching id and incarnation, and mobs hold at most `capacity.actors` less `capacity.players`
 - [ ] decision: `perception_lights` (successful evaluations) is published with `hunt_ticks` (every completed tick with a mob in the table) as one wrapping 32+32-bit atomic word, so a phase with a positive minimum of ticks can prove every tick lit every eligible player; unavailable attempts are counted apart
 - [ ] decision: the desk's perception read copies, under the desk's queue and cap, the verdict a mob actually reached for a target at the last completed tick, from a preallocated viewer-by-target table stamped with tick and both incarnations; any actor, a player above all, is a valid target, and a stale handle reads as no such mob or target; the read adds no lock beyond the desk's existing `try_lock`. It is the authority tests judge lit and dark on, since a client's figure light lacks chunks and trails its relighting
-- [ ] decision: the desk's mob requests are measured as named stress shapes (24 failed searches over a search fixture whose tally a module test verifies, a 12-12 search-edit mix, fresh-chunk edits), not as a bound on every admissible tick; successful placement at the window's end, state-dependent edits and the tick's other work are stated as not covered
+- [ ] decision: the desk's mob requests are measured as named stress shapes (failed searches at the fixture, a search-edit mix and fresh-chunk edits, each within the weighted desk budget), not as a bound on every admissible tick; successful placement at the window's end, state-dependent edits and the tick's other work are stated as not covered
 - [ ] decision: a voxel edit a test waits on is fenced by the desk edit's reply and then a perception read's completed tick, since no actors frame carries an edit
 - [ ] decision: the nightfall test set holds its night from 14:00 to 10:00 with a second night phase, so night tests have a window derived from `Day::sky_at` and the threshold
 - [ ] decision: the chase stance rides an idle bit of the last-build kind byte (amends D-WVI7RZ4E2DOVIKAN; task 2)
@@ -103,7 +103,7 @@ Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content
 - [ ] backlog: a developer spawn tool on the operator desk's `spawn_mob`
 - [ ] backlog: cache a box's sky and block flood across ticks until an edit or a load changes it, if the measured tick needs it
 - [ ] backlog: a shared voxel walk with the opacity box's coarse skip for both the beam and perception, if perception's line of sight shows in the measured tick
-- [ ] perf: task 1 measures the tick with perception lighting all eight players on every tick (the shared world's `hunt` phase against its eight-player `stand8` baseline, and the desk's stress shapes over the search fixture: 24 failed spawns and a 12-12 search-edit mix, beside 24 fresh-chunk edits) through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world` on the reference machine, against the standing 8 ms budget; task 4 measures the crowd bench's frame time before and after the same way
+- [ ] perf: the hunt and weighted desk held the tick budget (Evidence). Moving targets remain B-YHZKS4NJBEIHOW4T. Tasks 3 and 4 still owe the wandering hunt and the crowd bench comparison.
 
 ## Log
 - 2026-12-11 initialized

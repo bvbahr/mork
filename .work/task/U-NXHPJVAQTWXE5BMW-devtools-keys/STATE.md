@@ -36,7 +36,7 @@ Out:
 - AGENTS.md, Adding a test: test module behaviour without a server first, extend existing scenarios (`window-ui.sh`), add no new server.
 
 ## Next
-Awaiting the owner: the keys' look and feel in play. Main d5d52d5a is on the demo server (port 7777); the shots are on the shelf in devtools-keys/. Before finalize (done, 420ad4bd): one reserved-key list (other tools' keys, the panel's, the debug text's, the profile's, Escape) and code comments that follow D-UHPSJ722ZYLIDYK3 as amended (owner: amend). When the owner has judged the feel, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.
+Awaiting the owner: the revised keys' look and feel in play. The demo delivered the keys at d5d52d5a (project Log); the shots are on the shelf in devtools-keys/. The reserved-key list is done (420ad4bd). When the owner has judged the feel, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.
 
 ## Evidence
 - Content and load checks (criterion 1): `content/local/client.ts` binds flight to `"F"`; `core/src/content/client.rs` validates each tool's `key` (known key name, unique among tools, not `controls.devtools_key`/`debug_text_key`/`profile_key`, not Escape; walk and kit overlaps allowed), tested by `each_devtool_has_its_own_key_neither_the_devtools_key_nor_escape_and_may_overlap_play` and `the_devtools_are_a_bounded_list_of_tools_each_named_once_in_words_a_player_reads`; `capi/src/settings.rs` exposes `key_name` and `key_code` on `MorkDevtool`.

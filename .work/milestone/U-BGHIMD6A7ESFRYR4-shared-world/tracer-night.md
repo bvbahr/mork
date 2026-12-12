@@ -25,3 +25,5 @@ U-RPLKHXZCGF4SVGVI, U-YDHYHDBS33R24GMJ) is on main and on the demo server at 673
   from other agents on the build host made suite runs unreliable, which is why test-shape takes priority.
 - **Plan by layers crossed, not by feature size.** Glow had to be split three ways (core, C API, shading), each part
   about the size of a task. A step that crosses core, C API, client and GPU is a slice in all but name.
+
+**After the tracer:** Night shipped the flashlight and cone support (82a90e40). A new light of either shape now needs only content.

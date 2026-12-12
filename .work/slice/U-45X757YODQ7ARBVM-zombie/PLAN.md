@@ -8,7 +8,12 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
 
 ## Steps
 
-- [ ] **1. Tracer: one zombie hunts by sight and light.** End to end and playable. Narrow in scope, full in quality. Glowstick light only in play.
+**1. Tracer: one zombie hunts by sight and light.**
+  - [x] Steps 1–7 shipped. The glowstick is the carried light for the play test.
+  - [x] The measured hunt and weighted desk passed (STATE, Evidence).
+  - [ ] Step 8: the demo is deployed with the owner's one-fixed setup. Two zombies shipped at first; the set is restored to one before judgement.
+
+  Tracer steps:
   1. **Content.**
      - `KindContent` gains optional `sight {range_m, field_of_view_deg}` and `hunt {give_up_s}`. `ActorsContent` gains `seen_from_level` and `seen_range_at_threshold`. Server content gains `world.mobs`, a keyed map of namespaced spawn names to `{kind, x, z, heading_deg}`. All are validated at load as DESIGN lists, with `MAX_SIGHT_METRES` a new core bound.
      - Core makes, at load, each sighted kind's table of 16 squared ranges, one per light level, from its `range_m`, `seen_from_level` and `seen_range_at_threshold` (DESIGN, Sight range shrinks with worse light).
@@ -95,7 +100,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - the search fixture: laid into a store, a spawn tries every place of the window, reads every column down to its seed top and finds no place, its steps asserted from the tally; with the room opened at the window's last place only, it stands there;
        - a prearranged batch served in one tick: 8 spawns, then 8 removal and spawn pairs whose handles follow from the first-free-slot and incarnation rules, each reply and the table after asserted.
   6. **The night phases.** These are phases appended to `night.rs`'s `every_client_sees_the_glowstick_wielded`, on its server and with its two players. The watcher becomes B and the carrier A; both start wielding the spawn kit's glowstick.
-     - **The set's night.** `content/sets/test-nightfall.jsonnet` gains a second night phase at 10:00 at the night's level, so night holds from 14:00 to 10:00 (DESIGN, The night window). `night.rs`'s other tests still pass unchanged.
+     - **The set's night.** `content/sets/test-nightfall.content.ts` gains a second night phase at 10:00 at the night's level, so night holds from 14:00 to 10:00 (DESIGN, The night window). `night.rs`'s other tests still pass unchanged.
      - **Setup.**
        - The test renames itself to name both halves, and its `servers.txt` line follows. Its existing light assertions stay, before the hunt phases. Its watcher's session spec is unchanged, as the hunt is judged on the server.
        - The hunt phases begin by setting the lamp's voxel back to air through the desk. The edit's reply, then a perception read taken after it, set the lamp barrier (DESIGN, Barriers).
@@ -145,7 +150,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
      - `server/tests/allocation.rs` asserts that ticks with a hunting mob allocate nothing.
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**
-     - `content/local/server.libsonnet` spawns one `mork.bestiary:zombie_1` at a fixed point near the spawn row (owner, 2026-12-11).
+     - `content/sets/demo-zombie.content.ts` must spawn one `mork.bestiary:zombie_1` at a fixed point near the spawn row (owner, 2026-12-11).
      - Deploy to the demo server (with the demo data folder the host's config names, AGENTS.md's Drive) and announce it to the owner.
 
   **Done when:**
@@ -160,6 +165,8 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - It answers whether the tick holds the standing 8 ms budget with perception lighting eight eligible players on every tick. The hunt phase's tick p99 is set beside `stand8`'s, the same eight players with empty hands and no hunter.
   - It also reports, from the `desk` phase, what the named desk stress shapes cost against the budget. It claims nothing about ticks they do not cover: successful placement at the window's end, state-dependent edits, and the tick's work outside the desk. A shape over budget is reported with its figures; how to cap the desk is then a decision for the lead.
   - Over budget, the next steps are DESIGN's in order: cache the box flood, then stagger.
+
+## Remaining tasks
 
 - [ ] **2. Chase stance on the wire** (needs the D-WVI7RZ4E2DOVIKAN amendment recorded first; the owner chose to show it, 2026-12-11).
   - A hunting mob's chase bit rides in an idle bit of the last-build kind byte. `ActorWire` carries it, and `put_actor` and `last_build()` keep the byte's other values and refuse a malformed one.
@@ -180,7 +187,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
     - the night phases still pass.
   - **Measured run:** `scenario-world` as in task 1, with the hunter wandering.
 
-- [ ] **4. Retire the direct mob calls** (B-TMKXP2T44GQ4IJ27).
+- [ ] **4. Retire the direct mob calls** (absorbs B-TMKXP2T44GQ4IJ27). The bench still steers actors directly. That contract belongs to the server now.
   - `mork_core_actor_set_motion`, `_start_attack`, `_start_flinch` and `_set_head_yaw` leave the public header.
   - The crowd bench (`client/src/crowd.c`) gets its mobs by the remote path, and `capi/tests/c_api.rs` follows.
   - This is a C API contract change, so the lead decides whether it stays in this slice or becomes its own unit.
@@ -193,7 +200,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - **Done when:** the owner says it hunts (criterion 3). The feel values are retuned in content from their notes.
 
 ## Children
-None planned. The lead may cut task 1's steps into task units if the coder needs separate branches. Steps 2 and 3 (line of sight, perception) are the natural seam.
+Task 1's implementation and measurements shipped through zombie-sight and zombie-hunt; its hand-off of the approved demo (step 8) remains open. The owner's judgement is task 5, not a substitute for tasks 2–4.
 
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):
