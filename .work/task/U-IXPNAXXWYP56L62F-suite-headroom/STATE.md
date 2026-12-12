@@ -40,6 +40,7 @@ Counted run of e6a71713 on the measuring host: the suite 148 s of its 151, the R
 Net by the suite's junit against main: world about -11, allocation about -3 to -4, trial -5 (+0.5 new), core -2.2, about 20 test-seconds on the build host; the whole suite fell 15.4 s (258.4 to 243.0; noise on the loaded host is about 3 s a binary). `check` and the suite pass.
 
 ## Harvest
+- [ ] backlog: B-ZLEIEQYW7GMNR3LV (the clean-link delivery rule for the edits scenario) is leaned on harder since `edit_chunks` asks its edits together; a flake in `edit_chunks` points there first (noted on the item).
 - [ ] backlog: the scenarios walk tests lay floor and wall with `support::level`, which fills at the single desk; a `level` that lays (support/mod.rs, held back by task/beam-probes) would cut about 1 s a test.
 - [ ] backlog: nextest `test-threads` above the core count: most of the long tests are tick-bound and wait rather than compute, so more of them in flight shortens the wall without cutting test time.
 

@@ -10,3 +10,4 @@ Two clean-link scenarios still require lossless datagram delivery: the edit scen
 ## Notes
 - From overarching review 44, finding 3. A contradiction with the learning, not evidence that either test has flaked.
 - Keep the state-agreement checks (`world.rs:141-156,211-212,1542-1558`); report delivery figures and judge only the invariants that loss cannot break, as task/roof-refetch did for the roof (`world.rs#lay_and_lift`).
+- task/suite-headroom (U-IXPNAXXWYP56L62F) made the edit scenario's `edit_chunks` ask its 12 edits together, so a burst now leans harder on this assumption: a flake there (an edit not applied, a chunk refetched on the clean link) points here first.
