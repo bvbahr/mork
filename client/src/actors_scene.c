@@ -109,13 +109,14 @@ void actors_scene_upload(ActorsScene *scene)
 }
 
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
-                       const CarriedLights *carried, const CarriedUniforms *seen)
+                       const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                       const BeamUniforms *beamed)
 {
     if (!scene->started) {
         return;
     }
     gpu_span_begin(GPU_SPAN_ACTORS);
-    actors_render_draw(&scene->renderer, camera, aspect, sky, carried, seen);
+    actors_render_draw(&scene->renderer, camera, aspect, sky, carried, seen, beams, beamed);
     gpu_span_end(GPU_SPAN_ACTORS);
 }
 

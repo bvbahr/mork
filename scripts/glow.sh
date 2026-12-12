@@ -20,7 +20,8 @@ frames_check=1
 # a tunnel until the rock stops it (content/sets/glow-cave.jsonnet).
 case "$1" in
     glow-cave | glow-cave-unlit | glow-cave-day) frames_seats=("--hold forward --pace 0.3") ;;
-    glow-hand | glow-beam) frames_seats=("--hand 1") ;;
+    glow-hand) frames_seats=("--hand 1") ;;
+    glow-beam) frames_seats=("--hand 1" "") ;;
     *) frames_seats=("") ;;
 esac
 # Every set's shots show the watched player, and those with a glowstick what it lights.

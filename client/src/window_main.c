@@ -698,7 +698,7 @@ static void draw_world(const MorkView *view)
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);

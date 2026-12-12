@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-the actors' pass, CI.
+CI, and the measured run of the actors' pass.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -166,8 +166,8 @@ the actors' pass, CI.
   hand). It fails with the look turned by 900 yaw steps in `LitActor::of` (planted, reverted).
 - The never-darker check over beams (2026-12-12): `Replica::check_light` builds each published beam's box afresh
   (`light_beams`, the chunks and tops held, never the box the picture read) and walks it to every sample, `judge`
-  taking the brighter of the beam's level and the sim's on terrain sides (`MorkLightCheck::beamed` counts the pixels
-  a beam lights above the rest; not yet on actors' pixels, `across == 0`). The oracle first walked to the point on the
+  taking the brighter of the beam's level and the sim's (`MorkLightCheck::beamed` counts the pixels a beam lights
+  above the rest), on terrain sides and, with the actors' pass below, inside an actor's voxels. The oracle first walked to the point on the
   side's plane, from the beam's side, and 4 of 887k pixels failed at 9 levels: back faces of the beam, which the
   sim's walk lit and the shader (nudging 1/256 voxel along the face's normal, toward the eye) does not; the oracle now
   nudges the same way (`in_front_of_sides`). `scripts/glow.sh glow-beam` (set `glow-beam`, the flashlight in the
@@ -175,6 +175,14 @@ the actors' pass, CI.
   viewpoints (81717 and 49722 beamed pixels), and with the terrain shader's beam light halved (planted, reverted) all
   beamed pixels fail (worst 6.5 levels). Unit test `a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh`.
   Not covered: the client's own flashlight and coarse terrain (the backlog item below makes it fail there).
+- The actors' pass (2026-12-12), `client/src/actors_render.c`: `lit` takes `beam_light` at the fragment's own point
+  (no side, so no nudge), through the same `beams_shader` walk and boxes as the terrain, bound as the terrain binds
+  them (`actors_render_draw` and `actors_scene_draw` gain the beams); the check's oracle judges actor pixels against
+  the beam's level at their point. `glow-beam` seats a second, idle player (`frames_seats`) beside the flashlight's
+  carrier: 0 darker, and with the actors' beam light halved (planted, reverted) 117 and 29 pixels fail (worst 6.5
+  levels). Unit test, an actor's surface beside the side, in `a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh`.
+  Seen in a software shot, not measured: the actors' pass costs a walk a fragment of an actor's body, not yet timed on
+  the reference machine.
 - Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
   and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
   job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk
@@ -203,7 +211,8 @@ the actors' pass, CI.
   26 aligned blocks); not done,
   the upload a frame, the cone's sim query in `bench`, the shipped occlusion with several beams, wait on the owner's
   answer.
-- [ ] backlog: the beam in the actors' pass (`actors_render.c`): actors are not lit by beams yet.
+- [ ] backlog: the actors' pass's GPU time on the reference machine (frame-players beam runs, measured), and a shot
+  showing an actor lit by the beam, not just the check's count.
 - [ ] backlog: the never-darker check over beams on coarse terrain and for the client's own flashlight (shots of both).
 - [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
   fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it

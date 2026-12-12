@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "beams.h"
 #include "camera.h"
 #include "carried.h"
 #include "light_check.h"
@@ -69,9 +70,11 @@ void actors_render_shutdown(ActorsRenderer *renderer);
    stay drawn until the next upload, so the view may be gone by the draw. */
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
-/* Inside the world's pass, under the frame's sky, lit by the carried lights `seen` lists from `carried`. */
+/* Inside the world's pass, under the frame's sky, lit by the carried lights `seen` lists from `carried`
+   and the beams `beamed` lists from `beams`. */
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
-                        const CarriedLights *carried, const CarriedUniforms *seen);
+                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                        const BeamUniforms *beamed);
 
 /* The load last uploaded: the actors drawn, the triangles their meshes hold, and the bones posed. */
 typedef struct ActorsLoad {

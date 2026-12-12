@@ -3021,8 +3021,9 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// A beam's light is judged on the sides it lights, against its walk through a box built afresh:
-    /// drawn at the level the sim's walk gives it passes, a hair darker it fails.
+    /// A beam's light is judged on the sides it lights and inside the voxels an actor is drawn in,
+    /// against its walk through a box built afresh: drawn at the level the sim's walk gives it
+    /// passes, a hair darker it fails.
     #[test]
     fn a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh() {
         use crate::actors::position::MorkPosition;
@@ -3041,24 +3042,28 @@ mod tests {
 
         // A side in the open air ahead of the beam, in its cone, on the plane between two voxels.
         let eye_voxel = [walker.eye.x, walker.eye.y, walker.eye.z].map(|at| f64::from(at) + 0.5);
-        let at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5];
-        #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
-        let level = beam.light_at(at.map(|voxels| voxels as f32), |_| false);
-        assert!(level > 0, "the point is in the cone, in the open air");
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
-        let judged = |check: &mut LightCheck, level: f32| {
-            let samples = [pixel_at(&drawn.eye, at, level)];
-            judged_at_midnight(&replica, check, &drawn, &samples).expect("a pixel the core can read")
-        };
-
-        let sim = f32::from(level);
-        let as_drawn = judged(&mut check, sim);
-        assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1));
-        assert_eq!((as_drawn.carried, as_drawn.darker), (0, 0));
-        let darker = judged(&mut check, sim - 0.1);
-        assert_eq!((darker.judged, darker.darker), (1, 1));
-        assert!((darker.worst - 0.1).abs() < 0.01, "a tenth of a level short: {}", darker.worst);
+        // And one inside a voxel, as an actor's surface is.
+        for (shown, at, actors) in [
+            ("a side", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5], 0),
+            ("an actor's surface", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.0, eye_voxel[2] + 2.3], 1),
+        ] {
+            #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
+            let level = beam.light_at(at.map(|voxels| voxels as f32), |_| false);
+            assert!(level > 0, "{shown}: the point is in the cone, in the open air");
+            let mut judged = |drawn_level: f32| {
+                let samples = [pixel_at(&drawn.eye, at, drawn_level)];
+                judged_at_midnight(&replica, &mut check, &drawn, &samples).expect("a pixel the core can read")
+            };
+            let sim = f32::from(level);
+            let as_drawn = judged(sim);
+            assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1), "{shown}");
+            assert_eq!((as_drawn.actors, as_drawn.carried, as_drawn.darker), (actors, 0, 0), "{shown}");
+            let darker = judged(sim - 0.1);
+            assert_eq!((darker.judged, darker.darker), (1, 1), "{shown}");
+            assert!((darker.worst - 0.1).abs() < 0.01, "{shown}: a tenth of a level short: {}", darker.worst);
+        }
 
         pool.stop();
         worker.join().expect("the worker ends");

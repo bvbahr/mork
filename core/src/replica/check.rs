@@ -419,8 +419,6 @@ fn judge(
         out.skipped += 1;
         return;
     };
-    // A beam lights the point itself. Actors' surfaces are not drawn by beams yet.
-    let beam = if across == 0 { 0 } else { beam };
     let by_beam = beam > level;
     let level = level.max(beam);
     out.judged += 1;

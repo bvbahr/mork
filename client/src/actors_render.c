@@ -22,7 +22,8 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    is never below the sim at any voxel of its body: in a cave as dark as the cave, under the moon
    moonlit, beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the
    fragment is in, one of the eight around it, and their blend; a light whose lit voxels are all
-   farther than those eight is passed over unread. The sun's and the sky's shares shade that light
+   farther than those eight is passed over unread. A beam lights the fragment's own point, walked to
+   through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off. The sun's and the sky's shares shade that light
    by the surface's facing, as the terrain's faces and occlusion shade a face; where no light is,
    black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not; the
    hue, sRGB, is laid on the encoded colour, as terrain lays it, by `lit_hue`, whose light factor
@@ -76,7 +77,10 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "    level = max(level, carried);\n"                                                                               \
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
-    "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                   \
+    "  if (beam_count.x > 0) {\n"                                                                                      \
+    "    level = max(level, beam_light(p, vec3(0.0), curve, tint, most));\n"                                           \
+    "  }\n"                                                                                                            \
+    "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                 \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
@@ -88,6 +92,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
 constexpr int LIGHTING_BLOCK = 1;
 constexpr int SKY_BLOCK = 2;
 constexpr int CARRIED_BLOCK = 3;
+constexpr int BEAM_BLOCK = 4;
 
 static const char *const ACTOR_VS = "#version 430\n"
                                     "uniform mat4 view_proj;\n"
@@ -150,8 +155,11 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
 {
     static char head[ACTOR_FS_CAPACITY];
     static char fragment[ACTOR_FS_CAPACITY];
+    static char after[ACTOR_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
-    const char *source = checked == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, ACTOR_FS);
+    const char *beamed = beams_shader(after, sizeof after, ACTOR_FS);
+    const char *source =
+        checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
         return (sg_pipeline){};
     }
@@ -197,6 +205,11 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
             .size = sizeof(CarriedUniforms),
             .glsl_uniforms = { CARRIED_UNIFORMS(0) },
         },
+        .uniform_blocks[BEAM_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(BeamUniforms),
+            .glsl_uniforms = { BEAM_UNIFORMS },
+        },
         .views[0].texture = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .image_type = SG_IMAGETYPE_2D,
@@ -204,6 +217,9 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
         },
         .views[1].storage_buffer = {
             .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
+        },
+        .views[2].storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
         },
         .samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX, .sampler_type = SG_SAMPLERTYPE_NONFILTERING },
         .texture_sampler_pairs[0] = {
@@ -354,7 +370,8 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
 }
 
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
-                        const CarriedLights *carried, const CarriedUniforms *seen)
+                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                        const BeamUniforms *beamed)
 {
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
@@ -362,6 +379,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
     sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
     sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
     sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
+    sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         const MorkKindRange *range = &renderer->drawn[kind];
         if (range->rows == 0) {
@@ -376,7 +394,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                 [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
             },
             .index_buffer = renderer->indices[kind],
-            .views = { renderer->palette_view, carried->grids_view },
+            .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
             .samplers[0] = renderer->nearest,
         });
         uniforms.first_row = (int32_t)range->first_row;
