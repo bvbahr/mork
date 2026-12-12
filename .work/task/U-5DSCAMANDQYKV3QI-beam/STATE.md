@@ -42,7 +42,7 @@ D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occl
 first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
 (`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look); step 1 counted below. Recommend timing the exact shader skip on both eight-flashlight workloads,
 not the CPU cull. In slow frames the bound rules out 37–49% of remote fine walks at the base distance and 45–50%
-with coarse from 8 m; the cone test rejects at most about 3% of listed beams. All terrain walks here are fine.
+with coarse from 8 m; the largest aggregate slow-group rejection ratio is about 2.6% (0.17/6.54), not a per-frame maximum. All terrain walks here are fine.
 Keep both coarse evaluations and the colour bounds; check picture identity and never-darker, then compare without
 instrumentation, interleaved against baseline including the own-beam control (`DESIGN.md`, step 2). Get a scene
 that actually walks coarse faces before drawing conclusions about them. Investigate the earlier near-meshed misses.
@@ -361,9 +361,9 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   1.5 ms of p99 median (6.3 against 4.9). The most beams do not hold the share: both valid runs are 8 to 18 ms
   over it in terrain p99 and 4 to 14 ms over the GPU's. The eight-seat run records neither the beams published nor
   those visible, nor the coarse pixels lit, so it cannot say that all eight contribute, which overlap, or what each
-  costs; the spread between runs (8.96 to 25.34 ms) is undiagnosed. `frame-beams-coarse` lets the watched beams meet
-  coarse terrain (coarse from 8 m); the run does not record how many of the eight light a coarse face, and it is not
-  a set the never-darker check judges (`glow-beam-coarse` is, 0 darker).
+  costs; the spread between runs (8.96 to 25.34 ms) is undiagnosed. `frame-beams-coarse` changes the terrain mix, not evidence
+  of coarse illumination or back-walk cost. The zero coarse attempts below are credible: 8 m selects a chunk ring,
+  not a sphere, and the seats don't target coarse faces. `glow-beam-coarse` is the separate never-darker check.
 - Coarse terrain nearer, the owner's question (2026-12-12; answered, nothing changed in the base). The distance is the
   client content's `world.view_distance.coarse_beyond_m`, `[48, 96]` in `content/local/client.ts` (and 3/8 and 3/4
   of the horizontal distance in `content/sets/trial.ts`): chunks past the first are meshed in 2-voxel cells, past the
