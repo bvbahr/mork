@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-EX6NCONVBB2LK22F
 owner:
   - BR
@@ -35,7 +36,7 @@ Out:
 - AGENTS.md, Adding a test: test module behaviour without a server first, extend existing scenarios (`window-ui.sh`), add no new server.
 
 ## Next
-Ready for review: all criteria met, check and suite green on the branch tip.
+Awaiting the owner: the keys' look and feel in play. Main d5d52d5a is on the demo server (port 7777); the shots are on the shelf in devtools-keys/. When the owner answers, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.
 
 ## Evidence
 - Content and load checks (criterion 1): `content/local/client.libsonnet` binds flight to `"F"`; `core/src/content/client.rs` validates each tool's `key` (known key name, unique among tools, not `controls.devtools_key`/`debug_text_key`/`profile_key`, not Escape; walk and kit overlaps allowed), tested by `each_devtool_has_its_own_key_neither_the_devtools_key_nor_escape_and_may_overlap_play` and `the_devtools_are_a_bounded_list_of_tools_each_named_once_in_words_a_player_reads`; `capi/src/settings.rs` exposes `key_name` and `key_code` on `MorkDevtool`.
