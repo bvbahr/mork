@@ -11,6 +11,5 @@ The roof's laying desk takes twice the base desk's requests per tick. Under host
 ## Notes
 - From task/roof-refetch (U-5LWE6ADEWBVUADWS), whose test now reports the drops instead of failing on them
   (L-WSVEY3N6VL7LSZIF).
-- Asked on the next owner sheet.
 - Review 44, finding 2: the premise corrected.
-- notes On the owner sheet drive-calls/review-44.ask.json (question outbox-room).
+- On the owner sheet drive-calls/review-44.ask.json (question outbox-room).
