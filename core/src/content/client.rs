@@ -2,8 +2,8 @@ use serde::Deserialize;
 
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
-    MAX_THREADS, MorkHeldKey, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting,
-    held_key, key_code, reach_chunks, validate_entry_key, validate_player_text, within,
+    MAX_THREADS, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting, held_key,
+    key_code, reach_chunks, validate_entry_key, validate_player_text, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
@@ -591,11 +591,8 @@ impl DevtoolsContent {
                 return Err(format!("devtools.tools[{at}].id {id:?} is devtools.tools[{earlier}]'s already"));
             }
             validate_player_text(&format!("devtools.tools[{at}].words"), &tool.words)?;
-            let Some(code) = key_code(&tool.key) else {
+            if key_code(&tool.key).is_none() {
                 return Err(format!("devtools.tools[{at}].key {:?} is no key: a key is {KEY_NAMES}", tool.key));
-            };
-            if code == MorkHeldKey::Escape as u32 {
-                return Err(format!("devtools.tools[{at}].key {:?} is Escape, which closes the panel", tool.key));
             }
             if let Some((control, _)) = taken.iter().find(|(_, name)| **name == tool.key) {
                 return Err(format!("devtools.tools[{at}].key {:?} is {control}'s already", tool.key));
