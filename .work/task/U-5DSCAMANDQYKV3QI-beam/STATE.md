@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-The cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
+the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -149,6 +149,15 @@ The cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the 
   const asserts there tie each to the core's `BEAM_*`; no C macro repeats a value. Planted
   `MORK_BEAM_VOXEL_WORDS = 18523`: `cargo check -p mork-capi` failed (E0080, `MORK_BEAM_VOXEL_WORDS as usize ==
   BEAM_VOXEL_WORDS`), reverted.
+- Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
+  and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
+  job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk
+  held: its slot), failing with either wait removed (checked each, reverted). The chunk slots' reserve:
+  `CONE_SLOT_RESERVE` (`MAX_CONE_JOBS_OUT` × 343 = 686) comes on top of `MorkSessionSpec::slots()`, so the footprint
+  grows by 686 chunk slots (2.8 MB of payload bytes at one byte a voxel, 4096 a slot, and their headers), and the client
+  content's `spare_slots` and resident chunks are bounded by what is left of `MAX_SLOTS`. `a_chunk_let_go_under_a_cone_
+  job_keeps_its_slot_from_the_reserve_not_streamings`: with a cone job out and its chunk let go, the slot is retired, not
+  free, and streaming still has `resident_chunks + spare_slots` free; it fails with the reserve 0.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -168,12 +177,9 @@ The cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the 
   26 aligned blocks); not done,
   the upload a frame, the cone's sim query in `bench`, the shipped occlusion with several beams, wait on the owner's
   answer.
-- [ ] backlog: the cone jobs' chunk slots (`MAX_CONE_JOBS_OUT` × 343) are not yet reserved apart from streaming's, as
-  DESIGN part 4 asks (a cone job never takes a slot streaming needs).
 - [ ] backlog: the beam in the actors' pass (`actors_render.c`): actors are not lit by beams yet.
 - [ ] backlog: the never-darker check over beams.
-- [ ] backlog: criterion 3 (the cone job's input tests: missing chunks and columns, contention with streaming) and
-  criterion 4 (`the_flashlight_wielded_is_seen_by_every_client`) are not done.
+- [ ] backlog: criterion 4 (`the_flashlight_wielded_is_seen_by_every_client`) is not done.
 - [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
   fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it
   (code review, 2026-12-11).

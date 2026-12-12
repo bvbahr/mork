@@ -190,7 +190,7 @@ impl Replica {
     /// The job that builds the box of slot `at`'s beam around `centre` as held, into the buffer not
     /// published; `None` while a chunk of the box the client wants is yet to arrive, or the tops of
     /// a column it follows are being found.
-    fn cone_job_for(&self, at: usize, centre: VoxelPos, published: Option<BeamBox>) -> Option<ConeJob> {
+    pub(super) fn cone_job_for(&self, at: usize, centre: VoxelPos, published: Option<BeamBox>) -> Option<ConeJob> {
         let (first, _) = box_chunks(centre);
         let mut sources = [NO_SLOT; BEAM_BOX_CHUNKS];
         for (n, source) in sources.iter_mut().enumerate() {

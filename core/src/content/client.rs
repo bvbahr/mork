@@ -7,7 +7,7 @@ use super::{
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
-use crate::session::{MAX_MESH_PAGES, MorkSessionSpec};
+use crate::session::{CONE_SLOT_RESERVE, MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockId;
 use crate::world::mesh::COARSE_LEVELS;
@@ -630,9 +630,13 @@ impl Content for ClientContent {
         within(
             "the view distance's chunks and the ring kept around them",
             self.world.resident_chunks(),
-            MAX_SLOTS - 1,
+            MAX_SLOTS - CONE_SLOT_RESERVE - 1,
         )?;
-        within("world.spare_slots", self.world.spare_slots, MAX_SLOTS - self.world.resident_chunks())?;
+        within(
+            "world.spare_slots",
+            self.world.spare_slots,
+            MAX_SLOTS - CONE_SLOT_RESERVE - self.world.resident_chunks(),
+        )?;
         within("the columns the view distance is lit from", self.world.columns(), MAX_SLOTS)?;
         for pages in self.world.mesh_pages_per_column {
             within("world.mesh_pages_per_column", pages, MAX_MESH_PAGES)?;
@@ -1019,8 +1023,9 @@ mod tests {
         assert!(client(1280, 8).is_ok());
         assert!(client(0, 8).is_err());
         assert!(client(1_000_000, 8).is_err());
-        assert!(client(1280, MAX_SLOTS - 75).is_ok(), "5 by 5 by 3 chunks kept");
-        assert!(client(1280, MAX_SLOTS - 74).is_err(), "more slots than a session holds");
+        let room = MAX_SLOTS - CONE_SLOT_RESERVE;
+        assert!(client(1280, room - 75).is_ok(), "5 by 5 by 3 chunks kept");
+        assert!(client(1280, room - 74).is_err(), "more slots than a session holds beside the cone jobs' reserve");
         assert!(client(1280, 0).is_err(), "an edit needs a spare slot to be built in");
     }
 

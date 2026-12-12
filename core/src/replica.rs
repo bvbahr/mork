@@ -3265,6 +3265,75 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
+    /// What a cone job's box is given of the chunks and columns it meets (DESIGN part 4): a chunk
+    /// the client does not want is what the tops make it and a column it does not follow is open
+    /// air, both left out; a chunk on its way, or a column followed whose tops are not yet known,
+    /// keeps the job unasked; a chunk the server refused is left out like one not wanted.
+    #[test]
+    fn a_cone_job_waits_for_a_chunk_on_its_way_and_the_tops_of_a_followed_column_and_leaves_out_the_rest() {
+        let centre = VoxelPos::new(8, 8, 8);
+        let given = |replica: &Replica| {
+            replica.cone_job_for(0, centre, None).map(|job| {
+                let slots = |list: &[u32]| list.iter().filter(|&&slot| slot != NO_SLOT).count();
+                (slots(&job.sources), slots(&job.columns))
+            })
+        };
+        let light_every_column = |replica: &mut Replica| {
+            for column in replica.tables.columns.iter_mut().filter(|column| column.life == Life::Wanted) {
+                (column.topped, column.pending, column.inflight) = (true, None, false);
+            }
+        };
+
+        // Nothing wanted around the eye: every chunk is what the tops make it, every column open air.
+        let mut replica = replica();
+        assert_eq!(given(&replica), Some((0, 0)));
+
+        // Its columns are followed, their tops unknown; then known, with the chunk on its way; then
+        // the server refuses the chunk.
+        replica.want(ORIGIN).expect("room");
+        assert_eq!(given(&replica), None, "the columns' tops are not yet known");
+        light_every_column(&mut replica);
+        assert_eq!(given(&replica), None, "the chunk is on its way");
+        replica.on_event(Event::Refused { pos: ORIGIN, reason: Refusal::TooManyFollowed });
+        assert_eq!(given(&replica), Some((0, NEIGHBOUR_COLUMNS)), "a chunk refused is left out, its columns are read");
+
+        // The chunk held is read from its slot.
+        let mut replica = self::replica();
+        hold(&mut replica, 0, 0, &[0]);
+        assert_eq!(given(&replica), None, "a followed column's tops are not yet known");
+        light_every_column(&mut replica);
+        assert_eq!(given(&replica), Some((1, NEIGHBOUR_COLUMNS)));
+    }
+
+    /// A chunk let go under a cone job keeps its slot until the job is done, and the session's
+    /// reserve (`CONE_SLOT_RESERVE`) means streaming still has all the slots it was given: a cone
+    /// job never takes a slot streaming needs.
+    #[test]
+    fn a_chunk_let_go_under_a_cone_job_keeps_its_slot_from_the_reserve_not_streamings() {
+        use crate::session::CONE_SLOT_RESERVE;
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let streaming = (SPEC.resident_chunks + SPEC.spare_slots) as usize;
+        assert_eq!(replica.tables.free_slots.len() + 1, streaming + CONE_SLOT_RESERVE as usize, "one chunk held");
+        let slot = replica.entry_of(ORIGIN).and_then(|index| replica.tables.entries[index].resident);
+        let slot = slot.expect("the chunk is held").slot;
+        let before = replica.tables.pins[slot as usize];
+        frame(&mut replica, &[beam_carrier(3, standing_place(), [0.0; 3], 0)]);
+        // The job is out until a pump takes its completion, whatever the worker does meanwhile.
+        advance_until(&mut replica, "a cone job asked for", |replica| replica.cone_out(0).is_some());
+        assert!(replica.tables.pins[slot as usize] > before, "the job reads the chunk");
+
+        replica.unwant(ORIGIN).expect("queue room");
+        assert!(replica.tables.retired[slot as usize], "the slot is kept until the job is done");
+        assert!(replica.tables.free_slots.len() >= streaming, "and streaming has the slots it was given");
+        advance_until(&mut replica, "the jobs done", Replica::lights_settled);
+        advance_until(&mut replica, "the slot given back", |replica| replica.tables.pins[slot as usize] == 0);
+        assert!(!replica.tables.retired[slot as usize]);
+        assert_eq!(replica.tables.free_slots.len(), streaming + CONE_SLOT_RESERVE as usize, "given back");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
     /// `count` carriers spread along x from `far`, with ids from `first`.
     fn crowd(first: u16, count: u32, far: VoxelPos) -> Vec<LitActor> {
         (0..count)
