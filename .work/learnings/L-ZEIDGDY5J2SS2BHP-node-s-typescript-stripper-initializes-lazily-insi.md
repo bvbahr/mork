@@ -11,10 +11,12 @@ refs:
 
 ## Observation
 Node's built-in type stripper (amaro, Node 26) sets itself up on the first `.ts` module a Worker loads, and that setup
-uses `FinalizationRegistry`, which the purity denials remove. So the evaluator loads one virtual `.ts` module before it
-installs the denials.
+uses `FinalizationRegistry`, which the purity denials remove. The evaluator first met this by loading one virtual `.ts`
+module in each Worker before installing the denials. It now strips every module's types once in the main thread
+(`stripTypeScriptTypes`), where no denial applies, and the Workers load JavaScript only.
 
 ## Why it matters
-Any reordering of the Worker's start that installs denials first breaks every TypeScript set, with an error that
-points at the set rather than the evaluator. It stops being true if Node strips types eagerly, or if the denials stop
-removing `FinalizationRegistry`.
+A Worker that strips types itself must do so before the denials, or every TypeScript set fails with an error that
+points at the set rather than the evaluator. It also pays the stripper's start-up, about 35 ms of CPU a Worker, which
+is why the main thread strips. It stops being true if Node strips types eagerly, or if the denials stop removing
+`FinalizationRegistry`.
