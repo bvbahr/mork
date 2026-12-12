@@ -71,7 +71,7 @@ fn held_volume() -> Vec<ChunkPos> {
     (0..SIDE).flat_map(|x| (0..SIDE).flat_map(move |z| (0..HEIGHT).map(move |y| ChunkPos::new(x, y, z)))).collect()
 }
 
-/// The opening edits occupy distinct voxels in one row. Retries reuse the first voxel.
+/// A lossless link may need many retry rounds; reusing one voxel keeps every edit inside its chunk however long the dice take.
 fn voxel_in(pos: ChunkPos, salt: i32) -> VoxelPos {
     let place = usize::try_from(3 + salt).expect("a salt is small");
     assert!(place < EDGE, "the opening edits must fit in one row");

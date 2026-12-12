@@ -46,7 +46,7 @@ Logs use the prefix gpc21:/scratch/agent1/mork/U-OVYRWOZ4XY7GNTH3-. The original
 - [ ] backlog: dig's clean-link “round 1 changed nothing” when all builds were ignored or denied.
 - [ ] backlog: investigate doll's a_watcher_derives_the_walkers_doll under load; the available log says SLOW without a failure reason.
 - [ ] backlog: world::viewer exceeded 19.8 s at 21.9 s in CI 48979337212, passed on rerun. Under 100 spinners at 541c804e it hit the view-open HangGuard 4/4 times; investigate separately without widening it.
-- perf: tick history uses fixed sim storage and one write per step; counting scans it only on a desk query. The steady test checks zero sim and generation allocations. No game speed claim or budget change.
+- perf: tick history uses fixed sim storage and one write per step; counting scans it only on a desk query. The steady test checks zero sim and generation allocations. The client's tick pair takes one mutex per received Tick datagram and per view refresh, allocation-free; its contention is unmeasured. No game speed claim or budget change.
 
 ## Log
 - 2026-12-12 initialized, phase initialize → execute

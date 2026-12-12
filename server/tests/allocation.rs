@@ -653,7 +653,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
         .map(|x| play_span(&server, &mut clients, &mut steps, x))
         .collect();
     server.despawn_mob(hunter.id, hunter.incarnation).expect("warm-up hunter despawns");
-    // Exercise the full walk rectangle with an aim ring disjoint from both it and spawn.
+    // The capacity sum assumes the aim ring overlaps neither the walk nor spawn; only a disjoint ring proves it.
     let aim = hold_aim(&mut clients[0], [-4, 0, -6]);
     assert_eq!(aim.len(), 3);
     for pos in aim {
