@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -55,3 +55,5 @@ Lead verification of the review fixes and their CI evidence before integration.
 - 2026-12-12 pushed fa86c3b9, dispatched CI 49014237427 once, and verified the suite and final check locally. All three CI jobs passed.
 - 2026-12-12 addressed review: banned runtime environment reads and thread IDs, guarded build-position quantization and tick-facing content, and narrowed the actor guard to arena and position. No rule logic changed. Started the suite after check passed.
 - 2026-12-12 pushed 1ebca928 and dispatched CI 49016230992 once. The local suite and all three CI jobs passed.
+- 2026-12-12 reviewed (astra: fix first, fixed; re-review merge)
+- 2026-12-12 phase execute → finalize
