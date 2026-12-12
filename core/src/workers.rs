@@ -492,12 +492,45 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
     counter.fetch_add(1, Relaxed);
 }
 
-/// Starts worker `index`, which runs until `pool.stop()` and its queue is empty.
-pub fn spawn(index: u32, pool: &'static Pool, inbox: &'static Inbox) -> JoinHandle<()> {
-    std::thread::Builder::new()
-        .name(format!("mork-worker-{index}"))
-        .spawn(move || work(pool, inbox))
-        .expect("a worker thread can start")
+/// Starts the whole pool or leaves no thread holding the caller's block.
+pub fn start(count: u32, pool: &'static Pool, inbox: &'static Inbox) -> std::io::Result<Vec<JoinHandle<()>>> {
+    start_with(count, pool, |index| try_spawn(index, pool, inbox))
+}
+
+fn start_with(
+    count: u32,
+    pool: &Pool,
+    mut spawn: impl FnMut(u32) -> std::io::Result<JoinHandle<()>>,
+) -> std::io::Result<Vec<JoinHandle<()>>> {
+    let mut workers = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        match spawn(index) {
+            Ok(worker) => workers.push(worker),
+            Err(error) => {
+                stop_and_join(pool, workers);
+                return Err(error);
+            }
+        }
+    }
+    Ok(workers)
+}
+
+pub fn stop_and_join(pool: &Pool, workers: Vec<JoinHandle<()>>) {
+    pool.stop();
+    for worker in workers {
+        // A worker that panicked has already aborted the process.
+        let _ = worker.join();
+    }
+}
+
+fn try_spawn(index: u32, pool: &'static Pool, inbox: &'static Inbox) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name(format!("mork-worker-{index}")).spawn(move || work(pool, inbox))
+}
+
+/// Replica tests start a single worker once their jobs are queued.
+#[cfg(test)]
+pub(crate) fn spawn(index: u32, pool: &'static Pool, inbox: &'static Inbox) -> JoinHandle<()> {
+    try_spawn(index, pool, inbox).expect("start the test worker")
 }
 
 const _: () = assert!(VOLUME <= u16::MAX as usize + 1, "an edit's voxel index fits a u16");
@@ -509,6 +542,22 @@ mod tests {
     use crate::world::light::NO_TOP;
 
     const SEED_TOP: i32 = 20;
+
+    #[test]
+    fn a_failed_start_joins_every_worker_already_waiting_for_jobs() {
+        use std::sync::Arc;
+
+        let pool = Arc::new(Pool::new());
+        let result = start_with(3, &pool, |index| {
+            if index == 2 {
+                return Err(std::io::Error::other("no more threads"));
+            }
+            let pool = pool.clone();
+            std::thread::Builder::new().spawn(move || assert_eq!(pool.next_job(), None))
+        });
+        assert_eq!(result.expect_err("third start failed").to_string(), "no more threads");
+        assert_eq!(Arc::strong_count(&pool), 1, "no worker still holds the block");
+    }
 
     #[test]
     fn the_tasks_out_are_bounded_apart_from_the_slots_until_one_is_taken_back() {

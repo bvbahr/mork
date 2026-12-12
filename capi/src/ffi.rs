@@ -367,12 +367,13 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// before the first is shut down is `MorkResult_AlreadyLive`. The calling thread becomes the only
 /// one that may call the API. `why` is written as `mork_core_load_settings` writes it: on
 /// `MorkResult_NoPlayerKey`, the core's words for the client's log of what is wrong with the
-/// player's key (which file, what is wrong with it, and what mends it), empty otherwise; the
+/// player's key (which file, what is wrong with it, and what mends it); on `MorkResult_StartFailed`,
+/// which startup failed and the system's reason; empty otherwise. The
 /// player is told content's words for it (`start_failures.json`). `MorkResult_DigestMismatch`
 /// until `mork_core_check_digest` has agreed.
 ///
 /// # Safety
-/// `block` must be valid for `len` bytes and stay owned by the core until shutdown; `config` must
+/// `block` must be valid for `len` bytes and on success stay owned by the core until shutdown; `config` must
 /// be null or valid, with a null or NUL-terminated `crash_log_path` and `player_dir`; `out` null
 /// or valid for a write; `why` null or valid for writes of `why_len` bytes.
 #[must_use = "an error means there is no core and `out` was not written"]
