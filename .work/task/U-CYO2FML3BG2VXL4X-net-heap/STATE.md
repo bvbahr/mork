@@ -37,7 +37,7 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-Watch branch CI on the arrival deadline and reuse fixes and hand back to the lead for verification.
+Watch branch CI on the crowd reuse fix and hand back to the lead for verification.
 
 ## Evidence
 - `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
@@ -63,6 +63,10 @@ Watch branch CI on the arrival deadline and reuse fixes and hand back to the lea
 
 - Re-review: `server/src/server.rs#queued_connections_give_back_their_places_on_their_arrival_deadline` holds the sole join place while two more connection tasks first run half a patience late on a paused clock. Both time out before a fresh patience would expire, with both connection places free. The full-server scenario waits for both the seat and the listener's permit before reconnecting. `mise run check` passed (25 s), then `mise run test` passed (942 Rust tests, 10 skipped, remaining steps passed, unmeasured). `crowd` 30.567 s.
 
+- [CI 49025735808](https://github.com/bvbahr/mork/actions/runs/49025735808) on 0d9a07ab passed all three jobs. Linux `crowd` 41.0 s against 42.0 s, main 35.6 s. The comparison attributes +1.2 s to open, +1.8 s to build, +0.3 s to join and +0.6 s to join_among; walk, leave and hunt unchanged to 0.1 s. The earlier [CI 49023282116](https://github.com/bvbahr/mork/actions/runs/49023282116) with the same retry took 36.2 s.
+- Build-host diagnostics, not a budget judgement: three interleaved `crowd` runs with the departure fix versus main 6f53139b (seconds, branch/main): 27.59/27.08, 28.23/27.17, 26.71/26.05. Means: join 0.49/0.50, open 0.99/1.03, join_among 0.49/0.48, build 9.08/9.13, walk 10.00/10.00, leave 0.03/0.03, hunt 2.17/2.17. The difference was outside those phases (4.27/3.44). Three more pairs, main first, timing hunter setup too: 26.04/26.01, 26.20/26.21, 26.37/26.62; mean seating and opening 1.13/0.99, gathering 2.05/2.21. Temporary retry timing saw concurrent probe waits of 0.09–0.51 s, not a multi-second stall. A small retry cost is possible, but the CI gap across open and build looks like runner variation; it did not reproduce. No production or budget change.
+- After removing diagnostic timing, `mise run check` passed (26 s), then `mise run test` passed (942 Rust tests, 10 skipped, crowd 27.484 s, all remaining steps passed, unmeasured).
+
 ## Harvest
 - [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
 - [ ] backlog: **owner, perf** — decide whether to patch or replace the channel or change transport for a hard limit. Quinn 0.11.12 `quinn/src/endpoint.rs:614,827` queues endpoint-to-connection events on an unbounded channel before flow control. Its public settings cannot enforce a hard heap ceiling. Account for draining connections too.
@@ -80,3 +84,4 @@ Watch branch CI on the arrival deadline and reuse fixes and hand back to the lea
 - 2026-12-12 Moved the join wait into the connection-limited task so the listener keeps refusing while all join places are taken.
 - 2026-12-12 Compared crowd phases against main after the Linux time failure; separated the trust probe from the reconnect. No target, budget or heap threshold changed.
 - 2026-12-12 Re-review: carried the arrival deadline from connection admission through the join gate and establishment (D-KYR4DJWGXA6T6D4N), and synchronized reuse with connection cleanup.
+- 2026-12-12 Shared the departure wait between the crowd's single and full exits. Compared phases and timed post-trust retries against main before repeating local verification.

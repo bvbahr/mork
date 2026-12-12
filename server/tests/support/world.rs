@@ -397,12 +397,17 @@ fn bytes_sent(before: &ServerStats, after: &ServerStats) -> u64 {
 /// The crowd: players at the short view distance, on the world's server.
 pub struct Crowd<'a> {
     server: &'a Server,
+    connection_places: usize,
     pub players: Vec<ScriptedClient>,
 }
 
 impl<'a> Crowd<'a> {
     pub fn start(server: &'a Server, players: usize) -> Self {
-        Self { server, players: (0..players).map(|_| ScriptedClient::start(None)).collect() }
+        Self {
+            server,
+            connection_places: server.free_connection_places(),
+            players: (0..players).map(|_| ScriptedClient::start(None)).collect(),
+        }
     }
 
     /// The players join at once as strangers, who are asked about the server's key, all leave, and
@@ -470,14 +475,23 @@ impl<'a> Crowd<'a> {
         }
     }
 
-    /// Removes the last player from the crowd and waits for its seat to be free.
+    // The sim can free a seat before the connection task returns its permit. A reconnect needs both.
+    fn wait_for_departures(&self, remaining: usize) {
+        let expected = (remaining as u64, self.connection_places - remaining);
+        wait_for(
+            "departing players' seats and connection places to be free",
+            || (self.server.stats().seats_taken, self.server.free_connection_places()),
+            |&counts| counts == expected,
+        );
+    }
+
+    /// Removes the last player from the crowd and waits until another can join.
     pub fn remove_last_player(&mut self) {
         let mut last = self.players.pop().expect("a crowd");
         last.disconnect();
         last.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
         drop(last);
-        let others = self.players.len() as u64;
-        wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
+        self.wait_for_departures(self.players.len());
     }
 
     /// Empties every player's hand (slot `kit_slots - 1`, the test kit's empty slot) and waits for
@@ -770,7 +784,7 @@ impl<'a> Crowd<'a> {
         for player in &mut self.players {
             player.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
         }
-        wait_for("every seat to be free", || self.server.stats(), |stats| stats.seats_taken == 0);
+        self.wait_for_departures(0);
     }
 }
 
