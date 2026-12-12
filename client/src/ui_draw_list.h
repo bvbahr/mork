@@ -105,8 +105,10 @@ typedef enum : uint8_t {
 typedef struct UiDrawList {
     /* Counts the lists the script's thread published; 0 for none yet. */
     uint64_t seq;
-    /* The revision of the view model it shows. */
+    /* The revision of the view model it shows, and whether that view model had the devtools panel
+       open. */
     uint64_t revision;
+    bool devtools_open;
     uint32_t cmd_count;
     uint32_t text_used;
     /* The list holds the tree's beginning only. */

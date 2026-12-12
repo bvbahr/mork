@@ -3,11 +3,11 @@
 
 #include <stddef.h>
 
-#include "devtools_keys.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "sokol_app.h"
 #include "ui_host.h"
+#include "ui_input.h"
 #include "ui_pool.h"
 #include "ui_render.h"
 #include "ui_view_model.h"
@@ -36,18 +36,19 @@ typedef struct UiWindow {
     const MorkText *start_failure_texts;
     const char *player_folder;
     /* The devtools content offers and the key that opens their panel, from the settings; and the
-       live panel routing state (whether the player is in the world, whether the panel is open,
-       mode admissions, and any pending tool intent). */
+       live input gate (whether the player is in the world, whether the panel is open, mode
+       admissions, any pending tool intent, and the last rendered frame's interactivity). */
     const MorkDevtools *devtools;
     uint32_t devtools_key;
-    DevtoolsKeys devtools_keys;
+    UiInput input;
     /* The last frame's: where its buttons were, whether the player's input is the UI's and it drew
        a window, the revision of the view model its list showed, for how many frames in a row it has
-       shown it, and whether the script was stopped. */
+       shown it, whether the script was stopped, and whether Dear ImGui last held input focus. */
     UiRendered rendered;
     uint64_t rendered_revision;
     uint32_t rendered_frames;
     bool stopped;
+    bool held_input;
     /* The steps the client is still to take by itself (Options.ui_clicks), how many it has taken,
        and whether the one under way has pressed its button or key and releases it this frame. The
        next step waits for a list that shows what the last one did: one drawn past the model's

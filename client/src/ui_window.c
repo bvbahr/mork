@@ -212,7 +212,7 @@ static void give_key(UiWindow *ui, sapp_keycode code, bool down)
    did, and has stood still. The key goes down once the frame is laid out (give_pressed_key). */
 static void press_key(UiWindow *ui, StepKey key)
 {
-    bool taken = key == STEP_KEY_DEVTOOLS ? ui->devtools_keys.in_world : ui_window_holds_input(ui);
+    bool taken = key == STEP_KEY_DEVTOOLS ? ui->input.devtools.in_world : ui_window_holds_input(ui);
     if (!taken || !step_shown(ui) || ui->rendered_revision != ui->model.revision
         || ui->rendered_frames < KEY_STEADY_FRAMES) {
         return;
@@ -455,13 +455,13 @@ static UiViewModel visiting(UiWindow *ui, const Visit *visit)
    closes as they leave the world. */
 static UiDevtools devtools_shown(UiWindow *ui, const MorkView *view)
 {
-    bool was_open = ui->devtools_keys.open;
-    devtools_keys_observe(&ui->devtools_keys, view != nullptr, view != nullptr ? view->mode_admissions : nullptr);
-    if (was_open && !ui->devtools_keys.open) {
+    bool was_open = ui->input.devtools.open;
+    devtools_keys_observe(&ui->input.devtools, view != nullptr, view != nullptr ? view->mode_admissions : nullptr);
+    if (was_open && !ui->input.devtools.open) {
         printf("ui: devtools panel closed\n");
         fflush(stdout);
     }
-    UiDevtools shown = { .open = ui->devtools_keys.open };
+    UiDevtools shown = { .open = ui->input.devtools.open };
     if (!shown.open) {
         return shown;
     }
@@ -505,26 +505,7 @@ void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const 
 
 bool ui_window_holds_input(const UiWindow *ui)
 {
-    return ui->rendered.interactive || ui->model.devtools.open;
-}
-
-/* The devtools key is the panel's alone, down and up, while content offers the panel; Escape and
-   each tool's key while the panel is open, against its live state. */
-static bool devtools_event(UiWindow *ui, const sapp_event *event)
-{
-    bool key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
-    if (!key) {
-        return false;
-    }
-    bool pressed = event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat;
-    bool was_open = ui->devtools_keys.open;
-    bool taken = devtools_keys_event(&ui->devtools_keys, ui->devtools, ui->devtools_key, (uint32_t)event->key_code,
-                                     pressed);
-    if (ui->devtools_keys.open != was_open) {
-        printf("ui: devtools panel %s\n", ui->devtools_keys.open ? "opened" : "closed");
-        fflush(stdout);
-    }
-    return taken;
+    return ui_input_holds(&ui->input);
 }
 
 /* Closes a panel the screen does not show: the UI mod drew no window for the model that opened it,
@@ -532,8 +513,8 @@ static bool devtools_event(UiWindow *ui, const sapp_event *event)
 static void close_unseen_devtools(UiWindow *ui)
 {
     bool drawn_for_it = ui->model.devtools.open && ui->rendered_revision == ui->model.revision;
-    if (ui->devtools_keys.open && (ui->stopped || (drawn_for_it && !ui->rendered.windowed))) {
-        ui->devtools_keys.open = false;
+    if (ui->input.devtools.open && (ui->stopped || (drawn_for_it && !ui->rendered.windowed))) {
+        ui->input.devtools.open = false;
         printf("ui: the UI shows no devtools panel, so it is closed\n");
         fflush(stdout);
     }
@@ -541,20 +522,27 @@ static void close_unseen_devtools(UiWindow *ui)
 
 bool ui_window_event(UiWindow *ui, const sapp_event *event)
 {
-    if (devtools_event(ui, event)) {
-        return true;
+    bool is_key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
+    bool pressed = event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat;
+    bool was_open = ui->input.devtools.open;
+    UiEventRoute route =
+        ui_input_event(&ui->input, ui->devtools, ui->devtools_key, is_key, (uint32_t)event->key_code, pressed);
+    if (ui->input.devtools.open != was_open) {
+        printf("ui: devtools panel %s\n", ui->input.devtools.open ? "opened" : "closed");
+        fflush(stdout);
     }
-    if (!ui_window_holds_input(ui)) {
+    if (route == UI_EVENT_PASS) {
         return false;
     }
-    simgui_handle_event(event);
+    if (route == UI_EVENT_IMGUI) {
+        simgui_handle_event(event);
+    }
     return true;
 }
 
 UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const MorkView *view)
 {
     CpuScope scope = cpu_scope_begin();
-    bool held = ui_window_holds_input(ui);
     observe(ui, visit, view);
     ui_host_post(ui->host, &ui->model);
     UiHostView shown = ui_host_view(ui->host);
@@ -569,17 +557,20 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
         .dpi_scale = sapp_dpi_scale(),
     });
     ui->rendered = ui_render(&shown, &ui->look);
+    ui_input_rendered(&ui->input, ui->rendered.interactive, shown.list->devtools_open);
     ui->rendered_frames = ui->rendered_revision == shown.list->revision ? ui->rendered_frames + 1 : 0;
     ui->rendered_revision = shown.list->revision;
     ui->stopped = shown.disabled;
     close_unseen_devtools(ui);
     give_pressed_key(ui);
-    UiAsk key_asked = devtools_keys_take(&ui->devtools_keys);
+    UiAsk key_asked = devtools_keys_take(&ui->input.devtools);
     UiAsk asked = ui->rendered.asked.intent != UI_INTENT_NONE ? ui->rendered.asked : key_asked;
     ui->step_asked |= asked.intent != UI_INTENT_NONE;
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
-    if (held != ui_window_holds_input(ui)) {
-        simgui_add_focus_event(ui_window_holds_input(ui));
+    bool now_held = ui_window_holds_input(ui);
+    if (ui->held_input != now_held) {
+        ui->held_input = now_held;
+        simgui_add_focus_event(now_held);
     }
     if (core != nullptr) {
         cpu_scope_end(core, MorkTiming_Ui, scope);

@@ -36,7 +36,7 @@ headless_sources="platform core_digest crash_log launch visit visit_log report c
 window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried beams terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
-ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render screen_text"
+ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render ui_input screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs. The camera's view is apart from its placing (camera.c),
 # which calls the core, so the terrain's cull is tested without the core library.
@@ -225,18 +225,18 @@ built="$built, $(other_digest_client_binary "$variant")"
 
 for name in $check_sources; do compile "$here/client/src/$name.c" "$name"; done
 
-# shellcheck disable=SC2086
-for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
-# Linked as C++, which Luau and Dear ImGui are written in.
-# shellcheck disable=SC2046,SC2086
-$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main $check_sources platform core_digest $ui_sources) \
-    $vendor_objects "$target_dir/libmork_capi.a" $ldflags
-built="$built, $dir/ui-test$exe_suffix"
-
 for name in $unit_tested_sources $unit_sources; do compile "$here/client/src/$name.c" "$name"; done
 # shellcheck disable=SC2046,SC2086
 $cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources) $ldflags
 built="$built, $dir/unit-test$exe_suffix"
+
+# shellcheck disable=SC2086
+for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
+# Linked as C++, which Luau and Dear ImGui are written in.
+# shellcheck disable=SC2046,SC2086
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main $check_sources platform core_digest devtools_keys $ui_sources) \
+    $vendor_objects "$target_dir/libmork_capi.a" $ldflags
+built="$built, $dir/ui-test$exe_suffix"
 
 if [ "$build_window" = yes ]; then
     # sokol is third-party: its own relaxed flags, compiled once, never with -Werror, and its

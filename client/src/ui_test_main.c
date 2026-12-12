@@ -27,6 +27,7 @@
 #include "test_check.h"
 #include "triple_buffer.h"
 #include "ui_host.h"
+#include "ui_input.h"
 #include "ui_pool.h"
 #include "ui_render.h"
 #include "ui_script.h"
@@ -902,6 +903,117 @@ static void test_devtools_keys(void)
           (unsigned)pressed.tool);
 }
 
+/* The outer input gate follows the live devtools panel state: Escape or the devtools key releases
+   input capture at once even while the last rendered frame still holds the panel's interactive
+   controls, so a play key pressed before the next frame reaches play; other interactive UI windows
+   keep holding input. */
+static void test_input_gate(void)
+{
+    constexpr uint32_t DEVTOOLS_KEY = 301; /* sokol's F12 */
+    const MorkDevtools devtools = {
+        .enabled = 1,
+        .tool_count = 1,
+        .tools = { { .id = "flight", .key_code = 'F', .mode = MorkMovementMode_Fly } },
+    };
+    const MorkModeAdmission admissions[MORK_MOVEMENT_MODES] = {
+        [MorkMovementMode_Walk] = MorkModeAdmission_Admitted,
+        [MorkMovementMode_Fly] = MorkModeAdmission_Admitted,
+    };
+
+    /* Base mod with the panel open and rendered: Escape then '1' with no frame between them must
+       let '1' reach play even though the last rendered frame is still interactive. */
+    if (!check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
+               "the base mod draws the open devtools panel for the input gate: %s", ui_script_error(&rig))) {
+        return;
+    }
+    UiHostView drawn = { .list = &rig_list, .error = "" };
+    UiRendered rendered = imgui_frame(&drawn);
+    check(rendered.interactive && rig_list.devtools_open,
+          "the rendered devtools panel is interactive and marked devtools_open: interactive=%d devtools_open=%d",
+          rendered.interactive, rig_list.devtools_open);
+
+    UiInput input = {};
+    devtools_keys_observe(&input.devtools, true, admissions);
+    input.devtools.open = true;
+    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
+    check(ui_input_holds(&input), "the gate holds input while the panel is open");
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+          "while open, an unbound play key is held by the UI");
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, 'F', true) == UI_EVENT_DEVTOOLS
+              && devtools_keys_take(&input.devtools).intent == UI_INTENT_TOOL,
+          "while open, a tool key routes to devtools");
+
+    UiEventRoute esc = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true);
+    bool held_after_esc = ui_input_holds(&input);
+    UiEventRoute play_key = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true);
+    UiEventRoute tool_key = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, 'F', true);
+    check(esc == UI_EVENT_DEVTOOLS && !input.devtools.open && !held_after_esc && play_key == UI_EVENT_PASS
+              && tool_key == UI_EVENT_PASS,
+          "Escape then '1' or 'F' with no frame between releases input and reaches play: esc=%d open=%d held=%d "
+          "play=%d tool=%d",
+          (int)esc, input.devtools.open, held_after_esc, (int)play_key, (int)tool_key);
+
+    /* F12 closing the panel then '1' with no frame between also reaches play. */
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true) == UI_EVENT_DEVTOOLS
+              && ui_input_holds(&input),
+          "F12 re-opens the panel and holds input at once");
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true) == UI_EVENT_DEVTOOLS
+              && !ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_PASS,
+          "F12 closing the panel then '1' with no frame between reaches play");
+
+    /* From a closed rendered frame, F12 holds input immediately before the next frame renders. */
+    UiViewModel closed = DEVTOOLS_OPEN;
+    closed.revision = 2;
+    closed.devtools = (UiDevtools){};
+    check(rig_frame(&closed), "the base mod draws the closed state: %s", ui_script_error(&rig));
+    rendered = imgui_frame(&drawn);
+    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
+    check(!ui_input_holds(&input), "closed and unrendered holds no input");
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true) == UI_EVENT_DEVTOOLS
+              && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+          "F12 opening the panel holds a following play key before the next frame");
+
+    /* A custom Luau window made interactive by the panel itself (even with a non-tool button)
+       stops holding input as soon as Escape closes the panel. */
+    check(rig_run("return {ui = function(vm) return if vm.devtools then {tag = 'window', title = 'd', children = {"
+                  "{tag = 'button', label = 'note'}}} else false end}",
+                  &DEVTOOLS_OPEN),
+          "custom devtools window builds");
+    rendered = imgui_frame(&drawn);
+    input.devtools.open = true;
+    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
+    check(rendered.interactive && rig_list.devtools_open
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true)
+                     == UI_EVENT_DEVTOOLS
+              && !ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_PASS,
+          "a custom panel window with a non-tool button stops holding input on Escape");
+
+    /* Other interactive UI windows (non-playing screens, and a playing-stage window drawn while
+       the panel is closed) keep holding input. */
+    UiViewModel trust = { .revision = 3, .stage = UI_STAGE_TRUST, .address = "203.0.113.7:4000" };
+    check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&trust), "trust screen draws");
+    rendered = imgui_frame(&drawn);
+    devtools_keys_observe(&input.devtools, false, nullptr);
+    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
+    check(rendered.interactive && !rig_list.devtools_open && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+          "a non-playing interactive screen keeps holding input");
+
+    check(rig_run("return {ui = function(vm) return {tag = 'window', title = 'hud', children = {"
+                  "{tag = 'button', label = 'quit', onClick = {verb = 'quit'}}}} end}",
+                  &closed),
+          "custom playing-stage interactive window builds");
+    rendered = imgui_frame(&drawn);
+    devtools_keys_observe(&input.devtools, true, admissions);
+    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
+    check(rendered.interactive && !rig_list.devtools_open && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+          "a playing-stage interactive window drawn without the panel keeps holding input");
+}
+
 /* --- the base mod ---------------------------------------------------------------------------- */
 
 /* Keys in the core's text form, which the mod shows as it is given. */
@@ -1355,6 +1467,7 @@ int main(int argc, char **argv)
     test_types(argv[1]);
     test_base_mod();
     test_devtools_keys();
+    test_input_gate();
     for (int i = FIRST_CASE; i < argc; i++) {
         run_case(argv[i]);
     }
