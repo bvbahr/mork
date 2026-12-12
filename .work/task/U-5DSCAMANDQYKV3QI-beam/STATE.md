@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-One bounded measurement round (owner: measure-first): the most-beams case, a watched beam reaching coarse terrain, the own-beam A/B under an acceptance rule fixed beforehand, whole-GPU p99 beside terrain. Answer the owner's question: what moving coarse terrain nearer would cost and gain.
+Coder fixing astra's beamfix review (mork.beamfix-review…8.md: decision wording, count step per fragment, cull exactness, mask exploratory); then re-review the design before the count step. Owner sheet on coarse 48 vs 32: /opt/coding/share/mork/beam-coarse/beam-coarse.ask.json.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
