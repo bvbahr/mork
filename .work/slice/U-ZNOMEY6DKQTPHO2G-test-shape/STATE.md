@@ -30,7 +30,7 @@ In:
 
 Remaining plan:
 - Step 3 waits on two clauses, the lead's to tick: its comparison on the first CI run on main that shows the change against kept test times, and its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout.
-- Step 6 waits on its three children (the owner's answers on drive-calls/2026-12-11-scenario-breaches), then a run within every budget pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run), then the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), with its first run in Evidence; until an anchor is pinned, the store holds it.
+- Step 6: the owner kept the 5 s join budget at every wanted chunk held, with the meshing tail report-only (task/join-split, U-SIZEWKKV65V2NFZN). Step 6 still needs a run within every budget pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run), then the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), with its first run in Evidence; until an anchor is pinned, the store holds it.
 - The walk's stalls are seen, not failed: `walk.steps_stalled` is only reported and compared in the store until the Harvest item's fixes land.
 
 Out:
@@ -73,6 +73,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
+Check the remaining step 3 evidence and step 6 anchor and timer against the criteria above. With task/flake-hunt merged at 050cb5cd, verify the three loaded suite runs separately from the counted run on the measuring host.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -469,13 +469,15 @@ impl ScriptedClient {
         self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks))
     }
 
-    /// `walk`, unless an input for the next tick has been sent already.
-    pub fn walk_once_a_tick(&mut self, input: MoveInput) {
+    /// `walk`, unless an input for the next tick has been sent already; whether it sent one.
+    pub fn walk_once_a_tick(&mut self, input: MoveInput) -> bool {
         let tick = self.view().clock_tick + 1;
-        if tick > self.last_input_tick {
+        let due = tick > self.last_input_tick;
+        if due {
             self.last_input_tick = tick;
             self.send_input(tick, input);
         }
+        due
     }
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.
@@ -1089,6 +1091,11 @@ fn load_server_content(folder: &Path) -> ServerContent {
 /// How many of the operators' requests the content has a server take in a tick.
 pub fn desk_requests_per_tick() -> u32 {
     server_content().world.desk_requests_per_tick
+}
+
+/// What a mob spawn weighs against the requests the content has a server take in a tick.
+pub fn desk_spawn_weight() -> u32 {
+    server_content().world.desk_spawn_weight
 }
 
 /// What `ask` answers for each of `items`, in their order, asked of the desk by `callers` threads at

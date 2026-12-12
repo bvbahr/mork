@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
+#[cfg(feature = "test-hooks")]
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
@@ -162,8 +162,9 @@ pub struct Shared {
     commands: Ring<Command, COMMAND_SLOTS>,
     events: Ring<Event, EVENT_SLOTS>,
     wake: Notify,
-    ticks_received: AtomicU64,
-    last_tick: AtomicU64,
+    /// How many tick datagrams arrived and the highest tick among them, one value so that a read
+    /// never takes the count of one moment and the tick of a later one.
+    ticks: Mutex<(u64, u64)>,
     /// Whether `Tick` datagrams are dropped as they arrive, so a test loses them alone.
     #[cfg(feature = "test-hooks")]
     ignore_ticks: std::sync::atomic::AtomicBool,
@@ -194,8 +195,7 @@ impl Shared {
             commands: Ring::new(),
             events: Ring::new(),
             wake: Notify::new(),
-            ticks_received: AtomicU64::new(0),
-            last_tick: AtomicU64::new(0),
+            ticks: Mutex::new((0, 0)),
             #[cfg(feature = "test-hooks")]
             ignore_ticks: std::sync::atomic::AtomicBool::new(false),
             announcement: Mutex::new(MorkAnnouncement::default()),
@@ -269,13 +269,12 @@ impl Shared {
 
     /// API thread: how many tick datagrams arrived and the highest tick among them.
     pub fn ticks(&self) -> (u64, u64) {
-        (self.ticks_received.load(Relaxed), self.last_tick.load(Relaxed))
+        *self.ticks.lock().expect("no thread panics while holding the lock")
     }
 
     /// API thread: a new session starts counting afresh.
     pub fn reset_ticks(&self) {
-        self.ticks_received.store(0, Relaxed);
-        self.last_tick.store(0, Relaxed);
+        *self.ticks.lock().expect("no thread panics while holding the lock") = (0, 0);
     }
 
     /// Runtime: the next command, waiting for one.
@@ -315,8 +314,9 @@ impl Shared {
         if self.ignores_ticks() {
             return;
         }
-        self.ticks_received.fetch_add(1, Relaxed);
-        self.last_tick.fetch_max(tick, Relaxed);
+        let mut ticks = self.ticks.lock().expect("no thread panics while holding the lock");
+        ticks.0 += 1;
+        ticks.1 = ticks.1.max(tick);
     }
 
     /// Runtime: whether a `Tick` datagram is dropped as it arrives, as if lost; only a test asks for it.
@@ -334,5 +334,32 @@ impl Shared {
     #[cfg(feature = "test-hooks")]
     pub fn ignore_ticks(&self, ignore: bool) {
         self.ignore_ticks.store(ignore, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    /// The count and the highest tick are read as one moment: a link that loses no tick has them
+    /// equal at every read, however the runtime and the API thread interleave.
+    #[test]
+    fn the_ticks_counted_and_the_highest_tick_are_read_together() {
+        const TICKS: u64 = 200_000;
+        let shared = Shared::new();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                (1..=TICKS).for_each(|tick| shared.record_tick(tick));
+                done.store(true, Ordering::Release);
+            });
+            while !done.load(Ordering::Acquire) {
+                let (received, last) = shared.ticks();
+                assert_eq!(received, last, "a read took the count and the tick of two moments");
+            }
+        });
+        assert_eq!(shared.ticks(), (TICKS, TICKS));
     }
 }

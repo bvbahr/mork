@@ -4,21 +4,28 @@ importance: structural
 date: 2026-12-05
 read_if:
   - you change the edit desk or what an edit costs the tick
+  - you add a desk request kind, or change what a spawn's search costs
 refs:
   - core/src/content/server.rs#ServerWorldContent
   - server/src/desk.rs#serve
 ---
 
-# D-6SOY4R5SXJMLFWWL The desk takes a content-set number of requests a tick, sized to the costliest edit
+# D-6SOY4R5SXJMLFWWL The desk takes a content-set budget of edits a tick, a spawn weighing several, sized to the costliest edit
 
 ## Context
 The desk let one tick take every waiting edit, and roof ticks reached 160 ms on rob1. An edit that first touches a chunk generates it on the sim thread, about 190 µs on rob1, the costliest edit there is.
 
 ## Decision
-The desk takes at most `desk_requests_per_tick` requests a tick, a content value, first in first out; the rest wait for the next tick. The sim serves the desk under one try-lock a tick, replying under that hold, so a tick takes at most the cap of the requests made before it began, a caller is answered at most once a tick (its next request goes to the next tick), and the sim never waits on the desk. The base set's cap is 24, sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99.
+The desk takes requests a tick up to a budget in edits, `desk_requests_per_tick`, a content value, first in first out; the rest wait for the next tick. A request weighs one edit, except a mob spawn, which weighs the content value `desk_spawn_weight` (validated at load to lie within 1 and the budget). The desk takes requests while their weights fit and stops at the first that does not, so none is passed over. The sim serves the desk under one try-lock a tick, replying under that hold, so a tick takes only requests made before it began, a caller is answered at most once a tick (its next request goes to the next tick), and the sim never waits on the desk. The base set's budget is 24, sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99.
 
 ## Why
-The tick budget holds whatever players do; a cap moves only where tick boundaries fall, so edit order, fairness and determinism are unchanged.
+The tick budget holds whatever players do; a budget moves only where tick boundaries fall, so edit order, fairness and determinism are unchanged. A count cap treated a spawn as an edit, but a spawn's search for a standing place costs many edits, so a tick of failed spawns overran the tick on the reference machine. Weighting a spawn bounds the tick without a second limit, new memory, or fewer edits.
+
+## Owner calls
+- The owner chose to weight spawns in the cap over lowering the cap, a separate search budget, a cheaper search first, or leaving the shapes unjudged (2026-12-12, desk-spawn-cost). The owner accepted the measured base weight of 23, a spawn taking most of a tick's budget, over pursuing a cheaper search (2026-12-12, spawn-weight).
+
+## Recalibration
+The weight is measured, not derived: the ratio of a failed spawn's cost to an edit's at the world scenario's search fixture on the reference machine suggests candidates, and the one kept is the one whose admitted stress shapes the scenario judges inside the tick budget. It holds for that fixture only and is no bound on every tick. Recalibrate it when the search, the fixture, the edit cost or the reference machine changes.
 
 ## Consequences
 - Laying 4096 voxels takes 5.7 s on rob1 (171 ticks at 30 Hz) rather than 4.3 s at 32.
