@@ -294,7 +294,7 @@ fn describe(
     Ok(Line { json, name, host, packed, unpacked: measured.unpacked })
 }
 
-/// Gives a file or folder of the store the group's write, as the shelf is shared between users; its
+/// Gives the trend file the group's write, as the shelf is shared between users; its
 /// folder's set-group-id gives it the shelf's group.
 fn shared(path: &Path) -> Done {
     let mut permissions = fs::metadata(path).map_err(failed(path, "cannot be read"))?.permissions();
@@ -321,10 +321,6 @@ fn unopened(path: &Path, error: &std::io::Error) -> Exit {
 /// Appends the line to the store's file unless a line of the same key is there; says whether it did.
 /// The file is read and appended to under its lock, so two recordings at once add one line.
 fn append(store: &Path, line: &Value) -> Result<bool, Exit> {
-    if !store.is_dir() {
-        fs::create_dir_all(store).map_err(failed(store, "cannot be made"))?;
-        shared(store)?;
-    }
     let path = store.join(TREND);
     let mut file =
         File::options().read(true).append(true).create(true).open(&path).map_err(|error| unopened(&path, &error))?;
@@ -570,14 +566,16 @@ mod tests {
     }
 
     /// A line is added once per key: a bundle per commit, results per commit, host and trials; the
-    /// store's folder and file are made the group's to write.
+    /// trend file is made the group's to write.
     #[test]
     fn a_recording_is_added_once_per_key() {
         let work = work("sizes-append");
-        let store = work.join("shelf/sizes");
+        let store = work.join("sizes");
         let bundle = |commit: &str, packed: u64| json!({ "kind": "bundle", "commit": commit, "packed": packed });
         let results =
             |host: &str, trials: &[&str]| json!({ "kind": "results", "commit": "a", "host": host, "trials": trials });
+        assert!(append(&store, &bundle("a", 1)).is_err());
+        fs::create_dir(&store).unwrap();
         assert!(append(&store, &bundle("a", 1)).unwrap());
         assert!(!append(&store, &bundle("a", 2)).unwrap());
         assert!(append(&store, &bundle("b", 1)).unwrap());
@@ -591,7 +589,7 @@ mod tests {
         assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], bundle("a", 1));
         let group_writes = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o020 != 0;
-        assert!(group_writes(&store) && group_writes(&trend));
+        assert!(group_writes(&trend));
 
         // Written again without the group's write, as a pull writes it, the file is given it back by its
         // owner's next recording, and another user who cannot open it is told whose it is.

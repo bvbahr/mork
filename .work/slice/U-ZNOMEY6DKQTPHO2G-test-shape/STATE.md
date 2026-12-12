@@ -29,8 +29,8 @@ In:
 - AGENTS.md's rule for adding a test, and the overarching review's check of it.
 
 Remaining plan:
-- Step 3 waits on two clauses, the lead's to tick: its comparison on the first CI run on main that shows the change against kept test times, and its bundle clause on the first release bundle from main that runs `players_limit` out of a checkout.
-- Step 6 waits on its three children (the owner's answers on drive-calls/2026-12-11-scenario-breaches), then a run within every budget pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run), then the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), with its first run in Evidence; until an anchor is pinned, the store holds it.
+- Step 3's comparison and release bundle clauses have evidence below, for the lead to tick.
+- Step 6: the owner kept the 5 s join budget at every wanted chunk held, with the meshing tail report-only (task/join-split, U-SIZEWKKV65V2NFZN). Step 6 still needs a run within every budget pinned as the anchor (`scripts/scenarios-store.sh pin <id>`, which takes only such a run), then the timer, enabled by the owner (`systemctl --user daemon-reload && systemctl --user enable --now mork-scenarios.timer`), with its first run in Evidence; until an anchor is pinned, the store holds it.
 - The walk's stalls are seen, not failed: `walk.steps_stalled` is only reported and compared in the store until the Harvest item's fixes land.
 
 Out:
@@ -73,6 +73,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
+Do not close. The lead can tick step 3. Resolve B-DK4TGFGXNF4FHYD2 (including the shared output race below), then take a new series of three consecutive loaded suites on the fixed code. The counted suite judgement is already in Evidence. For step 6 the lead needs a passing full `scenarios` run on the current setup, then the lead or owner pins it. The owner enables the timer; the lead records its first run and checks the comparison against the pin.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -124,6 +125,27 @@ Bound each test by what it owns, or move its bound to the release run on the ref
   - Step 6's host half, gpc21: `MORK_SCENARIOS_STORE` is /opt/coding/share/mork/scenarios, the dert shelf's `scenarios/` folder (owner question 1), whose two records were committed and pushed to the shelf's origin. `scripts/scenarios-daily.sh --install` run from a clone of main kept for it (/home/agent1/devel/mork-scenarios-daily, the host's mise.local.toml beside it); the service and timer written to ~/.config/systemd/user, the timer not enabled. ssh to the deploy target and git over ssh work there without an agent.
 - Step 2 merged to main after review (fable) and its fixes: CI 48601458780 green at 494fc7d7; check and suite green on the merge with main, where task/hand's hang guard in server/tests/night.rs took HANG_GUARD and its marker.
 
+### Close-out check, 2026-12-12
+
+[Logs: three suites, CI comparison, release bundle and store/timer snapshot](http://10.11.1.21:8765/_/s/bup4rhzeb2). Main 6bd51c20 includes flake-hunt (050cb5cd).
+
+1. Decision: design and two reviews, owner acceptance and the marker rulings in Log; D-XZPKTZAKR3B25SHE recorded as structural at f0651579 before step 2. The earlier emergency guard change is the stopgap above.
+2. Inventory: DESIGN's 67 rows, steps 2, 4a–c, 5 and 6 above; `scripts/wall-check.sh` exited 0 at 6bd51c20 and `rg` found no non-comment entries in `.config/wall-windows.txt`. This does not clear the shell wait in `measure-test.sh` below.
+3. Measured run: step 6's two `cef9da99` deploys above ran the judge, record and comparison, but their references were empty. No comparison against a standing run yet. The shelf store had no `anchors/` and no passing full `scenarios` entry (19 failed, 5 broken); six `scenario-world` passes do not cover the drawn parts. `systemctl --user show mork-scenarios.timer` on gpc21: loaded, disabled, inactive, no last trigger or next elapse. This matches the install record, not PLAN's done-when.
+4. Growth and step 3: main CI 48753408753 at 37838ad0 (includes 418ca3fd) green, 813 vs 812 tests, 191.8 vs 217.3 test-seconds (−25.5 against five runs), slowest list and additions; dispatched CI 48671175029 above shows both additions and removals. AGENTS.md, Adding a test and Overarching review item 5. On gpc21 at 6bd51c20, `scripts/build.sh linux --bundle` and `scripts/bundle.sh` made a release bundle outside the checkout. From its root, with its own base content and `MORK_TRIAL_PLAYERS=1`, `out/linux/world-test --nocapture --test-threads 1 --ignored --exact players_limit` passed (25.09 s, `trial: holds`); no server sources or ledger beside it. Smoke only.
+5. Review and CI: the review fixes and verifies in Log through 418ca3fd, then green main CI above. Counted judgement: task/suite-stamp U-2RO7LTGYAKJ2YYUK, Evidence criterion 5 (`dp dig`): first counted main 2e2aa460 after 418ca3fd, exclusive lock, powersave, others 3.5 %, 813 passed, exit 1 on 131 s of 120 alone. After 131 and 130 s at 3def85ec the owner set 151 s; c3605199 passed at 131 s (closure 7b2101a1). No new measured run owed for this criterion.
+
+Loaded correctness, criterion 5 **not met**: three back-to-back `env -u MORK_OUT mise run test` on gpc21, other sessions building, no retry. Load is the one-minute average at start and finish. Only run 2 reached nextest or printed suite seconds; these are not budget judgements.
+
+| Run | Load | Exit | Suite | Rust tests | Slowest |
+|---|---|---|---|---|---|
+| 1 | 31.04 → 62.37 | 1 | incomplete | not started | — |
+| 2 | 62.37 → 70.31 | 0 | 157 s | 938 passed, 9 skipped | crowd 33.9 s, viewer 19.9 s, steady allocation 18.6 s |
+| 3 | 70.31 → 63.79 | 1 | incomplete | not started | — |
+
+Both failures were in measurement glue, `scripts/measure-test.sh`'s second `bundled` case: correct refusal (`other, not moved`), missing waiting line. The two calls reuse `work/out`: the parent can see the first call's waiting line before the background child truncates it and release the lock too early. The 100-poll cutoff can also release it before the child waits. The logs do not distinguish these paths.
+- task/bundle-wait (U-RES5UPKXPJ4REYQT, closed): measure-test's bundled case waits on bundle.sh's own wait line. Three consecutive whole-suite runs on gpc21 under load 18.3, 20.0 and 11.9 passed with no rerun (938 passed, 9 skipped; 135, 97, 94 s of 151).
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -139,10 +161,12 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 - [x] decision: amend D-RST3TMLDWCF77PJZ's Why and Consequences: the tests no longer measure the game's timing; the release-only bounds are held in the measured `world` scenario.
 - [x] decision: amend D-N7G7P7MV55V2NHX2: a breach or regression found after a unit closed, and confirmed by a second valid run against the same references, is a performance backlog item the lead files, naming the commit or range; a unit's claim uses the smallest existing measured run that answers it.
 - [x] decision: on the owner's answers to questions 5 and 7, reword criteria 1, 2 and 5 as DESIGN.md proposes (done on the branch, 2026-12-10, at the lead's word).
+- [ ] backlog: lead to add runs 1 and 3 and the possible stale waiting line to B-DK4TGFGXNF4FHYD2, not a second item. The failure blocks the three loaded passes.
+- [ ] perf: suite-stamp judged the merged suite and the owner settled its budget (Evidence). The loaded runs and bundle smoke measure no budget. Full daily scenario comparisons remain unproved until the pin and first timer run; world-only passes are not full-run headroom.
 - [ ] learning: a hang guard set at about 2× normal acts as a wall bound. `STEP_LIMIT` (20 s) against a 10 to 11 s CI test aborted CI run 48538913471. Set guards from the slowest run seen, several times over.
 - [ ] learning: a count is host-independent only when it is read after an event the code emits after the free, on the thread that frees or ordered after it. A shared group's byte total is not, because the counting allocator charges a free to the freeing thread and quinn frees connection state in its driver after a drain timer, with no hook. A quiet window (allocation.rs `settled`, 100 ms) or a read at a moment, raced by another thread's frees, is host-timed. Nor can a size threshold pick out a payload: each join opens a quinn endpoint whose receive buffer is one block of 1,472 × 64 GRO segments × 32 = 3,014,656 bytes when the kernel accepts `UDP_GRO`, 47,104 without, against a test payload of about 24 KB. That block, still live when the fetched join was read, is the cause of CI run 48548226154 (fetched +3,060,066 bytes against cached [-71, 1561, 1539, 1511, 25]). Assert a free where the code orders it: a section with no `.await` runs on one thread, so that thread's own live bytes hold it.
 - [ ] learning: the build host's awk is mawk and CI's is gawk, which takes a `-v` value's backslashes for escapes: a regex passed that way broke only on CI (run 48600371115), and silently, as `< <(…)` drops the command's status. Pass a pattern through `ENVIRON`, and read a tool's output through `$(…)`, which `inherit_errexit` fails on.
-- [ ] backlog: the lead's item on the no-net-heap-after-fetch failure (coordinator, 2026-12-10) is answered by DESIGN.md's allocation.rs:480 row and closes with PLAN step 4b.
+- [x] backlog: B-NX7QXJ3SLDLTOPVP (no-net-heap-after-fetch) answered by step 4b and dropped at the steps 3–4 merge (project Log, d5ec81c9).
 - [x] backlog: B-C3LCB4HC637CIQQK (the scenario lines of passing tests) is absorbed by the measured run's `figure` lines and report. Close it at step 6. Dropped by fix/review-35.
 - [x] backlog: B-5MJ655G37MPYXPNP's figure moves to `world`'s desk phase. Note that in the item at step 6. Noted by fix/review-35 (`desk.full_tick.cpu`).
 - [x] backlog: overarching review 5's rename request for the two joins tests is settled by step 5, which merges them into `world::crowd`'s join phase.
@@ -226,3 +250,4 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 - 2026-12-11 owner (sheet scenario-breaches, join): find-then-ask; (system-max): fix-spike; (first-frame): judge-and-find
 - 2026-12-11 task/avatar-measure (U-PCDQYMJ3HGXCWKRQ): the scenarios' setup now includes frame-players and frame-eyes, so the anchor to pin is a run with them; frame-eyes frame.p99 and frame-players system.max each vary about 1.7× between runs of the same code, so a comparison with one baseline may flag them without a change
 - 2026-12-12 task/suite-headroom (U-IXPNAXXWYP56L62F) closed: six test-threads in the suite profile took the Rust step from 68 s to 57 s and the whole suite to 140 s of 151 on the measuring host (counted run of 19f3ab13), making room for the ts-content slice's tests; the step is now bound by its longest tests, crowd and viewer (L-UFLJ4CIJEFEELKTO); flake risk filed as B-43HEZHLN7VXEVTIQ, a laying level for the walk scenarios as B-4SWJ5N2RWJ2GKI2X
+- 2026-12-12 close-out check at 6bd51c20: step 3 evidenced, suite-stamp judgement located; loaded series failed twice in measurement glue, no full anchor or timer run. No retry or host change.

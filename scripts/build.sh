@@ -4,7 +4,8 @@
 #   linux    zig cc, glibc floor from env.sh
 #   asan     system gcc with ASan+UBSan, no windowed client: zig cc ships UBSan but cannot
 #            link the ASan runtime
-#   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker
+#   windows  zig cc, x86_64-windows-gnu; Rust's GNU target, zig as its linker; includes the
+#            core's test binary for the Windows runner
 # Client outputs: `client` (headless), `client-other-digest` (its test double for a mismatched
 # header), `ui-test` and `unit-test` in every variant, `client-window` (sokol) except under asan;
 # beside them, the licence of the font the client draws its text in; with linux, `window-close`,
@@ -156,6 +157,8 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
     if [ "$for_bundle" = yes ]; then
         cargo test --release -p mork-server --test world --no-run --message-format=json > "$out/world-test.json"
         cargo build --release -p mork-harness
+    elif [ "$variant" = windows ]; then
+        cargo test --release $cargo_target -p mork-core --lib --no-run --message-format=json > "$out/core-test.json"
     fi
 )
 
@@ -273,6 +276,12 @@ fi
 harness stamp unmoved "$built_from"
 
 built="$built and $target_dir/mork-server$exe_suffix"
+if [ "$variant" = windows ]; then
+    # Only the test target has an executable in this --lib build, not its dependencies.
+    core_test=$(sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$out/core-test.json")
+    cp "$core_test" "$dir/core-test.exe"
+    built="$built and $dir/core-test.exe"
+fi
 if [ "$variant" = linux ]; then
     if [ "$for_bundle" = yes ]; then
         # The test binary the build just made names itself in the build's messages, among the

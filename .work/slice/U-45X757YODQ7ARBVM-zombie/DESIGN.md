@@ -13,7 +13,7 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
 - **The desk's mob requests keep the desk's contract.**
   - They are two more `Request`s, queued and served like the edits:
     - oldest first;
-    - at most `desk_requests_per_tick` a tick, edits and spawns counted together;
+    - within `desk_requests_per_tick` a tick, a spawn weighing `desk_spawn_weight` edits;
     - one place per caller from request to reply;
     - the sim never waits on the desk.
   - **Spawn** (`Server::spawn_mob(kind, x, z, heading)`) replies with the mob's id and incarnation, or with a typed error:
@@ -24,8 +24,8 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
   - **Room for mobs.** Mobs may hold at most `capacity.actors` less `capacity.players` slots, so a mob never takes the place a joining player needs. Content spawns count against the same room.
   - **Remove** (`Server::despawn_mob(id, incarnation)`) acts only on a mob whose id and incarnation both match. A player's actor, a free slot or a stale incarnation is refused with its own error, so the desk can never unseat a player.
   - **Cost.** Standing a mob searches seed tops and reads blocks on the tick, as standing a player does, never generating a chunk. A desk spawn searches as widely as a seat of spacing 0 does, the whole of `spawn_state`'s window: its own column, then neighbouring columns up x before down, each searched down under what is built over it to the seed top.
-    - **What a tick can hold.** The desk serves up to 24 requests a tick, one after another (16 actors, 8 players, a desk cap of 24).
-      - A spawn that finds no place takes no slot, so all 24 can be spawns that search the whole window and fail.
+    - **What a tick can hold.** The desk serves a budget of 24 edits a tick, one request after another, first in first out (16 actors, 8 players). A request weighs one edit, except a spawn, which weighs content `desk_spawn_weight` (D-6SOY4R5SXJMLFWWL); the first request that does not fit waits for the next tick.
+      - A spawn that finds no place takes no slot, so every spawn the budget admits can search the whole window and fail.
       - A removal frees a slot for the next request in the same batch. A batch whose removals name handles known before it can therefore hold more than 8 successful spawns.
       - A spawn with no room replies before any search, and a removal is a slot write. Both are cheap.
     - **The fixture, deep and wide.** Every voxel column of the window carries solid layers from the world's top down to the seed top, spaced so that none leaves the box headroom.
@@ -33,11 +33,11 @@ Milestone criterion 6 asks for the first enemy that plays by the server's rules:
       - The spacing, the reach to the seed top and the opening at the last place are not assumed. A module test lays the fixture into a store and asserts the search's own tally: every place of the window tried, the steps taken, every column read down to its seed top, and no place found. With the room opened at the window's last place only, it asserts the spawn stands there.
       - The running server has no bulk path for laying voxels, so the scenario lays the fixture through the desk. For a 1.8 m box of reach 1 (a 27-column window), that is about 250 layers over 27 columns, some 6,750 edits: at least 9.4 s at 24 a tick and 30 Hz. That setup is laid before the measured rounds and is not counted in them.
     - **What is measured: stress shapes, not a bound.** The world scenario's `desk` phase runs rounds of each shape, its requests made together as the existing desk phase makes its edits, so that they share ticks:
-      - 24 spawns that fail at the fixture;
-      - 12 failing spawns together with 12 fresh-chunk edits;
-      - beside the existing 24 fresh-chunk edits.
+      - as many failing spawns at the fixture as the budget holds at the spawn's weight;
+      - those spawns together with the fresh-chunk edits the budget has left;
+      - beside the existing budget's worth of fresh-chunk edits.
 
-      It reports each shape's CPU per request over the phase, and that times 24, as the existing `desk.full_tick.cpu` is reported. These are what the named shapes cost on the reference machine. They are not a bound on every tick the desk admits, and they leave out:
+      It reports each shape's CPU per request over the phase, and a tick of the shape (spawns times the per-spawn cost; the mix as a whole per round), as the existing `desk.full_tick.cpu` is reported. The weight is chosen from the ratio of a failed spawn's cost to an edit's, and kept when the shapes it admits are judged inside `world.tick`. These are what the named shapes cost on the reference machine. They are not a bound on every tick the desk admits, and they leave out:
       - a successful placement at the window's end, and a batch of successful spawns with removals between them;
       - edits whose cost depends on the world's state, such as an edit that changes the terrain a later spawn in its tick searches;
       - the tick's work outside the desk, which the other phases measure.

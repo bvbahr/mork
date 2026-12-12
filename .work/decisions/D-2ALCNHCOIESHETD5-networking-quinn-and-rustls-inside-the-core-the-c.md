@@ -32,4 +32,4 @@ Client and server talk over QUIC. The stack spike ran quinn with rustls in the c
 
 ## Consequences
 - The client's thread count is decided when the thread budget is written, not by the runtime's default.
-- Windows behaviour on quinn's real socket path is unproven until it runs on real Windows.
+- CI's windows-run job joins over quinn's real socket path on real Windows, so the wine plain-UDP path is no longer the only Windows proof.

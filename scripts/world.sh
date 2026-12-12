@@ -10,6 +10,7 @@
 # `--ignored --exact mesh_job::bench` times the mesh job alone over a fixed set of chunks,
 # `--ignored --exact frame_boundary::bench` the frame's boundary alone, `--ignored --exact
 # actors_pump::bench` the actors' pump alone over the actors trial's crowd, `--ignored --exact
+# actors_pump::counted` the same with the thread's cycles and instructions counted, `--ignored --exact
 # cone_query::bench` the flashlight's sim query alone over a fixed set of points, and `--ignored --exact
 # heap::bench` the client's counting allocator. When it measures, as budget.sh's
 # budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the

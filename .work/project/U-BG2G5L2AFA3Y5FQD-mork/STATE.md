@@ -451,3 +451,12 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: suite-headroom and ts-content merged and closed; merged main 141/151 s on deb19, CI green
 - 2026-12-12 drive: beam's full walk misses terrain's 7 ms share (sheet beam-share); limits' settle runs leave the actors' frame limit unsettled (sheet actors-limit); both await the owner
 - 2026-12-12 drive: owner answered five sheets; zombie-hunt (weight), beam (measure first) and limits (pump first) released; D-UHPSJ722ZYLIDYK3 amended; B-AWEQFBBJFWFMBFGA dropped (keep)
+- 2026-12-12 drive: reserved-key list merged (devtools-keys); limits' pump-spike finding under astra review; task/flake-hunt started from B-43HEZHLN7VXEVTIQ
+- 2026-12-12 drive: owner answered pump-spikes (cycles; spawn weight 23) and beam-round (two walks, amend D-YFHP and D-ZS43, walk-all, cheap remote beams, coarse shots first); zombie-hunt merged pending CI
+- 2026-12-12 drive: limits cycles gated on the owner's perf setting; beam fixes reviewed (fix first) and the coarse-look sheet raised; join-split rerun and demo zombie started
+- 2026-12-12 drive: zombie-hunt closed; d3d11-actors scrapped (D-URTLLUTTZOJWYH3K, Windows world path B-QIIXAJKYZDVFKWZY to the owner); demo server runs demo-zombie; join budget sheet raised; delegation now pi-herder astra only (owner)
+- 2026-12-12 drive: windows-ci merged and closed; flake-hunt merged (050cb5cd) after two astra reviews; owner ruled keep-48, keep-5, report-only; join-split and flake-hunt to finalize, harvest delegated; beam skip timing on rob1
+- 2026-12-12 drive: beam skip measured and dropped, walk-all restored; remote-clear probe leaves <0.1 ms headroom; beam gated on the owner sheet beam-many
+- 2026-12-12 drive: owner chose engineer-first for many beams (beam-round started); zombie gated on the owner's in-play look; test-shape close-out evidence started
+- 2026-12-12 drive: limits slice closed (criteria held, 17 harvested); beam bounded round found no fit, compromise sheet raised; bundle-wait and shelf-store merged and closed.
+- 2026-12-12 drive: beam accept-slower applied, limits proposal started; viewer-join started for CI's red linux gate; static-analysis started from B-6XWLL7VQ4ZOYB7SF.

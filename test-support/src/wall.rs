@@ -212,9 +212,9 @@ impl Spread {
     }
 }
 
-/// The duration at `share` of the way through `sorted`, which is in ascending order; zero for none.
+/// The value at `share` of the way through `sorted`, in ascending order; the default for none.
 #[must_use]
-pub fn percentile(sorted: &[Duration], share: f64) -> Duration {
+pub fn percentile<T: Copy + Default>(sorted: &[T], share: f64) -> T {
     // A share of a short list's length, rounded down to an index in it.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
     let index = ((sorted.len() as f64 - 1.0) * share).floor() as usize;

@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Owner approved (beam-limits sheet, 2026-12-12): frame-beams only, terrain p99 24 ms and whole-GPU p99 27 ms, each in at least three of four valid visits; revisit when the beam traversal, coarse terrain or reference machine changes. Now: amend D-CBCY4M2MH23FPM7A, encode the round in tools/harness/trials.json, reference from DESIGN.md, then the remaining criteria.
+Encode the approved `frame-beams` exception in D-CBCY4M2MH23FPM7A and trials.json, point DESIGN there and check the remaining criteria.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -692,7 +692,7 @@ divergence, establish savings or budget compliance, explain earlier p99 scatter 
 happens with eight overlapping beams. The instrumented split need not match ordinary frames.
 
 ## Harvest
-- [ ] perf: eight fresh `frame-beams` visits; 24/27 ms proposed only, owner approval outstanding. Spread, loading and missing near-meshed risk remain. No change to limits, renderer or gameplay.
+- [ ] perf: owner approved the `frame-beams` exception on eight fresh visits. Spread, loading and missing near-meshed risk remain. No renderer or gameplay change.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -776,6 +776,7 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
+- 2026-12-12 Merged main before encoding the approved beam-limits sheet; kept both world bench descriptions.
 - 2026-12-12 Step 2: ordinary beam exposure recorded on the baseline, exact shader skip and same-frame replay
   built and checked locally; timed comparison pending.
 - 2026-12-11 initialized
