@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-The pump's counters are built (`world.sh --ignored --exact actors_pump::counted`, Evidence); run them on the reference machine, two runs each at 128, 192 and 256 actors (`mise run deploy U-X5SCOV2KF2G6VDXU world --ignored --exact actors_pump::counted`), once the owner has run `sudo sh perf-counters.sh open` there (rob1-perf, dert shelf), then the owner closes it again. 128 stands meanwhile. Then the shelf-store change, the archive deletion and finalize.
+The pump's counters are built (`world.sh --ignored --exact actors_pump::counted`, Evidence) and the reference machine still has perf_event_paranoid 3 (the counted test failed there at e966453fe4, 'Permission denied', 962 s of deploy): waiting on the owner's `sudo sh perf-counters.sh open` there. Then run them on the reference machine, two runs each at 128, 192 and 256 actors (`mise run deploy U-X5SCOV2KF2G6VDXU world --ignored --exact actors_pump::counted`), once the owner has run `sudo sh perf-counters.sh open` there (rob1-perf, dert shelf), then the owner closes it again. 128 stands meanwhile. Then the shelf-store change, the archive deletion and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
