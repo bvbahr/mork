@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -57,6 +57,7 @@ Take the horizon and glow-cave-day tunnel shots on the reference machine (`mise 
     - p99 (bucket) / mean, µs, base then branch: GPU 6784 / 5491, 6784 / 5479; terrain 4096 / 3439, 4096 / 3422; actors 688 / 617, 688 / 618; the frame thread's CPU 3104 / 1583, 3232 / 1550. Every p99 the same bucket but the frame thread's, a CPU figure a shader does not move; inside D-CBCY4M2MH23FPM7A's budgets. Logs: $MORK_OUT/deploy/U-E3FTVRSC4XTMNAUQ-88cc378195/frame/ and -be1f8f420a/frame/.
   - A lit place no sky light reaches, for review 41's call: glow-cave-day's check run on the reference machine at main e411d620, once at its pinned `to_sky` 0.05 and once with 0.5 as a local, uncommitted change to the set (bundle e411d6200b-9aadd0f1), both exit 0. Its tunnel view, the carrier 9 m off in fog of 2–14 m, puts the glowstick-lit walls inside the half's stretch (8 m on), so no farther view was needed: 25036 pixels differ, by at most 103 of 255, all round the carrier. The lit walls, near black and green (about 5, 12, 6) at 0.05, turn dim blue-grey (about 22, 30, 32) at 0.5, a sixth of the way to the sky's (150, 185, 225); the steps above 60 are the carrier's own outline, which stands a little differently between runs. Of the set's other views, behind differs in 220 pixels (at most 25, the carrier) and open in 2128 (at most 4). Shots on the shelf: drive-calls/2026-12-11-fog-soften/litcave-pinned.png, litcave-half.png, litcave-changed.png. Logs: $MORK_OUT/deploy/U-E3FTVRSC4XTMNAUQ-e411d6200b/glow-cave-day/ and -e411d6200b-9aadd0f1/glow-cave-day/.
 - Narrowed, on the reference machine (rob1, powersave, run lock held, others 0.5 % of the CPU; bundle 5e1a4b6c46), `mise run deploy U-E3FTVRSC4XTMNAUQ frame` and `glow-cave-day`, both exit 0. glow-cave-day's tunnel at the base to_sky 0.5: the glowstick-lit walls stay dark green, as at the old 0.05 pin (shelf drive-calls/2026-12-11-fog-soften/litcave-narrow.png beside litcave-half.png and litcave-pinned.png); frame's horizon keeps the marked edge softened (horizon-narrow.png beside horizon-after.png). Logs: $MORK_OUT/deploy/U-E3FTVRSC4XTMNAUQ-5e1a4b6c46/.
+- Cost after narrowing (the same frame run): GPU p99 6720..6783 / mean 5333 µs, terrain p99 4096..4156 / mean 3426, actors p99 520..527 / mean 470: the base's buckets (GPU 6784, terrain 4096), means within 20 µs of it; inside D-CBCY4M2MH23FPM7A's budgets.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -67,7 +68,7 @@ Take the horizon and glow-cave-day tunnel shots on the reference machine (`mise 
 -->
 - [x] decision: D-UHPLHWSKSBGO7K5L amended: over the fog's last stretch, a content share, the colour turns to the sky's as far as the place's sky light reaches, and a lit place no sky light reaches stays dark to the end → amended on main with the owner's lit-cave = narrow call (2026-12-12)
 - [x] learning: L-5GIKIV5HAOJP4F54's observation is answered by this change → marked resolved on this branch; slice/night DESIGN's "Fog in caves" item updated with it
-- [ ] perf: fog's last stretch adds a subtract, a divide, a clamp and a mix per terrain and actor fragment, no read or `pow`; narrowing replaces `min(level, 1.0)` with `min(sky_light_level, 1.0)` (zero extra instructions); argued trivial, and one frame run each side on the reference machine keeps GPU, terrain and actors p99 in the base's bucket, means within 20 µs (Evidence). No gap.
+- [x] perf (→ the closing commit): fog's last stretch adds a subtract, a divide, a clamp and a mix per terrain and actor fragment, no read or `pow`; narrowing replaces `min(level, 1.0)` with `min(sky_light_level, 1.0)` (zero extra instructions); argued trivial, and one frame run each side on the reference machine keeps GPU, terrain and actors p99 in the base's bucket, means within 20 µs (Evidence). No gap.
 - [x] backlog: the floating crown in the owner's marked view stands out by the fog's distance ramp, not by sky light; if the owner wants it softened too, that is the fog's curve or distances, another call
 
 ## Log
@@ -86,3 +87,4 @@ Take the horizon and glow-cave-day tunnel shots on the reference machine (`mise 
 - 2026-12-12 review (gpt-6.3-astra): shader correct, no Must; the Harvest's stale decision line and two Evidence nits corrected
 - 2026-12-12 reference machine at 5e1a4b6c: frame and glow-cave-day both exit 0; logs /scratch/agent1/mork/795c93c16bdb/deploy/U-E3FTVRSC4XTMNAUQ-5e1a4b6c46/
 - 2026-12-12 merged to main (CI 48918367372 linux and windows)
+- 2026-12-12 phase execute → finalize
