@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -56,9 +56,9 @@ Most of the server's tests wait on ticks, sockets and timers, so the suite profi
 Six takes nearly all of the gain (about 12 s, 22 %); past it the wall sits at about 38.5 s, which on this pinned build host is the longest tests' own (the counted run below confirms only the wall figure), while the test-seconds grow as waits stretch under contention. No run failed at any count, timing assertions included, so six is the least that gets the gain. Weighting the heaviest tests (allocation steady, crowd, viewer, night hunt) at two places each with `threads-required` gave back all of it (53 to 56 s at six), so none is weighted. The test-seconds the suite prints rise by about 10 to 15 with it (a wait stretched is still a second counted), which the 151 s wall is what the suite is held to, not the sum; the full suite on the build host's sixteen cores takes about 41 s for the Rust step against 37 s unthrottled, as six is below its core count: the setting is the suite profile's only, and the default profile is untouched.
 
 ## Harvest
-- [ ] backlog: B-ZLEIEQYW7GMNR3LV (the clean-link delivery rule for the edits scenario) is leaned on harder since `edit_chunks` asks its edits together; a flake in `edit_chunks` points there first (noted on the item).
-- [ ] backlog: flake risk of six test-threads on four cores, where a flake points first, in the review's order: the steady allocation test above all, then walk's same-inputs test, world's pushed-back test, link's join test and night. Per D-XZPKTZAKR3B25SHE a margin that flakes moves to measurement; it does not gain slack.
-- [ ] backlog: the scenarios walk tests lay floor and wall with `support::level`, which fills at the single desk; a `level` that lays (support/mod.rs, held back by task/beam-probes) would cut about 1 s a test.
+- [x] backlog: B-ZLEIEQYW7GMNR3LV (the clean-link delivery rule for the edits scenario) is leaned on harder since `edit_chunks` asks its edits together; a flake in `edit_chunks` points there first (noted on the item).
+- [x] backlog: B-43HEZHLN7VXEVTIQ, flake risk of six test-threads on four cores, where a flake points first, in the review's order: the steady allocation test above all, then walk's same-inputs test, world's pushed-back test, link's join test and night. Per D-XZPKTZAKR3B25SHE a margin that flakes moves to measurement; it does not gain slack.
+- [x] backlog: B-4SWJ5N2RWJ2GKI2X, the scenarios walk tests lay floor and wall with `support::level`, which fills at the single desk; a `level` that lays (support/mod.rs, held back by task/beam-probes) would cut about 1 s a test.
 
 ## Log
 - 2026-12-12 cuts: syn at opt-level 2, edit_window together, laying desk in the allocation steady test, trial grace test as a unit test
@@ -67,3 +67,5 @@ Six takes nearly all of the gain (about 12 s, 22 %); past it the wall sits at ab
 - 2026-12-12 criterion restated from test-seconds to the Rust step's wall (5 s below main's 68 s, every check kept) and the suite's 146 s: overlapping waits raise test-seconds while they cut feedback time. Test-seconds stays as diagnostic evidence.
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 phase execute → finalize: criteria hold at 19f3ab13 (Rust step 57 s against 68, suite 140 s of 151, check and suite pass, CI 48940424601 passed); the learning L-UFLJ4CIJEFEELKTO qualified, the harvest filed
+- 2026-12-12 phase execute → finalize
