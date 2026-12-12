@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Read cycles, retired instructions and thread CPU together on slow and normal pumps (bench, and crowd breaches if they come), once the owner has run rob1-perf/perf-counters.sh open on the reference machine; then close it. 128 stands meanwhile. Then the shelf-store change, the archive deletion and finalize.
+Awaiting the owner: run sudo sh perf-counters.sh open (shelf rob1-perf/) on the reference machine; slice/limits e966453f has the counters (actors_pump::counted), which failed cleanly at paranoid 3. Then two counted runs, the table, and perf-counters.sh close. 128 stands meanwhile.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
