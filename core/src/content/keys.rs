@@ -15,7 +15,9 @@ const F1_CODE: u32 = 290;
 const FUNCTION_KEYS: u32 = 12;
 
 /// The keys the windowed client holds for controls of its own, which no content control may be bound
-/// to, by the code `sokol_app` gives each: the walk's, and the one that frees the pointer. The client
+/// to, by the code `sokol_app` gives each: the walk's, and the one that frees the pointer. A devtools
+/// tool's key is no such control: it may share the walk's bindable keys, since the open panel takes
+/// the press, but never Escape (D-UHPSJ722ZYLIDYK3). The client
 /// names those keys by these (`client/src/window_main.c`, `KEYS` and `FREE_POINTER_KEY`), and
 /// asserts that it holds them all, so that the two cannot drift; they become content later
 /// (B-VXMLRC5DXCKQLQL7).
