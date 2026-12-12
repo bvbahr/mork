@@ -610,8 +610,8 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     name_server_groups();
     registers(Group::Sim, threads::SIM);
     registers(Group::Generation, threads::GENERATION);
-    // The desk that lays, as the hunt's pad and walls are laid in the counted spans: twice the edits
-    // a tick, which the zero-allocation rule holds under all the same.
+    // The desk that lays, as the hunt's pad and walls are laid in the counted spans: a desk of twice
+    // the capacity, under which the zero-allocation rule holds all the same.
     let server = start_server_with(TICK_HZ, None, support::laying_desk);
     let mut clients = vec![join(&server), join(&server)];
     clients.iter_mut().for_each(warm_up_control);

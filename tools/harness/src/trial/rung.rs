@@ -636,25 +636,31 @@ mod tests {
     /// test (tests/trial.rs) does not wait out.
     #[test]
     fn a_process_that_ignores_the_ask_is_made_to_end_once_the_grace_has_passed() {
-        const IGNORER: &[u8] = b"sleep\x004244\x00";
         const GRACE: Duration = Duration::from_millis(400);
-        let running = || {
-            fs::read_dir("/proc")
-                .unwrap()
-                .filter_map(Result::ok)
-                .any(|entry| fs::read(entry.path().join("cmdline")).is_ok_and(|cmdline| cmdline == IGNORER))
-        };
-        let mut supervisor = Command::new("sh")
-            .args(["-c", "env -i setsid sh -c \"trap '' TERM; exec sleep 4244\" & wait"])
-            .spawn()
-            .expect("sh starts");
-        // Asked only once the sleep is there, the ask ignored from the exec on.
-        while !running() {
-            thread::yield_now();
-        }
+        let mut run = Started(
+            Command::new("sh")
+                .args(["-c", "env -i setsid sh -c \"trap '' TERM; echo ready; exec sleep 4244\" & wait"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("sh starts"),
+        );
+        // Asked only once the leftover says it ignores the ask; a shell that fails to start it ends
+        // its output instead, and the test fails on that.
+        let mut said = BufReader::new(run.0.stdout.take().expect("the shell's output")).lines();
+        let ready = said.next().transpose().expect("the shell's output reads");
+        assert_eq!(ready.as_deref(), Some("ready"), "the leftover starts");
+        let root = run.0.id();
+        let left: Vec<u32> = Find::available().tree(root).into_iter().filter(|pid| *pid != root).collect();
+        assert!(!left.is_empty(), "the supervisor has the leftover below it");
+
         // The supervisor ends only once what it waits for has, which SIGTERM does not bring about.
-        Processes::new(supervisor.id()).end(&mut supervisor, GRACE).expect("the run ends");
-        assert!(!running(), "what ignored the ask was made to end");
+        let asked = Instant::now(); // wall: guard
+        Processes::new(root).end(&mut run.0, GRACE).expect("the run ends");
+        // A lower bound on a timer `end` owns: load only makes it longer.
+        assert!(asked.elapsed() >= GRACE, "the leftover was made to end before the grace"); // wall: guard
+        for pid in left {
+            assert!(!Path::new(&format!("/proc/{pid}")).exists(), "{pid}, which ignored the ask, is still there");
+        }
     }
 
     #[test]

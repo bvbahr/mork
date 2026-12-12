@@ -24,25 +24,27 @@ Out: budgets, targets and margins; the measured scenario runs; the hunt phase of
 The Rust step is bound by total test time (L-UFLJ4CIJEFEELKTO): each server read or edit from a test waits for the sim's next tick, so one-at-a-time edits are a hidden cost. The desk takes `desk_requests_per_tick` a tick, and `support::fill` and `lay` ask that many together.
 
 ## Next
-Measured counted run on the measuring host by the parent; then decide whether more is needed (Harvest).
+A counted run of the final commit on the measuring host, by the parent.
 
 ## Evidence
-Test-seconds on the build host (loaded, so relative), per binary, whole suite before and after: 911 tests 258.4 s, then 912 tests 247.1 s; per change below, from the same runs.
+Test-seconds on the build host (loaded, so relative), whole suite: main 911 tests 258.4 s; first cut (e6a71713) 912 tests 247.1 s; with the review's cuts 912 tests 243.0 s.
 
-- Parse of the core's sources (two core tests that read every file with syn): syn and proc-macro2 at opt-level 2 in the dev profile. 6.3 s to 4.1 s in the suite, 6.3 s to 0.6 s alone. The assertions are untouched; only the speed of the parser changes.
+Counted run of e6a71713 on the measuring host: the suite 148 s of its 151, the Rust tests 65 s (main's last counted run 68 s) over 251.6 test-seconds, 912 tests (main 257.5 at 910); log `U-IXPNAXXWYP56L62F-suite-measure.log` in the build host's scratch. The ts-content slice's about 10 test-seconds would add about 3 s of wall time, to about 151: so the further cuts below.
+
+- Parse of the core's sources (two core tests that read every file with syn): syn 2 (the version test-support uses; syn 3 is the proc macros' and is left alone) and proc-macro2 at opt-level 2 in the dev profile. 6.3 s to 4.1 s in the suite, 6.3 s to 0.6 s alone. The assertions are untouched; only the speed of the parser changes. Build cost (lean-build decision), a cold `cargo test --workspace --no-run` into a fresh target dir on the build host, which was at a load of 27 on 16 cores so only relative: without the override 140 s wall, 521 s user; with it 108 s wall, 538 s user. The wall difference is the load; the user time says at most about 3 % more CPU, inside the noise of one run each.
 - `edit_window` (four pushed-back-client tests, one low-stream-rate test): the 48 chunk edits are asked together with `support::fill` instead of one a tick. The same voxels get the same lamp, so the state each test then serves and checks is the same; the 48 ticks of waiting become about 2. The world binary falls 92.9 s to 86.0 s alone, 88.3 s in the suite.
-- The allocation steady test: the server starts on the laying desk and the hunt's pad, walls and seal are laid with `support::lay`, as the roof and doll tests lay theirs. The laid voxels and the counted spans are the same, and the zero-allocation claim is made under a desk of twice the requests, a heavier load, and still holds. 26.7 s to 23.6 s.
-- The harness trial test: the 32 m stand-in no longer leaves a process that ignores SIGTERM, which waited out the 5 s grace of every run that left it. That escalation is held by a unit test of `Processes::end` against a leftover that ignores SIGTERM (0.5 s, with a short grace and no wall-clock assertion). 7.1 s to 2.1 s, plus 0.5 s for the new test.
+- The allocation steady test: the server starts on the laying desk and the hunt's pad, walls and seal are laid with `support::lay`, as the roof and doll tests lay theirs. The laid voxels and the counted spans are the same, and the zero-allocation claim is made under a desk of twice the capacity, a heavier load, and still holds. 26.7 s to 23.6 s.
+- The harness trial test: the 32 m stand-in no longer leaves a process that ignores SIGTERM, which waited out the 5 s grace of every run that left it. That escalation is held by a unit test of `Processes::end` against a leftover that ignores SIGTERM (0.5 s, with a short grace). The test finds the leftover among the supervisor's own descendants, not by command line over `/proc`, so runs in other worktrees cannot touch it; waits for the leftover to say it ignores the ask, so a failed start fails the test at once; and asserts the lower bound that nothing is made to end before the grace, on the timer `end` owns (a wall guard). With the escalation planted as an immediate SIGKILL the test fails on that bound; reverted. 7.1 s to 2.1 s, plus 0.5 s for the new test.
+- The edits scenario (the clean and lossy edits tests): its printed-only steady phase is dropped, and `edit_chunks` asks its 12 edits together. Nothing asserts or reads either: `world.edits.*.steady` is in no budget or figure list of trials.json, and the burst peak printed by those tests is judged only for the measured scenario world, which this does not run. The clients still must agree with the server's books after every phase, the applied, refetch and digest counts are asserted as before, and the roof's own steady phase (`roof.*.steady`, a budget figure) is untouched. The world binary falls 88.3 s to 81.7 s in the suite.
 
-Net by the suite's junit: world -4.6, allocation -4.2, trial -5.0 (+0.5 for the new test), core -2.2, about 16 test-seconds; the whole-suite total fell 11.3 s (noise on the loaded host is about 3 s a binary). Short of the 20 asked: see Harvest. `check` passes; the suite passes.
+Net by the suite's junit against main: world about -11, allocation about -3 to -4, trial -5 (+0.5 new), core -2.2, about 20 test-seconds on the build host; the whole suite fell 15.4 s (258.4 to 243.0; noise on the loaded host is about 3 s a binary). `check` and the suite pass.
 
 ## Harvest
-- [ ] backlog: `Scenario::edit_chunks` (world edits tests) edits 12 chunks twice one a tick; asking them together saves about 1.6 s but changes the burst shape that is printed.
 - [ ] backlog: the scenarios walk tests lay floor and wall with `support::level`, which fills at the single desk; a `level` that lays (support/mod.rs, held back by task/beam-probes) would cut about 1 s a test.
 - [ ] backlog: nextest `test-threads` above the core count: most of the long tests are tick-bound and wait rather than compute, so more of them in flight shortens the wall without cutting test time.
-- [ ] backlog: the printed-only steady phases (`STEADY_FRAMES`, about 1.2 s each in the edits tests) have no consumer.
 
 ## Log
 - 2026-12-12 cuts: syn at opt-level 2, edit_window together, laying desk in the allocation steady test, trial grace test as a unit test
+- 2026-12-12 review fixes: syn 2 only, grace test scoped to its descendants with a lower bound, edits scenario's steady phase dropped and its edits asked together
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
