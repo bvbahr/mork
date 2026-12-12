@@ -1,0 +1,5 @@
+{
+  "extends": "../../../content/tsconfig.json",
+  "include": [],
+  "files": ["impure.ts"]
+}

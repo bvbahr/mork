@@ -8,6 +8,34 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/budget.sh"
 cd "$here"
 
+# Standing negative check on content/tsconfig.json: tsc must refuse both `process` and `fetch` so a
+# regression of `types` or `lib` cannot go unseen.
+check_impure_content() {
+    local out
+    if out=$(tsc -p tools/content/impure 2>&1); then
+        echo "check: tools/content/impure unexpectedly passed typecheck" >&2
+        return 1
+    fi
+    if ! grep -Fq "Cannot find name 'process'" <<< "$out" \
+        || ! grep -Fq "Cannot find name 'fetch'" <<< "$out"; then
+        echo "check: tools/content/impure did not refuse both process and fetch:" >&2
+        echo "$out" >&2
+        return 1
+    fi
+}
+
+# JavaScript typecheck (checkJs, strict) using mise's pinned @types/node.
+check_js() {
+    local types_base types_root
+    types_base=$(mise where npm:@types/node)
+    if [ -d "$types_base/node_modules/@types" ]; then
+        types_root="$types_base/node_modules/@types"
+    else
+        types_root="$types_base/lib/node_modules/@types"
+    fi
+    tsc -p tools/content --typeRoots "$types_root"
+}
+
 step "rust format" cargo fmt --all --check
 step "rust clippy" cargo clippy --workspace --all-targets --quiet -- -D warnings
 # The C client's library as build.sh builds it, alone: its counting allocator, which no workspace
@@ -17,5 +45,8 @@ step "c analysis" scripts/lint-c.sh
 step "shell analysis" scripts/lint-shell.sh
 step "actionlint" jactionlint
 step "wall check" scripts/wall-check.sh
+step "content typecheck" tsc -p content
+step "impure content refused" check_impure_content
+step "javascript typecheck" check_js
 
 budget_finish check "${CHECK_BUDGET_SECONDS:?CHECK_BUDGET_SECONDS is set in mise.toml}"

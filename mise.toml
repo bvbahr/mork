@@ -12,9 +12,12 @@ zig = "0.17.1"
 # Runs the Rust tests, each in a process of its own (.config/nextest.toml).
 cargo-nextest = "0.9.152"
 
-# Runs skelly-assets' and skelly's own JavaScript, which the actor fixtures are generated from
-# (scripts/fixtures.sh); npm comes with it.
+# Runs content's TypeScript evaluator (tools/content/evaluate.mjs) and skelly-assets' and skelly's
+# own JavaScript, which the actor fixtures are generated from (scripts/fixtures.sh); npm comes with it.
 node = "26.12.1"
+# Type-checks the TypeScript content modules and the repository's JavaScript (scripts/check.sh).
+"npm:typescript" = "7.0.2"
+"npm:@types/node" = "26.6.12"
 
 # Builds Luau's analyzer, which checks the UI mods against the types the client gives them.
 cmake = "3.31.6"
