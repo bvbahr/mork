@@ -1,0 +1,131 @@
+//! Sokol uploads a block in descriptor order. A successful shader link does not catch two fields
+//! swapped in the C struct. Derive the expected descriptor and GLSL declaration from each member,
+//! not a fourth list of uniforms. Like the lighting checks in core/src/world/mesh.rs, refuse a
+//! spelling we don't know rather than passing over it.
+
+const TERRAIN: &str = include_str!("../../../../client/src/terrain.c");
+const ACTORS: &str = include_str!("../../../../client/src/actors_render.c");
+const SKY: &str = include_str!("../../../../client/src/sky.h");
+const CARRIED: &str = include_str!("../../../../client/src/carried.h");
+const BEAMS: &str = include_str!("../../../../client/src/beams.h");
+
+fn fields(source: &str, block: &str) -> Vec<String> {
+    let start = format!("typedef struct {block} {{");
+    let (_, body) = source.split_once(&start).unwrap_or_else(|| panic!("missing {start}"));
+    let (mut body, _) = body.split_once('}').expect("end of struct");
+    let mut declarations = String::new();
+    while let Some((before, comment)) = body.split_once("/*") {
+        declarations.push_str(before);
+        body = comment.split_once("*/").expect("end of comment").1;
+    }
+    declarations.push_str(body);
+    declarations.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+}
+
+fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
+    let start = format!(".size = sizeof({block}),");
+    let (before, desc) = renderer.split_once(&start).unwrap_or_else(|| panic!("missing {start}"));
+    let (_, entry) = before.rsplit_once(".uniform_blocks[").expect("block descriptor");
+    let (index, _) = entry.split_once(']').expect("block index");
+    let apply = format!("sg_apply_uniforms({index}, &{upload});");
+    assert!(renderer.lines().any(|line| line.trim() == apply), "{block} needs {apply}");
+    let desc = desc.split(".uniform_blocks[").next().expect("uniform block");
+    let (shader, prefix, members) = match block {
+        "CarriedUniforms" => {
+            assert!(desc.contains("CARRIED_UNIFORMS(0)"));
+            (CARRIED, "carried_", CARRIED)
+        }
+        "BeamUniforms" => {
+            assert!(desc.contains("BEAM_UNIFORMS"));
+            (BEAMS, "beam_", BEAMS)
+        }
+        "SkyUniforms" => (SKY, "", desc),
+        _ => (renderer, "", desc),
+    };
+    let mut slots = members.lines().filter(|line| line.contains("SG_UNIFORMTYPE_"));
+    let mut layout = fields(header, block);
+    if block == "ActorUniforms" {
+        assert_eq!(layout.pop().as_deref(), Some("int32_t pad[3]"));
+    }
+    for (index, field) in layout.iter().enumerate() {
+        let (ty, declarator) = field.split_once(' ').expect("type and member");
+        let name = declarator.split('[').next().expect("name");
+        let dimensions = &declarator[name.len()..];
+        let (kind, glsl, count, array) = match (ty, dimensions) {
+            ("float", "[16]") => ("MAT4", "mat4", "", ""),
+            ("int32_t", "") => ("INT", "int", "", ""),
+            ("int32_t", "[4]") => ("INT4", "ivec4", "", ""),
+            ("float", "[4]") | ("Fog" | "LightCurve", "") => ("FLOAT4", "vec4", "", ""),
+            ("float", "[8]") => ("FLOAT4", "vec4", "2", "[2]"),
+            ("float", "[MORK_BLOCK_KINDS][4]") => ("FLOAT4", "vec4", "MORK_BLOCK_KINDS", "[KINDS]"),
+            ("float" | "int32_t", "[MORK_LIGHT_SLOTS][4]") => {
+                let array = match prefix {
+                    "carried_" => "[\" CARRIED_VALUE(MORK_LIGHT_SLOTS) \"]",
+                    "beam_" => "[\" BEAMS_VALUE(MORK_LIGHT_SLOTS) \"]",
+                    _ => panic!("unexpected light array in {block}"),
+                };
+                if ty == "float" {
+                    ("FLOAT4", "vec4", "MORK_LIGHT_SLOTS", array)
+                } else {
+                    ("INT4", "ivec4", "MORK_LIGHT_SLOTS", array)
+                }
+            }
+            _ => panic!("unknown uniform {block}: {field}"),
+        };
+        let slot = match (prefix, index) {
+            ("carried_", 0) => "(first)".to_owned(),
+            ("carried_", i) => format!("(first) + {i}"),
+            _ => index.to_string(),
+        };
+        let size = if count.is_empty() { String::new() } else { format!(".array_count = {count}, ") };
+        let expected = format!("[{slot}] = {{ .type = SG_UNIFORMTYPE_{kind}, {size}.glsl_name = \"{prefix}{name}\" }}");
+        let actual = slots.next().unwrap_or_else(|| panic!("{block} lacks {expected}"));
+        assert!(actual.trim().starts_with(&expected), "{block}: expected {expected}, got {actual}");
+        let uniform = format!("\"uniform {glsl} {prefix}{name}{array};\\n\"");
+        assert!(shader.contains(&uniform), "{block} lacks {uniform}");
+    }
+    assert_eq!(slots.next(), None, "extra descriptor in {block}");
+}
+
+#[test]
+fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
+    for source in [TERRAIN, ACTORS, SKY, CARRIED, BEAMS] {
+        let declared = source.matches("\"uniform ").count();
+        let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
+        // Both renderers describe the sky uniforms from the shared header.
+        let sky = SKY.matches("\"uniform ").count();
+        match source {
+            TERRAIN | ACTORS => assert_eq!(declared + sky, described),
+            SKY => (),
+            _ => assert_eq!(declared, described),
+        }
+    }
+    assert_eq!(fields(SKY, "Fog"), ["float fog[4]"]);
+    assert_eq!(fields(SKY, "LightCurve"), ["float curve[4]"]);
+    assert!(TERRAIN.contains("const uint KINDS = \" GLSL_VALUE(MORK_BLOCK_KINDS) \"u;"));
+    let terrain = include_str!("../../../../client/src/terrain.h");
+    let actors = include_str!("../../../../client/src/actors_render.h");
+    check_block("TerrainPlacement", TERRAIN, TERRAIN, "SG_RANGE(placement)");
+    check_block("TerrainLight", terrain, TERRAIN, "SG_RANGE(renderer->light)");
+    check_block("ActorUniforms", ACTORS, ACTORS, "SG_RANGE(uniforms)");
+    check_block("ActorLighting", actors, ACTORS, "SG_RANGE(renderer->lighting)");
+    for renderer in [TERRAIN, ACTORS] {
+        check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
+        check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
+    }
+    check_block("BeamUniforms", BEAMS, TERRAIN, "(sg_range){ beamed, sizeof *beamed }");
+}
+
+#[test]
+fn the_actor_sampler_reads_the_bound_palette() {
+    let (_, pair) = ACTORS.split_once(".texture_sampler_pairs[0] = {").expect("palette descriptor");
+    let (pair, _) = pair.split_once('}').expect("end of pair");
+    let (_, name) = pair.split_once(".glsl_name = \"").expect("sampler name");
+    let (name, _) = name.split_once('"').expect("end of name");
+    assert!(ACTORS.contains(&format!("\"uniform sampler2D {name};\\n\"")), "actor shader lacks {name}");
+    assert!(pair.contains(".stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0,"));
+    assert!(ACTORS.contains(".views[0].texture = {"));
+    assert!(ACTORS.contains(".views = { renderer->palette_view,"));
+    assert!(ACTORS.contains(".samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX,"));
+    assert!(ACTORS.contains(".samplers[0] = renderer->nearest,"));
+}

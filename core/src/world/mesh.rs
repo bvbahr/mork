@@ -1277,8 +1277,26 @@ mod tests {
             Corner { light: 0x7a, ao: 2 },
             Corner { light: 0, ao: 1 },
         ];
+        // A round trip alone would let both Rust sides move while the shader still reads the
+        // old layout. Pin its reads and the same three words with distinct corners and extents.
+        let shader = include_str!("../../../client/src/terrain.c");
+        for read in [
+            "uint shape = quads[at];",
+            "uint look = quads[at + 1u];",
+            "uint light = quads[at + 2u];",
+            "uint face = shape >> 15 & 7u;",
+            "uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u)",
+            "(shape >> 18 & 15u) + 1u",
+            "(shape >> 22 & 15u) + 1u",
+            "uint lit = light >> (8u * k);",
+            "float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u)",
+            "v_block = look & 0xffffu | (look >> 24) << 16;",
+        ] {
+            assert!(shader.contains(read), "terrain.c no longer reads `{read}`");
+        }
         for level in 0..=COARSE_LEVELS {
             let quad = Quad::new(Grid::coarse(level), [16, 0, 7], 5, (16, 3), 300, corners);
+            assert_eq!(quad.0, [0x00be_9c10, 0x0063_012c | (level as u32) << 24, 0x007a_01f3]);
             let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
             assert_eq!(made, ([16, 0, 7], 5, (16, 3), 300, level));
             assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
