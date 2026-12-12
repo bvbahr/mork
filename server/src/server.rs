@@ -269,18 +269,18 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
             continue;
         };
         reported_full = false;
-        let place = tokio::select! {
-            place = shared.in_flight.acquire() => place.expect("the semaphore is never closed"),
-            () = shared.stopped() => break,
-        };
-        // Both places outlive these borrows. The join can finish long before the connection.
-        place.forget();
+        // Only a task with a connection place may wait for the join gate. The listener
+        // must stay free to refuse the next attempt even when the last place is waiting.
         connection.forget();
-        let in_flight = InFlight(shared.clone());
         let active = Active(shared.clone());
         tokio::spawn(async move {
-            serve_session(pending, in_flight).await;
-            drop(active);
+            let shared = &active.0;
+            let place = tokio::select! {
+                place = shared.in_flight.acquire() => place.expect("the semaphore is never closed"),
+                () = shared.stopped() => return,
+            };
+            place.forget();
+            serve_session(pending, InFlight(shared.clone())).await;
         });
     }
     listener.close().await;

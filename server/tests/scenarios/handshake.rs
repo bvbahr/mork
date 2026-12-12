@@ -129,35 +129,53 @@ fn a_server_of_another_protocol_declines_a_client_that_speaks_ours() {
 #[test]
 fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again() {
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        content.capacity.players = 1;
+        content.capacity.players = 2;
         content.capacity.joins_in_flight = 1;
         content
     });
-    let (mut first, mut second) = (ScriptedClient::start(None), ScriptedClient::start(None));
+    let mut first = ScriptedClient::start(None);
+    let mut waiting = ScriptedClient::start(None);
+    let mut refused = ScriptedClient::start(None);
 
     first.reach_content_stage(server.local_addr());
     assert_eq!(first.view().state, MorkConnState::AwaitingContent);
     assert_eq!(server.stats().seats_taken, 0, "the first connection is still joining");
-    assert_eq!(join(&mut second, &server), MorkConnState::Declined);
-    assert_eq!(second.view().decline, MorkDecline::ServerFull);
-    server_log_line(&["connection refused", "capacity.players is 1"]);
+    // Either attempt can arrive first. One waits for the join gate, but the other must
+    // hear the refusal before we release it.
+    waiting.connect(server.local_addr());
+    refused.connect(server.local_addr());
+    let (left, _) = wait_for(
+        "one refusal while the join gate is held",
+        || (waiting.view().state, refused.view().state),
+        |&(a, b)| a == MorkConnState::Declined || b == MorkConnState::Declined,
+    );
+    if left == MorkConnState::Declined {
+        std::mem::swap(&mut waiting, &mut refused);
+    }
+    assert_eq!(refused.view().decline, MorkDecline::ServerFull);
+    assert_eq!(server.stats().sessions_started, 1);
+    server_log_line(&["connection refused", "capacity.players is 2"]);
 
     first.finish_join();
     assert_eq!(first.view().state, MorkConnState::Connected);
-    assert_eq!(join(&mut second, &server), MorkConnState::Declined);
-    assert_eq!(second.view().decline, MorkDecline::ServerFull);
-    assert_eq!(second.view().decline_detail.text(), "the server refused a new connection");
+    waiting.pump_to(MorkConnState::Trusting);
+    waiting.trust(true);
+    waiting.finish_join();
+    assert_eq!(waiting.view().state, MorkConnState::Connected);
+    assert_eq!(join(&mut refused, &server), MorkConnState::Declined);
+    assert_eq!(refused.view().decline, MorkDecline::ServerFull);
+    assert_eq!(refused.view().decline_detail.text(), "the server refused a new connection");
     let stats = server.stats();
-    assert_eq!(stats.sessions_started, 1, "refused before the second session");
+    assert_eq!(stats.sessions_started, 2, "refused before the third session");
     assert_eq!(stats.declined(), 0, "no join reached the sim");
-    assert_eq!(stats.connections.len(), 1, "the declined client took no seat");
+    assert_eq!(stats.connections.len(), 2, "the declined client took no seat");
 
     first.disconnect();
     first.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
-    assert_eq!(join(&mut second, &server), MorkConnState::Connected);
-    assert_eq!(second.view().decline, MorkDecline::None);
-    assert_eq!(second.view().decline_detail, MorkDeclineDetail::NONE, "a join starts afresh");
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 1);
+    assert_eq!(join(&mut refused, &server), MorkConnState::Connected);
+    assert_eq!(refused.view().decline, MorkDecline::None);
+    assert_eq!(refused.view().decline_detail, MorkDeclineDetail::NONE, "a join starts afresh");
 }
 
 /// The reasons a client declines for once it has the server's content in hand: the server logs
