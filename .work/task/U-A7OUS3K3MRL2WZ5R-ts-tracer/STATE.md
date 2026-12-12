@@ -37,14 +37,15 @@ Branch `slice/ts-content` from `1e56471e`. Compiled base output captured at `/sc
 
 
 ## Next
-Port the test set, its six overlays and the listed libraries to TypeScript, then wire `mork-content` and the tests.
+Wire `mork-content` to the Node evaluator with transitional `.jsonnet` support, remove the 7 ported `.jsonnet` sets, verify byte-identical `diff -r`, and port `tools/content` tests to TypeScript.
 
 ## Evidence
 - Base Jsonnet compile at `1e56471e`:
   `env -u MORK_OUT mise exec -- cargo run -p mork-content -- content/sets /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`
   (`compiled 43 content sets into /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`).
 - `mise.toml` pins `"npm:typescript" = "7.0.2"` and `"npm:@types/node" = "26.6.12"`.
-- `env -u MORK_OUT mise run check` passed (39 s of 60 s budget): `content typecheck` 0 s, `impure content refused` 0 s, `javascript typecheck` 1 s.
+- Ported libraries (`content/lib/{overlay,pack}.ts`, `content/packs.ts`, `content/packs/mork.{test,body}.ts`, `content/sets/common.ts`, `content/local/*.ts`, `content/shared/assets.ts`) and 7 sets (`test`, `window-colours`, `test-doll`, `test-nightfall`, `test-skewed`, `crosshair-off`, `crosshair-shape`) pass `tsc -p content` (0 s) and evaluate cleanly in `evaluate.mjs` (15 files each).
+- `env -u MORK_OUT mise run check` passed (59 s of 60 s budget).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -59,3 +60,4 @@ Port the test set, its six overlays and the listed libraries to TypeScript, then
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 compiled base Jsonnet sets into `/scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`; added toolchain pins, tsconfigs, `tools/content/evaluate.mjs` and check steps
+- 2026-12-12 ported the test set, its six overlays and the listed libraries to TypeScript; `tsc -p content` and `evaluate.mjs` pass
