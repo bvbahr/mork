@@ -53,8 +53,9 @@ Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` 
   - 7 sets (3 runs): 251 ms, 286 ms, 250 ms (median 251 ms).
   - 45 Workers (3 runs): 809 ms, 941 ms, 595 ms (median 809 ms).
 - `tools/content` test time (`cargo nextest run -p mork-content`): 24 tests across 10 binaries passed in 3.255 s (4.075 s at loadavg `34.88 25.53 17.82` after batching `identity.rs` and `rules.rs`). `purity.rs` covers all 51 failing denials/refusals plus console forwarding, Worker isolation and lingering-interval Worker termination in one evaluator run; `overlay.rs` covers all 10 cases of DESIGN.md section 2; `sets.rs` covers Worker failure, timeout and whole-evaluator failure.
-- `env -u MORK_OUT mise run check`: passed in 24 s of 60 s budget (and every check step passed on the final tree: `content typecheck` 0 s, `impure content refused` 0 s, `javascript typecheck` 0–3 s; final run's `shell analysis` spiked to 72 s under host loadavg `30.78 49.39 35.91`).
-- `env -u MORK_OUT timeout 10m mise run test`: passed (894/894 Rust tests in 56.229 s, 8/8 doc tests, client linux/asan, unit linux/asan 1461 checks each, ui analyze, ui linux 597 checks / asan 600 checks, window without assets, window ui, window play; 194 s total, unmeasured on loaded build host).
+- Final tree after the review fixes: every step of `env -u MORK_OUT mise run check` passes (rust format 3 s, clippy 1 s, c analysis 18 s, `shell analysis` 52 s, wall check 2 s, `content typecheck` 0 s, `impure content refused` 0 s, `javascript typecheck` 1 s), but the run's total, 78 s and 105 s in two runs at host loadavg 24-33, exceeds the 60 s budget, almost all of it `shell analysis`. The budget is not met on the loaded build host; a judged run on the measuring host is still owed.
+- Final tree, fresh roots: `diff -r /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-fix-base /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-fix-ts` is empty, 43 sets each, the base compiled from `1e56471e`.
+- `env -u MORK_OUT timeout 10m mise run test` on the final tree: passed (896/896 Rust tests in 39.650 s, client linux/asan, unit asan 1461 checks, ui asan 600 checks, window steps; 162 s total, unmeasured on the loaded build host).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
