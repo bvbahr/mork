@@ -2,6 +2,7 @@
 
 #ifdef SOKOL_GLCORE
 
+#include <stdckdint.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -14,7 +15,11 @@
 /* Reads the bound read framebuffer into a PNG. */
 static bool read_bound(const char *path, int width, int height)
 {
-    uint8_t *pixels = malloc((size_t)width * (size_t)height * 4);
+    size_t bytes;
+    if (width <= 0 || height <= 0 || ckd_mul(&bytes, width, height) || ckd_mul(&bytes, bytes, 4)) {
+        return false;
+    }
+    uint8_t *pixels = malloc(bytes);
     if (pixels == nullptr) {
         return false;
     }

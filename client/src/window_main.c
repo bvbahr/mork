@@ -244,7 +244,7 @@ static void init(void)
     uint32_t crowd = app.settings.session.actors;
     uint32_t remotes = app.settings.remote_actors;
     const char *assets_dir = nullptr;
-    if (!actors_scene_assets(&app.options, crowd + remotes > 0, app.world, &assets_dir)
+    if (!actors_scene_assets(&app.options, crowd != 0 || remotes != 0, app.world, &assets_dir)
         || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
         if (failure.kind != MorkStartFailure_None) {
             /* A cache that cannot be written is the player's to mend: the core is closed, so the
@@ -268,7 +268,7 @@ static void init(void)
         sapp_quit();
         return;
     }
-    if (crowd + remotes > 0
+    if ((crowd != 0 || remotes != 0)
         && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content->actor_kind, remotes,
                               &app.settings.view, check_shading(CHECK_DARKEN_ACTORS))) {
         app.actors_failed = true;
@@ -291,7 +291,7 @@ static void init(void)
         walk_hand(&app.walk, app.options.hand);
     }
     /* The session's table holds the crowd and the players, this one among them. */
-    app.settings.session.actors = crowd + remotes;
+    app.settings.session.actors = app.actors.capacity;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings, true, hold_content, nullptr);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
