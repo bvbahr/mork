@@ -29,9 +29,7 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Awaiting the owner: the join split (sheet drive-calls/2026-12-11-join-split.ask.json on the shelf, playable then join-cost). Then the lead files the Harvest and the owner's answer becomes its follow-up unit.
+Awaiting the owner: the join-split answers (playable = held, join-cost = fix-mesh-job) conflict, as the mesh-job question assumed drawn; follow-up sheet drive-calls/2026-12-12-join-mesh.
 
 ## Evidence
 - Criterion 1, the split. Three judged `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` at 0f3553ba, none void (powersave, others 0.4 to 0.5 % of the CPU during the run): `20261211T115049Z`, `20261211T115837Z`, `20261211T120125Z-scenario-world`, each failed on `join` alone. Each step of `viewer.join_to_playable`, min to max, seconds (share of the whole):
