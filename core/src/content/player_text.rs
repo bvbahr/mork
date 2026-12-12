@@ -136,48 +136,32 @@ mod tests {
             translated(&tool.words);
         }
 
-        // Account for literals even on screens no test visits.
+        // Account for lookups even on screens no test visits.
         let ui = ClientUi::load(&base()).expect("base UI");
         check_script(std::str::from_utf8(&ui.script).expect("Luau source"), translated).expect("base UI text");
     }
 
     #[test]
-    fn inline_words_cannot_hide_behind_a_variable() {
-        let script = r#"local title_id = "Joining a server"
-local TITLE = words(title_id)"#;
-        assert!(check_script(script, |_| {}).is_err());
-        for line in script.lines() {
-            assert!(check_script(line, |_| {}).is_err(), "{line}");
-        }
-    }
-
-    #[test]
-    fn inline_words_are_rejected_regardless_of_expression_or_field() {
-        let accepted: Vec<_> = [
-            r#"local TITLE = ""..words(({id = "Joining a server"}).id)"#,
-            r#"local TITLE = ({id = "Joining a server"}).id"#,
-            r#"local TITLE = ""..words(title_id)"#,
-            r#"local node = {tag = "Joining a server"}"#,
-        ]
-        .into_iter()
-        .filter(|script| check_script(script, |_| {}).is_ok())
-        .collect();
-        assert!(accepted.is_empty(), "accepted: {accepted:#?}");
-    }
-
-    #[test]
-    fn comments_are_not_words_and_long_strings_are_literals() {
-        let script = "--[=[ 'not a literal' ]]\n]=] local title = ''..words( -- comment\n [=[mork.ui:joining]=])";
+    fn only_direct_literal_lookups_can_name_ui_text() {
+        let script = r#"--[=[ words('not an id') ]] ]=]
+            local private = "a new \"control\""
+            local title = words( -- comment
+                [=[mork.ui:joining]=])
+            local label = tool.words"#;
         let mut ids = Vec::new();
         check_script(script, |id| ids.push(id.to_owned())).expect("literal lookup");
         assert_eq!(ids, ["mork.ui:joining"]);
         for script in [
-            "--[[comment]] local title = 'Joining a server'",
-            "local title = [==[Joining -- a server]==]",
-            "local title = `Joining a server`",
-            "local title = 'mork.ui:joining'",
+            "local w = words",
+            "local t = translations",
+            "local t = ...",
+            "local title = translations['mork.ui:joining']",
             "local title = words('retry')",
             "local title = words('mork.ui:joining' .. '')",
+            "local title = words(({id = 'mork.ui:joining'}).id)",
+            "local title = ''..words(title_id)",
+            "local title = `{words(title_id)}`",
+            r"local title = words('mork.ui:\zjoining')",
         ] {
             assert!(check_script(script, |_| {}).is_err(), "{script}");
         }

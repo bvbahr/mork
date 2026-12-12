@@ -5,12 +5,23 @@
 
 local types = require("@mork/types")
 type Node = types.Node
+type Text = types.Text
 type ViewModel = types.ViewModel
 
 -- The host passes the selected language once. Show a missing translation by its id.
 local translations: types.Translations = ...
-local function words(id: string): string
-    return translations[id] or id
+local function words(id: string): Text
+    return translations[id] or (id :: unknown) :: Text
+end
+
+-- Only unwrap display data for composition. A plain string cannot enter either helper.
+local function unwrap(value: Text | number): string | number
+    return (value :: unknown) :: string | number
+end
+
+local function withValue(prefix: Text, value: Text | number): Text
+    local line = unwrap(prefix) .. unwrap(value)
+    return (line :: unknown) :: Text
 end
 
 local TITLE = words("mork.ui:joining")
@@ -52,13 +63,13 @@ local MIDDLE = {0.5, 0.5}
 local DEVTOOLS = words("mork.ui:devtools")
 local CORNER = {1, 0}
 local INSET = {-16, 16}
-local DENIALS: {[types.Denial]: string} = {
+local DENIALS: {[types.Denial]: Text} = {
     ["not-granted"] = words("mork.ui:not_granted"),
     ["kind-cannot"] = words("mork.ui:kind_cannot"),
 }
 
 -- Every screen is the one window, so a screen that follows another stands where it stood.
-local function titled(title: string, children: {Node | false}): Node
+local function titled(title: Text, children: {Node | false}): Node
     return {tag = "window", id = "join", title = title, anchor = MIDDLE, size = {WIDTH, 0}, children = children}
 end
 
@@ -66,11 +77,11 @@ local function window(children: {Node | false}): Node
     return titled(TITLE, children)
 end
 
-local function text(line: string): Node
+local function text(line: Text): Node
     return {tag = "text", text = line, wrap = WIDTH - 2 * PADDING}
 end
 
-local function button(id: string, label: string, intent: types.Intent): Node
+local function button(id: string, label: Text, intent: types.Intent): Node
     return {tag = "button", id = id, label = label, onClick = intent}
 end
 
@@ -98,8 +109,9 @@ end
 -- A tool's toggle, with its key beside its words, pressed off when the server does not let the
 -- player use it.
 local function toggle(tool: types.Tool): Node
+    local label = "[" .. unwrap(tool.key) .. "] " .. unwrap(tool.words)
     return {
-        tag = "toggle", id = tool.id, label = "[" .. tool.key .. "] " .. tool.words, on = tool.on,
+        tag = "toggle", id = tool.id, label = (label :: unknown) :: Text, on = tool.on,
         onClick = {verb = "tool", tool = tool.id}, disabled = not tool.usable,
     }
 end
@@ -118,36 +130,38 @@ local function ui(vm: ViewModel): types.Screen
     -- The game did not start, so it joins no server, and the player can only quit.
     if vm.stage == "not-started" then
         return titled(NOT_STARTED, {
-            text(vm.startReason or ""),
+            if vm.startReason then text(vm.startReason) else false,
             if vm.playerFolder then text(PLAYER_FOLDER) else false,
             if vm.playerFolder then text(vm.playerFolder) else false,
-            if vm.startResult then text(START_RESULT .. vm.startResult) else false,
+            if vm.startResult then text(withValue(START_RESULT, vm.startResult)) else false,
             SPACE, QUIT_BUTTON,
         })
     end
     local server = text(vm.address)
     if vm.stage == "connecting" then
-        return window({{tag = "text", text = CONNECTING .. vm.address}})
+        return window({{tag = "text", text = withValue(CONNECTING, vm.address)}})
     elseif vm.stage == "declined" then
-        return ended({text(DECLINED .. vm.address), if vm.reason then text(vm.reason) else false})
+        return ended({text(withValue(DECLINED, vm.address)), if vm.reason then text(vm.reason) else false})
     elseif vm.stage == "failed" then
         return ended({text(FAILED)})
     elseif vm.stage == "trust" then
         return window({
-            server, text(NEW_SERVER), text(vm.key or ""),
+            server, text(NEW_SERVER), if vm.key then text(vm.key) else false,
             SPACE, text(TRUST_ADVICE),
             SPACE, row(button("trust", TRUST, {verb = "trust"}), button("leave", LEAVE, {verb = "leave"})),
         })
     elseif vm.stage == "changed" then
         return ended({
-            server, text(CHANGED), text(OFFERED .. (vm.key or "")), text(TRUSTED .. (vm.pinned or "")),
+            server, text(CHANGED),
+            if vm.key then text(withValue(OFFERED, vm.key)) else false,
+            if vm.pinned then text(withValue(TRUSTED, vm.pinned)) else false,
             text(CHANGED_ADVICE),
         }, button("known-server", KNOWN_SERVER, {verb = "known-server"}))
     elseif vm.stage == "untrusted" then
         return ended({server, text(UNTRUSTED)})
     elseif vm.stage == "known-server" then
         return titled(KNOWN_SERVER, {
-            server, text(TRUSTING), text(vm.pinned or ""),
+            server, text(TRUSTING), if vm.pinned then text(vm.pinned) else false,
             SPACE, text(FORGET_ADVICE),
             SPACE, row(button("forget", FORGET, {verb = "forget"}), button("back", BACK, {verb = "back"})),
         })
@@ -156,7 +170,10 @@ local function ui(vm: ViewModel): types.Screen
     elseif vm.stage == "forgotten" then
         return titled(KNOWN_SERVER, {server, text(FORGOTTEN), SPACE, row(RETRY_BUTTON, QUIT_BUTTON)})
     elseif vm.stage == "known-servers-unusable" then
-        return ended({server, text(KNOWN_SERVERS_UNUSABLE), text(KNOWN_SERVERS_ADVICE), text(vm.knownServers or "")})
+        return ended({
+            server, text(KNOWN_SERVERS_UNUSABLE), text(KNOWN_SERVERS_ADVICE),
+            if vm.knownServers then text(vm.knownServers) else false,
+        })
     elseif vm.stage == "cache-unusable" then
         return ended({server, text(CACHE_UNUSABLE)})
     elseif vm.devtools then

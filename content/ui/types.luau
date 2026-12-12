@@ -5,9 +5,12 @@
 -- The client's `require` gives back an empty table: the types are for luau-analyze, which fails a
 -- script that reads the view model or builds a node otherwise.
 
--- The script's top-level argument (...), a read-only table of text ids to the player's words.
--- Show the id itself when there is no translation.
-export type Translations = {[string]: string?}
+-- A string at runtime, opaque to the analyzer. The phantom field distinguishes the host's
+-- words and display data from plain strings, including control ids.
+export type Text = {read _display: true}
+
+-- The script's top-level argument (...). Show the id itself when there is no translation.
+export type Translations = {read [string]: Text?}
 
 -- Where the visit stands: still joining, turned away by the server, ended for another reason, or
 -- in the world, where this screen shows nothing. On a server new to the player, they are asked
@@ -33,8 +36,8 @@ export type Denial = "not-granted" | "kind-cannot"
 -- lets them, or why not.
 export type Tool = {
     id: string,
-    words: string,
-    key: string,
+    words: Text,
+    key: Text,
     on: boolean,
     usable: boolean,
     denied: Denial?,
@@ -49,23 +52,23 @@ export type ViewModel = {
     stage: Stage,
     -- The server being joined, as the player gave it; empty at the stage where the game did not
     -- start, as it joins none.
-    address: string,
+    address: Text,
     -- Which decline, and the words the content has for it, when the server turned the player away.
     decline: Decline?,
-    reason: string?,
+    reason: Text?,
     -- The server's key at the stages about it, and the one the player trusted at its address when
     -- that changed, until they forget it, in the text the server's log and the known servers file
     -- give them too.
-    key: string?,
-    pinned: string?,
+    key: Text?,
+    pinned: Text?,
     -- Where the player's known servers file is, at the stage that asks them to mend it by hand.
-    knownServers: string?,
+    knownServers: Text?,
     -- Why the game did not start, and the words start_failures.json names for it, which
     -- say what the player can do; the player's folder, when it is their key that cannot be used;
     -- and the engine's code for its answer, when the failure is its answer.
     startFailure: StartFailure?,
-    startReason: string?,
-    playerFolder: string?,
+    startReason: Text?,
+    playerFolder: Text?,
     startResult: number?,
     -- The devtools panel, while the player has it open as they play; nil otherwise.
     devtools: Devtools?,
@@ -80,18 +83,18 @@ export type Anchor = {number}
 export type Size = {number}
 
 export type Node =
-    {tag: "window", title: string, id: string?, anchor: Anchor?, offset: Size?, size: Size?, children: {Node | false}?}
-    | {tag: "text", text: string, wrap: number?}
-    | {tag: "button", id: string?, label: string, onClick: Intent?, disabled: boolean?}
-    | {tag: "toggle", id: string?, label: string, on: boolean?, onClick: Intent?, disabled: boolean?}
+    {tag: "window", title: Text, id: string?, anchor: Anchor?, offset: Size?, size: Size?, children: {Node | false}?}
+    | {tag: "text", text: Text, wrap: number?}
+    | {tag: "button", id: string?, label: Text, onClick: Intent?, disabled: boolean?}
+    | {tag: "toggle", id: string?, label: Text, on: boolean?, onClick: Intent?, disabled: boolean?}
     | {tag: "row", children: {Node | false}?}
     | {tag: "separator"}
     | {tag: "space", height: number?}
 
--- What `ui` returns: its windows, or false for nothing on screen. The analyzer does not hold a table
--- written straight into a Screen to the shape of a node, so build nodes in functions that return
--- Node, as the base mod does.
-export type Screen = Node | {Node} | false
+-- Build individual windows as Node and lists as Windows. Without the absent tag, the analyzer
+-- accepts a malformed single node as a list with no numeric entries, bypassing its field types.
+export type Windows = {read tag: nil, [number]: Node}
+export type Screen = Node | Windows | false
 
 -- A script ends with `local script: types.Script = {ui = ui}; return script`, so that a `ui` typed
 -- against a view model of its own fails to check.

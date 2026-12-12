@@ -1,6 +1,5 @@
-//! Test the base script's vocabulary, not its syntax (luau-analyze checks that).
-
-use std::collections::BTreeSet;
+//! Collect the base script's translation lookups, including those on unvisited screens.
+//! Whether a value may be displayed is a Luau type check, not a property of its spelling.
 
 use super::validate_entry_key;
 use Token::{Code, Literal};
@@ -11,30 +10,18 @@ enum Token<'a> {
     Literal(&'a str),
 }
 
-/// Only the module path, join window id and key decoration are private to the script. The host
-/// contract declares the rest as singleton strings (stages, tags, verbs, etc.) and field names.
-fn controls() -> BTreeSet<&'static str> {
-    let mut names = BTreeSet::from(["@mork/types", "join", "", "[", "] "]);
-    let types = lex(include_str!("../../../../content/ui/types.luau")).expect("UI types");
-    for (i, token) in types.iter().enumerate() {
-        match *token {
-            Literal(name) => {
-                names.insert(name);
-            }
-            Code(field) if field.starts_with(is_name_start) && types.get(i + 1) == Some(&Code(":")) => {
-                names.insert(field);
-            }
-            Code(_) => {}
-        }
-    }
-    names
-}
-
 pub(super) fn check_script(script: &str, mut translated: impl FnMut(&str)) -> Result<(), &str> {
-    let controls = controls();
+    // Only the helper may read the host table. Match its binding and lookup together so a
+    // second access (even through an alias of `...`) cannot introduce an unchecked id.
+    let lookup = lex("local translations: types.Translations = ...
+                      local function words(id: string): Text return translations[id]")?;
     let tokens = lex(script)?;
     let mut rest = tokens.as_slice();
     loop {
+        if let Some(tail) = rest.strip_prefix(lookup.as_slice()) {
+            rest = tail;
+            continue;
+        }
         rest = match rest {
             [Code("words"), Code("("), Literal(id), Code(")"), tail @ ..] => {
                 validate_entry_key("words", id).map_err(|_| *id)?;
@@ -42,9 +29,9 @@ pub(super) fn check_script(script: &str, mut translated: impl FnMut(&str)) -> Re
                 tail
             }
             [Code("words"), ..] => return Err("expected words(<literal text id>)"),
-            [Literal(value), ..] if !controls.contains(value) => return Err(value),
-            // The helper declaration and the view model field tool.words are not lookups.
-            [Code("function" | "."), Code("words"), tail @ ..] | [_, tail @ ..] => tail,
+            [Code("translations" | "..."), ..] => return Err("use words for translation lookups"),
+            // The view model field tool.words is not a lookup.
+            [Code("."), Code("words"), tail @ ..] | [_, tail @ ..] => tail,
             [] => break,
         };
     }
@@ -55,8 +42,8 @@ fn is_name_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
-/// Keep the spelling of literals exact. Escapes and interpolation would need decoding before
-/// comparison, so refuse them rather than let them introduce another spelling of a control.
+/// Keep literal ids exact. Interpolation could itself contain a lookup, so reject it rather
+/// than silently skip code while searching for the closing delimiter.
 fn lex(mut source: &str) -> Result<Vec<Token<'_>>, &str> {
     let mut tokens = Vec::new();
     loop {
@@ -71,12 +58,19 @@ fn lex(mut source: &str) -> Result<Vec<Token<'_>>, &str> {
             tokens.push(Literal(literal));
             source = rest;
         } else if matches!(first, '\'' | '"') {
-            let (literal, rest) = source[1..].split_once(first).ok_or(source)?;
-            if literal.contains(['\\', '\n', '\r']) {
-                return Err(literal);
-            }
-            tokens.push(Literal(literal));
-            source = rest;
+            // Skip escaped delimiters. An escape in an id fails the key grammar as written.
+            let mut chars = source[1..].char_indices();
+            let end = loop {
+                let (i, ch) = chars.next().ok_or(source)?;
+                if ch == first {
+                    break i + 1;
+                }
+                if ch == '\\' {
+                    chars.next().ok_or(source)?;
+                }
+            };
+            tokens.push(Literal(&source[1..end]));
+            source = &source[end + 1..];
         } else if first == '`' {
             return Err("interpolated strings are not UI text ids");
         } else {

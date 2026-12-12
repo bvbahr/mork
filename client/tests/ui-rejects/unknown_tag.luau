@@ -3,7 +3,7 @@
 local types = require("@mork/types")
 
 local function ui(vm: types.ViewModel): types.Node
-    return {tag = "window", title = "t", children = {{tag = "slider", id = "x"}}}
+    return {tag = "window", title = vm.address, children = {{tag = "slider", id = "x"}}}
 end
 
 local script: types.Script = {ui = ui}
