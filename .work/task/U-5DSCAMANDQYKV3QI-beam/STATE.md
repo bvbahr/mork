@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
+the_flashlight_wielded_is_seen_by_every_client, the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -149,6 +149,13 @@ the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the k
   const asserts there tie each to the core's `BEAM_*`; no C macro repeats a value. Planted
   `MORK_BEAM_VOXEL_WORDS = 18523`: `cargo check -p mork-capi` failed (E0080, `MORK_BEAM_VOXEL_WORDS as usize ==
   BEAM_VOXEL_WORDS`), reverted.
+- The flashlight in the base set (2026-12-12), as DESIGN part 4 and the plan's task 6 have it: `mork.light-sources`
+  (`content/packs/mork.light-sources.libsonnet`, a cone of 30 degrees and 20 m, level 15, `#fff1d8`) joins the deadvox
+  pack's list and its spawn kit's second slot, behind the glowstick that stays wielded first. The measurement set
+  `content/sets/beam.jsonnet`, which added the flashlight to `frame-eyes`, is gone: `frame-players.sh beam` and
+  `beam-glow` run on `frame-eyes` itself, as base now holds it. The owner's earlier call that it was no item of the base
+  set's until its cost was judged (core-then-measure, 2026-12-11) is met by the four one-walk runs above, all under the
+  7 ms terrain share.
 - Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
   and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
   job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk

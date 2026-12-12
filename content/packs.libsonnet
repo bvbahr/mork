@@ -10,5 +10,6 @@
   bestiary: 'mork.bestiary',
   dayCycle: 'mork.day-cycle',
   chemicalLights: 'mork.chemical-lights',
+  lightSources: 'mork.light-sources',
   test: 'mork.test',
 }

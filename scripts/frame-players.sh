@@ -41,13 +41,13 @@ case "${1:-}" in
         frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
         ;;
     beam | beam-glow)
-        # eyes on the beam set (task/beam): the windowed client wields the kit's flashlight, its beam over the roof
-        # it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
+        # eyes on the frame-eyes set (task/beam): the windowed client wields the kit's flashlight, its beam over the
+        # roof it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
         # judge what a beam costs the terrain.
         frames_eyes=1
         hand=1
         [ "$1" = beam ] || hand=0
-        frames_run "frame-$1" beam "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
+        frames_run "frame-$1" frame-eyes "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
         ;;
     *) echo "usage: frame-players.sh players|eyes|beam|beam-glow" >&2; exit 2 ;;
 esac

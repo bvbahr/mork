@@ -13,6 +13,7 @@ local contentPacks = [
   [ids.body, import 'mork.body.libsonnet'],
   [ids.bestiary, import 'mork.bestiary.libsonnet'],
   [ids.chemicalLights, import 'mork.chemical-lights.libsonnet'],
+  [ids.lightSources, import 'mork.light-sources.libsonnet'],
 ];
 
 {
@@ -34,6 +35,6 @@ local contentPacks = [
     kinds: contentPack.merged(contentPacks, 'items'),
     // The game's choices: how many slots a kit has, and what a new character carries and wields.
     kit_slots: 4,
-    spawn_kit: [ids.chemicalLights + ':glowstick'],
+    spawn_kit: [ids.chemicalLights + ':glowstick', ids.lightSources + ':flashlight'],
   },
 }
