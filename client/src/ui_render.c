@@ -227,9 +227,6 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
     if (!disabled) {
         UiRendered *rendered = &pass->rendered;
         rendered->interactive = true;
-        if (cmd->intent != UI_INTENT_TOOL) {
-            rendered->other_interactive = true;
-        }
         if (clicked) {
             rendered->asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
         }
@@ -261,9 +258,6 @@ static void draw_toggle(Pass *pass, const UiDrawCmd *cmd)
     igPopID();
     if (!disabled) {
         pass->rendered.interactive = true;
-        if (cmd->intent != UI_INTENT_TOOL) {
-            pass->rendered.other_interactive = true;
-        }
         if (pressed) {
             pass->rendered.asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
         }

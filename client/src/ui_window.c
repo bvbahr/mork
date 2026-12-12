@@ -568,8 +568,10 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
         .delta_time = sapp_frame_duration(),
         .dpi_scale = sapp_dpi_scale(),
     });
-    ui->rendered = ui_render(&shown, &ui->look);
-    ui_input_rendered(&ui->input, ui->rendered.other_interactive);
+    UiHostView drawn = shown;
+    drawn.disabled = shown.disabled || ui_input_list_stale(&ui->input, shown.list->devtools_open);
+    ui->rendered = ui_render(&drawn, &ui->look);
+    ui_input_rendered(&ui->input, shown.list->devtools_open, ui->rendered.interactive);
     ui->rendered_frames = ui->rendered_revision == shown.list->revision ? ui->rendered_frames + 1 : 0;
     ui->rendered_revision = shown.list->revision;
     ui->stopped = shown.disabled;

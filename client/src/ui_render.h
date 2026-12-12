@@ -24,9 +24,6 @@ typedef struct UiRendered {
     UiAsk asked;
     /* Whether the screen holds a control the player can press: the UI then takes the input. */
     bool interactive;
-    /* Whether the screen holds a pressable control outside the devtools panel (any control whose
-       intent is not UI_INTENT_TOOL): such controls keep holding input if the panel closes. */
-    bool other_interactive;
     /* Whether the screen drew a window. */
     bool windowed;
     /* The middle of the last pressable button asking for each intent, where one was drawn: where a
