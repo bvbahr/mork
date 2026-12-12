@@ -153,7 +153,19 @@ const expectLow = (mobs, spec) => {
 
 // ---- skelly's own runtime composer as a second opinion ----
 
-const skelly = await import(path.join(ref.SKELLY, 'packages/engine/src/core/actorPose.ts'));
+/**
+ * The part of skelly's actorPose.ts this file calls, as the import below is cast to (see reference.mjs).
+ * @typedef {{
+ *   posedActor: (actor: {
+ *     figure: { body: Body, clips: unknown },
+ *     position: number[],
+ *     facing: number[],
+ *     severed: string[],
+ *     blockSize: number,
+ *   } & Input) => { transforms: Map<string, import('./reference.mjs').Transform> },
+ * }} SkellyApi
+ */
+const skelly = /** @type {SkellyApi} */ (await import(path.join(ref.SKELLY, 'packages/engine/src/core/actorPose.ts')));
 
 // skelly's posedActor reads each role at its key from before skelly-assets 0.16.0 (`walk`, `attack`, `flinch`), not
 // among a group's choices, so it is given the same clips filed there: what it checks is the composition, not the lookup.
@@ -178,7 +190,7 @@ const skellyWorld = (mob, input) => {
     ...input,
   });
   return mob.body.bones.map((bone) => {
-    const { r, t } = posed.transforms.get(bone.id);
+    const { r, t } = ref.transformOf(posed.transforms, bone.id);
     return [...r, ...t];
   });
 };

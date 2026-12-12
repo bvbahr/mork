@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The pre-commit check: formatting and static analysis for Rust, C, shell and the CI workflow, and
-# the wall check of test code (wall-check.sh).
+# The pre-commit check: formatting and static analysis for Rust, C, shell, the CI workflow, the
+# TypeScript content and the JavaScript that remains (evaluator, fixtures), and the wall check of
+# test code (wall-check.sh).
 # Runs no tests. Fails if it takes longer than CHECK_BUDGET_SECONDS.
 set -euo pipefail
 shopt -s inherit_errexit

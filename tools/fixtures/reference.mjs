@@ -39,7 +39,7 @@ import { isDeepStrictEqual } from 'node:util';
  *   idleBlendSpeed: number,
  * } & Record<string, unknown>} Clip
  */
-/** @typedef {{ root: number[], rotations: Record<string, number[]> }} Pose */
+/** @typedef {{ root: [number, number, number], rotations: Record<string, number[]> }} Pose */
 /** @typedef {{ base: unknown, motion: unknown }} Idle One stance's idle: its base pose and its oscillators. */
 /**
  * A stance's set. `walkOnce` is the synthetic mob's finite walk, which has no cycles.
@@ -71,6 +71,44 @@ import { isDeepStrictEqual } from 'node:util';
  *   hitFlinchTime?: number,
  * }} Input
  */
+
+/** @typedef {{ r: number[], t: number[] }} Transform A bone's rotation matrix (9) and translation (3). */
+/** @typedef {unknown} Frame A clip's frame as skelly-assets encodes it, which only `decodeFrame` reads. */
+
+// The parts of skelly-assets' modules this generator calls, as the imports below are cast to: the checkout's own
+// code is not checked, so a call that its signatures would refuse is refused here instead.
+
+/**
+ * @typedef {{
+ *   sampleClip: (clip: Clip, cursor: number) => Frame,
+ *   decodeFrame: (frame: Frame) => Pose,
+ *   applyMotion: (base: Pose, motion: unknown, time: number, seed: number) => Pose,
+ *   applyOverlay: (body: Body, pose: Pose, clip: Clip, time: number, side: number, set: string) => Pose,
+ *   applyHeadYaw: (body: Body, pose: Pose, yaw: number) => Pose,
+ *   walkToIdle: (walk: Pose, idle: Pose, speed: number, blendSpeed: number) => Pose,
+ * }} ComposeApi tools/actorCompose.mjs
+ */
+/**
+ * @typedef {{
+ *   groundOffset: (bones: Bone[], extents: Map<string, unknown>, rotations: Pose['rotations'], smoothing: number) => number,
+ *   GROUND_SMOOTHING: number,
+ * }} GaitApi mobgen's mob/gait.ts
+ */
+/**
+ * @typedef {{
+ *   boneTransforms: (bones: { id: string }[], pose: Pose) => Map<string, Transform>,
+ *   blendPose: (from: Pose, to: Pose, weight: number) => Pose,
+ * }} PoseApi mobgen's core/pose.ts
+ */
+/** @typedef {{ frameAbout: (bone: Bone, axis: number[]) => unknown }} JointsApi mobgen's core/joints.ts */
+/** @typedef {{ IDENTITY_M: number[] }} MathApi mobgen's core/math.ts */
+/**
+ * @typedef {{
+ *   nodeAt: (set: object, path: string[]) => Clip | undefined,
+ *   clipEntries: (node: object, path: string[]) => Iterator<[string[], Clip]>,
+ * }} ClipFramesApi site/clipFrames.mjs; `nodeAt` is a group where the path names one
+ */
+/** @typedef {{ compileJsonnetFiles: (sources: string[]) => string[] }} JsonnetApi tools/jsonnet/index.mjs */
 
 // scripts/fixtures.sh chooses the checkouts and has checked that they are at the pin, clean and prepared.
 /**
@@ -164,7 +202,7 @@ const tools = path.join(ASSETS, 'tools');
 // The mob build and the composer's modules import the Jsonnet twins of the mob models. skelly-assets ignores them, so
 // twins left by another release's build would pass for this one's unless compared with what the Jsonnet compiles to.
 const rebuild = `run node ${path.join(tools, 'sources.mjs')}`;
-const { compileJsonnetFiles } = await import(path.join(tools, 'jsonnet/index.mjs'));
+const { compileJsonnetFiles } = /** @type {JsonnetApi} */ (await import(path.join(tools, 'jsonnet/index.mjs')));
 
 /** The mob models' twins that are not what their Jsonnet compiles to now, as paths in the checkout. */
 const staleTwins = () => {
@@ -178,27 +216,38 @@ const staleTwins = () => {
     .map((source) => source.replace(/\.jsonnet$/, '.json'))
     .filter((twin, at) => {
       if (!fs.existsSync(twin)) return true;
-      return !isDeepStrictEqual(JSON.parse(fs.readFileSync(twin, 'utf8')), JSON.parse(compiled[at]));
+      const source = compiled[at];
+      if (source === undefined) throw new Error(`the Jsonnet compile returned nothing for ${twin}`);
+      return !isDeepStrictEqual(JSON.parse(fs.readFileSync(twin, 'utf8')), JSON.parse(source));
     })
     .map((twin) => path.relative(ASSETS, twin));
 };
 const stale = staleTwins();
 if (stale.length > 0) throw new Error(`${ASSETS} has stale or missing twins (${stale.join(', ')}): ${rebuild}`);
 
-const compose = await import(path.join(tools, 'actorCompose.mjs'));
-const gait = await import(path.join(tools, 'packages/mobgen/src/mob/gait.ts'));
-const poseTs = await import(path.join(tools, 'packages/mobgen/src/core/pose.ts'));
-const joints = await import(path.join(tools, 'packages/mobgen/src/core/joints.ts'));
-const clipFrames = await import(path.join(ASSETS, 'site/clipFrames.mjs'));
-const mathTs = await import(path.join(tools, 'packages/mobgen/src/core/math.ts'));
+const compose = /** @type {ComposeApi} */ (await import(path.join(tools, 'actorCompose.mjs')));
+const gait = /** @type {GaitApi} */ (await import(path.join(tools, 'packages/mobgen/src/mob/gait.ts')));
+const poseTs = /** @type {PoseApi} */ (await import(path.join(tools, 'packages/mobgen/src/core/pose.ts')));
+const joints = /** @type {JointsApi} */ (await import(path.join(tools, 'packages/mobgen/src/core/joints.ts')));
+const clipFrames = /** @type {ClipFramesApi} */ (await import(path.join(ASSETS, 'site/clipFrames.mjs')));
+const mathTs = /** @type {MathApi} */ (await import(path.join(tools, 'packages/mobgen/src/core/math.ts')));
 
 export const { sampleClip, decodeFrame, applyMotion, applyOverlay, applyHeadYaw, walkToIdle } = compose;
 export const { groundOffset, GROUND_SMOOTHING } = gait;
 export const { boneTransforms, blendPose } = poseTs;
 export const { frameAbout } = joints;
 export const { IDENTITY_M } = mathTs;
-export const { sampleOverlay } = compose;
-export const { slerp } = clipFrames;
+
+/**
+ * A bone's transform in the map `boneTransforms` returns.
+ * @param {Map<string, Transform>} transforms
+ * @param {string} id
+ */
+export const transformOf = (transforms, id) => {
+  const transform = transforms.get(id);
+  if (!transform) throw new Error(`no transform for bone ${id}`);
+  return transform;
+};
 
 const TAU = 2 * Math.PI;
 
@@ -263,7 +312,11 @@ export const rolePath = (set, role) => {
  * @param {string} clipPath
  * @returns {Clip}
  */
-export const clipAt = (set, clipPath) => clipFrames.nodeAt(set, clipPath.split('/'));
+export const clipAt = (set, clipPath) => {
+  const clip = clipFrames.nodeAt(set, clipPath.split('/'));
+  if (!clip) throw new Error(`the standing set has no clip at ${clipPath}`);
+  return clip;
+};
 
 /**
  * A mob ready to compose: parsed body and clips, the extents as the ordered map the composer reads, and the clip each
@@ -343,6 +396,7 @@ const fit = (mob, rotations) => groundOffset(mob.body.bones, mob.extents, rotati
 /**
  * @param {Mob} mob
  * @param {Input} input
+ * @returns {Pose}
  */
 const walkFrame = (mob, input) => {
   const walk = role(mob, 'walk');
@@ -419,7 +473,7 @@ export const denseRotations = (mob, pose) => mob.body.bones.map((bone) => [...(p
 export const world = (mob, pose) => {
   const transforms = boneTransforms(mob.body.bones, pose);
   return mob.body.bones.map((bone) => {
-    const { r, t } = transforms.get(bone.id);
+    const { r, t } = transformOf(transforms, bone.id);
     return [...r, ...t];
   });
 };

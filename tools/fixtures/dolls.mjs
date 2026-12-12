@@ -17,8 +17,33 @@ import * as ref from './reference.mjs';
 /** @typedef {{ bone: string, at: number[] }} Eye The eye as a point in a bone's frame. */
 /** @typedef {DollEntry & { rigPath: string, motions: { id: string, path: string }[] }} Doll A doll the kinds are drawn as. */
 
-const kinematics = await import(path.join(ref.ASSETS, 'site/kinematics.mjs'));
-const dollRig = await import(path.join(ref.ASSETS, 'tools/dollRig.mjs'));
+/** @typedef {import('./reference.mjs').Transform} Transform */
+/** @typedef {unknown} Rotation A joint's rotation as the kinematics hold it, which only they read. */
+
+// The parts of skelly-assets' modules this file calls, as the imports below are cast to (see reference.mjs).
+
+/**
+ * @typedef {{
+ *   jointRotation: (bone: DollBone, angles: number[]) => Rotation,
+ *   jointAngles: (bone: DollBone, rotation: Rotation) => number[],
+ *   clampJointAngles: (bone: DollBone, angles: number[]) => number[],
+ *   rotAxis: (axis: number[], degrees: number) => Rotation,
+ *   boneTransforms: (bones: DollBone[], pose: Pose) => Map<string, Transform>,
+ *   applyPoint: (transform: Transform, at: number[]) => number[],
+ * }} KinematicsApi site/kinematics.mjs
+ */
+/**
+ * @typedef {{
+ *   restMeshes: (
+ *     rig: Rig,
+ *     doll: unknown,
+ *     meshesOf: () => { part: string, positions: number[], indices: number[] }[],
+ *   ) => { body: { bone: string, mesh: { positions: number[] } }[] },
+ * }} DollRigApi tools/dollRig.mjs
+ */
+
+const kinematics = /** @type {KinematicsApi} */ (await import(path.join(ref.ASSETS, 'site/kinematics.mjs')));
+const dollRig = /** @type {DollRigApi} */ (await import(path.join(ref.ASSETS, 'tools/dollRig.mjs')));
 
 // The bone that carries the eye and the bust's anchors it sits between (core/src/actors/doll.rs, HEAD_BONE and
 // EYE_ANCHORS), and where an asset pack keeps its things' index (core/src/actors/manifest.rs, THINGS_INDEX).
@@ -119,7 +144,7 @@ const jointSamples = (bone) => {
 const world = (bones, pose) => {
   const transforms = kinematics.boneTransforms(bones, pose);
   return bones.map((bone) => {
-    const { r, t } = transforms.get(bone.id);
+    const { r, t } = ref.transformOf(transforms, bone.id);
     return [...r, ...t];
   });
 };
@@ -141,7 +166,6 @@ const restEye = (doll, rig) => {
   const mid = left.map((at, i) => (at + nth(right, i)) / 2);
   const parts = [...new Set(rig.bones.map((bone) => bone.bind.part))];
   const meshesOf = () => parts.map((part) => ({ part, positions: mid, indices: [] }));
-  /** @type {{ body: { bone: string, mesh: { positions: number[] } }[] }} */
   const { body } = dollRig.restMeshes(rig, rig.doll, meshesOf);
   const head = body.find(({ bone }) => bone === HEAD_BONE);
   if (!head) throw new Error(`doll ${doll.id}: the rig has no bone ${HEAD_BONE}`);
@@ -153,7 +177,8 @@ const restEye = (doll, rig) => {
  * @param {Pose} pose
  * @param {Eye} eye
  */
-const eyeIn = (bones, pose, eye) => kinematics.applyPoint(kinematics.boneTransforms(bones, pose).get(eye.bone), eye.at);
+const eyeIn = (bones, pose, eye) =>
+  kinematics.applyPoint(ref.transformOf(kinematics.boneTransforms(bones, pose), eye.bone), eye.at);
 
 /**
  * The doll's cases, each with what the reference makes of it.
