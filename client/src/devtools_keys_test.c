@@ -1,82 +1,138 @@
-/* Routing a tool's key to its `tool` intent while the devtools panel is open, and letting every
-   key pass through while it is closed (unit_test.h). */
+/* Routing keyboard events for the devtools panel against live panel state, including back-to-back
+   event sequences with no frame between them (unit_test.h). */
 
 #include "devtools_keys.h"
 #include "test_check.h"
 #include "unit_test.h"
 
+constexpr uint32_t DEVTOOLS_KEY = 301; /* sokol's F12 */
+
+static DevtoolsKeys in_world_keys(MorkModeAdmission fly_admission, bool open)
+{
+    const MorkModeAdmission admissions[MORK_MOVEMENT_MODES] = {
+        [MorkMovementMode_Walk] = MorkModeAdmission_Admitted,
+        [MorkMovementMode_Fly] = fly_admission,
+    };
+    DevtoolsKeys keys = {};
+    devtools_keys_observe(&keys, true, admissions);
+    keys.open = open;
+    return keys;
+}
+
 void devtools_keys_checks(void)
 {
     const MorkDevtools devtools = {
         .enabled = 1,
-        .tool_count = 5,
+        .tool_count = 3,
         .tools = {
             { .id = "flight", .key_code = 'F', .mode = MorkMovementMode_Fly },
             /* Overlaps a walk key and a kit slot key: live only while the panel is open. */
             { .id = "walk_overlap", .key_code = 'W', .mode = MorkMovementMode_Fly },
             { .id = "kit_overlap", .key_code = '1', .mode = MorkMovementMode_Fly },
-            { .id = "not_granted", .key_code = 'N', .mode = MorkMovementMode_Fly },
-            { .id = "kind_cannot", .key_code = 'K', .mode = MorkMovementMode_Fly },
         },
     };
-    const UiDevtools open = {
-        .open = true,
-        .tool_count = 5,
-        .tools = {
-            { .id = "flight", .key = "F", .admission = MorkModeAdmission_Admitted },
-            { .id = "walk_overlap", .key = "W", .admission = MorkModeAdmission_Admitted },
-            { .id = "kit_overlap", .key = "1", .admission = MorkModeAdmission_Admitted },
-            { .id = "not_granted", .key = "N", .admission = MorkModeAdmission_NotGranted },
-            { .id = "kind_cannot", .key = "K", .admission = MorkModeAdmission_KindCannot },
-        },
-    };
-    bool matched = false;
-    UiAsk ask = devtools_key_ask(&devtools, &open, 'F', &matched);
-    check(matched && ask.intent == UI_INTENT_TOOL && ask.tool == 0,
-          "while open, flight's key raises tool 0: matched=%d intent=%d tool=%u", matched, (int)ask.intent,
+
+    /* Open panel with flight admitted: tool keys (including walk/kit overlaps) raise their tool. */
+    DevtoolsKeys keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    bool taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    UiAsk ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_TOOL && ask.tool == 0,
+          "while open, flight's key raises tool 0: taken=%d intent=%d tool=%u", taken, (int)ask.intent,
           (unsigned)ask.tool);
 
-    ask = devtools_key_ask(&devtools, &open, 'W', &matched);
-    check(matched && ask.intent == UI_INTENT_TOOL && ask.tool == 1,
-          "while open, a tool key overlapping the walk raises its tool: matched=%d intent=%d tool=%u", matched,
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'W', true);
+    ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_TOOL && ask.tool == 1,
+          "while open, a tool key overlapping the walk raises its tool: taken=%d intent=%d tool=%u", taken,
           (int)ask.intent, (unsigned)ask.tool);
 
-    ask = devtools_key_ask(&devtools, &open, '1', &matched);
-    check(matched && ask.intent == UI_INTENT_TOOL && ask.tool == 2,
-          "while open, a tool key overlapping a kit slot raises its tool: matched=%d intent=%d tool=%u", matched,
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, '1', true);
+    ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_TOOL && ask.tool == 2,
+          "while open, a tool key overlapping a kit slot raises its tool: taken=%d intent=%d tool=%u", taken,
           (int)ask.intent, (unsigned)ask.tool);
 
-    ask = devtools_key_ask(&devtools, &open, 'N', &matched);
-    check(matched && ask.intent == UI_INTENT_NONE,
-          "a tool not granted claims its key and asks for nothing: matched=%d intent=%d", matched, (int)ask.intent);
-
-    ask = devtools_key_ask(&devtools, &open, 'K', &matched);
-    check(matched && ask.intent == UI_INTENT_NONE,
-          "a tool the kind cannot use claims its key and asks for nothing: matched=%d intent=%d", matched,
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'Q', true);
+    ask = devtools_keys_take(&keys);
+    check(!taken && ask.intent == UI_INTENT_NONE, "an unbound key is not claimed while open: taken=%d intent=%d", taken,
           (int)ask.intent);
 
-    ask = devtools_key_ask(&devtools, &open, 'Q', &matched);
-    check(!matched && ask.intent == UI_INTENT_NONE,
-          "an unbound key is not claimed while open: matched=%d intent=%d", matched, (int)ask.intent);
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 0, true);
+    ask = devtools_keys_take(&keys);
+    check(!taken && ask.intent == UI_INTENT_NONE, "key code 0 is not claimed: taken=%d intent=%d", taken,
+          (int)ask.intent);
 
-    ask = devtools_key_ask(&devtools, &open, 0, &matched);
-    check(!matched && ask.intent == UI_INTENT_NONE,
-          "key code 0 is not claimed: matched=%d intent=%d", matched, (int)ask.intent);
+    /* Denied tools (NotGranted and KindCannot) claim their key while open and ask for nothing. */
+    keys = in_world_keys(MorkModeAdmission_NotGranted, true);
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_NONE,
+          "a tool not granted claims its key and asks for nothing: taken=%d intent=%d", taken, (int)ask.intent);
+
+    keys = in_world_keys(MorkModeAdmission_KindCannot, true);
+    taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    ask = devtools_keys_take(&keys);
+    check(taken && ask.intent == UI_INTENT_NONE,
+          "a tool the kind cannot use claims its key and asks for nothing: taken=%d intent=%d", taken, (int)ask.intent);
 
     /* While closed, every tool key passes through untouched. */
-    UiDevtools closed = open;
-    closed.open = false;
-    for (uint32_t code = 0; code < 4; code++) {
-        uint32_t key = (const uint32_t[]){ 'F', 'W', '1', 'N' }[code];
-        ask = devtools_key_ask(&devtools, &closed, key, &matched);
-        check(!matched && ask.intent == UI_INTENT_NONE,
-              "while closed, key %u passes through: matched=%d intent=%d", key, matched, (int)ask.intent);
+    keys = in_world_keys(MorkModeAdmission_Admitted, false);
+    for (uint32_t i = 0; i < 3; i++) {
+        uint32_t key = (const uint32_t[]){ 'F', 'W', '1' }[i];
+        taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, key, true);
+        ask = devtools_keys_take(&keys);
+        check(!taken && ask.intent == UI_INTENT_NONE, "while closed, key %u passes through: taken=%d intent=%d", key,
+              taken, (int)ask.intent);
     }
 
     /* With devtools disabled in content, nothing is claimed even if marked open. */
     MorkDevtools disabled = devtools;
     disabled.enabled = 0;
-    ask = devtools_key_ask(&disabled, &open, 'F', &matched);
-    check(!matched && ask.intent == UI_INTENT_NONE,
-          "with devtools disabled, keys pass through: matched=%d intent=%d", matched, (int)ask.intent);
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    taken = devtools_keys_event(&keys, &disabled, DEVTOOLS_KEY, 'F', true);
+    ask = devtools_keys_take(&keys);
+    check(!taken && ask.intent == UI_INTENT_NONE, "with devtools disabled, keys pass through: taken=%d intent=%d",
+          taken, (int)ask.intent);
+
+    /* F12 then a kit-overlapping tool key with no frame between them: the panel opens immediately
+       and the tool key is claimed and routed rather than reaching the kit. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, false);
+    bool f12_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, DEVTOOLS_KEY, true);
+    bool tool_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, '1', true);
+    ask = devtools_keys_take(&keys);
+    check(f12_taken && keys.open && tool_taken && ask.intent == UI_INTENT_TOOL && ask.tool == 2,
+          "F12 then tool key with no frame between claims and routes the tool: f12=%d open=%d tool=%d intent=%d id=%u",
+          f12_taken, keys.open, tool_taken, (int)ask.intent, (unsigned)ask.tool);
+
+    /* Tool key then Escape with no frame between them: Escape closes the panel, and the accepted
+       tool intent is still delivered on the next frame while the player remains in the world. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    tool_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    bool esc_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true);
+    ask = devtools_keys_take(&keys);
+    check(tool_taken && esc_taken && !keys.open && ask.intent == UI_INTENT_TOOL && ask.tool == 0,
+          "tool key then Escape with no frame between still delivers the intent: tool=%d esc=%d open=%d intent=%d",
+          tool_taken, esc_taken, keys.open, (int)ask.intent);
+    ask = devtools_keys_take(&keys);
+    check(ask.intent == UI_INTENT_NONE, "taking the intent clears it for the following frame: intent=%d",
+          (int)ask.intent);
+
+    /* An accepted intent is discarded if the player leaves the world before the next frame. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    tool_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    devtools_keys_observe(&keys, false, nullptr);
+    ask = devtools_keys_take(&keys);
+    check(tool_taken && !keys.open && ask.intent == UI_INTENT_NONE,
+          "leaving the world closes the panel and discards any pending intent: open=%d intent=%d", keys.open,
+          (int)ask.intent);
+
+    /* Escape then a tool key with no frame between them: Escape closes the panel immediately, so
+       the following tool key passes through. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    esc_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true);
+    tool_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, '1', true);
+    ask = devtools_keys_take(&keys);
+    check(esc_taken && !keys.open && !tool_taken && ask.intent == UI_INTENT_NONE,
+          "Escape then tool key with no frame between lets the key pass through: esc=%d open=%d tool=%d intent=%d",
+          esc_taken, keys.open, tool_taken, (int)ask.intent);
 }

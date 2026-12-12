@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 
+#include "devtools_keys.h"
 #include "launch.h"
 #include "mork_core.h"
 #include "sokol_app.h"
@@ -34,14 +35,12 @@ typedef struct UiWindow {
     HostFailure host_failure;
     const MorkText *start_failure_texts;
     const char *player_folder;
-    /* The devtools content offers and the key that opens their panel, from the settings; whether
-       the player is in the world, the last frame seen, whether they have the panel open (it opens
-       only there), and any tool intent raised by a tool's key while it is open. */
+    /* The devtools content offers and the key that opens their panel, from the settings; and the
+       live panel routing state (whether the player is in the world, whether the panel is open,
+       mode admissions, and any pending tool intent). */
     const MorkDevtools *devtools;
     uint32_t devtools_key;
-    bool in_world;
-    bool devtools_open;
-    UiAsk key_asked;
+    DevtoolsKeys devtools_keys;
     /* The last frame's: where its buttons were, whether the player's input is the UI's and it drew
        a window, the revision of the view model its list showed, for how many frames in a row it has
        shown it, and whether the script was stopped. */

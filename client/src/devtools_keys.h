@@ -5,17 +5,34 @@
 
 #include "mork_core.h"
 #include "ui_draw_list.h"
-#include "ui_view_model.h"
 
-/* Routes a key press to a devtools tool's intent while the panel is open. Tool keys are live only
-   while the panel holds the input, so they may overlap game bindings (the walk, the kit); while
-   closed, every key passes through untouched. A tool the server does not admit still claims its
-   key while the panel is open, and asks for nothing. */
+/* Routes keyboard events for the devtools panel against its live state: the devtools key opens and
+   closes the panel while the player is in the world, Escape closes it while open, and each tool's
+   key raises its tool intent while open. Tool keys are live only while the panel is open, so they
+   may overlap game bindings (the walk, the kit); while closed, every tool key passes through
+   untouched. A tool the server does not admit still claims its key while open and asks for
+   nothing. */
 
-/* The intent `key_code` raises for `devtools` and `shown`, or UI_INTENT_NONE when the panel is
-   closed, devtools are disabled, no tool binds `key_code`, or the server does not admit that
-   tool's mode. When `matched` is non-null, `*matched` is true whenever an open panel's tool claims
-   `key_code` (admitted or denied), so the caller consumes the event before the UI and the walk. */
-UiAsk devtools_key_ask(const MorkDevtools *devtools, const UiDevtools *shown, uint32_t key_code, bool *matched);
+typedef struct DevtoolsKeys {
+    bool in_world;
+    bool open;
+    MorkModeAdmission admissions[MORK_MOVEMENT_MODES];
+    UiAsk asked;
+} DevtoolsKeys;
+
+/* Updates whether the player is in the world and the server's mode admissions for them; leaving
+   the world closes the panel. `admissions` holds MORK_MOVEMENT_MODES entries while `in_world`,
+   and may be nullptr otherwise. */
+void devtools_keys_observe(DevtoolsKeys *keys, bool in_world, const MorkModeAdmission *admissions);
+
+/* Handles a key event (down or up; `pressed` is a non-repeat key-down) against the live panel
+   state. True when the panel claimed the key, which the rest of the client then leaves alone. */
+bool devtools_keys_event(DevtoolsKeys *keys, const MorkDevtools *devtools, uint32_t devtools_key, uint32_t key_code,
+                         bool pressed);
+
+/* Takes and clears the tool intent accepted since the last frame, or UI_INTENT_NONE when the
+   player is no longer in the world. An accepted intent survives the panel closing before the next
+   frame as long as the player stays in the world. */
+UiAsk devtools_keys_take(DevtoolsKeys *keys);
 
 #endif
