@@ -24,6 +24,9 @@ typedef struct UiRendered {
     UiAsk asked;
     /* Whether the screen holds a control the player can press: the UI then takes the input. */
     bool interactive;
+    /* Whether the screen holds a pressable control outside the devtools panel (any control whose
+       intent is not UI_INTENT_TOOL): such controls keep holding input if the panel closes. */
+    bool other_interactive;
     /* Whether the screen drew a window. */
     bool windowed;
     /* The middle of the last pressable button asking for each intent, where one was drawn: where a
@@ -35,5 +38,10 @@ typedef struct UiRendered {
 
 /* Between Dear ImGui's NewFrame and Render; `look` is the content's for what the client draws. */
 UiRendered ui_render(const UiHostView *view, const MorkUiLook *look);
+
+/* Applies a change in whether Dear ImGui holds the player's input: losing focus clears any queued
+   and held input immediately so a key pressed before loss and released into play does not stay
+   stuck if focus returns before the next frame. */
+void ui_render_focus(bool focused);
 
 #endif

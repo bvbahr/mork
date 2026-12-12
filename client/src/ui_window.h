@@ -43,12 +43,11 @@ typedef struct UiWindow {
     UiInput input;
     /* The last frame's: where its buttons were, whether the player's input is the UI's and it drew
        a window, the revision of the view model its list showed, for how many frames in a row it has
-       shown it, whether the script was stopped, and whether Dear ImGui last held input focus. */
+       shown it, and whether the script was stopped. */
     UiRendered rendered;
     uint64_t rendered_revision;
     uint32_t rendered_frames;
     bool stopped;
-    bool held_input;
     /* The steps the client is still to take by itself (Options.ui_clicks), how many it has taken,
        and whether the one under way has pressed its button or key and releases it this frame. The
        next step waits for a list that shows what the last one did: one drawn past the model's

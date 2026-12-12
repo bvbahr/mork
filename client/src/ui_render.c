@@ -227,6 +227,9 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
     if (!disabled) {
         UiRendered *rendered = &pass->rendered;
         rendered->interactive = true;
+        if (cmd->intent != UI_INTENT_TOOL) {
+            rendered->other_interactive = true;
+        }
         if (clicked) {
             rendered->asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
         }
@@ -258,6 +261,9 @@ static void draw_toggle(Pass *pass, const UiDrawCmd *cmd)
     igPopID();
     if (!disabled) {
         pass->rendered.interactive = true;
+        if (cmd->intent != UI_INTENT_TOOL) {
+            pass->rendered.other_interactive = true;
+        }
         if (pressed) {
             pass->rendered.asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
         }
@@ -333,4 +339,15 @@ UiRendered ui_render(const UiHostView *view, const MorkUiLook *look)
         draw_error(look, view->error);
     }
     return pass.rendered;
+}
+
+void ui_render_focus(bool focused)
+{
+    ImGuiIO *io = igGetIO();
+    if (!focused) {
+        ImGuiIO_ClearEventsQueue(io);
+        ImGuiIO_ClearInputKeys(io);
+        ImGuiIO_ClearInputMouse(io);
+    }
+    ImGuiIO_AddFocusEvent(io, focused);
 }

@@ -904,12 +904,16 @@ static void test_devtools_keys(void)
 }
 
 /* The outer input gate follows the live devtools panel state: Escape or the devtools key releases
-   input capture at once even while the last rendered frame still holds the panel's interactive
-   controls, so a play key pressed before the next frame reaches play; other interactive UI windows
-   keep holding input. */
+   panel-only input capture at once even while the last rendered frame still holds the panel's tool
+   controls, so a play key pressed before the next frame reaches play; non-panel interactive
+   controls (including a persistent HUD rendered alongside the open panel) keep holding input; and
+   live focus changes clear Dear ImGui's input immediately even across a rapid close-and-reopen
+   between frames. */
 static void test_input_gate(void)
 {
     constexpr uint32_t DEVTOOLS_KEY = 301; /* sokol's F12 */
+    constexpr uint32_t DOWN_KEY = 264;     /* sokol's Down */
+    constexpr uint32_t UP_KEY = 265;       /* sokol's Up */
     const MorkDevtools devtools = {
         .enabled = 1,
         .tool_count = 1,
@@ -921,45 +925,47 @@ static void test_input_gate(void)
     };
 
     /* Base mod with the panel open and rendered: Escape then '1' with no frame between them must
-       let '1' reach play even though the last rendered frame is still interactive. */
+       let '1' reach play even though the last rendered frame still holds the panel's toggles. */
     if (!check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
                "the base mod draws the open devtools panel for the input gate: %s", ui_script_error(&rig))) {
         return;
     }
     UiHostView drawn = { .list = &rig_list, .error = "" };
     UiRendered rendered = imgui_frame(&drawn);
-    check(rendered.interactive && rig_list.devtools_open,
-          "the rendered devtools panel is interactive and marked devtools_open: interactive=%d devtools_open=%d",
-          rendered.interactive, rig_list.devtools_open);
+    check(rendered.interactive && !rendered.other_interactive,
+          "the base devtools panel is interactive with tool controls only: interactive=%d other=%d",
+          rendered.interactive, rendered.other_interactive);
 
     UiInput input = {};
     devtools_keys_observe(&input.devtools, true, admissions);
     input.devtools.open = true;
-    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
-    check(ui_input_holds(&input), "the gate holds input while the panel is open");
-    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+    ui_input_rendered(&input, rendered.other_interactive);
+    check(ui_input_sync_focus(&input) == UI_FOCUS_GAINED && ui_input_holds(&input),
+          "the gate holds input and gains focus while the panel is open");
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true).route == UI_EVENT_IMGUI,
           "while open, an unbound play key is held by the UI");
-    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, 'F', true) == UI_EVENT_DEVTOOLS
+    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, 'F', true).route == UI_EVENT_DEVTOOLS
               && devtools_keys_take(&input.devtools).intent == UI_INTENT_TOOL,
           "while open, a tool key routes to devtools");
 
-    UiEventRoute esc = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true);
+    UiInputAction esc = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true);
     bool held_after_esc = ui_input_holds(&input);
-    UiEventRoute play_key = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true);
-    UiEventRoute tool_key = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, 'F', true);
-    check(esc == UI_EVENT_DEVTOOLS && !input.devtools.open && !held_after_esc && play_key == UI_EVENT_PASS
-              && tool_key == UI_EVENT_PASS,
-          "Escape then '1' or 'F' with no frame between releases input and reaches play: esc=%d open=%d held=%d "
-          "play=%d tool=%d",
-          (int)esc, input.devtools.open, held_after_esc, (int)play_key, (int)tool_key);
+    UiInputAction play_key = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true);
+    UiInputAction tool_key = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, 'F', true);
+    check(esc.route == UI_EVENT_DEVTOOLS && esc.focus == UI_FOCUS_LOST && !input.devtools.open && !held_after_esc
+              && play_key.route == UI_EVENT_PASS && tool_key.route == UI_EVENT_PASS,
+          "Escape then '1' or 'F' with no frame between releases input and reaches play: esc=%d focus=%d open=%d "
+          "held=%d play=%d tool=%d",
+          (int)esc.route, (int)esc.focus, input.devtools.open, held_after_esc, (int)play_key.route,
+          (int)tool_key.route);
 
     /* F12 closing the panel then '1' with no frame between also reaches play. */
-    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true) == UI_EVENT_DEVTOOLS
-              && ui_input_holds(&input),
+    UiInputAction reopen = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true);
+    check(reopen.route == UI_EVENT_DEVTOOLS && reopen.focus == UI_FOCUS_GAINED && ui_input_holds(&input),
           "F12 re-opens the panel and holds input at once");
-    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true) == UI_EVENT_DEVTOOLS
-              && !ui_input_holds(&input)
-              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_PASS,
+    UiInputAction close_f12 = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true);
+    check(close_f12.route == UI_EVENT_DEVTOOLS && close_f12.focus == UI_FOCUS_LOST && !ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true).route == UI_EVENT_PASS,
           "F12 closing the panel then '1' with no frame between reaches play");
 
     /* From a closed rendered frame, F12 holds input immediately before the next frame renders. */
@@ -968,28 +974,12 @@ static void test_input_gate(void)
     closed.devtools = (UiDevtools){};
     check(rig_frame(&closed), "the base mod draws the closed state: %s", ui_script_error(&rig));
     rendered = imgui_frame(&drawn);
-    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
+    ui_input_rendered(&input, rendered.other_interactive);
     check(!ui_input_holds(&input), "closed and unrendered holds no input");
-    check(ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true) == UI_EVENT_DEVTOOLS
-              && ui_input_holds(&input)
-              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+    UiInputAction open_f12 = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true);
+    check(open_f12.route == UI_EVENT_DEVTOOLS && open_f12.focus == UI_FOCUS_GAINED && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true).route == UI_EVENT_IMGUI,
           "F12 opening the panel holds a following play key before the next frame");
-
-    /* A custom Luau window made interactive by the panel itself (even with a non-tool button)
-       stops holding input as soon as Escape closes the panel. */
-    check(rig_run("return {ui = function(vm) return if vm.devtools then {tag = 'window', title = 'd', children = {"
-                  "{tag = 'button', label = 'note'}}} else false end}",
-                  &DEVTOOLS_OPEN),
-          "custom devtools window builds");
-    rendered = imgui_frame(&drawn);
-    input.devtools.open = true;
-    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
-    check(rendered.interactive && rig_list.devtools_open
-              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true)
-                     == UI_EVENT_DEVTOOLS
-              && !ui_input_holds(&input)
-              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_PASS,
-          "a custom panel window with a non-tool button stops holding input on Escape");
 
     /* Other interactive UI windows (non-playing screens, and a playing-stage window drawn while
        the panel is closed) keep holding input. */
@@ -997,9 +987,9 @@ static void test_input_gate(void)
     check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&trust), "trust screen draws");
     rendered = imgui_frame(&drawn);
     devtools_keys_observe(&input.devtools, false, nullptr);
-    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
-    check(rendered.interactive && !rig_list.devtools_open && ui_input_holds(&input)
-              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+    ui_input_rendered(&input, rendered.other_interactive);
+    check(rendered.interactive && rendered.other_interactive && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true).route == UI_EVENT_IMGUI,
           "a non-playing interactive screen keeps holding input");
 
     check(rig_run("return {ui = function(vm) return {tag = 'window', title = 'hud', children = {"
@@ -1008,10 +998,97 @@ static void test_input_gate(void)
           "custom playing-stage interactive window builds");
     rendered = imgui_frame(&drawn);
     devtools_keys_observe(&input.devtools, true, admissions);
-    ui_input_rendered(&input, rendered.interactive, rig_list.devtools_open);
-    check(rendered.interactive && !rig_list.devtools_open && ui_input_holds(&input)
-              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true) == UI_EVENT_IMGUI,
+    ui_input_rendered(&input, rendered.other_interactive);
+    check(rendered.interactive && rendered.other_interactive && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true).route == UI_EVENT_IMGUI,
           "a playing-stage interactive window drawn without the panel keeps holding input");
+
+    /* Persistent HUD rendered alongside an open devtools panel: closing the panel must NOT
+       release input capture or drop Dear ImGui focus. */
+    check(rig_run("return {ui = function(vm) return {"
+                  "{tag = 'window', id = 'hud', title = 'hud', children = {"
+                  "{tag = 'button', label = 'quit', onClick = {verb = 'quit'}}}},"
+                  "vm.devtools and {tag = 'window', id = 'devtools', title = 'd', children = {"
+                  "{tag = 'toggle', label = 'flight', on = true, onClick = {verb = 'tool', tool = 'flight'}}}}"
+                  "} end}",
+                  &DEVTOOLS_OPEN),
+          "persistent HUD alongside open devtools panel builds");
+    rendered = imgui_frame(&drawn);
+    devtools_keys_observe(&input.devtools, true, admissions);
+    input.devtools.open = true;
+    ui_input_rendered(&input, rendered.other_interactive);
+    ui_input_sync_focus(&input);
+    UiInputAction hud_esc = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true);
+    check(rendered.other_interactive && hud_esc.route == UI_EVENT_DEVTOOLS && hud_esc.focus == UI_FOCUS_NONE
+              && !input.devtools.open && ui_input_holds(&input)
+              && ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, '1', true).route == UI_EVENT_IMGUI,
+          "persistent HUD keeps holding input when Escape closes the devtools panel");
+
+    /* Rapid toggle with a navigation key between frames: open panel -> Down down -> Escape ->
+       Down up (into play, never sent to ImGui) -> F12 reopen before next frame. Live focus loss
+       clears ImGui's queued and held input so Down is not stuck after reopening. */
+    check(rig_start(base_bytecode, base_bytecode_bytes) && rig_frame(&DEVTOOLS_OPEN),
+          "base mod open panel builds for rapid-toggle focus check");
+    rendered = imgui_frame(&drawn);
+    input = (UiInput){};
+    devtools_keys_observe(&input.devtools, true, admissions);
+    input.devtools.open = true;
+    ui_input_rendered(&input, rendered.other_interactive);
+    ui_input_sync_focus(&input);
+    ui_render_focus(true);
+    imgui_frame(&drawn);
+
+    /* Case A: Down pressed and panel toggled all before the next frame. */
+    ImGuiIO *io = igGetIO();
+    UiInputAction down_in = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DOWN_KEY, true);
+    if (down_in.route == UI_EVENT_IMGUI) {
+        ImGuiIO_AddKeyEvent(io, ImGuiKey_DownArrow, true);
+    }
+    UiInputAction lost = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true);
+    if (lost.focus != UI_FOCUS_NONE) {
+        ui_render_focus(lost.focus == UI_FOCUS_GAINED);
+    }
+    UiInputAction down_out = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DOWN_KEY, false);
+    UiInputAction gained = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true);
+    if (gained.focus != UI_FOCUS_NONE) {
+        ui_render_focus(gained.focus == UI_FOCUS_GAINED);
+    }
+    imgui_frame(&drawn);
+    check(down_in.route == UI_EVENT_IMGUI && lost.focus == UI_FOCUS_LOST && down_out.route == UI_EVENT_PASS
+              && gained.focus == UI_FOCUS_GAINED && !igIsKeyDown(ImGuiKey_DownArrow),
+          "same-frame rapid Escape+F12 toggle clears queued DownArrow in ImGui: lost=%d gained=%d down=%d",
+          (int)lost.focus, (int)gained.focus, igIsKeyDown(ImGuiKey_DownArrow));
+
+    /* Case B: Down already held across a frame, then Escape -> Down up into play -> F12 reopen
+       before the next frame, followed by a fresh Up key press to confirm ImGui still takes input. */
+    down_in = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DOWN_KEY, true);
+    if (down_in.route == UI_EVENT_IMGUI) {
+        ImGuiIO_AddKeyEvent(io, ImGuiKey_DownArrow, true);
+    }
+    imgui_frame(&drawn);
+    bool was_down = igIsKeyDown(ImGuiKey_DownArrow);
+    lost = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, (uint32_t)MorkHeldKey_Escape, true);
+    if (lost.focus != UI_FOCUS_NONE) {
+        ui_render_focus(lost.focus == UI_FOCUS_GAINED);
+    }
+    down_out = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DOWN_KEY, false);
+    gained = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, DEVTOOLS_KEY, true);
+    if (gained.focus != UI_FOCUS_NONE) {
+        ui_render_focus(gained.focus == UI_FOCUS_GAINED);
+    }
+    UiInputAction up_in = ui_input_event(&input, &devtools, DEVTOOLS_KEY, true, UP_KEY, true);
+    if (up_in.route == UI_EVENT_IMGUI) {
+        ImGuiIO_AddKeyEvent(io, ImGuiKey_UpArrow, true);
+    }
+    imgui_frame(&drawn);
+    check(was_down && lost.focus == UI_FOCUS_LOST && down_out.route == UI_EVENT_PASS
+              && gained.focus == UI_FOCUS_GAINED && !igIsKeyDown(ImGuiKey_DownArrow) && igIsKeyDown(ImGuiKey_UpArrow),
+          "cross-frame rapid Escape+F12 toggle clears held DownArrow while keeping ImGui responsive: was=%d down=%d "
+          "up=%d",
+          was_down, igIsKeyDown(ImGuiKey_DownArrow), igIsKeyDown(ImGuiKey_UpArrow));
+    ImGuiIO_AddKeyEvent(io, ImGuiKey_UpArrow, false);
+    ImGuiIO_AddMousePosEvent(io, -1.0f, -1.0f);
+    imgui_frame(&drawn);
 }
 
 /* --- the base mod ---------------------------------------------------------------------------- */

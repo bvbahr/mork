@@ -520,21 +520,32 @@ static void close_unseen_devtools(UiWindow *ui)
     }
 }
 
+static void sync_focus(UiWindow *ui)
+{
+    UiFocusChange focus = ui_input_sync_focus(&ui->input);
+    if (focus != UI_FOCUS_NONE) {
+        ui_render_focus(focus == UI_FOCUS_GAINED);
+    }
+}
+
 bool ui_window_event(UiWindow *ui, const sapp_event *event)
 {
     bool is_key = event->type == SAPP_EVENTTYPE_KEY_DOWN || event->type == SAPP_EVENTTYPE_KEY_UP;
     bool pressed = event->type == SAPP_EVENTTYPE_KEY_DOWN && !event->key_repeat;
     bool was_open = ui->input.devtools.open;
-    UiEventRoute route =
+    UiInputAction action =
         ui_input_event(&ui->input, ui->devtools, ui->devtools_key, is_key, (uint32_t)event->key_code, pressed);
     if (ui->input.devtools.open != was_open) {
         printf("ui: devtools panel %s\n", ui->input.devtools.open ? "opened" : "closed");
         fflush(stdout);
     }
-    if (route == UI_EVENT_PASS) {
+    if (action.focus != UI_FOCUS_NONE) {
+        ui_render_focus(action.focus == UI_FOCUS_GAINED);
+    }
+    if (action.route == UI_EVENT_PASS) {
         return false;
     }
-    if (route == UI_EVENT_IMGUI) {
+    if (action.route == UI_EVENT_IMGUI) {
         simgui_handle_event(event);
     }
     return true;
@@ -544,6 +555,7 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
 {
     CpuScope scope = cpu_scope_begin();
     observe(ui, visit, view);
+    sync_focus(ui);
     ui_host_post(ui->host, &ui->model);
     UiHostView shown = ui_host_view(ui->host);
     for (uint32_t i = 0; core != nullptr && i < shown.frames; i++) {
@@ -557,7 +569,7 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
         .dpi_scale = sapp_dpi_scale(),
     });
     ui->rendered = ui_render(&shown, &ui->look);
-    ui_input_rendered(&ui->input, ui->rendered.interactive, shown.list->devtools_open);
+    ui_input_rendered(&ui->input, ui->rendered.other_interactive);
     ui->rendered_frames = ui->rendered_revision == shown.list->revision ? ui->rendered_frames + 1 : 0;
     ui->rendered_revision = shown.list->revision;
     ui->stopped = shown.disabled;
@@ -567,11 +579,7 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
     UiAsk asked = ui->rendered.asked.intent != UI_INTENT_NONE ? ui->rendered.asked : key_asked;
     ui->step_asked |= asked.intent != UI_INTENT_NONE;
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
-    bool now_held = ui_window_holds_input(ui);
-    if (ui->held_input != now_held) {
-        ui->held_input = now_held;
-        simgui_add_focus_event(now_held);
-    }
+    sync_focus(ui);
     if (core != nullptr) {
         cpu_scope_end(core, MorkTiming_Ui, scope);
     }
