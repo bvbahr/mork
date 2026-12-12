@@ -2296,7 +2296,9 @@ mod tests {
     #[test]
     fn hunt_walks_to_last_seen_stands_and_forgets_after_give_up() {
         let mut arena = Arena::open();
-        let p0 = arena.add_player(0, 6.0, 0.0);
+        // Place p0 at 2.5 m: outside reach (1.5 m) and well within walk_speed * give_up_s (4.0 m)
+        // so the hunter can reach last_seen, stand there while still remembering, then forget.
+        let p0 = arena.add_player(0, 2.5, 0.0);
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         arena.step_tick();
@@ -2304,17 +2306,57 @@ mod tests {
         assert_eq!(target.id, p0);
         let last_seen = target.last_seen;
 
-        // Move p0 far out of sight (keep residency around mob by seating a second player at the mob? No,
-        // move p0 15 m away, still inside 16 m sim_reach so residency holds around mob, outside 12 m sight!).
+        // Move p0 15 m away (inside 16 m sim_reach so residency stays held, outside 12 m sight).
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
         let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
-        let start_x = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen)[0];
-        for _ in 0..give_up - 1 {
+        let dist_to_last_seen = |arena: &Arena| {
+            let d = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen);
+            d[0].hypot(d[2])
+        };
+        let dist_at_loss = dist_to_last_seen(&arena);
+        assert!(dist_at_loss > 1.5, "separated from last_seen at loss ({dist_at_loss} m)");
+
+        // Step through the unseen window: mob walks toward last_seen, arrives within
+        // LAST_SEEN_ARRIVAL_M with ticks to spare, then stands still while still remembering.
+        let mut arrived_at_tick = None;
+        for unseen in 1..give_up {
             arena.step_tick();
+            assert!(
+                arena.sim.mobs.get(mob).expect("mob").target.is_some(),
+                "still remembers at unseen tick {unseen} (< {give_up})"
+            );
+            if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M {
+                arrived_at_tick = Some(unseen);
+                break;
+            }
         }
-        let after_x = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen)[0];
-        assert!(after_x.abs() < start_x.abs(), "mob walked toward last_seen while unseen");
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "still remembers just before give_up");
+        let arrived = arrived_at_tick.expect("hunter arrived within LAST_SEEN_ARRIVAL_M before give_up");
+        assert!(
+            arrived + 10 < give_up,
+            "hunter arrived at unseen tick {arrived}, leaving room to verify standing before {give_up}"
+        );
+
+        // Allow any deceleration tick to finish, then assert zero movement across the remaining
+        // ticks while still remembering the target.
+        let mut remaining = (give_up - 1) - arrived;
+        while remaining > 0 && arena.sim.actors.get(mob).expect("mob").state.velocity.iter().any(|v| v.abs() > 0.0) {
+            arena.step_tick();
+            remaining -= 1;
+        }
+        assert!(remaining >= 5, "hunter came to rest with {remaining} remembering ticks left");
+        let stand_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        assert!(
+            dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M,
+            "stopped within LAST_SEEN_ARRIVAL_M ({} m)",
+            dist_to_last_seen(&arena)
+        );
+        for _ in 0..remaining {
+            arena.step_tick();
+            assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "still remembers while standing");
+            let pos = arena.sim.actors.get(mob).expect("mob").state.position;
+            let moved = stand_pos.to(&pos);
+            assert_eq!(moved, [0.0, 0.0, 0.0], "hunter moved while standing at last_seen: {moved:?}");
+        }
 
         // One more unseen tick reaches give_up_ticks and forgets the target.
         arena.step_tick();

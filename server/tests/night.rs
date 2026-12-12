@@ -419,6 +419,27 @@ fn walk_until(
     client.player().tick
 }
 
+/// Waits until `client` holds an actors frame at or after `min_tick` containing `id`, and returns
+/// `(frame_tick, position)`.
+fn fresh_actor_pos(
+    client: &mut ScriptedClient,
+    other: &mut ScriptedClient,
+    id: u16,
+    min_tick: u64,
+    what: &str,
+) -> (u64, mork_core::actors::position::MorkPosition) {
+    let (tick, wire) = wait_for(
+        what,
+        || {
+            let _ = other.view();
+            client.told_actor(id).filter(|&(tick, _)| tick >= min_tick)
+        },
+        Option::is_some,
+    )
+    .expect("actor in fresh frame");
+    (tick, wire.state.position)
+}
+
 fn assert_phase_window(server: &Server, last_dark: u64, unavail_before: u64, phase: &str) {
     let stats = server.stats();
     assert!(
@@ -435,6 +456,7 @@ fn assert_phase_window(server: &Server, last_dark: u64, unavail_before: u64, pha
 
 #[allow(clippy::too_many_lines)] // five sequential night-hunt phases sharing one server and two players
 fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut ScriptedClient, lamp: VoxelPos) {
+    const LAST_SEEN_TOL_M: f32 = 0.25;
     // Remove the lamp from the glowstick check and lay a level stone walkway at A's ground height
     // with headroom cleared above it so B, the hunter and A stand at one elevation with clear
     // sightlines and no ledges.
@@ -554,7 +576,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     wait_perception(server, hunter, a_handle, barrier, "phase 4: A dark", |s| {
         s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 }
     });
-    wait_perception(
+    let (t_b_seen, _) = wait_perception(
         server,
         hunter,
         b_handle,
@@ -562,37 +584,82 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         "phase 4: B seen",
         |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
     );
-    let h_swap = b.told_actor(hunter.id).expect("hunter").1.state.position;
-    wait_for(
-        "phase 4: hunter turns toward B",
+    let (_, h_swap) = fresh_actor_pos(b, a, hunter.id, t_b_seen, "phase 4: hunter at swap");
+    let b_pos = b.player().position;
+    let (_, h_approached) = wait_for(
+        "phase 4: hunter turns toward B and closes within give_up reach",
         || {
             let _ = a.view();
-            b.told_actor(hunter.id).expect("hunter").1.state.position
+            b.told_actor(hunter.id).filter(|&(t, _)| t > t_b_seen).map(|(t, w)| (t, w.state.position))
         },
-        |pos| h_swap.to(pos)[0] <= -1.0,
-    );
+        |opt| {
+            opt.is_some_and(|(_, pos)| {
+                let walked_west = h_swap.to(&pos)[0] <= -1.0;
+                let dist_to_b = b_pos.to(&pos);
+                walked_west && dist_to_b[0].hypot(dist_to_b[2]) <= 2.8
+            })
+        },
+    )
+    .expect("hunter approached B");
     assert_phase_window(server, last_dark, unavail_before, "phase 4 (swap)");
 
-    // Phase 5: lost before contact — B empties hand and walks away west in the dark.
+    // Phase 5: lost before contact — B is still separated from the hunter, empties hand, and walks
+    // away west in the dark; the hunter walks to B's last_seen, arrives within tolerance, stands
+    // still there, and forgets without following B.
     let b_last_seen = b.player().position;
+    let sep_before_loss = h_approached.to(&b_last_seen);
+    let dist_before_loss = sep_before_loss[0].hypot(sep_before_loss[2]);
+    assert!(dist_before_loss >= 1.4, "phase 5: hunter not separated from B before loss (dist={dist_before_loss:.2} m)");
     choose_hand(b, EMPTY);
     let dark_tick = b.player().tick;
     let barrier = walk_until(b, a, YAW_WEST, "phase 5: B walks away in the dark", |pos| b_last_seen.to(pos)[0] <= -5.0);
-    wait_perception(server, hunter, b_handle, barrier, "phase 5: B dark/out of sight", |s| {
+    let (t_lost, _) = wait_perception(server, hunter, b_handle, barrier, "phase 5: B dark/out of sight", |s| {
         matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark | Verdict::OutOfSight, lit_voxels: 0 })
     });
-    // Wait until give_up_s has passed since B went dark, then verify hunter stands near last_seen, not at B.
-    b.pump_until("phase 5: give_up_s passes", |v| v.clock_tick >= dark_tick + give_up_ticks + 15);
-    let h_given_up = b.told_actor(hunter.id).expect("hunter").1.state.position;
-    let settle_until = b.view().clock_tick + 30;
-    b.pump_until("phase 5: hunter stays still after give_up", |v| v.clock_tick >= settle_until);
-    let h_settled = b.told_actor(hunter.id).expect("hunter").1.state.position;
+    // Wait for a fresh actors frame showing arrival within LAST_SEEN_TOL_M of b_last_seen.
+    let (t_arrived, h_arrived) = wait_for(
+        "phase 5: hunter arrives at last_seen",
+        || {
+            let _ = a.view();
+            b.told_actor(hunter.id).filter(|&(t, _)| t >= t_lost).map(|(t, w)| (t, w.state.position))
+        },
+        |opt| {
+            opt.is_some_and(|(_, pos)| {
+                let d = pos.to(&b_last_seen);
+                d[0].hypot(d[2]) <= LAST_SEEN_TOL_M
+            })
+        },
+    )
+    .expect("hunter arrived at last_seen");
+    let moved_after_loss = h_approached.to(&h_arrived)[0];
+    assert!(
+        moved_after_loss <= -1.0,
+        "phase 5: hunter did not walk toward last_seen after loss (dx={moved_after_loss:.2} m)"
+    );
+    // Stand still at last_seen through give_up_s and for 30 ticks beyond it, judged on fresh frames.
+    let after_give_up = (dark_tick + give_up_ticks + 15).max(t_arrived + 1);
+    let (t_given_up, h_given_up) =
+        fresh_actor_pos(b, a, hunter.id, after_give_up, "phase 5: hunter frame after give_up");
+    let drift_to_give_up = h_arrived.to(&h_given_up);
+    assert!(
+        drift_to_give_up[0].hypot(drift_to_give_up[2]) < 0.05,
+        "phase 5: hunter drifted after arriving at last_seen: {drift_to_give_up:?}"
+    );
+    let (t_settled, h_settled) =
+        fresh_actor_pos(b, a, hunter.id, t_given_up + 30, "phase 5: hunter frame 30 ticks after give_up");
+    assert!(t_settled >= t_given_up + 30);
     let drift = h_given_up.to(&h_settled);
     assert!(drift[0].hypot(drift[2]) < 0.05, "phase 5: hunter still moving after give_up: {drift:?}");
-    let rel_to_last_seen = b_last_seen.to(&h_settled)[0];
+    let dist_from_last_seen = b_last_seen.to(&h_settled);
     assert!(
-        rel_to_last_seen > -1.5 && rel_to_last_seen < h_swap.to(&b_last_seen)[0].abs(),
-        "phase 5: hunter did not stop at last_seen (rel_x={rel_to_last_seen})"
+        dist_from_last_seen[0].hypot(dist_from_last_seen[2]) <= LAST_SEEN_TOL_M,
+        "phase 5: hunter did not stand within {LAST_SEEN_TOL_M} m of last_seen (offset={dist_from_last_seen:?})"
+    );
+    let b_now = b.player().position;
+    let dist_from_b = b_now.to(&h_settled);
+    assert!(
+        dist_from_b[0].hypot(dist_from_b[2]) >= 4.0,
+        "phase 5: hunter followed B into the dark (dist={dist_from_b:?})"
     );
     assert_phase_window(server, last_dark, unavail_before, "phase 5 (lost before contact)");
 
