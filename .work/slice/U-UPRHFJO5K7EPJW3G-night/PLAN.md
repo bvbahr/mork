@@ -176,9 +176,10 @@ the GPU check over night shots with the flashlight, own and watched, on near and
 jobs.
 Perf: the occlusion's GPU time per beam and, for shadow maps, the pages each pass draws, with the own beam and with
 the most beams a test set carries (past the shadow count for the second and third answers); the beams' boxes' bytes
-and their upload a frame; the cone's sim query in `bench`: not yet done there. A local microbenchmark stands in, the
-ignored test `cone_query_cost` (`core/src/world/cone/tests.rs`: 148 ns a point on the build host, the world's walk
-and not through a box, unmeasured on the reference machine); the `bench` figure for slice 12 is still owed.
+and their upload a frame; the cone's sim query in `bench`: `cone_query::bench` (`server/tests/world.rs`), one flashlight
+over a fixed set of points through the base set's terrain, a point through the box and through the world's voxels, and
+the box's build, run on the reference machine through `world` (`--ignored --exact cone_query::bench`), the way
+`mesh_job::bench` is. The build host's run is a trial, not the figure.
 
 ### 7. night-budget: the night scene on the reference machine (DESIGN part 5)
 Changes:

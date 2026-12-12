@@ -38,9 +38,9 @@ runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OX
 
 ## Next
 CI, and new measured `frame-beam` and `frame-beam-glow` runs of this commit: the back walk is now on coarse faces only,
-which should win back the 1 ms the walk on every face cost (15367602, below). The success criterion on the cone's sim
-query in `bench` is not met: the ignored test `cone_query_cost` is a microbenchmark standing in, so either `bench`
-gets the measurement or the criterion is reworded (the owner's, a scope change).
+which should win back the 1 ms the walk on every face cost (15367602, below), and the cone's sim query in `bench`:
+`mise run deploy U-5DSCAMANDQYKV3QI world --ignored --exact cone_query::bench` gives the figure (`world.sh`'s ignored
+benches, as `mesh_job::bench` does).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -212,12 +212,14 @@ gets the measurement or the criterion is reworded (the owner's, a scope change).
   with the reserve one slot short (685), and so with a reserve of 1 (checked, reverted).
 - A beam's eye crossing a chunk's face (2026-12-12): `a_beam_whose_eye_crosses_a_chunks_face_keeps_its_box_until_the_next_is_built`;
   it fails with the kept pose not keeping the chunk frame (planted, reverted).
-- Perf, on the build host, unmeasured (2026-12-12): the cone's sim query, one flashlight over scattered solid voxels,
-  148 ns a point (`cargo test --release -p mork-core --lib -- --ignored --nocapture cone_query_cost`, also prints a
-  beam's box: 75,248 bytes). The upload: a box is copied to the GPU only when its slot changes (the eye enters another
-  voxel or terrain under it changes), 75,248 bytes each, and the beams' uniforms every frame; the frame runs below
-  time it inside `gpu-upload` (mean 63 to 70 us, p99 117 to 175 us over all four runs) and `terrain-upload` (mean
-  194 to 203 us); the difference with a no-beam run is in "The soft-edge build measured" below.
+- Perf, on the build host, unmeasured (2026-12-12): the cone's sim query is the world scenarios' `cone_query::bench`
+  (`server/tests/world.rs`, the ignored bench `scripts/world.sh` runs on the target, D-ZPKOLVF6FK4D3ZIK): one flashlight
+  over a fixed 200,000 points through the base set's terrain at its surface, 15 % of them lit; a trial run here gave a
+  point p50 121 ns through the box and 162 ns through the world's voxels, the 75,248-byte box built in about 2.3 ms; the
+  reference machine's run is the figure. It replaces the ignored unit test `cone_query_cost` (148 ns a point, over
+  scattered voxels). The upload: a box is copied to the GPU only when its slot changes (the eye enters another
+  voxel or terrain under it changes), 75,248 bytes each; the frame runs below have the `gpu-upload` and `terrain-upload`
+  spans (mean 63 to 70 us and 194 to 203 us), compared with a no-beam run in "The soft-edge build measured" below.
 - The actors' pass measured (2026-12-12), four `frame-beam` runs of cac12e3a on the reference machine, in the build
   host's scratch, `U-5DSCAMANDQYKV3QI-tip/` (all exit 0); gpu-terrain p99 6528..6591, 6208..6230, 6080..6143,
   6400..6463 us (means 4651, 4565, 4439, 4759), gpu-actors p99 1696..1711, 1728..1743, 1712..1727, 1696..1711 us (means
@@ -241,9 +243,10 @@ gets the measurement or the criterion is reworded (the owner's, a scope change).
   | terrain-upload (cpu) | 392..395 (mean 208) | 360..363 (mean 197) |
 
   These are differences between two runs of aggregate upload spans (`gpu-upload`, `terrain-upload`), not the beam's own
-  upload cost: the spans hold the terrain's and the light slots' uploads with it, and neither holds the beams' uniforms,
-  which are applied while drawing, so that work is excluded. The beam's box copies show in them as at most a few
-  tens of us at p99. No span of the beam's own was added.
+  upload cost: the spans hold the terrain's and the light slots' uploads too, and the beams' uniforms are applied while
+  drawing (`client/src/window_main.c`, the draw), outside both spans, so that work is not in the figures. The deltas
+  show only that the spans were not higher with a beam by more than they differ between runs. No span of the beam's
+  own was added.
 - The both-sides walk measured (2026-12-12), `frame-beam` and `frame-beam-glow` of 15367602 on the reference machine,
   logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-15367602/`, both exit 0 (that build walked the back side of
   every face, coarse or not):
@@ -269,7 +272,10 @@ gets the measurement or the criterion is reworded (the owner's, a scope change).
   `a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front`, a transcription of `beam_light`
   (`shader_beam_light`, tied to the source text by `the_shaders_light_is_the_copy_here`) over a one-voxel wall whose
   face turned away from the eye has a shadowed front and a lit voxel behind it, and over 20,000 faces of the rocky
-  world, never darker than either side. It fails with the back side not read (a unit test, not a drawn scene: no drawn
+  world, never darker than either side; the wall's coarse result equals the lit side's own unrounded strength, and
+  `a_coarse_face_across_the_cones_edge_has_the_strength_of_the_side_inside` puts the front point outside the cone and the
+  behind point inside. Both fail with the exact old selection planted (the behind point's visibility with the front
+  point's strength; reverted). It fails with the back side not read (a unit test, not a drawn scene: no drawn
   scene was found that fails, as the case is rare in a lit scene). `glow-beam-coarse` sets `coarse_beyond_m` to `[0, 8]`
   (a distance rounds up to 8 m chunks, so 1 and 2 m were both one chunk): its viewpoints judge 650 and 33,395
   coarse-beamed pixels, 0 darker, and `glow.sh` fails the run unless it judges some. The shader changed.

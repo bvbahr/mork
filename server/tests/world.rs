@@ -1761,6 +1761,160 @@ mod mesh_job {
     }
 }
 
+/// The cone's sim query alone (`Beam::light_at`, and the same through the beam's box,
+/// `OpacityBox::light_at`, as the check and the cone jobs ask it), with one flashlight, over the
+/// base set's generated terrain at its surface: a fixed set of points spread through the cone's
+/// reach ahead of the eye, every chunk of the beam's box generated and stored before the clock
+/// runs. Timed in batches of points on the thread's CPU, so that the clock's reading is a small
+/// part of a batch; the box's own build is timed beside it, as a cone job pays it a beam's pose
+/// change. One run a process, by name through `scripts/world.sh`: `--ignored --exact
+/// cone_query::bench`.
+mod cone_query {
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::content::ConeContent;
+    use mork_core::thread_cpu;
+    use mork_core::world::chunk::{Blocks, air};
+    use mork_core::world::cone::{
+        BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS, Beam, OpacityBox, OpacityBoxWriter,
+        beam_box_chunk_offset, beam_box_origin,
+    };
+    use mork_core::world::coords::{SHIFT, VOXELS_PER_METRE};
+    use mork_core::world::light::ColumnTops;
+    use mork_core::world::worldgen::{Generator, surface_height};
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const SEED: u64 = 5;
+    /// The flashlight's cone, as the base content gives it (skelly's: 30 degrees to a side, 20 m).
+    const FLASHLIGHT: ConeContent = ConeContent { half_angle_degrees: 30, range_m: 20 };
+    const LEVEL: u8 = 15;
+    /// Points a batch, batches timed and boxes built, each after one untimed pass.
+    const BATCH: usize = 1000;
+    const BATCHES: usize = 200;
+    const BUILDS: usize = 50;
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+    fn bench() {
+        let world = support::shared();
+        let (table, worldgen) = (world.table(), world.worldgen());
+        let mut generator = Generator::new();
+        let mut scratch = air();
+        // The eye stands in the air a voxel and a half above the surface at the origin.
+        let eye_voxel = VoxelPos::new(0, surface_height(SEED, 0, 0) + 2, 0);
+        let first = beam_box_origin(eye_voxel).chunk();
+        let mut tops: Vec<ColumnTops> = Vec::with_capacity(BEAM_BOX_COLUMNS);
+        for dz in 0..BEAM_BOX_CHUNKS_A_SIDE as i32 {
+            for dx in 0..BEAM_BOX_CHUNKS_A_SIDE as i32 {
+                tops.push(generator.column_tops(&worldgen, SEED, first.x + dx, first.z + dz, &table, &mut scratch));
+            }
+        }
+        let chunks: Vec<(ChunkPos, Box<Blocks>)> = (0..BEAM_BOX_CHUNKS)
+            .map(|n| {
+                let [dx, dy, dz] = beam_box_chunk_offset(n).map(|d| i32::try_from(d).expect("a few chunks"));
+                let pos = ChunkPos::new(first.x + dx, first.y + dy, first.z + dz);
+                let mut blocks = air();
+                generator.generate_chunk(&worldgen, SEED, pos, &mut blocks);
+                (pos, blocks)
+            })
+            .collect();
+        let in_world = |v: VoxelPos| {
+            let at = v.chunk();
+            let (_, blocks) = &chunks[beam_chunk_number(first, at)];
+            table.opaque(blocks[v.index()])
+        };
+        let build = |words: &mut [u32]| {
+            let columns: [&ColumnTops; BEAM_BOX_COLUMNS] = std::array::from_fn(|c| &tops[c]);
+            let mut writer = OpacityBoxWriter::begin(words, eye_voxel, columns);
+            for (n, (_, blocks)) in chunks.iter().enumerate() {
+                writer.lay(n, |index| blocks[index], &table);
+            }
+            writer.finish();
+        };
+
+        let eye = MorkPosition {
+            chunk: [eye_voxel.chunk().x, eye_voxel.chunk().y, eye_voxel.chunk().z],
+            offset: [eye_voxel.x, eye_voxel.y, eye_voxel.z]
+                .map(|at| (at.rem_euclid(1 << SHIFT) as f32 + 0.5) / VOXELS_PER_METRE as f32),
+        };
+        // Looking level along +z.
+        let beam = Beam::new(FLASHLIGHT, LEVEL, &eye, 0, 0);
+        // A fixed set of points, ahead of the eye through the cone's reach and a little beyond its sides.
+        let reach = beam.range;
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut unit = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let points: Vec<[f32; 3]> = (0..BATCH * BATCHES)
+            .map(|_| {
+                let ahead = unit() * reach;
+                let across = (unit() - 0.5) * 2.0 * ahead * 0.6;
+                let up = (unit() - 0.5) * 2.0 * ahead * 0.6;
+                [beam.eye[0] + across, beam.eye[1] + up, beam.eye[2] + ahead]
+            })
+            .collect();
+
+        let mut words = vec![0u32; BEAM_BOX_WORDS];
+        build(&mut words);
+        let held = OpacityBox { words: &words, centre: eye_voxel };
+        let lit_world = points.iter().filter(|&&p| beam.light_at(p, in_world) > 0).count();
+        let lit_box = points.iter().filter(|&&p| held.light_at(&beam, p) > 0).count();
+        assert_eq!(lit_world, lit_box, "the box answers as the world does");
+
+        timed(&points, |p| held.light_at(&beam, *p));
+        let through_box = timed(&points, |p| held.light_at(&beam, *p));
+        let through_world = timed(&points, |p| beam.light_at(*p, in_world));
+        let mut builds: Vec<Duration> = (0..BUILDS)
+            .map(|_| {
+                let started = thread_cpu::used();
+                build(&mut words);
+                thread_cpu::since(started).expect("the system tells the thread's CPU")
+            })
+            .collect();
+        builds.sort_unstable();
+        println!(
+            "cone-query bench [{}]: {} points in {BATCHES} batches of {BATCH}, {lit_box} lit; a point through the box \
+             p50 {} p99 {} ns, through the world's voxels p50 {} p99 {} ns; the box ({} bytes) built p50 {} p99 {} us",
+            thread_cpu::CLOCK,
+            points.len(),
+            percentile(&through_box, 0.5).as_nanos(),
+            percentile(&through_box, 0.99).as_nanos(),
+            percentile(&through_world, 0.5).as_nanos(),
+            percentile(&through_world, 0.99).as_nanos(),
+            BEAM_BOX_WORDS * size_of::<u32>(),
+            percentile(&builds, 0.5).as_micros(),
+            percentile(&builds, 0.99).as_micros(),
+        );
+    }
+
+    /// What `query` costs a point, in each batch of `points`, sorted, on the thread's CPU.
+    fn timed(points: &[[f32; 3]], mut query: impl FnMut(&[f32; 3]) -> u8) -> Vec<Duration> {
+        let mut each: Vec<Duration> = points
+            .chunks(BATCH)
+            .map(|batch| {
+                let started = thread_cpu::used();
+                let lit: u32 = batch.iter().map(|p| u32::from(query(p))).sum();
+                std::hint::black_box(lit);
+                thread_cpu::since(started).expect("the system tells the thread's CPU")
+                    / u32::try_from(BATCH).expect("a batch")
+            })
+            .collect();
+        each.sort_unstable();
+        each
+    }
+
+    /// The number among the beam's box's chunks, from `first`, of the chunk `at`.
+    fn beam_chunk_number(first: ChunkPos, at: ChunkPos) -> usize {
+        let d = |a: i32, f: i32| usize::try_from(a - f).expect("a chunk of the box");
+        mork_core::world::cone::beam_box_chunk(d(at.x, first.x), d(at.y, first.y), d(at.z, first.z))
+    }
+}
+
 /// The shipped client's counting allocator against the system's alone: an allocation and its free,
 /// of a size the net runtime's churn has, through each, so the difference is the count's cost. Timed
 /// in batches on the thread's CPU, the two interleaved batch by batch so that a host's drift falls on

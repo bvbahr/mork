@@ -398,8 +398,9 @@ in its footprint: a cone job never takes a slot streaming needs.
 
 **The picture: how a beam is shadowed (call `cone-shadows`).** Whatever the answer, every beam drawn is occluded as
 the sim occludes it; no beam is ever drawn through a wall. The recommendation: each beam is walked per pixel through
-its published box, the sim's own walk in the shader, from its published pose. A pixel is lit where the walk is clear, the walk treating an occluder it grazes within the check's
-edge margin as clear, so it errs toward lit; the outward soft edge stays outside the sim's cone. That holds on coarse
+its published box, the sim's own walk in the shader, from its published pose. A pixel is lit where the walk is clear, the walk's ends decided as the sim's are (a point on a face
+is walked to from the voxel in front of it); the check skips a pixel too near a voxel's edge to say which voxel it
+shows, instead of judging it, so the walk has no margin of its own; the outward soft edge stays outside the sim's cone. That holds on coarse
 terrain too, where a shadow map of the coarse meshes would shadow more than the voxels do, and for every beam told
 of, so there is no count of shadowed beams to overflow. The other answers keep the spike's shadow maps for some beams
 and use this walk for the rest; the call lists them with what is measured and what is not.

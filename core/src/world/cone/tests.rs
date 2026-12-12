@@ -769,7 +769,7 @@ const SHADER_EDGE: f32 = 0.06;
 /// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
 /// from the brighter of its two sides. The beam's frame is the points' own.
 fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p: [f32; 3], normal: [f32; 3]) -> f32 {
-    let at = |point: [f32; 3]| {
+    let strength = |point: [f32; 3]| {
         let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
         let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
         let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
@@ -778,7 +778,10 @@ fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p
             return 0.0;
         }
         let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
-        let level = f32::from(beam.level) * (1.0 - apart / beam.range) * fade;
+        f32::from(beam.level) * (1.0 - apart / beam.range) * fade
+    };
+    let at = |point: [f32; 3]| {
+        let level = strength(point);
         if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }
     };
     let nudged: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] * (1.0 / 256.0));
@@ -840,6 +843,31 @@ fn the_shaders_light_is_the_copy_here() {
     assert!(BEAMS_H.contains(&format!("#define BEAM_EDGE_COSINE \"{SHADER_EDGE}\"")), "the edge `SHADER_EDGE` names");
 }
 
+/// Across the cone's angle, a coarse face with its front point outside the cone and its behind point
+/// inside has the behind point's own strength, at the full level, not the front's faded one.
+#[test]
+fn a_coarse_face_across_the_cones_edge_has_the_strength_of_the_side_inside() {
+    let centre = VoxelPos::new(8, 8, 8);
+    let lit = beam(ConeContent { half_angle_degrees: 30, range_m: 20 }, ChunkPos::new(0, 0, 0), [8.5, 8.5, 8.5]);
+    let words = built_of(centre, |_| false);
+    let origin = beam_box_origin(centre);
+    let orig = [origin.x, origin.y, origin.z];
+    // On the edge of the angle, 10 voxels ahead: along the x axis the face's normal is, the front point
+    // a nudge further out, the behind point a nudge in.
+    let ahead = 10.0_f32;
+    let edge = ahead * lit.cos_half_angle.acos().tan();
+    let p = [8.5 + edge, 8.5, 8.5 + ahead];
+    let nudge = 1.0 / 256.0;
+    let (front, behind) = ([p[0] + nudge, p[1], p[2]], [p[0] - nudge, p[1], p[2]]);
+    assert!(lit.reach(front).is_none(), "the front is outside the cone");
+    let inside = lit.reach(behind).expect("the behind point is inside it");
+    let normal = [1.0, 0.0, 0.0];
+    let coarse = shader_beam_light(&words, orig, &lit, true, p, normal);
+    assert!((coarse - inside).abs() < 1e-5, "the face has the inside point's strength: {coarse} against {inside}");
+    let fine = shader_beam_light(&words, orig, &lit, false, p, normal);
+    assert!(fine < inside - 1e-3, "a fine face has only the front's faded one: {fine}");
+}
+
 /// A coarse face is as bright as the brightest of the cells on both sides of it (`Mesher::mesh_coarse`),
 /// the shader's walk from each side judged by its own point, as the sim does: never darker than either
 /// side's light, where a fine face is as bright as the voxel in front of it.
@@ -863,7 +891,12 @@ fn a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front
     assert!(sim([8.5, 8.5, 12.0 - nudge]) > 0.0, "the voxel before it is lit");
     assert_eq!(shader_beam_light(&words, orig, &lit, false, near_face, away), 0.0, "a fine face reads its front");
     let coarse = shader_beam_light(&words, orig, &lit, true, near_face, away);
-    assert!(coarse >= sim([8.5, 8.5, 12.0 - nudge]), "a coarse face reads both sides: {coarse}");
+    // The lit side's strength, found independently and unrounded: the sides' strengths differ by more
+    // than the tolerance, so a face that borrowed the front's would not match it.
+    let (lit_side, dark_side) = (lit.reach([8.5, 8.5, 12.0 - nudge]), lit.reach([8.5, 8.5, 12.0 + nudge]));
+    let (lit_side, dark_side) = (lit_side.expect("in the cone"), dark_side.expect("in the cone"));
+    assert!((lit_side - dark_side).abs() > 1e-3, "the sides differ: {lit_side} against {dark_side}");
+    assert!((coarse - lit_side).abs() < 1e-5, "a coarse face has the lit side's own strength: {coarse}");
     // A face towards the eye is lit from the front either way; the far one is dark both ways.
     let toward = [0.0, 0.0, -1.0];
     assert!(shader_beam_light(&words, orig, &lit, false, near_face, toward) > 0.0);
@@ -887,30 +920,4 @@ fn a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front
         tried += u32::from((front - behind).abs() > 0.5);
     }
     assert!(tried > 100, "sides that differ were tried: {tried}");
-}
-
-/// What the sim's cone query costs, one flashlight over a scatter of solid voxels: the beam's own
-/// `light_at` per point through the world's voxel walk, in nanoseconds on this machine, and the bytes of
-/// one box. A local figure, not the `bench` measurement, and not the walk through a box: the build
-/// host's, run by name: `cargo test --release -p mork-core --lib -- --ignored --nocapture cone_query_cost`.
-#[test]
-#[ignore = "a measurement, run by name"]
-fn cone_query_cost() {
-    const POINTS: usize = 200_000;
-    let cone = ConeContent { half_angle_degrees: 30, range_m: 20 };
-    let frame = ChunkPos::new(0, 0, 0);
-    let lit = beam(cone, frame, [8.5, 8.5, 8.5]);
-    let solid = |v: VoxelPos| mix(v.x, v.y, v.z).is_multiple_of(12);
-    // Points spread through the cone's reach, ahead of the eye.
-    let points: Vec<[f32; 3]> = (0..POINTS)
-        .map(|n| {
-            let h = |k: i32| (mix(n as i32, k, 7) % 1000) as f32 / 1000.0;
-            [8.5 + (h(0) - 0.5) * 20.0, 8.5 + (h(1) - 0.5) * 20.0, 8.5 + h(2) * 38.0]
-        })
-        .collect();
-    let started = std::time::Instant::now(); // wall: measure
-    let lit_points = points.iter().filter(|&&point| lit.light_at(point, solid) > 0).count();
-    let per_query = started.elapsed().as_nanos() as f64 / POINTS as f64; // wall: measure
-    println!("sim cone query, one flashlight, {POINTS} points ({lit_points} lit): {per_query:.0} ns a point");
-    println!("a beam's box: {} bytes", BEAM_BOX_WORDS * size_of::<u32>());
 }
