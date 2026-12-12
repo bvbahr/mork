@@ -543,6 +543,38 @@ fn shader_walk_in_beams_h() -> Vec<String> {
         .collect()
 }
 
+/// The declarations the walk reads, `BEAMS_GLSL_DECLS`, as the source writes them: each line of C, its
+/// constants' values still macros that name the Rust constants `shader_clear` uses (`BEAM_BOX_SIDE`,
+/// `BEAM_BLOCK`, `BEAM_BLOCKS_A_SIDE`, `BEAM_BOX_WORDS` for `BEAM_WORDS`, `BEAM_VOXEL_WORDS` for
+/// `BEAM_COARSE_AT`), and `beam_bit`, whose body `shader_clear`'s `beam_bit` repeats.
+fn shader_decls_in_beams_h() -> Vec<String> {
+    let from = BEAMS_H.find("#define BEAMS_GLSL_DECLS").expect("the shader's declarations");
+    let to = BEAMS_H.find("#define BEAMS_GLSL_HELPERS").expect("the shader's helpers");
+    BEAMS_H[from..to]
+        .lines()
+        .skip(1)
+        .map(|line| line.trim_end_matches(|c: char| c == '\\' || c.is_whitespace()).trim_start().to_string())
+        .collect()
+}
+
+const SHADER_DECLS_C: &[&str] = &[
+    r#""const int BEAM_SIDE = " BEAMS_VALUE(MORK_BEAM_BOX_SIDE) ";\n""#,
+    r#""const int BEAM_BLOCK = " BEAMS_VALUE(MORK_BEAM_BLOCK) ";\n""#,
+    r#""const int BEAM_BLOCKS = " BEAMS_VALUE(MORK_BEAM_BLOCKS_A_SIDE) ";\n""#,
+    r#""const uint BEAM_WORDS = " BEAMS_VALUE(MORK_BEAM_BOX_WORDS) "u;\n""#,
+    r#""const uint BEAM_COARSE_AT = " BEAMS_VALUE(MORK_BEAM_VOXEL_WORDS) "u;\n""#,
+    r#""layout(std430, binding = " BEAMS_VALUE(BEAMS_BINDING) ") readonly buffer Beams { uint beams[]; };\n""#,
+    r#""uniform ivec4 beam_count;\n""#,
+    r#""uniform vec4 beam_eye[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
+    r#""uniform vec4 beam_look[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
+    r#""uniform ivec4 beam_frame[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
+    r#""uniform ivec4 beam_origin[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
+    r#""uniform vec4 beam_colour[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
+    r#""bool beam_bit(uint at) {\n""#,
+    r#""  return (beams[at >> 5] >> (at & 31u) & 1u) != 0u;\n""#,
+    r#""}\n""#,
+];
+
 /// The text `shader_clear` is a transcription of: a change to the shader's walk, in any statement or
 /// its order, fails `the_shaders_walk_is_the_copy_here` until this copy and `shader_clear` follow.
 const SHADER_WALK_GLSL: &[&str] = &[
@@ -648,6 +680,15 @@ const SHADER_WALK_GLSL: &[&str] = &[
     "  return true;",
     "}",
 ];
+
+#[test]
+fn the_shaders_declarations_are_the_copy_here() {
+    let held = shader_decls_in_beams_h();
+    for (n, (said, copy)) in held.iter().zip(SHADER_DECLS_C).enumerate() {
+        assert_eq!(said, copy, "line {n} of the shader's declarations in client/src/beams.h: change `shader_clear`");
+    }
+    assert_eq!(held.len(), SHADER_DECLS_C.len(), "the shader's declarations have another length in beams.h");
+}
 
 #[test]
 fn the_shaders_walk_is_the_copy_here() {

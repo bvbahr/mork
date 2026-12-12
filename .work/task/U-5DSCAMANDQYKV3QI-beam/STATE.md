@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-A measured frame-beam run of the one walk on the reference machine (the owner's deploy), to confirm the terrain share holds as the lean probe's did; then the cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
+The cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -122,12 +122,19 @@ A measured frame-beam run of the one walk on the reference machine (the owner's 
   and the tie lines (more than 1000 clear and 1000 blocked), and fails with its tie rule flipped. The walk's whole
   text, helpers included, is extracted from `beams.h` and compared line by line, in order, with a copy held beside
   `shader_clear`; each shader-only mutation failed that test: the `p_left` repack shift `<< 8` to `<< 9`, `cell = 2` to
-  `cell = 4`, one repeated `beam_advance` dropped. No GL context runs in the suite, so the copy
+  `cell = 4`, one repeated `beam_advance` dropped. The declarations before the walk (`beam_bit`, `BEAM_WORDS`,
+  `BEAM_COARSE_AT`, the other constants and uniforms) are pinned the same way, as C lines naming the Rust constants
+  the copy uses; shader-only `at >> 5` to `at >> 4` and `BEAM_COARSE_AT`'s value changed to the box's words each
+  failed it. No GL context runs in the suite, so the copy
   does not prove the GPU's arithmetic (division not correctly rounded, fused operations): the frame runs and the
   software-rendered shot (identical to the default walk's pixel for pixel) stand for that. On the build host `mise
   run check` passes (34 s of 60) and the suite passes (172 s of 151, unmeasured, load above 25); with the walk the
   only one, `MORK_SOFTWARE_RENDER=1 scripts/frame-players.sh beam` exits 0 (its first try timed out at load 31 before
   the near view was meshed, the second passed) and `scripts/glow.sh glow` shows 0 darker, worst 0.000 levels.
+- The one-walk build measured on the reference machine (2026-12-12, `frame-beam` of 7e176865, four runs, logs in the
+  build host's scratch under `U-5DSCAMANDQYKV3QI-onewalk2/`): gpu-terrain p99 / mean in µs, run 1 6400..6463 / 4526,
+  run 2 5824..5887 / 4468, run 3 6528..6591 / 4606, run 4 6336..6399 / 4428. All four hold the 7 ms share (0.4 to 1.2
+  ms under), as the lean probe's did; the commits since change only test code, scripts and STATE.
 - Deploy run 4's refusal, cause suspected, not shown for that run (its log holds the usage line, not the pipe's
   statuses). `deploy.sh` checked the name with `printf | grep -qx` under `pipefail`. Reproduced under load with the
   real binary (`command grep`, no function in the script, the old pipe form, PIPESTATUS recorded): 1 to 7 nonzero pipes
