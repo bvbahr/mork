@@ -48,16 +48,21 @@ typedef struct BeamUniforms {
     [5] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "beam_colour" }
 
 /* The boxes' storage and the frame's beams, and how a fragment walks them; after CARRIED_GLSL, whose
-   `carried_tint` it uses. `beam_clear` is the sim's walk (`OpacityBox::walk`): from the eye's voxel,
+   `carried_tint` it uses. `beam_walk` is the sim's walk (`OpacityBox::walk`): from the eye's voxel,
    a step a face the segment to the point crosses, the crossing times computed afresh from the voxel,
    a tie stepping the highest axis first, and a clear 4-voxel block, or a clear 2-voxel sub-block
    inside an occupied one, crossed in one move to the voxel where the walk leaves it. Its times are
    `precise`, so that no multiply and add are fused into a time the sim's would not give. The walk
    keeps few values live across its loop, as its cost is the fragment stage's: its position and steps
    left packed a byte an axis, no dynamic indexing of a vector, the box's bounds checked once before
-   the loop, and a voxel's bit read from the word that holds its 2-voxel sub-block. Split into parts
-   joined at init (`beams_shader`), as C bounds the length of one string literal. */
+   the loop, and a voxel's bit read from the word that holds its 2-voxel sub-block. It says how far it
+   got (BEAM_BLOCKED: an opaque voxel before the last; BEAM_ENDS: only the last one opaque; BEAM_CLEAR),
+   as a coarse face's two sides are one walk (`beam_light`). Split into parts joined at init
+   (`beams_shader`), as C bounds the length of one string literal. */
 #define BEAMS_GLSL_DECLS                                                                                               \
+    "const int BEAM_BLOCKED = 0;\n"                                                                                    \
+    "const int BEAM_ENDS = 1;\n"                                                                                       \
+    "const int BEAM_CLEAR = 2;\n"                                                                                      \
     "const int BEAM_SIDE = " BEAMS_VALUE(MORK_BEAM_BOX_SIDE) ";\n"                                                     \
     "const int BEAM_BLOCK = " BEAMS_VALUE(MORK_BEAM_BLOCK) ";\n"                                                       \
     "const int BEAM_BLOCKS = " BEAMS_VALUE(MORK_BEAM_BLOCKS_A_SIDE) ";\n"                                              \
@@ -92,8 +97,8 @@ typedef struct BeamUniforms {
     "    l -= 1;\n"                                                                                                    \
     "  }\n"                                                                                                            \
     "}\n"
-#define BEAMS_GLSL_CLEAR                                                                                               \
-    "bool beam_clear(int i, vec3 point) {\n"                                                                           \
+#define BEAMS_GLSL_WALK                                                                                                \
+    "int beam_walk(int i, vec3 point) {\n"                                                                             \
     "  vec3 eye = beam_eye[i].xyz;\n"                                                                                  \
     "  ivec3 orig = beam_origin[i].xyz;\n"                                                                             \
     "  ivec3 voxel = ivec3(floor(eye));\n"                                                                             \
@@ -112,7 +117,7 @@ typedef struct BeamUniforms {
     "                             delta.z > 0.0 ? left.z : -left.z);\n"                                                \
     "  if (any(lessThan(at0, ivec3(0))) || any(greaterThanEqual(at0, ivec3(BEAM_SIDE)))\n"                             \
     "      || any(lessThan(end_at, ivec3(0))) || any(greaterThanEqual(end_at, ivec3(BEAM_SIDE)))) {\n"                 \
-    "    return false;\n"                                                                                              \
+    "    return BEAM_BLOCKED;\n"                                                                                       \
     "  }\n"                                                                                                            \
     "  uint p_at = uint(at0.x) | (uint(at0.y) << 8) | (uint(at0.z) << 16);\n"                                          \
     "  uint p_left = uint(left.x) | (uint(left.y) << 8) | (uint(left.z) << 16);\n"                                     \
@@ -131,7 +136,7 @@ typedef struct BeamUniforms {
     "      } else {\n"                                                                                                 \
     "        uint vox = uint((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2));\n"                                         \
     "        if (((sub_bits >> vox) & 1u) != 0u) {\n"                                                                  \
-    "          return false;\n"                                                                                        \
+    "          return p_left == 0u ? BEAM_ENDS : BEAM_BLOCKED;\n"                                                      \
     "        }\n"                                                                                                      \
     "        cell = 1;\n"                                                                                              \
     "      }\n"                                                                                                        \
@@ -155,7 +160,7 @@ typedef struct BeamUniforms {
     "      float tz = beam_exit_time(az, orig.z, eye.z, per_unit.z, to);\n"                                            \
     "      if (exit_axis < 0 || tz <= when) { exit_axis = 2; to_exit = to; when = tz; }\n"                             \
     "    }\n"                                                                                                          \
-    "    if (exit_axis < 0) { return true; }\n"                                                                        \
+    "    if (exit_axis < 0) { return BEAM_CLEAR; }\n"                                                                  \
     "    if (exit_axis == 0) {\n"                                                                                      \
     "      if (cell > 1) {\n"                                                                                          \
     "        beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, true);\n"                                           \
@@ -178,7 +183,7 @@ typedef struct BeamUniforms {
     "    p_at = uint(ax) | (uint(ay) << 8) | (uint(az) << 16);\n"                                                      \
     "    p_left = uint(lx) | (uint(ly) << 8) | (uint(lz) << 16);\n"                                                    \
     "  }\n"                                                                                                            \
-    "  return true;\n"                                                                                                 \
+    "  return BEAM_CLEAR;\n"                                                                                           \
     "}\n"
 /* How far outside the cone's angle a beam's light fades out, in cosines of the angle between the look and
    the direction to the point: the sim's cone is hard-edged, so the picture's soft edge only adds light
@@ -193,8 +198,8 @@ typedef struct BeamUniforms {
    to nothing. */
 #define BEAMS_GLSL_LIGHT                                                                                               \
     "const float BEAM_EDGE = " BEAM_EDGE_COSINE ";\n"                                                                  \
-    /* Beam `i`'s level at `point`, relative to its frame, where its walk is clear; 0 elsewhere. */                   \
-    "float beam_at(int i, vec3 point) {\n"                                                                             \
+    /* Beam `i`'s level at `point`, relative to its frame, before its walk: its angle, range and edge. */             \
+    "float beam_strength(int i, vec3 point) {\n"                                                                       \
     "  vec3 to = point - beam_eye[i].xyz;\n"                                                                           \
     "  float apart = length(to);\n"                                                                                    \
     "  float range = beam_colour[i].w;\n"                                                                              \
@@ -203,21 +208,48 @@ typedef struct BeamUniforms {
     "    return 0.0;\n"                                                                                                \
     "  }\n"                                                                                                            \
     "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);\n"                                   \
-    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                  \
-    "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;\n"                                                    \
+    "  return beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                         \
+    "}\n"                                                                                                              \
+    /* The level at `point` where its walk is clear; 0 elsewhere. */                                                   \
+    "float beam_at(int i, vec3 point) {\n"                                                                             \
+    "  float level = beam_strength(i, point);\n"                                                                       \
+    "  return level > 0.0 && beam_walk(i, point) == BEAM_CLEAR ? level : 0.0;\n"                                       \
     "}\n"                                                                                                              \
     /* A coarse face stands for the cells on both sides of it and is as bright as the brightest of     \
-       them: each side's point has its own angle, range and walk, and the face the larger. */                          \
+       them: each side's point has its own angle, range and fade, and the face the larger. The walk to   \
+       the side the eye is not on passes through the voxel of the side it is on, so one walk to it       \
+       answers for both: clear, both sides clear; ending at an opaque last voxel, the near side clear.  \
+       It does so where the walk crosses the face's plane in the face's own voxel column, that is, where  \
+       the walk's slant over the 256th between the points is less than the face's point is from the     \
+       column's edge, and not in the plane itself; elsewhere each side is walked. */                       \
+    "float beam_both(int i, vec3 front, vec3 behind, vec3 normal) {\n"                                                 \
+    "  vec3 to = front - beam_eye[i].xyz;\n"                                                                           \
+    "  float along = dot(to, normal) - 1.0 / 256.0;\n"                                                                 \
+    "  vec3 edge = min(fract(front), 1.0 - fract(front)) * abs(along);\n"                                              \
+    "  if (any(greaterThanEqual(abs(to) / 256.0 * (1.0 - abs(normal)), edge))) {\n"                                    \
+    "    return max(beam_at(i, front), beam_at(i, behind));\n"                                                         \
+    "  }\n"                                                                                                            \
+    "  bool eye_in_front = along < 0.0;\n"                                                                             \
+    "  vec3 near_at = eye_in_front ? front : behind;\n"                                                                \
+    "  vec3 far_at = eye_in_front ? behind : front;\n"                                                                 \
+    "  float far_level = beam_strength(i, far_at);\n"                                                                  \
+    "  if (far_level <= 0.0) {\n"                                                                                      \
+    "    return beam_at(i, near_at);\n"                                                                                \
+    "  }\n"                                                                                                            \
+    "  float near_level = beam_strength(i, near_at);\n"                                                                \
+    "  int reached = beam_walk(i, far_at);\n"                                                                          \
+    "  if (reached == BEAM_CLEAR) {\n"                                                                                 \
+    "    return max(far_level, near_level);\n"                                                                         \
+    "  }\n"                                                                                                            \
+    "  return reached == BEAM_ENDS ? near_level : beam_at(i, near_at);\n"                                              \
+    "}\n"                                                                                                              \
     "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {\n"            \
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);\n"                                                            \
     "  precise vec3 behind = p - normal * (1.0 / 256.0);\n"                                                            \
     "  float brightest = 0.0;\n"                                                                                       \
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
     "    precise vec3 frame = vec3(beam_frame[i].xyz);\n"                                                              \
-    "    float level = beam_at(i, nudged - frame);\n"                                                                  \
-    "    if (coarse) {\n"                                                                                              \
-    "      level = max(level, beam_at(i, behind - frame));\n"                                                          \
-    "    }\n"                                                                                                          \
+    "    float level = coarse ? beam_both(i, nudged - frame, behind - frame, normal) : beam_at(i, nudged - frame);\n"  \
     "    if (level > 0.0) {\n"                                                                                         \
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);\n"                                              \
     "      brightest = max(brightest, level);\n"                                                                       \

@@ -414,7 +414,13 @@ fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel
     }
 }
 
-/// The shader's walk (`beam_clear`, client/src/beams.h) as the GPU runs it, statement for statement, in
+/// How far a walk got, as the shader's `BEAM_BLOCKED`, `BEAM_ENDS` and `BEAM_CLEAR` say: an opaque voxel
+/// before the last, only the last opaque, none opaque.
+const BLOCKED: i32 = 0;
+const ENDS: i32 = 1;
+const CLEAR: i32 = 2;
+
+/// The shader's walk (`beam_walk`, client/src/beams.h) as the GPU runs it, statement for statement, in
 /// `f32` with no multiply and add fused: the position and the steps left packed a byte an axis in two
 /// words, the box read from slot `slot` of `beams`, whose boxes lie one after another, the box's
 /// lowest voxel `orig` voxels from the frame's. It is the nearest to running the GLSL that the suite
@@ -422,7 +428,7 @@ fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel
 /// GPU does with the arithmetic (division that is not correctly rounded, say) is for the frame runs.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 #[allow(clippy::float_cmp, clippy::too_many_lines)] // a tie of two times is exact equality, as in the shader
-fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
+fn shader_walk(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> i32 {
     let beam_bit = |at: u32| beams[(at >> 5) as usize] >> (at & 31) & 1 != 0;
     let exit_time = |a: i32, orig: i32, e: f32, inv: f32, to: i32| {
         let face = (a + orig + if inv > 0.0 { to } else { 1 - to }) as f32;
@@ -454,7 +460,7 @@ fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: 
     let end_at: [i32; 3] = std::array::from_fn(|k| at0[k] + if delta[k] > 0.0 { left[k] } else { -left[k] });
     let side = BEAM_BOX_SIDE as i32;
     if at0.iter().chain(&end_at).any(|c| !(0..side).contains(c)) {
-        return false;
+        return BLOCKED;
     }
     let pack = |v: [i32; 3]| v[0] as u32 | (v[1] as u32) << 8 | (v[2] as u32) << 16;
     let unpack = |p: u32| [(p & 0xff) as i32, ((p >> 8) & 0xff) as i32, ((p >> 16) & 0xff) as i32];
@@ -473,7 +479,7 @@ fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: 
             } else {
                 let vox = ((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2)) as u32;
                 if (sub_bits >> vox) & 1 != 0 {
-                    return false;
+                    return if p_left == 0 { ENDS } else { BLOCKED };
                 }
                 cell = 1;
             }
@@ -501,7 +507,7 @@ fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: 
             }
         }
         if exit_axis < 0 {
-            return true;
+            return CLEAR;
         }
         if exit_axis == 0 {
             if cell > 1 {
@@ -528,11 +534,16 @@ fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: 
         p_at = pack([ax, ay, az]);
         p_left = pack([lx, ly, lz]);
     }
-    true
+    CLEAR
+}
+
+/// Whether the shader's walk meets no opaque voxel.
+fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
+    shader_walk(beams, slot, orig, eye, point) == CLEAR
 }
 
 /// The shader's walk as client/src/beams.h holds it, from `BEAMS_GLSL_HELPERS` to the end of
-/// `BEAMS_GLSL_CLEAR`: each string literal's text, in order, as the GPU's compiler sees its line.
+/// `BEAMS_GLSL_WALK`: each string literal's text, in order, as the GPU's compiler sees its line.
 const BEAMS_H: &str = include_str!("../../../../client/src/beams.h");
 
 fn shader_walk_in_beams_h() -> Vec<String> {
@@ -563,6 +574,9 @@ fn shader_decls_in_beams_h() -> Vec<String> {
 }
 
 const SHADER_DECLS_C: &[&str] = &[
+    r#""const int BEAM_BLOCKED = 0;\n""#,
+    r#""const int BEAM_ENDS = 1;\n""#,
+    r#""const int BEAM_CLEAR = 2;\n""#,
     r#""const int BEAM_SIDE = " BEAMS_VALUE(MORK_BEAM_BOX_SIDE) ";\n""#,
     r#""const int BEAM_BLOCK = " BEAMS_VALUE(MORK_BEAM_BLOCK) ";\n""#,
     r#""const int BEAM_BLOCKS = " BEAMS_VALUE(MORK_BEAM_BLOCKS_A_SIDE) ";\n""#,
@@ -601,7 +615,7 @@ const SHADER_WALK_GLSL: &[&str] = &[
     "    l -= 1;",
     "  }",
     "}",
-    "bool beam_clear(int i, vec3 point) {",
+    "int beam_walk(int i, vec3 point) {",
     "  vec3 eye = beam_eye[i].xyz;",
     "  ivec3 orig = beam_origin[i].xyz;",
     "  ivec3 voxel = ivec3(floor(eye));",
@@ -620,7 +634,7 @@ const SHADER_WALK_GLSL: &[&str] = &[
     "                             delta.z > 0.0 ? left.z : -left.z);",
     "  if (any(lessThan(at0, ivec3(0))) || any(greaterThanEqual(at0, ivec3(BEAM_SIDE)))",
     "      || any(lessThan(end_at, ivec3(0))) || any(greaterThanEqual(end_at, ivec3(BEAM_SIDE)))) {",
-    "    return false;",
+    "    return BEAM_BLOCKED;",
     "  }",
     "  uint p_at = uint(at0.x) | (uint(at0.y) << 8) | (uint(at0.z) << 16);",
     "  uint p_left = uint(left.x) | (uint(left.y) << 8) | (uint(left.z) << 16);",
@@ -637,7 +651,7 @@ const SHADER_WALK_GLSL: &[&str] = &[
     "      } else {",
     "        uint vox = uint((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2));",
     "        if (((sub_bits >> vox) & 1u) != 0u) {",
-    "          return false;",
+    "          return p_left == 0u ? BEAM_ENDS : BEAM_BLOCKED;",
     "        }",
     "        cell = 1;",
     "      }",
@@ -659,7 +673,7 @@ const SHADER_WALK_GLSL: &[&str] = &[
     "      float tz = beam_exit_time(az, orig.z, eye.z, per_unit.z, to);",
     "      if (exit_axis < 0 || tz <= when) { exit_axis = 2; to_exit = to; when = tz; }",
     "    }",
-    "    if (exit_axis < 0) { return true; }",
+    "    if (exit_axis < 0) { return BEAM_CLEAR; }",
     "    if (exit_axis == 0) {",
     "      if (cell > 1) {",
     "        beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, true);",
@@ -682,7 +696,7 @@ const SHADER_WALK_GLSL: &[&str] = &[
     "    p_at = uint(ax) | (uint(ay) << 8) | (uint(az) << 16);",
     "    p_left = uint(lx) | (uint(ly) << 8) | (uint(lz) << 16);",
     "  }",
-    "  return true;",
+    "  return BEAM_CLEAR;",
     "}",
 ];
 
@@ -765,35 +779,83 @@ fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
 /// How far outside the cone's angle a beam fades, as `BEAM_EDGE_COSINE` says in client/src/beams.h.
 const SHADER_EDGE: f32 = 0.06;
 
-/// The shader's `beam_at` and `beam_light` (client/src/beams.h), on `shader_clear`: the level the shader
-/// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
-/// from the brighter of its two sides. The beam's frame is the points' own.
+/// The shader's `beam_strength` (client/src/beams.h): the beam's level at `point` before its walk.
+fn shader_strength(beam: &Beam, point: [f32; 3]) -> f32 {
+    let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
+    let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
+    let short_of = apart * beam.cos_half_angle - along;
+    if apart >= beam.range || short_of > apart * SHADER_EDGE {
+        return 0.0;
+    }
+    let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
+    f32::from(beam.level) * (1.0 - apart / beam.range) * fade
+}
+
+/// The shader's `beam_at`: the level at `point` where the walk to it is clear.
+fn shader_at(slots: &[u32], orig: [i32; 3], beam: &Beam, point: [f32; 3]) -> f32 {
+    let level = shader_strength(beam, point);
+    if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }
+}
+
+/// The shader's `beam_light` (client/src/beams.h), on `shader_walk`: the level the shader draws a face
+/// at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face from the
+/// brighter of its two sides (`beam_both`, one walk to the side the eye is not on). The beam's frame
+/// is the points' own.
 fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p: [f32; 3], normal: [f32; 3]) -> f32 {
-    let strength = |point: [f32; 3]| {
-        let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
-        let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-        let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
-        let short_of = apart * beam.cos_half_angle - along;
-        if apart >= beam.range || short_of > apart * SHADER_EDGE {
-            return 0.0;
-        }
-        let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
-        f32::from(beam.level) * (1.0 - apart / beam.range) * fade
-    };
+    let nudged: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] * (1.0 / 256.0));
+    if coarse { shader_both(slots, orig, beam, p, normal).0 } else { shader_at(slots, orig, beam, nudged) }
+}
+
+/// The shader's `beam_both` for a coarse face at `p`: its level, and how many walks the shader made.
+fn shader_both(slots: &[u32], orig: [i32; 3], beam: &Beam, p: [f32; 3], normal: [f32; 3]) -> (f32, u32) {
+    let walks = std::cell::Cell::new(0);
+    let strength = |point: [f32; 3]| shader_strength(beam, point);
     let at = |point: [f32; 3]| {
-        let level = strength(point);
-        if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }
+        walks.set(walks.get() + u32::from(strength(point) > 0.0));
+        shader_at(slots, orig, beam, point)
     };
     let nudged: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] * (1.0 / 256.0));
     let behind: [f32; 3] = std::array::from_fn(|k| p[k] - normal[k] * (1.0 / 256.0));
-    let level = at(nudged);
-    if coarse { level.max(at(behind)) } else { level }
+    let to: [f32; 3] = std::array::from_fn(|k| nudged[k] - beam.eye[k]);
+    let along = to.iter().zip(&normal).map(|(t, n)| t * n).sum::<f32>() - 1.0 / 256.0;
+    let walked_apart = (0..3).any(|k| {
+        let edge = (nudged[k] - nudged[k].floor()).min(1.0 - (nudged[k] - nudged[k].floor())) * along.abs();
+        to[k].abs() / 256.0 * (1.0 - normal[k].abs()) >= edge
+    });
+    let level = if walked_apart {
+        at(nudged).max(at(behind))
+    } else {
+        let eye_in_front = along < 0.0;
+        let (near_at, far_at) = if eye_in_front { (nudged, behind) } else { (behind, nudged) };
+        let far_level = strength(far_at);
+        if far_level <= 0.0 {
+            at(near_at)
+        } else {
+            let near_level = strength(near_at);
+            walks.set(walks.get() + 1);
+            match shader_walk(slots, 0, orig, beam.eye, far_at) {
+                CLEAR => far_level.max(near_level),
+                ENDS => near_level,
+                _ => at(near_at),
+            }
+        }
+    };
+    (level, walks.get())
+}
+
+/// What the shader's two walks, one to each side of a face, give: the brighter of the sides each
+/// walked on its own, as the sim does. `shader_beam_light` of a coarse face has to match it.
+fn two_walks(slots: &[u32], orig: [i32; 3], beam: &Beam, p: [f32; 3], normal: [f32; 3]) -> f32 {
+    let side =
+        |sign: f32| shader_at(slots, orig, beam, std::array::from_fn(|k| p[k] + sign * normal[k] * (1.0 / 256.0)));
+    side(1.0).max(side(-1.0))
 }
 
 /// The text of the shader's `BEAMS_GLSL_LIGHT`, which `shader_beam_light` transcribes.
 const SHADER_LIGHT_GLSL: &[&str] = &[
     r#"const float BEAM_EDGE = " BEAM_EDGE_COSINE ";"#,
-    "float beam_at(int i, vec3 point) {",
+    "float beam_strength(int i, vec3 point) {",
     "  vec3 to = point - beam_eye[i].xyz;",
     "  float apart = length(to);",
     "  float range = beam_colour[i].w;",
@@ -802,8 +864,32 @@ const SHADER_LIGHT_GLSL: &[&str] = &[
     "    return 0.0;",
     "  }",
     "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);",
-    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;",
-    "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;",
+    "  return beam_eye[i].w * (1.0 - apart / range) * fade;",
+    "}",
+    "float beam_at(int i, vec3 point) {",
+    "  float level = beam_strength(i, point);",
+    "  return level > 0.0 && beam_walk(i, point) == BEAM_CLEAR ? level : 0.0;",
+    "}",
+    "float beam_both(int i, vec3 front, vec3 behind, vec3 normal) {",
+    "  vec3 to = front - beam_eye[i].xyz;",
+    "  float along = dot(to, normal) - 1.0 / 256.0;",
+    "  vec3 edge = min(fract(front), 1.0 - fract(front)) * abs(along);",
+    "  if (any(greaterThanEqual(abs(to) / 256.0 * (1.0 - abs(normal)), edge))) {",
+    "    return max(beam_at(i, front), beam_at(i, behind));",
+    "  }",
+    "  bool eye_in_front = along < 0.0;",
+    "  vec3 near_at = eye_in_front ? front : behind;",
+    "  vec3 far_at = eye_in_front ? behind : front;",
+    "  float far_level = beam_strength(i, far_at);",
+    "  if (far_level <= 0.0) {",
+    "    return beam_at(i, near_at);",
+    "  }",
+    "  float near_level = beam_strength(i, near_at);",
+    "  int reached = beam_walk(i, far_at);",
+    "  if (reached == BEAM_CLEAR) {",
+    "    return max(far_level, near_level);",
+    "  }",
+    "  return reached == BEAM_ENDS ? near_level : beam_at(i, near_at);",
     "}",
     "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {",
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);",
@@ -811,10 +897,7 @@ const SHADER_LIGHT_GLSL: &[&str] = &[
     "  float brightest = 0.0;",
     "  for (int i = 0; i < beam_count.x; i++) {",
     "    precise vec3 frame = vec3(beam_frame[i].xyz);",
-    "    float level = beam_at(i, nudged - frame);",
-    "    if (coarse) {",
-    "      level = max(level, beam_at(i, behind - frame));",
-    "    }",
+    "    float level = coarse ? beam_both(i, nudged - frame, behind - frame, normal) : beam_at(i, nudged - frame);",
     "    if (level > 0.0) {",
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);",
     "      brightest = max(brightest, level);",
@@ -920,4 +1003,69 @@ fn a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front
         tried += u32::from((front - behind).abs() > 0.5);
     }
     assert!(tried > 100, "sides that differ were tried: {tried}");
+}
+
+/// A coarse face's two sides, answered by one walk to the side the eye is not on (`beam_both`), are
+/// what two walks, one to each side, give: over a lattice of faces of the rocks' field, the eye in a
+/// voxel's corner and middle, the face's plane before the eye, behind it and the eye's own, its
+/// points on voxel edges and corners, and rays that slide along the face or cross its plane out of its
+/// column, never darker; brighter only where the walks to the two points part round an opaque voxel's
+/// edge, by the strengths the points differ in.
+#[test]
+fn a_coarse_face_walked_once_is_lit_as_walked_twice() {
+    let centre = VoxelPos::new(8, 8, 8);
+    let frame = ChunkPos::new(0, 0, 0);
+    let words = built_of(centre, |v| v != centre && mix(v.x, v.y, v.z).is_multiple_of(12));
+    let origin = beam_box_origin(centre);
+    let orig = [origin.x, origin.y, origin.z];
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut roll = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let (mut faces, mut lit, mut once, mut brighter) = (0, 0, 0, 0);
+    for n in 0..200_000 {
+        // Every other face is where nothing lies on an edge or a corner, for how often one walk does.
+        let generic = n % 2 == 0;
+        let on_edges = |roll: f32| if generic { 1.0 } else { roll };
+        let eye: [f32; 3] = std::array::from_fn(|_| 8.0 + if on_edges(roll()) < 0.4 { 0.0 } else { roll() });
+        let light = beam(WIDEST, frame, eye);
+        let axis = (roll() * 3.0) as usize;
+        let mut normal = [0.0; 3];
+        normal[axis] = if roll() < 0.5 { 1.0 } else { -1.0 };
+        let p: [f32; 3] = std::array::from_fn(|k| {
+            let at = eye[k] + (roll() - 0.5) * 28.0;
+            if k == axis {
+                // The plane: mostly one the eye is not in, sometimes the eye's own.
+                if on_edges(roll()) < 0.1 { eye[k].floor() } else { at.round() }
+            } else {
+                match if generic { 2 } else { (roll() * 3.0) as u8 } {
+                    0 => at.floor() + 0.5,
+                    1 => at.round(),
+                    _ => at,
+                }
+            }
+        });
+        let (level, walks) = shader_both(&words, orig, &light, p, normal);
+        let twice = two_walks(&words, orig, &light, p, normal);
+        let strongest = [1.0, -1.0]
+            .map(|sign| shader_strength(&light, std::array::from_fn(|k| p[k] + sign * normal[k] / 256.0)))
+            .into_iter()
+            .fold(0.0, f32::max);
+        faces += 1;
+        if generic && twice > 0.0 {
+            lit += 1;
+            once += u32::from(walks == 1);
+        }
+        assert!(walks <= 2, "no more walks than two sides have: {walks}");
+        assert!(level >= twice - 1e-5, "never darker: {level} against {twice} at {p:?} {normal:?} from {eye:?}");
+        if level > twice + 1e-5 {
+            brighter += 1;
+            assert!(level <= strongest, "no brighter than a side's strength: {level} at {p:?}");
+        }
+    }
+    assert!(lit > 5_000 && once > lit * 9 / 10, "generic faces lit, nearly all by one walk: {once} of {lit}");
+    assert!(brighter < faces / 1000, "brighter than two walks only where their rays part: {brighter} of {faces}");
 }

@@ -37,8 +37,9 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI. The owner's call: the coarse-only back walk costs about 0.9 ms of gpu-terrain p99 over the front-only build and
-misses the 7 ms share (7.10 to 7.36 ms), for the coarse faces lit as the check holds them (the A/B, below).
+CI, and the A/B of the walk-once build against the two-walk one (e79b1bde) on the reference machine, `frame-beam` and
+`frame-beam-glow`: a coarse face's two sides are now one walk (below), where the two walks cost about 0.9 ms of
+gpu-terrain p99 over front-only and missed the 7 ms share.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -286,7 +287,26 @@ misses the 7 ms share (7.10 to 7.36 ms), for the coarse faces lit as the check h
   build with the back walk gave the same, 0 darker). The two builds' side shots look the same: no coarse face on this
   set's terrain is lit differently by the back walk, so dropping it needs no change of the check, but the set is also
   no scene that shows what it buys; that is held by the unit tests of the shader's model alone.
-- A cheaper way to the same result, not built: the walk to the back point passes through the front voxel, so one walk to
+- Walk once (2026-12-12), built: `beam_walk` says how far it got (`BEAM_BLOCKED`, `BEAM_ENDS` for only the last voxel
+  opaque, `BEAM_CLEAR`), and `beam_both` walks to the point the eye is not on the side of: clear, both sides are lit
+  (each its own strength); ends at an opaque last voxel, the near side is lit; blocked, the near side is walked on its
+  own. The premise, tried in the shader's model over 200,000 faces (the eye in a voxel's corner and middle, the plane
+  before, behind and at the eye, points on edges and corners; `a_coarse_face_walked_once_is_lit_as_walked_twice`): the
+  walk to the far point passes the near voxel when the eye is on either side of the plane and crosses it in the face's
+  own column, and fails in two cases. (1) The eye in the plane of the face, and any ray that slants so that its
+  crossing of the plane, a 256th from the face's point, leaves the face's voxel column: the far walk then runs
+  through the far layer's neighbours, which are opaque in a coarse face's terrain, and reads the near side dark
+  (1,965 of 10,639 in-plane faces darker or brighter with one walk). Those keep two walks (`beam_both`'s test of the
+  slant against the point's distance from the column's edge, false in the plane); a generic face (no point on an
+  edge) takes one walk in over 90 % of the lit ones. (2) Two rays 128th of a voxel apart can part round an opaque
+  voxel's edge (about 0.05 % of faces, on edges and corners that the lattice crowds): a blocked far walk is
+  therefore walked again to the near side on its own, which leaves no face darker, and a clear far walk lights the
+  near side with a strength at most a 256th of a voxel's falloff off, brighter than two walks (51 of 190,000). Planted
+  breaks, each failing the test: a blocked far walk read as dark (`never darker` 0 against 9.26); the slant fallback
+  removed (brighter than two walks in 400 of 200,000 faces). The never-darker check on `glow-beam-coarse` (software
+  render): 0 darker on both viewpoints, the same counts as before (650 and 33,395 coarse-beamed); `glow-beam` and
+  `glow` 0 darker.
+- A cheaper way to the same result, now built (as the walk once above); before it was: the walk to the back point passes through the front voxel, so one walk to
   the back point, noting whether the front voxel was open on the way, answers both sides (each side's own strength from
   its own angle, range and fade) for the price of one walk, where now a coarse face pays two; the 0.9 ms of p99 is that
   second walk, so the estimate is a saving of most of it (0.5 to 0.8 ms), at the cost of a changed walk to keep in step
