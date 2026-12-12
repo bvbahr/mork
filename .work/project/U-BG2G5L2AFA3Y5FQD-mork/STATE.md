@@ -428,3 +428,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: review 42 merged; D-X2RP3UPR2HQ62XAI and D-T5XZ24HUDQ6WR2KP raised to structural, as the review found
 - 2026-12-12 drive: review briefs now ask the reviewer to check claims against the files, keep the format and propose nothing unasked (agentic-tools' verdict on review 42's slips: brief guidance, not the herder's)
 - 2026-12-12 owner (2026-12-12, review-41 sheet): branch-records = keep-rule: AGENTS.md's rule stands, a branch edits only its own unit's documents and the lead makes the reported changes to other records on main after the merge; briefs say it plainly; landed records stand
+- 2026-12-12 drive: merged task/zombie-hunt (6d4421be; counted merge 1 of 3); devtools-keys on its second fix; fog-soften narrowed, in review; beam probes and ts-tracer started
