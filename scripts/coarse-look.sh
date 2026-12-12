@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The terrain's first coarse ring by daylight, for the owner's look (task/beam): `coarse-look.sh 48|32` has the
 # windowed client shoot content/sets/coarse-look-<distance>'s viewpoints, the same for both distances but where the
-# first coarse ring starts, into coarse-look-<distance>-viewpoints in the run folder. Evidence, not a measurement.
+# coarse rings start (the first at 48 or 32 m, the second at 96 or 64), into coarse-look-<distance>-viewpoints in the run folder. Evidence, not a measurement.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

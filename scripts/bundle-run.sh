@@ -26,7 +26,7 @@ runs="scenarios scenario-world frame frame-unsynced frame-players frame-eyes fra
 # without, glow-cave and glow-cave-unlit the same in a hollow under rock, glow-cave-day glow-cave by day in fog,
 # glow-hand of a player that took a dimmer glowstick into its hand, glow-beam one that took the flashlight (glow-beam-own the windowed client's own, glow-beam-coarse over coarser terrain), and darkened-terrain and darkened-actors of the
 # never-darker check failing a shader darkened on purpose, and coarse-look-48 and coarse-look-32 of the terrain by
-# day with its first coarse ring from 48 and from 32 m, not measurements.
+# day with its coarse rings from 48 and 96 m and from 32 and 64 m, not measurements.
 measurements="scenarios scenario-world frame frame-unsynced frame-players frame-eyes frame-beam frame-beam-glow frame-beams frame-beams-coarse frame-beam-near frame-beam-glow-near crowd dig ui-screen shot world trial-actors trial-view trial-players"
 # The runs that draw, measurements and evidence alike: MORK_SOFTWARE_RENDER=1 without MORK_DISPLAY
 # draws them in software, which measures nothing, and without either they are refused (env.sh's

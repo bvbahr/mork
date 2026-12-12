@@ -1,5 +1,5 @@
-// The base set at noon from viewpoints that look across the terrain's first coarse ring, for the owner's look at
-// where that ring starts (scripts/coarse-look.sh): the same viewpoints and light for every distance, only the
+// The base set at noon from viewpoints that look across the terrain's coarse rings, for the owner's look at
+// where they start (scripts/coarse-look.sh): the same viewpoints and light for every distance, only the
 // client's `coarse_beyond_m` differing between the sets (coarse-look-48.content.ts, coarse-look-32.content.ts).
 import { change } from '../lib/overlay.ts';
 import base from './base.content.ts';

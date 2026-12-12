@@ -357,9 +357,9 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   1.5 ms of p99 median (6.3 against 4.9). The most beams do not hold the share: both valid runs are 8 to 18 ms
   over it in terrain p99 and 4 to 14 ms over the GPU's. The eight-seat run records neither the beams published nor
   those visible, nor the coarse pixels lit, so it cannot say that all eight contribute, which overlap, or what each
-  costs; the spread between runs (8.96 to 25.34 ms) is undiagnosed. The watched beam reaching coarse terrain is
-  `frame-beams-coarse`: its eight beams light coarse faces, which no set of the base distances has; it is not a set
-  the never-darker check judges (`glow-beam-coarse` is, 0 darker).
+  costs; the spread between runs (8.96 to 25.34 ms) is undiagnosed. `frame-beams-coarse` lets the watched beams meet
+  coarse terrain (coarse from 8 m); the run does not record how many of the eight light a coarse face, and it is not
+  a set the never-darker check judges (`glow-beam-coarse` is, 0 darker).
 - Coarse terrain nearer, the owner's question (2026-12-12; answered, nothing changed in the base). The distance is the
   client content's `world.view_distance.coarse_beyond_m`, `[48, 96]` in `content/local/client.ts` (and 3/8 and 3/4
   of the horizontal distance in `content/sets/trial.ts`): chunks past the first are meshed in 2-voxel cells, past the
@@ -374,8 +374,8 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   size changes with the threshold (fewer fine chunks to mesh), so a run's start differs too. The beam's coarse faces do not change: the own beam
   reaches 20 m, so a coarse boundary at 32 m (or 48 m) is out of its reach, and only a boundary within about 20 m of a
   carrier (or a watched beam, as `frame-beams-coarse`) lights coarse faces. The look: 2-voxel cells start 16 m
-  nearer, where fog (from 80 m) has not begun; the shots were not taken, so how it looks is the owner's to see on a
-  shot of the near set. The pages the session allocates for the fine level follow the distance: 121 columns instead of 225 by
+  nearer, where fog (from 80 m) has not begun; shots of both distances were taken afterwards (the owner's look,
+  `/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each). The pages the session allocates for the fine level follow the distance: 121 columns instead of 225 by
   `mesh_pages`'s count, an allocation, not the columns drawn (a chunk keeps its level a chunk past its border).
 - The cone bench on the reference machine, with the timed builds held by `black_box` (the final code; its
   percentiles are of batch averages, not of single queries): 144 / 152 ns a
@@ -420,8 +420,9 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   costs terrain about 3.3 to 3.6 ms at p99 for one beam covering much of the view and about 4 ms a beam with seven:
   three times the spike's shadow pass for the whole view, so a plain per-pixel walk does not fit beside terrain.
 - [ ] learning: on real boxes with a coarse level a bit a 4-voxel block the walk still costs terrain 2.2 to 2.4 ms at
-  p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it: the steps
-  beside surfaces, not open air or length, are the cost; the beam's light without the walk costs about 0.7 ms.
+  p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it, so the cost
+  does not follow those two settings; where in the walk it goes is not measured. The beam's light without the walk
+  costs about 0.7 ms.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
   boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
   `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
@@ -433,21 +434,20 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
   after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
   is rejected first), so they compare two shader variants; compare builds only within one interleaved round.
-- [ ] decision: coarse terrain's distance, for the lead (the owner asked whether it can move nearer): the figures are in
-  Evidence; `[32, 64]` instead of `[48, 96]` would take about 0.4 to 0.5 ms of terrain mean (cases not interleaved)
-  and nothing of the beam's coarse faces, which only a boundary within about 20 m of a carrier reaches. The distance is named in D-CBCY4M2MH23FPM7A
-  (every budget measured at the 128 m by 48 m view distance, far terrain coarsened) and D-ZNEPML7YU2PGJMU4
-  (`coarse_beyond_m`); a change of it is an owner's call on those.
+- [ ] decision: coarse terrain's distance, for the owner (the sheet answered visual-ab; the shots are on the shelf,
+  `/opt/coding/share/mork/beam-coarse/`, awaiting the look): the figures are in Evidence; `[32, 64]` instead of
+  `[48, 96]` moves both thresholds and took about 0.4 to 0.5 ms of terrain mean (cases not interleaved) and nothing of
+  the beam's coarse faces, which only a boundary within about 20 m of a carrier reaches. The distance is named in
+  D-CBCY4M2MH23FPM7A (every budget measured at the 128 m by 48 m view distance, far terrain coarsened) and
+  D-ZNEPML7YU2PGJMU4 (`coarse_beyond_m`); a change of it is an owner's call on those.
 - [ ] backlog: the eight-flashlight frame (`frame-beams`) varies from 9 to 25 ms of terrain p99 between runs of one
   build and fails its near-meshed gate in two of four: record the beams published and visible and the lit coarse
   pixels, and find why the mark is missed, before the share is ruled on.
-- [ ] decision: the never-darker check's coarse-face rule, for the lead (the durable records are the lead's): the check
-  (`judge`, `core/src/replica/check.rs`) now judges a coarse face by the brighter of its two open voxels and a fine
-  face by the front voxel alone, because `mesh_coarse` lights a coarse face from the brightest of the cells on both
-  sides; D-YFHP4XFISQ2KNXGW (line 21) says the dimmer open voxel. Record the intended rule beside D-DN5S2O3ILYK6OQWP
-  (the never-darker promise), and amend the walk-all design in D-ZS43UVPNS5JBWJAV (the shader walks a coarse face's
-  two sides, the brighter taken). The owner's ruling on front-only (which would drop the coarse back walk and weaken
-  the check's promise for distant coarse faces) is on the sheet drive-calls/beam-share.ask.json.
+- [x] decision: the never-darker check's coarse-face rule: done 2026-12-12 on the owner's beam-round answers.
+  D-YFHP4XFISQ2KNXGW now says a coarse face is held to the brighter of its two open voxels and a fine face to the front
+  voxel (`judge`, `core/src/replica/check.rs`), and D-ZS43UVPNS5JBWJAV that every beam is occluded by a per-pixel walk
+  with no shadow pass (the shader walks a coarse face's two sides, the brighter taken). Two walks for the own beam
+  were ruled too.
 - [ ] backlog: a shot showing an actor lit by the beam, not just the check's count.
 - [ ] backlog: the GLSL walk against the sim's beyond equal times: it compares with `<` and `==` where `Walk::earlier`
   uses `total_cmp` (NaN and signed zero differ), GLSL's division is not bound to round correctly and a GPU may fuse
@@ -490,4 +490,5 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 - 2026-12-12 owner (2026-12-12, beam-round): light-contract = amend (D-YFHP4XFISQ2KNXGW's brighter coarse rule and D-ZS43UVPNS5JBWJAV's per-pixel walk for every beam, both to the branch's rules)
 - 2026-12-12 owner (2026-12-12, beam-round): many-beams = cheap-remote (a cheaper path for others' beams that keeps wall occlusion and never-darker)
 - 2026-12-12 owner (2026-12-12, beam-round): coarse-distance = visual-ab (shots at 48 and 32 first)
-- 2026-12-12 coarse-look-48 and coarse-look-32 (software render, same viewpoints, daylight) shot to `/opt/coding/share/mork/beam-coarse/`; `DESIGN.md` `## Remote beams` written, recommending counts first, an exact cull second, a conservative lit mask third; for review before any build
+- 2026-12-12 owner (2026-12-12, beam-occlusion): walk-all, every beam occluded by the per-pixel walk, provisionally: no exception to the terrain budget, so the many-beam miss stays open (D-ZS43UVPNS5JBWJAV amended on it)
+- 2026-12-12 coarse-look-48 and coarse-look-32 (software render, same viewpoints, daylight) shot to `/opt/coding/share/mork/beam-coarse/`; `DESIGN.md` `## Remote beams` written, recommending counts first, then an exact cull, with a lit mask only as an exploration; for review before any build

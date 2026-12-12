@@ -3,85 +3,125 @@
 ## Remote beams
 
 Why: the owner ruled (beam-round, many-beams = cheap-remote) for a cheaper path for others' beams that keeps wall
-occlusion and the never-darker guarantee. The base kit has every player wield a flashlight, and eight of them miss the
-terrain share and the GPU's by a wide margin; the own beam, walked per pixel, holds both. Nothing here is built: this
-is what the next round reviews.
+occlusion and the never-darker guarantee. The base kit has every player wield a flashlight, and the eight-flashlight
+case misses the terrain share and the GPU's; the own beam, walked per pixel, holds both. The owner's walk-all ruling
+(beam-occlusion) is no budget exception, so the miss is open. Nothing here is built: this is what the next review
+sees, and the first step only measures.
 
 ### What is known
 
 - Valid eight-flashlight runs (`frame-beams`, the round of 2026-12-12): terrain p99 25.34 and 15.10 ms against 7,
   whole GPU p99 28.2 and 17.9 against 14, terrain mean 9.71 and 8.32 against 3.61 with no beam and 4.76 with the own
-  beam alone. The eight beams cost 3.9 to 5.1 times the own beam's 1.2 ms of mean, not eight times, which says the
-  beams overlap, or leave the frame, or both; the two runs the gate failed (diagnostics, 8.96 and 9.98 ms) show that one
-  build's p99 ranges from 9 to 25 ms between runs, so what the frame holds differs run to run.
-- The cost of a beam is paid per fragment inside its cone and range, a walk each, and is in the walk's steps beside
-  surfaces, not its length or open air: blocks of 8 voxels and a range of 12 m saved nothing of it (probes of
-  2026-12-12), and the front-only build is not told apart from two walks. Outside the cone or range a fragment pays the
-  few instructions of the strength alone, before any walk.
-- The picture takes the brightest of the lights at a fragment, channel by channel (`carried_tint`), so a beam that
-  is not brighter than what a fragment already has changes nothing of it.
-- Shorter reach, coarser steps for others' beams, or any approximation that lights less than the sim's walk, are
-  darker than the sim, which the never-darker check (D-DN5S2O3ILYK6OQWP) fails. Only paths that light at least what the
-  sim lights, with no change to what is lit, or that cost less for the same picture, are open.
+  beam alone. Two more runs failed their gate (diagnostics, p99 8.96 and 9.98 ms): one build's terrain p99 ranges from
+  9 to 25 ms between runs, undiagnosed.
+- Those means do not say what the eight beams cost each, or why they are cheaper than eight times the own beam's: the
+  run records no beam counts, so overlap, beams out of view, differing frame contents and where the time goes in the
+  walk are all open.
+- The own beam's probes: blocks of 8 voxels and a range of 12 m saved none of its cost, and the front-only shader is not
+  told apart from two walks; so the cost does not follow those two settings.
+- A fragment takes the brightest of its lights, channel by channel (`carried_tint`, in `client/src/carried.h`).
+- A shorter reach loses light the sim has, and a coarser traversal can leak light through walls the sim sees: either
+  fails the never-darker check or the occlusion the owner ruled, so neither is open.
 
 ### What is unknown
 
-- Beams published, listed in the frame's uniforms, and inside the view (cone against the frustum and the fog's end) a
-  frame, in the eight-flashlight run: the run records none of them.
-- The fragments each beam lights, and how many beams light one fragment (the overlap).
-- How much of the 4 to 6 ms the beams of players looking away from the camera cost, if any: a beam listed pays its few
-  instructions per fragment even where it lights nothing.
-- Why runs of the eight miss the near-meshed mark (two of four), which may be the same load.
+- Beams published, listed in the frame's uniforms and surviving each test, per frame, in the eight-flashlight run.
+- How many beams attempt a walk at a fragment, how many of those are clear with a positive contribution, and the
+  distribution over the frame's fragments (the overlap).
+- How the slow frames differ from the fast ones in those counts.
+- Why two of four eight-flashlight runs miss the near-meshed mark.
+- What a shadow map limited to a beam's reach costs: the spike's 1.1 ms is for the whole view, and seven limited views
+  are not a measured multiple of it.
 
 ### Candidates
 
-1. A cheaper walk (coarser steps, shorter reach, a lower level of box): rejected. Steps and reach were probed and saved
-   nothing, and a shorter reach or a coarser walk lights less than the sim's, which the check fails.
-2. Cull before the walk, exactly: list only the beams whose cone meets the view (frustum, fog's end), on the CPU; and
-   in the shader skip a beam whose strongest possible light (its strength at the fragment, which bounds the walk's
-   result, colour channel by channel) is not above the fragment's tint, walking the strongest first. Exact: the picture
-   does not change, so the check needs no new rule. Its gain is the overlap and the out-of-view beams, unknown until
-   they are counted; none where beams do not overlap on screen.
-3. A lit mask for others' beams: the cone job, which already builds each beam's box of opaque voxels, builds the
-   voxels the beam lights as well (the sim's walk to each voxel of the cone, once, off the frame), and the fragment of a
-   remote beam reads one bit and applies the strength, with no walk. The own beam keeps the walk, so the picture
-   keeps the finer shadow where it matters most. Cost moves from the fragments (about a million a frame) to the voxels
-   of a cone (about 22,000 for 20 m and 30 degrees, at 144 ns a point about 3 ms of a worker's time a beam, per pose it
-   is rebuilt for), and the box's 75 KB a beam of storage and upload are the existing ones. Open: the mask is per
-   voxel, the check and the walk are per point, so a mask that says unlit where a point inside the voxel is lit is a
-   darker pixel than the sim; the mask must be the union over the points of a voxel's faces that the shader reads
-   (conservative, so it may light a sliver the sim does not, which the picture is allowed), proved by the shader's
-   Rust model over the rocky world as the walk's copy is. A turning beam rebuilds each pose a worker has time for
-   (`MAX_CONE_JOBS_OUT` is 2), so its mask lags its pose by the job's time, a latency that must stay inside the
-   check's settle rule.
-4. Cached occlusion across frames: a beam whose pose and box are unchanged keeps its mask (candidate 3's mask, kept)
-   or, in candidate 2's form, nothing to keep; a standing player's beam costs nothing after the first build. Part of
-   candidate 3, not a path of its own.
-5. Shadow maps for others' beams (the night design's second answer, `slice/night` DESIGN.md `cone-shadows`): each
-   beam is a second draw of the visible world from its light, 1.1 ms for the whole view at the spike, so seven
-   cost more than the walk saves; and a map of the coarse meshes shadows more than the voxels do, darker than the
-   sim on far terrain. Rejected; D-ZS43UVPNS5JBWJAV, amended, already says no shadow pass.
+1. A cheaper walk (coarser steps, shorter reach): rejected for the reason above.
+2. An exact cull before the walk: fewer beams reach the walk, the picture the same. Designed below.
+3. A lit mask for others' beams, replacing their walk: exploratory only, below.
+4. Shadow maps for others' beams: rejected under the owner's no-pass ruling (D-ZS43UVPNS5JBWJAV, amended) and because a
+   map of the coarse meshes shadows more than the voxels do, darker than the sim.
 
 ### Recommendation
 
-Measure, then candidate 2, then candidate 3 only if 2 does not fit.
+Count first (step 1), then build the exact cull (step 2) only if the counts show beams that attempt walks without
+contributing, and measure it. The mask stays an exploration; it is not a fallback.
 
-1. Record the counts (below), at no cost to the picture: the beams published, listed and in view a frame, as timing
-   lines in the frame run's report, and in a throw-away probe build the fragments each beam walks (an atomic counter
-   read back at the end), to know the overlap. Repeat `frame-beams` with them, valid runs only.
-2. Candidate 2 (cull the listed beams to those in view; walk the strongest first and skip a beam that cannot raise
-   a fragment's tint), exact, so the check and the shader's model need only the new order.
-3. If the eight still miss, candidate 3 for remote beams, with the conservative mask, the model test over the rocky
-   world, and the never-darker check on `glow-beam` and a set with a watched beam over coarse terrain.
+#### Step 1: count, diagnostic build only
 
-Why this order: the first two cost no light and cannot make a picture darker, and what the round did not record
-decides whether candidate 3's work (a job, a layout, a mask rule) is needed at all.
+A probe build counts, and its timings are not acceptance timings (an atomic counter in the fragment shader costs
+time itself); the acceptance runs of the cull are taken on the build without it. In the eight-flashlight run
+(`frame-beams`) and the coarse one (`frame-beams-coarse`), every frame:
+
+- the beams published, those `beams_seen` lists after its frustum test (`client/src/beams.c:100-113`), and those the
+  shader's own cone and range test then rejects at a fragment, so that the cone rejection beyond the existing frustum
+  test is measured, not assumed;
+- the distribution of beams per fragment, as a histogram: how many beams attempt a walk, and how many of those are
+  clear and contribute a positive level; terrain and actors apart;
+- coarse fragments' two evaluations (the front point and the displaced point) counted apart from fine fragments'
+  one;
+- all of the above split into the own beam and the others';
+- each frame's counts set beside its terrain time, so that the slow frames can be told from the fast ones.
+
+The runs are the round's: interleaved, valid runs only (a failed gate excluded and reported), so that the counts of
+slow and fast runs can be compared. The result decides whether step 2 has anything to remove.
+
+#### Step 2: the exact cull
+
+The aim is a picture identical to the one drawn without it, not within a tolerance: the cull rejects a beam at a
+fragment only where the beam's whole contribution there is provably no more than what the fragment already has.
+
+The bound, per fragment and beam, on the CPU where it removes a beam from the list and in the shader where it skips
+a walk:
+
+- The strength before any walk: the shader's `beam_at` level, `beam_eye.w * (1 - apart / range) * fade`, where `fade`
+  includes the soft cone edge (0.06 in cosine, `BEAM_EDGE_COSINE`), not the sim's hard cone: a hard cone would remove
+  light the picture shows.
+- A coarse face has two points, the face nudged out and in; the bound is the larger of the two strengths, and a beam
+  is rejected only if both are rejected.
+- The CPU test against the view takes the beam's cone and range widened by the soft edge and a numerical margin, and
+  the frustum plus the reach. Fog is no cutoff: the check and the terrain's light are before fog, so a beam in the fog
+  still lights a fragment the fog then hides.
+- The invariant the shader must keep is on three maxima that the fragment's result is built from: the level
+  (`brightest`, the largest beam level), the encoded strength (`most`, the largest `pow(brightness(level), 1/GAMMA)`)
+  and the tint (`tint`, the channel-wise largest of `colour * encoded`). A beam may be skipped only if it cannot raise
+  any of the three. Sorting beams by strength and skipping those below the best is not enough: with differently
+  coloured beams a weaker beam can raise a channel the strongest leaves low. Beams' colours are full value, so a
+  beam's colour times its encoded strength is bounded channel by channel by its colour's channels times the bound
+  above; the skip compares those bounds against the running `tint` channel by channel, and against `most` and
+  `brightest`.
+- Terrain (`client/src/terrain.c:240-263`) and actors (`client/src/actors_render.c:80-87`) combine the same maxima in
+  their own shaders; both must keep the invariant, as actors also take the sky and block levels in the same maximum.
+
+Verification: a picture of the culled build equals the picture of the uncropped, unsorted path, byte for byte on the
+same shot, over: beams of different colours (one weaker that raises a channel the stronger leaves low), a point on the
+cone's soft edge, a point at the range, a coarse face one side of which is in reach and the other not, a beam behind a
+wall, a beam out of view whose cone reaches into it, an actor and terrain alike; the never-darker check
+(0 darker) alone cannot show identity, as it only bounds from below. The shader's Rust transcription
+(`shader_clear` and `shader_beam_light` in `core/src/world/cone/tests.rs`) gets the cull and is held to the uncropped
+transcription over generated beams and faces.
+
+#### The lit mask: exploratory, not an approved fallback
+
+An idea only: the cone job, which builds each beam's box, would also build which voxels the beam lights, and a remote
+beam's fragment would read a bit and apply the strength, with no walk. It would replace the approved per-pixel walk
+(D-ZS43UVPNS5JBWJAV, amended on the owner's ruling), so it needs a decision revisit before anything is built, and these
+objections stand first:
+
+- A voxel partly behind a wall has clear and blocked sample points. A mask that is the union of them lights through the
+  wall; one representative point darkens a clear sample. Neither a conservative nor an exact answer exists per voxel,
+  and a rocky-world test cannot prove either guarantee universally. It could only be kept if it certified clear and
+  blocked regions and kept the exact walk for the ambiguous voxels.
+- Actors sample voxel interiors, not only faces.
+- Pose and mask must be published together: today a turning beam can update its pose without rebuilding its box, and
+  a mask built for an older pose would light the wrong place.
+- Its cost is not established: neither the box's storage nor the cone bench's 144 ns a point says what a mask that
+  certifies voxels costs to build, store and upload.
 
 ### How it is measured
 
-The same rule as the round (3 of 4 valid runs at most 7 ms of terrain p99, 3 of 4 at most 14 ms of whole GPU,
-interleaved with its baseline, a run that fails its gate excluded and reported as a diagnostic), on the eight
-flashlights (`frame-beams`) and with coarse terrain from 8 m (`frame-beams-coarse`), plus the own beam's four runs to
-show it did not get dearer; the beam counts recorded this time in every run, the near-meshed misses looked at; the
-never-darker check on `glow-beam`, `glow-beam-own` and `glow-beam-coarse` unchanged, 0 darker; the cone bench for any
-job a candidate adds.
+The round's rule: 3 of 4 valid runs at most 7 ms of terrain p99, 3 of 4 at most 14 ms of whole GPU, interleaved with the
+baseline build, a run that fails its gate excluded and reported as a diagnostic, on the eight flashlights
+(`frame-beams`) and with coarse terrain from 8 m (`frame-beams-coarse`), plus the own beam's four runs to show it did
+not get dearer. Step 1's counts are recorded in every probe run. The never-darker check on `glow-beam`,
+`glow-beam-own` and `glow-beam-coarse` stays at 0 darker, and the picture-identity comparison of step 2 above is run on
+the same viewpoints.
