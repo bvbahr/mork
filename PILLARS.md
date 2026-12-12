@@ -71,7 +71,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `core/src/world/mesh.rs` ↔ `client/src/{terrain,actors_render,carried,sky}.{c,h}` | `a_quad_keeps_what_it_was_made_of`, `the_copies_stand_for_the_shaders_as_they_are_written` |
 | `client/src/{terrain,actors_render}.{c,h}` ↔ `{sky,carried,beams}.h` (C, sokol and GLSL) | `tools/harness/tests/checkout/uniforms.rs` |
 | `mise.toml` ↔ `mise-tasks/prerequisites.tsv`, `scripts/{build,env}.sh` | `tools/harness/tests/checkout.rs` setup test; `scripts/prune-builds-test.sh` checkout key |
-| `.github/workflows/ci.yml` ↔ `mise-tasks/`, `.config/nextest.toml`, `scripts/{ci-shots,suite-times}.sh` | `tools/harness/tests/checkout.rs` CI tests; `windows-run` checks the staged binaries and test names |
+| `.github/workflows/ci.yml` ↔ `mise-tasks/`, `.config/nextest.toml`, `scripts/{test,ci-shots,suite-times}.sh` | `tools/harness/tests/checkout.rs` CI tests; `windows-run` checks the staged binaries and test names |
 | `client/deps.pin` ↔ vendor sources; `client/*.txt` ↔ client includes and calls | `scripts/{deps,build,lint-c}.sh` |
 | `.config/{nextest.toml,test-targets.txt}` ↔ `server/tests/servers.txt` and server tests (including `world.rs`) | `tools/harness/src/suite_times.rs` world group test; `scripts/test.sh` ledger and CI suite-targets; `server/tests/support/ledger.rs` |
 | `.config/wall-windows.txt` ↔ tests | `scripts/{wall-check,wall-check-test}.sh` |

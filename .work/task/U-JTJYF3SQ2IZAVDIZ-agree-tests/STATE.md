@@ -34,7 +34,7 @@ Attribution belongs to the moddable milestone with content overlays (D-AMIDXHPWY
 
 
 ## Next
-Ready for the lead's CI dispatch and independent review.
+Finish the review's beam, view-model and uniform checks and probes, then rerun the gates and dispatch branch CI.
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
@@ -43,6 +43,7 @@ Ready for the lead's CI dispatch and independent review.
 - milestone/moddable Scope names attribution and D-AMIDXHPWYNKEHYTE (2713826d).
 - `PILLARS.md` Zero drift links to Agreements. In addition to the checkout checks above, the suite now holds the CI report names to their consumers, the scenarios script's order to the judged parts, the packed quad to the terrain shader, and the C uniforms to the sokol descriptors and GLSL. The TypeScript sets are inferred, not a second schema; the compiler's validation reads every set through the actual Rust loads. Both peers use one protocol module.
 - Final `mise run check` passed in 16 s of 60; then `mise run test` passed, 946 Rust tests passed, 10 skipped, doc, Linux, window and ASan steps passed (106 s, unmeasured). `dp check` passed.
+- Review probes (undone): swapping the two Linux upload names failed `ci_keeps_the_reports_the_scripts_ask_for` with the PNG glob in place of JUnit; changing only `scripts/test.sh` to `other.xml` also failed it. Commenting out viewer's `threads-required` failed the world-group test; restoring it with reversed selector order passed. Both tests passed on restored files, as did harness clippy.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
@@ -59,3 +60,4 @@ Ready for the lead's CI dispatch and independent review.
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 Traced generated and shared sources; tied setup, CI and nextest to their consumers and recorded attribution with overlays.
 - 2026-12-12 Indexed the agreements and covered renderer layouts and scenario order. An edit during the first suite build tripped the checkout stamp; reran check then test on the unchanged sources, both passed.
+- 2026-12-12 Review: checked upload inputs step by step and the report producer; read nextest with a test-only TOML reader and checked world membership and viewer's reserved threads.

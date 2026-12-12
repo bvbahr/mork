@@ -86,18 +86,41 @@ fn setup_provides_the_doctors_mise_rows_and_the_doctor_checks_every_pin() {
 fn ci_keeps_the_reports_the_scripts_ask_for() {
     let ci = include_str!("../../../.github/workflows/ci.yml");
     let linux = ci.split_once("\n  linux:\n").expect("linux job").1;
-    let linux = linux.lines().take_while(|line| line.is_empty() || line.starts_with("    ")).collect::<Vec<_>>();
+    let linux = linux
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with("    "))
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>();
     let linux = linux.join("\n");
     let times = include_str!("../../../scripts/suite-times.sh");
     let shots = include_str!("../../../scripts/ci-shots.sh");
-    let report = mise(&["config", "get", "-f", ".config/nextest.toml", "profile.suite.junit.path"]);
-    assert!(linux.contains(&format!("path: ${{{{ env.RUN_DIR }}}}/nextest/suite/{report}\n")));
+    let config: toml::Table = include_str!("../../../.config/nextest.toml").parse().expect("nextest config");
+    let report = config["profile"]["suite"]["junit"]["path"].as_str().expect("report name");
+    let suite = include_str!("../../../scripts/test.sh");
+    assert!(suite.lines().any(|line| line == "nextest_store=$run_dir/nextest"));
+    assert!(suite.lines().any(|line| line == format!("junit=$nextest_store/suite/{report}")));
+    // One `with` per upload step. Never borrow the path from the next step or its comments.
+    let mut uploads = BTreeMap::new();
+    for step in linux.split("\n      - ").skip(1) {
+        if !step.lines().any(|line| line.trim().starts_with("uses: actions/upload-artifact@")) {
+            continue;
+        }
+        let (_, inputs) = step.split_once("\n        with:\n").expect("upload inputs");
+        let input = |key| {
+            inputs
+                .lines()
+                .take_while(|s| s.starts_with("          "))
+                .find_map(|s| s.trim().strip_prefix(key))
+                .unwrap_or_else(|| panic!("missing {key} in {step}"))
+        };
+        assert!(uploads.insert(input("name: "), input("path: ")).is_none());
+    }
+    assert_eq!(uploads["junit-${{ github.job }}"], format!("${{{{ env.RUN_DIR }}}}/nextest/suite/{report}"));
+    assert_eq!(uploads["shots-${{ github.job }}"], "${{ env.RUN_DIR }}/**/*.png");
     assert!(linux.contains(&format!("scripts/suite-times.sh \"$RUN_DIR/nextest/suite/{report}\"")));
-    assert!(linux.contains("name: junit-${{ github.job }}\n"));
     assert!(times.contains("artifacts?name=junit-linux\""));
     assert!(times.contains("--name junit-linux "));
     assert!(times.contains(&format!("$main_reports/$run/{report}\"")));
-    assert!(linux.contains("name: shots-${{ github.job }}\n"));
     assert!(shots.contains("--pattern 'shots-*'"));
 }
 
