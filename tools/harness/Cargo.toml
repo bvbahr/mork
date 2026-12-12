@@ -18,3 +18,7 @@ libc = "0.2"
 # The trial driver's plan and report, trials.json and report.json (trial/), read and written as
 # values, without derive: tools/assets builds it so.
 serde_json = "1"
+
+[dev-dependencies]
+# Read the suite's nextest overrides as tables, independent of key order and spelling.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }

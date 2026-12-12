@@ -1,17 +1,17 @@
 ---
 phase: execute
-parent: U-BG2G5L2AFA3Y5FQD
+parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
   - claude
 created: 2026-12-12
 success_criteria:
-  - Every pair of files that must agree is listed, each pointing at the test that says so; a pair with no test gets one
-  - PILLARS.md's promise points at the list; attribution stays with the moddable milestone, recorded there
-  - mise run check and the suite pass
+  - a measured drawn run of the night scene (night content set, after dark, a watched player carrying the glowstick and the own flashlight on, synced) is listed among bundle-run.sh's runs, measurements and drawn runs, so budget.sh's gate waits for a quiet host, holds its stamp and judges it; it reuses frame-players.sh or the frames runner rather than a new script if it can
+  - 'its numbers on the reference machine, from valid measured runs, are reported in Evidence against D-CBCY4M2MH23FPM7A''s shares: terrain and its shadows 7 ms, actors 4 ms, GPU 14 ms p99, main thread 8 ms p99; a gap fails the criterion or goes to the owner as a proposed budget change'
+  - mise run check and mise run test pass; branch CI passes
 ---
 
-# task/agree-tests
+# task/night-budget
 
 ## Purpose
 TODO: why this unit exists, in one or two sentences.
@@ -22,15 +22,6 @@ Out: TODO
 
 ## Context & constraints
 TODO: what is already true, what must stay true, resources available.
-
-### Origin
-Promoted from backlog: B-73CXCEED3A3KJ7MM Give two PILLARS promises a mechanism
-
-### Why
-PILLARS.md says "where two files must agree, a test says so" and that mod changes are attributed, but no test enforces the first in general and nothing attributes a change yet.
-
-### Notes
-Attribution belongs to the moddable milestone with content overlays (D-AMIDXHPWYNKEHYTE). For the first, list the pairs that must agree and point each at its test.
 
 
 ## Next
