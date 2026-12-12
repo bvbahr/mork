@@ -1465,8 +1465,8 @@ pub unsafe extern "C" fn mork_core_light_slots_taken(core: *mut MorkCore, throug
 /// another epoch than the replica's now, is not judged: `out` says it was not settled.
 /// `MorkResult_BadArgument` for a null `frame` or `out`, a null `samples` with `count > 0`, more
 /// pixels than `MorkConfig::check_pixels`, a core started without them, or a sample whose brightness
-/// is not within 0 to 1 (a terrain sample's) or 2 to 3 (an actor's, 2 added to its brightness) or
-/// whose point is not finite or lies past the view distance;
+/// is not within 0 to 1 (a fine terrain face's), 2 to 3 (an actor's surface, 2 added to its
+/// brightness) or 4 to 5 (a coarse face's, 4 added) or whose point is not finite or lies past the view distance;
 /// `MorkResult_BadState` while no connected session's world is held. Either leaves `out` untouched.
 ///
 /// # Safety

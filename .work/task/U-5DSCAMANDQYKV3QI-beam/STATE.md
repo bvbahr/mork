@@ -37,8 +37,10 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI, and new measured `frame-beam` and `frame-beam-glow` runs of this commit: the both-sides walk changes the terrain's
-and the actors' fragment stage after the 27d3b392 figures below.
+CI, and new measured `frame-beam` and `frame-beam-glow` runs of this commit: the back walk is now on coarse faces only,
+which should win back the 1 ms the walk on every face cost (15367602, below). The success criterion on the cone's sim
+query in `bench` is not met: the ignored test `cone_query_cost` is a microbenchmark standing in, so either `bench`
+gets the measurement or the criterion is reworded (the owner's, a scope change).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -238,23 +240,39 @@ and the actors' fragment stage after the 27d3b392 figures below.
   | gpu-upload | 136..137 (mean 65) | 140..141 (mean 69) |
   | terrain-upload (cpu) | 392..395 (mean 208) | 360..363 (mean 197) |
 
-  The beam's own upload is the difference: gpu-upload no higher with a beam, terrain-upload's cpu mean 11 us (p99 about
-  32 us) higher, which holds the box copies, the beams' uniforms every frame and the light slots' work with them. That
-  is the figure the plan asked for; no span of its own was added, as the difference is that small and the beams'
-  uniforms are applied while drawing, where a span would time the draw's setup as much as them.
+  These are differences between two runs of aggregate upload spans (`gpu-upload`, `terrain-upload`), not the beam's own
+  upload cost: the spans hold the terrain's and the light slots' uploads with it, and neither holds the beams' uniforms,
+  which are applied while drawing, so that work is excluded. The beam's box copies show in them as at most a few
+  tens of us at p99. No span of the beam's own was added.
+- The both-sides walk measured (2026-12-12), `frame-beam` and `frame-beam-glow` of 15367602 on the reference machine,
+  logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-15367602/`, both exit 0 (that build walked the back side of
+  every face, coarse or not):
+
+  | p99 (us) | frame-beam | frame-beam-glow | (27d3b392 frame-beam) |
+  |---|---|---|---|
+  | gpu-terrain | 7424..7487 | 5120..5183 | 6464..6527 |
+  | gpu-actors | 1728..1743 | 1664..1679 | 1728..1743 |
+  | gpu-upload | 208..209 | 192..193 | 136..137 |
+  | terrain-upload (cpu) | 1104..1119 | 936..943 | 392..395 |
+
+  The back walk on every face cost about 1 ms of gpu-terrain p99, so the next build walks the back of coarse faces
+  only (the face's mesh level carried into the shader), and wants new runs. The upload spans moved with the runs
+  (frame-beam-glow's too), so their differences are the runs', not the beam's.
 - The coarse-face rule (2026-12-12): a coarse face stands for the cells on both sides and is as bright as the brightest
-  of them, so the oracle (`judge`) now demands the brighter level of the two open voxels, not the dimmer, and the
-  shader (`beam_light`) lights a face where the walk reaches the voxel in front or, failing that, the one behind.
-  Planted: the oracle back at the dimmer rule fails `a_settled_frame_is_judged_against_the_sims_light_found_afresh`
-  (a pixel drawn at the dimmer of the two voxels' levels, 7 beside 8, is judged darker, worst 1 level); at the brighter it
-  passes. `MorkLightCheck` gains `coarse` (judged pixels with an open voxel on both sides) and `coarse_beamed` (of
-  them, the ones a beam lights above the rest). `glow-beam-coarse` now sets `coarse_beyond_m` to `[0, 8]` (a distance
-  rounds up to 8 m chunks, so the earlier 1 and 2 m were both one chunk and went straight to the coarsest mesh): the
-  viewer's own chunk is fine, the ring round it level 1, the rest level 2; its viewpoints judge 650 and 27872 coarse-beamed
-  pixels, 0 darker, and `glow.sh` fails the run unless it judges some. A real scene did not fail with the shader walking
-  the front only (0 darker either way): the shadowed-front, lit-behind case is rare in a lit scene, so the oracle's
-  rule is proved by the unit test and the shader's by the run's 0 darker with the both-sides walk. The shader changed,
-  so the figures above are the build before it and want a new measured run.
+  of them. The sample carries the face's mesh level (`COARSE_SAMPLE`, 4, added to its brightness, as the actor's 2): the
+  oracle (`judge`) judges a coarse face by the brighter level of its two open voxels and counts it in `coarse` and
+  `coarse_beamed`, and a fine face by the voxel in front alone, as fine glass and lamps leave open voxels on both of
+  their sides too (a count of open voxels is no sign of a coarse face). The shader (`beam_light`) walks the back of a
+  coarse face only, each side's point with its own angle, range, fade and walk (`beam_at`), and takes the larger.
+  Tests: `a_settled_frame_is_judged_against_the_sims_light_found_afresh` (the oracle: 7 against 8 drawn on a coarse
+  face is darker; a fine face is no coarse one), failing with the oracle back at the dimmer rule; and, for the shader,
+  `a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front`, a transcription of `beam_light`
+  (`shader_beam_light`, tied to the source text by `the_shaders_light_is_the_copy_here`) over a one-voxel wall whose
+  face turned away from the eye has a shadowed front and a lit voxel behind it, and over 20,000 faces of the rocky
+  world, never darker than either side. It fails with the back side not read (a unit test, not a drawn scene: no drawn
+  scene was found that fails, as the case is rare in a lit scene). `glow-beam-coarse` sets `coarse_beyond_m` to `[0, 8]`
+  (a distance rounds up to 8 m chunks, so 1 and 2 m were both one chunk): its viewpoints judge 650 and 33,395
+  coarse-beamed pixels, 0 darker, and `glow.sh` fails the run unless it judges some. The shader changed.
 - Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
   and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
   job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk

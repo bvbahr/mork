@@ -77,6 +77,11 @@ fn world_opaque(v: VoxelPos) -> bool {
 }
 
 fn built(centre: VoxelPos) -> Vec<u32> {
+    built_of(centre, world_opaque)
+}
+
+/// A box centred on `centre` of the world where `opaque` says so.
+fn built_of(centre: VoxelPos, world_opaque: impl Fn(VoxelPos) -> bool) -> Vec<u32> {
     let table = test_shared().table();
     let stone = test_block("stone");
     let mut words = vec![0xdead_beef; BEAM_BOX_WORDS];
@@ -757,9 +762,136 @@ fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
     );
 }
 
+/// How far outside the cone's angle a beam fades, as `BEAM_EDGE_COSINE` says in client/src/beams.h.
+const SHADER_EDGE: f32 = 0.06;
+
+/// The shader's `beam_at` and `beam_light` (client/src/beams.h), on `shader_clear`: the level the shader
+/// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
+/// from the brighter of its two sides. The beam's frame is the points' own.
+fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p: [f32; 3], normal: [f32; 3]) -> f32 {
+    let at = |point: [f32; 3]| {
+        let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
+        let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+        let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
+        let short_of = apart * beam.cos_half_angle - along;
+        if apart >= beam.range || short_of > apart * SHADER_EDGE {
+            return 0.0;
+        }
+        let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
+        let level = f32::from(beam.level) * (1.0 - apart / beam.range) * fade;
+        if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }
+    };
+    let nudged: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] * (1.0 / 256.0));
+    let behind: [f32; 3] = std::array::from_fn(|k| p[k] - normal[k] * (1.0 / 256.0));
+    let level = at(nudged);
+    if coarse { level.max(at(behind)) } else { level }
+}
+
+/// The text of the shader's `BEAMS_GLSL_LIGHT`, which `shader_beam_light` transcribes.
+const SHADER_LIGHT_GLSL: &[&str] = &[
+    r#"const float BEAM_EDGE = " BEAM_EDGE_COSINE ";"#,
+    "float beam_at(int i, vec3 point) {",
+    "  vec3 to = point - beam_eye[i].xyz;",
+    "  float apart = length(to);",
+    "  float range = beam_colour[i].w;",
+    "  float short_of = apart * beam_look[i].w - dot(to, beam_look[i].xyz);",
+    "  if (apart >= range || short_of > apart * BEAM_EDGE) {",
+    "    return 0.0;",
+    "  }",
+    "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);",
+    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;",
+    "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;",
+    "}",
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {",
+    "  precise vec3 nudged = p + normal * (1.0 / 256.0);",
+    "  precise vec3 behind = p - normal * (1.0 / 256.0);",
+    "  float brightest = 0.0;",
+    "  for (int i = 0; i < beam_count.x; i++) {",
+    "    precise vec3 frame = vec3(beam_frame[i].xyz);",
+    "    float level = beam_at(i, nudged - frame);",
+    "    if (coarse) {",
+    "      level = max(level, beam_at(i, behind - frame));",
+    "    }",
+    "    if (level > 0.0) {",
+    "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);",
+    "      brightest = max(brightest, level);",
+    "    }",
+    "  }",
+    "  return brightest;",
+    "}",
+];
+
+#[test]
+fn the_shaders_light_is_the_copy_here() {
+    let from = BEAMS_H.find("#define BEAMS_GLSL_LIGHT").expect("the shader's light");
+    let to = BEAMS_H.find("typedef struct BeamLights").expect("the lights after it");
+    let held: Vec<String> = BEAMS_H[from..to]
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix('"'))
+        .map(|text| {
+            let text = text.trim_end_matches(|c: char| c == '\\' || c.is_whitespace());
+            text.strip_suffix("\\n\"").expect("a literal ends in a newline").to_string()
+        })
+        .collect();
+    for (n, (said, copy)) in held.iter().zip(SHADER_LIGHT_GLSL).enumerate() {
+        assert_eq!(said, copy, "line {n} of the shader's light in client/src/beams.h: change `shader_beam_light`");
+    }
+    assert_eq!(held.len(), SHADER_LIGHT_GLSL.len(), "the shader's light has another length in beams.h");
+    assert!(BEAMS_H.contains(&format!("#define BEAM_EDGE_COSINE \"{SHADER_EDGE}\"")), "the edge `SHADER_EDGE` names");
+}
+
+/// A coarse face is as bright as the brightest of the cells on both sides of it (`Mesher::mesh_coarse`),
+/// the shader's walk from each side judged by its own point, as the sim does: never darker than either
+/// side's light, where a fine face is as bright as the voxel in front of it.
+#[test]
+fn a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front() {
+    let centre = VoxelPos::new(8, 8, 8);
+    let frame = ChunkPos::new(0, 0, 0);
+    let lit = beam(WIDEST, frame, [8.5, 8.5, 8.5]);
+    // A wall of one voxel at z = 12, the face towards the eye at z = 12 and the far one at z = 13.
+    let words = built_of(centre, |v| v.z == 12);
+    let held = OpacityBox { words: &words, centre };
+    let origin = beam_box_origin(centre);
+    let orig = [origin.x, origin.y, origin.z];
+    let sim = |point: [f32; 3]| f32::from(held.light_at(&lit, point));
+    let nudge = 1.0 / 256.0;
+    let (near_face, far_face) = ([8.5, 8.5, 12.0], [8.5, 8.5, 13.0]);
+    // A face of the wall turned away from the eye, its front voxel the wall's: shadowed in front, the
+    // voxel behind it (the open one before the wall) lit.
+    let away = [0.0, 0.0, 1.0];
+    assert_eq!(sim([8.5, 8.5, 12.0 + nudge]), 0.0, "the wall's voxel is dark");
+    assert!(sim([8.5, 8.5, 12.0 - nudge]) > 0.0, "the voxel before it is lit");
+    assert_eq!(shader_beam_light(&words, orig, &lit, false, near_face, away), 0.0, "a fine face reads its front");
+    let coarse = shader_beam_light(&words, orig, &lit, true, near_face, away);
+    assert!(coarse >= sim([8.5, 8.5, 12.0 - nudge]), "a coarse face reads both sides: {coarse}");
+    // A face towards the eye is lit from the front either way; the far one is dark both ways.
+    let toward = [0.0, 0.0, -1.0];
+    assert!(shader_beam_light(&words, orig, &lit, false, near_face, toward) > 0.0);
+    assert_eq!(shader_beam_light(&words, orig, &lit, true, far_face, away), 0.0, "the wall hides what is behind it");
+    // Across the world's rocks, whatever the sides: never darker than either side, a fine face than its front.
+    let (world, mut tried) = (built(centre), 0);
+    let held = OpacityBox { words: &world, centre };
+    let mut next = 1u32;
+    let mut roll = || {
+        next = mix(i32::try_from(next % 1_000_000).expect("small"), 5, 11);
+        f32::from(u16::try_from(next % 65_536).expect("16 bits")) / 65_536.0
+    };
+    for _ in 0..20_000 {
+        let p: [f32; 3] = std::array::from_fn(|k| 8.5 + (roll() - 0.5) * if k == 2 { 36.0 } else { 20.0 });
+        let p = [p[0].round(), p[1].floor() + 0.5, p[2].floor() + 0.5];
+        let normal = [if roll() < 0.5 { 1.0 } else { -1.0 }, 0.0, 0.0];
+        let side = |sign: f32| held.light_at(&lit, [p[0] + sign * normal[0] * nudge, p[1], p[2]]);
+        let (front, behind) = (f32::from(side(1.0)), f32::from(side(-1.0)));
+        assert!(shader_beam_light(&world, orig, &lit, false, p, normal) >= front, "a fine face at {p:?}");
+        assert!(shader_beam_light(&world, orig, &lit, true, p, normal) >= front.max(behind), "a coarse face at {p:?}");
+        tried += u32::from((front - behind).abs() > 0.5);
+    }
+    assert!(tried > 100, "sides that differ were tried: {tried}");
+}
+
 /// What the sim's cone query costs, one flashlight over a scatter of solid voxels: the beam's own
-/// `light_at` per point through the world's voxel walk, and the same through a box built for it, in
-/// nanoseconds on this machine, and the bytes of one box. A local figure, unmeasured: the build
+/// `light_at` per point through the world's voxel walk, in nanoseconds on this machine, and the bytes of
+/// one box. A local figure, not the `bench` measurement, and not the walk through a box: the build
 /// host's, run by name: `cargo test --release -p mork-core --lib -- --ignored --nocapture cone_query_cost`.
 #[test]
 #[ignore = "a measurement, run by name"]

@@ -186,30 +186,39 @@ typedef struct BeamUniforms {
 #define BEAM_EDGE_COSINE "0.06"
 
 /* The beams' brightest level at `p`, in voxels from the camera's chunk's corner, nudged a 256th of a
-   voxel out of the face it lies on along `normal`, so that the walk ends in the voxel in front, and
-   where that fails a 256th in, for the voxel behind (a coarse face's other side); their
+   voxel out of the face it lies on along `normal`, so that the walk ends in the voxel in front, and for
+   a coarse face also a 256th in, for the voxel behind, the brighter of the two taken; their
    colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
    the picture is never darker where the walks agree; past the cone's angle it fades over BEAM_EDGE_COSINE
    to nothing. */
 #define BEAMS_GLSL_LIGHT                                                                                               \
     "const float BEAM_EDGE = " BEAM_EDGE_COSINE ";\n"                                                                  \
-    "float beam_light(vec3 p, vec3 normal, vec4 curve, inout vec3 tint, inout float most) {\n"                         \
+    /* Beam `i`'s level at `point`, relative to its frame, where its walk is clear; 0 elsewhere. */                   \
+    "float beam_at(int i, vec3 point) {\n"                                                                             \
+    "  vec3 to = point - beam_eye[i].xyz;\n"                                                                           \
+    "  float apart = length(to);\n"                                                                                    \
+    "  float range = beam_colour[i].w;\n"                                                                              \
+    "  float short_of = apart * beam_look[i].w - dot(to, beam_look[i].xyz);\n"                                         \
+    "  if (apart >= range || short_of > apart * BEAM_EDGE) {\n"                                                        \
+    "    return 0.0;\n"                                                                                                \
+    "  }\n"                                                                                                            \
+    "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);\n"                                   \
+    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                  \
+    "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;\n"                                                    \
+    "}\n"                                                                                                              \
+    /* A coarse face stands for the cells on both sides of it and is as bright as the brightest of     \
+       them: each side's point has its own angle, range and walk, and the face the larger. */                          \
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {\n"            \
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);\n"                                                            \
+    "  precise vec3 behind = p - normal * (1.0 / 256.0);\n"                                                            \
     "  float brightest = 0.0;\n"                                                                                       \
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
-    "    precise vec3 point = nudged - vec3(beam_frame[i].xyz);\n"                                                     \
-    "    vec3 to = point - beam_eye[i].xyz;\n"                                                                         \
-    "    float apart = length(to);\n"                                                                                  \
-    "    float range = beam_colour[i].w;\n"                                                                            \
-    "    float short_of = apart * beam_look[i].w - dot(to, beam_look[i].xyz);\n"                                       \
-    "    if (apart >= range || short_of > apart * BEAM_EDGE) {\n"                                                      \
-    "      continue;\n"                                                                                                \
+    "    precise vec3 frame = vec3(beam_frame[i].xyz);\n"                                                              \
+    "    float level = beam_at(i, nudged - frame);\n"                                                                  \
+    "    if (coarse) {\n"                                                                                              \
+    "      level = max(level, beam_at(i, behind - frame));\n"                                                          \
     "    }\n"                                                                                                          \
-    "    float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);\n"                                 \
-    "    float level = beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                \
-    /* A coarse face stands for the cells on both sides of it and is as bright as the brightest of   \
-       them, so it is lit if the beam reaches the voxel behind it too; a fine face's is solid. */                       \
-    "    if (level > 0.0 && (beam_clear(i, point) || (normal != vec3(0.0) && beam_clear(i, point - normal * (2.0 / 256.0))))) {\n" \
+    "    if (level > 0.0) {\n"                                                                                         \
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);\n"                                              \
     "      brightest = max(brightest, level);\n"                                                                       \
     "    }\n"                                                                                                          \

@@ -41,9 +41,25 @@ pub const EDGE_MARGIN: f64 = 0.01;
 /// is, so the check judges it at that point.
 pub const ACTOR_SAMPLE: f32 = 2.0;
 
+/// What terrain's fragment stage adds to its brightness where the face is meshed coarse: a coarse
+/// face is drawn from the brightest of the cells it stands for, so it is judged by the brightest.
+pub const COARSE_SAMPLE: f32 = 4.0;
+
+/// What a pixel shows, as the mark added to its brightness says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Surface {
+    /// A fine face of terrain, lit from the voxel in front of it.
+    Fine,
+    /// A face of terrain meshed coarse, lit from the brightest cell on either side.
+    Coarse,
+    /// A surface inside an actor's voxel.
+    Actor,
+}
+
 /// One pixel of a check run's picture: the brightest channel of the light its colour is built
 /// from, before the shading by facing, linear, under the frame's light curve, `ACTOR_SAMPLE` more
-/// for an actor's surface; and the point it shows, in metres from the eye.
+/// for an actor's surface and `COARSE_SAMPLE` more for a coarse face; and the point it shows, in
+/// metres from the eye.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightSample {
@@ -52,14 +68,29 @@ pub struct MorkLightSample {
 }
 
 impl MorkLightSample {
+    fn surface(&self) -> Surface {
+        if self.brightness >= COARSE_SAMPLE {
+            Surface::Coarse
+        } else if self.brightness >= ACTOR_SAMPLE {
+            Surface::Actor
+        } else {
+            Surface::Fine
+        }
+    }
+
     /// Whether the pixel shows an actor's surface.
     fn is_actor(&self) -> bool {
-        self.brightness >= ACTOR_SAMPLE
+        self.surface() == Surface::Actor
     }
 
     /// The light's brightness, 0 to 1, whatever surface it is on.
     fn light(&self) -> f32 {
-        if self.is_actor() { self.brightness - ACTOR_SAMPLE } else { self.brightness }
+        self.brightness
+            - match self.surface() {
+                Surface::Fine => 0.0,
+                Surface::Coarse => COARSE_SAMPLE,
+                Surface::Actor => ACTOR_SAMPLE,
+            }
     }
 }
 
@@ -90,8 +121,8 @@ pub struct MorkLightCheck {
     pub carried: u32,
     pub beamed: u32,
     pub actors: u32,
-    /// Of the judged, the pixels on a face with an open voxel on both sides, as a coarse face is, and
-    /// of those the ones a beam lights brighter than the rest.
+    /// Of the judged, the pixels on a face meshed coarse, and of those the ones a beam lights
+    /// brighter than the rest.
     pub coarse: u32,
     pub coarse_beamed: u32,
     /// Pixels too near a voxel's edge to say which voxel they show, or showing none that is open.
@@ -409,10 +440,10 @@ impl Replica {
 }
 
 /// Judges one pixel, `sample` seen from `eye`, against the sim's light where it is: on a voxel's
-/// side, the open voxel in front of it, or the brighter of two open ones, as a coarse face is drawn
-/// from the brightest of the cells on both sides (`Mesher::mesh_coarse`), so judged by the brighter of
-/// the two open voxels, each with the level the beams give it from its side; inside a voxel, as an actor's surface is, that voxel's. A side seen
-/// edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
+/// side, the open voxel in front of it, or, for a face meshed coarse, the brighter of the two open ones
+/// on either side, as it is drawn from the brightest of the cells on both sides (`Mesher::mesh_coarse`);
+/// each has the level the beams give it from its side. Inside a voxel, as an actor's surface is, that
+/// voxel's. A side seen edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
 /// rasterizer still gives it carry its corners' values extrapolated, its point and its light alike,
 /// anywhere along its line. `beam` is the levels the beams give the point from each side.
 fn judge(
@@ -439,8 +470,8 @@ fn judge(
         return;
     }
     let inside = point.map(|at| at.floor() as i32);
-    // Each voxel the point may show, with the level the beams give it: the walk to the point from the
-    // side the voxel is on.
+    // Each voxel the point may show, the one in front first, with the level the beams give it: the
+    // walk to the point from the side the voxel is on.
     let candidates: [Option<(VoxelPos, u8)>; 2] = match on.iter().position(|&on| on) {
         None => [Some((VoxelPos::new(inside[0], inside[1], inside[2]), beam[0])), None],
         Some(axis) => {
@@ -451,22 +482,25 @@ fn judge(
                 Some((VoxelPos::new(voxel[0], voxel[1], voxel[2]), beam))
             };
             // The eye's side of the plane is the one in front: below it when the point is seen going up.
-            let [below, above] = if sample.seen[axis] > 0.0 { beam } else { [beam[1], beam[0]] };
-            [side(plane - 1, below), side(plane, above)]
+            if sample.seen[axis] > 0.0 {
+                [side(plane - 1, beam[0]), side(plane, beam[1])]
+            } else {
+                [side(plane, beam[0]), side(plane - 1, beam[1])]
+            }
         }
     };
-    let open = candidates.map(|candidate| {
-        let (voxel, beam) = candidate?;
+    let coarse = sample.surface() == Surface::Coarse;
+    // A fine face is lit from the voxel in front of it alone; a coarse one is drawn from the brightest
+    // light that reaches the cells it stands for, so no darker than the brighter of the two sides.
+    let reads = if coarse { 2 } else { 1 };
+    let open = candidates.into_iter().take(reads).flatten().filter_map(|(voxel, beam)| {
         let v = check.volume.index_of(voxel)?;
         let (light, carried) = (check.volume.light(v), check.carried(voxel));
         let by_carried = carried > perceived(light, sky);
         let level = perceived_with(light, sky, carried);
         (!check.volume.opaque(v)).then(|| (level.max(beam), voxel, by_carried, beam > level))
     });
-    // A face with open voxels on both sides is a coarse face: it is drawn as bright as the brightest
-    // light that reaches the cells it stands for, so no darker than the brighter of these two.
-    let coarse = open.iter().flatten().count() == 2;
-    let Some((level, voxel, by_carried, by_beam)) = open.into_iter().flatten().max_by_key(|(level, ..)| *level) else {
+    let Some((level, voxel, by_carried, by_beam)) = open.max_by_key(|(level, ..)| *level) else {
         out.skipped += 1;
         return;
     };

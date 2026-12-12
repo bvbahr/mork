@@ -36,7 +36,7 @@ mod beams;
 mod check;
 mod lights;
 pub use beams::{BeamBox, BeamLight, BeamView};
-pub use check::{ACTOR_SAMPLE, BadSamples, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
+pub use check::{ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
 pub use lights::{Carried, LightSlotView, LitActor};
 
 use crate::actors::arena::{Arena, Full};
@@ -3014,14 +3014,15 @@ mod tests {
         let far = pixel(&drawn.eye, VoxelPos::new(beside.x + 64, beside.y, beside.z), 0.0);
         let sorted = judged(&mut check, &[on_side, on_edge, far]);
         assert_eq!((sorted.judged, sorted.skipped, sorted.outside, sorted.darker, sorted.actors), (1, 1, 1, 1, 0));
-        assert!((sorted.worst - 8.0).abs() < 0.01, "a side judged by the brighter of its two open voxels");
-        // As a coarse face is drawn from the brightest of the cells on both sides: drawn at the dimmer
+        assert!((sorted.worst - 8.0).abs() < 0.01, "a side judged by the voxel in front of it");
+        assert_eq!(sorted.coarse, 0, "a fine face is not a coarse one, though open voxels lie on both its sides");
+        // A face meshed coarse is drawn from the brightest of the cells on both sides: drawn at the dimmer
         // of the two voxels, level 7 beside the carrier's 8, it is darker than the sim; at the brighter it is not.
-        let mut at_dimmer = on_side;
-        at_dimmer.brightness = pixel(&drawn.eye, beside, 7.0).brightness;
-        let mut at_brighter = on_side;
-        at_brighter.brightness = pixel(&drawn.eye, beside, 8.0).brightness;
-        let dimmer = judged(&mut check, &[at_dimmer, at_brighter]);
+        let coarse_at = |level: f32| {
+            let drawn = pixel(&drawn.eye, beside, level);
+            MorkLightSample { brightness: drawn.brightness + COARSE_SAMPLE, ..on_side }
+        };
+        let dimmer = judged(&mut check, &[coarse_at(7.0), coarse_at(8.0)]);
         assert_eq!((dimmer.judged, dimmer.darker, dimmer.coarse), (2, 1, 2));
         assert!((dimmer.worst - 1.0).abs() < 0.01, "a level short: {}", dimmer.worst);
 
@@ -3142,6 +3143,8 @@ mod tests {
         assert!(refused(&[MorkLightSample { brightness: -0.1, ..good }]));
         assert!(refused(&[MorkLightSample { brightness: ACTOR_SAMPLE + 1.5, ..good }]));
         assert!(!refused(&[MorkLightSample { brightness: ACTOR_SAMPLE + 0.5, ..good }]), "an actor's surface");
+        assert!(refused(&[MorkLightSample { brightness: COARSE_SAMPLE + 1.5, ..good }]));
+        assert!(!refused(&[MorkLightSample { brightness: COARSE_SAMPLE + 0.5, ..good }]), "a coarse face");
         assert!(refused(&[MorkLightSample { brightness: f32::NAN, ..good }]));
         assert!(refused(&[MorkLightSample { seen: [f32::INFINITY, 0.0, 0.0], ..good }]));
         assert!(!refused(&[good]));

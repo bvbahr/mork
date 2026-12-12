@@ -4,7 +4,7 @@
 //! one colour that fit one grid are drawn as one (DESIGN part 3, "Merging"): the slot that draws
 //! them holds their merged grid and says which it draws, and the others are not live.
 
-use mork_core::replica::{ACTOR_SAMPLE, Replica};
+use mork_core::replica::{ACTOR_SAMPLE, COARSE_SAMPLE, Replica};
 use mork_core::session::LIGHT_SLOTS;
 use mork_core::world::light::{CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, POOLED_EDGES, POOLED_OFFSETS, pooled_side};
 
@@ -29,10 +29,13 @@ pub const MORK_POOLED_OFFSET_2: u32 = 27764;
 /// What an actor's fragment stage adds to the brightness it writes to the never-darker check's target,
 /// to mark a surface inside a voxel (`MorkLightSample`).
 pub const MORK_LIGHT_SAMPLE_ACTOR: u32 = 2;
+/// What terrain's fragment stage adds to it where the face is meshed coarse (`MorkLightSample`).
+pub const MORK_LIGHT_SAMPLE_COARSE: u32 = 4;
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // small constants, compared whole
 const _: () = {
     assert!(MORK_LIGHT_SAMPLE_ACTOR as f32 == ACTOR_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_COARSE as f32 == COARSE_SAMPLE);
     assert!(MORK_LIGHT_SLOTS == LIGHT_SLOTS);
     assert!(MORK_LIGHT_SLOTS as usize <= u64::BITS as usize, "a slot is a bit of the masks");
     assert!(MORK_CARRIED_GRID_SIDE as usize == CARRIED_GRID_SIDE);

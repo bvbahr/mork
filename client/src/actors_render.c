@@ -78,14 +78,14 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
     "  if (beam_count.x > 0) {\n"                                                                                      \
-    "    level = max(level, beam_light(p, vec3(0.0), curve, tint, most));\n"                                           \
+    "    level = max(level, beam_light(p, vec3(0.0), false, curve, tint, most));\n"                                           \
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                 \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
-    "  return fade(curve, fog, lit_checked(lit, seen, true), level, sky_light_level, length(seen));\n"                 \
+    "  return fade(curve, fog, lit_checked(lit, seen, CHECK_ACTOR), level, sky_light_level, length(seen));\n"                 \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */

@@ -235,12 +235,13 @@ static const char *const TERRAIN_FS =
     "  return brightest;\n"
     "}\n"
     "void main() {\n"
+    "  int coarse = int(v_block >> 16);\n"
     "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
     "  float most = 0.0;\n"
     "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
     "  if (beam_count.x > 0) {\n"
-    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), curve, tint, most));\n"
+    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), coarse > 0, curve, tint, most));\n"
     "  }\n"
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
@@ -259,7 +260,7 @@ static const char *const TERRAIN_FS =
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, false), level, v_light.x, length(v_seen)), 1.0);\n"
+    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */

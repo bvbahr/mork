@@ -187,9 +187,9 @@ by definition, so the 0 is a limit of the mechanism, not a value.
 
 **Content.** A new shared file, `items.json` (`core/src/content/items.rs#ItemsContent`):
 
-- `kinds`: a keyed map, `<content pack>:<name>` to `{ light: null | { shape, level, colour, cone } }`. `shape` is
-  `point` or `cone`; `level` is 1..=`MAX_LIGHT`; `colour` full-value as above; `cone` is `{ half_angle_degrees,
-  range_m }` (Part 4), present only for a cone.
+- `kinds`: a keyed map, `<content pack>:<name>` to `{ light: null | { shape, level, colour } }`. `shape` is `point`
+  or `{ cone: { half_angle_degrees, range_m } }` (Part 4); `level` is 1..=`MAX_LIGHT`; `colour` full-value as
+  above.
   Items are numbered by their rank among the names (D-KXNRJ3JUHPPXMNEZ), from 1, 0 being an empty slot, up to a
   bound of the mechanism (`MORK_MAX_ITEM_KINDS`, 255, a byte on the wire).
 - `kit_slots`: how many slots a kit has, 1..=`MAX_KIT_SLOTS` (9, one key each).
@@ -506,12 +506,14 @@ The C API (D-WAITJHUJJGGWCIPM):
 - `MorkResult mork_core_check_light(MorkCore *core, const MorkLightFrame *frame, const MorkLightSample *samples,
   uint32_t count, MorkLightCheck *out)`: `frame` holds the settle epoch and `clock_tick` of the view drawn. A null
   `core`, `frame` or `out`, a null `samples` with `count > 0`, `count` past the render target's pixels, a core
-  started without the check's storage, or any sample whose brightness is not finite or outside 0..=1 (a terrain
-  sample) or 2..=3 (an actor's, marked by 2 added to its brightness) or whose point
+  started without the check's storage, or any sample whose brightness is not finite or outside 0..=1 (a fine terrain
+  face), 2..=3 (an actor's surface, marked by 2 added to its brightness) or 4..=5 (a face meshed coarse, marked by 4)
+  or whose point
   is not finite or lies past the view distance from the camera's chunk is `MorkResult_BadArgument`; no session
   connected is `MorkResult_BadState`; either leaves `*out` untouched. On `MorkResult_Ok`, `*out` says whether
   the frame was settled, or that a carried light's box was not all held, and if it was judged, the counts (judged,
-  lit, carried, actors, skipped at an edge or seen edge-on, outside what is held), the worst shortfall and its voxel.
+  lit, carried, beamed, actors, coarse, coarse-beamed, skipped at an edge or seen edge-on, outside what is held,
+  darker than the sim), the worst shortfall and its voxel.
 - `mork_core_send_input` gains `const uint8_t *hand`, null for no choice; a slot past `kit_slots` is
   `MorkResult_BadArgument`.
 
@@ -674,8 +676,11 @@ the GPU check once it lands.
   `1 + ⌈√3 × 40⌉ + 3` = 74 voxels (the eye's offset within its voxel adds at most one crossing an axis), unmeasured; task
   6 measures it first on the reference machine, against the spike's measured shadow pass.
 - **Coarse terrain** under a beam or a light: a coarse face is as bright as the brightest light across the cells it
-  stands for (`mesh_coarse`'s rule): the pooled grids follow it, the shader walks to the voxel in front of a face and,
-  where that is shadowed, to the one behind, and the check demands the brighter of the two open voxels' levels. The
+  stands for (`mesh_coarse`'s rule): the pooled grids follow it, the shader of a coarse face (its mesh level, past 0)
+  walks to the voxel in front of it and to the one behind, each point with its own angle, range and walk, and takes the
+  larger, and the check, told a face is coarse by its sample's mark, demands the brighter of the two open voxels'
+  levels, a fine face being lit from the voxel in front alone (glass and lamps leave open voxels on both sides of a
+  fine face too). The
   GPU check covers it in `glow-beam-coarse`, which needs coarse-beamed pixels to pass.
 - **Fog in caves**: settled by task/cave-fog and task/fog-soften (D-UHPLHWSKSBGO7K5L). Short of the fog's
   last stretch (`view.json`'s `fog.to_sky`), fog fades a lit place toward the sky only as far as sky light reaches it,
