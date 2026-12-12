@@ -37,10 +37,51 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Owner chose accept-slower (beam-compromise sheet, 2026-12-12): every flashlight stays; prepare proposed higher terrain and whole-GPU limits for the many-beams scene, from fresh reference-machine runs, for the owner to approve. No limit changes until approved.
+Independent review of the [many-flashlight proposal](http://10.11.1.21:8765/_/s/q5raqernnc), then the lead's owner sheet. Keep walk-all and the current limits pending approval.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Proposed limits for `frame-beams` alone, reference machine, 2026-12-12
+
+[Proposal](http://10.11.1.21:8765/_/s/q5raqernnc) after the owner's accept-slower. Ordinary walk-all,
+`mise run deploy U-5DSCAMANDQYKV3QI frame-beams`, clean f7192b1ca3, 18:49:11–19:09:43 UTC. First eight
+valid visits, in order, exclusive lock, AMD VERDE, unsynced, no warm-up discarded or exposure filter. All
+listed below exited 0 with near-meshed. Attempt 2 lost the local console log to a full disk (exit 1, no
+stamp returned; excluded, replaced). Listed = published = beams in both p99 tails. Times in ms, upper
+bucket for percentiles except where a range is shown. N counts wall intervals, not GPU queries.
+
+| id | other CPU | listed | terrain p99 | GPU p99 | N | wall mean | wall p95 | wall p99 | wall max | >16.7 ms | >33.3 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.3% | 4 | 8.559 | 11.391 | 2339 | 8.799 | 12.927 | 15.999 | 96.368 | >0–1% | >0–1% |
+| 3 | 0.3% | 8 | 19.711 | 22.527 | 1687 | 12.242 | 21.759 | 24.831 | 122.673 | >5–50% | >0–1% |
+| 4 | 0.4% | 4 | 8.703 | 11.519 | 2363 | 8.621 | 12.543 | 15.359 | 97.614 | >0–1% | >0–1% |
+| 5 | 0.4% | 8 | 23.039 | 25.855 | 1691 | 12.208 | 22.527 | 27.647 | 104.048 | >5–50% | >0–1% |
+| 6 | 0.3% | 6 | 14.719 | 17.663 | 1876 | 10.803 | 16.383 | 19.967 | 112.940 | >1–5% | >0–1% |
+| 7 | 0.4% | 5 | 10.111 | 12.927 | 2150 | 9.573 | 14.079 | 16.640–16.895 | 82.092 | >0–5% | >0–1% |
+| 8 | 0.5% | 7 | 24.575 | 27.391 | 1722 | 11.976 | 23.551 | 28.415 | 92.593 | >5–50% | >0–1% |
+| 9 | 0.5% | 7 | 17.650 | 20.223 | 1665 | 12.279 | 19.711 | 22.783 | 101.171 | >5–50% | >0–1% |
+
+Wall shares bounded, not exact: deploy returns `frame-interval` summaries, not rows. Nearest rank
+(`core/src/metrics.rs#percentile_of`); e.g. median below and p95 above 16.7 means >5% and ≤50% over.
+All medians below, all maxima above 33.3. Visit 7's p99 straddles 16.7.
+
+Propose **24 ms terrain / 27 ms whole GPU p99**, each in ≥3 of 4 valid visits. Covers both eight-listed
+tails and earlier 23.807/26.623, allowing about 3 ms beyond terrain as seen in slow visits. Old 7/14:
+0/8 and 3/8. Proposed: both 4/4 then 3/4. Third-fastest 19.711/22.527 then 17.650/20.223, margins
+4.289/4.473 then 6.350/6.777 ms. GPU at 27 ms implies ~37 fps at that cost, not average or guaranteed
+display rate; terrain is included. Visit 8 exceeds by 0.575/0.391 ms. Terrain spans 8.559–24.575, GPU
+11.391–27.391; even seven listed differs by 6.925 ms terrain. Listing is not overlap. The visit includes
+warm-up and 232–367 zero-listed frames; no settled-only claim. Earlier first visits sometimes lacked
+`connect-to-near-meshed`; builders can prevent completion. Keep gate misses as diagnostics and replace.
+
+Scope: `DESIGN.md` “How it is measured” is a manual rule, not `scripts/frames.sh#frames_gates`.
+On approval amend the budget decision and round rule only for the exact run name from
+`scripts/frame-players.sh`, not shared `frame-eyes` content. For automation, `tools/harness/trials.json`
+has global `gpu.p99`, no terrain budget or beams scenario. Add separate `rounds["frame-beams"]` data
+(24000/27000 µs, 3 of 4), validated by `tools/harness/src/trial/plan.rs#Plan::parse`; read four valid
+same-name logs via `tools/harness/src/trial/logs.rs#Kpi::figure` for `gpu-terrain.p99` and `gpu.p99`,
+count independently. No global or single-visit scenario change. All other scenes keep 7/14.
+
 ### Engineering round: exact paired read, reference machine, 2026-12-12
 
 Clean 9d84777ee3, 17:59:59–18:09:59 UTC, [logs](http://10.11.1.21:8765/_/s/hd3qy46yqb), same deploy,
@@ -651,6 +692,7 @@ divergence, establish savings or budget compliance, explain earlier p99 scatter 
 happens with eight overlapping beams. The instrumented split need not match ordinary frames.
 
 ## Harvest
+- [ ] perf: eight fresh `frame-beams` visits; 24/27 ms proposed only, owner approval outstanding. Spread, loading and missing near-meshed risk remain. No change to limits, renderer or gameplay.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
@@ -774,3 +816,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 paired read matched replay but failed both budgets; removed after eight valid runs. Engineering round complete, no change to gameplay or limits.
 - 2026-12-12 Bounded round done (1365c624..0334fa1f): no credible fit; paired reads trial 0/4, removed. Compromise sheet raised.
 - 2026-12-12 owner: accept-slower for many flashlights; limits for that scene to be proposed, then approved.
+- 2026-12-12 eight valid ordinary visits at f7192b1ca3, one incomplete deploy replaced; proposed 24/27 ms only for `frame-beams`, pending independent review and owner sheet.
