@@ -9,3 +9,5 @@ Review 29's fixer left two drifts outside its scope: night PLAN still names rob1
 
 ## Notes
 From review 29 (.work/milestone/U-BGHIMD6A7ESFRYR4-shared-world/review-overarching-2026-12-10g.md). Small records-only fix; fold into the night slice's next pass.
+
+U-5DSCAMANDQYKV3QI corrected the box size, buffers, job inputs and cone shape in DESIGN. Check the remaining tables against the published beam pose and box lifetime, rather than copying the old estimates forward.

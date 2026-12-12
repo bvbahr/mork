@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Hand the final review fixes, evidence and Harvest to the lead for verification and finalize.
+Ready for the lead to merge and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -780,48 +780,48 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 
 ## Harvest
 - [x] decision: beam-limits recorded in D-CBCY4M2MH23FPM7A; revisit on traversal, coarse workload or reference machine changes.
-- [ ] perf: owner approved the `frame-beams` exception on eight fresh visits. Spread, loading and missing near-meshed risk remain. No renderer or gameplay change.
+- [x] perf: owner approved the `frame-beams` exception on eight fresh visits. Spread, loading and missing near-meshed risk remain. No renderer or gameplay change.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: on the reference machine a per-pixel voxel walk of a flashlight's cone (20 m, one storage read a voxel)
+- [x] learning: L-PHS43FAQOWGSQ7D2 — on the reference machine a per-pixel voxel walk of a flashlight's cone (20 m, one storage read a voxel)
   costs terrain about 3.3 to 3.6 ms at p99 for one beam covering much of the view and about 4 ms a beam with seven:
   three times the spike's shadow pass for the whole view, so a plain per-pixel walk does not fit beside terrain.
-- [ ] learning: on real boxes with a coarse level a bit a 4-voxel block the walk still costs terrain 2.2 to 2.4 ms at
+- [x] learning: L-PHS43FAQOWGSQ7D2 — on real boxes with a coarse level a bit a 4-voxel block the walk still costs terrain 2.2 to 2.4 ms at
   p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it, so the cost
   does not follow those two settings; where in the walk it goes is not measured. The beam's light without the walk
   costs about 0.7 ms.
 - [x] perf: removed the count probe, including its fixed state and extra 96 KiB of shader source capacity.
   The diagnostic's timings cannot establish a saving.
-- [ ] learning: moving the coarse boundary to 8 m gave many more coarse fragments but no coarse walks in either
+- [x] learning: L-6QFB4PLKSGGFDO3W — moving the coarse boundary to 8 m gave many more coarse fragments but no coarse walks in either
   count run. A coarse-distance setting alone does not demonstrate coverage of the two-side path.
-- [ ] learning: comparing replays of a single GPU frame holds poses and streaming fixed; separate visits do not.
+- [x] learning: L-6QFB4PLKSGGFDO3W — comparing replays of a single GPU frame holds poses and streaming fixed; separate visits do not.
   For timings, compare ordinary published/listed distributions and both tails; publication does not prove a walk.
-- [ ] perf: interleaved remote-clear with ordinary walk-all on `frame-beams`; removing remote walks cut
+- [x] perf: interleaved remote-clear with ordinary walk-all on `frame-beams`; removing remote walks cut
   terrain p99 from 15.999–20.223 to 6.591–6.956 ms across builds, leaving little room for real visibility.
   No exact replacement built or priced. The engineering round below separates candidate and baseline costs.
-- [ ] perf: split `frame-beams` with four valid runs each. Median terrain p99 3.359 ms without beams, 5.023
+- [x] perf: split `frame-beams` with four valid runs each. Median terrain p99 3.359 ms without beams, 5.023
   with candidates, 7.294 with own walk too, 21.887 with every walk; walk-all misses both budgets in 4/4
   in the split against the original limits. Exact paired reads removed (0/4 both). No new saving; owner accepted slower tails.
-- [ ] learning: removing every remote wall test left terrain within budget 4/4 in one round but only 1/4
+- [x] learning: L-PHS43FAQOWGSQ7D2 — removing every remote wall test left terrain within budget 4/4 in one round but only 1/4
   in another. No reliable allowance for lookup and fallback follows from an invalid picture or listed counts.
-- [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
+- [x] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
   cases still fail both shares; the skip also lost the own-beam terrain pass. Coarse-walk cost and the earlier
   near-meshed misses remain open; no CPU cull built, no isolated selection or per-walk cost inferred.
-- [ ] learning: on radeonsi even the one-beam workload paid 1.797 ms more terrain mean with the selector.
+- [x] learning: L-VCKWO74LT757ZCNY — on radeonsi even the one-beam workload paid 1.797 ms more terrain mean with the selector.
   A dynamically indexed per-fragment array (31 strength pairs) can raise register pressure or spill even when
   no ranking is useful. Neither registers nor scratch were measured; extra instructions and control flow also
   changed. Counted skippable walks alone do not predict a speedup.
-- [ ] learning: the eight-seat workload is not shader capacity (31 slots), and even an eight-seat run can have
+- [x] learning: L-6QFB4PLKSGGFDO3W — the eight-seat workload is not shader capacity (31 slots), and even an eight-seat run can have
   no eight-beam draws. Published/listed counts do not measure overlap or per-fragment walks.
-- [ ] perf: measured the walk on real boxes at one and eight listed beams, isolated CPU/GPU box transfers
+- [x] perf: measured the walk on real boxes at one and eight listed beams, isolated CPU/GPU box transfers
   over whole visits, storage and upload bytes, box build and cone query and ordinary eight-seat tails.
   No attribution gap remains. Did not extrapolate simultaneous eight-box transfer time or infer marginal
   costs from overlapping beams; visit variability remains in the backlog below.
-- [ ] learning: on the reference machine the two walks and the front-only build are not told apart on the own beam: the
+- [x] learning: L-6QFB4PLKSGGFDO3W — on the reference machine the two walks and the front-only build are not told apart on the own beam: the
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
   after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
   is rejected first), so they compare two shader variants; compare builds only within one interleaved round.
@@ -831,7 +831,7 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   the beam's coarse faces, which only a boundary within about 20 m of a carrier reaches. The distance is named in
   D-CBCY4M2MH23FPM7A (every budget measured at the 128 m by 48 m view distance, far terrain coarsened) and
   D-ZNEPML7YU2PGJMU4 (`coarse_beyond_m`); a change of it is an owner's call on those.
-- [ ] backlog: the eight-flashlight frame (`frame-beams`) varies from 9 to 25 ms of terrain p99 between runs of one
+- [x] backlog: B-ZUUK5KMW4SSQJQCZ — the eight-flashlight frame (`frame-beams`) varies from 9 to 25 ms of terrain p99 between runs of one
   build and fails its near-meshed gate in two of four: step 1 counted publication, listing and coarse walks;
   investigate the mark misses and remaining timing scatter separately from the approved exception.
 - [x] decision: the never-darker check's coarse-face rule: done 2026-12-12 on the owner's beam-round answers.
@@ -839,24 +839,24 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   voxel (`judge`, `core/src/replica/check.rs`), and D-ZS43UVPNS5JBWJAV that every beam is occluded by a per-pixel walk
   with no shadow pass (the shader walks a coarse face's two sides, the brighter taken). Two walks for the own beam
   were ruled too.
-- [ ] backlog: a shot showing an actor lit by the beam, not just the check's count.
-- [ ] backlog: the GLSL walk against the sim's beyond equal times: it compares with `<` and `==` where `Walk::earlier`
+- [x] backlog: B-FST7PR3MD2DA3O2S — a shot showing an actor lit by the beam, not just the check's count.
+- [x] backlog: B-MYNFBMIFAARMAJCS — the GLSL walk against the sim's beyond equal times: it compares with `<` and `==` where `Walk::earlier`
   uses `total_cmp` (NaN and signed zero differ), GLSL's division is not bound to round correctly and a GPU may fuse
   what the copy in `cone/tests.rs` does not, and a point on an inner edge is nudged along its normal only, where
   `carried_light` nudges both ways; the copy settles equal times in `f32`, a GPU shot against the sim's lit voxels
   would settle the rest.
-- [ ] learning: a `printf | grep -q` under `pipefail` fails when grep exits at its first match while printf is still
+- [x] learning: L-XWVFCA7F3VPDMFXR — a `printf | grep -q` under `pipefail` fails when grep exits at its first match while printf is still
   writing, so a check that is true can answer false on a loaded host; test a list with a here-string.
-- [ ] backlog: a `LitActor`'s beam is not checked as its other fields are (level, range against
+- [x] backlog: B-DICIGF57OE64DZ7X — a `LitActor`'s beam is not checked as its other fields are (level, range against
   `MAX_CONE_RANGE_VOXELS`, a finite eye and look, the eye voxel equal to `eye`), though the box's size and the walk
   staying in its box rest on them.
-- [ ] backlog: tests not yet written: put away and wielded again while a job is out, slot reuse with a cone job out, `mork_core_beams` and `MorkBeam`'s layout in
-  `capi/tests/c_api.rs`.
-- [ ] backlog: cleanups from the review: one slot mirror for `beams.c` and `carried.c`; the two-way dependency between
+- [x] backlog: B-QAZ3Z3VGDLT6MFM5 — slot reuse with a cone job out, `mork_core_beams` and `MorkBeam`'s layout in
+  `capi/tests/c_api.rs`. No backlog for putting away and re-wielding while a job is out or scheduling the own beam first: b364edf0 tests both.
+- [x] backlog: B-VH2I2MFFNR4SD5YT and B-HNIR3OZ6MEFIRBP4 — cleanups from the review: one slot mirror for `beams.c` and `carried.c`; the two-way dependency between
   them (`carried_upload` uploads beams, the beams' GLSL uses `carried_tint` and `carried_eye`); `BeamLights` keeping
   whole `MorkBeam`s with pointers past the pump; the third stringify pair; cone jobs folded into the light jobs'
   counters and time; a box for a beam put away counted as orphaned; DESIGN part 4 beside the code now in its box size,
-  buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
+  buffers and job inputs (cone shape updated; check the pose in the tables).
 
 ## Log
 - 2026-12-12 CI 49018610084 green on ef328460; isolated the box upload and paired one/eight-beam GPU
@@ -918,3 +918,12 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 final review: discard withdrawn requests, prioritize the own beam, add own/coarse evidence,
   retire the count probe and self-comparison, and refuse zero GPU limits.
 - 2026-12-12 b364edf0 passed all three CI jobs (49022812562); no change to GPU traversal or the approved limits.
+- 2026-12-12 phase execute → finalize
+- 2026-12-12 verified all seven criteria against Evidence:
+  - Measured first: two night rounds at 0/1/7 beams missed the ordinary share; the owner saw the miss before real boxes were built.
+  - Cone: 17 world cases passed, plus replica turns, motion within and across voxels, chunk crossing and late delivery.
+  - Inputs: pending chunk and column tops, pinned release and streaming replacements under outstanding jobs passed.
+  - Visibility: `every_client_sees_a_change_of_hand` passed with `the_flashlight_wielded_is_seen_by_every_client`.
+  - Never darker: both views of all four own/watched, near/coarse sets passed with zero darker pixels, including coarse hits.
+  - CI 49022812562 passed linux, windows and windows-run on the final fixes b364edf0.
+  - Perf: paired occlusion means 1.339/0.794 ms per listed beam at one/eight; box bytes, transfers and cone query bench recorded above. Both ordinary four-visit rounds met the owner's frame-beams limits. Handed off to slice/night.
