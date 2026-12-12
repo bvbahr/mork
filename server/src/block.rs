@@ -39,7 +39,6 @@ impl MobSpawns {
         room * size_of::<MobSpawn>()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // read by the server's start-up spawner in the server half of task 1
     pub(crate) fn as_slice(&self) -> &[MobSpawn] {
         &self.slots[..self.count]
     }
@@ -63,7 +62,6 @@ pub(crate) struct Shared {
     /// `ContentWant` is answered with: a clone shares it, so no connection copies it.
     pub(crate) payload: Bytes,
     /// Resolved mob spawns from content, sized from the mobs' room.
-    #[cfg_attr(not(test), allow(dead_code))] // read by the server's start-up spawner in the server half of task 1
     pub(crate) mob_spawns: MobSpawns,
     /// Where edits and reads of the edited chunks wait for the sim.
     pub(crate) desk: Desk,
@@ -156,11 +154,10 @@ impl Block {
     /// `spawns` kept in it.
     pub(crate) fn allocate(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn]) -> Self {
         let content = &options.content;
-        Self {
-            shared: Arc::new(Shared::new(options, payload, spawns)),
-            sim: Sim::new(content, options.blocks, options.worldgen, options.spawn_kit),
-            workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect(),
-        }
+        let shared = Arc::new(Shared::new(options, payload, spawns));
+        let mut sim = Sim::new(content, options.blocks, options.worldgen, options.spawn_kit);
+        sim.spawn_content_mobs(&shared);
+        Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() }
     }
 
     /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots and a

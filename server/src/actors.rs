@@ -9,11 +9,13 @@ use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
 use mork_core::movement::{ActorState, MorkMovementMode, reach_columns, stand};
 use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild, MAX_ACTORS};
-use mork_core::world::VoxelPos;
 use mork_core::world::block::MorkBlockTable;
-use mork_core::world::coords::MAX_Y;
+use mork_core::world::coords::{MAX_Y, SHIFT};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
 use mork_core::world::store::ChunkStore;
+use mork_core::world::{ChunkPos, VoxelPos};
+
+use crate::mobs::yaw_from_radians;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Actor {
@@ -107,6 +109,99 @@ impl ActorTable {
     }
 }
 
+/// What `spawn_state_at` searched while looking for ground with headroom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchTally {
+    /// Candidate `(x, z)` columns passed to `stand`.
+    pub places_tried: u32,
+    /// Column scans (`topmost_below_seeded`) performed while descending under overhangs.
+    pub steps: u32,
+    /// Voxel solidity reads made across column scans and headroom checks.
+    pub voxels_read: u32,
+    /// Distinct voxel columns in the window searched all the way down to their terrain seed top.
+    pub columns_to_seed_top: u32,
+}
+
+/// Stands an actor of `habitus` at `(x, z)` searching up to `search` columns either side along x,
+/// returning its state (if room was found) and the search tally.
+pub(crate) fn spawn_state_at(
+    x: i32,
+    z: i32,
+    search: i32,
+    habitus: &MorkHabitus,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> (Option<ActorState>, SearchTally) {
+    let reach = reach_columns(habitus);
+    let (west, east) = (x.saturating_sub(search + reach), x.saturating_add(search + reach));
+    let (north, south) = (z.saturating_sub(reach), z.saturating_add(reach));
+    for cx in (west >> SHIFT)..=(east >> SHIFT) {
+        for cz in (north >> SHIFT)..=(south >> SHIFT) {
+            if !ChunkPos::new(cx, 0, cz).in_world() {
+                return (None, SearchTally::default());
+            }
+        }
+    }
+    let width = 2 * (search + reach) + 1;
+    let solid = |block| table.solid(block);
+    let mut columns = [None::<Searched>; WINDOW];
+    let mut tally = SearchTally::default();
+    let voxels_read = std::cell::Cell::new(0u32);
+    let mut state = None;
+    for along in iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
+        tally.places_tried += 1;
+        let mut top = |cx: i32, cz: i32, below: i32| {
+            let slot = usize::try_from((cz - north) * width + cx - west).expect("a covered column is in the window");
+            let column = columns[slot].get_or_insert_with(|| Searched {
+                seed_top: world.seed_top(cx, cz, solid),
+                below: i32::MIN,
+                found: NO_TOP,
+                reached_seed_top: false,
+            });
+            if !(below <= column.below && column.found < below) {
+                tally.steps += 1;
+                let count_solid = |block| {
+                    voxels_read.set(voxels_read.get() + 1);
+                    solid(block)
+                };
+                column.found = world.topmost_below_seeded(VoxelPos::new(cx, below, cz), column.seed_top, count_solid);
+                column.below = below;
+                if column.found <= column.seed_top && !column.reached_seed_top {
+                    column.reached_seed_top = true;
+                    tally.columns_to_seed_top += 1;
+                }
+            }
+            if below < MAX_Y && column.found < column.seed_top { NO_TOP } else { column.found }
+        };
+        let mut solid_at = |cx, cy, cz| {
+            voxels_read.set(voxels_read.get() + 1);
+            solid(world.block(VoxelPos::new(cx, cy, cz)))
+        };
+        if let Some(found) = stand(habitus, x + along, z, &mut top, &mut solid_at) {
+            state = Some(found);
+            break;
+        }
+    }
+    tally.voxels_read = voxels_read.get();
+    (state, tally)
+}
+
+/// Stands a mob of `habitus` at `(x, z)` facing `heading_deg`, searching the full spacing-0 window.
+pub(crate) fn spawn_mob_state(
+    x: i32,
+    z: i32,
+    heading_deg: f32,
+    habitus: &MorkHabitus,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> (Option<ActorState>, SearchTally) {
+    let (mut state, tally) = spawn_state_at(x, z, search_columns(0, habitus), habitus, world, table);
+    if let Some(ref mut s) = state {
+        s.yaw = yaw_from_radians(heading_deg.to_radians());
+    }
+    (state, tally)
+}
+
 /// Where a new player of `seat`, an actor of `habitus`, stands: in the seat's spawn column, on the
 /// highest voxel there that `table` says is solid, as `world` has it now, its buildings and edits
 /// included, with room over it for the player's box inside the world. Where only what was built
@@ -126,37 +221,8 @@ pub(crate) fn spawn_state(
 ) -> Option<ActorState> {
     let seat = i32::try_from(seat).expect("content bounds the seats");
     let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
-    let (reach, search) = (reach_columns(habitus), search_columns(players.spawn_spacing_voxels, habitus));
-    // The voxel columns the boxes of every column searched cover, along x from `west` and along z
-    // from `north`: content bounds the box (a test holds its reach to `MAX_BODY_VOXELS`) and so
-    // the search, which keeps them within `WINDOW`.
-    let (west, north, width) = (x - search - reach, z - reach, 2 * (search + reach) + 1);
-    let solid = |block| table.solid(block);
-    // `stand` may search a column again and again, lower each time, under what stood in the way,
-    // and the columns searched share columns, so each column's seed top is found once, and its last
-    // find answers a search from lower down that it is still under: a search down a pillar reads
-    // each voxel of it once for each column searched, not those of the columns beside it again.
-    let mut columns = [None::<Searched>; WINDOW];
-    let mut top = |x: i32, z: i32, below| {
-        let slot = usize::try_from((z - north) * width + x - west).expect("a covered column is in the window");
-        let column = columns[slot].get_or_insert_with(|| Searched {
-            seed_top: world.seed_top(x, z, solid),
-            below: i32::MIN,
-            found: NO_TOP,
-        });
-        if !(below <= column.below && column.found < below) {
-            column.found = world.topmost_below_seeded(VoxelPos::new(x, below, z), column.seed_top, solid);
-            column.below = below;
-        }
-        // Searched again under what stood in the way, a column has no ground for the player below
-        // what the terrain seed made of it: a cave under it is no spawn, and the search past what
-        // was built over the ground ends there.
-        if below < MAX_Y && column.found < column.seed_top { NO_TOP } else { column.found }
-    };
-    let mut solid_at = |x, y, z| solid(world.block(VoxelPos::new(x, y, z)));
-    iter::once(0)
-        .chain((1..=search).flat_map(|along| [along, -along]))
-        .find_map(|along| stand(habitus, x + along, z, &mut top, &mut solid_at))
+    let search = search_columns(players.spawn_spacing_voxels, habitus);
+    spawn_state_at(x, z, search, habitus, world, table).0
 }
 
 /// How many voxel columns either side of a seat's own its spawn may stand in, when its own has no
@@ -175,13 +241,14 @@ pub(crate) fn search_columns(spacing_voxels: i32, habitus: &MorkHabitus) -> i32 
 /// along x and `MAX_BODY_VOXELS` along z.
 const WINDOW: usize = 3 * MAX_BODY_VOXELS * MAX_BODY_VOXELS;
 
-/// What `spawn_state` found of one voxel column: the terrain seed's top of it, and the highest
+/// What `spawn_state_at` found of one voxel column: the terrain seed's top of it, and the highest
 /// solid voxel below `below`, its last search.
 #[derive(Clone, Copy)]
 struct Searched {
     seed_top: i32,
     below: i32,
     found: i32,
+    reached_seed_top: bool,
 }
 
 /// The actors one client is told of: those within its interest, the nearest first when more than a
@@ -550,6 +617,70 @@ mod tests {
                 .all(|column| (feet - 12..feet).all(|y| solid(column, y)));
             assert!(on_ground, "column {x} stands on a floating rock at {feet}");
         }
+    }
+
+    #[test]
+    fn search_fixture_tries_every_place_reads_to_seed_top_and_stands_at_last_place_when_opened() {
+        let options = test_options(|_| {});
+        let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let habitus = options.habitus_table.of(kind).expect("habitus");
+        let table = test_shared().table();
+        let seed = options.content.world.terrain_seed;
+        let (x, z) = (options.content.players.spawn_x + 40, options.content.players.spawn_z);
+        let reach = reach_columns(habitus);
+        let search = search_columns(0, habitus);
+        #[allow(clippy::cast_possible_truncation)]
+        let tall = (habitus.height / mork_core::world::coords::VOXEL_METRES).ceil().max(1.0) as i32;
+        let stone = test_block("stone");
+        let air = mork_core::world::block::AIR;
+
+        // Every voxel column of the search window carries solid layers from MAX_Y - 1 down to its
+        // seed top, spaced by `tall` so no gap leaves `tall` voxels of headroom.
+        let mut world = ChunkStore::new(seed, *test_worldgen(), table.kinds, 4096);
+        for cz in (z - reach)..=(z + reach) {
+            for cx in (x - search - reach)..=(x + search + reach) {
+                let st = world.seed_top(cx, cz, |b| table.solid(b));
+                let mut y = MAX_Y - 1;
+                while y > st {
+                    let at = VoxelPos::new(cx, y, cz);
+                    world
+                        .edit(at, stone, |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
+                        .expect("fixture edit fits in store");
+                    y -= tall;
+                }
+            }
+        }
+
+        let (found, tally) = spawn_mob_state(x, z, 0.0, habitus, &world, &table);
+        let expected_places = u32::try_from(2 * search + 1).expect("positive");
+        let expected_columns = u32::try_from((2 * (search + reach) + 1) * (2 * reach + 1)).expect("positive");
+        assert_eq!(found, None, "fixture leaves no headroom anywhere in the window");
+        assert_eq!(tally.places_tried, expected_places, "every place of the window tried");
+        assert_eq!(tally.columns_to_seed_top, expected_columns, "every column read down to its seed top");
+        assert!(tally.steps >= expected_columns * 100, "descended layer by layer: {tally:?}");
+        assert!(tally.voxels_read > tally.steps);
+
+        // Open headroom at the window's last place (`x - search, z`) just above its ground only.
+        let last_x = x - search;
+        let last_ground = covered(habitus, last_x, z)
+            .map(|(cx, cz)| world.seed_top(cx, cz, |b| table.solid(b)))
+            .max()
+            .expect("covered");
+        for (cx, cz) in covered(habitus, last_x, z) {
+            for dy in 1..=tall {
+                let at = VoxelPos::new(cx, last_ground + dy, cz);
+                if table.solid(world.block(at)) {
+                    world
+                        .edit(at, air, |blocks| *blocks = *generated_chunk(test_worldgen(), seed, at.chunk()))
+                        .expect("clear headroom");
+                }
+            }
+        }
+        let (opened, opened_tally) = spawn_mob_state(x, z, 0.0, habitus, &world, &table);
+        let stood = opened.expect("room opened at the window's last place");
+        let [sx, sy, sz] = stood.position.voxel();
+        assert_eq!((sx, sy, sz), (last_x, last_ground + 1, z));
+        assert_eq!(opened_tally.places_tried, expected_places, "tried every earlier place before standing at the last");
     }
 
     /// For the owner: where the shipped world's first seats stand against the seed's surface.

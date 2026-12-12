@@ -23,6 +23,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::block::{Block, Shared};
+use crate::desk::{ActorHandle, DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
 use crate::generation::{self, Workshop};
 use crate::lane::Lane;
 use crate::session::serve_session;
@@ -170,6 +171,21 @@ impl Server {
     /// The state the server holds a column's heights in: untouched while no edit has changed one.
     pub fn column_state(&self, column: ColumnPos) -> ColumnState {
         self.shared.desk.column_state(column)
+    }
+
+    /// Spawns a hunting mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.
+    pub fn spawn_mob(&self, kind: u8, x: i32, z: i32, heading_deg: f32) -> Result<SpawnedMob, SpawnMobError> {
+        self.shared.desk.spawn_mob(kind, x, z, heading_deg)
+    }
+
+    /// Removes the mob at `(id, incarnation)`, at the sim's next tick.
+    pub fn despawn_mob(&self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
+        self.shared.desk.despawn_mob(id, incarnation)
+    }
+
+    /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
+    pub fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
+        self.shared.desk.perception(mob, target)
     }
 
     /// Makes Ctrl-C stop the server.

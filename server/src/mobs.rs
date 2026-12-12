@@ -33,14 +33,12 @@ pub(crate) struct Mob {
 }
 
 impl Mob {
-    #[cfg_attr(not(test), allow(dead_code))] // used by Sim::spawn_mob in commit 5b
     pub(crate) fn new(sight: KindSight, give_up_s: f32, tick_hz: u32) -> Self {
         Self { sight, give_up_ticks: give_up_ticks(give_up_s, tick_hz), target: None }
     }
 }
 
 /// Converts a kind's `give_up_s` to ticks at `tick_hz`, at least one tick.
-#[cfg_attr(not(test), allow(dead_code))] // used by Mob::new in commit 5b
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
 pub(crate) fn give_up_ticks(give_up_s: f32, tick_hz: u32) -> u64 {
     (give_up_s * tick_hz as f32).round().max(1.0) as u64
@@ -74,7 +72,6 @@ pub(crate) fn steer_towards(
 pub(crate) struct Mobs {
     slots: Box<[Option<Mob>]>,
     count: usize,
-    #[cfg_attr(not(test), allow(dead_code))] // checked by Sim::spawn_mob in commit 5b
     room: usize,
 }
 
@@ -87,7 +84,6 @@ impl Mobs {
         actors * size_of::<Option<Mob>>()
     }
 
-    #[allow(dead_code)] // used by Sim::spawn_mob in commit 5b
     pub(crate) fn has_room(&self) -> bool {
         self.count < self.room
     }
@@ -96,7 +92,6 @@ impl Mobs {
         self.count
     }
 
-    #[allow(dead_code)] // used by Sim::spawn_mob in commit 5b
     pub(crate) fn insert(&mut self, actor: u16, mob: Mob) {
         let slot = &mut self.slots[usize::from(actor)];
         assert!(self.count < self.room, "mob room exceeded");
@@ -105,7 +100,6 @@ impl Mobs {
         self.count += 1;
     }
 
-    #[allow(dead_code)] // used by Sim::despawn_mob in commit 5b
     pub(crate) fn remove(&mut self, actor: u16) -> bool {
         let Some(slot) = self.slots.get_mut(usize::from(actor)) else {
             return false;
@@ -118,7 +112,6 @@ impl Mobs {
         }
     }
 
-    #[allow(dead_code)] // used by Sim::despawn_mob and perception in commit 5b
     pub(crate) fn is_mob(&self, actor: u16) -> bool {
         self.slots.get(usize::from(actor)).is_some_and(Option::is_some)
     }
@@ -207,7 +200,6 @@ impl Verdicts {
         self.entries[index] = VerdictEntry { tick, viewer_incarnation, target_incarnation, verdict, lit_voxels };
     }
 
-    #[allow(dead_code)] // used by Sim::perception in commit 5b
     pub(crate) fn get(&self, viewer: u16, target: u16) -> VerdictEntry {
         let index = usize::from(viewer) * self.stride + usize::from(target);
         self.entries[index]

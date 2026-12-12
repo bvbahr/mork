@@ -7,15 +7,75 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::world::block::MorkBlockId;
+use mork_core::world::perception::Verdict;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+
+use crate::actors::SearchTally;
+
+/// An actor's slot id and incarnation, identifying one occupant of the slot across reuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActorHandle {
+    pub id: u16,
+    pub incarnation: u8,
+}
+
+/// The handle of a mob spawned through the desk, together with the search tally of standing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpawnedMob {
+    pub handle: ActorHandle,
+    pub tally: SearchTally,
+}
+
+/// Why a desk request to spawn a mob was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnMobError {
+    /// The kind number is not one of the loaded actor kinds.
+    UnknownKind,
+    /// The kind has no `hunt` mechanism.
+    NotAHunter,
+    /// The mobs' room (`capacity.actors - capacity.players`) is full.
+    NoRoom,
+    /// No place to stand within the stand search, or a column outside the world.
+    NoPlace(SearchTally),
+}
+
+/// Why a desk request to remove a mob was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DespawnMobError {
+    /// The id is out of range or the slot is free.
+    NotFound,
+    /// The slot holds a player's actor rather than a mob.
+    NotAMob,
+    /// The slot holds a mob of a different incarnation.
+    StaleIncarnation,
+}
+
+/// What the server's perception table holds for `(mob, target)` as of the last completed tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerceptionState {
+    NoSuchMob,
+    NoSuchTarget,
+    NotEvaluated,
+    Evaluated { verdict: Verdict, lit_voxels: u16 },
+}
+
+/// Reply to `Server::perception(mob, target)`: the last completed tick and that pair's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerceptionReply {
+    pub tick: u64,
+    pub state: PerceptionState,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
     Edit { at: VoxelPos, block: MorkBlockId },
     EditedState { pos: ChunkPos },
     ColumnState { column: ColumnPos },
+    SpawnMob { kind: u8, x: i32, z: i32, heading_deg: f32 },
+    DespawnMob { id: u16, incarnation: u8 },
+    Perception { mob: ActorHandle, target: ActorHandle },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +83,9 @@ pub(crate) enum Reply {
     Edit(Result<Option<EditEvent>, EditError>),
     EditedState(Option<ChunkState>),
     ColumnState(ColumnState),
+    SpawnMob(Result<SpawnedMob, SpawnMobError>),
+    DespawnMob(Result<(), DespawnMobError>),
+    Perception(PerceptionReply),
 }
 
 struct Inner {
@@ -104,6 +167,30 @@ impl Desk {
         match self.call(Request::ColumnState { column }) {
             Reply::ColumnState(state) => state,
             _ => unreachable!("the sim answers a read with a read's reply"),
+        }
+    }
+
+    /// Spawns a mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.
+    pub(crate) fn spawn_mob(&self, kind: u8, x: i32, z: i32, heading_deg: f32) -> Result<SpawnedMob, SpawnMobError> {
+        match self.call(Request::SpawnMob { kind, x, z, heading_deg }) {
+            Reply::SpawnMob(result) => result,
+            _ => unreachable!("the sim answers a spawn with a spawn's reply"),
+        }
+    }
+
+    /// Removes the mob at `(id, incarnation)`, at the sim's next tick.
+    pub(crate) fn despawn_mob(&self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
+        match self.call(Request::DespawnMob { id, incarnation }) {
+            Reply::DespawnMob(result) => result,
+            _ => unreachable!("the sim answers a despawn with a despawn's reply"),
+        }
+    }
+
+    /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
+    pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
+        match self.call(Request::Perception { mob, target }) {
+            Reply::Perception(reply) => reply,
+            _ => unreachable!("the sim answers a perception read with a perception reply"),
         }
     }
 
@@ -195,6 +282,33 @@ mod tests {
             assert_eq!(tick(&desk, 8), 2, "a tick answers each caller once, though its cap has room for more");
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2);
+        });
+    }
+
+    #[test]
+    fn perception_read_takes_a_desk_place_and_counts_against_the_cap() {
+        let desk = Desk::new(8);
+        let handle = ActorHandle { id: 0, incarnation: 1 };
+        std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..4)
+                .map(|_| {
+                    let desk = &desk;
+                    scope.spawn(move || desk.perception(handle, handle))
+                })
+                .collect();
+            wait_until_queued(&desk, 4);
+            let mut served = 0;
+            desk.serve(2, |_| {
+                served += 1;
+                Reply::Perception(PerceptionReply { tick: 7, state: PerceptionState::NotEvaluated })
+            });
+            assert_eq!((served, queued(&desk)), (2, 2), "perception reads count against the cap");
+            desk.serve(2, |_| Reply::Perception(PerceptionReply { tick: 8, state: PerceptionState::NotEvaluated }));
+            assert_eq!(queued(&desk), 0);
+            for caller in callers {
+                let reply = caller.join().expect("no panic");
+                assert_eq!(reply.state, PerceptionState::NotEvaluated);
+            }
         });
     }
 }
