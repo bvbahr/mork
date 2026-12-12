@@ -139,7 +139,9 @@ cheaper path, and skipping it shows at the merge (D-XZPKTZAKR3B25SHE).
    figure, judged on the reference machine (`scripts/wall-check.sh` holds the line).
 5. The suite's growth shows at every merge against main (`scripts/suite-times.sh`), and the lead reads it before
    merging, in the linux job's summary or, as no API gives a summary, its "Test times against main" step's log
-   (`gh run view <run> --log`).
+   (`gh run view <run> --log`). That comparison covers the Rust tests only, so a unit that lengthens any other step
+   of the suite takes one counted `mise run suite-measure` before it merges, and puts that run's step lines in its
+   Evidence (the owner, 2026-12-12, review-40 sheet).
 6. A unit's performance claim uses the smallest existing measured run that answers it, `scenario-world` before
    `scenarios` and either before a run of its own.
 
