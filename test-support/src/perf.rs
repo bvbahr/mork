@@ -138,12 +138,12 @@ mod system {
             )
         };
         if made < 0 {
+            let error = std::io::Error::last_os_error();
             let paranoid = std::fs::read_to_string(PARANOID)
                 .map_or_else(|_| "unreadable".to_string(), |text| text.trim().to_string());
             return Err(Unavailable(format!(
-                "perf_event_open failed ({}); kernel.perf_event_paranoid is {paranoid}, and a thread counts its own \
-                 user-space events at 2 or lower, on a host whose processor offers its counters (a virtual machine may not)",
-                std::io::Error::last_os_error()
+                "perf_event_open failed ({error}); kernel.perf_event_paranoid is {paranoid}, and a thread counts its own \
+                 user-space events at 2 or lower, on a host whose processor offers its counters (a virtual machine may not)"
             )));
         }
         let made = i32::try_from(made).expect("a file descriptor");

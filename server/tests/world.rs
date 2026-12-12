@@ -2064,12 +2064,16 @@ mod actors_pump {
         counts: Option<Counts>,
     }
 
+    fn first_over(sorted: &[Duration], bound: Duration) -> usize {
+        sorted.partition_point(|cpu| *cpu <= bound)
+    }
+
     fn print_pace(count: u32, pace: &str, pumps: &[Pump]) {
         let mut each: Vec<Duration> = pumps.iter().map(|pump| pump.cpu).collect();
         let mean = each.iter().sum::<Duration>() / u32::try_from(each.len()).expect("a few thousand pumps");
         each.sort_unstable();
         let us = |at: f64| percentile(&each, at).as_micros();
-        let over = each.iter().filter(|took| took.as_micros() > SLOW.as_micros()).count();
+        let over = each.len() - first_over(&each, SLOW);
         println!(
             "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us; {over} over {} us",
             thread_cpu::CLOCK,
@@ -2089,10 +2093,7 @@ mod actors_pump {
         counted.sort_unstable_by_key(|(cpu, _)| *cpu);
         let uncounted = pumps.len() - counted.len();
         let cpus: Vec<Duration> = counted.iter().map(|(cpu, _)| *cpu).collect();
-        let first_of = |share: f64| {
-            let edge = percentile(&cpus, share);
-            counted.partition_point(|(cpu, _)| *cpu <= edge)
-        };
+        let first_of = |share: f64| first_over(&cpus, percentile(&cpus, share));
         let (p99, p999) = (first_of(0.99), first_of(0.999));
         println!(
             "actors-pump counters: {count} actors, {pace}; {uncounted} pumps uncounted, the counters off the processor for part of them"
@@ -2100,7 +2101,7 @@ mod actors_pump {
         print_set(count, pace, "all", &counted);
         print_set(count, pace, "normal, up to p99", &counted[..p99]);
         print_set(count, pace, "slowest 0.1 %", &counted[p999..]);
-        let over = counted.partition_point(|(cpu, _)| *cpu <= SLOW);
+        let over = first_over(&cpus, SLOW);
         print_set(count, pace, "over 3 ms", &counted[over..]);
         for (cpu, counts) in &counted[over..] {
             println!(
@@ -2122,7 +2123,7 @@ mod actors_pump {
     /// The p50 and the largest of `values`, zero for none.
     fn p50_and_max(mut values: Vec<u64>) -> (u64, u64) {
         values.sort_unstable();
-        (values.get(values.len() / 2).copied().unwrap_or_default(), values.last().copied().unwrap_or_default())
+        (percentile(&values, 0.5), values.last().copied().unwrap_or_default())
     }
 
     #[allow(clippy::cast_precision_loss)] // counts far below 2^52

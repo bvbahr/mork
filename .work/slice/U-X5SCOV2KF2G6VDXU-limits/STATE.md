@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Owner: run `sudo sh ~agent1/perf-counters.sh close` on the reference machine now that both counted runs are back. 128 stands as the reference count. Then the shelf-store change (B-MXZFW26YZ7RGIIEP), the archive deletion and finalize.
+128 actors stands meanwhile as a reference, not a hard limit. B-Y2USTBOURUFGQ3NX carries the follow-up: establish the cause of the actors-pump spikes, then rerun 192 and 256 after any fix. Before finalize: the shelf-store change (B-MXZFW26YZ7RGIIEP) and the lead's removal of `mork-bundle-85ccf750cb.tar.gz` from files.lan (still present, HTTP HEAD 200 on 2026-12-12).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -103,6 +103,8 @@ All 20,000 pumps counted per row. Each pair is normal (thread CPU through p99, 1
 
 Both runs: slow pumps retire much the same instruction count (median within 0.7% in every row). After idle they spend more cycles per instruction. In run 1 the six breaches took 3,078–3,607 µs at 0.782–0.793 effective GHz against normal 0.792–0.793. At 192 they used 2.646–2.692 M cycles for 3.008–3.019 M instructions; at 256, 2.412–2.857 M for 3.981–4.023 M. That is consistent with stalls, not a clock drop or substantially more instructions. Run 2 had a milder tail, no breaches and about 4–6% more CPU time per cycle in the idle tail. Back to back the larger change in both runs was CPU time per cycle. User cycles per charged CPU time are not a direct clock reading. Neither the source of the extra cycles nor whether the same thing happened in a crowd frame is established.
 
+Counted-run review: `cargo test -p mork-server --no-run` built all server tests. Both `env -u MORK_OUT mise run check` runs passed every stage but exceeded the 60 s total budget (119 s and 108 s). The six recorded breaches are unchanged by the exact comparison; the table above reports the original runs, not a rerun with the shared percentile convention.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -151,3 +153,5 @@ Both runs: slow pumps retire much the same instruction count (median within 0.7%
 - 2026-12-12 owner (2026-12-12, limits-set sheet): shelf-store = dert-shelf: the scenarios store and the size trend both find their store through dert shelf, each in its folder, the variable (MORK_SCENARIOS_STORE, MORK_SIZES_STORE) only an override, both failing with the reason when neither names one; the daily scenarios timer keeps setting its variable (B-MXZFW26YZ7RGIIEP)
 - 2026-12-12 owner (2026-12-12, actors-limit): pump-first — 128 for now, investigate actors-pump's spikes (B-Y2USTBOURUFGQ3NX), then rerun 192 and 256; the count is a reference, not a hard limit
 - 2026-12-12 owner (sheet pump-spikes, pump-next): cycles, 128 standing meanwhile; comment: dert shelf a script to tweak the host setting. Shelved as rob1-perf/perf-counters.sh (open sets perf_event_paranoid 2 until close or reboot).
+- 2026-12-12 owner: leave the perf counters open on the reference machine (`perf_event_paranoid` 2).
+- 2026-12-12 counted-run review: both pump summaries compare exact durations and use the same percentile convention; counter setup preserves the syscall error before reading the host setting.
