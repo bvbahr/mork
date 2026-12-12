@@ -802,7 +802,7 @@ deploy_run() {
     deploy_run_run=$1
     shift
     status=0
-    env -u MORK_TRIAL_PLAYERS -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
+    env -u MORK_TRIAL_PLAYERS -u MORK_BEAM_WALK -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_HARNESS="${MORK_HARNESS:-}" \
         MORK_OUT="$deploying/out" MORK_MEASURE_LOCK='' \
         MORK_DEPLOY_HOST=target MORK_DEPLOY_LOCK=measure.lock MORK_DEPLOY_DIR=runs "$@" \
         "$checkout/scripts/deploy.sh" deploy-test "$deploy_run_run" > "$work/out" 2>&1 || status=$?

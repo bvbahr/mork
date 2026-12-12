@@ -310,7 +310,7 @@ frames_judge() {
     fi
 
     cat "$2"
-    grep -E '^(display|window|actors|check): ' "$frames_client_log" || true
+    grep -E '^(display|window|actors|beams|check): ' "$frames_client_log" || true
     grep -F -- "$frames_reported
 $frames_reported_on_work" "$frames_client_log" || true
     echo "server:"

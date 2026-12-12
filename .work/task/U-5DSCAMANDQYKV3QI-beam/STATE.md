@@ -90,6 +90,26 @@ One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet:
     named after the unit, `-measured-check*.out`).
 - Criterion 2, the cone tests: `world::cone` (the walk in the box equal to the world's) and the replica's beam tests
   (turning in place, moving within and across voxels, a late box dropped, a third beam waiting) pass.
+- Walk-cost probes ready for the reference machine (`task/beam-probes`, 2026-12-12):
+  - Selection: `MORK_BEAM_WALK` (`default` or unset, `off`, `lean`), forwarded by `scripts/deploy.sh`, read at shader
+    compile time in `client/src/beams.c` (`beams_shader`), printed as `beams: walk=<mode>` in the run log, and
+    refused on any unknown value.
+  - `off` compiles the walk and beam path out of `TERRAIN_FS` (`#define BEAM_WALK_OFF`, no `Beams` SSBO or `beam_*`
+    uniforms referenced).
+  - `lean` cuts live values across the loop (`at` and `left` packed in two `uint`s, `sign_of` dropped in favour of
+    `per_unit`'s sign, `eye`/`origin` read from uniforms, `normal` dead before the loop, bounds checked once before
+    the loop, no dynamic vector indexing) and adds the 2-voxel middle level (each 4-voxel block's 64 bits packed as
+    eight 2-voxel sub-block bytes in `OpacityBox`, zero extra words and zero extra storage reads).
+  - Local proof on the build host (`MORK_SOFTWARE_RENDER=1`, shots and logs in
+    `/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probes`):
+    - `world::cone` (10 tests, including 48,000 randomized rays and a 2-voxel sub-block corner tie) passes.
+    - Still own-beam shot (`beam` set, `--eyes --hand 1 --ticks 300`, 8435 runs drawn): `default` and `lean` are
+      byte-for-byte identical (0 differing pixels of 921,600), while `off` differs by 42,723 pixels (the beam's lit
+      terrain).
+    - `glow` never-darker check passes under `default`, `off` and `lean` (0 darker, worst 0.000 levels on both
+      viewpoints).
+    - `frame-players.sh beam` (`default`, `lean`) and `frame-players.sh beam-glow` (`default`, `off`, `lean`) all
+      exit 0 with `beams: walk=<mode>` logged; unknown `MORK_BEAM_WALK=bogus` is refused cleanly (exit 1).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -151,3 +171,4 @@ One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet:
 - 2026-12-11 merged to main (branch CI 48872131371 on task/beam-sync; check and the suite at the merge, 93 s of 151); held for the owner's call on drive-calls/2026-12-11-beam-measured
 - 2026-12-12 owner (2026-12-12, beam-measured sheet): How do we close the beam's last 0.5 to 0.75 ms? = find-the-cost: one bounded round of probes on the walk, then decide; the walk keeps one way of drawing every beam, equal to the sim's, and no beam is drawn through a wall
 - 2026-12-12 opacity box (`world::cone`): packed each 4-voxel block's 64 bits as eight 2-voxel sub-block bytes (zero extra words, zero extra storage reads) and added the 2-voxel middle level to `OpacityBox::walk`, tested equal to the sim's walk across 4-voxel, 2-voxel and 1-voxel steps
+- 2026-12-12 walk probes (`MORK_BEAM_WALK=default|off|lean`): added `off` (walk and beam path compiled out of `TERRAIN_FS`) and `lean` (fewer live values, no dynamic indexing, 2-voxel middle level), forwarded by `scripts/deploy.sh`; proved `default` == `lean` pixel-for-pixel on a still beam shot and `glow` never-darker check passing on all three variants
