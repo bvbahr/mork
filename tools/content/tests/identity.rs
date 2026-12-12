@@ -30,9 +30,9 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
         ("release", "{ 'assets.json': { release: 'v9' } }"),
         // Asset packs are tuning: the server holds none, so nothing a world stores or generates depends on one.
-        ("manifest", "{ 'assets.json': { manifest: std.repeat('0', 64) } }"),
-        ("asset pack", "{ 'assets.json': { asset_packs: { more: overlay.new(std.repeat('0', 64)) } } }"),
-        ("asset pack digest", "{ 'assets.json': { asset_packs: { 'skelly.body': std.repeat('0', 64) } } }"),
+        ("manifest", "{ 'assets.json': { manifest: '0'.repeat(64) } }"),
+        ("asset pack", "{ 'assets.json': { asset_packs: { more: overlay.added('0'.repeat(64)) } } }"),
+        ("asset pack digest", "{ 'assets.json': { asset_packs: { 'skelly.body': '0'.repeat(64) } } }"),
         // The day is tuning: a save keeps the game time itself, which no change of the day misreads.
         ("game_time_factor", "{ 'time.json': { game_time_factor: 8 } }"),
         ("start_hour", "{ 'time.json': { day: { start_hour: 19 } } }"),
@@ -71,17 +71,17 @@ fn a_structural_change_moves_the_structural_identity() {
         // A block first by name renumbers every block after it.
         (
             "added block",
-            "{ 'blocks.json': { 'mork.a:first': overlay.new({ opaque: true, emission: 0, solid: true, colour: [1, 2, 3] }) } }",
+            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, colour: [1, 2, 3] }) } }",
         ),
         ("shape", "{ 'worldgen.json': { shape: { storey: 9 } } }"),
         ("role", "{ 'worldgen.json': { roles: { surface: 'mork.test:stone' } } }"),
         // A kind first by name renumbers every kind after it.
         (
             "added kind",
-            "{ 'actors.json': { kinds: { 'mork.a:first': overlay.new(test['actors.json'].kinds['mork.test:player']) } } }",
+            "{ 'actors.json': { kinds: { 'mork.a:first': overlay.added(test['actors.json'].kinds['mork.test:player']) } } }",
         ),
         // An item first by name renumbers every item after it, which a kept kit holds by number.
-        ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.new({ light: null }) } } }"),
+        ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.added({ light: null }) } } }"),
         // A kept kit is that many slots.
         ("kit slots", "{ 'items.json': { kit_slots: 4 } }"),
     ];

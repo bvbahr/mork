@@ -12,4 +12,4 @@ set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 cd "$here"
-cargo run --quiet -p mork-content -- content/sets "$content_root"
+cargo run --quiet -p mork-content -- "$content_root"

@@ -37,15 +37,18 @@ Branch `slice/ts-content` from `1e56471e`. Compiled base output captured at `/sc
 
 
 ## Next
-Wire `mork-content` to the Node evaluator with transitional `.jsonnet` support, remove the 7 ported `.jsonnet` sets, verify byte-identical `diff -r`, and port `tools/content` tests to TypeScript.
+Add `tools/content/tests/purity.rs` covering every denial and refusal in one evaluator run, take evaluator timings (7 sets, 45 Workers) and host load, and run the full suite.
 
 ## Evidence
 - Base Jsonnet compile at `1e56471e`:
   `env -u MORK_OUT mise exec -- cargo run -p mork-content -- content/sets /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`
   (`compiled 43 content sets into /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`).
 - `mise.toml` pins `"npm:typescript" = "7.0.2"` and `"npm:@types/node" = "26.6.12"`.
-- Ported libraries (`content/lib/{overlay,pack}.ts`, `content/packs.ts`, `content/packs/mork.{test,body}.ts`, `content/sets/common.ts`, `content/local/*.ts`, `content/shared/assets.ts`) and 7 sets (`test`, `window-colours`, `test-doll`, `test-nightfall`, `test-skewed`, `crosshair-off`, `crosshair-shape`) pass `tsc -p content` (0 s) and evaluate cleanly in `evaluate.mjs` (15 files each).
-- `env -u MORK_OUT mise run check` passed (59 s of 60 s budget).
+- Byte-identical comparison against base after porting the 7 sets and switching `mork-content` to the Node evaluator (with transitional `.jsonnet` support for the remaining 36 sets):
+  - `env -u MORK_OUT mise exec -- cargo run -p mork-content -- /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts` (`compiled 43 content sets into /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts`)
+  - `diff -r /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts` → empty, exit 0.
+- `cargo nextest run -p mork-content`: 23 tests passed in 2.682 s (`overlay.rs` covers all 10 cases of DESIGN.md section 2; `sets.rs` covers Worker failure, timeout, and whole-evaluator failure).
+- `env -u MORK_OUT mise run check` passed (43 s of 60 s budget).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -61,3 +64,4 @@ Wire `mork-content` to the Node evaluator with transitional `.jsonnet` support, 
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 compiled base Jsonnet sets into `/scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`; added toolchain pins, tsconfigs, `tools/content/evaluate.mjs` and check steps
 - 2026-12-12 ported the test set, its six overlays and the listed libraries to TypeScript; `tsc -p content` and `evaluate.mjs` pass
+- 2026-12-12 wired `mork-content` to `evaluate.mjs` (keeping transitional `.jsonnet` support), removed the 7 ported `.jsonnet` sets, confirmed empty `diff -r` against base, and updated `tools/content` tests to TypeScript
