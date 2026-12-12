@@ -40,12 +40,9 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     client.disconnect();
     client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
 
-    // Loopback loses nothing, and the server counts the client in before it names the join tick:
-    // the client hears every tick after the join tick, in the order it was sent, and no other.
     let view = client.view();
-    assert_eq!(view.ticks_received, ticks_sent(view), "ticks went missing or were heard twice on a clean link");
     assert_eq!(view.link.datagrams_dropped, 0);
-    let heard = view.ticks_received;
+    let (heard, span) = (view.ticks_received, ticks_sent(view));
 
     let ticks = after.ticks - before.ticks;
     let bytes = after.link.bytes_sent - before.link.bytes_sent;
@@ -63,6 +60,15 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
 
     let stats = wait_for("the server to count the goodbye", || server.stats(), |stats| stats.sessions_ended_clean == 1);
     assert_eq!((stats.sessions_started, stats.sessions_ended_lost), (1, 0));
+    // Loopback loses nothing, and the server counts the client in before it names the join tick: the
+    // client hears every tick after the join tick, in the order it was sent, and no other. A period
+    // the sim overran is numbered and not run (D-ACRGUUGY43XFEXGW), so on a loaded host the numbers
+    // run ahead of the ticks heard by no more than the periods the sim counts as missed.
+    let missed = stats.missed_ticks; // wall: count
+    assert!(
+        (span.saturating_sub(missed)..=span).contains(&heard),
+        "{heard} ticks heard in {span} periods, of which the sim missed {missed} in all, on a clean link"
+    );
     assert!(stats.ticks >= heard, "the server ticked {} times and the client heard {heard}", stats.ticks);
     assert!(stats.link.bytes_received > 0 && stats.link.datagrams_received > 0);
     assert_eq!(stats.ended.connections, 1);
