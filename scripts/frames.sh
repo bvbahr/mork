@@ -323,10 +323,10 @@ $frames_exposure" "$frames_client_log" || true
     grep -v '^listening ' "$run_dir/$1-server.log" || true
     budget_run_verdict "$1" "$2" "$frames_void_why" "$render_path"
     [ "$3" -eq 0 ] || { cat "$frames_client_log" >&2; exit "$3"; }
-    frames_gates
+    frames_gates "$1"
 }
 
-# frames_gates: the gates frames_run's frames must pass once its verdict has not voided it; each that
+# frames_gates <name>: the gates frames_run's frames must pass once its verdict has not voided it; each that
 # does not fails the run (frames_fail): every line the run reports is there, its memory at exit as the
 # harness reads it, the GPU timed its frames, on a real display the frames came as their sync says, and
 # every viewpoint was shot while the session was held (frames_held).
@@ -335,7 +335,7 @@ frames_gates() {
     frames_wanted_all=$frames_reported
     [ "$frames_ticks" = window ] || frames_wanted_all="$frames_reported
 $frames_reported_on_work"
-    case "$frames_name" in
+    case "$1" in
         frame-beam*) frames_wanted_all="$frames_wanted_all
 $frames_exposure" ;;
     esac

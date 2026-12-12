@@ -37,17 +37,43 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Encode the approved `frame-beams` exception in D-CBCY4M2MH23FPM7A and trials.json, point DESIGN there and check the remaining criteria.
+Check branch CI and resolve the remaining performance evidence gaps with the lead before finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-### Proposed limits for `frame-beams` alone, reference machine, 2026-12-12
+### Criteria after the owner’s ruling, 2026-12-12
+
+- Measured first — met. The night-view probe below (0/1/7, two rounds) cost 3.3–3.6 ms terrain p99 for
+  one beam and about 4 ms apiece for seven overlapping. The miss went to the owner before the real-box work
+  (2026-12-11-beam sheet; see Log). That synthetic overlap is not the shipped eight-seat workload.
+- Local verification — `mise run check` passed (18/60 s), then `mise run test` passed (unmeasured, 149 s;
+  956 Rust passes, 11 skipped). JUnit confirms both round tests, including the misspelt run and invalid counts.
+- Cone — met. All 17 `world::cone` cases passed, including box versus world and shader transcription versus sim.
+  Replica tests passed for turning, moving within and across voxels, crossing chunks and dropping a late box.
+- Job inputs — met. Replica cases passed for a pending chunk and column tops, releasing a chunk under a job
+  and streaming replacements under every outstanding cone job (`core/src/replica.rs`).
+- Flashlight — met. `server/tests/night.rs`’s `every_client_sees_a_change_of_hand` passed, including its call
+  to `the_flashlight_wielded_is_seen_by_every_client`.
+- Never darker — met locally. `MORK_SOFTWARE_RENDER=1 mise x -- scripts/glow.sh <set>` passed on all three sets,
+  both corner and side, zero darker and worst 0.000 levels throughout. Watched `glow-beam` judged 81,860/49,735
+  beamed pixels, `glow-beam-own` 81,872/49,741, `glow-beam-coarse` 82,518/70,791 including 650/33,395
+  coarse-beamed. Software rendering checks correctness only.
+- Performance — approved limits met for `frame-beams` (both rounds below). Earlier ordinary 4D/10D/13D/17D
+  had tighter third-fastest margins of 0.961/1.401 ms. Own beam held the ordinary terrain share in four valid
+  runs. The engineering split found terrain p99 contrasts of ~2.27 ms for the own walk and ~14.59 ms for
+  remote walks together, not a per-beam timer: neither overlap nor the number listed was held fixed.
+  `cone_query::bench` on the reference machine: box 144/152 ns, world 183/193 ns per point (p50/p99 of
+  batch averages), build 2.59/2.63 ms. `beams_upload` copies 75,248 bytes per changed live box (0 if none,
+  601,984 if all eight change); two aligned 75,264-byte buffers per slot in the session. See the soft-edge
+  comparison for aggregate upload spans. **Gap:** the shipped maximum-load per-beam cost and the boxes’ own
+  per-frame upload time are not isolated. Measure or obtain a ruling on the remaining scope before close.
+
+### Approved limits for `frame-beams` alone, reference machine, 2026-12-12
 
 [Proposal](http://10.11.1.21:8765/_/s/q5raqernnc) after the owner's accept-slower. Ordinary walk-all,
 `mise run deploy U-5DSCAMANDQYKV3QI frame-beams`, clean f7192b1ca3, 18:49:11–19:09:43 UTC. First eight
 valid visits, in order, exclusive lock, AMD VERDE, unsynced, no warm-up discarded or exposure filter. All
-listed below exited 0 with near-meshed. Attempt 2 lost the local console log to a full disk (exit 1, no
-stamp returned; excluded, replaced). Listed = published = beams in both p99 tails. Times in ms, upper
+listed below exited 0 with near-meshed. Attempt 2 has a transcript but disk exhaustion prevented full log and stamp retrieval (exit 1; excluded, replaced). Listed = published = beams in both p99 tails. Times in ms, upper
 bucket for percentiles except where a range is shown. N counts wall intervals, not GPU queries.
 
 | id | other CPU | listed | terrain p99 | GPU p99 | N | wall mean | wall p95 | wall p99 | wall max | >16.7 ms | >33.3 ms |
@@ -65,9 +91,9 @@ Wall shares bounded, not exact: deploy returns `frame-interval` summaries, not r
 (`core/src/metrics.rs#percentile_of`); e.g. median below and p95 above 16.7 means >5% and ≤50% over.
 All medians below, all maxima above 33.3. Visit 7's p99 straddles 16.7.
 
-Propose **24 ms terrain / 27 ms whole GPU p99**, each in ≥3 of 4 valid visits. Covers both eight-listed
+[Approved](http://10.11.1.21:8765/_/s/dmzpv7qsxm) after [review](http://10.11.1.21:8765/_/s/cvqaoc4jch): **24 ms terrain / 27 ms whole GPU p99**, each in ≥3 of 4 valid visits. Covers both eight-listed
 tails and earlier 23.807/26.623, allowing about 3 ms beyond terrain as seen in slow visits. Old 7/14:
-0/8 and 3/8. Proposed: both 4/4 then 3/4. Third-fastest 19.711/22.527 then 17.650/20.223, margins
+0/8 and 3/8. Approved: both 4/4 then 3/4. Third-fastest 19.711/22.527 then 17.650/20.223, margins
 4.289/4.473 then 6.350/6.777 ms. GPU at 27 ms implies ~37 fps at that cost, not average or guaranteed
 display rate; terrain is included. Visit 8 exceeds by 0.575/0.391 ms. Terrain spans 8.559–24.575, GPU
 11.391–27.391; even seven listed differs by 6.925 ms terrain. Listing is not overlap. The visit includes
@@ -75,12 +101,9 @@ warm-up and 232–367 zero-listed frames; no settled-only claim. Earlier first v
 `connect-to-near-meshed`; builders can prevent completion. Keep gate misses as diagnostics and replace.
 
 Scope: `DESIGN.md` “How it is measured” is a manual rule, not `scripts/frames.sh#frames_gates`.
-On approval amend the budget decision and round rule only for the exact run name from
-`scripts/frame-players.sh`, not shared `frame-eyes` content. For automation, `tools/harness/trials.json`
-has global `gpu.p99`, no terrain budget or beams scenario. Add separate `rounds["frame-beams"]` data
-(24000/27000 µs, 3 of 4), validated by `tools/harness/src/trial/plan.rs#Plan::parse`; read four valid
-same-name logs via `tools/harness/src/trial/logs.rs#Kpi::figure` for `gpu-terrain.p99` and `gpu.p99`,
-count independently. No global or single-visit scenario change. All other scenes keep 7/14.
+D-CBCY4M2MH23FPM7A and `tools/harness/trials.json` name the exception. `Plan::parse` validates the round;
+`Plan::budget_for` selects by exact run name, not shared `frame-eyes` content. No change to global targets,
+trial judgements or single-visit scenarios. Engineering comparisons below report against the original shares.
 
 ### Engineering round: exact paired read, reference machine, 2026-12-12
 
@@ -692,6 +715,7 @@ divergence, establish savings or budget compliance, explain earlier p99 scatter 
 happens with eight overlapping beams. The instrumented split need not match ordinary frames.
 
 ## Harvest
+- [x] decision: beam-limits recorded in D-CBCY4M2MH23FPM7A; revisit on traversal, coarse workload or reference machine changes.
 - [ ] perf: owner approved the `frame-beams` exception on eight fresh visits. Spread, loading and missing near-meshed risk remain. No renderer or gameplay change.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -719,7 +743,7 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   No exact replacement built or priced. The engineering round below separates candidate and baseline costs.
 - [ ] perf: split `frame-beams` with four valid runs each. Median terrain p99 3.359 ms without beams, 5.023
   with candidates, 7.294 with own walk too, 21.887 with every walk; walk-all misses both budgets in 4/4
-  in the split. Exact paired reads removed (0/4 both). No new saving; many-light gap returns to the owner.
+  in the split against the original limits. Exact paired reads removed (0/4 both). No new saving; owner accepted slower tails.
 - [ ] learning: removing every remote wall test left terrain within budget 4/4 in one round but only 1/4
   in another. No reliable allowance for lookup and fallback follows from an invalid picture or listed counts.
 - [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
@@ -732,12 +756,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - [ ] learning: the eight-seat workload is not shader capacity (31 slots), and even an eight-seat run can have
   no eight-beam draws. Published/listed counts do not measure overlap or per-fragment walks.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
-  boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
-  `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
-  percentiles of batch averages, not of single queries), and the shipped occlusion on the reference machine with the
-  own beam (4 of 4 valid runs hold the 7 ms share) and with eight flashlights (0 of 2 valid runs, terrain p99 15 and 25
-  ms). Not measured: the beams' upload apart from the aggregate upload spans and why eight-flashlight runs
-  vary; the perf criterion is not complete.
+  box storage and upload bytes, box build and cone query on the reference machine and ordinary eight-seat tails.
+  Still missing: isolated upload time and a per-beam attribution at maximum load; see Criteria above.
 - [ ] learning: on the reference machine the two walks and the front-only build are not told apart on the own beam: the
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
   after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
@@ -750,7 +770,7 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   D-ZNEPML7YU2PGJMU4 (`coarse_beyond_m`); a change of it is an owner's call on those.
 - [ ] backlog: the eight-flashlight frame (`frame-beams`) varies from 9 to 25 ms of terrain p99 between runs of one
   build and fails its near-meshed gate in two of four: step 1 counted publication, listing and coarse walks;
-  find why the mark is missed before the share is ruled on.
+  investigate the mark misses and remaining timing scatter separately from the approved exception.
 - [x] decision: the never-darker check's coarse-face rule: done 2026-12-12 on the owner's beam-round answers.
   D-YFHP4XFISQ2KNXGW now says a coarse face is held to the brighter of its two open voxels and a fine face to the front
   voxel (`judge`, `core/src/replica/check.rs`), and D-ZS43UVPNS5JBWJAV that every beam is occluded by a per-pixel walk
@@ -776,6 +796,13 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
+- 2026-12-12 Local suite passed after a STATE edit during the first rebuild invalidated its checkout stamp;
+  reran with the checkout held fixed. JUnit confirmed the criteria and both round regressions.
+- 2026-12-12 The suite exposed `frames_name` unbound in the measurement glue after the exposure gate was added.
+  `frames_judge` now passes its run name to `frames_gates` instead of relying on `frames_run`’s global. Check
+  passed again (18/60 s); all six local software light checks passed.
+- 2026-12-12 Encoded the approved exact-name round and ordinary terrain share, without adding a single-visit gate.
+  `mise run check` passed (25/60 s); local suite follows it. No new reference-machine visits.
 - 2026-12-12 Merged main before encoding the approved beam-limits sheet; kept both world bench descriptions.
 - 2026-12-12 Step 2: ordinary beam exposure recorded on the baseline, exact shader skip and same-frame replay
   built and checked locally; timed comparison pending.

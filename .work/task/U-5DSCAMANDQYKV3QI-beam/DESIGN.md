@@ -4,8 +4,7 @@
 
 Why: the owner ruled (beam-round, many-beams = cheap-remote) for a cheaper path for others' beams that keeps wall
 occlusion and the never-darker guarantee. The base kit has every player wield a flashlight, and the eight-flashlight
-case misses the terrain share and the GPU's; the own beam, walked per pixel, holds both. The owner's walk-all ruling
-(beam-occlusion) is no budget exception, so the miss is open. The ordinary comparison in `STATE.md` rules out the shader skip as a solution.
+case misses the terrain share and the GPU's; the own beam, walked per pixel, holds both. The ordinary comparison in `STATE.md` ruled out the shader skip. The owner subsequently kept walk-all and accepted a scene-specific exception (D-CBCY4M2MH23FPM7A).
 
 ### What is known
 
@@ -142,9 +141,10 @@ objections stand first:
 
 Use `beam-exposure` to compare the published/listed pairs across each window and in each span's p99 tail,
 including frames without beams. Exposure explains differences; it never filters a timing used for acceptance.
-The round's rule: 3 of 4 valid runs at most 7 ms of terrain p99, 3 of 4 at most 14 ms of whole GPU, interleaved with the
-baseline build, a run that fails its gate excluded and reported as a diagnostic, on the eight flashlights
-(`frame-beams`) and with coarse terrain from 8 m (`frame-beams-coarse`), plus the own beam's four runs to show it did
-not get dearer. Step 1's counts are recorded in every probe run. The never-darker check on `glow-beam`,
+Judge each KPI independently by D-CBCY4M2MH23FPM7A and `tools/harness/trials.json` (`rounds` for the exact
+`frame-beams` run only; ordinary budgets for `frame-beams-coarse` and the own beam). Count consecutive distinct
+valid visits of the same build and workload, reading the upper p99 bounds as `Kpi::figure` does. Interleave builds
+for comparisons but keep their rounds separate. Report and replace visits that fail their gates. The judgement is
+manual; `frames_gates` checks individual visits. Step 1's counts are recorded in every probe run. The never-darker check on `glow-beam`,
 `glow-beam-own` and `glow-beam-coarse` stays at 0 darker, and the picture-identity comparison of step 2 above is run on
 the same viewpoints.
