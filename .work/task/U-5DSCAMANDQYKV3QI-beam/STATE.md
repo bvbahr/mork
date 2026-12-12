@@ -37,7 +37,9 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-One measured engineering round (owner, beam-many: engineer-first): price terrain baseline, candidate processing and wall checks on rob1; keep every light and both limits; report whether a credible fit exists, else back to the owner for a gameplay or performance compromise.
+Measure `frame-beams` on the reference machine, four valid runs each, balanced order ABCD BADC CDAB DCBA:
+`MORK_BEAM_COST` off (A), clear (B), remote (C), ordinary walk-all (D). Only D is a valid picture. Use
+the split to judge a small exact saving; remove diagnostics and return feasibility to the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -699,3 +701,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 restored walk-all, dropping the selector and its Rust model, retaining exposure and same-frame fixtures.
 - 2026-12-12 measured remote-clear on 395ccaea2a, eight valid diagnostics; removed the invalid variant.
 - 2026-12-12 owner (beam-many sheet): engineer-first, one bounded measured round before any compromise
+- 2026-12-12 added deployment-only cost probes; zero beams after exposure recording, or force all or only remote walks clear.
