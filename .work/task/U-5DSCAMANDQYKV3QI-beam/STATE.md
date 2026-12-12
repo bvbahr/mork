@@ -155,8 +155,9 @@ CI, and the measured run of the actors' pass.
   `content/sets/beam.jsonnet`, which added the flashlight to `frame-eyes`, is gone: `frame-players.sh beam` and
   `beam-glow` run on `frame-eyes` itself, as base now holds it. The owner's earlier call that it was no item of the base
   set's until its cost was judged (core-then-measure, 2026-12-11) is met by the four one-walk runs above, all under the
-  7 ms terrain share. The base kit has 5 slots, one more: the test set's kit (glowstick, candle, flashlight, one empty
-  slot) has 4, and two tests rely on the base's being larger (`block`'s kit-slot bytes, the structural identity).
+  7 ms terrain share. The base kit keeps its 4 slots (the game's choice); the test set's kit (glowstick, candle,
+  flashlight, one empty slot) has 4 too, and `block`'s kit-slot test makes its larger kit from the test set's items
+  itself rather than reading the base set's.
 - Criterion 4, `the_flashlight_wielded_is_seen_by_every_client` (2026-12-12), in `server/tests/night.rs`, a phase of
   `every_client_sees_a_change_of_hand` rather than a test of its own (AGENTS.md, Adding a test: that test already holds
   the two clients, so `servers.txt` gains no line; both now hold the world, the carrier's too). The carrier takes the

@@ -34,7 +34,7 @@ local contentPacks = [
   'items.json': {
     kinds: contentPack.merged(contentPacks, 'items'),
     // The game's choices: how many slots a kit has, and what a new character carries and wields.
-    kit_slots: 5,
+    kit_slots: 4,
     spawn_kit: [ids.chemicalLights + ':glowstick', ids.lightSources + ':flashlight'],
   },
 }

@@ -320,8 +320,8 @@ fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, 
         assert!(!beam.words.is_null(), "{name} holds the box the walk reads");
     }
 
-    // Put away, it is withdrawn from every client at once.
-    choose_hand(carrier, 0);
+    // Put away, an empty hand in its place, it is withdrawn from every client at once.
+    choose_hand(carrier, EMPTY);
     for client in [watcher, carrier] {
         client.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |client| client.beams().live == 0);
     }
