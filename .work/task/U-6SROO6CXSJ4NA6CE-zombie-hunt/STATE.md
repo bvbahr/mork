@@ -5,6 +5,7 @@ owner:
   - BR
   - claude
 created: 2026-12-12
+awaiting: owner
 success_criteria:
   - 'every PLAN 1.4-1.7 test passes: residency and sim light inputs, the mobs and hunt module tests, the desk spawn/remove/perception reads, the night phases, the crowd''s hunt phase, allocation.rs and the capi remotes test'
   - mise run check and mise run test pass on the branch; CI linux and windows green
@@ -25,7 +26,7 @@ Steps 1–3 merged on main (`5dd55a9c`): `core/src/world/perception.rs`, `core/s
 Static allocation (D-PSG42SGCEEZ762OS): all tables sized from capacities in `Block::allocate` and counted in `heap_bytes` / `block::tests`. No allocation on the tick path. No new server added (`server/tests/servers.txt`).
 
 ## Next
-The lead's measured scenario-world run of the hunt cache decides the hunt figures; the desk's failed-spawn cost waits on the owner's ruling (Evidence, options). Then the harvest (perf note, the jobs-drain learning, the reviewer's mobs.rs backlog) and close.
+Awaiting the owner's ruling on the desk's failed-spawn cost (sheet drive-calls/desk-spawn-cost.ask.json); the hunt's kept world light is merged (f2d3d30e). After the ruling: the chosen bound, then a measured scenario-world run and join-split's rerun.
 
 ## Evidence
 - Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, all suites green.
