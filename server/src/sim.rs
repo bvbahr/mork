@@ -14,30 +14,37 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mork_core::build::{Build, judge};
-use mork_core::content::{MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
-use mork_core::movement::{ActorState, MorkModeAdmission, step};
+use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
+use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, step};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
 use mork_core::thread_cpu;
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
+use mork_core::world::cone::Beam;
+use mork_core::world::light::{ActorBox, Body, SkyLevels};
+use mork_core::world::perception::{BodyLight, Verdict, Viewer};
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::store::{ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::{Actor, ActorTable, Built, Interest, spawn_state};
+use crate::actors::{Actor, ActorTable, Built, Interest, spawn_mob_state, spawn_state};
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
-use crate::desk::{Reply, Request};
+use crate::desk::{
+    ActorHandle, DespawnMobError, PerceptionReply, PerceptionState, Reply, Request, SpawnMobError, SpawnedMob,
+};
 use crate::devtools::admission;
 use crate::gate::{Full, Gate};
 use crate::generation::Job;
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
+use crate::mobs::{LAST_SEEN_ARRIVAL_M, LightCache, Mob, Mobs, PerceptionScratch, Target, Verdicts, steer_towards};
 use crate::pilot::{Pilot, Received};
 use crate::residency::Residency;
+use crate::stats::HuntWord;
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
@@ -344,6 +351,13 @@ pub(crate) struct Sim {
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
     actors: ActorTable,
+    mobs: Mobs,
+    light_cache: LightCache,
+    verdicts: Verdicts,
+    perception: PerceptionScratch,
+    hunt_ticks: u32,
+    perception_lights: u32,
+    last_tick: u64,
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
@@ -384,6 +398,13 @@ impl Sim {
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
             dispatched: 0,
             actors: ActorTable::new(content.capacity.actors as usize),
+            mobs: Mobs::new(content.capacity.actors as usize, content.capacity.mob_room()),
+            light_cache: LightCache::new(content.capacity.actors as usize),
+            verdicts: Verdicts::new(content.capacity.actors as usize),
+            perception: PerceptionScratch::new(content.capacity.actors as usize),
+            hunt_ticks: 0,
+            perception_lights: 0,
+            last_tick: 0,
             characters: Characters::new(
                 content.capacity.characters as usize,
                 content.players.keep_character_after_ticks(content.tick_hz),
@@ -391,6 +412,7 @@ impl Sim {
             ),
             residency: Residency::new(
                 resident_places(content),
+                resident_column_places(content),
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
                 content.world.sim_reach_chunks(),
@@ -411,9 +433,14 @@ impl Sim {
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + ActorTable::bytes(content.capacity.actors as usize)
+            + Mobs::bytes(content.capacity.actors as usize)
+            + LightCache::bytes(content.capacity.actors as usize)
+            + Verdicts::bytes(content.capacity.actors as usize)
+            + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
             + Residency::bytes(
                 resident_places(content),
+                resident_column_places(content),
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
             )
@@ -452,10 +479,142 @@ impl Sim {
         for turn in 0..seats {
             self.step_player(order(turn), shared, tick);
         }
+        self.step_mobs(shared, tick);
         let told = Datagram::of(&Message::Tick { tick });
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, &told);
         }
+        self.last_tick = tick;
+    }
+
+    /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
+    /// stepped. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
+    /// least one mob is in the table.
+    fn step_mobs(&mut self, shared: &Shared, tick: u64) {
+        if self.mobs.count() == 0 {
+            return;
+        }
+        for actor_idx in 0..self.actors.capacity() {
+            let id = u16::try_from(actor_idx).expect("actor id fits");
+            if self.mobs.get(id).is_some() {
+                self.step_mob(id, shared, tick);
+            }
+        }
+        self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
+        shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
+    }
+
+    fn step_mob(&mut self, id: u16, shared: &Shared, tick: u64) {
+        let Some(mob_copy) = self.mobs.get(id).copied() else { return };
+        let Some(mob_inc) = self.actors.incarnation(id) else { return };
+        let Some(&Actor { kind, state, .. }) = self.actors.get(id) else { return };
+        let [cx, cy, cz] = state.position.chunk;
+        if !self.residency.holds_around(ChunkPos::new(cx, cy, cz)) {
+            shared.stats.mob_stalled();
+            return;
+        }
+        let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
+        let Some(eye) = state.position.moved([0.0, habitus.eye_height, 0.0]) else { return };
+        let viewer = Viewer {
+            eye,
+            yaw: state.yaw,
+            field_of_view_deg: mob_copy.sight.field_of_view_deg,
+            ranges: mob_copy.sight.ranges,
+        };
+        let best = self.perceive_targets(id, mob_inc, &state.position, &viewer, shared, tick);
+        let mob = self.mobs.get_mut(id).expect("mob exists");
+        let intent = if let Some((_, target_id, target_inc, target_pos)) = best {
+            mob.target =
+                Some(Target { id: target_id, incarnation: target_inc, last_seen: target_pos, ticks_unseen: 0 });
+            steer_towards(&state.position, &target_pos, habitus.reach, true, state.yaw)
+        } else if let Some(ref mut target) = mob.target {
+            if self.actors.get_with_incarnation(target.id, target.incarnation).is_none() {
+                mob.target = None;
+                MoveInput { yaw: state.yaw, ..MoveInput::default() }
+            } else {
+                target.ticks_unseen += 1;
+                if target.ticks_unseen >= mob.give_up_ticks {
+                    mob.target = None;
+                    MoveInput { yaw: state.yaw, ..MoveInput::default() }
+                } else {
+                    let goal = target.last_seen;
+                    steer_towards(&state.position, &goal, LAST_SEEN_ARRIVAL_M, false, state.yaw)
+                }
+            }
+        } else {
+            MoveInput { yaw: state.yaw, ..MoveInput::default() }
+        };
+        let stepped = step(habitus, self.step_seconds, &state, intent, &self.residency);
+        if let Some(actor) = self.actors.get_mut(id) {
+            actor.state = stepped;
+        }
+    }
+
+    fn perceive_targets(
+        &mut self,
+        id: u16,
+        mob_inc: u8,
+        mob_pos: &mork_core::actors::position::MorkPosition,
+        viewer: &Viewer,
+        shared: &Shared,
+        tick: u64,
+    ) -> Option<(f32, u16, u8, mork_core::actors::position::MorkPosition)> {
+        let capacity = self.actors.capacity();
+        let player_kind = shared.options.habitus_table.player_kind();
+        let seen_from = shared.options.sight_table.seen_from_level();
+        let mut best: Option<(f32, u16, u8, mork_core::actors::position::MorkPosition)> = None;
+        for target_idx in 0..capacity {
+            let target_id = u16::try_from(target_idx).expect("actor id fits");
+            if target_id == id {
+                continue;
+            }
+            let Some(target_actor) = self.actors.get(target_id) else { continue };
+            if target_actor.kind != player_kind {
+                continue;
+            }
+            let target_inc = self.actors.incarnation(target_id).expect("live actor has incarnation");
+            let target_pos = target_actor.state.position;
+            let target_habitus = shared.options.habitus_table.of(target_actor.kind).expect("player kind has habitus");
+            let Some(body) = Body::of_actor(target_habitus, &target_pos) else { continue };
+            if !viewer.in_range_and_fov(body) {
+                self.verdicts.record(id, mob_inc, target_id, target_inc, tick, Verdict::OutOfSight, 0);
+                continue;
+            }
+            let cached = self.light_cache.slot(target_id);
+            if cached.tick != tick || cached.incarnation != target_inc {
+                let available = compute_body_light_into(
+                    &self.actors,
+                    &self.residency,
+                    &self.sky,
+                    shared,
+                    tick,
+                    body,
+                    &mut self.perception,
+                    &mut cached.light,
+                );
+                cached.tick = tick;
+                cached.incarnation = target_inc;
+                cached.available = available;
+                if available {
+                    self.perception_lights = self.perception_lights.wrapping_add(1);
+                }
+            }
+            if !cached.available {
+                self.verdicts.record(id, mob_inc, target_id, target_inc, tick, Verdict::Unavailable, 0);
+                continue;
+            }
+            let verdict = viewer.judge_lit(&cached.light, |v| self.residency.opaque(v));
+            let lit_voxels = cached.light.lit_count(seen_from);
+            self.verdicts.record(id, mob_inc, target_id, target_inc, tick, verdict, lit_voxels);
+            if verdict == Verdict::Seen {
+                let d = mob_pos.to(&target_pos);
+                let dist_sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if best.is_none_or(|(best_sq, _, _, _)| dist_sq < best_sq) {
+                    best = Some((dist_sq, target_id, target_inc, target_pos));
+                }
+            }
+        }
+        best
     }
 
     fn take_operator_requests(&mut self, shared: &Shared) {
@@ -464,7 +623,123 @@ impl Sim {
             Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
+            Request::SpawnMob { kind, x, z, heading_deg } => {
+                Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
+            }
+            Request::DespawnMob { id, incarnation } => Reply::DespawnMob(self.despawn_mob(id, incarnation)),
+            Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
         });
+    }
+
+    /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at server start.
+    pub(crate) fn spawn_content_mobs(&mut self, shared: &Shared) {
+        for spawn in shared.mob_spawns.as_slice() {
+            let _ = self.spawn_mob(shared, spawn.kind, spawn.x, spawn.z, spawn.heading_deg);
+        }
+    }
+
+    /// Stands and spawns a hunting mob of `kind` at column `(x, z)` facing `heading_deg`, within
+    /// the mobs' room (`capacity.actors - capacity.players`).
+    pub(crate) fn spawn_mob(
+        &mut self,
+        shared: &Shared,
+        kind: u8,
+        x: i32,
+        z: i32,
+        heading_deg: f32,
+    ) -> Result<SpawnedMob, SpawnMobError> {
+        let options = &shared.options;
+        let habitus = options.habitus_table.of(kind).ok_or(SpawnMobError::UnknownKind)?;
+        let hunt = options.hunt_table.of(kind).ok_or(SpawnMobError::NotAHunter)?;
+        let sight = options.sight_table.spec(kind).ok_or(SpawnMobError::NotAHunter)?;
+        if !self.mobs.has_room() {
+            return Err(SpawnMobError::NoRoom);
+        }
+        let (state, tally) = spawn_mob_state(x, z, heading_deg, habitus, &self.store, &options.blocks);
+        let Some(state) = state else {
+            return Err(SpawnMobError::NoPlace(tally));
+        };
+        let id = self.actors.spawn(Actor::new(kind, state)).ok_or(SpawnMobError::NoRoom)?;
+        let incarnation = self.actors.incarnation(id).expect("spawned actor has incarnation");
+        self.mobs.insert(id, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz));
+        Ok(SpawnedMob { handle: ActorHandle { id, incarnation }, tally })
+    }
+
+    /// Removes the mob at `(id, incarnation)`, refusing free slots, players and stale incarnations.
+    pub(crate) fn despawn_mob(&mut self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
+        if self.actors.get(id).is_none() {
+            return Err(DespawnMobError::NotFound);
+        }
+        if !self.mobs.is_mob(id) {
+            return Err(DespawnMobError::NotAMob);
+        }
+        if self.actors.incarnation(id) != Some(incarnation) {
+            return Err(DespawnMobError::StaleIncarnation);
+        }
+        self.mobs.remove(id);
+        self.actors.despawn(id);
+        Ok(())
+    }
+
+    /// Copies the last completed tick's perception verdict for `(mob, target)`.
+    pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
+        let tick = self.last_tick;
+        if !self.mobs.is_mob(mob.id) || self.actors.get_with_incarnation(mob.id, mob.incarnation).is_none() {
+            return PerceptionReply { tick, state: PerceptionState::NoSuchMob };
+        }
+        if self.actors.get_with_incarnation(target.id, target.incarnation).is_none() {
+            return PerceptionReply { tick, state: PerceptionState::NoSuchTarget };
+        }
+        let entry = self.verdicts.get(mob.id, target.id);
+        let state = if tick == 0
+            || entry.tick != tick
+            || entry.viewer_incarnation != mob.incarnation
+            || entry.target_incarnation != target.incarnation
+        {
+            PerceptionState::NotEvaluated
+        } else {
+            PerceptionState::Evaluated { verdict: entry.verdict, lit_voxels: entry.lit_voxels }
+        };
+        PerceptionReply { tick, state }
+    }
+
+    /// The sky levels perception uses at `tick`, from the day cycle in shared content.
+    pub(crate) fn sky_levels(shared: &Shared, tick: u64) -> SkyLevels {
+        shared
+            .options
+            .day
+            .sky_at(shared.options.game_time_at_start_ms, shared.options.content.tick_hz, tick)
+            .sim_levels()
+    }
+
+    /// Computes `body`'s per-voxel perceived light from the sim's assembled inputs at `tick`:
+    /// held chunks and tops (overlaid with `sky` edits), carried point lights and beams of all
+    /// actors, and `Day::sky_at`'s `SkyLevels`. Counts and returns `false` if any in-world box
+    /// chunk or column top is not held.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn compute_body_light(
+        &self,
+        shared: &Shared,
+        tick: u64,
+        body: Body,
+        actor_box: &mut ActorBox,
+        out: &mut BodyLight,
+        point_lights: &mut [(VoxelPos, u8)],
+        beams: &mut [Beam],
+    ) -> bool {
+        compute_body_light_parts(
+            &self.actors,
+            &self.residency,
+            &self.sky,
+            shared,
+            tick,
+            body,
+            actor_box,
+            point_lights,
+            beams,
+            out,
+        )
     }
 
     /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
@@ -1000,6 +1275,84 @@ impl Sim {
     }
 }
 
+/// Computes `body`'s per-voxel perceived light into `out` using `scratch`.
+#[allow(clippy::too_many_arguments)]
+fn compute_body_light_into(
+    actors: &ActorTable,
+    residency: &Residency,
+    sky_store: &SkyStore,
+    shared: &Shared,
+    tick: u64,
+    body: Body,
+    scratch: &mut PerceptionScratch,
+    out: &mut BodyLight,
+) -> bool {
+    compute_body_light_parts(
+        actors,
+        residency,
+        sky_store,
+        shared,
+        tick,
+        body,
+        &mut scratch.actor_box,
+        &mut scratch.point_lights,
+        &mut scratch.beams,
+        out,
+    )
+}
+
+/// Computes `body`'s per-voxel perceived light into `out` from the sim's held chunks, tops, sky
+/// edits and actors' carried lights.
+#[allow(clippy::too_many_arguments)]
+fn compute_body_light_parts(
+    actors: &ActorTable,
+    residency: &Residency,
+    sky_store: &SkyStore,
+    shared: &Shared,
+    tick: u64,
+    body: Body,
+    actor_box: &mut ActorBox,
+    point_lights: &mut [(VoxelPos, u8)],
+    beams: &mut [Beam],
+    out: &mut BodyLight,
+) -> bool {
+    let mut points = 0usize;
+    let mut cones = 0usize;
+    for (_, _, actor) in actors.iter() {
+        let Some(light) = shared.options.item_lights.of(actor.wielded) else { continue };
+        let habitus =
+            shared.options.habitus_table.of(actor.kind).expect("an actor is only spawned of a kind the content has");
+        let Some(eyes) = actor.state.position.moved([0.0, habitus.eye_height, 0.0]) else { continue };
+        match light {
+            LightContent { shape: LightShape::Point, level, .. } => {
+                let [ex, ey, ez] = eyes.voxel();
+                point_lights[points] = (VoxelPos::new(ex, ey, ez), level);
+                points += 1;
+            }
+            LightContent { shape: LightShape::Cone(cone), level, .. } => {
+                beams[cones] = Beam::new(cone, level, &eyes, actor.state.yaw, actor.state.pitch);
+                cones += 1;
+            }
+        }
+    }
+    let sky = Sim::sky_levels(shared, tick);
+    let available = out.compute(
+        actor_box,
+        body,
+        &shared.options.blocks,
+        sky,
+        &point_lights[..points],
+        &beams[..cones],
+        |col, tops| residency.column_tops(col, sky_store, tops),
+        |pos| residency.chunk(pos).map(|blocks| move |i| blocks[i]),
+        |v| residency.opaque(v),
+    );
+    if !available {
+        shared.stats.perception_unavailable();
+    }
+    available
+}
+
 /// A distance of content, in metres.
 fn metres(distance: u32) -> f32 {
     f32::from(u16::try_from(distance).expect("content bounds a distance to the world's height"))
@@ -1009,6 +1362,11 @@ fn metres(distance: u32) -> f32 {
 /// them.
 fn resident_places(content: &ServerConfig) -> usize {
     content.world.resident_per_player() as usize * content.capacity.players as usize
+}
+
+/// The places of the pool of column tops the sim holds for its players.
+fn resident_column_places(content: &ServerConfig) -> usize {
+    content.world.resident_columns_per_player() as usize * content.capacity.players as usize
 }
 
 /// Puts a datagram in the client's outbox. A full outbox drops it, counted: what a lost datagram
@@ -1042,6 +1400,10 @@ mod tests {
     use crate::block::{Block, test_block as block, test_options, test_shared, test_worldgen};
     use crate::gate::Outcome;
     use crate::stats::ServerStats;
+
+    /// Tick ceiling for single-threaded residency settling in tests so a scheduling regression
+    /// fails by name rather than looping forever.
+    const MAX_SETTLE_TICKS: u64 = 128;
 
     fn is_solid(id: MorkBlockId) -> bool {
         test_shared().table().solid(id)
@@ -1088,7 +1450,13 @@ mod tests {
                                 // A slow load, which load on the host only slows more.
                                 // wall: pace
                                 thread::sleep(build_time);
-                                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+                                shared.loads.build(
+                                    slot as usize,
+                                    &mut Generator::new(),
+                                    test_worldgen(),
+                                    seed,
+                                    &shared.options.blocks,
+                                );
                             }
                             Some(Job::Answer { .. }) => unreachable!("the walk wants no chunk of a client"),
                             None => thread::yield_now(),
@@ -1113,7 +1481,13 @@ mod tests {
                 states.push(sim.actors.get(actor).expect("the actor stays").state);
                 if matches!(building, Building::Promptly) {
                     while let Some(Job::Load { slot }) = shared.jobs.take() {
-                        shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+                        shared.loads.build(
+                            slot as usize,
+                            &mut Generator::new(),
+                            test_worldgen(),
+                            seed,
+                            &shared.options.blocks,
+                        );
                     }
                 }
             }
@@ -1192,7 +1566,13 @@ mod tests {
                 while lane.outbox.pop().is_some() {}
             }
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
-                self.shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), self.seed);
+                self.shared.loads.build(
+                    slot as usize,
+                    &mut Generator::new(),
+                    test_worldgen(),
+                    self.seed,
+                    &self.shared.options.blocks,
+                );
             }
         }
 
@@ -1275,7 +1655,7 @@ mod tests {
             sim.run_tick(&shared, tick);
             while shared.lanes[0].outbox.pop().is_some() {}
             while let Some(Job::Load { slot }) = shared.jobs.take() {
-                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed);
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &shared.options.blocks);
             }
             let actor = sim.clients[0].actor.expect("admitted at the first tick");
             let state = sim.actors.get(actor).expect("the actor stays").state;
@@ -1363,6 +1743,12 @@ mod tests {
         let (beside, above) = (at(&builders, 4, 2), at(&builders, 5, 2));
         assert!(!is_solid(builders.sim.store.block(beside)) && !is_solid(builders.sim.store.block(above)));
         builders.set(above, block("stone"));
+
+        // Align to the seat-rotation boundary so seat 0 leads the break tick and seat 1 leads the
+        // place tick, regardless of how many ticks residency took to settle.
+        while !(builders.tick + 1).is_multiple_of(builders.sim.clients.len() as u64) {
+            builders.run(None);
+        }
 
         builders.run(Some(builders.breaking(ground)));
         assert!(!is_solid(builders.sim.store.block(ground)));
@@ -1630,6 +2016,854 @@ mod tests {
             let at = start + PERIOD * number;
             assert_eq!(clock.begin(at).0, u64::from(number));
             assert_eq!(clock.end(at + Duration::from_millis(3)), 0);
+        }
+    }
+
+    #[test]
+    fn a_box_whose_chunk_or_column_is_pending_is_unavailable_and_counted() {
+        let options = test_options(|content| {
+            content.world.chunk_loads_per_tick = 4;
+            content.world.load_ticks = 2;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let body = Body::of_actor(options.habitus_table.player(), &state.position).expect("body fits");
+        let mut actor_box = ActorBox::new();
+        let mut light = BodyLight::default();
+        let mut points = [(VoxelPos::new(0, 0, 0), 0); 16];
+        let mut beams = Vec::new();
+
+        // Tick 1: nothing is held yet, chunks are pending.
+        sim.run_tick(&shared, 1);
+        assert!(!sim.compute_body_light(&shared, 1, body, &mut actor_box, &mut light, &mut points, &mut beams));
+        assert_eq!(shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).perception_unavailable, 1);
+
+        // Drain loads until all chunks are held around the player, before columns finish settling.
+        let mut tick = 1u64;
+        let seed = options.content.world.terrain_seed;
+        while !sim.residency.is_settled() {
+            assert!(tick <= MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            if sim.residency.holds_around(ChunkPos::new(
+                state.position.chunk[0],
+                state.position.chunk[1],
+                state.position.chunk[2],
+            )) && !sim.residency.is_settled()
+            {
+                let _ =
+                    sim.compute_body_light(&shared, tick, body, &mut actor_box, &mut light, &mut points, &mut beams);
+            }
+        }
+        // Once settled, every in-world chunk and column of the body's box is held.
+        let before = shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).perception_unavailable;
+        assert!(sim.compute_body_light(&shared, tick, body, &mut actor_box, &mut light, &mut points, &mut beams));
+        assert_eq!(shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).perception_unavailable, before);
+    }
+
+    #[test]
+    fn an_edit_under_a_target_changes_its_light_on_the_tick_it_lands() {
+        let mut builders = Builders::stepping(1);
+        // Empty the player's hand so sky/block light alone decides the body's light.
+        builders.sim.actors.get_mut(builders.actors[0]).expect("actor").wielded = 0;
+        let state = builders.first();
+        let body = Body::of_actor(builders.shared.options.habitus_table.player(), &state.position).expect("body fits");
+        let mut actor_box = ActorBox::new();
+        let mut light_before = BodyLight::default();
+        let mut light_after = BodyLight::default();
+        let mut points = [(VoxelPos::new(0, 0, 0), 0); 16];
+        let mut beams = Vec::new();
+
+        // Build an opaque roof above the player so sky light is blocked; body is dark without a lamp.
+        let roof_y = body.high.y + 3;
+        for dz in -10..=10 {
+            for dx in -10..=10 {
+                let at = VoxelPos::new(body.low.x + dx, roof_y, body.low.z + dz);
+                if builders.sim.store.block(at) == AIR {
+                    builders.set(at, block("stone"));
+                }
+            }
+        }
+        let under = VoxelPos::new(body.low.x, body.low.y - 1, body.low.z);
+        builders.set(under, block("stone"));
+        assert!(builders.sim.compute_body_light(
+            &builders.shared,
+            builders.tick,
+            body,
+            &mut actor_box,
+            &mut light_before,
+            &mut points,
+            &mut beams,
+        ));
+
+        // Place a lamp directly under the target: its light changes on the very same tick.
+        builders.set(under, block("lamp"));
+        assert!(builders.sim.compute_body_light(
+            &builders.shared,
+            builders.tick,
+            body,
+            &mut actor_box,
+            &mut light_after,
+            &mut points,
+            &mut beams,
+        ));
+        let foot_voxel = body.low;
+        assert!(
+            light_after.level(foot_voxel) > light_before.level(foot_voxel),
+            "lamp edit under target raised its perceived light immediately ({} -> {})",
+            light_before.level(foot_voxel),
+            light_after.level(foot_voxel)
+        );
+    }
+
+    #[test]
+    fn a_box_at_the_worlds_vertical_edge_is_lit_as_core_lights_it() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        // Stand a player at the very top of the world (MAX_Y - 2), so its ActorBox reaches above MAX_Y.
+        let top_voxel = VoxelPos::new(0, MAX_Y - 2, 0);
+        let top_chunk = top_voxel.chunk();
+        let state = ActorState {
+            position: MorkPosition::of_voxel_centre([top_voxel.x, top_voxel.y, top_voxel.z]),
+            ..ActorState::default()
+        };
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+
+        let seed = options.content.world.terrain_seed;
+        let mut tick = 0u64;
+        while !sim.residency.is_settled() {
+            assert!(tick < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        }
+        // Keep the player at the top edge after residency settles.
+        sim.actors.get_mut(actor).expect("actor").state.position = state.position;
+        sim.actors.get_mut(actor).expect("actor").wielded = 0;
+
+        let body = Body::of_actor(options.habitus_table.player(), &state.position).expect("body fits");
+        assert!(body.box_chunks().1.y > top_chunk.y, "box reaches above the world's vertical edge");
+
+        let mut actor_box = ActorBox::new();
+        let mut sim_light = BodyLight::default();
+        let mut points = [(VoxelPos::new(0, 0, 0), 0); 16];
+        let mut beams = Vec::new();
+        assert!(sim.compute_body_light(&shared, tick, body, &mut actor_box, &mut sim_light, &mut points, &mut beams));
+
+        // Compare directly against core's BodyLight::compute with freshly generated chunks and tops.
+        let mut core_light = BodyLight::default();
+        let mut generator_tops = Generator::new();
+        let mut generator_chunks = Generator::new();
+        let mut scratch = mork_core::world::chunk::air();
+        let sky = Sim::sky_levels(&shared, tick);
+        assert!(core_light.compute(
+            &mut actor_box,
+            body,
+            &options.blocks,
+            sky,
+            &[],
+            &[],
+            |col, tops| {
+                *tops = generator_tops.column_tops(test_worldgen(), seed, col.x, col.z, &options.blocks, &mut scratch);
+                true
+            },
+            |pos| {
+                let mut blocks = mork_core::world::chunk::air();
+                generator_chunks.generate_chunk(test_worldgen(), seed, pos, &mut blocks);
+                Some(move |i| blocks[i])
+            },
+            |_| false,
+        ));
+        assert_eq!(sim_light, core_light, "server light at world's vertical edge equals core model");
+    }
+
+    /// Flat stone arena around the first player's spawn so mobs and players walk unimpeded on
+    /// open noon ground.
+    struct Arena {
+        shared: Arc<Shared>,
+        sim: Sim,
+        floor_y: i32,
+        centre: (i32, i32),
+        seed: u64,
+        tick: u64,
+    }
+
+    impl Arena {
+        fn open() -> Self {
+            let options = test_options(|content| content.players.spawn_spacing_voxels = 0);
+            let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+            let seed = options.content.world.terrain_seed;
+            let (cx, cz) = (options.content.players.spawn_x, options.content.players.spawn_z);
+            let floor_y = 64;
+            // Lay a flat stone floor at floor_y and clear air above it across a 25x25 voxel area.
+            for dz in -16..=16 {
+                for dx in -16..=16 {
+                    let _ = sim.edit(VoxelPos::new(cx + dx, floor_y, cz + dz), block("stone"), &shared);
+                    for dy in 1..=6 {
+                        let _ = sim.edit(VoxelPos::new(cx + dx, floor_y + dy, cz + dz), AIR, &shared);
+                    }
+                }
+            }
+            Self { shared, sim, floor_y, centre: (cx, cz), seed, tick: 0 }
+        }
+
+        fn standing_at(&self, dx: f32, dz: f32) -> ActorState {
+            let pos = MorkPosition::of_voxel_centre([self.centre.0, self.floor_y + 1, self.centre.1])
+                .moved([dx, 1e-3 - mork_core::world::coords::VOXEL_METRES / 2.0, dz])
+                .expect("in world");
+            ActorState { position: pos, grounded: true, ..ActorState::default() }
+        }
+
+        fn add_player(&mut self, seat: usize, dx: f32, dz: f32) -> u16 {
+            let kind = self.shared.options.habitus_table.player_kind();
+            let id = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
+            (self.sim.clients[seat].seat, self.sim.clients[seat].actor) = (Seat::Occupied, Some(id));
+            id
+        }
+
+        fn add_hunter(&mut self, dx: f32, dz: f32) -> u16 {
+            let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
+            let sight = *self.shared.options.sight_table.spec(kind).expect("hunter sight");
+            let hunt = self.shared.options.hunt_table.of(kind).expect("hunter hunt");
+            let id = self.sim.actors.spawn(Actor::new(kind, self.standing_at(dx, dz))).expect("actor room");
+            self.sim.mobs.insert(id, crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz));
+            id
+        }
+
+        fn step_tick(&mut self) {
+            self.tick += 1;
+            self.sim.run_tick(&self.shared, self.tick);
+            for lane in &self.shared.lanes {
+                while lane.outbox.pop().is_some() {}
+            }
+            while let Some(Job::Load { slot }) = self.shared.jobs.take() {
+                self.shared.loads.build(
+                    slot as usize,
+                    &mut Generator::new(),
+                    test_worldgen(),
+                    self.seed,
+                    &self.shared.options.blocks,
+                );
+            }
+        }
+
+        fn settle(&mut self) {
+            let start = self.tick;
+            self.step_tick();
+            while !self.sim.residency.is_settled() {
+                assert!(
+                    self.tick - start < MAX_SETTLE_TICKS,
+                    "arena residency did not settle within {MAX_SETTLE_TICKS} ticks"
+                );
+                self.step_tick();
+            }
+        }
+
+        fn stats(&self) -> ServerStats {
+            self.shared.stats.snapshot(MorkLinkStats::default(), Vec::new())
+        }
+    }
+
+    #[test]
+    fn hunt_targets_nearest_seen_breaks_ties_by_id_and_switches_to_nearer() {
+        let mut arena = Arena::open();
+        let p0 = arena.add_player(0, -4.0, 0.0);
+        let p1 = arena.add_player(1, 4.0, 0.0);
+        assert!(p0 < p1);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        arena.step_tick();
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("target").id, p0, "tie broken by lowest id");
+
+        // Move p1 closer than p0; hunter switches to p1.
+        arena.sim.actors.get_mut(p1).expect("p1").state = arena.standing_at(2.0, 0.0);
+        arena.step_tick();
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("target").id, p1, "nearer player takes over");
+    }
+
+    #[test]
+    fn hunt_walks_to_last_seen_stands_and_forgets_after_give_up() {
+        let mut arena = Arena::open();
+        // Place p0 at 2.5 m: outside reach (1.5 m) and well within walk_speed * give_up_s (4.0 m)
+        // so the hunter can reach last_seen, stand there while still remembering, then forget.
+        let p0 = arena.add_player(0, 2.5, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        arena.step_tick();
+        let target = arena.sim.mobs.get(mob).expect("mob").target.expect("seen");
+        assert_eq!(target.id, p0);
+        let last_seen = target.last_seen;
+
+        // Move p0 15 m away (inside 16 m sim_reach so residency stays held, outside 12 m sight).
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        let dist_to_last_seen = |arena: &Arena| {
+            let d = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen);
+            d[0].hypot(d[2])
+        };
+        let dist_at_loss = dist_to_last_seen(&arena);
+        assert!(dist_at_loss > 1.5, "separated from last_seen at loss ({dist_at_loss} m)");
+
+        // Step through the unseen window: mob walks toward last_seen, arrives within
+        // LAST_SEEN_ARRIVAL_M with ticks to spare, then stands still while still remembering.
+        let mut arrived_at_tick = None;
+        for unseen in 1..give_up {
+            arena.step_tick();
+            assert!(
+                arena.sim.mobs.get(mob).expect("mob").target.is_some(),
+                "still remembers at unseen tick {unseen} (< {give_up})"
+            );
+            if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M {
+                arrived_at_tick = Some(unseen);
+                break;
+            }
+        }
+        let arrived = arrived_at_tick.expect("hunter arrived within LAST_SEEN_ARRIVAL_M before give_up");
+        assert!(
+            arrived + 10 < give_up,
+            "hunter arrived at unseen tick {arrived}, leaving room to verify standing before {give_up}"
+        );
+
+        // Allow any deceleration tick to finish, then assert zero movement across the remaining
+        // ticks while still remembering the target.
+        let mut remaining = (give_up - 1) - arrived;
+        while remaining > 0 && arena.sim.actors.get(mob).expect("mob").state.velocity.iter().any(|v| v.abs() > 0.0) {
+            arena.step_tick();
+            remaining -= 1;
+        }
+        assert!(remaining >= 5, "hunter came to rest with {remaining} remembering ticks left");
+        let stand_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        assert!(
+            dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M,
+            "stopped within LAST_SEEN_ARRIVAL_M ({} m)",
+            dist_to_last_seen(&arena)
+        );
+        for _ in 0..remaining {
+            arena.step_tick();
+            assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "still remembers while standing");
+            let pos = arena.sim.actors.get(mob).expect("mob").state.position;
+            let moved = stand_pos.to(&pos);
+            assert_eq!(moved, [0.0, 0.0, 0.0], "hunter moved while standing at last_seen: {moved:?}");
+        }
+
+        // One more unseen tick reaches give_up_ticks and forgets the target.
+        arena.step_tick();
+        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "forgot target after give_up_s");
+    }
+
+    #[test]
+    fn hunt_drops_target_on_despawn_and_on_new_incarnation() {
+        let mut arena = Arena::open();
+        let _anchor = arena.add_player(0, 15.0, 0.0); // keeps residency held, out of 12 m sight
+        let p1 = arena.add_player(1, 4.0, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        arena.step_tick();
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("target").id, p1);
+
+        // Despawn p1: target is dropped on the next tick.
+        arena.sim.actors.despawn(p1);
+        arena.sim.clients[1].actor = None;
+        arena.step_tick();
+        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "dropped on despawn");
+
+        // Spawn a new player in the same slot, acquire it, then replace it with a new incarnation out of sight.
+        let p1_new = arena.add_player(1, 4.0, 0.0);
+        assert_eq!(p1_new, p1);
+        arena.step_tick();
+        let inc1 = arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired").incarnation;
+        arena.sim.actors.despawn(p1_new);
+        let p1_third = arena.add_player(1, 15.0, 0.0);
+        assert_eq!(p1_third, p1);
+        assert_ne!(arena.sim.actors.incarnation(p1_third), Some(inc1));
+        arena.step_tick();
+        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "dropped when incarnation changed");
+    }
+
+    #[test]
+    fn hunt_reacquires_target_before_and_after_giving_up() {
+        let mut arena = Arena::open();
+        let p0 = arena.add_player(0, 4.0, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        arena.step_tick();
+        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+
+        // Lose sight for half of give_up, then return into sight: ticks_unseen resets to 0.
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        for _ in 0..give_up / 2 {
+            arena.step_tick();
+        }
+        assert!(arena.sim.mobs.get(mob).expect("mob").target.expect("still tracking").ticks_unseen > 0);
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
+        arena.step_tick();
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired").ticks_unseen, 0);
+
+        // Lose sight past give_up, then return into sight: reacquired cleanly.
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(15.0, 0.0);
+        for _ in 0..give_up {
+            arena.step_tick();
+        }
+        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none());
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
+        arena.step_tick();
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired after give_up").id, p0);
+    }
+
+    #[test]
+    fn hunt_stops_at_reach_and_does_nothing_more() {
+        let mut arena = Arena::open();
+        let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let reach = arena.shared.options.habitus_table.of(kind).expect("habitus").reach;
+        let p0 = arena.add_player(0, reach * 0.6, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(0.0, 0.0);
+        let initial_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        for _ in 0..30 {
+            arena.step_tick();
+        }
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("seen").id, p0);
+        let final_state = arena.sim.actors.get(mob).expect("mob").state;
+        assert_eq!(final_state.position, initial_pos, "mob stops at reach and does not advance");
+        assert_eq!(final_state.velocity, [0.0; 3]);
+    }
+
+    #[test]
+    fn hunt_stalls_when_residency_does_not_hold_around_mob() {
+        let mut arena = Arena::open();
+        let _p0 = arena.add_player(0, 0.0, 0.0);
+        arena.settle();
+        let mob = arena.add_hunter(200.0, 0.0); // far outside sim_reach
+        let initial_pos = arena.sim.actors.get(mob).expect("mob").state.position;
+        let before = arena.stats();
+        for _ in 0..5 {
+            arena.step_tick();
+        }
+        let after = arena.stats();
+        assert_eq!(after.mobs_stalled - before.mobs_stalled, 5);
+        assert_eq!(after.steps_stalled - before.steps_stalled, 0, "counted apart from players' stalls");
+        assert_eq!(arena.sim.actors.get(mob).expect("mob").state.position, initial_pos);
+        let diff = after.hunt.since(before.hunt);
+        assert_eq!((diff.hunt_ticks, diff.perception_lights), (5, 0));
+    }
+
+    #[test]
+    fn hunt_computes_each_targets_light_once_per_tick_for_multiple_mobs() {
+        let mut arena = Arena::open();
+        let _p0 = arena.add_player(0, 3.0, 0.0);
+        let _p1 = arena.add_player(1, -3.0, 0.0);
+        arena.settle();
+        let _m0 = arena.add_hunter(0.0, 0.0);
+        let _m1 = arena.add_hunter(0.0, 1.0);
+        let _m2 = arena.add_hunter(0.0, -1.0);
+        let before = arena.stats().hunt;
+        for _ in 0..5 {
+            arena.step_tick();
+        }
+        let diff = arena.stats().hunt.since(before);
+        assert_eq!(diff.hunt_ticks, 5);
+        assert_eq!(diff.perception_lights, 10, "2 players lit once per tick across 3 mobs");
+    }
+
+    #[test]
+    fn hunt_is_deterministic_across_two_runs_from_the_same_start() {
+        let run = || {
+            let mut arena = Arena::open();
+            let _p0 = arena.add_player(0, 6.0, 2.0);
+            arena.settle();
+            let mob = arena.add_hunter(0.0, 0.0);
+            let mut trace = Vec::new();
+            for _ in 0..60 {
+                arena.step_tick();
+                trace.push(arena.sim.actors.get(mob).expect("mob").state);
+            }
+            trace
+        };
+        assert_eq!(run(), run(), "two runs from the same start step identically");
+    }
+
+    #[test]
+    fn hunt_counters_count_ticks_lights_wrap_and_unavailable_apart() {
+        let mut arena = Arena::open();
+        let p0 = arena.add_player(0, 15.0, 0.0); // out of 12 m sight
+        arena.settle();
+
+        // No mob in table: adds nothing to hunt_ticks or perception_lights.
+        let before = arena.stats().hunt;
+        arena.step_tick();
+        assert_eq!(arena.stats().hunt.since(before), HuntWord { hunt_ticks: 0, perception_lights: 0 });
+
+        // Mob with no target in range: adds 1 to hunt_ticks, 0 to perception_lights.
+        let _mob = arena.add_hunter(0.0, 0.0);
+        let before = arena.stats().hunt;
+        arena.step_tick();
+        assert_eq!(arena.stats().hunt.since(before), HuntWord { hunt_ticks: 1, perception_lights: 0 });
+
+        // Independent 32-bit wrapping of hunt_ticks and perception_lights.
+        arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(3.0, 0.0);
+        let _p1 = arena.add_player(1, -3.0, 0.0);
+        arena.settle();
+        arena.sim.hunt_ticks = u32::MAX;
+        arena.sim.perception_lights = u32::MAX;
+        arena.shared.stats.publish_hunt(HuntWord { hunt_ticks: u32::MAX, perception_lights: u32::MAX });
+        let before = arena.stats().hunt;
+        arena.step_tick();
+        let after = arena.stats().hunt;
+        assert_eq!(after.hunt_ticks, 0, "hunt_ticks wrapped");
+        assert_eq!(after.perception_lights, 1, "perception_lights wrapped by 2");
+        assert_eq!(after.since(before), HuntWord { hunt_ticks: 1, perception_lights: 2 });
+
+        // Unavailable target: adds 1 to hunt_ticks, 0 to perception_lights, and counts perception_unavailable.
+        let options = test_options(|content| {
+            content.world.chunk_loads_per_tick = 8;
+            content.world.load_ticks = 1;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let p_state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("spawn");
+        let p_id = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), p_state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(p_id));
+        let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let m_id = sim.actors.spawn(Actor::new(kind, p_state)).expect("room");
+        sim.mobs.insert(
+            m_id,
+            crate::mobs::Mob::new(
+                *options.sight_table.spec(kind).expect("sight"),
+                options.hunt_table.of(kind).expect("hunt").give_up_s,
+                options.content.tick_hz,
+            ),
+        );
+        // Load just enough ticks that holds_around(mob) is true, while columns are still pending (not settled).
+        let seed = options.content.world.terrain_seed;
+        let mut tick = 0u64;
+        let mut saw_unavailable = false;
+        while !sim.residency.is_settled() {
+            assert!(tick < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
+            let before_s = shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+            let after_s = shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
+            if after_s.perception_unavailable > before_s.perception_unavailable {
+                let diff = after_s.hunt.since(before_s.hunt);
+                assert_eq!((diff.hunt_ticks, diff.perception_lights), (1, 0));
+                saw_unavailable = true;
+                break;
+            }
+        }
+        assert!(saw_unavailable, "encountered an unavailable perception tick while columns were pending");
+    }
+
+    #[test]
+    fn desk_spawn_checks_errors_and_shares_room_with_content_spawns() {
+        let options = test_options(|content| {
+            content.capacity.players = 2;
+            content.capacity.actors = 4; // mob_room = 2
+        });
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let content_spawn = mork_core::content::MobSpawn {
+            kind: hunter,
+            x: options.content.players.spawn_x,
+            z: options.content.players.spawn_z,
+            heading_deg: 90.0,
+        };
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[content_spawn]);
+        assert_eq!(sim.mobs.count(), 1, "content spawn took 1 of 2 mob slots");
+
+        // Typed errors: unknown kind, kind without hunt, column outside world.
+        assert_eq!(sim.spawn_mob(&shared, 250, 0, 0, 0.0), Err(SpawnMobError::UnknownKind));
+        assert_eq!(
+            sim.spawn_mob(&shared, options.habitus_table.player_kind(), 0, 0, 0.0),
+            Err(SpawnMobError::NotAHunter)
+        );
+        assert!(matches!(sim.spawn_mob(&shared, hunter, i32::MAX, 0, 0.0), Err(SpawnMobError::NoPlace(_))));
+
+        // Desk spawn takes the second and last mob slot; a third fails with NoRoom before searching.
+        let spawned = sim
+            .spawn_mob(&shared, hunter, options.content.players.spawn_x + 4, options.content.players.spawn_z, 0.0)
+            .expect("second mob fits");
+        assert_eq!(sim.mobs.count(), 2);
+        assert_eq!(
+            sim.spawn_mob(&shared, hunter, options.content.players.spawn_x + 8, options.content.players.spawn_z, 0.0),
+            Err(SpawnMobError::NoRoom)
+        );
+        assert_eq!(sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation), Ok(()));
+        assert_eq!(sim.mobs.count(), 1);
+    }
+
+    #[test]
+    fn desk_despawn_refuses_player_free_slot_and_stale_incarnation() {
+        let mut arena = Arena::open();
+        let p0 = arena.add_player(0, 0.0, 0.0);
+        let p0_inc = arena.sim.actors.incarnation(p0).expect("inc");
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let spawned = arena.sim.spawn_mob(&arena.shared, hunter, arena.centre.0, arena.centre.1, 0.0).expect("spawn");
+
+        assert_eq!(arena.sim.despawn_mob(999, 1), Err(DespawnMobError::NotFound));
+        assert_eq!(arena.sim.despawn_mob(10, 1), Err(DespawnMobError::NotFound));
+        assert_eq!(arena.sim.despawn_mob(p0, p0_inc), Err(DespawnMobError::NotAMob));
+        assert_eq!(
+            arena.sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation.wrapping_add(1)),
+            Err(DespawnMobError::StaleIncarnation)
+        );
+        assert_eq!(arena.sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation), Ok(()));
+        assert_eq!(
+            arena.sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation),
+            Err(DespawnMobError::NotFound)
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // exercises every perception verdict and error case in one arena
+    fn desk_perception_read_reports_every_verdict_and_error() {
+        // Use a dark sky (level 0) so we can test Dark (0 lit), Dark (candle too far), Hidden, and Seen.
+        let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
+        options.day = mork_core::world::day::Day::new(
+            1,
+            0,
+            &[
+                mork_core::world::day::Phase {
+                    at_ms: 0,
+                    sky_level: 0,
+                    sky_floor: 0,
+                    sky_colour: [0, 0, 0],
+                    light_colour: [255, 255, 255],
+                },
+                mork_core::world::day::Phase {
+                    at_ms: 43_200_000,
+                    sky_level: 0,
+                    sky_floor: 0,
+                    sky_colour: [0, 0, 0],
+                    light_colour: [255, 255, 255],
+                },
+            ],
+        );
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let (cx, cz) = (options.content.players.spawn_x, options.content.players.spawn_z);
+        let floor_y = 64;
+        for dz in -16..=16 {
+            for dx in -16..=16 {
+                let _ = sim.edit(VoxelPos::new(cx + dx, floor_y, cz + dz), block("stone"), &shared);
+                for dy in 1..=6 {
+                    let _ = sim.edit(VoxelPos::new(cx + dx, floor_y + dy, cz + dz), AIR, &shared);
+                }
+            }
+        }
+        let standing = |dx: f32, dz: f32| {
+            let pos = MorkPosition::of_voxel_centre([cx, floor_y + 1, cz])
+                .moved([dx, 1e-3 - mork_core::world::coords::VOXEL_METRES / 2.0, dz])
+                .expect("in world");
+            ActorState { position: pos, grounded: true, ..ActorState::default() }
+        };
+        let p_id = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), standing(4.0, 0.0))).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(p_id));
+        let p_handle = ActorHandle { id: p_id, incarnation: sim.actors.incarnation(p_id).expect("inc") };
+
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let m_id = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
+        let sight = *options.sight_table.spec(hunter).expect("sight");
+        let hunt = options.hunt_table.of(hunter).expect("hunt");
+        sim.mobs.insert(m_id, Mob::new(sight, hunt.give_up_s, options.content.tick_hz));
+        let m_handle = ActorHandle { id: m_id, incarnation: sim.actors.incarnation(m_id).expect("inc") };
+
+        // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
+        assert_eq!(sim.perception(ActorHandle { id: 999, incarnation: 1 }, p_handle).state, PerceptionState::NoSuchMob);
+        assert_eq!(sim.perception(ActorHandle { id: 10, incarnation: 1 }, p_handle).state, PerceptionState::NoSuchMob);
+        assert_eq!(sim.perception(p_handle, p_handle).state, PerceptionState::NoSuchMob);
+        assert_eq!(
+            sim.perception(m_handle, ActorHandle { id: 999, incarnation: 1 }).state,
+            PerceptionState::NoSuchTarget
+        );
+        assert_eq!(
+            sim.perception(m_handle, ActorHandle { id: 10, incarnation: 1 }).state,
+            PerceptionState::NoSuchTarget
+        );
+        assert_eq!(sim.perception(m_handle, p_handle).state, PerceptionState::NotEvaluated);
+
+        let mut tick = 0u64;
+        let step_tick = |sim: &mut Sim, tick: &mut u64| {
+            *tick += 1;
+            sim.run_tick(&shared, *tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+        };
+
+        // Settle residency, catching an Unavailable verdict along the way.
+        let mut saw_unavailable = false;
+        let settle_start = tick;
+        while !sim.residency.is_settled() {
+            assert!(tick - settle_start < MAX_SETTLE_TICKS, "residency did not settle within {MAX_SETTLE_TICKS} ticks");
+            step_tick(&mut sim, &mut tick);
+            if matches!(
+                sim.perception(m_handle, p_handle).state,
+                PerceptionState::Evaluated { verdict: Verdict::Unavailable, lit_voxels: 0 }
+            ) {
+                saw_unavailable = true;
+            }
+        }
+        assert!(saw_unavailable, "observed Unavailable verdict before columns settled");
+
+        // 1. Dark with 0 lit voxels (empty hand, dark sky).
+        sim.actors.get_mut(p_id).expect("p").wielded = 0;
+        sim.actors.get_mut(p_id).expect("p").state = standing(4.0, 0.0);
+        sim.actors.get_mut(m_id).expect("m").state = standing(0.0, 0.0);
+        step_tick(&mut sim, &mut tick);
+        assert_eq!(
+            sim.perception(m_handle, p_handle),
+            PerceptionReply { tick, state: PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 } }
+        );
+
+        // 2. Dark with lit_voxels > 0: candle carrier beyond candle's range (~5.5 m) but within 12 m.
+        let candle = test_shared().items().item_number("mork.test:candle").expect("candle");
+        sim.actors.get_mut(p_id).expect("p").wielded = candle;
+        sim.actors.get_mut(p_id).expect("p").state = standing(8.0, 0.0);
+        step_tick(&mut sim, &mut tick);
+        let settle_start = tick;
+        while !sim.residency.is_settled() {
+            assert!(
+                tick - settle_start < MAX_SETTLE_TICKS,
+                "residency did not settle after candle move within {MAX_SETTLE_TICKS} ticks"
+            );
+            step_tick(&mut sim, &mut tick);
+        }
+        match sim.perception(m_handle, p_handle) {
+            PerceptionReply { tick: t, state: PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels } } => {
+                assert_eq!(t, tick);
+                assert!(lit_voxels > 0, "candle lights body voxels even when too far");
+            }
+            other => panic!("expected Dark with lit_voxels > 0, got {other:?}"),
+        }
+
+        // 3. Seen with glowstick within glowstick's range.
+        let glowstick = test_shared().items().item_number("mork.test:glowstick").expect("glowstick");
+        sim.actors.get_mut(p_id).expect("p").wielded = glowstick;
+        sim.actors.get_mut(p_id).expect("p").state = standing(5.0, 0.0);
+        step_tick(&mut sim, &mut tick);
+        let settle_start = tick;
+        while !sim.residency.is_settled() {
+            assert!(
+                tick - settle_start < MAX_SETTLE_TICKS,
+                "residency did not settle after glowstick move within {MAX_SETTLE_TICKS} ticks"
+            );
+            step_tick(&mut sim, &mut tick);
+        }
+        match sim.perception(m_handle, p_handle) {
+            PerceptionReply { tick: t, state: PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } } => {
+                assert_eq!(t, tick);
+                assert!(lit_voxels > 0);
+            }
+            other => panic!("expected Seen, got {other:?}"),
+        }
+
+        // 4. Hidden behind an opaque wall between mob and player.
+        sim.actors.get_mut(m_id).expect("m").state = standing(0.0, 0.0);
+        sim.actors.get_mut(p_id).expect("p").state = standing(5.0, 0.0);
+        for dy in 1..=6 {
+            for dz in -4..=4 {
+                let _ = sim.edit(VoxelPos::new(cx + 5, floor_y + dy, cz + dz), block("stone"), &shared);
+            }
+        }
+        step_tick(&mut sim, &mut tick);
+        match sim.perception(m_handle, p_handle) {
+            PerceptionReply { tick: t, state: PerceptionState::Evaluated { verdict: Verdict::Hidden, lit_voxels } } => {
+                assert_eq!(t, tick);
+                assert!(lit_voxels > 0);
+            }
+            other => panic!("expected Hidden, got {other:?}"),
+        }
+
+        // 5. OutOfSight beyond 12 m.
+        sim.actors.get_mut(p_id).expect("p").state = standing(15.0, 0.0);
+        step_tick(&mut sim, &mut tick);
+        assert_eq!(
+            sim.perception(m_handle, p_handle),
+            PerceptionReply { tick, state: PerceptionState::Evaluated { verdict: Verdict::OutOfSight, lit_voxels: 0 } }
+        );
+
+        // 6. Stale incarnations after slot reuse report NoSuchMob / NoSuchTarget.
+        sim.despawn_mob(m_handle.id, m_handle.incarnation).expect("despawn");
+        let m_reused = sim.spawn_mob(&shared, hunter, cx, cz, 0.0).expect("respawn");
+        assert_eq!(m_reused.handle.id, m_handle.id);
+        assert_ne!(m_reused.handle.incarnation, m_handle.incarnation);
+        assert_eq!(sim.perception(m_handle, p_handle).state, PerceptionState::NoSuchMob);
+        assert_eq!(sim.perception(m_reused.handle, p_handle).state, PerceptionState::NotEvaluated);
+
+        sim.actors.despawn(p_id);
+        let p_reused =
+            sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), standing(4.0, 0.0))).expect("re");
+        assert_eq!(p_reused, p_id);
+        assert_eq!(sim.perception(m_reused.handle, p_handle).state, PerceptionState::NoSuchTarget);
+    }
+
+    #[test]
+    fn desk_prearranged_batch_serves_spawns_and_removal_spawn_pairs_in_one_tick() {
+        let options = test_options(|content| {
+            content.capacity.players = 8;
+            content.capacity.actors = 16; // mob_room = 8
+            content.capacity.operator_requests = 32;
+            content.world.desk_requests_per_tick = 24;
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
+
+        // Prearranged batch of 24 requests: 8 spawns (slots 0..8, inc 1), then 8 (despawn, spawn)
+        // pairs whose handles follow from first-free-slot and incarnation rules (inc 2).
+        let mut batch = Vec::with_capacity(24);
+        for _ in 0..8 {
+            batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 0.0 });
+        }
+        for slot in 0u16..8 {
+            batch.push(Request::DespawnMob { id: slot, incarnation: 1 });
+            batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 90.0 });
+        }
+        assert_eq!(batch.len(), 24);
+        let ids = shared.desk.enqueue_batch_for_test(&batch);
+        sim.run_tick(&shared, 1);
+        let replies = shared.desk.take_replies_for_test(&ids);
+
+        // First 8 spawns take slots 0..8 at incarnation 1.
+        for (slot, reply) in replies[..8].iter().enumerate() {
+            match reply {
+                Reply::SpawnMob(Ok(spawned)) => {
+                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), incarnation: 1 });
+                }
+                other => panic!("expected SpawnMob Ok at {slot}, got {other:?}"),
+            }
+        }
+        // Next 8 pairs despawn incarnation 1 and respawn into the same slot at incarnation 2.
+        for slot in 0..8 {
+            assert_eq!(replies[8 + 2 * slot], Reply::DespawnMob(Ok(())));
+            match replies[8 + 2 * slot + 1] {
+                Reply::SpawnMob(Ok(spawned)) => {
+                    assert_eq!(spawned.handle, ActorHandle { id: u16::try_from(slot).expect("fits"), incarnation: 2 });
+                }
+                other => panic!("expected respawn Ok at {slot}, got {other:?}"),
+            }
+        }
+        assert_eq!(sim.mobs.count(), 8);
+        for slot in 0u16..8 {
+            assert!(sim.mobs.is_mob(slot));
+            assert_eq!(sim.actors.incarnation(slot), Some(2));
         }
     }
 }

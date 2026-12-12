@@ -154,6 +154,12 @@ impl ServerWorldConfig {
         self.sim_reach.chunks()
     }
 
+    /// The chunk columns whose seed tops the sim holds around one player.
+    pub fn resident_columns_per_player(&self) -> u32 {
+        let side = 2 * reach_chunks(self.sim_reach.horizontal_m) + 1;
+        side * side
+    }
+
     /// The chunks a client follows when it sees the whole view distance: a box of chunks around
     /// it, each side reaching as many whole chunks as cover the view distance's metres, and the
     /// ring it keeps around that. At least nine: its own and the ring around it.

@@ -10,11 +10,12 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MobSpawn, MorkHabitusTable, ServerConfig, SpawnKit};
+use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WieldedLights};
 use mork_core::net::server::{Listener, Traffic};
 use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::day::Day;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::worldgen::MorkWorldgen;
@@ -22,6 +23,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
 
 use crate::block::{Block, Shared};
+use crate::desk::{ActorHandle, DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
 use crate::generation::{self, Workshop};
 use crate::lane::Lane;
 use crate::session::serve_session;
@@ -45,10 +47,19 @@ pub struct ServerOptions {
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
+    /// Each sighted actor kind's per-level squared sight ranges, field of view, and shared
+    /// `seen_from_level`.
+    pub sight_table: SightTable,
+    /// Each hunting actor kind's hunt parameters.
+    pub hunt_table: HuntTable,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the content's day start (`Day::start_ms`) until a save
     /// keeps the game time (slice 11b).
     pub game_time_at_start_ms: u64,
+    /// The day cycle from shared content, which perception reads for `SkyLevels` at each tick.
+    pub day: Day,
+    /// The carried light of each item number from shared content, which perception reads.
+    pub item_lights: WieldedLights,
     /// The kit a new character starts with, from the items content, whose slots size the kit table.
     pub spawn_kit: SpawnKit,
     /// Impairs what the server sends, for tests and playtests of a bad link.
@@ -102,6 +113,9 @@ impl Server {
         for (i, spawn) in spawns.iter().enumerate() {
             if options.habitus_table.of(spawn.kind).is_none() {
                 return Err(refused(format!("mob spawn {i}: kind {} is not one of the kinds", spawn.kind)));
+            }
+            if options.hunt_table.of(spawn.kind).is_none() || options.sight_table.spec(spawn.kind).is_none() {
+                return Err(refused(format!("mob spawn {i}: kind {} has no hunt/sight", spawn.kind)));
             }
         }
         let Block { shared, sim, workshops } = Block::allocate(&options, payload, spawns);
@@ -157,6 +171,21 @@ impl Server {
     /// The state the server holds a column's heights in: untouched while no edit has changed one.
     pub fn column_state(&self, column: ColumnPos) -> ColumnState {
         self.shared.desk.column_state(column)
+    }
+
+    /// Spawns a hunting mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.
+    pub fn spawn_mob(&self, kind: u8, x: i32, z: i32, heading_deg: f32) -> Result<SpawnedMob, SpawnMobError> {
+        self.shared.desk.spawn_mob(kind, x, z, heading_deg)
+    }
+
+    /// Removes the mob at `(id, incarnation)`, at the sim's next tick.
+    pub fn despawn_mob(&self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
+        self.shared.desk.despawn_mob(id, incarnation)
+    }
+
+    /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
+    pub fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
+        self.shared.desk.perception(mob, target)
     }
 
     /// Makes Ctrl-C stop the server.

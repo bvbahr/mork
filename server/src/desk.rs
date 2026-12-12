@@ -7,15 +7,75 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::world::block::MorkBlockId;
+use mork_core::world::perception::Verdict;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+
+use crate::actors::SearchTally;
+
+/// An actor's slot id and incarnation, identifying one occupant of the slot across reuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActorHandle {
+    pub id: u16,
+    pub incarnation: u8,
+}
+
+/// The handle of a mob spawned through the desk, together with the search tally of standing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpawnedMob {
+    pub handle: ActorHandle,
+    pub tally: SearchTally,
+}
+
+/// Why a desk request to spawn a mob was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnMobError {
+    /// The kind number is not one of the loaded actor kinds.
+    UnknownKind,
+    /// The kind has no `hunt` mechanism.
+    NotAHunter,
+    /// The mobs' room (`capacity.actors - capacity.players`) is full.
+    NoRoom,
+    /// No place to stand within the stand search, or a column outside the world.
+    NoPlace(SearchTally),
+}
+
+/// Why a desk request to remove a mob was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DespawnMobError {
+    /// The id is out of range or the slot is free.
+    NotFound,
+    /// The slot holds a player's actor rather than a mob.
+    NotAMob,
+    /// The slot holds a mob of a different incarnation.
+    StaleIncarnation,
+}
+
+/// What the server's perception table holds for `(mob, target)` as of the last completed tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerceptionState {
+    NoSuchMob,
+    NoSuchTarget,
+    NotEvaluated,
+    Evaluated { verdict: Verdict, lit_voxels: u16 },
+}
+
+/// Reply to `Server::perception(mob, target)`: the last completed tick and that pair's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerceptionReply {
+    pub tick: u64,
+    pub state: PerceptionState,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
     Edit { at: VoxelPos, block: MorkBlockId },
     EditedState { pos: ChunkPos },
     ColumnState { column: ColumnPos },
+    SpawnMob { kind: u8, x: i32, z: i32, heading_deg: f32 },
+    DespawnMob { id: u16, incarnation: u8 },
+    Perception { mob: ActorHandle, target: ActorHandle },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +83,9 @@ pub(crate) enum Reply {
     Edit(Result<Option<EditEvent>, EditError>),
     EditedState(Option<ChunkState>),
     ColumnState(ColumnState),
+    SpawnMob(Result<SpawnedMob, SpawnMobError>),
+    DespawnMob(Result<(), DespawnMobError>),
+    Perception(PerceptionReply),
 }
 
 struct Inner {
@@ -107,6 +170,30 @@ impl Desk {
         }
     }
 
+    /// Spawns a mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.
+    pub(crate) fn spawn_mob(&self, kind: u8, x: i32, z: i32, heading_deg: f32) -> Result<SpawnedMob, SpawnMobError> {
+        match self.call(Request::SpawnMob { kind, x, z, heading_deg }) {
+            Reply::SpawnMob(result) => result,
+            _ => unreachable!("the sim answers a spawn with a spawn's reply"),
+        }
+    }
+
+    /// Removes the mob at `(id, incarnation)`, at the sim's next tick.
+    pub(crate) fn despawn_mob(&self, id: u16, incarnation: u8) -> Result<(), DespawnMobError> {
+        match self.call(Request::DespawnMob { id, incarnation }) {
+            Reply::DespawnMob(result) => result,
+            _ => unreachable!("the sim answers a despawn with a despawn's reply"),
+        }
+    }
+
+    /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
+    pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
+        match self.call(Request::Perception { mob, target }) {
+            Reply::Perception(reply) => reply,
+            _ => unreachable!("the sim answers a perception read with a perception reply"),
+        }
+    }
+
     /// Sim side: takes the requests waiting, at most `most` of them, oldest first, and replies to
     /// each with what `answer` makes of it. The desk is held from the first to the last, so a tick
     /// takes the requests made before it began, and a caller its reply wakes queues its next for
@@ -127,37 +214,122 @@ impl Desk {
         drop(guard);
         self.changed.notify_all();
     }
+
+    /// Test-only: enqueues `batch` in order without blocking (asserting room in the desk) and
+    /// returns their request ids so a single-threaded sim tick can serve them through its
+    /// production desk path.
+    #[cfg(test)]
+    pub(crate) fn enqueue_batch_for_test(&self, batch: &[Request]) -> Vec<u64> {
+        let mut inner = self.lock();
+        assert!(
+            inner.held + batch.len() <= inner.replies.len(),
+            "test batch of {} exceeds desk room ({} held of {})",
+            batch.len(),
+            inner.held,
+            inner.replies.len()
+        );
+        let mut ids = Vec::with_capacity(batch.len());
+        for &request in batch {
+            let id = inner.next;
+            inner.next += 1;
+            inner.held += 1;
+            inner.requests.push_back((id, request));
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// Test-only: takes the replies for `ids` in order, asserting every request was answered and
+    /// none remain queued.
+    #[cfg(test)]
+    pub(crate) fn take_replies_for_test(&self, ids: &[u64]) -> Vec<Reply> {
+        let mut inner = self.lock();
+        assert!(inner.requests.is_empty(), "{} requests still queued after one tick", inner.requests.len());
+        let mut replies = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let place = inner
+                .replies
+                .iter_mut()
+                .find(|place| place.is_some_and(|(made, _)| made == id))
+                .unwrap_or_else(|| panic!("no reply for queued request {id}"));
+            let (_, reply) = place.take().expect("found with a reply in it");
+            inner.held -= 1;
+            replies.push(reply);
+        }
+        replies
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use mork_test_support::wall::HangGuard;
+
     use super::*;
+
+    /// Unblocks callers still waiting on `desk` when a scoped-thread test panics, so
+    /// `thread::scope` joins instead of hanging behind the panic.
+    struct DrainOnPanic<'a>(&'a Desk);
+
+    impl Drop for DrainOnPanic<'_> {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                return;
+            }
+            let mut guard = self.0.lock();
+            while let Some((id, req)) = guard.requests.pop_front() {
+                let reply = match req {
+                    Request::Edit { .. } => Reply::Edit(Ok(None)),
+                    Request::EditedState { .. } => Reply::EditedState(None),
+                    Request::ColumnState { .. } => Reply::ColumnState(mork_core::world::sky::UNTOUCHED),
+                    Request::SpawnMob { .. } => Reply::SpawnMob(Err(SpawnMobError::NoRoom)),
+                    Request::DespawnMob { .. } => Reply::DespawnMob(Err(DespawnMobError::NotFound)),
+                    Request::Perception { .. } => {
+                        Reply::Perception(PerceptionReply { tick: 0, state: PerceptionState::NotEvaluated })
+                    }
+                };
+                if let Some(place) = guard.replies.iter_mut().find(|place| place.is_none()) {
+                    *place = Some((id, reply));
+                }
+            }
+            drop(guard);
+            self.0.changed.notify_all();
+        }
+    }
 
     fn queued(desk: &Desk) -> usize {
         desk.lock().requests.len()
     }
 
     fn wait_until_queued(desk: &Desk, requests: usize) {
+        let mut guard = HangGuard::start();
         while queued(desk) < requests {
+            guard.saw((queued(desk) as u64, requests as u64));
+            guard.check(format_args!("{requests} desk requests to queue"));
             std::thread::yield_now();
         }
     }
 
     /// A tick of the sim's that serves at most `most` and counts the requests it answered. A tick
     /// that finds a caller holding the desk takes none, and the callers the tick before woke may
-    /// hold it: such a tick is made again.
-    fn tick(desk: &Desk, most: usize) -> usize {
+    /// hold it: such a tick is made again, bounded by `HangGuard`.
+    fn serve_tick(desk: &Desk, most: usize, mut answer: impl FnMut(Request) -> Reply) -> usize {
+        let guard = HangGuard::start();
         loop {
             let mut answered = 0;
-            desk.serve(most, |_| {
+            desk.serve(most, |req| {
                 answered += 1;
-                Reply::EditedState(None)
+                answer(req)
             });
             if answered > 0 {
                 return answered;
             }
+            guard.check(format_args!("desk to serve up to {most} requests"));
             std::thread::yield_now();
         }
+    }
+
+    fn tick(desk: &Desk, most: usize) -> usize {
+        serve_tick(desk, most, |_| Reply::EditedState(None))
     }
 
     #[test]
@@ -170,6 +342,7 @@ mod tests {
                     scope.spawn(move || desk.edited_state(ChunkPos::new(x, 0, 0)))
                 })
                 .collect();
+            let _drain = DrainOnPanic(&desk);
             wait_until_queued(&desk, 5);
             assert_eq!((tick(&desk, 3), queued(&desk)), (3, 2), "the cap's worth answered, the rest still waiting");
             assert_eq!((tick(&desk, 3), queued(&desk)), (2, 0));
@@ -191,10 +364,42 @@ mod tests {
                     }
                 });
             }
+            let _drain = DrainOnPanic(&desk);
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2, "a tick answers each caller once, though its cap has room for more");
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2);
+        });
+    }
+
+    #[test]
+    fn perception_read_takes_a_desk_place_and_counts_against_the_cap() {
+        let desk = Desk::new(8);
+        let handle = ActorHandle { id: 0, incarnation: 1 };
+        let answer_perception = |tick_num: u64| {
+            move |_: Request| {
+                Reply::Perception(PerceptionReply { tick: tick_num, state: PerceptionState::NotEvaluated })
+            }
+        };
+        std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..4)
+                .map(|_| {
+                    let desk = &desk;
+                    scope.spawn(move || desk.perception(handle, handle))
+                })
+                .collect();
+            let _drain = DrainOnPanic(&desk);
+            wait_until_queued(&desk, 4);
+            assert_eq!(
+                (serve_tick(&desk, 2, answer_perception(7)), queued(&desk)),
+                (2, 2),
+                "perception reads count against the cap"
+            );
+            assert_eq!((serve_tick(&desk, 2, answer_perception(8)), queued(&desk)), (2, 0));
+            for caller in callers {
+                let reply = caller.join().expect("no panic");
+                assert_eq!(reply.state, PerceptionState::NotEvaluated);
+            }
         });
     }
 }

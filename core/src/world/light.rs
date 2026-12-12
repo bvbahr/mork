@@ -19,7 +19,8 @@ use super::coords::{
     local_xyz,
 };
 use crate::actors::arena::{Arena, Full};
-use crate::content::MAX_BODY_METRES;
+use crate::actors::position::MorkPosition;
+use crate::content::{MAX_BODY_METRES, MorkHabitus};
 use std::ops::DerefMut;
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
@@ -188,6 +189,12 @@ impl<const N: usize> Default for Flood<N> {
 impl<const N: usize> Flood<N> {
     pub fn new() -> Self {
         Self::made_in(&Heap).expect("the heap makes any buffer")
+    }
+
+    /// The heap bytes a `Flood<N>` allocates for its buffers.
+    pub const fn heap_bytes() -> usize {
+        let volume = N * N * N;
+        volume * size_of::<bool>() + volume * size_of::<Light>() + 2 * volume * size_of::<u32>()
     }
 }
 
@@ -524,6 +531,18 @@ pub struct Body {
 }
 
 impl Body {
+    /// The voxels an actor of `habitus` standing at `feet` spans; `None` if its box does not fit
+    /// in the world.
+    #[allow(clippy::float_arithmetic)] // negating habitus radius to form the body's lower corner
+    pub fn of_actor(habitus: &MorkHabitus, feet: &MorkPosition) -> Option<Self> {
+        let voxel = |delta: [f32; 3]| {
+            let [x, y, z] = feet.moved(delta)?.voxel();
+            Some(VoxelPos::new(x, y, z))
+        };
+        let (radius, height) = (habitus.radius, habitus.height);
+        Some(Self { low: voxel([-radius, 0.0, -radius])?, high: voxel([radius, height, radius])? })
+    }
+
     /// The lowest corner of the box the body is lit in.
     pub const fn box_origin(self) -> VoxelPos {
         let reach = CARRIED_REACH as i32;
@@ -582,6 +601,15 @@ impl Default for ActorBox {
 impl ActorBox {
     pub fn new() -> Self {
         Self::made_in(&Heap).expect("the heap makes any buffer")
+    }
+
+    /// The heap bytes an `ActorBox` allocates for its buffers.
+    pub const fn heap_bytes() -> usize {
+        let volume = Flood::<ACTOR_BOX_SIDE>::VOLUME;
+        volume * size_of::<MorkBlockId>()
+            + ACTOR_BOX_SIDE * ACTOR_BOX_SIDE * size_of::<i32>()
+            + volume * size_of::<u32>()
+            + Flood::<ACTOR_BOX_SIDE>::heap_bytes()
     }
 }
 

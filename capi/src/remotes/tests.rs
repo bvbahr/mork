@@ -426,3 +426,42 @@ fn rises_up_a_step_from_its_eyes<'a>(
         assert_eq!(table.position_of(handle), Ok(told), "{what} is drawn where told");
     }
 }
+
+#[test]
+fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
+    with_tables(|rigs, table, _, _| {
+        let mob_kind = rigs
+            .kinds
+            .iter()
+            .position(|kind| matches!(kind.figure, Figure::Mob { .. }))
+            .expect("base content has a mob kind");
+        let kind = u8::try_from(mob_kind).expect("wire kind");
+        let mut remotes = eased(TICK_HZ);
+        let standing = ActorState { position: CAMERA, grounded: true, ..ActorState::default() };
+        let moving = ActorState {
+            position: CAMERA.moved([0.0, 0.0, 0.15]).expect("near"),
+            velocity: [0.0, 0.0, 3.0],
+            grounded: true,
+            ..ActorState::default()
+        };
+        let idle = ActorWire { id: 7, incarnation: 1, kind, state: standing, last_build: None, wielded: 0 };
+        receive(&mut remotes, rigs, table, &snapshot(1, &[idle]));
+        advance(&mut remotes, rigs, table, 1.0 / 60.0);
+        let handle = entry(&remotes, 7).handle;
+        assert!(matches!(rigs.kinds[mob_kind].figure, Figure::Mob { .. }));
+        let idle_input = table.input_of(rigs, handle).expect("mob input");
+        assert!(
+            matches!(idle_input.figure, FigureInput::Mob(ref mob) if mob.gait_phase == 0.0 && !mob.chasing),
+            "idle mob starts at rest: {idle_input:?}"
+        );
+
+        let walking = ActorWire { state: moving, ..idle };
+        receive(&mut remotes, rigs, table, &snapshot(2, &[walking]));
+        advance(&mut remotes, rigs, table, 1.0 / 30.0);
+        let walk_input = table.input_of(rigs, handle).expect("mob input");
+        assert!(
+            matches!(walk_input.figure, FigureInput::Mob(ref mob) if mob.gait_phase > 0.0 && !mob.chasing),
+            "moving mob advances its walk gait: {walk_input:?}"
+        );
+    });
+}
