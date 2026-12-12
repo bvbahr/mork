@@ -24,7 +24,7 @@ Out: budgets, targets and margins; the measured scenario runs; the hunt phase of
 The Rust step is bound by total test time (L-UFLJ4CIJEFEELKTO): each server read or edit from a test waits for the sim's next tick, so one-at-a-time edits are a hidden cost. The desk takes `desk_requests_per_tick` a tick, and `support::fill` and `lay` ask that many together.
 
 ## Next
-A counted run of the final commit on the measuring host, by the parent.
+Merged to main for its wall gain; the test-seconds criterion is short. Next cuts: nextest test-threads above the core count, and a laying level in support/mod.rs once beam merges.
 
 ## Evidence
 Test-seconds on the build host (loaded, so relative), whole suite: main 911 tests 258.4 s; first cut (e6a71713) 912 tests 247.1 s; with the review's cuts 912 tests 243.0 s.
@@ -38,6 +38,7 @@ Counted run of e6a71713 on the measuring host: the suite 148 s of its 151, the R
 - The edits scenario (the clean and lossy edits tests): its printed-only steady phase is dropped, and `edit_chunks` asks its 12 edits together. Nothing asserts or reads either: `world.edits.*.steady` is in no budget or figure list of trials.json, and the burst peak printed by those tests is judged only for the measured scenario world, which this does not run. The clients still must agree with the server's books after every phase, the applied, refetch and digest counts are asserted as before, and the roof's own steady phase (`roof.*.steady`, a budget figure) is untouched. The world binary falls 88.3 s to 81.7 s in the suite.
 
 Net by the suite's junit against main: world about -11, allocation about -3 to -4, trial -5 (+0.5 new), core -2.2, about 20 test-seconds on the build host; the whole suite fell 15.4 s (258.4 to 243.0; noise on the loaded host is about 3 s a binary). `check` and the suite pass.
+- Counted runs on the measuring host (2026-12-12, logs in the build host's scratch, U-IXPNAXXWYP56L62F-suite-measure-{cb4ccfc7,cd2e3e91}.log): cb4ccfc7 suite 141 s of 151, Rust tests 63 s over 245.9 test-seconds; cd2e3e91 (docs only) 147 s, 65 s over 251.6. Mean 144 s meets the 146 s wall criterion; test-seconds fell about 9 of the 20 asked, within a run-to-run spread of about 6. Branch CI passed (48940424601).
 
 ## Harvest
 - [ ] backlog: B-ZLEIEQYW7GMNR3LV (the clean-link delivery rule for the edits scenario) is leaned on harder since `edit_chunks` asks its edits together; a flake in `edit_chunks` points there first (noted on the item).
