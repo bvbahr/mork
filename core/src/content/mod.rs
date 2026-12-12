@@ -305,6 +305,10 @@ pub(crate) mod tests_support {
     use super::{ClientContent, Local, MorkHabitus, MorkPumpLimits, SharedContent};
     use crate::world::block::{MorkBlockId, MorkBlockTable};
 
+    pub fn base_server() -> super::ServerConfig {
+        super::ServerContent::load(&base()).expect("base server content").config()
+    }
+
     pub fn base() -> std::path::PathBuf {
         mork_test_support::content::compiled("base")
     }

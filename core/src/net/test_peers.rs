@@ -20,6 +20,7 @@ pub struct Unread {
     connection: Connection,
     /// Held unread, so that the server's answers fill the window and stay there.
     _streams: (SendStream, RecvStream),
+    inputs: Option<SendStream>,
     _endpoint: Endpoint,
 }
 
@@ -37,11 +38,39 @@ impl Unread {
         self.connection.stats().frame_rx.stream_data_blocked > 0
     }
 
-    /// Opens the input stream and writes on it what is no input: a breach that ends the session
-    /// while the server's answers still wait on the control stream.
-    pub async fn breach_the_input_stream(&self) -> Result<(), Failure> {
-        let mut inputs = self.connection.open_uni().await?;
-        write_message(&mut inputs, &Message::Bye, &mut Vec::new()).await.map(drop)
+    /// Exercise the negotiated credit on a loopback fixture. Extra stream requests stay local,
+    /// as does the oversized send. Three legal frames together exceed the test's receive queue.
+    pub async fn check_credit(&mut self, receive_bytes: u32) -> Result<(), Failure> {
+        use std::task::{Context, Waker};
+
+        let connection = &self.connection;
+        assert!(connection.remote_address().ip().is_loopback());
+        let inputs = connection.open_uni().await?;
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..32 {
+            assert!(std::pin::pin!(connection.open_bi()).poll(&mut cx).is_pending());
+            assert!(std::pin::pin!(connection.open_uni()).poll(&mut cx).is_pending());
+        }
+        let limit = connection.max_datagram_size().expect("datagrams enabled");
+        let queue = receive_bytes as usize;
+        assert!(limit < queue && limit * 2 > queue, "the advertised frame fits the queue just once");
+        let oversized = bytes::Bytes::from(vec![0; limit + 1]);
+        assert!(matches!(connection.send_datagram(oversized.clone()), Err(quinn::SendDatagramError::TooLarge)));
+        // Quinn charges its in-memory record too, not just the advertised wire overhead.
+        let payload = limit * 3 / 4;
+        assert!(payload * 2 > queue);
+        for _ in 0..3 {
+            connection.send_datagram(oversized.slice(..payload)).expect("one legal frame");
+        }
+        self.inputs = Some(inputs);
+        Ok(())
+    }
+
+    /// Writes what is no input: a breach that ends the session while the server's answers
+    /// still wait on the control stream.
+    pub async fn breach_the_input_stream(&mut self) -> Result<(), Failure> {
+        let inputs = self.inputs.as_mut().expect("input stream opened by check_credit");
+        write_message(inputs, &Message::Bye, &mut Vec::new()).await.map(drop)
     }
 }
 
@@ -84,6 +113,7 @@ async fn join_and_leave_unread(
     }
     Ok(Unread {
         connection: welcomed.connection,
+        inputs: None,
         _streams: (welcomed.send, welcomed.recv),
         _endpoint: welcomed.endpoint,
     })

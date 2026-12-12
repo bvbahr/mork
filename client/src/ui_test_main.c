@@ -52,7 +52,7 @@ constexpr unsigned FRAME_MS = 2;
    printed. */
 constexpr uint32_t STOP_WAIT_MS = 10000;
 constexpr size_t LINE_BYTES = 512;
-constexpr size_t SOURCE_BYTES = 64 * 1024;
+constexpr size_t SOURCE_BYTES = (size_t)64 * 1024;
 constexpr float SCREEN_WIDTH = 1280.0f;
 constexpr float SCREEN_HEIGHT = 720.0f;
 
@@ -74,6 +74,17 @@ static bool load_base(const char *content_dir)
 }
 
 /* --- the parts on their own ------------------------------------------------------------------ */
+
+static void test_block_sizes(void)
+{
+    check(block_alloc(SIZE_MAX, UI_HOST_ALIGNMENT) == nullptr, "padding cannot wrap a block down to zero");
+    UiHostConfig config = { .bytecode_bytes = SIZE_MAX };
+    check(ui_host_footprint(&config) == 0, "bytecode cannot wrap the heap offset");
+    config = (UiHostConfig){ .script_heap_bytes = SIZE_MAX };
+    char why[128] = "";
+    check(ui_host_start(nullptr, 0, &config, why, sizeof why) == nullptr && strstr(why, "overflow") != nullptr,
+          "placement refuses a wrapped heap end before touching the block");
+}
 
 static void test_pool(void)
 {
@@ -574,7 +585,7 @@ static void imgui_take_textures(void)
         ImTextureData *texture = textures->Data[i];
         if (texture->Status == ImTextureStatus_WantCreate) {
             texture_changes++;
-            ImTextureData_SetTexID(texture, (ImTextureID)(i + 1));
+            ImTextureData_SetTexID(texture, (ImTextureID)i + 1);
             ImTextureData_SetStatus(texture, ImTextureStatus_OK);
         } else if (texture->Status == ImTextureStatus_WantUpdates) {
             texture_changes++;
@@ -1627,6 +1638,7 @@ int main(int argc, char **argv)
         return 2;
     }
     uint64_t start = now_ms(); /* wall: report */
+    test_block_sizes();
     test_pool();
     test_triple_buffer();
     if (!load_base(argv[1])) {

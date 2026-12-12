@@ -443,7 +443,7 @@ fn a_payload_past_the_bound_is_refused_and_ends_the_connection() {
 }
 
 #[test]
-fn a_fetching_client_holds_no_seat_and_one_that_joins_first_takes_the_last() {
+fn a_fetching_client_holds_a_connection_but_no_seat() {
     let server = start_server_of(OTHER, |mut content| {
         content.capacity.players = 2;
         content
@@ -454,12 +454,13 @@ fn a_fetching_client_holds_no_seat_and_one_that_joins_first_takes_the_last() {
     fetching.reach_content_stage(server.local_addr());
     assert_eq!(server.server.stats().seats_taken, 1, "the client at its content stage holds no seat");
 
-    let mut first = ScriptedClient::start(None);
-    first.enter(server.local_addr());
-    assert!(fetching.answer_content_stage().is_none());
-    fetching.pump_until("the answer to the join", |view| view.state == MorkConnState::Declined);
-    assert_eq!(fetching.view().decline, MorkDecline::ServerFull);
-    assert_eq!(sent(&server.server), 3, "each client of its own cache fetched");
+    let mut extra = ScriptedClient::start(None);
+    extra.join(server.local_addr());
+    assert_eq!(extra.view().state, MorkConnState::Declined);
+    assert_eq!(extra.view().decline, MorkDecline::ServerFull);
+    fetching.finish_join();
+    assert_eq!(fetching.view().state, MorkConnState::Connected);
+    assert_eq!(sent(&server.server), 2, "the refused connection fetched nothing");
 }
 
 #[test]

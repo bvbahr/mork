@@ -1,6 +1,7 @@
 #include "actors_scene.h"
 
 #include <inttypes.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,7 +49,11 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint3
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
-    scene->capacity = count + remotes;
+    /* --actors can replace the crowd size after content validation. */
+    if (ckd_add(&scene->capacity, count, remotes)) {
+        fprintf(stderr, "actors: the crowd and players overflow the session's actor count\n");
+        return false;
+    }
     scene->lit_as = view;
     scene->check = check;
     return crowd_alloc(&scene->crowd, count, kind);
