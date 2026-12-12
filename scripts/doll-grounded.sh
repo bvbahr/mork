@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The doll's size against the world, as play stands it: a headless player joins first and stands where the
 # server spawns it, on a level pad beside terraces one and two voxels high, and the windowed client
-# draws it as another player from the player's eye height a few metres off (content/sets/doll-grounded.jsonnet).
+# draws it as another player from the player's eye height a few metres off (content/sets/doll-grounded.content.ts).
 # Evidence, not a measurement.
 set -euo pipefail
 shopt -s inherit_errexit

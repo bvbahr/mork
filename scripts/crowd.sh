@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The actors trial's rung run, `crowd.sh [actors]`: the crowd of the trial-actors set
-# (content/sets/trial.libsonnet), one kind, framed by its measured viewpoint, read over its window;
+# (content/sets/trial.ts), one kind, framed by its measured viewpoint, read over its window;
 # given a count, a crowd of that many, else the set's. It finds where the composer and the actors'
 # draws stop fitting their shares (D-CBCY4M2MH23FPM7A); a small count draws it for a shot. A crowd
 # that outgrows the refresh would be held to it, which would hide how far past it the crowd is, so

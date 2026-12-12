@@ -3,7 +3,7 @@
 //! that its sky is the server's at that tick whichever datagrams carried it. And a player spawns with the
 //! spawn kit (DESIGN part 2): its character keeps the kit across its sessions, a stranger in its place starts
 //! anew, and every client sees what each player wields. Its own binary, because every scenario here runs on
-//! the test set with a day short enough to watch (content/sets/test-nightfall.jsonnet), and a process runs on
+//! the test set with a day short enough to watch (content/sets/test-nightfall.content.ts), and a process runs on
 //! one content set.
 
 mod support;

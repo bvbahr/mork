@@ -8,7 +8,7 @@ refs:
   - server/src/characters.rs#replaceable
   - core/src/content/server.rs#ServerPlayersContent
   - core/src/content/server.rs#MAX_CHARACTERS
-  - content/local/server.libsonnet
+  - content/local/server.ts
 ---
 
 # D-U5OHKI2VEOLJ6MUD A server's character table is sized by content; a newcomer at a full table replaces the least played character not yet kept

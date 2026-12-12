@@ -5,7 +5,7 @@ read_if:
   - you change what the debug text shows or its levels
 refs:
   - core/src/content/client.rs#DebugTextContent
-  - content/local/client.libsonnet
+  - content/local/client.ts
   - client/src/window_main.c#draw_text
 ---
 

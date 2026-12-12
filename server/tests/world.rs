@@ -1238,7 +1238,7 @@ mod scenario {
 fn players_limit() {
     /// The longest the players are given to walk to the circle from where they were seated.
     const GATHER_LIMIT: Duration = Duration::from_secs(30);
-    /// The window, as long as a drawn trial's (content/sets/trial.libsonnet).
+    /// The window, as long as a drawn trial's (content/sets/trial.ts).
     const WINDOW: Duration = Duration::from_secs(20);
     let players: u32 = std::env::var("MORK_TRIAL_PLAYERS")
         .expect("MORK_TRIAL_PLAYERS names the rung's players")

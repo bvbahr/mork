@@ -25,7 +25,7 @@ refs:
   - core/src/replica.rs
   - capi/src/state.rs#MorkTrustVerdict
   - core/src/build.rs#Denied
-  - content/sets/base.jsonnet
+  - content/sets/base.content.ts
   - content/packs
   - core/src/content/assets.rs#AssetsContent
   - core/src/content/server.rs#sim_reach_chunks

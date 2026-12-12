@@ -5,7 +5,7 @@ read_if:
   - a light's pool reads blocky or cut out of black
 refs:
   - client/src/sky.h#SKY_GLSL
-  - content/local/view.libsonnet
+  - content/local/view.ts
 ---
 
 # L-RJ3XMHKN6IFQEDKE A light curve's largest on-screen step can be its last, from the lowest lit level to black

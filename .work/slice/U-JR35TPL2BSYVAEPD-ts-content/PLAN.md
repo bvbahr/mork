@@ -60,5 +60,5 @@
 
   new_block and identity also run on overlays.
 - **Criterion 4** (purity): `tools/content/tests/purity.rs`, a failing set per denial and refusal. In `mise run check`, "content typecheck" plus the standing negative check, which fails if `types` or `lib` let `process` or `fetch` through.
-- **Criterion 6** (JavaScript typechecked): `mise run check` runs the JavaScript typecheck over the evaluator and `tools/fixtures/*.mjs`.
-- **Criterion 5** (check, suite, CI, timing): `mise run check`, the suite, the branch's CI run on linux and windows, and the timing figures of task/ts-port, all in Evidence.
+- **Criterion 5** (JavaScript typechecked): `mise run check` runs the JavaScript typecheck over the evaluator and `tools/fixtures/*.mjs`.
+- **Criterion 6** (check, suite, CI, timing): `mise run check`, the suite, the branch's CI run on linux and windows, and the timing figures of task/ts-port, all in Evidence.

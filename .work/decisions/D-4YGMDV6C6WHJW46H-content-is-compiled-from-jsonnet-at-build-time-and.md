@@ -9,7 +9,7 @@ read_if:
 refs:
   - tools/support/src/placing.rs
   - tools/content/src/lib.rs#place
-  - content/lib/overlay.libsonnet
+  - content/lib/overlay.ts
   - content/sets
   - tools/content
   - scripts/content.sh

@@ -14,10 +14,10 @@
 #include "unit_test.h"
 
 constexpr float PI = 3.14159265358979f;
-/* The base set's picture (content/local/view.libsonnet). */
+/* The base set's picture (content/local/view.ts). */
 constexpr float ASPECT = 16.0f / 9.0f;
 
-/* The base set's held volume (content/local/client.libsonnet): 35 by 13 by 35 chunks around the
+/* The base set's held volume (content/local/client.ts): 35 by 13 by 35 chunks around the
    eye's, of three pages a chunk out to 48 m, two out to 96 m and one beyond, with about a quarter of
    the chunks, air or solid, holding none. */
 enum { HALF_WIDTH = 17, HALF_HEIGHT = 6, NEAR_CHUNKS = 6, MIDDLE_CHUNKS = 12 };
@@ -266,7 +266,7 @@ static void same_runs(TestWorld *world, TerrainCull *cull, const Camera *camera,
           (unsigned)cull->drawn_count, (unsigned)count);
 }
 
-/* A camera with the base set's lens (content/local/view.libsonnet) at `chunk` and `offset`, facing
+/* A camera with the base set's lens (content/local/view.ts) at `chunk` and `offset`, facing
    `yaw` from +z toward +x and `pitch` above level, in degrees. */
 static Camera camera_at(const int32_t chunk[3], const float offset[3], float yaw, float pitch)
 {

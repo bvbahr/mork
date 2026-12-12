@@ -6,7 +6,7 @@ read_if:
   - you move the HUD to Luau
 refs:
   - client/src/screen_text.c
-  - content/local/ui.libsonnet
+  - content/local/ui.ts
 ---
 
 # D-E3M5JKX5GOP42VBN The UI's text reads over one backing colour at two opacities, per line outside windows

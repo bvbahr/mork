@@ -10,11 +10,14 @@ workspace = true
 [dependencies]
 mork-core = { path = "../../core" }
 mork-tool-support = { path = "../support" }
-# The Jsonnet evaluator (D-4YGMDV6C6WHJW46H): a library, so it builds with the pinned toolchain and
-# is pinned by the lockfile, and nothing but this tool links it.
-rsjsonnet-front = "0.5.1"
-rsjsonnet-lang = "0.5.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[features]
+# Test-only seams (`evaluate_given`, `compile_sets_with_node`) for integration tests under
+# `tools/content/tests/`; absent from the library's public API in normal builds.
+test-hooks = []
+
 [dev-dependencies]
+mork-content = { path = ".", features = ["test-hooks"] }
 mork-test-support = { path = "../../test-support" }

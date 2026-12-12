@@ -26,24 +26,24 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   `--player` folder. A server whose key changed is declined and leads to Known servers, where you can forget it; the
   next join asks again.
 - **The content cache.** The client keeps the content it plays in a cache under your user cache folder, bounded by
-  `content_cache_entries` (`content/local/client.libsonnet`); `--cache` puts it elsewhere. A cache that cannot be
+  `content_cache_entries` (`content/local/client.ts`); `--cache` puts it elsewhere. A cache that cannot be
   written stops the start with a message on screen, and the client's output names the folder and the system's error.
 - **Play.** A window started for play stays until you close it, and you see through your player's eyes once you are in
   the world. A click in the world hands the window the pointer, which the mouse then turns you by, and the click does
   nothing else; Escape, or leaving the window, hands it back, as does a screen with buttons. The kit slots' keys and
-  the mouse's speed are content, `controls.kit_slot_keys` and `controls.mouse` (`content/local/client.libsonnet`); the
+  the mouse's speed are content, `controls.kit_slot_keys` and `controls.mouse` (`content/local/client.ts`); the
   walking keys are mapped in `client/src/window_main.c`.
 - **The debug text.** F3 steps the text over the world: the state lines, the in-game time among them, with the
   frame's figures in two lines, then with the figures' table, then the two lines alone, then nothing. F9 writes a profile of the recent
   frames to `profiles/` in the `--player` folder, and the text names the file for a few seconds; a run for play
   writes one as it quits too. Both keys, the steps and the one play starts at are content, `controls` and
-  `debug_text` (`content/local/client.libsonnet`).
+  `debug_text` (`content/local/client.ts`).
 - **The devtools.** F12 opens and closes the devtools panel while you play, and Escape closes it too; while it is open
   the keys are its own. Each tool has its own key shown beside its name (`F` for Flight in the base set), live only
   while the panel is open, and arrows, Tab, Space and Enter navigate it too. Flight lifts you off gravity: Space rises,
   Left Shift sinks, the walking keys move you across, and blocks still stop you. A server may grant a tool to nobody
-  (`devtools.grant` in `content/local/server.libsonnet`), and the panel then says so. The key and the tools are content,
-  `controls.devtools_key` and `devtools` (`content/local/client.libsonnet`).
+  (`devtools.grant` in `content/local/server.ts`), and the panel then says so. The key and the tools are content,
+  `controls.devtools_key` and `devtools` (`content/local/client.ts`).
 - **Sending a profile back.** Send the file through dert's Drop page, with a note of what you felt and when: the page
   takes a file and a note from the browser. Without `--player` the folder is a hidden one, so paste its path into the
   page's file dialog: `$XDG_DATA_HOME/mork/profiles` on Linux, `~/.local/share/mork/profiles` when that is unset,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compiles every content set (content/sets/*.jsonnet) into the checkout's out folder and validates
+# Compiles every content set (content/sets/*.content.ts) into the checkout's out folder and validates
 # it: `content.sh`; content_dir names a set's folder. Its content folder (content_root, env.sh) then
 # holds those sets alone: the folder of a set deleted or renamed since is removed, so it neither
 # ships in a bundle nor answers content_dir. A set is put in place only once validated, so one that
@@ -12,4 +12,4 @@ set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 cd "$here"
-cargo run --quiet -p mork-content -- content/sets "$content_root"
+cargo run --quiet -p mork-content -- "$content_root"
