@@ -47,7 +47,8 @@ library a script sources again for each script, which is most of a file's time, 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] backlog: scripts/lint-c.sh compiles each client source under gcc -fanalyzer in a serial loop; side by side like
-  lint-shell.sh it would cut the 12 s step to about the slowest file's time
+  lint-shell.sh it would shorten the 12 s step by an amount not measured, as the script also has serial work (the
+  banned-function and header greps, header.sh, deps.sh)
 - [ ] backlog: the two clippy steps run one after the other; they take the same cargo build lock, so the gain is
   small unless the second reuses the first's artifacts (not measured)
 - [ ] perf: shell analysis 44 s to 11-15 s under load; none left undone in it; the check's other steps are the gaps above
