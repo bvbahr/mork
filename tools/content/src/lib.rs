@@ -1,5 +1,5 @@
 //! Compiles content from TypeScript into the folders the server and the client read
-//! (D-4YGMDV6C6WHJW46H, D-WCWESEXMPEBP7WGG). A set is a module whose default export is an object whose fields are the files of one folder: a string
+//! (D-AMIDXHPWYNKEHYTE, D-WCWESEXMPEBP7WGG). A set is a module whose default export is an object whose fields are the files of one folder: a string
 //! is written as it is, anything else as JSON. Every folder is validated through the core's types
 //! before it is put in place, so a mistake is the build's error and never a peer's (`place`). A run
 //! compiles every set and leaves its output root holding those sets alone (`compile_sets`), as a

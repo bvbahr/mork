@@ -66,7 +66,7 @@ fn crash_log_path() -> PathBuf {
 
 /// The content the scenarios run on: the set the test binary chose (`choose_content`), which wins over
 /// the run's `MORK_CONTENT`; else that folder, as `scripts/world.sh` has its budgets measured on the base
-/// set; else the checkout's test set (D-4YGMDV6C6WHJW46H).
+/// set; else the checkout's test set (D-AMIDXHPWYNKEHYTE).
 pub fn content_folder() -> PathBuf {
     CONTENT
         .get_or_init(|| {

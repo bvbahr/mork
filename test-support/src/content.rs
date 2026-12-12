@@ -1,5 +1,5 @@
 //! Where the tests find compiled content: generated JSON is never in the repository
-//! (D-4YGMDV6C6WHJW46H), so the suite compiles every set under the checkout's `MORK_OUT` first
+//! (D-AMIDXHPWYNKEHYTE), so the suite compiles every set under the checkout's `MORK_OUT` first
 //! (`scripts/content.sh`), and a test reads the set it is about from there.
 
 use std::path::PathBuf;

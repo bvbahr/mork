@@ -63,7 +63,7 @@ Done when: scenario tests cover match, each skew and decline with reasons.
 ### 5b. content — the pipeline and base content [11] (after 5a)
 Closed with the content block (D-VJ4AJBXXRDPTBKNA) holding the actor kinds, its footprint, load and release; the rest
 of the peer-shared content and identity by construction went to 5c (owner, 2026-12-08). Base content compiled through the declarative
-pipeline (D-4YGMDV6C6WHJW46H) holds the block palette (D-KXNRJ3JUHPPXMNEZ, D-4LRBHAGACUTIZZP6), worldgen's role
+pipeline (D-AMIDXHPWYNKEHYTE) holds the block palette (D-KXNRJ3JUHPPXMNEZ, D-4LRBHAGACUTIZZP6), worldgen's role
 table and shape numbers (D-QM2KRIGLVLWDQP7E, D-4E4CXEBLW34HYYGO) and the actor kinds. The spawn kit and the
 glowstick enter content in slice 10 and the zombie's perception values in slice 12, each with its reader (owner,
 2026-12-07).

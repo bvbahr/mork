@@ -1,4 +1,4 @@
-// What tests of mechanisms run on (D-4YGMDV6C6WHJW46H): a world and actors of their own, so that
+// What tests of mechanisms run on (D-AMIDXHPWYNKEHYTE): a world and actors of their own, so that
 // tuning the base set moves no pinned test, and public CI has content should the base set's content
 // packs stay private. It depends on no other content pack.
 import { ids } from '../packs.ts';
