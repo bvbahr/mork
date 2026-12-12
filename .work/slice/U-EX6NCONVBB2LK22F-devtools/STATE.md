@@ -74,3 +74,4 @@ Records it is held to (DESIGN.md weighs each):
 - 2026-12-11 overarching review 38, finding 5: the records binding the slice that its context missed (D-3POLEMZNRYHNLS6C, D-276Z5EFVMZJ73CIW with D-EXHBTKQYWWCHTYMC, D-PSG42SGCEEZ762OS, D-3HPAQES75JLJC2T7, D-WBK5FRXWG7ZVCJJW, content holds the values) named in Context and weighed in the design: game-neutral mechanisms `fly` and `fly_through`, a mode not admitted is denied, debug on by default is a content value
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 the owner answered drive-calls/2026-12-11-devtools, each the recommended option: panel-home luau-screen, playtest-flavour content-set, grant policy-everyone, debug-reach panel-only. The playtest set is authored in TypeScript once content moves off Jsonnet (the owner, 2026-12-11)
+- 2026-12-12 task/devtools-keys opened on the owner's ask: a key per tool, live only while the panel is open
