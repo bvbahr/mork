@@ -37,9 +37,9 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI, and the A/B of the walk-once build against the two-walk one (e79b1bde) on the reference machine, `frame-beam` and
-`frame-beam-glow`: a coarse face's two sides are now one walk (below), where the two walks cost about 0.9 ms of
-gpu-terrain p99 over front-only and missed the 7 ms share.
+CI. Whether to keep walk once (below): it is exact (0 darker) and no cheaper on the reference machine than the two
+walks, which cost about 0.2 ms of mean and 0.4 to 0.7 ms of p99 over front only, the share held in 6 of 8 runs
+against 7 of 16.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -306,6 +306,32 @@ gpu-terrain p99 over front-only and missed the 7 ms share.
   removed (brighter than two walks in 400 of 200,000 faces). The never-darker check on `glow-beam-coarse` (software
   render): 0 darker on both viewpoints, the same counts as before (650 and 33,395 coarse-beamed); `glow-beam` and
   `glow` 0 darker.
+- Walk once measured (2026-12-12), `frame-beam` and `frame-beam-glow` on the reference machine, all 32 deploys exit 0,
+  logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-once-logs/`. A is e79b1bde's code (two walks), B walk once, F
+  27d3b392 (front only). gpu-terrain p99 / mean in ms, a run each (the rounds' orders: A B B A B A A B with glow; B A A
+  B A B B A; F A A F A F F A):
+
+  | | frame-beam p99 | mean (avg) | frame-beam-glow p99 / mean |
+  |---|---|---|---|
+  | A, round 1 | 6.53, 7.17, 6.91, 7.94 | 4.67, 5.30, 4.89, 5.21 (5.02) | 4.93, 4.80, 5.12, 5.18 / avg 3.68 |
+  | B, round 1 | 6.66, 7.42, 6.14, 6.85 | 4.96, 5.28, 4.87, 4.89 (5.00) | 4.86, 4.86, 5.06, 5.06 / avg 3.68 |
+  | B, round 2 | 7.17, 7.30, 7.42, 7.17 | 5.11, 5.24, 5.27, 4.73 (5.09) | |
+  | A, round 2 | 6.78, 7.30, 7.10, 6.46 | 4.87, 5.12, 4.80, 4.78 (4.89) | |
+  | A, round 3 | 6.85, 6.59, 6.66, 7.23 | 5.02, 4.85, 4.79, 5.00 (4.92) | |
+  | F, round 3 | 6.14, 6.34, 6.40, 7.17 | 4.57, 4.74, 4.74, 4.95 (4.75) | |
+
+  Within the sessions: walk once (B, 8 runs) is not cheaper than two walks (A, the same 8 rounds): mean 5.05 against
+  4.96, p99 median 7.17 against 7.00, three runs of eight under the 7 ms share against four. The two walks against
+  front only (A, F: 4 runs of round 3 each): mean 4.92 against 4.75 (+0.17 ms), p99 median 6.76 against 6.37 (+0.4);
+  pooled over the sessions, front only (8 runs) holds the share in six, with a median p99 of 6.37; two walks (16
+  runs) in seven, median 7.10. So the back walk costs about 0.2 ms of mean and 0.4 to 0.7 ms of p99, less than the
+  first four-run A/B's 0.3 and 0.9, which a session's drift (the two-walk build's own mean ran 4.89 to 5.15 between
+  sessions) blurred; a run's p99 alone spreads 1.5 ms (6.46 to 7.94 for one build). Walk once removes the second walk
+  of a coarse face and the cost stays: what the back walk adds is the shader's size and live values more than its
+  walks, or a coarse face is too few of a frame-beam's pixels to see either, and the A/B cannot tell which. No
+  detectable gain from walk once; it keeps correctness (0 darker, never-darker model test) at the price of a three-state walk, a
+  coarse face's one more function and the model that follows, so whether to keep it is the owner's reading of the
+  code's cost, not of the frame's.
 - A cheaper way to the same result, now built (as the walk once above); before it was: the walk to the back point passes through the front voxel, so one walk to
   the back point, noting whether the front voxel was open on the way, answers both sides (each side's own strength from
   its own angle, range and fade) for the price of one walk, where now a coarse face pays two; the 0.9 ms of p99 is that
