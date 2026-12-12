@@ -439,14 +439,14 @@ mod tests {
     /// the longest, and the path has not yet grown past the least MTU, so the connection carries
     /// the ceiling exactly: a change of quinn's overheads or of the derivation shows here.
     #[tokio::test]
-    async fn a_connection_from_a_client_carries_a_datagram_of_the_ceiling_whole() {
-        let listener = Listener::bind(
-            (Ipv4Addr::LOCALHOST, 0).into(),
-            &Credential::generate(),
-            None,
-            &crate::content::tests_support::base_server(),
-        )
-        .expect("a listener");
+    async fn a_connection_carries_the_datagram_ceiling_and_limits_a_hostile_peers_credit() {
+        let mut content = crate::content::tests_support::base_server();
+        content.capacity.datagram_send_bytes = crate::content::min_datagram_send_bytes();
+        content.capacity.stream_receive_bytes = 1024;
+        content.capacity.receive_bytes = 2560;
+        content.capacity.send_bytes = 512;
+        let listener = Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &Credential::generate(), None, &content)
+            .expect("a listener");
         let mut config = EndpointConfig::default();
         config.cid_generator(|| Box::new(RandomConnectionIdGenerator::new(LONGEST_CID_BYTES)));
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a client socket");
@@ -458,6 +458,7 @@ mod tests {
             async { listener.accept().await.expect("an attempt").0.await.expect("a connection") },
         );
         assert_eq!(server.max_datagram_size(), Some(MAX_DATAGRAM_BYTES));
+        assert_eq!(server.datagram_send_buffer_space(), MAX_DATAGRAM_BYTES);
 
         let ticker = Ticker { meter: Meter::new(server.clone()), connection: server };
         let datagram = Bytes::from(vec![7; MAX_DATAGRAM_BYTES]);
@@ -465,5 +466,29 @@ mod tests {
         // wall: guard
         let heard = timeout(IDLE, client.read_datagram()).await.expect("in time").expect("the datagram");
         assert_eq!(heard, datagram);
+        check_hostile_credit(&client, &ticker.connection, content.capacity).await;
+    }
+
+    /// Neither end reads. Each write offers more than a full window, so the accepted prefix
+    /// measures credit before any acknowledgement can replenish it on this single-thread runtime.
+    async fn check_hostile_credit(
+        client: &Connection,
+        server: &Connection,
+        cap: crate::content::ServerCapacityContent,
+    ) {
+        let excess = vec![0; cap.receive_bytes as usize + 1];
+        let mut outbound = server.open_uni().await.expect("server stream");
+        assert_eq!(outbound.write(&excess).await.expect("server send"), cap.send_bytes as usize);
+
+        // The two protocol streams cannot exhaust more than two windows. Grant one extra
+        // stream after negotiation to expose the independent connection limit.
+        server.set_max_concurrent_uni_streams(2_u32.into());
+        let (mut control, _answers) = client.open_bi().await.expect("control");
+        let mut inputs = client.open_uni().await.expect("inputs");
+        let mut extra = client.open_uni().await.expect("extra stream");
+        let window = cap.stream_receive_bytes as usize;
+        assert_eq!(control.write(&excess).await.expect("control send"), window);
+        assert_eq!(inputs.write(&excess).await.expect("inputs send"), window);
+        assert_eq!(extra.write(&excess).await.expect("aggregate credit"), cap.receive_bytes as usize - 2 * window);
     }
 }

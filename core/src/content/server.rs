@@ -295,6 +295,11 @@ impl ServerWorldContent {
 const STREAMS_PER_KIND: u32 = 1;
 /// Guard against a mistyped byte count turning a single queue into a multi-gigabyte allocation.
 const MAX_NETWORK_BYTES: u32 = 1 << 26;
+/// Quinn charges a frame record (one Bytes) as well as its payload. The ceiling test pins
+/// this to the actual space on a fresh connection, since the record type is private.
+pub(crate) fn min_datagram_send_bytes() -> u32 {
+    u32::try_from(crate::protocol::MAX_DATAGRAM_BYTES + size_of::<bytes::Bytes>()).expect("a queued datagram fits")
+}
 
 /// Capacities that size the frozen server block and limit the transport outside it
 /// (D-NQZOY45L24TQMRQ7).
@@ -521,7 +526,7 @@ impl Content for ServerContent {
         between(
             "capacity.datagram_send_bytes",
             capacity.datagram_send_bytes,
-            u32::try_from(crate::protocol::MAX_DATAGRAM_BYTES).expect("a datagram fits in a u32"),
+            min_datagram_send_bytes(),
             MAX_NETWORK_BYTES,
         )?;
         within("capacity.network_peak_bytes", capacity.network_peak_bytes, MAX_NETWORK_BYTES)?;
@@ -676,7 +681,8 @@ mod tests {
         }
         assert!(!checked("control_streams", 2) && !checked("input_streams", 2));
         assert!(!checked("receive_bytes", 8191) && !checked("stream_receive_bytes", 4097));
-        assert!(!checked("datagram_send_bytes", 1));
+        assert!(checked("datagram_send_bytes", min_datagram_send_bytes()));
+        assert!(!checked("datagram_send_bytes", min_datagram_send_bytes() - 1));
         assert!(checked("joins_in_flight", 1) && !checked("joins_in_flight", 0));
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));

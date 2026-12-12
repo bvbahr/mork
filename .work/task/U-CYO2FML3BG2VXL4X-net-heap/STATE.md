@@ -37,7 +37,7 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-The one requested CI dispatch found an allocation-test startup race. The fix is locally green; a fresh CI run on the fixed branch and review are outstanding.
+Keep refusal responsive at unequal capacities, then run check, suite and branch CI for review.
 
 ## Evidence
 - `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
@@ -47,6 +47,13 @@ The one requested CI dispatch found an allocation-test startup race. The fix is 
 
 - [CI 49020000036](https://github.com/bvbahr/mork/actions/runs/49020000036) on 4aa48f08: windows and windows-run passed, Linux check passed, Linux tests 940/941. The stalled-answer test counted generation startup (group allocations 0 → 2) in the exercise. The fixture now uses one generation worker, so the blocked answer proves that worker is running before sampling the sim and generation groups. No change to network sampling. Eight further iterations of both tests passed (49,212–50,028 bytes, same evidence link).
 - Local `mise run check` → `mise run test`, serial, repeated after the fix: passed. Nextest 941 passed, 10 skipped; Linux and ASan client checks both saw the refusal, all other suite steps passed (unmeasured run).
+
+- Review probes: `core/src/net/server.rs` uses the real listener and an unread loopback pair. With each setter in `core/src/net/tls.rs` removed individually the ceiling test failed (observed vs expected bytes):
+  - `stream_receive_window`: first control write 2,560 vs 1,024.
+  - `receive_window`: third write 1,024 vs 512. The two protocol streams cannot exceed the validated aggregate window, so the test grants one more stream after negotiation.
+  - `send_window`: server write 2,561 vs 512.
+  - `datagram_send_buffer_size`: fresh queue space 1,048,544 vs 1,150. At the validated minimum a ceiling payload reached the client; one byte less than the minimum fails content validation.
+  - Restored all four setters and reran the ceiling and capacity tests: both passed. The stalled session's traffic counter shows activity, not queue eviction.
 
 ## Harvest
 - [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
@@ -61,3 +68,4 @@ The one requested CI dispatch found an allocation-test startup race. The fix is 
 - 2026-12-12 Lead accepted an enforced transport limit plus a measured peak threshold in place of a hard ceiling. Applied content limits, pre-handshake refusal and test accounting.
 - 2026-12-12 First suite exposed a trust-probe race, a cache test expecting three connections with two places and datagram record overhead. Corrected those and the scripted client's expectation. Focused crowd, lossy link, cache, refusal and allocation scenarios passed. `mise run check` and the full local suite passed in sequence.
 - 2026-12-12 Pushed 4aa48f08, dispatched once and watched CI 49020000036. Ordered the worker baseline after the blocked answer, reran check, suite and eight paired iterations locally; all passed.
+- 2026-12-12 Review: included Quinn's frame record in the minimum outgoing queue and checked the server's own credit independently of the stalled client's window.
