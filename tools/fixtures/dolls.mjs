@@ -9,6 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as ref from './reference.mjs';
 
+/** @typedef {import('./reference.mjs').Pose} Pose */
+/** @typedef {import('./reference.mjs').DollEntry} DollEntry */
+/** @typedef {[number, number]} Range A joint's limits on one axis, least and most, in degrees. */
+/** @typedef {{ id: string, pronates?: boolean, limits: { flex: Range, twist: Range, abduct: Range }, bind: { part: string } }} DollBone */
+/** @typedef {{ bones: DollBone[], doll: unknown }} Rig */
+/** @typedef {{ bone: string, at: number[] }} Eye The eye as a point in a bone's frame. */
+/** @typedef {DollEntry & { rigPath: string, motions: { id: string, path: string }[] }} Doll A doll the kinds are drawn as. */
+
 const kinematics = await import(path.join(ref.ASSETS, 'site/kinematics.mjs'));
 const dollRig = await import(path.join(ref.ASSETS, 'tools/dollRig.mjs'));
 
@@ -18,7 +26,10 @@ const HEAD_BONE = 'head';
 const EYE_ANCHORS = ['eye_left', 'eye_right'];
 const THINGS_INDEX = 'things/index.json';
 
-/** The times and seeds a stance's oscillators are sampled at, as the mob's motion cases are. */
+/**
+ * The times and seeds a stance's oscillators are sampled at, as the mob's motion cases are.
+ * @type {[number, number][]}
+ */
 const STANCE_SAMPLES = [
   [0, 0],
   [0.7, 17],
@@ -27,13 +38,23 @@ const STANCE_SAMPLES = [
   [601.25, 123456],
 ];
 
+/** @param {string} file */
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-/** Where in a joint's limits its turns are sampled, as a share of each range (flex, twist, abduct). */
+/**
+ * Where in a joint's limits its turns are sampled, as a share of each range (flex, twist, abduct).
+ * @type {number[]}
+ */
 const WITHIN = [0.3, 0.8, 0.6];
-/** Degrees past its limits a joint is turned: flex above, twist below, abduct above. */
+/**
+ * Degrees past its limits a joint is turned: flex above, twist below, abduct above.
+ * @type {number[]}
+ */
 const BEYOND = [20, -15, 10];
-/** Turns in degrees (flex, twist, abduct) asked of every joint whatever its limits. */
+/**
+ * Turns in degrees (flex, twist, abduct) asked of every joint whatever its limits.
+ * @type {number[][]}
+ */
 const ASKED = [
   [35, -50, 20],
   [-70, 25, -40],
@@ -44,26 +65,44 @@ const ASKED = [
  * tolerance.
  */
 const POLE_SLACK = 1e-6;
-/** A turn about no joint's axis, as `rotAxis(axis, degrees)`, which each joint reads in its own order. */
+/**
+ * A turn about no joint's axis, as `rotAxis(axis, degrees)`, which each joint reads in its own order.
+ * @type {[number[], number]}
+ */
 const OFF_AXIS = [[0.3, -0.8, 0.5], 70];
+
+/**
+ * `list[at]`, for an index its caller keeps in range.
+ * @template Item
+ * @param {Item[]} list
+ * @param {number} at
+ * @returns {Item}
+ */
+const nth = (list, at) => {
+  const item = list[at];
+  if (item === undefined) throw new Error(`no item ${at} in a list of ${list.length}`);
+  return item;
+};
 
 /**
  * A joint's samples: a rotation, with the turns it was built from where it was built from turns, and what the joint
  * reads of it and holds it to (site/kinematics.mjs: `jointRotation`, `jointAngles`, and `held`'s
  * `jointRotation(clampJointAngles(jointAngles))`).
+ * @param {DollBone} bone
  */
 const jointSamples = (bone) => {
   const { flex, twist, abduct } = bone.limits;
   const limits = [flex, twist, abduct];
-  const within = limits.map(([least, most], i) => least + (most - least) * WITHIN[i]);
-  const beyond = limits.map(([least, most], i) => (BEYOND[i] > 0 ? most : least) + BEYOND[i]);
+  const within = limits.map(([least, most], i) => least + (most - least) * nth(WITHIN, i));
+  const beyond = limits.map(([least, most], i) => (nth(BEYOND, i) > 0 ? most : least) + nth(BEYOND, i));
   const built = [within, beyond, ...ASKED].map((angles) => {
-    const middle = angles[bone.pronates ? 2 : 1];
+    const middle = nth(angles, bone.pronates ? 2 : 1);
     if (Math.abs(Math.abs(middle) - 90) < POLE_SLACK) {
       throw new Error(`doll joint ${bone.id}: sample ${angles} turns its middle axis a quarter turn, ill read back`);
     }
     return { angles, rotation: kinematics.jointRotation(bone, angles) };
   });
+  /** @type {{ angles?: number[], rotation: unknown }[]} */
   const samples = [...built, { rotation: kinematics.rotAxis(...OFF_AXIS) }];
   return samples.map(({ angles, rotation }) => {
     const angleRead = kinematics.jointAngles(bone, rotation);
@@ -72,7 +111,11 @@ const jointSamples = (bone) => {
   });
 };
 
-/** Per bone in rig order: r (9) then t (3), rest to posed. */
+/**
+ * Per bone in rig order: r (9) then t (3), rest to posed.
+ * @param {DollBone[]} bones
+ * @param {Pose} pose
+ */
 const world = (bones, pose) => {
   const transforms = kinematics.boneTransforms(bones, pose);
   return bones.map((bone) => {
@@ -85,29 +128,45 @@ const world = (bones, pose) => {
  * The eye at rest in the doll's frame: the bust's eye anchors' midpoint, in the bust's model frame, placed as the head
  * bone's site places the bust, by the reference's own placing (tools/dollRig.mjs, restMeshes). The midpoint stands in
  * for every part's mesh, so the head bone's copy of it is the eye.
+ * @param {Doll} doll
+ * @param {Rig} rig
+ * @returns {Eye}
  */
 const restEye = (doll, rig) => {
+  /** @type {{ id: string, anchors?: Record<string, number[]> }[]} */
   const things = read(path.join(ref.UNPACKED, doll.pack, THINGS_INDEX));
   const bust = things.find((thing) => thing.id === doll.models.bust);
   const [left, right] = EYE_ANCHORS.map((name) => bust?.anchors?.[name]);
   if (!left || !right) throw new Error(`doll ${doll.id}: the bust has no ${EYE_ANCHORS.join(' and ')} anchors`);
-  const mid = left.map((at, i) => (at + right[i]) / 2);
+  const mid = left.map((at, i) => (at + nth(right, i)) / 2);
   const parts = [...new Set(rig.bones.map((bone) => bone.bind.part))];
   const meshesOf = () => parts.map((part) => ({ part, positions: mid, indices: [] }));
+  /** @type {{ body: { bone: string, mesh: { positions: number[] } }[] }} */
   const { body } = dollRig.restMeshes(rig, rig.doll, meshesOf);
   const head = body.find(({ bone }) => bone === HEAD_BONE);
   if (!head) throw new Error(`doll ${doll.id}: the rig has no bone ${HEAD_BONE}`);
   return { bone: HEAD_BONE, at: head.mesh.positions };
 };
 
+/**
+ * @param {DollBone[]} bones
+ * @param {Pose} pose
+ * @param {Eye} eye
+ */
 const eyeIn = (bones, pose, eye) => kinematics.applyPoint(kinematics.boneTransforms(bones, pose).get(eye.bone), eye.at);
 
-/** The doll's cases, each with what the reference makes of it. */
+/**
+ * The doll's cases, each with what the reference makes of it.
+ * @param {Doll} doll
+ */
 const dollCases = (doll) => {
+  /** @type {Rig} */
   const rig = read(doll.rigPath);
   const { bones } = rig;
+  /** @type {Pose} */
   const rest = { root: [0, 0, 0], rotations: {} };
   const eye = restEye(doll, rig);
+  /** @type {{ kind: string, [field: string]: unknown }[]} */
   const cases = [
     { kind: 'rest', expected: { root: rest.root, world: world(bones, rest) } },
     { kind: 'eye', expected: { at: eye.at } },

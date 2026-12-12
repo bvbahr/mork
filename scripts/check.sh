@@ -38,7 +38,8 @@ check_impure_content() {
     fi
 }
 
-# JavaScript typecheck (checkJs, strict) using mise's pinned @types/node.
+# JavaScript typecheck (checkJs, strict) of the content evaluator and the fixture generator, using
+# mise's pinned @types/node.
 check_js() {
     local types_base types_root
     types_base=$(mise where npm:@types/node)
@@ -48,6 +49,7 @@ check_js() {
         types_root="$types_base/lib/node_modules/@types"
     fi
     tsc -p tools/content --typeRoots "$types_root"
+    tsc -p tools/fixtures --typeRoots "$types_root"
 }
 
 step "rust format" cargo fmt --all --check

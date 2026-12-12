@@ -11,7 +11,73 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+// skelly-assets' modules are imported by a computed path and so are untyped: what this generator and its cases
+// read of them is typed here, once, as the shapes the built mobs and the composer hold.
+
+/** @typedef {'walk' | 'attack' | 'flinch'} Role The clips a mob plays by role. */
+/** @typedef {{ id: string, parent: string | null, head: number[], tail: number[], frame?: unknown, limits?: unknown }} Bone */
+/**
+ * A built body, in skelly-assets' format.
+ * @typedef {{
+ *   type: string,
+ *   bodyPlan: unknown,
+ *   scale: unknown,
+ *   voxelSize: unknown,
+ *   bones: Bone[],
+ *   extents: Record<string, unknown>,
+ *   groundContactBones: unknown,
+ *   lookAt: unknown,
+ * }} Body
+ */
+/**
+ * A role's clip: skelly-assets' frames and timing, and whatever else the format carries.
+ * @typedef {{
+ *   frames: unknown[],
+ *   durationSimSeconds: number,
+ *   hitAtSimSeconds: number,
+ *   cycles: number,
+ *   idleBlendSpeed: number,
+ * } & Record<string, unknown>} Clip
+ */
+/** @typedef {{ root: number[], rotations: Record<string, number[]> }} Pose */
+/** @typedef {{ base: unknown, motion: unknown }} Idle One stance's idle: its base pose and its oscillators. */
+/**
+ * A stance's set. `walkOnce` is the synthetic mob's finite walk, which has no cycles.
+ * @typedef {{
+ *   idle: { slack: Idle, aggravated: Idle },
+ *   walkOnce?: { frames: unknown[], durationSimSeconds: number } & Record<string, unknown>,
+ * } & Record<string, unknown>} Standing
+ */
+/** @typedef {{ standing: Standing } & Record<string, unknown>} Clips */
+/** @typedef {{ body: Body, clips: Clips }} BuiltMob A mob as the mob build wrote it. */
+/** @typedef {BuiltMob & { extents: Map<string, unknown>, roles: Record<Role, { path: string, clip: Clip }> }} Mob */
+/** @typedef {{ id: string, pack: string, rig: string, models: { bust: string } }} DollEntry A doll the manifest lists. */
+/** @typedef {{ id: string, pack: string, rig: string, path: string }} MotionsEntry The motions a rig plays. */
+/**
+ * One actor's game inputs, as the game passes them; a field left undefined is omitted.
+ * @typedef {{
+ *   id?: number | undefined,
+ *   seed: number,
+ *   gaitPhase: number,
+ *   speed: number,
+ *   chasing: boolean,
+ *   idleTime?: number | undefined,
+ *   stanceWeight?: number | undefined,
+ *   headYaw: number,
+ *   attackWindup: number,
+ *   attackWindupSeconds: number,
+ *   attackCooldown?: number,
+ *   attackWait?: number,
+ *   hitFlinchTime?: number,
+ * }} Input
+ */
+
 // scripts/fixtures.sh chooses the checkouts and has checked that they are at the pin, clean and prepared.
+/**
+ * @param {string} name
+ * @param {string} what
+ * @returns {string}
+ */
 const required = (name, what) => {
   const value = process.env[name];
   if (!value) throw new Error(`set ${name} to ${what}: run scripts/fixtures.sh, which does`);
@@ -25,6 +91,7 @@ export const SKELLY = required('SKELLY', "a skelly checkout, whose engine's pose
  * (core/src/actors/manifest.rs): what a kind's model is drawn as is the manifest's to say, as it is the core's.
  */
 export const UNPACKED = required('MORK_ASSETS', 'the unpacked assets, with the placed manifest beside them');
+/** @type {{ dolls: DollEntry[], motions: MotionsEntry[] }} */
 const manifest = JSON.parse(fs.readFileSync(path.join(UNPACKED, 'manifest.json'), 'utf8'));
 
 /**
@@ -37,13 +104,20 @@ const content = JSON.parse(fs.readFileSync(path.join(contentDir, 'actors.json'),
 const models = Object.keys(content.kinds)
   .sort()
   .map((key) => content.kinds[key].model.split('/'));
-/** `entries` unless two share an id: the manifest's order never picks among entries, as in the core. */
+/**
+ * `entries` unless two share an id: the manifest's order never picks among entries, as in the core.
+ * @template {{ id: string }} Entry
+ * @param {Entry[]} entries
+ * @param {string} what
+ * @returns {Entry[]}
+ */
 const once = (entries, what) => {
   const ids = entries.map((entry) => entry.id);
   const twice = ids.find((id, at) => ids.indexOf(id) !== at);
   if (twice !== undefined) throw new Error(`manifest.json lists ${what} ${twice} more than once`);
   return entries;
 };
+/** @param {string[]} model A kind's model, `[assetPack, name]`. */
 const dollOf = ([assetPack, name]) =>
   once(
     manifest.dolls.filter((doll) => doll.pack === assetPack && doll.id === name),
@@ -54,7 +128,7 @@ const dollOf = ([assetPack, name]) =>
  * The dolls the kinds are drawn as, each its manifest entry with its rig and motions files' paths in the unpacked
  * asset packs, found as `Manifest::doll_files` finds them. Their cases are dolls.mjs's.
  */
-export const DOLLS = models.map(dollOf).filter(Boolean).map((doll) => ({
+export const DOLLS = models.map(dollOf).filter((doll) => doll !== undefined).map((doll) => ({
   ...doll,
   rigPath: path.join(UNPACKED, doll.pack, doll.rig),
   motions: once(
@@ -96,7 +170,7 @@ const { compileJsonnetFiles } = await import(path.join(tools, 'jsonnet/index.mjs
 const staleTwins = () => {
   const models = path.join(ASSETS, 'models/mobs');
   const sources = fs
-    .readdirSync(models, { recursive: true })
+    .readdirSync(models, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.jsonnet'))
     .map((file) => path.join(models, file));
   const compiled = compileJsonnetFiles(sources);
@@ -132,6 +206,8 @@ const TAU = 2 * Math.PI;
  * Builds the mobs `names` with the checkout's own mob build into `dir`, which then holds the asset pack as built/
  * would. The build reports on its stdout, a failed export too, so that goes to stderr, out of the generator's own
  * report.
+ * @param {string[]} names
+ * @param {string} dir
  */
 export const buildMobs = (names, dir) => {
   execFileSync(process.execPath, [path.join(tools, 'mobs.mjs'), '--out', dir, '--no-cache', ...names], {
@@ -139,9 +215,18 @@ export const buildMobs = (names, dir) => {
   });
 };
 
-/** The mob's static mesh in a mob build, each vertex's bone in TEXCOORD_1.x. */
+/**
+ * The mob's static mesh in a mob build, each vertex's bone in TEXCOORD_1.x.
+ * @param {string} dir
+ * @param {string} name
+ */
 export const meshPath = (dir, name) => path.join(dir, ASSET_PACK, 'assets/models/actors', `${name}.glb`);
 
+/**
+ * @param {string} dir
+ * @param {string} name
+ * @returns {BuiltMob}
+ */
 export const readMob = (dir, name) => {
   const actors = path.join(dir, ASSET_PACK, 'actors');
   return {
@@ -155,9 +240,14 @@ export const readMob = (dir, name) => {
 // A stance's set files a clip at a key, or a group of choices there (`move/trudge`, `attack/lunge-grab`); the
 // standing walk is at `walk`, or among the `move` group's choices. A role plays the clip at the first of its keys the
 // set has, or that group's first clip, as skelly-assets' viewer picks them (site/render.mjs, viewerClips).
+/** @type {Record<Role, string[]>} */
 const ROLE_KEYS = { walk: ['walk', 'move'], attack: ['attack'], flinch: ['flinch'] };
 
-/** The path of the clip `role` plays in a stance's set, its keys joined by `/`. */
+/**
+ * The path of the clip `role` plays in a stance's set, its keys joined by `/`.
+ * @param {Standing} set
+ * @param {Role} role
+ */
 export const rolePath = (set, role) => {
   for (const key of ROLE_KEYS[role]) {
     const node = clipFrames.nodeAt(set, [key]);
@@ -167,30 +257,43 @@ export const rolePath = (set, role) => {
   throw new Error(`the standing set has no ${role} clip under ${ROLE_KEYS[role].join(' or ')}`);
 };
 
-/** The clip at `clipPath`, its keys joined by `/`, of a stance's set. */
+/**
+ * The clip at `clipPath`, its keys joined by `/`, of a stance's set.
+ * @param {Standing} set
+ * @param {string} clipPath
+ * @returns {Clip}
+ */
 export const clipAt = (set, clipPath) => clipFrames.nodeAt(set, clipPath.split('/'));
 
 /**
  * A mob ready to compose: parsed body and clips, the extents as the ordered map the composer reads, and the clip each
  * role plays with its path.
+ * @param {BuiltMob} built
+ * @returns {Mob}
  */
 export const prepare = ({ body, clips }) => {
   const roles = Object.fromEntries(
-    Object.keys(ROLE_KEYS).map((role) => {
+    /** @type {Role[]} */ (Object.keys(ROLE_KEYS)).map((role) => {
       const clipPath = rolePath(clips.standing, role);
       return [role, { path: clipPath, clip: clipAt(clips.standing, clipPath) }];
     }),
   );
-  return { body, clips, extents: new Map(Object.entries(body.extents)), roles };
+  return { body, clips, extents: new Map(Object.entries(body.extents)), roles: /** @type {Mob['roles']} */ (roles) };
 };
 
+/** @param {Mob} mob */
 const standing = (mob) => mob.clips.standing;
 
-/** The clip a prepared mob plays for `role`. */
+/**
+ * The clip a prepared mob plays for `role`.
+ * @param {Mob} mob
+ * @param {Role} name
+ */
 export const role = (mob, name) => mob.roles[name].clip;
 
 // ---- the derivations skelly's actorPose makes from game inputs ----
 
+/** @param {Input} input */
 const attackElapsed = ({ attackWait, attackCooldown, attackWindup, attackWindupSeconds }) => {
   if (attackWait !== undefined && attackCooldown !== undefined) {
     return attackWait > 0 ? Math.max(0, attackCooldown - attackWait) : undefined;
@@ -198,6 +301,10 @@ const attackElapsed = ({ attackWait, attackCooldown, attackWindup, attackWindupS
   return attackWindup > 0 ? attackWindupSeconds - attackWindup : undefined;
 };
 
+/**
+ * @param {Input} input
+ * @param {Clip} clip
+ */
 export const attackClipTime = (input, clip) => {
   const elapsed = attackElapsed(input);
   if (elapsed === undefined) return undefined;
@@ -205,8 +312,13 @@ export const attackClipTime = (input, clip) => {
   return time <= clip.durationSimSeconds ? time : undefined;
 };
 
+/**
+ * @param {Input} input
+ * @param {Mob} mob
+ */
 export const targetStanceWeight = (input, mob) => (input.chasing || input.attackWindup > 0 ? 1 : attackClipTime(input, role(mob, 'attack')) === undefined ? 0 : 1);
 
+/** @param {number} id */
 export const flinchSideForId = (id) => {
   let h = (id ^ 0x5b_ad_c0_de) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 0x2c_1b_3c_6d) >>> 0;
@@ -216,26 +328,51 @@ export const flinchSideForId = (id) => {
 
 // ---- the layers, in humanoidPose's order ----
 
+/**
+ * @param {number} gaitPhase
+ * @param {number} cycles
+ */
 const walkCursor = (gaitPhase, cycles) => (((gaitPhase / (TAU * cycles)) % 1) + 1) % 1;
 
+/**
+ * @param {Mob} mob
+ * @param {Pose['rotations']} rotations
+ */
 const fit = (mob, rotations) => groundOffset(mob.body.bones, mob.extents, rotations, GROUND_SMOOTHING);
 
+/**
+ * @param {Mob} mob
+ * @param {Input} input
+ */
 const walkFrame = (mob, input) => {
   const walk = role(mob, 'walk');
   const { root, rotations } = decodeFrame(sampleClip(walk, walkCursor(input.gaitPhase, walk.cycles)));
   return { root: [root[0], fit(mob, rotations), root[2]], rotations };
 };
 
+/**
+ * @param {Mob} mob
+ * @param {number} stanceWeight
+ */
 export const idleBase = (mob, stanceWeight) => {
   const { idle } = standing(mob);
   return blendPose(decodeFrame(idle.slack.base), decodeFrame(idle.aggravated.base), stanceWeight);
 };
 
+/**
+ * @param {Mob} mob
+ * @param {number} stanceWeight
+ */
 const stanceMotion = (mob, stanceWeight) => {
   const { idle } = standing(mob);
   return stanceWeight < 0.5 ? idle.slack.motion : idle.aggravated.motion;
 };
 
+/**
+ * @param {Mob} mob
+ * @param {Input} input
+ * @param {number} stanceWeight
+ */
 const standingLocomotion = (mob, input, stanceWeight) => {
   const idlePose = applyMotion(
     idleBase(mob, stanceWeight),
@@ -247,7 +384,11 @@ const standingLocomotion = (mob, input, stanceWeight) => {
   return walkToIdle(walkFrame(mob, input), idlePose, input.speed, role(mob, 'walk').idleBlendSpeed);
 };
 
-/** The humanoid pose for one actor's game inputs: walk into idle, attack, head yaw, flinch. */
+/**
+ * The humanoid pose for one actor's game inputs: walk into idle, attack, head yaw, flinch.
+ * @param {Mob} mob
+ * @param {Input} input
+ */
 export const humanoidPose = (mob, input) => {
   const attack = role(mob, 'attack');
   const stanceWeight = input.stanceWeight ?? targetStanceWeight(input, mob);
@@ -263,10 +404,18 @@ export const humanoidPose = (mob, input) => {
 
 // ---- output shapes ----
 
-/** Per bone in body order: the rotation matrix, with an absent rotation as the identity. */
+/**
+ * Per bone in body order: the rotation matrix, with an absent rotation as the identity.
+ * @param {Mob} mob
+ * @param {Pose} pose
+ */
 export const denseRotations = (mob, pose) => mob.body.bones.map((bone) => [...(pose.rotations[bone.id] ?? IDENTITY_M)]);
 
-/** Per bone in body order: r (9) then t (3), rest to posed. */
+/**
+ * Per bone in body order: r (9) then t (3), rest to posed.
+ * @param {Mob} mob
+ * @param {Pose} pose
+ */
 export const world = (mob, pose) => {
   const transforms = boneTransforms(mob.body.bones, pose);
   return mob.body.bones.map((bone) => {
@@ -275,6 +424,10 @@ export const world = (mob, pose) => {
   });
 };
 
+/**
+ * @param {Mob} mob
+ * @param {Pose} pose
+ */
 export const poseOutput = (mob, pose) => ({
   root: [...pose.root],
   rotations: denseRotations(mob, pose),

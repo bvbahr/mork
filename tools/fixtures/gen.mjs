@@ -17,9 +17,17 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { lowLevelCases, orchestratedCases } from './cases.mjs';
+import { lowLevelCases, mobNamed, orchestratedCases } from './cases.mjs';
 import { dolls as dollCases } from './dolls.mjs';
 import * as ref from './reference.mjs';
+
+/** @typedef {import('./reference.mjs').Mob} Mob */
+/** @typedef {import('./reference.mjs').Input} Input */
+/** @typedef {import('./reference.mjs').BuiltMob} BuiltMob */
+/** @typedef {import('./reference.mjs').Body} Body */
+/** @typedef {import('./reference.mjs').Clip} Clip */
+/** @typedef {import('./cases.mjs').Mobs} Mobs */
+/** @typedef {import('./cases.mjs').LowCase} LowCase */
 
 const [out, built, generator] = process.argv.slice(2);
 if (!out || !built || !generator) throw new Error('usage: node gen.mjs <out dir> <mob build dir> <generator digest>');
@@ -30,7 +38,10 @@ const SYNTHETIC_FROM = 'shambler';
 const SYNTHETIC = `${SYNTHETIC_FROM}-synthetic`;
 const SK_AGREEMENT = 1e-12;
 
-/** What the composer reads of a built body. */
+/**
+ * What the composer reads of a built body.
+ * @param {Body} body
+ */
 const trimBody = ({ type, bodyPlan, scale, voxelSize, bones, extents, groundContactBones, lookAt }) => ({
   type,
   bodyPlan,
@@ -45,10 +56,13 @@ const trimBody = ({ type, bodyPlan, scale, voxelSize, bones, extents, groundCont
 /**
  * The shambler with the content paths real humanoids do not reach: a head with a joint frame and limits (the
  * yaw clamp), a walk with uneven key phases and per-move easing, and a finite pose clip.
+ * @param {BuiltMob} built
+ * @returns {BuiltMob}
  */
 const synthesise = ({ body, clips }) => {
   const synthBody = structuredClone(body);
   const head = synthBody.bones.find((bone) => bone.id === 'head');
+  if (!head) throw new Error('the mob has no head bone to give a joint frame');
   head.frame = ref.frameAbout(head, [1, 0, 0]);
   head.limits = { flex: [-30, 30], twist: [-20, 20], abduct: [-15, 15] };
   const synthClips = structuredClone(clips);
@@ -69,8 +83,10 @@ const synthesise = ({ body, clips }) => {
   return { body: synthBody, clips: synthClips };
 };
 
+/** @returns {Mobs} */
 const load = () => {
   ref.buildMobs([...new Set([...REAL, SYNTHETIC_FROM])], built);
+  /** @type {Record<string, Mob>} */
   const byName = {};
   for (const name of REAL) byName[name] = ref.prepare(ref.readMob(built, name));
   byName[SYNTHETIC] = ref.prepare(synthesise(ref.readMob(built, SYNTHETIC_FROM)));
@@ -79,17 +95,36 @@ const load = () => {
 
 // ---- expected values ----
 
+/**
+ * @param {number} seed
+ * @param {number} salt
+ */
 const phaseFor = (seed, salt) => {
   const h = Math.sin(seed * 12.9898 + salt * 78.233) * 43_758.5453;
   return (h - Math.floor(h)) * 2 * Math.PI;
 };
 
+/**
+ * @param {Clip} clip
+ * @param {number} cursor
+ */
 const sample = (clip, cursor) => ref.decodeFrame(ref.sampleClip(clip, cursor));
+
+/**
+ * @param {Mob} mob
+ * @param {number} cursor
+ */
 const walked = (mob, cursor) => sample(ref.role(mob, 'walk'), cursor);
 
+/**
+ * @param {Mobs} mobs
+ * @param {LowCase} spec
+ */
 const expectLow = (mobs, spec) => {
-  const mob = mobs.byName[spec.mob];
-  const set = mob?.clips.standing;
+  if (spec.kind === 'phase') return { value: phaseFor(spec.seed, spec.salt) };
+  if (spec.kind === 'flinchSide') return { value: ref.flinchSideForId(spec.id) };
+  const mob = mobNamed(mobs, spec.mob);
+  const set = mob.clips.standing;
   switch (spec.kind) {
     case 'clip':
       return ref.poseOutput(mob, sample(ref.clipAt(set, spec.clip), spec.cursor));
@@ -111,12 +146,8 @@ const expectLow = (mobs, spec) => {
     }
     case 'headYaw':
       return ref.poseOutput(mob, ref.applyHeadYaw(mob.body, walked(mob, spec.cursor), spec.headYaw));
-    case 'phase':
-      return { value: phaseFor(spec.seed, spec.salt) };
-    case 'flinchSide':
-      return { value: ref.flinchSideForId(spec.id) };
     default:
-      throw new Error(`unknown case kind ${spec.kind}`);
+      throw new Error(`unknown case kind ${/** @type {LowCase} */ (spec).kind}`);
   }
 };
 
@@ -126,11 +157,17 @@ const skelly = await import(path.join(ref.SKELLY, 'packages/engine/src/core/acto
 
 // skelly's posedActor reads each role at its key from before skelly-assets 0.16.0 (`walk`, `attack`, `flinch`), not
 // among a group's choices, so it is given the same clips filed there: what it checks is the composition, not the lookup.
+/** @param {Mob} mob */
 const filedForSkelly = (mob) => ({
   ...mob.clips,
   standing: { ...mob.clips.standing, ...Object.fromEntries(Object.entries(mob.roles).map(([role, { clip }]) => [role, clip])) },
 });
 
+/**
+ * @param {Mob} mob
+ * @param {Input} input
+ * @returns {number[][]}
+ */
 const skellyWorld = (mob, input) => {
   const posed = skelly.posedActor({
     figure: { body: mob.body, clips: filedForSkelly(mob) },
@@ -146,7 +183,15 @@ const skellyWorld = (mob, input) => {
   });
 };
 
-const maxDifference = (a, b) => Math.max(...a.flat().map((x, i) => Math.abs(x - b.flat()[i])));
+/**
+ * @param {number[][]} a
+ * @param {number[][]} b
+ */
+const maxDifference = (a, b) => {
+  const [flatA, flatB] = [a.flat(), b.flat()];
+  if (flatA.length !== flatB.length) throw new Error(`${flatA.length} values against ${flatB.length}`);
+  return Math.max(...flatA.map((x, i) => Math.abs(x - /** @type {number} */ (flatB[i]))));
+};
 
 // ---- write ----
 
@@ -154,6 +199,10 @@ const maxDifference = (a, b) => Math.max(...a.flat().map((x, i) => Math.abs(x - 
 const making = `${out}.partial`;
 fs.rmSync(making, { recursive: true, force: true });
 
+/**
+ * @param {string} file
+ * @param {unknown} value
+ */
 const write = (file, value) => {
   fs.mkdirSync(path.dirname(path.join(making, file)), { recursive: true });
   fs.writeFileSync(path.join(making, file), JSON.stringify(value));
@@ -161,8 +210,8 @@ const write = (file, value) => {
 
 const mobs = load();
 for (const name of mobs.all) {
-  write(`mobs/${name}.body.json`, trimBody(mobs.byName[name].body));
-  write(`mobs/${name}.clips.json`, mobs.byName[name].clips);
+  write(`mobs/${name}.body.json`, trimBody(mobNamed(mobs, name).body));
+  write(`mobs/${name}.clips.json`, mobNamed(mobs, name).clips);
 }
 for (const name of mobs.real) {
   fs.copyFileSync(ref.meshPath(built, name), path.join(making, `mobs/${name}.glb`));
@@ -173,7 +222,7 @@ write('low.json', low);
 
 let worst = 0;
 const orchestrated = orchestratedCases(mobs, { real: 80, synthetic: 60 }).map(({ mob: name, input }) => {
-  const mob = mobs.byName[name];
+  const mob = mobNamed(mobs, name);
   const expected = ref.poseOutput(mob, ref.humanoidPose(mob, input));
   if (name !== mobs.synthetic) {
     worst = Math.max(worst, maxDifference(expected.world, skellyWorld(mob, input)));
@@ -196,7 +245,7 @@ write('manifest.json', {
   roles: Object.fromEntries(
     mobs.all.map((name) => [
       name,
-      Object.fromEntries(Object.entries(mobs.byName[name].roles).map(([role, { path: clipPath }]) => [role, clipPath])),
+      Object.fromEntries(Object.entries(mobNamed(mobs, name).roles).map(([role, { path: clipPath }]) => [role, clipPath])),
     ]),
   ),
   dolls: dolls.map(({ doll }) => doll),
