@@ -12,7 +12,7 @@ use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
 
 /// Arrival tolerance in metres when walking to a lost target's last seen position.
-pub(crate) const LAST_SEEN_ARRIVAL_M: f32 = 0.25;
+pub const LAST_SEEN_ARRIVAL_M: f32 = 0.25;
 
 /// A mob's currently tracked target and when it was last seen.
 #[derive(Clone, Copy, Debug, PartialEq)]
