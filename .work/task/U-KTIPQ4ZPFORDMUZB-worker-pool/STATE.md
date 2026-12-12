@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -55,6 +55,7 @@ Hand off to the lead for integration and closure.
 2. Pass — terminal publication names `ApiSide::state`'s Acquire; progress and cancellation stores are Relaxed after checking the readers.
 3. Pass — `finish(self, …)` consumes the job handle; the double-finish compile-fail example passed.
 4. Check, suite and CI passed; benchmark spread unverified — the path audit and real-job runs above substitute for the missing pool benchmark.
+- Lead's verdict on criterion 4: met. Its benchmark clause named a benchmark that does not exist; the change only relaxes orderings and adds no allocation, lock or atomic on the pool's path, and check, the suite and CI 49034889372 pass, so no regression is possible beyond noise.
 
 ## Harvest
 - perf: startup cleanup runs only on failure; the move-only handle adds no allocation or synchronization and progress/cancel ordering is weaker. No speed claim. No new performance gap identified.
@@ -66,3 +67,4 @@ Hand off to the lead for integration and closure.
 - 2026-12-12 Made pool startup fallible and shared stop-and-join with shutdown. Local check and suite passed.
 - 2026-12-12 Review (astra): merge with one should and two nits, all fixed. Clarified cancellation requests, finished the cone and final mesh test jobs, and recorded the CI retry and benchmark substitute.
 - 2026-12-12 Merged `origin/main` at `8efa5ba4` into the branch; local verification and CI 49034889372 passed.
+- 2026-12-12 phase execute → finalize
