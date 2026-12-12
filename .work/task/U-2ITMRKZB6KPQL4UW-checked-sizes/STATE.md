@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -25,7 +25,7 @@ Out: other parts of B-CIGVZOGUCJ4RVU6V, changes to capacities, budgets, the core
 Keep exact, frozen blocks (D-VJ4AJBXXRDPTBKNA, D-PSG42SGCEEZ762OS), visible failure and the client's C23 baseline (D-4SQBHPR4NLSROU5T). Both shipped targets are 64-bit (scripts/build.sh).
 
 ## Next
-Finish serial local verification and dispatch branch CI.
+Independent review and integration by the lead; no server ledger changes.
 
 ## Evidence
 ### Client size inventory: checked or newly bounded
@@ -46,6 +46,10 @@ Finish serial local verification and dispatch branch CI.
 - Both bugprone-implicit-widening-of-multiplication-result and bugprone-misplaced-widening-cast are errors in .clang-tidy. A negative probe with unsigned n and stride failed for malloc(n * stride) and malloc((size_t)(n * stride)), respectively. Neither diagnoses general size_t arithmetic already at full width; the enabled checks are not a proof of all allocations.
 - scripts/build.sh cross-builds with Zig targeting x86_64-windows-gnu, not MSVC; the target's stdckdint.h probe passed without a shim. scripts/check.sh runs C analysis, not the Windows build; CI runs that separately.
 
+### Verification
+- 75a82991: [local check and suite excerpts](http://10.11.1.21:8765/_/s/si3cnmhksk). `mise run check` passed, then `mise run test` passed (956 Rust tests; Linux and ASan client, unit and UI steps). Time unjudged on the build host.
+- [CI 49027238136](https://github.com/bvbahr/mork/actions/runs/49027238136) passed on 75a82991: linux (including check, test and scenarios), windows and windows-run.
+
 ## Harvest
 - perf: checks are at allocation, capture and reporting boundaries; no per-element checks in bounded draw/upload loops. No performance claim, new measured run or known performance gap.
 
@@ -54,3 +58,4 @@ Finish serial local verification and dispatch branch CI.
 - 2026-12-12 phase initialize → execute
 - Audited external sizes, checked the unbounded arithmetic and added module tests and widening lints.
 - Initial check and unmeasured suite passed. Recheck after the cleanup and ring edits found GCC flagged the initialized decline fixture's strlen-sized memcpy. Switched that test copy to bounded formatting and separated the decline and ring exercises; no analyzer exemption.
+- 2026-12-12 phase execute → finalize: serial check, suite and all CI jobs passed; ready for review.
