@@ -9,16 +9,21 @@ use mork_core::content::SharedContent;
 use mork_core::identity::MorkContentIdentity;
 use mork_test_support::Scratch;
 
-/// The identities of the test set with `changes` laid over it.
-fn identities(scratch: &Scratch, name: &str, changes: &str) -> MorkContentIdentity {
-    let folder = support::overlaid(scratch.path(), name, changes).unwrap_or_else(|why| panic!("{name}: {why}"));
-    MorkContentIdentity::of(&SharedContent::load(&folder).unwrap_or_else(|why| panic!("{name}: {why}")))
+/// The identities of a batch of overlays of the test set, evaluated in one Node run.
+fn identities_batch(scratch: &Scratch, cases: &[(&str, &str)]) -> Vec<MorkContentIdentity> {
+    support::overlaid_batch(scratch.path(), cases)
+        .into_iter()
+        .zip(cases)
+        .map(|(result, (name, _))| {
+            let folder = result.unwrap_or_else(|why| panic!("{name}: {why}"));
+            MorkContentIdentity::of(&SharedContent::load(&folder).unwrap_or_else(|why| panic!("{name}: {why}")))
+        })
+        .collect()
 }
 
 #[test]
 fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
     let scratch = Scratch::new("identity-tuned");
-    let base = identities(&scratch, "base", "{}");
     let tuned = [
         ("walk_speed", "{ 'actors.json': { kinds: { 'mork.test:player': { habitus: { walk_speed: 6.0 } } } } }"),
         ("eye_height", "{ 'actors.json': { kinds: { 'mork.test:crawler': { habitus: { eye_height: 0.7 } } } } }"),
@@ -47,24 +52,28 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("item light", "{ 'items.json': { kinds: { 'mork.test:glowstick': { light: null } } } }"),
         ("spawn kit", "{ 'items.json': { spawn_kit: ['mork.test:candle', 'mork.test:rope'] } }"),
     ];
-    for (name, changes) in tuned {
-        let identities = identities(&scratch, name, changes);
+    let mut cases: Vec<(&str, &str)> = vec![("base", "{}")];
+    cases.extend_from_slice(&tuned);
+    cases.push(("local", "{ 'server.json': { idle_timeout_ms: 2000 } }"));
+    cases.push(("view", "{ 'view.json': { actor_light: { sun_from: [0, 1, 0] } } }"));
+    // One time of day written otherwise is one content: hours are identified as the day's milliseconds.
+    cases.push(("written", "{ 'time.json': { day: { start_hour: 12.0000000001 } } }"));
+
+    let all = identities_batch(&scratch, &cases);
+    let base = all[0];
+    for ((name, _), identities) in tuned.iter().zip(&all[1..=tuned.len()]) {
         assert_eq!(identities.structural, base.structural, "{name} is tuning");
         assert_ne!(identities.full, base.full, "{name} is content a peer shares");
     }
-    let local = identities(&scratch, "local", "{ 'server.json': { idle_timeout_ms: 2000 } }");
-    assert_eq!(local, base, "a server's own settings are no peer's concern");
-    let view = identities(&scratch, "view", "{ 'view.json': { actor_light: { sun_from: [0, 1, 0] } } }");
-    assert_eq!(view, base, "how one client shows the world is no peer's concern");
-    // One time of day written otherwise is one content: hours are identified as the day's milliseconds.
-    let written = identities(&scratch, "written", "{ 'time.json': { day: { start_hour: 12.0000000001 } } }");
-    assert_eq!(written, base, "{written:?}");
+    let tail = &all[1 + tuned.len()..];
+    assert_eq!(tail[0], base, "a server's own settings are no peer's concern");
+    assert_eq!(tail[1], base, "how one client shows the world is no peer's concern");
+    assert_eq!(tail[2], base, "{:?}", tail[2]);
 }
 
 #[test]
 fn a_structural_change_moves_the_structural_identity() {
     let scratch = Scratch::new("identity-structural");
-    let base = identities(&scratch, "base", "{}");
     let structural = [
         // Where sky light starts, which a column's heights follow.
         ("opaque", "{ 'blocks.json': { 'mork.test:lamp': { opaque: true, emission: 0 } } }"),
@@ -85,7 +94,11 @@ fn a_structural_change_moves_the_structural_identity() {
         // A kept kit is that many slots.
         ("kit slots", "{ 'items.json': { kit_slots: 4 } }"),
     ];
-    for (name, changes) in structural {
-        assert_ne!(identities(&scratch, name, changes).structural, base.structural, "{name} is structural");
+    let mut cases: Vec<(&str, &str)> = vec![("base", "{}")];
+    cases.extend_from_slice(&structural);
+    let all = identities_batch(&scratch, &cases);
+    let base = all[0];
+    for ((name, _), identities) in structural.iter().zip(&all[1..]) {
+        assert_ne!(identities.structural, base.structural, "{name} is structural");
     }
 }

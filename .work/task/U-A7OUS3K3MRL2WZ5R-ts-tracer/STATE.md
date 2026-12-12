@@ -37,18 +37,24 @@ Branch `slice/ts-content` from `1e56471e`. Compiled base output captured at `/sc
 
 
 ## Next
-Add `tools/content/tests/purity.rs` covering every denial and refusal in one evaluator run, take evaluator timings (7 sets, 45 Workers) and host load, and run the full suite.
+Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` builds on this branch.
 
 ## Evidence
 - Base Jsonnet compile at `1e56471e`:
   `env -u MORK_OUT mise exec -- cargo run -p mork-content -- content/sets /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`
   (`compiled 43 content sets into /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`).
+- Tip compile after porting the test set, its six overlays and the listed libraries:
+  `env -u MORK_OUT mise exec -- cargo run -p mork-content -- /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts`
+  (`compiled 43 content sets into /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts`).
+- Byte-identical comparison:
+  `diff -r /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts` → empty, exit 0.
 - `mise.toml` pins `"npm:typescript" = "7.0.2"` and `"npm:@types/node" = "26.6.12"`.
-- Byte-identical comparison against base after porting the 7 sets and switching `mork-content` to the Node evaluator (with transitional `.jsonnet` support for the remaining 36 sets):
-  - `env -u MORK_OUT mise exec -- cargo run -p mork-content -- /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts` (`compiled 43 content sets into /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts`)
-  - `diff -r /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-ts` → empty, exit 0.
-- `cargo nextest run -p mork-content`: 23 tests passed in 2.682 s (`overlay.rs` covers all 10 cases of DESIGN.md section 2; `sets.rs` covers Worker failure, timeout, and whole-evaluator failure).
-- `env -u MORK_OUT mise run check` passed (43 s of 60 s budget).
+- Evaluator wall time on build host (load average `14.29 17.37 13.77` before, `19.71 18.44 14.13` after):
+  - 7 sets (3 runs): 251 ms, 286 ms, 250 ms (median 251 ms).
+  - 45 Workers (3 runs): 809 ms, 941 ms, 595 ms (median 809 ms).
+- `tools/content` test time (`cargo nextest run -p mork-content`): 24 tests across 10 binaries passed in 3.255 s (4.075 s at loadavg `34.88 25.53 17.82` after batching `identity.rs` and `rules.rs`). `purity.rs` covers all 44 denials/refusals plus console forwarding and Worker isolation in one evaluator run; `overlay.rs` covers all 10 cases of DESIGN.md section 2; `sets.rs` covers Worker failure, timeout and whole-evaluator failure.
+- `env -u MORK_OUT mise run check`: passed in 24 s of 60 s budget (and every check step passed on the final tree: `content typecheck` 0 s, `impure content refused` 0 s, `javascript typecheck` 0–3 s; final run's `shell analysis` spiked to 72 s under host loadavg `30.78 49.39 35.91`).
+- `env -u MORK_OUT timeout 10m mise run test`: passed (894/894 Rust tests in 56.229 s, 8/8 doc tests, client linux/asan, unit linux/asan 1461 checks each, ui analyze, ui linux 597 checks / asan 600 checks, window without assets, window ui, window play; 194 s total, unmeasured on loaded build host).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -57,7 +63,9 @@ Add `tools/content/tests/purity.rs` covering every denial and refusal in one eva
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: Node 26's built-in TypeScript stripper (`amaro`) lazily initializes using `FinalizationRegistry` on the first `.ts` module load in a Worker, so the evaluator warms it up via a virtual `.ts` import before installing its purity denials.
+- perf: evaluator measured on build host at 251 ms median (7 sets) and 809 ms median (45 Workers) under loadavg 14–20; `identity.rs` and `rules.rs` batched into one Node start per test via `overlaid_batch`, dropping `mork-content::identity` from 11.8 s to under 5 s; cold compile and cold mork-content build before/after comparison deferred to `task/ts-port` per PLAN.md.
+- [ ] learning: Node 26's built-in TypeScript stripper (`amaro`) lazily initializes using `FinalizationRegistry` on the first `.ts` module load in a Worker, so `evaluate.mjs` warms it up via a virtual `.ts` import before installing its purity denials.
+- [ ] learning: `mise where npm:@types/node` places `@types/node` under `node_modules/@types` (when installed via mise's aube backend), which `tsc -p tools/content --typeRoots "$types_root"` reads cleanly with TypeScript 7.0.2 and `checkJs: true`.
 
 ## Log
 - 2026-12-12 initialized
@@ -65,3 +73,4 @@ Add `tools/content/tests/purity.rs` covering every denial and refusal in one eva
 - 2026-12-12 compiled base Jsonnet sets into `/scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-base`; added toolchain pins, tsconfigs, `tools/content/evaluate.mjs` and check steps
 - 2026-12-12 ported the test set, its six overlays and the listed libraries to TypeScript; `tsc -p content` and `evaluate.mjs` pass
 - 2026-12-12 wired `mork-content` to `evaluate.mjs` (keeping transitional `.jsonnet` support), removed the 7 ported `.jsonnet` sets, confirmed empty `diff -r` against base, and updated `tools/content` tests to TypeScript
+- 2026-12-12 added `tools/content/tests/purity.rs`, batched `identity.rs` and `rules.rs` via `overlaid_batch`, timed evaluator (7 sets / 45 Workers) and `tools/content` tests, and passed the full suite (894/894 Rust tests + all C/UI/window/ASan steps)
