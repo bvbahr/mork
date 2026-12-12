@@ -43,7 +43,7 @@ void ui_host_free_bytecode(char *bytecode);
 typedef struct UiHost UiHost;
 
 /* The bytes of the block a host with `config` lives in, aligned at UI_HOST_ALIGNMENT, of which
-   they are a multiple, so that what follows the host in a block is aligned too. */
+   they are a multiple, so that what follows the host in a block is aligned too. Zero on overflow. */
 size_t ui_host_footprint(const UiHostConfig *config);
 constexpr size_t UI_HOST_ALIGNMENT = 64;
 

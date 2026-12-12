@@ -6,7 +6,9 @@ WarningsAsErrors: '*'
 Checks: >-
   -*,
   bugprone-assert-side-effect,
+  bugprone-implicit-widening-of-multiplication-result,
   bugprone-macro-repeated-side-effects,
+  bugprone-misplaced-widening-cast,
   bugprone-misplaced-operator-in-strlen-in-alloc,
   bugprone-misplaced-pointer-arithmetic-in-alloc,
   bugprone-multiple-statement-macro,

@@ -1,5 +1,6 @@
 #include "png.h"
 
+#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -54,8 +55,10 @@ static void write_chunk(FILE *file, const char type[4], const uint8_t *data, siz
 /* The scanlines, each led by filter byte 0 (none), top row first. */
 static uint8_t *scanlines(const uint8_t *pixels, int width, int height, size_t *count)
 {
-    size_t row = 1 + (size_t)width * 3;
-    *count = row * (size_t)height;
+    size_t row;
+    if (ckd_mul(&row, width, 3) || ckd_add(&row, row, 1) || ckd_mul(count, row, height) || *count > INT32_MAX) {
+        return nullptr;
+    }
     uint8_t *raw = malloc(*count);
     if (raw == nullptr) {
         return nullptr;
@@ -78,7 +81,11 @@ static uint8_t *zlib_stored(const uint8_t *raw, size_t count, size_t *out_count)
 {
     const size_t block_max = 65535;
     size_t blocks = count / block_max + 1;
-    *out_count = 2 + blocks * 5 + count + 4;
+    /* One IDAT: PNG limits a chunk to 2^31 - 1 bytes, including our zlib framing. */
+    if (ckd_mul(out_count, blocks, 5) || ckd_add(out_count, *out_count, count) || ckd_add(out_count, *out_count, 2 + 4)
+        || *out_count > INT32_MAX) {
+        return nullptr;
+    }
     uint8_t *out = malloc(*out_count);
     if (out == nullptr) {
         return nullptr;

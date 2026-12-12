@@ -7,6 +7,7 @@ float.h
 inttypes.h
 math.h
 stdarg.h
+stdckdint.h
 stddef.h
 stdint.h
 stdio.h

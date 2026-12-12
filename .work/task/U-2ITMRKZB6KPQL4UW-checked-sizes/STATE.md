@@ -15,31 +15,42 @@ success_criteria:
 # task/checked-sizes
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A size that wraps can make the space reserved smaller than the data the client writes.
 
 ## Scope
-In: TODO
-Out: TODO
+In: client/src external sizes, C23 checks where not already bounded, regression checks and C lint.
+Out: other parts of B-CIGVZOGUCJ4RVU6V, changes to capacities, budgets, the core or the C API.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+Keep exact, frozen blocks (D-VJ4AJBXXRDPTBKNA, D-PSG42SGCEEZ762OS), visible failure and the client's C23 baseline (D-4SQBHPR4NLSROU5T). Both shipped targets are 64-bit (scripts/build.sh).
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Finish serial local verification and dispatch branch CI.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Client size inventory: checked or newly bounded
+- launch.c host_open and host_load_content, visit.c session setup: Rust supplies process, content and session footprints directly. platform.c block_alloc now uses block_round for the remaining padding, rejecting invalid alignment or overflow with nullptr; callers report allocation failure. ui_host.c host_layout uses the same rounding and checks the bytecode and script heap ends at sizing and placement. ui_window.c checks the draw heap addition, frees temporary bytecode on failure and records frozen bytes only after a successful open. Thus report.c totals only disjoint allocated blocks, and cleanup of a failed open cannot subtract an unreported block.
+- window_main.c and actors_scene.c: --actors in launch.c can replace the validated crowd size. Test presence without addition; check crowd plus remotes once before allocation and reuse the result for the session. actors_render.c checks mesh vertex and index bytes and refuses an index count too large for sg_draw.
+- shot.c checks RGBA readback bytes (the actual window can be resized); png.c checks filtered row and image bytes and stored-deflate framing against size_t and the single PNG chunk limit. Source and destination row offsets stay inside these images; block count divides before adding one, each block consumes at most the remaining bytes. Failure returns false to the shot caller.
+- platform.c resident_bytes and fdinfo_bytes/memory: check proc page and unit products and per-descriptor and aggregate byte sums. Failure reports the measurement unavailable, not a partial size. visit_log.c keeps the ring cursor and held count within VISIT_LOG_LINES instead of indexing by an ever-growing signed count of messages across retries.
+
+### Already bounded (no duplicate checks)
+- terrain.c and terrain_cull.c: core/src/content/client.rs and core/src/session.rs cap pages and resident chunks at MAX_MESH_PAGES and MAX_SLOTS. These bound page, header, changed/next/seen/order, sector and run allocations, staging offsets, sorted spans, ring prefixes, run IDs and draw instances (even pages times PAGE_QUADS fits signed int). terrain_cull_take checks dirty indices, counts and the sector sum (u32 counts summed into u64); live page lists come from core session storage.
+- crowd.c arrays (calloc, sort, search) use a u32 count and fixed records, fitting size_t even before session validation. capi/src/actors.rs session_layout checks MAX_DRAWN_ACTORS; core/src/actors/table.rs sizes rows from this capacity and the rig's MAX_BONES (rigs.rs, doll.rs). Hence actors_render.c palette, light and placement buffers, per-kind first-row offsets, row uploads and draw counts fit. Kinds are checked against MORK_MAX_ACTOR_KINDS. beams.c and carried.c use fixed slot strides, static assertions and loops below MORK_LIGHT_SLOTS, not server-sized buffers.
+- launch.c, window_main.c, world_target.c and light_check.c: core/src/content/view.rs checks both render dimensions against MAX_WINDOW_EDGE from client.rs. Pixels fit u32, sample bytes fit size_t, and the judge checks its readback capacity. Window settings have the same edge bound. Viewpoint indices stay within MORK_MAX_VIEWPOINTS.
+- ui_window.c script input and ui_script.c/ui_pool.c: capi/src/settings.rs and core/src/content/ui.rs bound source, window frames, script and draw heaps. TLSF live bytes fit their region; shrinking subtracts only a smaller request. ui_host.c frame indices are within the configured window or fixed sample ring. ui_tree.c visit/append/room_for bound nodes, text spans, label/line truncation and command offsets consumed by ui_render.c. ui_view_model.c, ui_script.c and devtools_keys.c use the validated tool and mode arrays and fixed intent queues.
+- launch.c and ui_window.c token advances consume at most the remaining string including a delimiter; platform.c Windows argument counts and conversion lengths are nonnegative int on success, so terminator and UTF-16/pointer strides fit size_t. File reads reserve the terminator (platform.c, ui_test_main.c). crash_log.c caps paths; visit_log.c, screen_text.c, figures.c, display_line.c, gpu.c, shader and window path builders write into fixed buffers via bounded formatting. No network packet or content-file parser in C.
+
+### Tests and lint
+- ui-test test_block_sizes drives SIZE_MAX through block alignment, bytecode placement and heap end, checking nullptr, zero footprint and the explicit overflow reason. unit-test visit_log_checks verifies ordering and extent after two laps. Neither starts a server.
+- Both bugprone-implicit-widening-of-multiplication-result and bugprone-misplaced-widening-cast are errors in .clang-tidy. A negative probe with unsigned n and stride failed for malloc(n * stride) and malloc((size_t)(n * stride)), respectively. Neither diagnoses general size_t arithmetic already at full width; the enabled checks are not a proof of all allocations.
+- scripts/build.sh cross-builds with Zig targeting x86_64-windows-gnu, not MSVC; the target's stdckdint.h probe passed without a shim. scripts/check.sh runs C analysis, not the Windows build; CI runs that separately.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- perf: checks are at allocation, capture and reporting boundaries; no per-element checks in bounded draw/upload loops. No performance claim, new measured run or known performance gap.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- Audited external sizes, checked the unbounded arithmetic and added module tests and widening lints.
+- Initial check and unmeasured suite passed. Recheck after the cleanup and ring edits found GCC flagged the initialized decline fixture's strlen-sized memcpy. Switched that test copy to bounded formatting and separated the decline and ring exercises; no analyzer exemption.
