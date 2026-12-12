@@ -116,3 +116,4 @@ Out:
 - 2026-12-11 owner (2026-12-11): no-ground freeze; at-reach stop; demo-zombies one-fixed; chase-stance show
 - 2026-12-11 answers folded into DESIGN and PLAN: sight range shrinks with worse light (new), night phases reworked for level 4 with a candle-against-glowstick range phase, verdicts in the new test order
 - 2026-12-12 task/zombie-sight merged (5dd55a9c): content, line of sight and core perception; steps 4-8 next
+- 2026-12-12 demo set content/sets/demo-zombie.content.ts (base plus two zombie_1, 10 m and 17 m off the spawn) for the owner's play; a screenshot of a visit shows 3 actors, a zombie in view. Server content's spawn failures are silent (`spawn_content_mobs` drops the error), so the shot, not the log, is the proof
