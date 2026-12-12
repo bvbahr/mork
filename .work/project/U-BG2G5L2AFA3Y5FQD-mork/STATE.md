@@ -459,3 +459,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: beam skip measured and dropped, walk-all restored; remote-clear probe leaves <0.1 ms headroom; beam gated on the owner sheet beam-many
 - 2026-12-12 drive: owner chose engineer-first for many beams (beam-round started); zombie gated on the owner's in-play look; test-shape close-out evidence started
 - 2026-12-12 drive: limits slice closed (criteria held, 17 harvested); beam bounded round found no fit, compromise sheet raised; bundle-wait and shelf-store merged and closed.
+- 2026-12-12 drive: beam accept-slower applied, limits proposal started; viewer-join started for CI's red linux gate; static-analysis started from B-6XWLL7VQ4ZOYB7SF.
