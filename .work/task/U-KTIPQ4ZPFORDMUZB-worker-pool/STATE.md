@@ -38,15 +38,23 @@ From the worker spike's reviews, checked against the core on 2026-12-09 (backlog
 
 
 ## Next
-Merge origin/main into the branch and verify the review fixes locally and in CI.
+Hand off to the lead for integration and closure.
 
 ## Evidence
 - CI 49032017169 on `9874f983` passed on attempt 2 (linux, windows and windows-run).
-- No worker-pool benchmark exists. `server/tests/world.rs#mesh_job` times mesh construction directly, bypassing the pool. In place of a spread comparison, audit the steady-state path for added work and run the suite's real worker jobs to check completion and output. This checks for added mechanisms and functional regressions, not a timing bound.
+- No worker-pool benchmark exists. `server/tests/world.rs#mesh_job` times mesh construction directly, bypassing the pool. In place of a spread comparison, the `workers::work` diff shows the handle carries the existing task with no new allocation, lock or atomic operation; the suite and CI scenarios exercise real jobs and their output. These checks cover added work and correctness, not a timing bound.
 - `workers::tests::a_failed_start_joins_every_worker_already_waiting_for_jobs` injects the third failure and checks that neither earlier worker holds the pool. `state::init` drops the live fields and reports `StartFailed`; `mork_core_init` releases the live-core claim and writes `why`, which `client/src/launch.c` logs before returning `CoreNotStarted`.
 - [Local check and suite](http://10.11.1.21:8765/_/s/6v36lnmo2e): cold check passed its analyses but exceeded 60 s at 68 s; unchanged warm check passed in 25 s. Unmeasured suite passed (965 Rust tests, 11 skipped, doc tests and client steps green; 102 s unjudged).
 - `ApiSide::state` is the only state load. Free checks (lights and beams) read no output; Queued and Writing are progress only. The jobs lock orders inputs. The terminal Release pairs with this Acquire before output reads (replica completions and held chunks); delivery also takes the done lock.
 - `WorkerSide::is_cancelled` reads both flags only to skip work, never to access data. Completion is still required. `WorkerSide::finish` has a compile-fail example for a second call.
+
+- After merging `origin/main`, [verification logs](http://10.11.1.21:8765/_/s/ipfgpsyuqf) for `87cfdf1c`: `mise run check` passed in 33 s, then `mise run test` passed (966 Rust tests, 11 skipped, doc and client steps green; 105 s unjudged). CI 49034889372 passed linux, windows and windows-run. [Test times against main](http://10.11.1.21:8765/_/s/q3kwksc7x3) list the forced failure test at 0.0 s.
+
+### Criterion verdicts
+1. Pass — forced third-spawn failure joins both workers; the init error reaches the client's log.
+2. Pass — terminal publication names `ApiSide::state`'s Acquire; progress and cancellation stores are Relaxed after checking the readers.
+3. Pass — `finish(self, …)` consumes the job handle; the double-finish compile-fail example passed.
+4. Check, suite and CI passed; benchmark spread unverified — the path audit and real-job runs above substitute for the missing pool benchmark.
 
 ## Harvest
 - perf: startup cleanup runs only on failure; the move-only handle adds no allocation or synchronization and progress/cancel ordering is weaker. No speed claim. No new performance gap identified.
@@ -57,3 +65,4 @@ Merge origin/main into the branch and verify the review fixes locally and in CI.
 - 2026-12-12 Bound the worker handle to one task, consumed it at finish and audited the ticket readers.
 - 2026-12-12 Made pool startup fallible and shared stop-and-join with shutdown. Local check and suite passed.
 - 2026-12-12 Review (astra): merge with one should and two nits, all fixed. Clarified cancellation requests, finished the cone and final mesh test jobs, and recorded the CI retry and benchmark substitute.
+- 2026-12-12 Merged `origin/main` at `8efa5ba4` into the branch; local verification and CI 49034889372 passed.
