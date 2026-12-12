@@ -17,11 +17,11 @@ success_criteria:
 CI runs the Windows build on a real Windows runner: the server and a headless client join over the real socket path, the worldgen pin, and the cfg(windows) tests.
 
 ## Scope
-In: TODO
-Out: TODO
+In: one headless visit including the non-ASCII APPDATA check, the worldgen pin and folder tests.
+Out: drawing, GPU identification and timer measurements; the Windows world path is undecided (B-QIIXAJKYZDVFKWZY).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Hand off the existing Windows cross-build rather than install a second toolchain and rebuild on Windows. This reuses the cached Rust dependencies and the shipping Zig/GNU runtime mix; only the core test binary and compiled content are extra builds. One short-view visit covers both the default Quinn socket and the default player folder, without Wine or a second server.
 
 ### Origin
 Promoted from backlog: B-62X67LUUJ2HQHUJN Run client and server on real Windows in CI
@@ -37,11 +37,10 @@ CI's windows job only cross-builds. A Windows runner that starts the server and 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Verify the branch dispatch and local check.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- jactionlint and ShellCheck on the changed scripts passed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,6 +49,10 @@ CI's windows job only cross-builds. A Windows runner that starts the server and 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+
+- [ ] process: Update the CI gate in AGENTS.md to include windows-run; retire cross-build-only wording in D-URTLLUTTZOJWYH3K, D-2ALCNHCOIESHETD5 and D-25NNWIRHCCKJBMSL once verified.
+- [ ] backlog: Keep the D3D11 adapter, GPU queries and Windows thread CPU clock checks with the Windows rendering work; a headless join does not prove them.
+- perf: No game or local suite step changed. CI reuses one cross-build, stages only the required binaries and sets and runs one visit; no Windows performance claim.
 
 ## Log
 - 2026-12-12 initialized
