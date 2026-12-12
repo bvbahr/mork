@@ -6,6 +6,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "beam_exposure.h"
 #include "beam_probe.h"
 #include "test_check.h"
 #include "unit_test.h"
@@ -142,8 +143,32 @@ static void cone_box_checks(void)
     check(high[1] - low[1] < RANGE, "and spreads across it by its rim's width alone");
 }
 
+static void exposure_checks(void)
+{
+    BeamExposure window = {};
+    for (uint64_t frame = 1; frame <= EXPOSURE_SLOWEST + GPU_TIMER_RING + 1; frame++) {
+        if (frame > GPU_TIMER_RING) {
+            uint64_t read = frame - GPU_TIMER_RING;
+            GpuTimes times = times_of(read, read, read != 1);
+            times.timed[GPU_SPAN_FRAME] = true;
+            times.ns[GPU_SPAN_FRAME] = EXPOSURE_SLOWEST + 2 - read;
+            beam_exposure_time(&window, &times);
+        }
+        BeamCounts beams = frame == 1 ? (BeamCounts){} : (BeamCounts){ 8, 3 };
+        beam_exposure_draw(&window, frame, beams);
+    }
+    check(window.frames[0][0] == 1 && window.frames[8][3] == EXPOSURE_SLOWEST + GPU_TIMER_RING,
+          "all exposures include untimed frames");
+    check(window.gpu.frames == EXPOSURE_SLOWEST + 1 && window.gpu.slow[0].beams.published == 0,
+          "the slowest whole frame preceded the first terrain draw");
+    check(window.terrain.frames == EXPOSURE_SLOWEST && window.terrain.slow[0].beams.listed == 3
+              && window.terrain.slow[0].ns == EXPOSURE_SLOWEST + 1 && window.gpu.slow[EXPOSURE_SLOWEST - 1].ns == 2,
+          "each span retains its own slow frames across ring reuse");
+}
+
 void beam_probe_checks(void)
 {
+    exposure_checks();
     bins_checks();
     ledger_checks();
     cone_box_checks();

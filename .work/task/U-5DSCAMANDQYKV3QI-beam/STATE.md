@@ -59,6 +59,11 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Ordinary exposure baseline (`client/src/beam_exposure.c`, `scripts/frames.sh`): Linux unit-test 1508 checks,
+  0 failed, including delayed ring reuse, missing terrain and different span tails. Software `glow-beam-coarse`
+  printed 0/0:34 and 1/1:317 published/listed frames; 346 timed, all four terrain tail samples 1/1, the GPU
+  tail two each. No fragment probe. Tails include the nearest-rank p99 sample (ns, ties earlier first); frames
+  with no world draw count as zero. A truncated tail is not comparable; retain the ordinary full-window timings.
 - Criterion 1, the walk measured first (2026-12-11), on the reference machine through `mise run deploy
   U-5DSCAMANDQYKV3QI frame` (AMD VERDE, radeonsi, Mesa 25.0.7; powersave; run lock held; other processes 0.5 to 1.2 %;
   every run valid, exit 0). A probe build, not kept (in the build host's scratch, named after the unit, `-probe.patch`, on

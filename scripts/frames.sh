@@ -104,6 +104,9 @@ timing gpu [
 timing gpu-upload [
 timing gpu-actors [
 timing gpu-terrain [
+beam-exposure all
+beam-exposure gpu-terrain
+beam-exposure gpu p99
 timing terrain-upload [
 timing terrain-pages [
 timing terrain-cull [

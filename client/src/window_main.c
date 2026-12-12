@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "actors_scene.h"
+#include "beam_exposure.h"
 #include "beam_probe_gpu.h"
 #include "camera.h"
 #include "core_digest.h"
@@ -106,6 +107,8 @@ static struct {
     TerrainRenderer terrain;
     CarriedLights carried;
     BeamLights beams;
+    BeamExposure exposure;
+    BeamCounts drawn_beams;
     CameraPath path;
     Measure measure;
     /* Whether the camera has been in the player's eyes, which is said once. */
@@ -711,6 +714,7 @@ static void draw_world(const MorkView *view)
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
+    app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beamed.count[0] };
     beam_probe_note(&app.beams, &app.camera, aspect, &beamed, view->player_actor);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
@@ -1128,6 +1132,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     actors_scene_report(&app.actors);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
+    beam_exposure_report(&app.exposure);
     beam_probe_report();
     report_queue(&view->workers);
 }
@@ -1192,6 +1197,7 @@ static void frame(void)
        out its first frame's interval, which runs from a frame outside it. */
     bool opened = measure_frame_begin(&app.measure, core, start);
     if (opened) {
+        memset(&app.exposure, 0, sizeof app.exposure);
         beam_probe_restart();
     }
     CpuScope whole = cpu_scope_begin();
@@ -1248,7 +1254,9 @@ static void frame(void)
     bool timed = gpu_timer_begin(&gpu);
     if (timed) {
         report_gpu(core, &gpu);
+        beam_exposure_time(&app.exposure, &gpu);
     }
+    app.drawn_beams = (BeamCounts){};
     /* After the timer begins, which numbers the frame, and with the times it returned, the beam probe's
        counts of the frame that came in with them being tied to it by that number. */
     beam_probe_begin(timed ? &gpu : nullptr);
@@ -1303,6 +1311,7 @@ static void frame(void)
     cpu_scope_end(core, MorkTiming_Draw, draw);
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
+    beam_exposure_draw(&app.exposure, gpu_timer_frame(), app.drawn_beams);
 
     /* A check run shoots a viewpoint once its light check has judged a frame of it. The readback, which
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
@@ -1325,6 +1334,7 @@ static void cleanup(void)
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        beam_exposure_report(&app.exposure);
         beam_probe_report();
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
