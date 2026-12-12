@@ -18,7 +18,7 @@ use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::coords::{VOLUME, VOXEL_METRES, local_index};
+use mork_core::world::coords::{EDGE, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
@@ -70,9 +70,11 @@ fn held_volume() -> Vec<ChunkPos> {
     (0..SIDE).flat_map(|x| (0..SIDE).flat_map(move |z| (0..HEIGHT).map(move |y| ChunkPos::new(x, y, z)))).collect()
 }
 
-/// A voxel of the chunk that no scenario edit touches twice in one burst.
+/// A voxel of the chunk for each salt, none twice for as long as a scenario's salts stay below the
+/// chunk's room for them (the voxels from y = 5 up, less the three before the first).
 fn voxel_in(pos: ChunkPos, salt: i32) -> VoxelPos {
-    pos.voxel(local_index(usize::try_from(3 + salt).expect("a salt is small"), 5, 7))
+    let place = usize::try_from(3 + salt).expect("a salt is small");
+    pos.voxel(local_index(place % EDGE, 5 + place / EDGE, 7))
 }
 
 /// Sets each voxel to a lamp from a thread of its own, so that they are asked for at the same
@@ -189,8 +191,10 @@ impl Scenario {
         edits.len()
     }
 
-    /// Runs the whole script and returns what it measured, for the caller to judge.
-    fn run(&mut self) -> Measured {
+    /// Runs the whole script and returns what it measured, for the caller to judge. Edits go on,
+    /// round after round, until `enough` holds of what was measured: a link's dice decide what a
+    /// run loses, so a scenario that needs a loss goes on until it has one rather than hope for it.
+    fn run(&mut self, enough: impl Fn(&Measured) -> bool) -> Measured {
         self.join_and_want();
         let streamed_in = self.settle("streaming the held volume");
         let mut edits = self.edit_chunks(12, 0);
@@ -200,6 +204,28 @@ impl Scenario {
         self.settle("the second edits");
         edits += self.edit_chunk_in_one_tick(held_volume()[0], 2);
         self.settle("the edits made within one tick");
+        let mut measured = self.measure(edits, streamed_in);
+        let guard = HangGuard::start();
+        let mut salt = 2 + EDITS_IN_ONE_TICK;
+        while !enough(&measured) {
+            guard.check("the scenario's edits to be enough");
+            edits += self.edit_chunks(12, salt);
+            salt += 1;
+            self.settle("the edits made until enough");
+            measured = self.measure(edits, streamed_in);
+        }
+        let (service, latency) = self.clients[0].worker_timings();
+        println!(
+            "workers: job [{}] {service}; request to done [{}] {latency}",
+            MorkTiming::WorkerJob.clock(),
+            MorkTiming::WorkerLatency.clock()
+        );
+        assert_eq!(service.count(), latency.count(), "a worker's CPU went unread on some jobs");
+        measured
+    }
+
+    /// What the clients hold and counted, once they agree with the server.
+    fn measure(&mut self, edits: usize, streamed_in: Wall) -> Measured {
         let books: Vec<_> = self.truth.iter().map(|(&pos, &state)| (pos, state)).collect();
         let server = &self.server;
         for (held, booked) in support::read_together(&books, |&(pos, booked)| (server.chunk_state(pos), booked)) {
@@ -216,13 +242,6 @@ impl Scenario {
             // No chunk came out with a hash other than the server's, and none was malformed.
             assert_eq!((workers.mismatched, workers.failed), (0, 0), "{workers:?}");
         }
-        let (service, latency) = self.clients[0].worker_timings();
-        println!(
-            "workers: job [{}] {service}; request to done [{}] {latency}",
-            MorkTiming::WorkerJob.clock(),
-            MorkTiming::WorkerLatency.clock()
-        );
-        assert_eq!(service.count(), latency.count(), "a worker's CPU went unread on some jobs");
         Measured { edits, applied, refetches, differing, streamed_in }
     }
 }
@@ -272,7 +291,7 @@ impl Scenario {
 #[test]
 fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
     let mut scenario = Scenario::start(|_| None);
-    let measured = scenario.run();
+    let measured = scenario.run(|_| true);
     // Nothing was lost, so every edit is applied where it arrives and no chunk is fetched twice.
     assert_eq!(measured.applied, (measured.edits * CLIENTS) as u64);
     assert_eq!(measured.refetches, 0);
@@ -282,10 +301,10 @@ fn clients_agree_on_every_chunk_after_edits_on_a_clean_link() {
 #[test]
 fn clients_agree_on_every_chunk_after_edits_on_a_lossy_link() {
     let mut scenario = Scenario::start(|seed| LinkConditions::new(Duration::from_millis(10), 0.2, seed));
-    let measured = scenario.run();
-    // A fifth of the datagrams are lost, so edits went missing, and digests found them out.
-    assert!(measured.refetches > 0, "no edit was lost on a link that loses a fifth");
-    assert!(measured.differing > 0, "no digest ever caught a client out");
+    // A fifth of the datagrams are lost, which the dice decide edit by edit: a run of the script
+    // may lose none (one in some hundreds did), so edits go on until one went missing and a digest
+    // found it out, and a link that never loses one is a hang.
+    let measured = scenario.run(|measured| measured.refetches > 0 && measured.differing > 0);
     scenario.finish("world.edits.lossy", &measured);
 }
 
