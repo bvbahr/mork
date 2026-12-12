@@ -37,9 +37,14 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-Watch branch CI on the crowd reuse fix and hand back to the lead for verification.
+Lead: record the harvest on main, tick the boxes and move the unit to finalize.
 
 ## Evidence
+- Criterion 1 — Pass. The full-server scenario proves refusal at the player cap while a join waits and during play, then reuse after release.
+- Criterion 2 — Pass. The hostile-peer credit probes verify content limits; the stalled-answer test checks network-worker peak rise against content, not a hard heap quota.
+- Criterion 3 — Pass. The bound, baseline and attribution limits are recorded below; check, the suite and all three CI jobs passed on the merge.
+
+- [CI 49029559301](https://github.com/bvbahr/mork/actions/runs/49029559301) passed on 4a59951f. After merging main 1210376b as 0a538f20, `mise run check` passed in 43 s, then `mise run test` passed (965 Rust tests, 11 skipped, crowd 28.3 s, remaining steps passed, unmeasured). [CI 49031758932](https://github.com/bvbahr/mork/actions/runs/49031758932) on 0a538f20 passed linux, windows and windows-run. Linux: 965 passed, 11 skipped; crowd 40.7 s against 42.0 s, main 35.1 s.
 - `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
 - `content/local/server.ts` sizes credit against D-CBCY4M2MH23FPM7A: four seconds at 64 kbit/s per incoming stream, a quarter second at 8 Mbit/s for sending, two seconds at 256 kbit/s for outbound datagrams. The client sends no datagrams in ordinary play. One stream of each kind is a protocol constraint.
 - `server/tests/allocation.rs` checks the stalled session in its own nextest process. The figure is the lifetime high water of group Network minus the live reading before the only handshake, through session loss and before reuse. Group counts update on every allocation; realloc changes the group's total once. This includes mork running there, charges frees where they run, and excludes startup work on the calling thread. It is not ownership attribution or a count of all Quinn allocations.
@@ -85,3 +90,5 @@ Watch branch CI on the crowd reuse fix and hand back to the lead for verificatio
 - 2026-12-12 Compared crowd phases against main after the Linux time failure; separated the trust probe from the reconnect. No target, budget or heap threshold changed.
 - 2026-12-12 Re-review: carried the arrival deadline from connection admission through the join gate and establishment (D-KYR4DJWGXA6T6D4N), and synchronized reuse with connection cleanup.
 - 2026-12-12 Shared the departure wait between the crowd's single and full exits. Compared phases and timed post-trust retries against main before repeating local verification.
+- 2026-12-12 Astra reviews: three “fix first” verdicts. All findings resolved, the last by 4a59951f.
+- 2026-12-12 Merged main with the cone-test fix. Check, suite and CI 49031758932 passed; handed the harvest to the lead.
