@@ -19,7 +19,7 @@ use super::block::{MorkBlockId, MorkBlockTable};
 use super::cone::{Beam, line_of_sight_clear};
 use super::coords::{ChunkPos, ColumnPos, SHIFT, VOXEL_METRES, VOXELS_PER_METRE, VoxelPos};
 use super::light::{
-    ActorBox, Body, ColumnTops, MAX_BODY_VOXELS, MAX_LIGHT, SkyLevels, Store, block, box_chunk, perceived,
+    ActorBox, Body, ColumnTops, Light, MAX_BODY_VOXELS, MAX_LIGHT, SkyLevels, Store, block, box_chunk, perceived,
 };
 use crate::actors::position::MorkPosition;
 use crate::content::SightRanges;
@@ -31,10 +31,18 @@ pub const BODY_LIGHT_BYTES: usize = MAX_BODY_VOXELS.pow(3).div_ceil(2);
 
 /// Perceived light level (`0..=MAX_LIGHT`) for each voxel of a target's `Body`, packed two 4-bit
 /// nibbles per byte so the server can cache one entry per actor slot without retaining a flood box.
+///
+/// It also keeps the sky and block light the world gives each voxel before any sky level or carried
+/// light is applied, which only a change to the world's chunks or tops alters: a caller that knows
+/// the world is unchanged and the body has not moved lights it again with `relight`, without the
+/// box's flood, the costliest part of lighting a body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BodyLight {
     body: Body,
     levels: [u8; BODY_LIGHT_BYTES],
+    /// The world's light of each voxel of `body`, by `slot`, once `compute` made it.
+    world: [Light; MAX_BODY_VOXELS.pow(3)],
+    world_made: bool,
 }
 
 impl Default for BodyLight {
@@ -46,7 +54,12 @@ impl Default for BodyLight {
 impl BodyLight {
     /// A zeroed light record for `body`.
     pub fn empty(body: Body) -> Self {
-        Self { body, levels: [0; BODY_LIGHT_BYTES] }
+        Self { body, levels: [0; BODY_LIGHT_BYTES], world: [0; MAX_BODY_VOXELS.pow(3)], world_made: false }
+    }
+
+    /// Whether the world's light of `body` is held, for `relight`.
+    pub fn holds_world_of(&self, body: Body) -> bool {
+        self.world_made && self.body == body
     }
 
     pub fn body(&self) -> Body {
@@ -102,37 +115,73 @@ impl BodyLight {
         point_lights: &[(VoxelPos, u8)],
         beams: &[Beam],
         column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool,
-        mut chunk_blocks: impl FnMut(ChunkPos) -> Option<B>,
+        chunk_blocks: impl FnMut(ChunkPos) -> Option<B>,
+        opaque: impl FnMut(VoxelPos) -> bool,
+    ) -> bool {
+        self.light(false, actor_box, body, table, sky, point_lights, beams, column_tops, chunk_blocks, opaque)
+    }
+
+    /// `compute` for the body whose world light `self` holds (`holds_world_of`), the chunks and tops
+    /// being as they were when it was made: the box is flooded no more, and is not even laid unless
+    /// a carried point light needs it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relight<S: Store, B: Fn(usize) -> MorkBlockId>(
+        &mut self,
+        actor_box: &mut ActorBox<S>,
+        table: &MorkBlockTable,
+        sky: SkyLevels,
+        point_lights: &[(VoxelPos, u8)],
+        beams: &[Beam],
+        column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool,
+        chunk_blocks: impl FnMut(ChunkPos) -> Option<B>,
+        opaque: impl FnMut(VoxelPos) -> bool,
+    ) -> bool {
+        assert!(self.world_made, "a body is relit only once it has been lit");
+        let body = self.body;
+        self.light(true, actor_box, body, table, sky, point_lights, beams, column_tops, chunk_blocks, opaque)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn light<S: Store, B: Fn(usize) -> MorkBlockId>(
+        &mut self,
+        world_held: bool,
+        actor_box: &mut ActorBox<S>,
+        body: Body,
+        table: &MorkBlockTable,
+        sky: SkyLevels,
+        point_lights: &[(VoxelPos, u8)],
+        beams: &[Beam],
+        column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool,
+        chunk_blocks: impl FnMut(ChunkPos) -> Option<B>,
         mut opaque: impl FnMut(VoxelPos) -> bool,
     ) -> bool {
         assert!(body.fits(), "a body fits its box");
-        if !actor_box.begin_from(body, column_tops) {
+        if !world_held {
+            self.world_made = false;
+            self.world.fill(0);
+        }
+        if (!world_held || !point_lights.is_empty()) && !lay_box(actor_box, body, table, column_tops, chunk_blocks) {
             return false;
         }
-        let (first, last) = body.box_chunks();
-        for cy in first.y..=last.y {
-            for cz in first.z..=last.z {
-                for cx in first.x..=last.x {
-                    let chunk = ChunkPos::new(cx, cy, cz);
-                    if !chunk.in_world() {
-                        continue;
+        if !world_held {
+            actor_box.flood_world(table, body);
+            self.body = body;
+            for y in body.low.y..=body.high.y {
+                for z in body.low.z..=body.high.z {
+                    for x in body.low.x..=body.high.x {
+                        let v = VoxelPos::new(x, y, z);
+                        self.world[self.slot(v)] = actor_box.voxel_light(v);
                     }
-                    let Some(blocks) = chunk_blocks(chunk) else {
-                        return false;
-                    };
-                    let n = box_chunk((cx - first.x) as usize, (cy - first.y) as usize, (cz - first.z) as usize);
-                    actor_box.lay(n, blocks, table);
                 }
             }
+            self.world_made = true;
         }
-        actor_box.flood_world(table, body);
-        self.body = body;
         self.levels.fill(0);
         for y in body.low.y..=body.high.y {
             for z in body.low.z..=body.high.z {
                 for x in body.low.x..=body.high.x {
                     let v = VoxelPos::new(x, y, z);
-                    self.set(v, perceived(actor_box.voxel_light(v), sky));
+                    self.set(v, perceived(self.world[self.slot(v)], sky));
                 }
             }
         }
@@ -166,6 +215,37 @@ impl BodyLight {
         }
         true
     }
+}
+
+/// Lays `body`'s box in `actor_box` from the tops and chunks it meets, `false` if any in-world
+/// chunk of it is unheld or any column of it lacks tops.
+fn lay_box<S: Store, B: Fn(usize) -> MorkBlockId>(
+    actor_box: &mut ActorBox<S>,
+    body: Body,
+    table: &MorkBlockTable,
+    column_tops: impl FnMut(ColumnPos, &mut ColumnTops) -> bool,
+    mut chunk_blocks: impl FnMut(ChunkPos) -> Option<B>,
+) -> bool {
+    if !actor_box.begin_from(body, column_tops) {
+        return false;
+    }
+    let (first, last) = body.box_chunks();
+    for cy in first.y..=last.y {
+        for cz in first.z..=last.z {
+            for cx in first.x..=last.x {
+                let chunk = ChunkPos::new(cx, cy, cz);
+                if !chunk.in_world() {
+                    continue;
+                }
+                let Some(blocks) = chunk_blocks(chunk) else {
+                    return false;
+                };
+                let n = box_chunk((cx - first.x) as usize, (cy - first.y) as usize, (cz - first.z) as usize);
+                actor_box.lay(n, blocks, table);
+            }
+        }
+    }
+    true
 }
 
 /// What a viewer perceived of a target, in the order of the tests.
