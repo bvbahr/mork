@@ -3,7 +3,7 @@
 // `measure`): it opens once the view distance is whole and meshed and the warm-up has passed, and closes after the
 // window and the least frames, whichever is later, or at the longest, short. The viewpoint's hold is within the
 // warm-up, so its shot is drawn before the window opens.
-import { change } from '../lib/overlay.ts';
+import { change, type Changes } from '../lib/overlay.ts';
 import base from './base.content.ts';
 
 const measure = { warmup_ms: 3000, window_ms: 20000, least_frames: 1200, longest_ms: 60000 };
@@ -15,7 +15,7 @@ interface Viewpoint {
 }
 
 // The base set with `changes` laid over it, held on the one measured viewpoint `viewpoint`.
-function trialSet(viewpoint: Viewpoint, changes: Parameters<typeof change>[1]) {
+function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base>) {
   // Not written inline: the base's viewpoints have no `measure`, which a literal's excess check would refuse.
   const measured = { ...viewpoint, hold_ms: 1500, measure };
   return change(change(base, { 'view.json': { camera: { viewpoints: [measured] } } }), changes);
