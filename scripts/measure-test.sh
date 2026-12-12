@@ -377,16 +377,41 @@ for held in trials/view/report.md provenance; do
 done
 ! grep -q -- '-data' "$work/archived" || { echo "measure-test: the trial archive holds a key folder" >&2; failed=1; }
 
+# Both stores use the project's shelf unless overridden. Shadow dert for the whole block, even
+# when the host sets overrides. A missing run shows which folder pin looked in without writing it.
+shelf=$work/shelf
+mkdir -p "$work/shelf-bin" "$shelf" "$work/override" "$work/no-dert"
+for tool in bash dirname sha256sum cut; do
+    ln -s "$(command -v "$tool")" "$work/no-dert/$tool"
+done
+# A nonzero exit must invalidate even an otherwise usable answer.
+printf '%s\n' '#!/usr/bin/env bash' '[ "$*" = shelf ] || exit 1' "echo \"\$TEST_SHELF\"" "exit \"\$TEST_DERT_STATUS\"" \
+    > "$work/shelf-bin/dert"
+chmod +x "$work/shelf-bin/dert"
+saved_path=$PATH
+export PATH="$work/shelf-bin:$PATH" TEST_SHELF=$shelf TEST_DERT_STATUS=0
+unset MORK_SCENARIOS_STORE MORK_SIZES_STORE
+store_refusal() {
+    local reason=$1
+    shift
+    if "$@" > "$work/out" 2>&1 || ! grep -qF "$reason" "$work/out"; then
+        echo "measure-test: $* did not fail with '$reason':" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+}
+store_refusal "$shelf/scenarios/runs/missing/" "$here/scripts/scenarios-store.sh" pin missing
+MORK_SCENARIOS_STORE=$work/override store_refusal "$work/override/runs/missing/" \
+    "$here/scripts/scenarios-store.sh" pin missing
+
 # The size trend records a bundle archive and a results archive once each, keyed to the commit their
 # provenance names, in a store on a shelf of the test's own, a git repository with no origin: each
 # line added is a commit there, the first with the store's merge attribute, whose push fails and is
 # said, and a recording that adds nothing commits nothing; one built from uncommitted changes is
 # refused and adds nothing, and a store in a repository git refuses fails with git's words (sizes.sh,
-# shelf.sh, `harness sizes`). The store is named for the whole block, so no call reaches `dert shelf`.
+# shelf.sh, `harness sizes`). The refused repository is named by override, not by dert.
 made=$work/sizes-made
-shelf=$work/shelf
 sizes=$shelf/sizes/sizes.jsonl
-export MORK_SIZES_STORE=$shelf/sizes
 commit=$(git -C "$here" rev-parse HEAD)
 git init -q "$shelf"
 git -C "$shelf" config user.name measure-test
@@ -399,6 +424,28 @@ tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
 cp "$made/mork-bundle-sizes-test/provenance" "$made/results/"
 echo shot > "$made/results/trials/view/shot.png"
 tar -C "$made/results" -czf "$made/trials-test-sizes-test.tar.gz" provenance trials
+# A lookup failure must stop both writers before they create even a folder. Give each a
+# separate empty shelf and keep the missing override inside it so either write is visible.
+refuse_lookup() {
+    local variable=$1 empty=$work/empty-$1 reason="dert shelf did not name a shelf and $1 names no store"
+    shift
+    mkdir "$empty"
+    store_refusal "$reason" env PATH="$work/no-dert" "$@"
+    store_refusal "$reason" env TEST_SHELF='' "$@"
+    store_refusal "$reason" env TEST_SHELF="$empty" TEST_DERT_STATUS=1 "$@"
+    store_refusal "$variable is empty" env TEST_SHELF="$empty" "$variable=" "$@"
+    store_refusal "$variable is not an existing directory: $empty/missing" \
+        env TEST_SHELF="$empty" "$variable=$empty/missing" "$@"
+    if ! rmdir "$empty"; then
+        echo "measure-test: a refused lookup for $variable wrote into $empty" >&2
+        failed=1
+    fi
+}
+mkdir "$work/store-logs"
+echo 1 > "$work/store-logs/status"
+refuse_lookup MORK_SCENARIOS_STORE "$here/scripts/scenarios-store.sh" record "$work/store-logs"
+refuse_lookup MORK_SIZES_STORE "$here/scripts/sizes.sh" results "$made/trials-test-sizes-test.tar.gz"
+
 # recorded <recorded|already> <bundle|results> <archive>
 recorded() {
     status=0
@@ -411,6 +458,8 @@ recorded() {
         || { echo "measure-test: $3 was not $1 (exit $status):" >&2; cat "$work/out" >&2; failed=1; }
 }
 recorded recorded bundle "$made/mork-bundle-sizes-test.tar.gz"
+[[ $(stat -c %A "$shelf/sizes") == ?????w* ]] \
+    || { echo "measure-test: the shelf's sizes folder lacks group write" >&2; failed=1; }
 recorded already bundle "$made/mork-bundle-sizes-test.tar.gz"
 recorded recorded results "$made/trials-test-sizes-test.tar.gz"
 recorded already results "$made/trials-test-sizes-test.tar.gz"
@@ -440,7 +489,8 @@ if MORK_SIZES_STORE=$work/refused-shelf/sizes "$here/scripts/sizes.sh" results "
     cat "$work/out" >&2
     failed=1
 fi
-unset MORK_SIZES_STORE
+PATH=$saved_path
+unset TEST_SHELF TEST_DERT_STATUS
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.
