@@ -9,7 +9,6 @@ success_criteria:
   - 'A design the owner approves: the fixtures, the dimensions each ramps, the KPIs and their one report format, how a run is packaged so the owner can run it on any machine, and how it reuses frames.sh, crowd.sh, scenarios.sh, bundle.sh and tools/harness through scripts/env.sh#harness rather than adding a second way'
   - The fixtures run from a bundle on the reference machine (mise run deploy) and on a machine the owner runs by hand, each producing the report with its stamp (D-RD4M4XKIL3AKTVZI)
   - A first report from the reference machine and one from the owner's machine, side by side
-awaiting: owner
 ---
 
 # slice/limits
@@ -29,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Held for the owner: the proposed limits are on drive-calls/2026-12-11-limits-set (actors, view, players). Then the lead deletes the bundle and the results archives from the file host, and the slice's finalize.
+Settle the actors' frame limit (owner, 2026-12-12, limits-set sheet: actors settle-runs): five single runs each at 128, 192 and 256 actors on the reference machine, alternated, through deploy, each judged by hand against trials.json as L-FZJWGOXKLMO5GD3P does for the view; read by the trial's own rule (lower rung holds in every run, upper breaks in at least two); 256 is recorded for the GPU share. Keep powersave, 128 m and the server sized for 8, with 16 recorded as the highest rung measured to hold. Then the shelf-store change (dert-shelf: both stores through dert shelf, the variable only an override; promote B-MXZFW26YZ7RGIIEP to a task under this slice), the bundle and results archives deleted from the file host, and the slice's finalize with its Harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -88,3 +87,8 @@ Held for the owner: the proposed limits are on drive-calls/2026-12-11-limits-set
 - 2026-12-10 drive: the owner's calls on the presenting allowance and the 160 m rung asked on drive-calls/2026-12-10-trials (dert shelf)
 - 2026-12-11 fix/review-35 (overarching review 35, finding 2): criterion 1 and DESIGN's Problem name scenarios.sh where bench.sh was, retired by slice/test-shape's step 6
 - 2026-12-11 the reference machine's trials at 85ccf750cb and five more runs each of the view's 128 and 160 m, held and compared with the owner's desktop; the limits proposed, held for the owner
+- 2026-12-12 owner (2026-12-12, limits-set sheet): actors = settle-runs: the actors' GPU share limit is recorded at 256; the frame is settled by five single runs each at 128, 192 and 256 actors on the reference machine, as for the view, read by the trial's own rule (a limit settles when the lower rung holds in all runs and the upper breaks in at least two); the 3 ms rule is not loosened
+- 2026-12-12 owner (2026-12-12, limits-set sheet): pump-clock = keep-powersave: the 3 ms rule stays judged on powersave, at the clock an idle-paced frame leaves; D-CBCY4M2MH23FPM7A unchanged; the code lever is fewer cycles per actor (B-YQYKVBXID4UQALRM)
+- 2026-12-12 owner (2026-12-12, limits-set sheet): view = keep-128: 128 m stays the reference machine's view, a stronger machine may see farther as D-CBCY4M2MH23FPM7A's memory clause permits; 160 m is not aimed for yet
+- 2026-12-12 owner (2026-12-12, limits-set sheet): players = keep-8: the server stays sized for 8; 16 is recorded as the highest rung measured to hold, bound by the steady send rate on both machines (the 256 kbit/s budget is a placeholder, B-2A7BOWBMRMBGMAOP)
+- 2026-12-12 owner (2026-12-12, limits-set sheet): shelf-store = dert-shelf: the scenarios store and the size trend both find their store through dert shelf, each in its folder, the variable (MORK_SCENARIOS_STORE, MORK_SIZES_STORE) only an override, both failing with the reason when neither names one; the daily scenarios timer keeps setting its variable (B-MXZFW26YZ7RGIIEP)
