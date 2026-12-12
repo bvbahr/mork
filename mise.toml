@@ -22,7 +22,8 @@ node = "26.12.1"
 # Builds Luau's analyzer, which checks the UI mods against the types the client gives them.
 cmake = "3.31.6"
 
-# Static analysis of the scripts and of the CI workflow, run by `mise run check`.
+# Static analysis of the client, the scripts and the CI workflow, run by `mise run check`.
+"pipx:clang-tidy" = "23.1.6"
 shellcheck = "0.11.0"
 # The maintained fork of actionlint, which mise has deprecated.
 jactionlint = "2.7.0"

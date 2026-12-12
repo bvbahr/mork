@@ -48,4 +48,5 @@ Finish the suite, recheck the additional entropy paths and mode admission covera
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
-- 2026-12-12 scoped the sim guard and exercised it with negative probes; pinned clang-tidy via mise and addressed the client findings.
+- 2026-12-12 scoped the sim guard and exercised it with negative probes (6cad671c).
+- 2026-12-12 pinned clang-tidy via mise, addressed client findings, and parallelized both C analyzers. The combined check passed warm; launched the suite after it ended.

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Static analysis of the client's own C: no banned function, no unapproved system header, and
-# every source compiles clean under strict warnings and gcc's static analyzer.
+# every source passes clang-tidy and compiles clean under strict warnings and gcc's static analyzer.
 # Third-party code (client/vendor, sokol) is not held to this.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 cd "$here/client"
 
-sources=$(ls src/*.c)
+sources=(src/*.c)
 all_files=$(ls src/*.c src/*.h)
 failed=0
 
@@ -36,14 +36,15 @@ done
 "$here/scripts/header.sh"
 "$here/scripts/deps.sh"
 sokol=$(dep_dir sokol) luau=$(dep_dir luau) dcimgui=$(dep_dir dcimgui) tlsf=$(dep_dir tlsf)
-for source in $sources; do
-    # The analyzer runs after parsing, so this compiles, to nowhere; third-party headers are system
-    # headers.
-    gcc -std=c23 -Wall -Wextra -Wpedantic -Werror -fanalyzer -DSOKOL_GLCORE \
-        -I"$include_dir" -Isrc -isystem "$sokol" -isystem "$sokol/util" -isystem "$luau/VM/include" \
-        -isystem "$luau/Compiler/include" -isystem "$dcimgui/src" -isystem "$tlsf" \
-        -c "$source" -o /dev/null
-done
+flags=(-std=c23 -DSOKOL_GLCORE -Isrc -isystem "$sokol" -isystem "$sokol/util" -isystem "$luau/VM/include"
+       -isystem "$luau/Compiler/include" -isystem "$dcimgui/src" -isystem "$tlsf")
+# Keep gcc's checks on the generated API, but hold only our own sources and headers to clang-tidy.
+# Analyze independent translation units in parallel, as vendor.sh compiles them. xargs fails
+# if any invocation fails. GCC's analyzer runs after parsing, so compile to nowhere.
+jobs=$(nproc)
+printf '%s\0' "${sources[@]}" | xargs -0 -P "$jobs" -I{} clang-tidy --quiet {} -- "${flags[@]}" -isystem "$include_dir"
+printf '%s\0' "${sources[@]}" | xargs -0 -P "$jobs" -n 1 gcc "${flags[@]}" -I"$include_dir" \
+    -Wall -Wextra -Wpedantic -Werror -fanalyzer -c -o /dev/null
 
 # Negative control: a client that ignores an error must not compile, and for that reason, or the
 # attribute checked above in the header protects nothing.
