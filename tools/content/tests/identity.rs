@@ -83,7 +83,7 @@ fn a_structural_change_moves_the_structural_identity() {
         // An item first by name renumbers every item after it, which a kept kit holds by number.
         ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.new({ light: null }) } } }"),
         // A kept kit is that many slots.
-        ("kit slots", "{ 'items.json': { kit_slots: 4 } }"),
+        ("kit slots", "{ 'items.json': { kit_slots: 5 } }"),
     ];
     for (name, changes) in structural {
         assert_ne!(identities(&scratch, name, changes).structural, base.structural, "{name} is structural");
