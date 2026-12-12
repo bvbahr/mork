@@ -582,6 +582,13 @@ impl Sim {
             }
             let cached = self.light_cache.slot(target_id);
             if cached.tick != tick || cached.incarnation != target_inc {
+                // A target that has not moved since the world last changed is lit from the world's
+                // light it was already, which the flood made: only the sky's level and the carried
+                // lights are new.
+                let revision = self.residency.revision();
+                let world_held = cached.incarnation == target_inc
+                    && cached.world_revision == revision
+                    && cached.light.holds_world_of(body);
                 let available = compute_body_light_into(
                     &self.actors,
                     &self.residency,
@@ -589,11 +596,13 @@ impl Sim {
                     shared,
                     tick,
                     body,
+                    world_held,
                     &mut self.perception,
                     &mut cached.light,
                 );
                 cached.tick = tick;
                 cached.incarnation = target_inc;
+                cached.world_revision = revision;
                 cached.available = available;
                 if available {
                     self.perception_lights = self.perception_lights.wrapping_add(1);
@@ -735,6 +744,7 @@ impl Sim {
             shared,
             tick,
             body,
+            false,
             actor_box,
             point_lights,
             beams,
@@ -763,6 +773,7 @@ impl Sim {
             self.residency.edited(event.pos, usize::from(event.index), event.block);
             self.announce_edit(event, shared);
             if let Some(change) = self.sky.edit(at, before, block, &self.store) {
+                self.residency.tops_edited();
                 self.announce_column_edit(change, shared);
             }
         }
@@ -1275,7 +1286,8 @@ impl Sim {
     }
 }
 
-/// Computes `body`'s per-voxel perceived light into `out` using `scratch`.
+/// Computes `body`'s per-voxel perceived light into `out` using `scratch`; `world_held` says `out`
+/// holds the world's light of `body` and the held chunks and tops are as they were when it was made.
 #[allow(clippy::too_many_arguments)]
 fn compute_body_light_into(
     actors: &ActorTable,
@@ -1284,6 +1296,7 @@ fn compute_body_light_into(
     shared: &Shared,
     tick: u64,
     body: Body,
+    world_held: bool,
     scratch: &mut PerceptionScratch,
     out: &mut BodyLight,
 ) -> bool {
@@ -1294,6 +1307,7 @@ fn compute_body_light_into(
         shared,
         tick,
         body,
+        world_held,
         &mut scratch.actor_box,
         &mut scratch.point_lights,
         &mut scratch.beams,
@@ -1311,6 +1325,7 @@ fn compute_body_light_parts(
     shared: &Shared,
     tick: u64,
     body: Body,
+    world_held: bool,
     actor_box: &mut ActorBox,
     point_lights: &mut [(VoxelPos, u8)],
     beams: &mut [Beam],
@@ -1336,17 +1351,15 @@ fn compute_body_light_parts(
         }
     }
     let sky = Sim::sky_levels(shared, tick);
-    let available = out.compute(
-        actor_box,
-        body,
-        &shared.options.blocks,
-        sky,
-        &point_lights[..points],
-        &beams[..cones],
-        |col, tops| residency.column_tops(col, sky_store, tops),
-        |pos| residency.chunk(pos).map(|blocks| move |i| blocks[i]),
-        |v| residency.opaque(v),
-    );
+    let tops = |col, tops: &mut _| residency.column_tops(col, sky_store, tops);
+    let chunk = |pos| residency.chunk(pos).map(|blocks| move |i| blocks[i]);
+    let opaque = |v| residency.opaque(v);
+    let (points, beams) = (&point_lights[..points], &beams[..cones]);
+    let available = if world_held {
+        out.relight(actor_box, &shared.options.blocks, sky, points, beams, tops, chunk, opaque)
+    } else {
+        out.compute(actor_box, body, &shared.options.blocks, sky, points, beams, tops, chunk, opaque)
+    };
     if !available {
         shared.stats.perception_unavailable();
     }
@@ -2475,6 +2488,50 @@ mod tests {
         let diff = arena.stats().hunt.since(before);
         assert_eq!(diff.hunt_ticks, 5);
         assert_eq!(diff.perception_lights, 10, "2 players lit once per tick across 3 mobs");
+    }
+
+    #[test]
+    fn a_still_targets_kept_light_is_the_light_a_fresh_flood_gives_through_edits_of_the_world() {
+        let mut arena = Arena::open();
+        let player = arena.add_player(0, 3.0, 0.0);
+        arena.settle();
+        arena.add_hunter(0.0, 0.0);
+        let habitus = arena.shared.options.habitus_table.player();
+        let body =
+            Body::of_actor(habitus, &arena.sim.actors.get(player).expect("player").state.position).expect("fits");
+        let fresh = |arena: &Arena| {
+            let (mut actor_box, mut light) = (ActorBox::new(), BodyLight::default());
+            let (mut points, mut beams) = ([(VoxelPos::new(0, 0, 0), 0); 16], Vec::new());
+            let tick = arena.tick;
+            assert!(arena.sim.compute_body_light(
+                &arena.shared,
+                tick,
+                body,
+                &mut actor_box,
+                &mut light,
+                &mut points,
+                &mut beams
+            ));
+            light
+        };
+        let kept = |arena: &mut Arena| arena.sim.light_cache.slot(player).light;
+        for _ in 0..3 {
+            arena.step_tick();
+            assert_eq!(kept(&mut arena), fresh(&arena), "the light of a target that has not moved");
+        }
+        let open = kept(&mut arena);
+        // A roof over the body, in a chunk the sim holds: the kept light must not outlive the open sky.
+        let (cx, cz) = arena.centre;
+        for dz in -2..=2 {
+            for dx in 1..=5 {
+                let roof = VoxelPos::new(cx + dx * 2, arena.floor_y + 5, cz + dz);
+                arena.sim.edit(roof, block("stone"), &arena.shared).expect("a roof");
+            }
+        }
+        arena.step_tick();
+        let roofed = kept(&mut arena);
+        assert_eq!(roofed, fresh(&arena), "the light of a target after its world changed");
+        assert_ne!(roofed, open, "the roof shades the body");
     }
 
     #[test]
