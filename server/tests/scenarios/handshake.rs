@@ -172,7 +172,11 @@ fn a_full_server_declines_a_join_with_its_reason_and_a_freed_seat_is_taken_again
 
     first.disconnect();
     first.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 1);
+    wait_for(
+        "both the seat and the connection place to be free",
+        || (server.stats().seats_taken, server.free_connection_places()),
+        |&counts| counts == (1, 1),
+    );
     assert_eq!(join(&mut refused, &server), MorkConnState::Connected);
     assert_eq!(refused.view().decline, MorkDecline::None);
     assert_eq!(refused.view().decline_detail, MorkDeclineDetail::NONE, "a join starts afresh");

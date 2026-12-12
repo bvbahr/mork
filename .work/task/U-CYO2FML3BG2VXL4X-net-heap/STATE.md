@@ -37,7 +37,7 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-Watch branch CI on the review fixes and hand back to the lead for verification.
+Watch branch CI on the arrival deadline and reuse fixes and hand back to the lead for verification.
 
 ## Evidence
 - `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
@@ -61,6 +61,8 @@ Watch branch CI on the review fixes and hand back to the lead for verification.
 
 - Local review verification: `mise run check` passed (57 s) after converting the queue size with `try_from` and rerunning after a loaded 112 s check. Then `mise run test` passed (941 Rust tests, 10 skipped, remaining steps passed, unmeasured). `crowd` 27.95 s, join 0.5 s, join_among 0.5 s. `dp check` passed.
 
+- Re-review: `server/src/server.rs#queued_connections_give_back_their_places_on_their_arrival_deadline` holds the sole join place while two more connection tasks first run half a patience late on a paused clock. Both time out before a fresh patience would expire, with both connection places free. The full-server scenario waits for both the seat and the listener's permit before reconnecting. `mise run check` passed (25 s), then `mise run test` passed (942 Rust tests, 10 skipped, remaining steps passed, unmeasured). `crowd` 30.567 s.
+
 ## Harvest
 - [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
 - [ ] backlog: **owner, perf** — decide whether to patch or replace the channel or change transport for a hard limit. Quinn 0.11.12 `quinn/src/endpoint.rs:614,827` queues endpoint-to-connection events on an unbounded channel before flow control. Its public settings cannot enforce a hard heap ceiling. Account for draining connections too.
@@ -77,3 +79,4 @@ Watch branch CI on the review fixes and hand back to the lead for verification.
 - 2026-12-12 Review: included Quinn's frame record in the minimum outgoing queue and checked the server's own credit independently of the stalled client's window.
 - 2026-12-12 Moved the join wait into the connection-limited task so the listener keeps refusing while all join places are taken.
 - 2026-12-12 Compared crowd phases against main after the Linux time failure; separated the trust probe from the reconnect. No target, budget or heap threshold changed.
+- 2026-12-12 Re-review: carried the arrival deadline from connection admission through the join gate and establishment (D-KYR4DJWGXA6T6D4N), and synchronized reuse with connection cleanup.

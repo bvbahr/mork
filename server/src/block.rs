@@ -57,8 +57,8 @@ pub(crate) struct Shared {
     pub(crate) joining: Semaphore,
     /// A place from before the handshake until the serving task ends, including stalled joins.
     pub(crate) connections: Semaphore,
-    /// A place for each connection between arrival and admission
-    /// (`capacity.joins_in_flight`): the server accepts a connection only once it holds one.
+    /// A place from establishment through the join's answer. Waiting for one counts against
+    /// the same patience as establishment and the hello.
     pub(crate) in_flight: Semaphore,
     /// The shared content's payload, as `SharedContent::load` read it at start, which every
     /// `ContentWant` is answered with: a clone shares it, so no connection copies it.

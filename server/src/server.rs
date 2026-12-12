@@ -21,6 +21,7 @@ use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state}
 use mork_core::world::worldgen::MorkWorldgen;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use tokio::runtime::{Builder, Runtime};
+use tokio::time::{Instant, sleep_until};
 
 use crate::block::{Block, Shared};
 use crate::desk::{ActorHandle, DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
@@ -149,6 +150,11 @@ impl Server {
         snapshot(&self.shared, &self.link)
     }
 
+    /// Connection places free at this instant, accounting for joins and session cleanup as well as play.
+    pub fn free_connection_places(&self) -> usize {
+        self.shared.connections.available_permits()
+    }
+
     /// Counts ticks actually completed in `(after, through]`, excluding skipped periods. Returns
     /// `None` for a reversed interval or one outside the sim's recent history at the next tick.
     pub fn ticks_issued(&self, after: u64, through: u64) -> Option<u64> {
@@ -256,7 +262,7 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
             },
             () = shared.stopped() => break,
         };
-        let Ok(connection) = shared.connections.try_acquire() else {
+        let Some(active) = Active::take(&shared) else {
             pending.refuse();
             // No authenticated key yet. Log the cause once per full spell, not per attempt.
             if !reported_full {
@@ -271,26 +277,44 @@ async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
         reported_full = false;
         // Only a task with a connection place may wait for the join gate. The listener
         // must stay free to refuse the next attempt even when the last place is waiting.
-        connection.forget();
-        let active = Active(shared.clone());
         tokio::spawn(async move {
-            let shared = &active.0;
-            let place = tokio::select! {
-                place = shared.in_flight.acquire() => place.expect("the semaphore is never closed"),
-                () = shared.stopped() => return,
-            };
-            place.forget();
-            serve_session(pending, InFlight(shared.clone())).await;
+            if let Some(in_flight) = active.begin_join().await {
+                serve_session(pending, in_flight, active.hello_by).await;
+            }
         });
     }
     listener.close().await;
 }
 
-struct Active(Arc<Shared>);
+struct Active {
+    shared: Arc<Shared>,
+    hello_by: Instant,
+}
+
+impl Active {
+    fn take(shared: &Arc<Shared>) -> Option<Self> {
+        let patience_ms = shared.options.content.content_patience_ms;
+        let hello_by = Instant::now() + Duration::from_millis(u64::from(patience_ms));
+        shared.connections.try_acquire().ok()?.forget();
+        Some(Self { shared: shared.clone(), hello_by })
+    }
+
+    async fn begin_join(&self) -> Option<InFlight> {
+        let shared = &self.shared;
+        tokio::select! {
+            // Do not start a handshake if a place opens as the patience runs out.
+            biased;
+            () = shared.stopped() => return None,
+            () = sleep_until(self.hello_by) => return None,
+            place = shared.in_flight.acquire() => place.expect("the semaphore is never closed").forget(),
+        }
+        Some(InFlight(shared.clone()))
+    }
+}
 
 impl Drop for Active {
     fn drop(&mut self) {
-        self.0.connections.add_permits(1);
+        self.shared.connections.add_permits(1);
     }
 }
 
@@ -311,6 +335,30 @@ mod tests {
 
     use super::*;
     use crate::block::test_options;
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_connections_give_back_their_places_on_their_arrival_deadline() {
+        let options = test_options(|content| {
+            content.capacity.players = 3;
+            content.capacity.joins_in_flight = 1;
+        });
+        let shared = Block::allocate(&options, &[], &[]).shared;
+        let first = Active::take(&shared).expect("first connection");
+        let _joining = first.begin_join().await.expect("holds the only join place");
+        let patience = Duration::from_millis(options.content.content_patience_ms.into());
+        let queued = [(); 2].map(|()| Active::take(&shared).expect("queued connection"));
+        assert_eq!(shared.connections.available_permits(), 0);
+        // Delay the tasks' first poll. Starting a fresh patience there would miss the deadline.
+        tokio::time::advance(patience / 2).await;
+        let [left, right] = queued.map(|active| async move { active.begin_join().await });
+        let (left, right) =
+            // wall: guard
+            tokio::time::timeout(patience, async { tokio::join!(left, right) }).await.expect("the gate need not open");
+        assert!(left.is_none() && right.is_none());
+        let released = Instant::now(); // wall: synthetic
+        assert!((first.hello_by..first.hello_by + patience / 2).contains(&released));
+        assert_eq!(shared.connections.available_permits(), 2);
+    }
 
     /// Why `options` do not start a server, which they must not.
     fn start_error(options: &ServerOptions) -> String {
