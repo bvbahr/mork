@@ -38,8 +38,8 @@ two copies of it that drift apart (owner, 2026-12-08).
   (`timeout 10m mise run test`), as a hung test inside one tool call reports nothing until pi's silence rule fires
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
   `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
-  times several agents, spends GitHub's API limit); its linux and windows jobs are the suite a merge needs (check and
-  test are steps of linux)
+  times several agents, spends GitHub's API limit); its linux, windows and windows-run jobs are the suite a merge needs
+  (check and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner)
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
 - test: the unit's own suite as its plan names it (`mise run test`), whose time is judged only on a measured run (`mise run test --measured`, bare, on the measuring host, as the build host's load would void it: see measuring host, below), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
 - build host: the host the agents run on, named in its `CLAUDE.local.md`, where agents build and run the suite unmeasured (D-RU5OXNOXJ2EKDEIZ)

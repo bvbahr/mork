@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -53,11 +53,12 @@ Reviewed (merge, STATE and a comment fixed); merge to main, then finalize.
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 
-- [ ] process: Update the CI gate in AGENTS.md to include windows-run; retire cross-build-only wording in D-URTLLUTTZOJWYH3K, D-2ALCNHCOIESHETD5 and D-25NNWIRHCCKJBMSL once verified.
-- [ ] backlog: Keep the D3D11 adapter, GPU queries and Windows thread CPU clock checks with the Windows rendering work; a headless join does not prove them.
+- [x] process: Update the CI gate in AGENTS.md to include windows-run; retire cross-build-only wording in D-URTLLUTTZOJWYH3K, D-2ALCNHCOIESHETD5 and D-25NNWIRHCCKJBMSL once verified.
+- [x] backlog (noted on B-QIIXAJKYZDVFKWZY): Keep the D3D11 adapter, GPU queries and Windows thread CPU clock checks with the Windows rendering work; a headless join does not prove them.
 - perf: No game or local suite step changed; local build-windows and MORK_WINE=1 suite preparation also compile the core test executable. CI reuses one cross-build, stages only the required binaries and sets and runs one visit; no Windows performance claim.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 Sized the hang guards from the first dispatch; no suite targets changed.
+- 2026-12-12 phase execute → finalize
