@@ -438,3 +438,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: task/devtools-keys merged (dd177677), CI 48926703238; merge 1 of 3 since the review at add377e9. On the demo server (d5d52d5a) and gated on the owner's play.
 - 2026-12-12 drive: task/check-headroom merged (e0dd6526), CI 48928789047; merge 2 of 3 since the review at add377e9; closed
 - 2026-12-12 drive: task/roof-refetch merged (f6ac250b), CI 48930590087; merge 3 of 3 since the review at add377e9; closed; review 44 due
+- 2026-12-12 Correction to b712a76b: the roof observed overflow with the accelerated laying desk, not proof that one base desk tick overflows the outbox.

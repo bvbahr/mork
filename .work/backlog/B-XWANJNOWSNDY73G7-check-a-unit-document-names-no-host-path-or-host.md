@@ -16,3 +16,4 @@ Records name hosts only by role (the reference machine, the owner's desktop, the
   reference machine as where a measurement ran, so the check would fail on main the day it lands. It lands with
   B-THWL2U7EGBVZKMYO's sweep, or after the owner narrows the rule there to present-tense claims.
 - Review 43, finding 8: seventh recurrence, zombie-hunt, roof-refetch and fog-soften's last state.
+- Review 44, finding 8: the seventh recurrence's zombie and roof path edits were not applied; eighth recurrence in devtools-keys and the roof's closing Evidence.
