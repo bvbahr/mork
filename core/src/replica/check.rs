@@ -1,4 +1,4 @@
-//! The never-darker check on the GPU (slice/night DESIGN part 5, D-DN5S2O3ILYK6OQWP): a check
+//! The never-darker check on the GPU (D-YFHP4XFISQ2KNXGW, D-DN5S2O3ILYK6OQWP): a check
 //! run's picture, read back pixel by pixel as the light each pixel's colour is built from and the
 //! point it shows, judged against the sim's light there. The sim's light is found afresh from the
 //! replica, never from what the picture drew: each chunk's neighbourhood flooded again, each

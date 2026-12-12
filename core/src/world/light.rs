@@ -8,7 +8,7 @@
 //! neighbours came. A `LightVolume` lights one chunk's neighbourhood, and is the sim's light model,
 //! so that the mesh and, once it reads light, the server's perception read the same values.
 //!
-//! A carried light is block light that moves (slice/night DESIGN part 3): a point light floods from
+//! A carried light is block light that moves (D-KVS3DS6QHWFJRKUP): a point light floods from
 //! its carrier's eye voxel by the same rule, and an actor is drawn by the light its body stands in.
 //! Both are lit in an `ActorBox`, the box around one actor, by the flood every box shares (`Flood`),
 //! so a carried light and a lamp of one level light a room alike.
@@ -449,7 +449,7 @@ impl<S: Store> LightVolume<S> {
 /// one a voxel, and the last voxel it reaches gets 1.
 pub const CARRIED_REACH: usize = MAX_LIGHT as usize - 1;
 /// The side of a point light's grid, its source at the centre: every voxel a light of any level
-/// reaches. A bound of the mechanism (slice/night DESIGN part 3).
+/// reaches. A bound of the mechanism.
 pub const CARRIED_GRID_SIDE: usize = 2 * CARRIED_REACH + 1;
 pub const CARRIED_GRID_VOXELS: usize = CARRIED_GRID_SIDE.pow(3);
 

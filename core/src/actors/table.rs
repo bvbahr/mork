@@ -36,7 +36,7 @@ pub struct MorkPlacement {
     pub yaw: f32,
 }
 
-/// The light an actor is drawn by (slice/night DESIGN part 3): the brightest sky light and the
+/// The light an actor is drawn by (D-KVS3DS6QHWFJRKUP): the brightest sky light and the
 /// brightest block light over the voxels its body spans, each `0..=15`, the sky's before the sky's
 /// own level scales it.
 #[repr(C)]

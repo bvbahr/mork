@@ -11,7 +11,7 @@ mod validate;
 pub use kit::*;
 
 /// `items.json`: the kinds of item there are, how many slots a kit has, and the kit a new character
-/// starts with (DESIGN part 2 of slice/night). Items are numbered by their rank among the keys from 1
+/// starts with (D-P4LVRTC4GUFM4IHU). Items are numbered by their rank among the keys from 1
 /// (D-KXNRJ3JUHPPXMNEZ), 0 being an empty slot, so a kit is item numbers in slots: the names and
 /// `kit_slots` are structural, as a kept kit is read by them (D-2SMYAVH65PNJUJ37); a light's values
 /// and the spawn kit, which decides only what a new character gets, are tuning.

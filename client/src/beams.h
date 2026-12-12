@@ -7,7 +7,7 @@
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
-/* The beams (slice/night DESIGN part 4): the GPU mirrors each light slot's beam box one to one in a
+/* The beams (D-ZS43UVPNS5JBWJAV): the GPU mirrors each light slot's beam box one to one in a
    storage buffer, copying through a staging buffer only the boxes of the slots the core names among
    the light slots' changes, and keeps every beam's pose as the core last gave it. Each frame the
    client lists the beams whose box meets the view, and the terrain's fragment stage walks each from

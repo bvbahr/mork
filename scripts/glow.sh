@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Carried light evidence (slice/night, task 3), not a measurement: `glow.sh <set>` has a headless player join
+# Carried light evidence, not a measurement: `glow.sh <set>` has a headless player join
 # first and stand by night with the glowstick in its hand or nothing, on doll-grounded's pad (glow, glow-unlit) or
 # in a hollow under rock (glow-cave, glow-cave-unlit; by day, in fog, glow-cave-day), or with a dimmer glowstick
-# it takes into its hand from its kit's second slot (glow-hand, slice/night task 4), or with the flashlight
+# it takes into its hand from its kit's second slot (glow-hand), or with the flashlight
 # there (glow-beam, task/beam; glow-beam-own in the windowed client's own hand, glow-beam-coarse over terrain
 # meshed coarser, glow-beam-own-coarse using the same coarse set with the client's own flashlight); and the
 # windowed client shoot it from a few metres off, into <set>-viewpoints in the run folder.

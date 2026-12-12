@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -33,9 +33,15 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 
 
 ## Next
+Before close, resolve criterion 5's missing night measurement with the lead. The beam round measures dusk, not the night set.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 1 — Met: day (bad293bb); `server/tests/night.rs` compares client and server skies at every tick and sees night fall on the server's clock.
+- 2 — Met: night-tune (92c72a4f) and the glow-shade CPU tests cover black, the sky floor and moonlight; check (82180da1) found no darker terrain or actor pixels in the settled sky and glow shots.
+- 3 — Met: kit (a2437ca4) and glow-shade (aa98af73); the spawn, reconnect and replacement scenarios and `every_client_sees_the_glowstick_wielded_and_night_hunt` cover the kit and the light seen by both players.
+- 4 — Met: beam (CI 49022812562), `every_client_sees_a_change_of_hand` and the own and watched beam shots over near and coarse terrain verify the flashlight and its occlusion.
+- 5 — Partial: check's night shots with and without glow and the scenarios above pass; beam measured the mixed lights (`frame-beam`) and eight flashlights (`frame-beams`) on the reference machine, but `frame-eyes` inherits the 19:00 dusk start, not PLAN §7's night scene.
+- 6 — Met: day, kit and glow merged and reached the demo at 6737cff7 (milestone `tracer-night.md`); the owner's glowstick play led to night-tune (Log, 2026-12-10).
 - Task 1 (day, U-5RFBKF3TATFB4GUA) merged at bad293bb: pi review, three verifies; the owner's terrain rule met over ten interleaved runs (mean -0.03 ms p99, highest 6.66 of 7). Harvest D-IBRULKICUTKAUGUH, L-T3JN3IRE76XQBCEZ, L-Q3SNOLQFDSZW5XB5, B-WFJSH6YEFUK3QFE3.
 - Task 2 (kit, U-IYXAFHTWF2HGBZOM) merged at a2437ca4 (CI 48488545529), closed ab7c37a9: fallback review, pi timing out on this host. Perf: base set's server block +1,280 B (D-P4LVRTC4GUFM4IHU), no allocation in steady ticks; an actor 35 → 36 B, a full actors datagram 1,146 → 1,142 B, steady send rate 771 → 769 kbit/s, inside run-to-run spread (L-LV4XWVD3MPHJB3NI); terrain GPU p99 mean Δ −0.29 ms against main, highest 5.44 of 7 ms over ten interleaved runs on the reference machine; the cone and its range bound wait for task 6 (B-7HLZBAHHXMOUANL6).
 - Task 3's core half (glow, U-5DWCWPASYBQVMSTS) merged at 716e4523 (CI 48503730947), closed fe5a390b: the generic flood and the light slots the workers fill; the drawing is task/glow-draw's (U-RPLKHXZCGF4SVGVI) and task/glow-shade's (U-YDHYHDBS33R24GMJ). Perf: the mesh-job A/B on the reference machine, ten interleaved runs before main's merge of task/kit (branch p50 892-894 us, main 937-941) and four after (branch 891-895, main 865-869), judged by the lead inside the benchmark's layout swing (L-OKVYIDJNZLCOUX5O): the branch's own time held while main moved with code outside the mesh job, so the generic flood is not shown slower. A light job's own cost, measured only on the build host under load (about 0.8 ms of worker CPU with a carried light, 0.5 ms without; `light_job_cost`), is carried to task/glow-shade, whose perf line measures it on the reference machine.
@@ -53,7 +59,9 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] process: the code cites "slice/night DESIGN part N" (capi/src/ffi.rs, capi/src/state.rs, core/src/replica.rs, core/src/replica/check.rs, client/src/light_check.h, scripts/darkened.sh, and older files), a document deleted at this slice's close; at close each cite goes to the decision that carries the part (D-YFHP4XFISQ2KNXGW, D-XDQ52J3CWCCNGQVL, D-DN5S2O3ILYK6OQWP, …) (review 37, finding 8)
+- [x] process: replaced or dropped all 37 night DESIGN cites and four script task references (review 37, finding 8); nine cache cites belong to another slice.
+- [x] decision: D-GYSU6IRHWRKW2AAF (one clock), D-KVS3DS6QHWFJRKUP (carriers, actor light and publication); the kit, hand, beam and check already have D-P4LVRTC4GUFM4IHU, D-TKTNTXRXZDPJEZTA, D-ZS43UVPNS5JBWJAV, D-YFHP4XFISQ2KNXGW and D-XDQ52J3CWCCNGQVL.
+- [x] perf: reviewed the children's frame, allocation and worker evidence above; seven carriers brought inside budget by draw order, blending then accepted at the limit, eight beams judged separately. Remaining work: draw-order guard B-NN2IDHGQDW4H4W6O, corner grids B-FTZBBZF4TODASCPB, frame CPU B-XOSUYHHCYGKILRNI and beam scatter B-ZUUK5KMW4SSQJQCZ. No new measurement here; criterion 5 remains open.
 
 ## Log
 - 2026-12-10 initialized
@@ -72,3 +80,4 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 - 2026-12-10 task/night-tune: unlit-black revised (look D): black only where neither sky light nor a light source reaches, sky light that reaches at least the night's floor of 2 (D-XYRAJCMSOPZD7246); the shader blend shipped over the corner grid (D-POPK6KKQKG2YHS3Z)
 - 2026-12-10 task/night-tune closed, its harvest recorded
 - 2026-12-12 drive: every child task closed (beam last, 2026-12-12); finalize goes to a coder: retarget the DESIGN cites, verify, harvest
+- 2026-12-12 phase execute → finalize

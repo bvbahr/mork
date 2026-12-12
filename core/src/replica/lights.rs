@@ -1,4 +1,4 @@
-//! The light slots (slice/night DESIGN part 3): one for each actor the server's last frame told
+//! The light slots (D-KVS3DS6QHWFJRKUP): one for each actor the server's last frame told
 //! of, which holds the light its body stands in and, while it wields an item that gives light, the
 //! grid of that light around its eye. A slot is lit by a worker in the box around the actor's body
 //! (`world::light::ActorBox`), from the chunks and column tops of the box as the client holds them,
@@ -11,7 +11,7 @@
 //! frame, is replaced or puts its light away withdraws it at once; a job under way for it is an
 //! orphan, whose completion only gives back what it pinned.
 //!
-//! What the client draws is the lights merged (DESIGN part 3, "Merging"): carried lights of one
+//! What the client draws is the lights merged: carried lights of one
 //! colour whose lit voxels fit one grid are drawn as one, the brightest of their grids voxel by
 //! voxel in a grid centred on what they light, so that the GPU shades fewer. The picture is never
 //! darker than the lights drawn apart, and can be slightly brighter between voxels where two
@@ -187,7 +187,7 @@ impl Lit {
     }
 
     /// The box both light, when they are of one colour and it fits one grid: then a grid around it
-    /// holds every voxel either lights, and the two can be drawn as one (DESIGN part 3, "Merging").
+    /// holds every voxel either lights, and the two can be drawn as one.
     fn with(self, other: Self) -> Option<Self> {
         let low = std::array::from_fn(|axis| self.low[axis].min(other.low[axis]));
         let high = std::array::from_fn(|axis| self.high[axis].max(other.high[axis]));
@@ -242,7 +242,7 @@ pub(crate) struct Groups {
     pub drawn_by: [Option<u8>; LIGHT_SLOTS as usize],
 }
 
-/// How the published lights `carried`, slot by slot, are drawn (DESIGN part 3, "Merging"): lights
+/// How the published lights `carried`, slot by slot, are drawn (D-DM4OXZNMGQ7R2LQA): lights
 /// of one colour whose lit voxels fit one grid (`Lit::with`) are drawn as one, in a grid centred on
 /// what they light. A group grows from the light farthest from the middle of those left (the first
 /// slot on a tie), by the nearest of those left whose light still fits it (on the largest axis,

@@ -6,7 +6,7 @@
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
-/* The never-darker check (slice/night DESIGN part 5). In a check run the world's fragment stages also
+/* The never-darker check (D-YFHP4XFISQ2KNXGW). In a check run the world's fragment stages also
    write, to a target of their own, the light each pixel's colour is built from, before the shading by
    facing and occlusion, and the point it shows; at each viewpoint's shot the client reads that back
    and hands it to the core, which judges it against the sim's light there (`mork_core_check_light`).

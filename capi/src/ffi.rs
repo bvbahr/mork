@@ -1459,7 +1459,7 @@ pub unsafe extern "C" fn mork_core_light_slots_taken(core: *mut MorkCore, throug
     unsafe { enter(core, |api| api.light_slots_taken(through)) }
 }
 
-/// The never-darker check (slice/night DESIGN part 5): judges `count` pixels of a check run's picture
+/// The never-darker check (D-YFHP4XFISQ2KNXGW): judges `count` pixels of a check run's picture
 /// of `frame`, each the light its colour is built from and the point it shows, against the sim's
 /// light there, and stores what it found in `out`. A frame not drawn from a settled view, or drawn at
 /// another epoch than the replica's now, is not judged: `out` says it was not settled.

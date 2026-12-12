@@ -1,4 +1,4 @@
-//! The client's now and its sky (DESIGN part 1 of slice/night): the newest server tick heard, and
+//! The client's now and its sky (D-GYSU6IRHWRKW2AAF): the newest server tick heard, and
 //! the sky of that tick, which the picture draws exactly, with no extrapolation and no window.
 
 use mork_core::world::day::{Day, Sky};

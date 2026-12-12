@@ -1,4 +1,4 @@
-//! The time of day (DESIGN part 1 of slice/night): game time as a closed form of the server's tick
+//! The time of day (D-GYSU6IRHWRKW2AAF): game time as a closed form of the server's tick
 //! number, and the sky of a time of day, in integers only, so that a client and a server of any
 //! build and platform compute the same level at the same tick (D-276Z5EFVMZJ73CIW's integer rule,
 //! for the reason it has for worldgen: two peers compute it apart and must agree).

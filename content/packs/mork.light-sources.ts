@@ -1,4 +1,4 @@
-// Lights that are worn out of a carrier's eye along its look (DESIGN part 4 of slice/night), named after
+// Lights that are worn out of a carrier's eye along its look, named after
 // skelly's flashlight: items whose light is a cone, a value of the item, so a mod adds another as one entry.
 export default {
   items: {
