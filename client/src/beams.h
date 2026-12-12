@@ -180,11 +180,18 @@ typedef struct BeamUniforms {
     "  }\n"                                                                                                            \
     "  return true;\n"                                                                                                 \
     "}\n"
+/* How far outside the cone's angle a beam's light fades out, in cosines of the angle between the look and
+   the direction to the point: the sim's cone is hard-edged, so the picture's soft edge only adds light
+   where the sim has none, and the picture is never darker for it. */
+#define BEAM_EDGE_COSINE "0.06"
+
 /* The beams' brightest level at `p`, in voxels from the camera's chunk's corner, nudged a 256th of a
    voxel out of the face it lies on along `normal`, so that the walk ends in the voxel in front; their
    colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
-   the picture is never darker where the walks agree. */
+   the picture is never darker where the walks agree; past the cone's angle it fades over BEAM_EDGE_COSINE
+   to nothing. */
 #define BEAMS_GLSL_LIGHT                                                                                               \
+    "const float BEAM_EDGE = " BEAM_EDGE_COSINE ";\n"                                                                  \
     "float beam_light(vec3 p, vec3 normal, vec4 curve, inout vec3 tint, inout float most) {\n"                         \
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);\n"                                                            \
     "  float brightest = 0.0;\n"                                                                                       \
@@ -193,10 +200,12 @@ typedef struct BeamUniforms {
     "    vec3 to = point - beam_eye[i].xyz;\n"                                                                         \
     "    float apart = length(to);\n"                                                                                  \
     "    float range = beam_colour[i].w;\n"                                                                            \
-    "    if (apart >= range || dot(to, beam_look[i].xyz) < apart * beam_look[i].w) {\n"                                \
+    "    float short_of = apart * beam_look[i].w - dot(to, beam_look[i].xyz);\n"                                       \
+    "    if (apart >= range || short_of > apart * BEAM_EDGE) {\n"                                                      \
     "      continue;\n"                                                                                                \
     "    }\n"                                                                                                          \
-    "    float level = beam_eye[i].w * (1.0 - apart / range);\n"                                                       \
+    "    float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);\n"                                 \
+    "    float level = beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                \
     "    if (level > 0.0 && beam_clear(i, point)) {\n"                                                                 \
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);\n"                                              \
     "      brightest = max(brightest, level);\n"                                                                       \
