@@ -50,7 +50,7 @@ Reproduced on gpc21 with 100 CPU spinners and `--test-threads 6`; logs in /scrat
 - dig "round 1 changed nothing" (b), clean link: `taken.edits_applied > before` fails when every build of a round is ignored or denied, builds being judged where the player stands (L-E6KBK27TNMYCECM4). A different mechanism from the lossy loss; not analysed further.
 - suite-targets viewer 21.9 s over 19.8 s (c), CI run 48979337212: world tests under load; passed on rerun.
 - Under the same load other tests failed too and were not analysed: walk's `the_same_inputs_take_every_seat_to_the_same_place` ("an input missed its tick or was sent too early"), `walk::two_clients_see_each_other_move_and_leave` (SIGTERM).
-- `env -u MORK_OUT mise run check` passes (48 s of 60).
+- `env -u MORK_OUT mise run check` passes. `mise run suite-measure 2827ddbf` on deb19: 934 of 934 passed, 136 of 151 s, other processes 3.3 %. Two earlier measured runs of this branch failed the steady test (the hunt stall, then NoRoom), which the later commits answer.
 
 ## Harvest
 - [ ] learning: the sim numbers an overrun period without running it (D-ACRGUUGY43XFEXGW), so a test must not read a tick number or a difference of them as a count of ticks run, heard or sent; `stats.missed_ticks` bounds the gap.
