@@ -451,3 +451,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: suite-headroom and ts-content merged and closed; merged main 141/151 s on deb19, CI green
 - 2026-12-12 drive: beam's full walk misses terrain's 7 ms share (sheet beam-share); limits' settle runs leave the actors' frame limit unsettled (sheet actors-limit); both await the owner
 - 2026-12-12 drive: owner answered five sheets; zombie-hunt (weight), beam (measure first) and limits (pump first) released; D-UHPSJ722ZYLIDYK3 amended; B-AWEQFBBJFWFMBFGA dropped (keep)
+- 2026-12-12 drive: reserved-key list merged (devtools-keys); limits' pump-spike finding under astra review; task/flake-hunt started from B-43HEZHLN7VXEVTIQ
