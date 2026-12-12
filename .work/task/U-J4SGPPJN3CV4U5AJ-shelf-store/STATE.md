@@ -44,7 +44,7 @@ Lead: verify the review fixes, run CI and integrate; include the measurement glu
 3. [Review fixes: check and test results](http://10.11.1.21:8765/_/s/ue6527nad4): `env -u MORK_OUT mise run check` passed all stages alone in 18 of 60 s; `cargo test -p mork-harness` passed 122 tests and `scripts/measure-test.sh` passed with the checkout's dev harness.
 
 ## Harvest
-- [ ] decision: the owner's limits-set ruling above replaces config-only lookup for scenarios; the timer still requires the override because its PATH need not include dert.
+- [x] decision: → D-EXVRBQMKNZ7DUNBV. The owner's limits-set ruling above replaces config-only lookup for scenarios; the timer still requires the override because its PATH need not include dert.
 - perf: no game performance surface; lookup runs on the build host outside measurements, and an override skips dert. No game benchmark needed or performance gap left.
 
 ## Log
