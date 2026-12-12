@@ -842,6 +842,8 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     // One seat and one buffer for answers that carry blocks: the one the stalled answer was in.
     let server = start_server_with(TICK_HZ, None, |mut content| {
         (content.capacity.players, content.capacity.chunk_answers_in_flight) = (1, 1);
+        // The blocked answer then proves every generation thread has started.
+        content.world.generation_threads = 1;
         content
     });
     let address = server.local_addr();
@@ -849,10 +851,12 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     let wants = || (0..4).map(|x| ChunkPos::new(x, 0, 0));
     let capacity = support::server_content().capacity;
     let idle = group_live_bytes(Group::Network);
-    let owned = owned_threads_allocations();
     let stalled = runtime.block_on(join_and_stall(address, &Player::new().key(), STALLED_WINDOW, wants()));
     let mut stalled = stalled.expect("joined");
     wait_for("the server to be blocked", || stalled.blocks_the_server(), |blocked| *blocked);
+    // Starting the server spawns the workers but does not wait for them to start. Count
+    // their allocations across the credit exercise, not across thread initialization.
+    let owned = owned_threads_allocations();
     let before_credit = server.stats();
     runtime.block_on(stalled.check_credit(capacity.datagram_receive_bytes)).expect("the input stream");
     let received = before_credit.link.bytes_received + u64::from(capacity.datagram_receive_bytes);

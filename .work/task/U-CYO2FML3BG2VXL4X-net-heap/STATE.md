@@ -37,7 +37,7 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-Dispatch CI on task/net-heap and record the result for review.
+The one requested CI dispatch found an allocation-test startup race. The fix is locally green; a fresh CI run on the fixed branch and review are outstanding.
 
 ## Evidence
 - `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
@@ -45,7 +45,8 @@ Dispatch CI on task/net-heap and record the result for review.
 - `server/tests/allocation.rs` checks the stalled session in its own nextest process. The figure is the lifetime high water of group Network minus the live reading before the only handshake, through session loss and before reuse. Group counts update on every allocation; realloc changes the group's total once. This includes mork running there, charges frees where they run, and excludes startup work on the calling thread. It is not ownership attribution or a count of all Quinn allocations.
 - [Eight calibration readings](http://10.11.1.21:8765/_/s/sba55btvl2): 49,518–49,563 bytes. `capacity.network_peak_bytes` = 131,072 bytes, the next power of two above twice that maximum, to allow for platform and scheduling differences. Both scenarios passed 8/8 iterations. `Unread::check_credit` polls 32 excess requests of each stream kind, checks local rejection of an oversized send, then sends three legal frames together exceeding the queue. Sim ticks continue and sim and generation allocations stay flat. This is a bounded loopback exercise, not a sustained flood or a raw oversized packet on the wire.
 
-- Local `mise run check` → `mise run test`, serial: passed. Nextest 941 passed, 10 skipped; Linux and ASan client checks both saw the refusal, all other suite steps passed (unmeasured run).
+- [CI 49020000036](https://github.com/bvbahr/mork/actions/runs/49020000036) on 4aa48f08: windows and windows-run passed, Linux check passed, Linux tests 940/941. The stalled-answer test counted generation startup (group allocations 0 → 2) in the exercise. The fixture now uses one generation worker, so the blocked answer proves that worker is running before sampling the sim and generation groups. No change to network sampling. Eight further iterations of both tests passed (49,212–50,028 bytes, same evidence link).
+- Local `mise run check` → `mise run test`, serial, repeated after the fix: passed. Nextest 941 passed, 10 skipped; Linux and ASan client checks both saw the refusal, all other suite steps passed (unmeasured run).
 
 ## Harvest
 - [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
@@ -59,3 +60,4 @@ Dispatch CI on task/net-heap and record the result for review.
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 Lead accepted an enforced transport limit plus a measured peak threshold in place of a hard ceiling. Applied content limits, pre-handshake refusal and test accounting.
 - 2026-12-12 First suite exposed a trust-probe race, a cache test expecting three connections with two places and datagram record overhead. Corrected those and the scripted client's expectation. Focused crowd, lossy link, cache, refusal and allocation scenarios passed. `mise run check` and the full local suite passed in sequence.
+- 2026-12-12 Pushed 4aa48f08, dispatched once and watched CI 49020000036. Ordered the worker baseline after the blocked answer, reran check, suite and eight paired iterations locally; all passed.
