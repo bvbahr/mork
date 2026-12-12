@@ -20,4 +20,4 @@ Both are found through `dert shelf`, each in its own folder; the store's variabl
 One way for both leaves no host config to keep in step with where dert puts the shelf (the owner's ruling, 2026-12-12, limits-set sheet). An override that is empty or names a missing folder is refused rather than created, so a typo cannot redirect records. The timer runs under `mise x`, where nothing says dert is on PATH, so it alone keeps the override.
 
 ## Consequences
-TODO: what this makes easier, harder, or forbidden from now on.
+A new store on the shelf takes its folder through the same lookup, not a host variable. A host without dert on its PATH must set the variable to an existing directory, as the daily timer does. A store is created only on a first write to the shared shelf, never at an override's path.
