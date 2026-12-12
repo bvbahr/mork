@@ -37,8 +37,8 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI, and a measured run of the soft outward edge (it changes the terrain's and the actors' fragment stage) beside the
-actors' pass's four below.
+CI, and new measured `frame-beam` and `frame-beam-glow` runs of this commit: the both-sides walk changes the terrain's
+and the actors' fragment stage after the 27d3b392 figures below.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -101,8 +101,8 @@ actors' pass's four below.
     `per_unit`'s sign, `eye`/`origin` read from uniforms, `normal` dead before the loop, bounds checked once before
     the loop, no dynamic vector indexing) and adds the 2-voxel middle level (each 4-voxel block's 64 bits packed as
     eight 2-voxel sub-block bytes in `OpacityBox`, zero extra words and zero extra storage reads).
-  - Local proof on the build host (`MORK_SOFTWARE_RENDER=1`, shots and logs in
-    `/scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probes`):
+  - Local proof on the build host (`MORK_SOFTWARE_RENDER=1`, shots and logs in the build host's scratch,
+    `U-5DSCAMANDQYKV3QI-probes/`):
     - `world::cone` (10 tests, including 48,000 randomized candidate points and a 2-voxel sub-block corner tie) passes.
     - Still own-beam shot (`beam` set, `--eyes --hand 1 --ticks 300`, 8435 runs drawn): `default` and `lean` are
       byte-for-byte identical (0 differing pixels of 921,600), while `off` differs by 42,723 pixels (the beam's lit
@@ -111,7 +111,7 @@ actors' pass's four below.
       viewpoints).
     - `frame-players.sh beam` (`default`, `lean`) and `frame-players.sh beam-glow` (`default`, `off`, `lean`) all
       exit 0 with `beams: walk=<mode>` logged; unknown `MORK_BEAM_WALK=bogus` is refused cleanly (exit 1).
-- Walk-cost probes on the reference machine (2026-12-12, logs on the build host at /scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probes/deploys, each run's log shows its beams: walk= mode): gpu-terrain p99 / mean in ms. (1) frame-beam-glow, the walk compiled in (default) and out (off), order A B B A B A A B; run 4 (default) was refused before measuring, deploy.sh printed its usage line (cause below): default 4.80-5.31 / 3.52-3.77 (3 runs), off 4.67-5.31 / 3.64-3.87 (4 runs). The walk's code has no detectable additional cost without a beam; the 0.5 ms seen across sessions was between-session noise. (2) frame-beam, default and lean, order A B B A B A A B, all valid: default 6.91-7.30 / 5.28-5.43, lean 5.63-6.59 / 4.38-4.62; whole GPU p99 default 9.73-10.11, lean 8.45-9.34. Lean saves about 0.9 ms of mean and 0.6-1.3 ms at p99 and holds the 7 ms terrain share in every run (0.4 to 1.4 ms under), where default misses it in 3 of 4. Both carry the 2-voxel middle level of ee12ac00; default already ran 0.3-0.6 ms under the first runs' 7.49-7.74.
+- Walk-cost probes on the reference machine (2026-12-12, logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-probes/deploys`, each run's log shows its beams: walk= mode): gpu-terrain p99 / mean in ms. (1) frame-beam-glow, the walk compiled in (default) and out (off), order A B B A B A A B; run 4 (default) was refused before measuring, deploy.sh printed its usage line (cause below): default 4.80-5.31 / 3.52-3.77 (3 runs), off 4.67-5.31 / 3.64-3.87 (4 runs). The walk's code has no detectable additional cost without a beam; the 0.5 ms seen across sessions was between-session noise. (2) frame-beam, default and lean, order A B B A B A A B, all valid: default 6.91-7.30 / 5.28-5.43, lean 5.63-6.59 / 4.38-4.62; whole GPU p99 default 9.73-10.11, lean 8.45-9.34. Lean saves about 0.9 ms of mean and 0.6-1.3 ms at p99 and holds the 7 ms terrain share in every run (0.4 to 1.4 ms under), where default misses it in 3 of 4. Both carry the 2-voxel middle level of ee12ac00; default already ran 0.3-0.6 ms under the first runs' 7.49-7.74.
 - The lean walk is the one walk (2026-12-12): `MORK_BEAM_WALK`, the `off` path, the old default walk, the `beams: walk=`
   line and the switch's forwarding in `deploy.sh`, its unset in `measure-test.sh` and `beams` in `frames.sh`'s
   grep are gone; `beams_shader` joins one set of parts. The lean text is the walk unchanged (the 2-voxel middle level
@@ -200,8 +200,9 @@ actors' pass's four below.
   (`the_check_refuses_what_is_no_pixel_of_a_picture`).
 - The soft outward edge (2026-12-12), `BEAMS_GLSL_LIGHT`: a point up to `BEAM_EDGE_COSINE` (0.06 of a cosine) outside
   the cone's angle is lit by a level fading from the cone's to nothing, so the edge no longer cuts. The sim's cone is
-  hard-edged and the soft edge only adds light outside it, so the picture is never darker; all four glow-beam runs and
-  `glow` pass. Not measured: the extra fragment work on the reference machine (a measured `frame-beam` run).
+  hard-edged and the soft edge only adds light outside it, so the picture is never darker; the three glow-beam runs and
+  `glow` pass. Measured with the soft edge and the actors' pass in (27d3b392, below). The oracle checks the hard
+  cone's minimum in the faded band; it does not check that the fade exists or its shape.
 - The cone job's slots (2026-12-12): `a_chunk_let_go_under_a_cone_job_keeps_its_slot...` now asserts the cone job's
   pin as the one beyond the actor's light job (a carrier's own light job may read the chunk too), and
   `streaming_replacing_every_chunk_under_every_cone_job_still_finds_its_slots` takes the declared worst case through
@@ -214,7 +215,7 @@ actors' pass's four below.
   beam's box: 75,248 bytes). The upload: a box is copied to the GPU only when its slot changes (the eye enters another
   voxel or terrain under it changes), 75,248 bytes each, and the beams' uniforms every frame; the frame runs below
   time it inside `gpu-upload` (mean 63 to 70 us, p99 117 to 175 us over all four runs) and `terrain-upload` (mean
-  194 to 203 us), where no run without a beam stands beside them: a `frame-beam-glow` run gives that difference.
+  194 to 203 us); the difference with a no-beam run is in "The soft-edge build measured" below.
 - The actors' pass measured (2026-12-12), four `frame-beam` runs of cac12e3a on the reference machine, in the build
   host's scratch, `U-5DSCAMANDQYKV3QI-tip/` (all exit 0); gpu-terrain p99 6528..6591, 6208..6230, 6080..6143,
   6400..6463 us (means 4651, 4565, 4439, 4759), gpu-actors p99 1696..1711, 1728..1743, 1712..1727, 1696..1711 us (means
@@ -225,8 +226,35 @@ actors' pass's four below.
   the beam's level at their point. `glow-beam` seats a second, idle player (`frames_seats`) beside the flashlight's
   carrier: 0 darker, and with the actors' beam light halved (planted, reverted) 117 and 29 pixels fail (worst 6.5
   levels). Unit test, an actor's surface beside the side, in `a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh`.
-  Seen in a software shot, not measured: the actors' pass costs a walk a fragment of an actor's body, not yet timed on
-  the reference machine.
+  The actors' pass costs a walk a fragment of an actor's body; its timed cost is gpu-actors above (p99 1728..1743 us
+  with the beam, 1648..1663 without).
+- The soft-edge build measured (2026-12-12), `frame-beam` and `frame-beam-glow` of 27d3b392 on the reference machine,
+  logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-27d3b392/`, both exit 0:
+
+  | p99 (us) | frame-beam | frame-beam-glow (no beam) |
+  |---|---|---|
+  | gpu-terrain | 6464..6527 | 4608..4671 |
+  | gpu-actors | 1728..1743 | 1648..1663 |
+  | gpu-upload | 136..137 (mean 65) | 140..141 (mean 69) |
+  | terrain-upload (cpu) | 392..395 (mean 208) | 360..363 (mean 197) |
+
+  The beam's own upload is the difference: gpu-upload no higher with a beam, terrain-upload's cpu mean 11 us (p99 about
+  32 us) higher, which holds the box copies, the beams' uniforms every frame and the light slots' work with them. That
+  is the figure the plan asked for; no span of its own was added, as the difference is that small and the beams'
+  uniforms are applied while drawing, where a span would time the draw's setup as much as them.
+- The coarse-face rule (2026-12-12): a coarse face stands for the cells on both sides and is as bright as the brightest
+  of them, so the oracle (`judge`) now demands the brighter level of the two open voxels, not the dimmer, and the
+  shader (`beam_light`) lights a face where the walk reaches the voxel in front or, failing that, the one behind.
+  Planted: the oracle back at the dimmer rule fails `a_settled_frame_is_judged_against_the_sims_light_found_afresh`
+  (a pixel drawn at the dimmer of the two voxels' levels, 7 beside 8, is judged darker, worst 1 level); at the brighter it
+  passes. `MorkLightCheck` gains `coarse` (judged pixels with an open voxel on both sides) and `coarse_beamed` (of
+  them, the ones a beam lights above the rest). `glow-beam-coarse` now sets `coarse_beyond_m` to `[0, 8]` (a distance
+  rounds up to 8 m chunks, so the earlier 1 and 2 m were both one chunk and went straight to the coarsest mesh): the
+  viewer's own chunk is fine, the ring round it level 1, the rest level 2; its viewpoints judge 650 and 27872 coarse-beamed
+  pixels, 0 darker, and `glow.sh` fails the run unless it judges some. A real scene did not fail with the shader walking
+  the front only (0 darker either way): the shadowed-front, lit-behind case is rare in a lit scene, so the oracle's
+  rule is proved by the unit test and the shader's by the run's 0 darker with the both-sides walk. The shader changed,
+  so the figures above are the build before it and want a new measured run.
 - Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
   and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
   job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk
@@ -253,12 +281,8 @@ actors' pass's four below.
 - [ ] perf: done, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, and the boxes'
   bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers `MAX_CONE_JOBS_OUT` ×
   26 aligned blocks), and on the build host the cone's sim query and the box's bytes (Evidence); not done, the shipped
-  occlusion with several beams, which waits on the owner's answer, and the upload a frame on the reference machine.
+  occlusion with several beams, which waits on the owner's answer, and a measured run of the both-sides walk.
 - [ ] backlog: a shot showing an actor lit by the beam, not just the check's count.
-- [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
-  fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it
-  (code review, 2026-12-11). The check judges it now (see Evidence) and `glow-beam-coarse` shows no failing pixel, so
-  the shader is as it was; a scene that fails would justify the walk from both sides of a face.
 - [ ] backlog: the GLSL walk against the sim's beyond equal times: it compares with `<` and `==` where `Walk::earlier`
   uses `total_cmp` (NaN and signed zero differ), GLSL's division is not bound to round correctly and a GPU may fuse
   what the copy in `cone/tests.rs` does not, and a point on an inner edge is nudged along its normal only, where

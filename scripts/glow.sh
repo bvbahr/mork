@@ -32,7 +32,8 @@ esac
 # Every set's shots show the watched player, and those with a glowstick what it lights.
 case "$1" in
     glow | glow-cave | glow-cave-day | glow-hand) frames_check_needs="carried actors" ;;
-    glow-beam | glow-beam-own | glow-beam-coarse) frames_check_needs="beamed actors" ;;
+    glow-beam | glow-beam-own) frames_check_needs="beamed actors" ;;
+    glow-beam-coarse) frames_check_needs="beamed coarse-beamed actors" ;;
     *) frames_check_needs=actors ;;
 esac
 # glow-cave-day's first viewpoint holds until its carrier has stopped, so its visit hears more ticks.

@@ -90,6 +90,10 @@ pub struct MorkLightCheck {
     pub carried: u32,
     pub beamed: u32,
     pub actors: u32,
+    /// Of the judged, the pixels on a face with an open voxel on both sides, as a coarse face is, and
+    /// of those the ones a beam lights brighter than the rest.
+    pub coarse: u32,
+    pub coarse_beamed: u32,
     /// Pixels too near a voxel's edge to say which voxel they show, or showing none that is open.
     pub skipped: u32,
     /// Pixels in a chunk the client does not hold.
@@ -405,9 +409,9 @@ impl Replica {
 }
 
 /// Judges one pixel, `sample` seen from `eye`, against the sim's light where it is: on a voxel's
-/// side, the open voxel in front of it, or the dimmer of two open ones, as a coarse face is drawn
-/// from the brightest of the cells on both sides (`Mesher::mesh_coarse`), each with the level the
-/// beams give it from its side; inside a voxel, as an actor's surface is, that voxel's. A side seen
+/// side, the open voxel in front of it, or the brighter of two open ones, as a coarse face is drawn
+/// from the brightest of the cells on both sides (`Mesher::mesh_coarse`), so judged by the brighter of
+/// the two open voxels, each with the level the beams give it from its side; inside a voxel, as an actor's surface is, that voxel's. A side seen
 /// edge-on, its plane through the eye, is skipped: it has no area to draw, and the pixels a
 /// rasterizer still gives it carry its corners' values extrapolated, its point and its light alike,
 /// anywhere along its line. `beam` is the levels the beams give the point from each side.
@@ -451,21 +455,23 @@ fn judge(
             [side(plane - 1, below), side(plane, above)]
         }
     };
-    let sim = candidates
-        .into_iter()
-        .flatten()
-        .filter_map(|(voxel, beam)| {
-            let v = check.volume.index_of(voxel)?;
-            let (light, carried) = (check.volume.light(v), check.carried(voxel));
-            let by_carried = carried > perceived(light, sky);
-            let level = perceived_with(light, sky, carried);
-            (!check.volume.opaque(v)).then(|| (level.max(beam), voxel, by_carried, beam > level))
-        })
-        .min_by_key(|(level, ..)| *level);
-    let Some((level, voxel, by_carried, by_beam)) = sim else {
+    let open = candidates.map(|candidate| {
+        let (voxel, beam) = candidate?;
+        let v = check.volume.index_of(voxel)?;
+        let (light, carried) = (check.volume.light(v), check.carried(voxel));
+        let by_carried = carried > perceived(light, sky);
+        let level = perceived_with(light, sky, carried);
+        (!check.volume.opaque(v)).then(|| (level.max(beam), voxel, by_carried, beam > level))
+    });
+    // A face with open voxels on both sides is a coarse face: it is drawn as bright as the brightest
+    // light that reaches the cells it stands for, so no darker than the brighter of these two.
+    let coarse = open.iter().flatten().count() == 2;
+    let Some((level, voxel, by_carried, by_beam)) = open.into_iter().flatten().max_by_key(|(level, ..)| *level) else {
         out.skipped += 1;
         return;
     };
+    out.coarse += u32::from(coarse);
+    out.coarse_beamed += u32::from(coarse && by_beam);
     out.judged += 1;
     out.lit += u32::from(level > 0);
     out.carried += u32::from(by_carried);

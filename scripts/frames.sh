@@ -374,7 +374,7 @@ $frames_reported_on_work"
 
 # frames_checked: fails, saying why, unless the light check judged every viewpoint the client of the last
 # frames_shoot shot, a shot without its counts having gone unjudged, and its viewpoints between them judged
-# some pixels of each kind frames_check_needs names (lit, carried, actors): a set made to show a carried
+# some pixels of each kind frames_check_needs names (lit, carried, beamed, coarse-beamed, actors): a set made to show a carried
 # light or an actor proves nothing of it when none of its judged pixels is one.
 frames_checked() {
     frames_shots=$(grep -c '^shot: viewpoint ' "$frames_client_log" || true)
