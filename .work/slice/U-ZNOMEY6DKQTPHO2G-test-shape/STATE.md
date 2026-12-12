@@ -144,6 +144,7 @@ Loaded correctness, criterion 5 **not met**: three back-to-back `env -u MORK_OUT
 | 3 | 70.31 → 63.79 | 1 | incomplete | not started | — |
 
 Both failures were in measurement glue, `scripts/measure-test.sh`'s second `bundled` case: correct refusal (`other, not moved`), missing waiting line. The two calls reuse `work/out`: the parent can see the first call's waiting line before the background child truncates it and release the lock too early. The 100-poll cutoff can also release it before the child waits. The logs do not distinguish these paths.
+- task/bundle-wait (U-RES5UPKXPJ4REYQT, closed): measure-test's bundled case waits on bundle.sh's own wait line. Three consecutive whole-suite runs on gpc21 under load 18.3, 20.0 and 11.9 passed with no rerun (938 passed, 9 skipped; 135, 97, 94 s of 151).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
