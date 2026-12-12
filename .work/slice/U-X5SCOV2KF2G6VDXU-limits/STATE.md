@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-The owner opened the reference machine's counters (perf_event_paranoid 2). Run `mise run deploy U-X5SCOV2KF2G6VDXU world --ignored --exact actors_pump::counted` twice and compare normal and slow pumps at 128, 192 and 256 actors. Then the owner closes the counters. 128 stands. Then the shelf-store change, the archive deletion and finalize.
+Owner: run `sudo sh ~agent1/perf-counters.sh close` on the reference machine now that both counted runs are back. 128 stands as the reference count. Then the shelf-store change (B-MXZFW26YZ7RGIIEP), the archive deletion and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -80,6 +80,29 @@ The owner opened the reference machine's counters (perf_event_paranoid 2). Run `
 
 - At e966453fe4 the counted test failed on the reference machine at perf_event_paranoid 3 ('Permission denied', 962 s of deploy).
 
+### Counted pump, 2026-12-12
+
+`mise run deploy U-X5SCOV2KF2G6VDXU world --ignored --exact actors_pump::counted` twice on the reference machine, clean release 8b8614d4e5, powersave, perf_event_paranoid 2 (owner opened), both exit 0. World reuses the bundle name, so the run IDs here are SHA-256 prefixes of `run/world.stamp` in the unit's `-counted-1` and `-counted-2` log copies. Run 1 `a002d78ae1e6`: others 0.8 CPU-s over 452.4 s, run 2 `74b2dde92a58`: 1.2 over 452.8 s (both 0.0% of eight threads rounded). `env -u MORK_OUT mise run check` passed in 18 s after two over-budget attempts (233 and 66 s of 60).
+
+All 20,000 pumps counted per row. Each pair is normal (thread CPU through p99, 19,800 pumps) / slow (above p99.9, 20 pumps). First three figures are separate medians; the last two are group ratios, approximate reciprocals of the printed IPC and effective GHz. Idle means 5 ms before each pump.
+
+| Run | Pace | Actors | Thread CPU µs | M cycles | M retired instructions | Cycles/instruction | CPU ns/cycle | >3 ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | Idle | 128 | 1130/1888 | 0.897/1.495 | 1.992/2.000 | 0.450/0.775 | 1.259/1.264 | 0 |
+| 1 | Idle | 192 | 1673/2106 | 1.325/1.763 | 2.984/2.998 | 0.444/0.617 | 1.263/1.241 | 2 |
+| 1 | Idle | 256 | 2218/2484 | 1.754/1.953 | 3.975/4.000 | 0.441/0.521 | 1.261/1.279 | 4 |
+| 2 | Idle | 128 | 1136/1322 | 0.901/1.014 | 1.992/1.997 | 0.452/0.526 | 1.264/1.314 | 0 |
+| 2 | Idle | 192 | 1676/1847 | 1.327/1.412 | 2.984/2.988 | 0.444/0.474 | 1.263/1.333 | 0 |
+| 2 | Idle | 256 | 2220/2366 | 1.755/1.843 | 3.975/3.997 | 0.441/0.461 | 1.264/1.321 | 0 |
+| 1 | Back to back | 128 | 238/317 | 0.853/0.878 | 1.992/2.002 | 0.427/0.442 | 0.280/0.362 | 0 |
+| 1 | Back to back | 192 | 358/487 | 1.283/1.312 | 2.985/2.990 | 0.429/0.439 | 0.280/0.378 | 0 |
+| 1 | Back to back | 256 | 477/619 | 1.711/1.738 | 3.975/3.978 | 0.429/0.452 | 0.279/0.356 | 0 |
+| 2 | Back to back | 128 | 238/315 | 0.853/0.877 | 1.992/1.991 | 0.427/0.439 | 0.280/0.362 | 0 |
+| 2 | Back to back | 192 | 358/480 | 1.284/1.311 | 2.985/2.981 | 0.429/0.441 | 0.280/0.373 | 0 |
+| 2 | Back to back | 256 | 477/591 | 1.709/1.741 | 3.975/3.966 | 0.429/0.474 | 0.280/0.321 | 0 |
+
+Both runs: slow pumps retire much the same instruction count (median within 0.7% in every row). After idle they spend more cycles per instruction. In run 1 the six breaches took 3,078–3,607 µs at 0.782–0.793 effective GHz against normal 0.792–0.793. At 192 they used 2.646–2.692 M cycles for 3.008–3.019 M instructions; at 256, 2.412–2.857 M for 3.981–4.023 M. That is consistent with stalls, not a clock drop or substantially more instructions. Run 2 had a milder tail, no breaches and about 4–6% more CPU time per cycle in the idle tail. Back to back the larger change in both runs was CPU time per cycle. User cycles per charged CPU time are not a direct clock reading. Neither the source of the extra cycles nor whether the same thing happened in a crowd frame is established.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -103,7 +126,8 @@ The owner opened the reference machine's counters (perf_event_paranoid 2). Run `
 - [ ] backlog: the rule for repeated rung runs has three forms: the owner's five-run round (lower holds in every run, upper breaks in at least two), DESIGN's Confirm (three runs, two to break) and walk.rs's strict majority of the upper rung's runs; settle which is the trial's rule and make DESIGN and the driver say it (tools/harness/src/trial/walk.rs, the `State::Settled` test), with the run count per rung (the earlier Harvest item)
 - [ ] learning: the players trial's limit is bandwidth, not the machine: the steady rate to the busiest player read the same on both machines at every rung (80 to 279 kbit/s), so its limit is the same anywhere until the protocol changes
 - [ ] learning: the pump alone on the reference machine (one thread, the same crowd, 5 ms idle before each pump) takes up to about twice its median in 0 to 5 of 20,000 pumps at 192 and 256 actors, enough to cross 3 ms, while the frame's p99 holds; the cause is open (host interrupts, a busy hyperthread, cache effects, shared actor data, clock transitions), and the crowd windows seen with scheduler counts on did not reach 3 ms (L-G7PS3MIVRPPJ5CTQ, B-Y2USTBOURUFGQ3NX)
-- [ ] backlog (perf): the cause of the pump's slow pumps is open, as perf is closed on rob1 (perf_event_paranoid 3); read cycles, retired instructions and thread CPU together on slow and normal pumps (the owner would authorize counter access), ideally also on a crowd breach; cycles beside CPU time tell a clock change from extra cycles, not a cache stall from extra work
+- [ ] learning: after idle the counted bench's six pumps over 3 ms spent more cycles per instruction at nearly normal effective GHz, not substantially more instructions; the repeat had no breaches. Back to back the slow tail chiefly spent more CPU time per cycle (Counted pump, Evidence).
+- perf: counted cycles, retired instructions and thread CPU twice at all three rungs and both paces. No crowd breach counted, no change to the pump, reference count or budgets. B-Y2USTBOURUFGQ3NX retains the source of the extra cycles and whether they explain the crowd's worst frames.
 - [ ] decision (a proposal for the owner, not settled): judge the actors' frame at 192 and 256 by a count of frames over 3 ms rather than the single worst; it is a policy change, which needs the allowed count or rate, window, repeated-run rule and systems defined before measuring, and amends D-CBCY4M2MH23FPM7A, DESIGN.md and trials.json (the bench's 8 of 40,000 pumps at 256 actors is not a calibrated allowance); until then 128 stands as the reference count, not a hard limit
 
 ## Log
