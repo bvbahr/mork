@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Investigate actors-pump's spikes over 3 ms at 192 and 256 actors (owner: pump-first; B-Y2USTBOURUFGQ3NX), then rerun the 192 and 256 rungs; 128 stands as the reference count meanwhile (a reference, not a hard limit). Then the shelf-store change, the archive deletion and finalize.
+Awaiting the owner: what next for 192 and 256 (sheet drive-calls/pump-spikes.ask.json: cycles, stop or count-rule); the worker is correcting STATE's claims per astra's review first.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
