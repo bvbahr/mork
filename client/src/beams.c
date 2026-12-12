@@ -21,14 +21,18 @@ const char *beams_shader(char *out, size_t capacity, const char *after, bool ref
     bool probed = !reference && beam_probe_enabled();
     const char *light = probed ? BEAMS_GLSL_LIGHT("    probe_side = 0;\n", "      probe_side = 1;\n")
                                : BEAMS_GLSL_LIGHT("", "");
-    const char *before = probed ? BEAM_PROBE_GLSL_WALK : "";
-#ifdef MORK_BEAM_COST_CLEAR
-    before = "#define beam_clear(i, point) true\n";
-#elif defined(MORK_BEAM_COST_REMOTE)
-    before = "#define beam_clear(i, point) ((i) + 1 != beam_count.y || beam_clear(i, point))\n";
+    const char *walk = BEAMS_GLSL_START BEAMS_GLSL_READ BEAMS_GLSL_REST;
+#ifdef MORK_BEAM_COST_PAIR
+    /* The coarse bit is the OR of the block's two words. Try reading both without waiting on that bit. */
+    if (!reference && !probed) {
+        walk = BEAMS_GLSL_START
+            "    uint lo = beams[base + (block << 1)], hi = beams[base + (block << 1) + 1u];\n"
+            "    if ((lo | hi) != 0u) {\n"
+            "      uint word = (ay & 2) == 0 ? lo : hi;\n" BEAMS_GLSL_REST;
+    }
 #endif
-    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
-                           before, light, probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, walk,
+                           probed ? BEAM_PROBE_GLSL_WALK : "", light, probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
@@ -38,12 +42,8 @@ const char *beams_shader(char *out, size_t capacity, const char *after, bool ref
 
 bool beams_init(BeamLights *lights)
 {
-#ifdef MORK_BEAM_COST_OFF
-    fprintf(stderr, "beam-cost: off diagnostic\n");
-#elif defined(MORK_BEAM_COST_CLEAR)
-    fprintf(stderr, "beam-cost: clear diagnostic\n");
-#elif defined(MORK_BEAM_COST_REMOTE)
-    fprintf(stderr, "beam-cost: remote diagnostic\n");
+#ifdef MORK_BEAM_COST_PAIR
+    fprintf(stderr, "beam-cost: pair trial\n");
 #endif
     memset(lights, 0, sizeof *lights);
     lights->boxes = sg_make_buffer(&(sg_buffer_desc){

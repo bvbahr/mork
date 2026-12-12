@@ -37,12 +37,51 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Measure `frame-beams` on the reference machine, four valid runs each, balanced order ABCD BADC CDAB DCBA:
-`MORK_BEAM_COST` off (A), clear (B), remote (C), ordinary walk-all (D). Only D is a valid picture. Use
-the split to judge a small exact saving; remove diagnostics and return feasibility to the owner.
+Check `MORK_BEAM_COST=pair` against the original walk in same-frame replay; time DEED EDDE on
+`frame-beams`, D ordinary, E paired read. Remove the trial switch and report feasibility to the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Engineering round: separating costs, reference machine, 2026-12-12
+
+[Logs](http://10.11.1.21:8765/_/s/hd3qy46yqb), `mise run deploy U-5DSCAMANDQYKV3QI frame-beams`, clean
+1365c6249b, 17:15:54–17:56:29 UTC. A supplies zero beams after recording exposure, B forces every walk
+clear, C forces only remote walks clear, D ordinary walk-all. Both shaders; A–C invalid pictures, marked in
+the client logs and removed. No count probe or replay. Times in µs (upper bucket for p99), published = listed,
+all = frames at 0–8 beams; tails = beams:frames including the nearest-rank p99. All valid except 7D (exit 1,
+missing near-meshed; diagnostic only, repeated as 17D). No exposure filter.
+
+| id | other CPU | terrain mean | terrain p99 | GPU p99 | all | terrain tail | GPU tail |
+|---|---:|---:|---:|---:|---|---|---|
+| 1A | 0.6% | 2216 | 3263 | 6079 | 240 1 124 1 48 16 64 82 3034 | 8:37 | 0:2 8:35 |
+| 2B | 0.4% | 3522 | 4927 | 7679 | 224 1 120 0 15 1 2510 0 0 | 6:29 | 0:1 6:28 |
+| 3C | 0.5% | 4977 | 7356 | 10111 | 214 0 133 24 17 26 0 2008 0 | 7:25 | 7:25 |
+| 4D | 0.5% | 6472 | 12159 | 14847 | 282 0 68 1 12 0 1669 0 0 | 6:21 | 6:21 |
+| 5B | 0.4% | 3847 | 5951 | 8703 | 250 0 112 1 29 3 31 205 2160 | 8:28 | 2:1 6:1 8:26 |
+| 6A | 0.6% | 2357 | 3487 | 6207 | 272 1 67 1 20 0 18 3085 0 | 7:35 | 7:35 |
+| 7D excluded | — | 4910 | 6911 | 9855 | 305 0 102 1997 0 0 0 0 0 | 3:24 | 3:24 |
+| 8C | 0.3% | 3981 | 5183 | 8319 | 233 1 93 2358 2 1 3 1 22 | 3:3 4:2 5:1 6:3 7:1 8:18 | 3:3 4:2 5:1 6:3 7:1 8:18 |
+| 9C | 0.5% | 4605 | 7231 | 9983 | 31 0 236 1 127 38 251 1851 0 | 7:26 | 7:26 |
+| 10D | 0.3% | 9164 | 23807 | 26623 | 33 0 196 1 62 2 1 14 1299 | 8:17 | 8:17 |
+| 11A | 0.6% | 2175 | 3231 | 5951 | 32 0 305 3 103 1 4 1 3188 | 8:37 | 8:37 |
+| 12B | 0.4% | 3245 | 5119 | 8063 | 265 0 161 12 5 59 2437 1 116 | 7:1 8:30 | 6:2 7:1 8:28 |
+| 13D | 0.3% | 7793 | 23039 | 25599 | 273 0 91 5 2 11 664 772 0 | 7:19 | 7:19 |
+| 14C | 0.8% | 5435 | 8319 | 11120 | 273 1 93 0 24 6 7 117 1731 | 8:23 | 8:23 |
+| 15B | 0.5% | 3329 | 4671 | 7423 | 39 0 192 0 142 6 8 20 2600 | 8:31 | 8:31 |
+| 16A | 0.5% | 2256 | 3455 | 6207 | 41 0 250 2 121 20 1 2972 0 | 7:35 | 7:35 |
+| 17D | 0.3% | 7657 | 20735 | 23807 | 38 0 152 1 87 9 9 1540 0 | 7:19 | 7:19 |
+
+Median terrain p99 A/B/C/D: 3.359/5.023/7.294/21.887 ms. Contrasts, not additive component timings:
+visits, overlap, shader code and pictures differ. A still draws the visible runs, shades sky, block and any
+carried point light, faces, occlusion, albedo and fog (`terrain.c`); earlier vertex sensitivity
+(L-GD2FKL5WRNUN7H5R) predates runs. No new geometry saving established at the fixed view and coarse distances.
+B−A ~1.66 ms includes all candidate arithmetic and shading. A tighter view cull previously rejected at most
+2.6% in slow groups; even eliminating this entire contrast would not cover D's miss. C−B ~2.27 ms with the
+own walk; C itself fits terrain only 1/4. D−C ~14.59 ms with remote walks; 0/4 D in either budget. Target
+the shared walk: the coarse bit is exactly whether either word of the 4³ block is nonzero (`OpacityBoxWriter::finish`'s
+coarse fill in `core/src/world/cone.rs`). Read both adjacent words up front, select by the same y bit, trading
+extra bytes on empty blocks for no conditional second read. Leave crossings and lighting untouched.
+
 ### Remote-clear cost ceiling, reference machine, 2026-12-12
 
 `mise run deploy U-5DSCAMANDQYKV3QI frame-beams`, 16:40:21–16:51:09 UTC. Both arms clean 395ccaea2a:
@@ -611,7 +650,9 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   For timings, compare ordinary published/listed distributions and both tails; publication does not prove a walk.
 - [ ] perf: interleaved remote-clear with ordinary walk-all on `frame-beams`; removing remote walks cut
   terrain p99 from 15.999–20.223 to 6.591–6.956 ms across builds, leaving little room for real visibility.
-  No exact replacement built or priced. Many-beam cost remains open, including candidate and baseline costs.
+  No exact replacement built or priced. The engineering round below separates candidate and baseline costs.
+- [ ] perf: split `frame-beams` with four valid runs each. Median terrain p99 3.359 ms without beams, 5.023
+  with candidates, 7.294 with own walk too, 21.887 with every walk; walk-all misses both budgets in 4/4.
 - [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
   cases still fail both shares; the skip also lost the own-beam terrain pass. Coarse-walk cost and the earlier
   near-meshed misses remain open; no CPU cull built, no isolated selection or per-walk cost inferred.
@@ -702,3 +743,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 measured remote-clear on 395ccaea2a, eight valid diagnostics; removed the invalid variant.
 - 2026-12-12 owner (beam-many sheet): engineer-first, one bounded measured round before any compromise
 - 2026-12-12 added deployment-only cost probes; zero beams after exposure recording, or force all or only remote walks clear.
+- 2026-12-12 removed the split probes after 16 valid runs and one gate miss; paired-read trial with unchanged replay reference.

@@ -64,10 +64,7 @@ case "$variant" in
         # zig's own libc headers stay first, so the system's are searched last.
         window_cflags="-DSOKOL_GLCORE"
         case ${MORK_BEAM_COST:-walk} in
-            off|clear|remote)
-                [ "$for_bundle" = yes ] || { echo 'beam cost probe needs a deploy' >&2; exit 2; }
-                window_cflags+=" -DMORK_BEAM_COST_${MORK_BEAM_COST^^}"
-                ;;
+            pair) window_cflags+=" -DMORK_BEAM_COST_PAIR" ;;
             walk) ;;
             *) echo 'unknown beam cost probe' >&2; exit 2 ;;
         esac

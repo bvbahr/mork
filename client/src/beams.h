@@ -92,7 +92,7 @@ typedef struct BeamUniforms {
     "    l -= 1;\n"                                                                                                    \
     "  }\n"                                                                                                            \
     "}\n"
-#define BEAMS_GLSL_CLEAR                                                                                               \
+#define BEAMS_GLSL_START                                                                                               \
     "bool beam_clear(int i, vec3 point) {\n"                                                                           \
     "  vec3 eye = beam_eye[i].xyz;\n"                                                                                  \
     "  ivec3 orig = beam_origin[i].xyz;\n"                                                                             \
@@ -122,9 +122,11 @@ typedef struct BeamUniforms {
     "    int ax = int(p_at & 0xffu), ay = int((p_at >> 8) & 0xffu), az = int((p_at >> 16) & 0xffu);\n"                 \
     "    uint block = uint((ax >> 2) + BEAM_BLOCKS * ((az >> 2) + BEAM_BLOCKS * (ay >> 2)));\n"                        \
     /* The edge of the cell the walk crosses in one move: a clear block, a clear sub-block, a voxel. */                \
-    "    int cell = 4;\n"                                                                                              \
+    "    int cell = 4;\n"
+#define BEAMS_GLSL_READ                                                                                                \
     "    if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {\n"                                                     \
-    "      uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];\n"                                            \
+    "      uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];\n"
+#define BEAMS_GLSL_REST                                                                                                \
     "      uint sub_bits = (word >> uint((((ax >> 1) & 1) | (az & 2)) << 3)) & 0xffu;\n"                               \
     "      if (sub_bits == 0u) {\n"                                                                                    \
     "        cell = 2;\n"                                                                                              \
