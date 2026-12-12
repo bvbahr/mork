@@ -37,6 +37,14 @@ opt-level = 2
 # stay on.
 opt-level = 2
 
+[profile.dev.package."syn@2"]
+# Tests that parse the core's sources with syn (test-support's `sources`) are slow unoptimised.
+# Only the version they use; the other one is a build dependency of the proc macros.
+opt-level = 2
+
+[profile.dev.package.proc-macro2]
+opt-level = 2
+
 [profile.release]
 # Line tables make the panic hook's backtrace readable.
 debug = "line-tables-only"

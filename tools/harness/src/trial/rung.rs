@@ -630,6 +630,39 @@ mod tests {
         assert!(scan.contains(&child), "the scan finds it too");
     }
 
+    /// The run's supervisor stood in for by a shell that waits for a process of another session and
+    /// environment, which ignores SIGTERM: asked to end, it stays until the grace has passed, and is
+    /// then made to. The grace is a short one here; the driver's own is `GRACE`, which the end-to-end
+    /// test (tests/trial.rs) does not wait out.
+    #[test]
+    fn a_process_that_ignores_the_ask_is_made_to_end_once_the_grace_has_passed() {
+        const GRACE: Duration = Duration::from_millis(400);
+        let mut run = Started(
+            Command::new("sh")
+                .args(["-c", "env -i setsid sh -c \"trap '' TERM; echo ready; exec sleep 4244\" & wait"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("sh starts"),
+        );
+        // Asked only once the leftover says it ignores the ask; a shell that fails to start it ends
+        // its output instead, and the test fails on that.
+        let mut said = BufReader::new(run.0.stdout.take().expect("the shell's output")).lines();
+        let ready = said.next().transpose().expect("the shell's output reads");
+        assert_eq!(ready.as_deref(), Some("ready"), "the leftover starts");
+        let root = run.0.id();
+        let left: Vec<u32> = Find::available().tree(root).into_iter().filter(|pid| *pid != root).collect();
+        assert!(!left.is_empty(), "the supervisor has the leftover below it");
+
+        // The supervisor ends only once what it waits for has, which SIGTERM does not bring about.
+        let asked = Instant::now(); // wall: guard
+        Processes::new(root).end(&mut run.0, GRACE).expect("the run ends");
+        // A lower bound on a timer `end` owns: load only makes it longer.
+        assert!(asked.elapsed() >= GRACE, "the leftover was made to end before the grace"); // wall: guard
+        for pid in left {
+            assert!(!Path::new(&format!("/proc/{pid}")).exists(), "{pid}, which ignored the ask, is still there");
+        }
+    }
+
     #[test]
     fn a_process_that_has_ended_is_found_until_it_is_reaped() {
         let find = Find::available();

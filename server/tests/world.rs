@@ -63,7 +63,7 @@ const EDITS_IN_ONE_TICK: i32 = 3;
 /// Frames of 2 ms a burst's rate is read over: 20 ms at the least. A burst peak is judged in the
 /// measured scenario; the suite prints it (D-XZPKTZAKR3B25SHE).
 const PEAK_FRAMES: u32 = 10;
-/// Frames of 5 ms a steady rate is read over: a second at the least, printed as a burst's is.
+/// Frames of 5 ms the roof's steady rate is read over: a second at the least, printed as a burst's is.
 const STEADY_FRAMES: u32 = 200;
 
 fn held_volume() -> Vec<ChunkPos> {
@@ -159,11 +159,17 @@ impl Scenario {
         }
     }
 
-    /// Edits one voxel in each of the first `count` chunks of the held volume.
+    /// Edits one voxel in each of `count` chunks of the held volume, asked together as a desk's
+    /// tick takes them.
     fn edit_chunks(&mut self, count: usize, salt: i32) -> usize {
+        let chunks: Vec<ChunkPos> =
+            held_volume().into_iter().step_by(held_volume().len() / count).take(count).collect();
+        let server = &self.server;
+        let edits = support::read_together(&chunks, |&pos| {
+            (pos, server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed"))
+        });
         let mut applied = 0;
-        for pos in held_volume().into_iter().step_by(held_volume().len() / count).take(count) {
-            let edit = self.server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed");
+        for (pos, edit) in edits {
             if let Some(edit) = edit {
                 self.truth.insert(pos, ChunkState { version: edit.version, hash: edit.hash });
                 applied += 1;
@@ -183,18 +189,6 @@ impl Scenario {
         edits.len()
     }
 
-    /// The downstream rate of the busiest connection over `STEADY_FRAMES` of nothing happening.
-    fn steady(&mut self) -> Kbit {
-        let (before, span) = (self.server.stats().connections, Stopwatch::start());
-        for _ in 0..STEADY_FRAMES {
-            for client in &mut self.clients {
-                client.view();
-            }
-            std::thread::sleep(Duration::from_millis(5)); // wall: pace
-        }
-        support::busiest(&before, &self.server.stats().connections, span.wall())
-    }
-
     /// Runs the whole script and returns what it measured, for the caller to judge.
     fn run(&mut self) -> Measured {
         self.join_and_want();
@@ -211,7 +205,6 @@ impl Scenario {
         for (held, booked) in support::read_together(&books, |&(pos, booked)| (server.chunk_state(pos), booked)) {
             assert_eq!(held, booked, "the scenario's own books and the server disagree");
         }
-        let steady = self.steady();
         let (mut applied, mut refetches, mut differing) = (0, 0, 0);
         for client in &mut self.clients {
             let view = client.view();
@@ -230,7 +223,7 @@ impl Scenario {
             MorkTiming::WorkerLatency.clock()
         );
         assert_eq!(service.count(), latency.count(), "a worker's CPU went unread on some jobs");
-        Measured { edits, applied, refetches, differing, steady, streamed_in }
+        Measured { edits, applied, refetches, differing, streamed_in }
     }
 }
 
@@ -239,22 +232,20 @@ struct Measured {
     applied: u64,
     refetches: u64,
     differing: u64,
-    steady: Kbit,
     streamed_in: Wall,
 }
 
 impl Scenario {
-    /// Judges the run, its rates printed as the figures `<name>.peak` and `<name>.steady`.
+    /// Judges the run, its rate printed as the figure `<name>.peak`.
     fn finish(self, name: &str, measured: &Measured) {
         let stats = self.server.stop();
         let work_p99 = stats.generation_work.percentile(0.99);
         println!(
-            "world: {} chunks x {CLIENTS} clients streamed in {}; peak {}, steady {}; \
+            "world: {} chunks x {CLIENTS} clients streamed in {}; peak {}; \
              {}; {}; edits {} applied by clients {}, refetches {}, digests differing {}",
             held_volume().len(),
             measured.streamed_in,
             self.peak,
-            measured.steady,
             tick_busy(&stats),
             generation_work(&stats),
             measured.edits,
@@ -275,7 +266,6 @@ impl Scenario {
             generation_work(&stats)
         );
         self.peak.report(&format!("{name}.peak"));
-        measured.steady.report(&format!("{name}.steady"));
     }
 }
 
@@ -317,11 +307,11 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
-/// Edits every chunk of the held volume, so that each is answered whole and so paced.
+/// Edits every chunk of the held volume, so that each is answered whole and so paced. Asked of the
+/// desk together, as each edit alone would wait a tick for the sim.
 fn edit_window(server: &Server) {
-    for pos in held_volume() {
-        server.edit(voxel_in(pos, 0), support::lamp()).expect("the edit is allowed");
-    }
+    let voxels: Vec<_> = held_volume().into_iter().map(|pos| voxel_in(pos, 0)).collect();
+    support::fill(server, &voxels, support::lamp());
 }
 
 /// An answer that takes longer than a tick to pace must not stop a pushed-back client's answers
@@ -510,10 +500,8 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     });
     // Only edited chunks are answered whole: enough of them that the bound is most of a second at
     // the least, far more than an unpaced stream of them takes on loopback.
+    edit_window(&server);
     let chunks = held_volume();
-    for pos in &chunks {
-        server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
-    }
     let probe = ChunkPos::new(1, HEIGHT, 1);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());
