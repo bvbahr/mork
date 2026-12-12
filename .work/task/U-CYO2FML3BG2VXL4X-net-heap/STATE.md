@@ -37,7 +37,7 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-Verify the fixes with check, suite and branch CI, then hand back for review.
+Watch branch CI on the review fixes and hand back to the lead for verification.
 
 ## Evidence
 - `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
@@ -57,10 +57,14 @@ Verify the fixes with check, suite and branch CI, then hand back for review.
 
 - The full-server scenario now holds one join at the content stage, races two more attempts for the second connection place, and requires one refusal before releasing the gate. The waiting player then joins, the full server refuses again and a freed place can be reused. This and the credit test passed 12/12 paired local iterations.
 
+- [CI 49021189381](https://github.com/bvbahr/mork/actions/runs/49021189381) on fc6b0afd passed 941 Rust tests but Linux failed `crowd` at 42.4 s against 42.0 s. Local diagnostic `crowd` runs (seconds; main 26fcf44e / branch with gate fix / separate probe endpoint): join 0.68 / 3.37 / 0.93, open 2.85 / 3.57 / 2.29, join_among 1.22 / 2.25 / 0.86, build 13.70 / 12.78 / 12.06, walk 10.01 / 10.00 / 9.99, leave 0.02 / 0.03 / 0.03, hunt 2.20 / 2.20 / 2.18; whole test 38.07 / 46.71 / 34.83. Loaded build host, not a budget judgement. All eight players can join concurrently. Strangers' slowest welcome took 0.19 / 3.11 / 0.70 s, known players' 0.14 / 0.17 / 0.14 s. A post-trust refusal had waited on its own drain as well as the probe's (`quinn-proto` `set_close_timer`); the retry now waits for the probe alone.
+
+- Local review verification: `mise run check` passed (57 s) after converting the queue size with `try_from` and rerunning after a loaded 112 s check. Then `mise run test` passed (941 Rust tests, 10 skipped, remaining steps passed, unmeasured). `crowd` 27.95 s, join 0.5 s, join_among 0.5 s. `dp check` passed.
+
 ## Harvest
 - [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
 - [ ] backlog: **owner, perf** — decide whether to patch or replace the channel or change transport for a hard limit. Quinn 0.11.12 `quinn/src/endpoint.rs:614,827` queues endpoint-to-connection events on an unbounded channel before flow control. Its public settings cannot enforce a hard heap ceiling. Account for draining connections too.
-- [ ] learning: an immediate trust answer can race the probe's close at capacity (first suite's `crowd`). Reuse its endpoint and retry a refused post-trust connect once after drain, never a normal refusal. Quinn also charges the in-memory frame record against datagram credit, not just wire overhead (`quinn-proto` 0.11.19 `DatagramState::received`).
+- [ ] learning: an immediate trust answer can race the probe's close at capacity (first suite's `crowd`). Retry a refused post-trust connect once after the probe's own endpoint drains, never a normal refusal. Sharing the endpoint would also wait out the refused handshake's drain timer. Quinn also charges the in-memory frame record against datagram credit, not just wire overhead (`quinn-proto` 0.11.19 `DatagramState::received`).
 - [ ] backlog: perf — assess pooled outgoing Bytes separately if the copy in `server/src/session.rs` matters; it is not needed to enforce the queue limits and a pool must outlive Quinn's references without stalling the sim.
 - perf: bounded admission and transport credit; the allocation scenario measures worker-group peak, not ownership (B-HFQL4VYHNZAJF3MU). No change to send copies or pooling; receive allocations and per-send copies remain.
 
@@ -72,3 +76,4 @@ Verify the fixes with check, suite and branch CI, then hand back for review.
 - 2026-12-12 Pushed 4aa48f08, dispatched once and watched CI 49020000036. Ordered the worker baseline after the blocked answer, reran check, suite and eight paired iterations locally; all passed.
 - 2026-12-12 Review: included Quinn's frame record in the minimum outgoing queue and checked the server's own credit independently of the stalled client's window.
 - 2026-12-12 Moved the join wait into the connection-limited task so the listener keeps refusing while all join places are taken.
+- 2026-12-12 Compared crowd phases against main after the Linux time failure; separated the trust probe from the reconnect. No target, budget or heap threshold changed.

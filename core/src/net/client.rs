@@ -252,17 +252,13 @@ async fn join(
     shared: &'static Shared,
     link: &Link,
     address: SocketAddr,
-    probe: Option<Endpoint>,
+    mut probe: Option<Endpoint>,
 ) -> Result<Joining, Failure> {
     // What a previous join announced, failed at or was declined for is not this one's.
     shared.announce(MorkAnnouncement::default());
     shared.serve_with(None);
     shared.tell_detail(MorkDeclineDetail::NONE);
-    let mut retry = probe.is_some();
-    let endpoint = match probe {
-        Some(endpoint) => endpoint,
-        None => open_endpoint(link, address)?,
-    };
+    let endpoint = open_endpoint(link, address)?;
     let connection = loop {
         let connecting = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?;
         match connecting.await {
@@ -271,10 +267,10 @@ async fn join(
                 if close.error_code == quinn::TransportErrorCode::CONNECTION_REFUSED =>
             {
                 // An immediate trust answer can race our own probe's close at a full server.
-                // Only that reconnect gets a second try, after the old connection drains.
-                if retry {
-                    retry = false;
-                    endpoint.wait_idle().await;
+                // Wait only for that probe. Sharing its endpoint would also wait out the
+                // refused handshake's drain timer, before it has even sampled the RTT.
+                if let Some(probe) = probe.take() {
+                    probe.wait_idle().await;
                     continue;
                 }
                 let detail = MorkDeclineDetail::of(format_args!("the server refused a new connection"));
@@ -284,6 +280,7 @@ async fn join(
             Err(_) => return Err(Failure(MorkFailure::Connect)),
         }
     };
+    drop(probe);
     // The client's verifier takes no server without a key it can fingerprint.
     let offered = Fingerprint::of_peer(&connection).ok_or(Failure(MorkFailure::Protocol))?;
     match link.pins.judge(address, offered).map_err(|_| Failure(MorkFailure::Pins))? {
