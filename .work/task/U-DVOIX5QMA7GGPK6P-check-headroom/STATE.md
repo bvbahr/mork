@@ -57,3 +57,4 @@ library a script sources again for each script, which is most of a file's time, 
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 lint-shell.sh lints its files side by side; planted faults prove the strength kept
+- 2026-12-12 two CI runs leave 29 s and 19 s of headroom; merging
