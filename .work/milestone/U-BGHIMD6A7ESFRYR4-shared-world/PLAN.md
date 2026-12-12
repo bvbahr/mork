@@ -1,6 +1,6 @@
 # shared-world: slices
 
-Each slice is shippable alone. From slice 4 on, main is a game two players can play, and every later slice
+Each slice is shippable alone. From slice 6c on, main is a game two players can play, and every later slice
 deepens it. Every slice adds headless scenario tests against the server for what it proves, and measures itself
 against the budgets once task 2 sets them. Brackets name the milestone criteria a slice proves (1 shared world
 streamed, 2 block actions, 3 predicted movement and feel, 4 handshake, 5 composed zombie, 6 zombie perceives

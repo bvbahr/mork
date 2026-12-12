@@ -27,7 +27,7 @@ First playable: prove server authority, streaming, persistence and the content p
 ## Scope
 In:
 - The real repo: the core, server and client that the game grows from, with the tasks, checks and CI every later milestone relies on.
-- Everything the criteria name, at the thinnest depth that proves it: one block palette, one zombie, one light item, two players.
+- Everything the criteria name, at the thinnest depth that proves it: one block palette, one zombie, a glowstick and a flashlight, two players.
 - The game's performance budgets on the reference machine, set early so every slice measures against them.
 
 Out:
@@ -35,11 +35,11 @@ Out:
 - Crowds, activity tiers, widened prediction, bandwidth budgets per entity (horde).
 - Third-party packs and mod stacks (moddable); the handshake here carries the base game's packs only.
 - The in-game UI beyond what play needs; the Luau UI host grows where a slice needs a screen.
-- Real Windows runs in CI (B-62X67LUUJ2HQHUJN), unless a slice needs them; cross-builds stay green.
 
 The slices and their order are in PLAN.md.
 
 ## Context & constraints
+- CI requires both the Windows cross-build and `windows-run`. Neither proves Windows world rendering (B-QIIXAJKYZDVFKWZY).
 - The founding spikes settled the stack, chunk size, light, actor posing and the UI approach; their code is deleted (D-D2ZAXHAV2YK3ZHCX); git keeps it.
 - The reference machine (D-RU5OXNOXJ2EKDEIZ), named in AGENTS.md's Drive; agents measure there without the owner.
 - The test suite stays within 151 s on the measuring host (D-4DCUEZRCVRYPM5K4); headless scenario tests against the server grow with every slice, rather than arriving at the end.
