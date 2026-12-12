@@ -452,3 +452,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: beam's full walk misses terrain's 7 ms share (sheet beam-share); limits' settle runs leave the actors' frame limit unsettled (sheet actors-limit); both await the owner
 - 2026-12-12 drive: owner answered five sheets; zombie-hunt (weight), beam (measure first) and limits (pump first) released; D-UHPSJ722ZYLIDYK3 amended; B-AWEQFBBJFWFMBFGA dropped (keep)
 - 2026-12-12 drive: reserved-key list merged (devtools-keys); limits' pump-spike finding under astra review; task/flake-hunt started from B-43HEZHLN7VXEVTIQ
+- 2026-12-12 drive: owner answered pump-spikes (cycles; spawn weight 23) and beam-round (two walks, amend D-YFHP and D-ZS43, walk-all, cheap remote beams, coarse shots first); zombie-hunt merged pending CI
