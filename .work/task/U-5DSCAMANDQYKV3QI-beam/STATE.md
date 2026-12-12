@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -37,12 +38,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Return to the owner: no credible fit demonstrated with every light and both limits. In the latest four
-ordinary runs the third-lowest terrain/GPU p99s were 20.223/23.551 ms, gaps of 13.223/9.551 ms to the
-3-of-4 rule. Even free remote checks left terrain over in 3/4 of this split. This is not an impossibility
-proof. Choose a shared gameplay limit on lights switched on (measure before setting it, no per-view drops)
-or accept slower frames with both limits revisited. Neither is authorized here. Actual coarse-walk coverage
-and the missing near-meshed mark remain open.
+Awaiting the owner: which compromise for many flashlights (sheet /opt/coding/share/mork/beam-compromise/beam-compromise.ask.json, astra-reviewed). The bounded round found no fit: terrain p99 21.9 ms walk-all against 7 ms.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -777,3 +773,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 added deployment-only cost probes; zero beams after exposure recording, or force all or only remote walks clear.
 - 2026-12-12 removed the split probes after 16 valid runs and one gate miss; paired-read trial with unchanged replay reference.
 - 2026-12-12 paired read matched replay but failed both budgets; removed after eight valid runs. Engineering round complete, no change to gameplay or limits.
+- 2026-12-12 Bounded round done (1365c624..0334fa1f): no credible fit; paired reads trial 0/4, removed. Compromise sheet raised.
