@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The eight players' frame, two parts of the measured scenarios (scenarios.sh), `frame-players.sh <players|eyes>`
-# (and `beam`, `beam-glow`, below, which are no part of them):
+# (and the beam runs below, which are no part of them):
 # the server's eight seats taken on content/sets/players.ts's roof, seven by headless players each moving its
 # own way, walking, stepping sideways, backing away, jumping or building, and the eighth by the windowed client.
 # Each reads the frame over a whole visit of the standing frame's ticks: `players` from the frame-players set's one
@@ -41,6 +41,12 @@ case "${1:-}" in
         # in one visit of three. At -0.1 it built all visit in every run.
         frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
         ;;
+    beam-night)
+        # Glow's midnight viewpoints watch one player with the spawn kit's glowstick. The windowed client
+        # takes the flashlight, as in beam, but waits on the refresh as play does.
+        frames_seats=("")
+        frames_run frame-beam-night glow "$frames_standing_ticks" synced --hand 1
+        ;;
     beam | beam-glow | beam-near | beam-glow-near | beams | beams-coarse)
         # eyes on the frame-eyes set (task/beam): the windowed client wields the kit's flashlight, its beam over the
         # roof it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
@@ -61,5 +67,5 @@ case "${1:-}" in
         esac
         frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
         ;;
-    *) echo "usage: frame-players.sh players|eyes|beam|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
+    *) echo "usage: frame-players.sh players|eyes|beam|beam-night|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
 esac

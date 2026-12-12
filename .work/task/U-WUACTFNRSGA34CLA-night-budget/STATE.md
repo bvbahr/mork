@@ -14,19 +14,18 @@ success_criteria:
 # task/night-budget
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Judge the mixed-light night scene, which the dusk beam measurements and the unmeasured night shots do not cover.
 
 ## Scope
-In: TODO
-Out: TODO
+In: a synced frame visit and four valid reference-machine visits against the ordinary shares.
+Out: renderer changes, visual approval and budget changes.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Use the glow set's two midnight viewpoints at 720p. The watched player keeps the spawn glowstick and the windowed client selects the flashlight. The gate of D-V5L3RY3OGNJDL3DT judges each visit before any frame failure. D-CBCY4M2MH23FPM7A's eight-beam exception does not apply.
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Deploy frame-beam-night, saving each visit before the next, then check, test and dispatch CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -42,3 +41,4 @@ TODO: what is already true, what must stay true, resources available.
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 Added frame-beam-night to the drawn measurements on frame-players.sh, reusing glow's content rather than copying the night scene.
