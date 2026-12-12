@@ -1383,7 +1383,8 @@ impl ScriptedServer {
         let credential = Credential::generate();
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &credential, None, HANG_GUARD).expect("a port")
+            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &credential, None, &server_content().config())
+                .expect("a port")
         };
         let address = listener.local_addr();
         let said = Arc::new(Mutex::new(Vec::new()));

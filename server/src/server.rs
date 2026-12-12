@@ -126,12 +126,7 @@ impl Server {
             .build()?;
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind(
-                options.listen,
-                key,
-                options.link,
-                Duration::from_millis(u64::from(options.content.idle_timeout_ms)),
-            )?
+            Listener::bind(options.listen, key, options.link, &options.content)?
         };
         let (address, link) = (listener.local_addr(), listener.link_counters());
         let mut running = Vec::with_capacity(1 + workshops.len());
@@ -249,27 +244,54 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<JoinHan
     thread::Builder::new().name(name.to_owned()).spawn(body)
 }
 
-/// Accepts connections while a place among the joins in flight is free, and serves each in a task
-/// that holds that place until its join is admitted, declined or given up.
+/// Refuse at the player cap before starting a handshake. Below it a join can still wait for
+/// the narrower join gate. Quinn drains closed connections separately from these serving tasks.
 async fn accept_sessions(listener: Listener, shared: Arc<Shared>) {
+    let mut reported_full = false;
     loop {
-        tokio::select! {
-            place = shared.in_flight.acquire() => {
-                // Given back by the session's `InFlight`, which outlives this borrow.
-                place.expect("the semaphore is never closed").forget();
-                let in_flight = InFlight(shared.clone());
-                tokio::select! {
-                    pending = listener.accept() => match pending {
-                        Some(pending) => { tokio::spawn(serve_session(pending, in_flight)); }
-                        None => break,
-                    },
-                    () = shared.stopped() => break,
-                }
-            }
+        let pending = tokio::select! {
+            pending = listener.accept() => match pending {
+                Some(pending) => pending,
+                None => break,
+            },
             () = shared.stopped() => break,
-        }
+        };
+        let Ok(connection) = shared.connections.try_acquire() else {
+            pending.refuse();
+            // No authenticated key yet. Log the cause once per full spell, not per attempt.
+            if !reported_full {
+                (shared.options.log)(format_args!(
+                    "connection refused: capacity.players is {}, including connections still joining",
+                    shared.options.content.capacity.players
+                ));
+                reported_full = true;
+            }
+            continue;
+        };
+        reported_full = false;
+        let place = tokio::select! {
+            place = shared.in_flight.acquire() => place.expect("the semaphore is never closed"),
+            () = shared.stopped() => break,
+        };
+        // Both places outlive these borrows. The join can finish long before the connection.
+        place.forget();
+        connection.forget();
+        let in_flight = InFlight(shared.clone());
+        let active = Active(shared.clone());
+        tokio::spawn(async move {
+            serve_session(pending, in_flight).await;
+            drop(active);
+        });
     }
     listener.close().await;
+}
+
+struct Active(Arc<Shared>);
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.0.connections.add_permits(1);
+    }
 }
 
 /// A connection's place among the joins in flight (`capacity.joins_in_flight`), given back when

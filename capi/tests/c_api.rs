@@ -59,7 +59,7 @@ use mork_core::replica::{LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSa
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_test_support::Scratch;
-use mork_test_support::wall::{HANG_GUARD, HangGuard};
+use mork_test_support::wall::HangGuard;
 use tokio::runtime::{Builder, Runtime};
 
 use crate::common::{CHECK_PIXELS, config, content_folder};
@@ -347,7 +347,8 @@ impl StubServer {
         let credential = Credential::generate();
         let listener = {
             let _entered = runtime.enter();
-            Listener::bind(([127, 0, 0, 1], 0).into(), &credential, None, HANG_GUARD).expect("a port")
+            let content = mork_core::content::ServerContent::load(&content_folder()).expect("server content");
+            Listener::bind(([127, 0, 0, 1], 0).into(), &credential, None, &content.config()).expect("a port")
         };
         let address = CString::new(listener.local_addr().to_string()).expect("no NUL in an address");
         runtime.spawn(async move {

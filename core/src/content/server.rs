@@ -291,22 +291,39 @@ impl ServerWorldContent {
     }
 }
 
-/// What the server holds places for. Its memory is sized from these when it starts and never
-/// grows, so a table that fills is full and rejects what comes after (D-NQZOY45L24TQMRQ7).
+/// A second stream of either kind has no reader in this protocol.
+const STREAMS_PER_KIND: u32 = 1;
+/// Guard against a mistyped byte count turning a single queue into a multi-gigabyte allocation.
+const MAX_NETWORK_BYTES: u32 = 1 << 26;
+
+/// Capacities that size the frozen server block and limit the transport outside it
+/// (D-NQZOY45L24TQMRQ7).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ServerCapacityContent {
-    /// Players at once; a join past it is declined with `Decline::ServerFull`.
+    /// Simultaneous connections, including handshakes and joins. Also sizes the player seats.
     pub players: u32,
     /// Joins that may wait for the next tick at once.
     pub pending_joins: u32,
     /// Connections that may be joining at once, each holding its place from its arrival until it
     /// is admitted, declined or given up, and each of which may ask for the content; the server
-    /// accepts no further connection until a place is free, so a connect meanwhile waits, and may
-    /// time out. A stalled connection holds its place for at most `content_patience_ms` twice (to
+    /// starts no further handshake until a place is free. Below the player cap a connect can wait
+    /// and time out. A stalled connection holds its place for at most `content_patience_ms` twice (to
     /// the announcement, then to its join or decline), `join_patience_ms` for its seat, and a
     /// decline's send (D-KYR4DJWGXA6T6D4N).
     pub joins_in_flight: u32,
+    /// The protocol has one bidirectional control stream and one unidirectional input stream.
+    pub control_streams: u32,
+    pub input_streams: u32,
+    /// QUIC flow control per incoming stream, across both, and for unacknowledged sends.
+    pub stream_receive_bytes: u32,
+    pub receive_bytes: u32,
+    pub send_bytes: u32,
+    /// Quinn's datagram queues, independent of stream flow control and the sim's outbox.
+    pub datagram_receive_bytes: u32,
+    pub datagram_send_bytes: u32,
+    /// Regression threshold for the measured peak rise on network workers with one connection.
+    pub network_peak_bytes: u32,
     /// Chunk asks one client may have sent that the sim has not yet taken, and inputs likewise,
     /// each in a ring of its own; past it the stream they came on is not read, so that the client
     /// alone waits.
@@ -494,6 +511,20 @@ impl Content for ServerContent {
         within("capacity.players", capacity.players, MAX_PLAYERS)?;
         within("capacity.pending_joins", capacity.pending_joins, MAX_PLAYERS)?;
         within("capacity.joins_in_flight", capacity.joins_in_flight, MAX_PLAYERS)?;
+        within("capacity.control_streams", capacity.control_streams, STREAMS_PER_KIND)?;
+        within("capacity.input_streams", capacity.input_streams, STREAMS_PER_KIND)?;
+        // Leave credit for both: wants stopped on the control stream must not block inputs.
+        within("capacity.receive_bytes", capacity.receive_bytes, MAX_NETWORK_BYTES)?;
+        within("capacity.stream_receive_bytes", capacity.stream_receive_bytes, capacity.receive_bytes / 2)?;
+        within("capacity.send_bytes", capacity.send_bytes, MAX_NETWORK_BYTES)?;
+        within("capacity.datagram_receive_bytes", capacity.datagram_receive_bytes, MAX_NETWORK_BYTES)?;
+        between(
+            "capacity.datagram_send_bytes",
+            capacity.datagram_send_bytes,
+            u32::try_from(crate::protocol::MAX_DATAGRAM_BYTES).expect("a datagram fits in a u32"),
+            MAX_NETWORK_BYTES,
+        )?;
+        within("capacity.network_peak_bytes", capacity.network_peak_bytes, MAX_NETWORK_BYTES)?;
         within("capacity.input_ring", capacity.input_ring, MAX_QUEUE_DEPTH)?;
         between("capacity.outbox", capacity.outbox, MIN_OUTBOX, MAX_QUEUE_DEPTH)?;
         within("capacity.answers_in_flight", capacity.answers_in_flight, MAX_ANSWERS_IN_FLIGHT)?;
@@ -581,7 +612,9 @@ mod tests {
 
     const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "joins_in_flight": 2, "input_ring": 8, "outbox": 8,
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
-        "actors": 4, "characters": 4}"#;
+        "actors": 4, "characters": 4, "control_streams": 1, "input_streams": 1,
+        "stream_receive_bytes": 4096, "receive_bytes": 8192, "send_bytes": 8192,
+        "datagram_receive_bytes": 1024, "datagram_send_bytes": 4096, "network_peak_bytes": 1048576}"#;
 
     const PLAYERS: &str = r#""players": {"input_lead_ticks": 8, "stale_after_ticks": 8, "spawn_x": 0, "spawn_z": 0, "spawn_spacing_voxels": 8, "keep_character_after_s": 600}"#;
 
@@ -629,6 +662,21 @@ mod tests {
         };
         assert!(checked("players", MAX_PLAYERS) && !checked("players", 0) && !checked("players", MAX_PLAYERS + 1));
         assert!(checked("pending_joins", 1) && !checked("pending_joins", 0));
+        for field in [
+            "control_streams",
+            "input_streams",
+            "stream_receive_bytes",
+            "receive_bytes",
+            "send_bytes",
+            "datagram_receive_bytes",
+            "datagram_send_bytes",
+            "network_peak_bytes",
+        ] {
+            assert!(!checked(field, 0) && !checked(field, u32::MAX), "{field}");
+        }
+        assert!(!checked("control_streams", 2) && !checked("input_streams", 2));
+        assert!(!checked("receive_bytes", 8191) && !checked("stream_receive_bytes", 4097));
+        assert!(!checked("datagram_send_bytes", 1));
         assert!(checked("joins_in_flight", 1) && !checked("joins_in_flight", 0));
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));

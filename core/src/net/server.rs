@@ -32,10 +32,10 @@ impl Listener {
         address: SocketAddr,
         server: &Credential,
         conditions: Option<LinkConditions>,
-        idle_timeout: Duration,
+        content: &crate::content::ServerConfig,
     ) -> io::Result<Self> {
         let counters = Arc::new(LinkCounters::default());
-        let config = server_config(server, idle_timeout);
+        let config = server_config(server, content);
         let endpoint = socket::open(address, Some(config), conditions, counters.clone())?;
         Ok(Self { endpoint, counters })
     }
@@ -64,6 +64,11 @@ impl Listener {
 pub struct Pending(Incoming);
 
 impl Pending {
+    /// Rejects before allocating a connection or starting a handshake.
+    pub fn refuse(self) {
+        self.0.refuse();
+    }
+
     /// Completes the QUIC handshake, in which the client proves it holds its player's key, and
     /// waits for the client's control stream.
     pub async fn establish(self) -> Result<Session, Failure> {
@@ -435,8 +440,13 @@ mod tests {
     /// the ceiling exactly: a change of quinn's overheads or of the derivation shows here.
     #[tokio::test]
     async fn a_connection_from_a_client_carries_a_datagram_of_the_ceiling_whole() {
-        let listener =
-            Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), &Credential::generate(), None, IDLE).expect("a listener");
+        let listener = Listener::bind(
+            (Ipv4Addr::LOCALHOST, 0).into(),
+            &Credential::generate(),
+            None,
+            &crate::content::tests_support::base_server(),
+        )
+        .expect("a listener");
         let mut config = EndpointConfig::default();
         config.cid_generator(|| Box::new(RandomConnectionIdGenerator::new(LONGEST_CID_BYTES)));
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a client socket");

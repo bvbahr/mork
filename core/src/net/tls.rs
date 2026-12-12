@@ -156,14 +156,9 @@ pub fn client_config(player: &Credential) -> quinn::ClientConfig {
     quinn::ClientConfig::new(Arc::new(quic))
 }
 
-/// The streams a client opens: the control stream, both ways, and its inputs, one way. It may open
-/// no more, so that no second input stream can interleave its steps with the first's.
-const CLIENT_BIDI_STREAMS: u32 = 1;
-const CLIENT_UNI_STREAMS: u32 = 1;
-
 /// The server's endpoint config: it shows the server's key and takes only a client that proves its
-/// own. A connection silent for `idle_timeout` is closed.
-pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::ServerConfig {
+/// own. Bound attempts waiting for acceptance separately from the active connections.
+pub fn server_config(server: &Credential, content: &crate::content::ServerConfig) -> quinn::ServerConfig {
     let provider = provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -178,10 +173,20 @@ pub fn server_config(server: &Credential, idle_timeout: Duration) -> quinn::Serv
     tls.session_storage = Arc::new(NoServerSessionStorage {});
     let quic = QuicServerConfig::try_from(tls).expect("TLS 1.3 config is QUIC-capable");
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
+    let cap = content.capacity;
+    config.max_incoming(cap.players as usize);
+    config.incoming_buffer_size(cap.receive_bytes.into());
+    config.incoming_buffer_size_total(u64::from(cap.players) * u64::from(cap.receive_bytes));
+    let idle_timeout = Duration::from_millis(content.idle_timeout_ms.into());
     let mut transport = quinn::TransportConfig::default();
     transport.max_idle_timeout(Some(quinn::IdleTimeout::try_from(idle_timeout).expect("a bounded timeout fits")));
-    transport.max_concurrent_bidi_streams(CLIENT_BIDI_STREAMS.into());
-    transport.max_concurrent_uni_streams(CLIENT_UNI_STREAMS.into());
+    transport.max_concurrent_bidi_streams(cap.control_streams.into());
+    transport.max_concurrent_uni_streams(cap.input_streams.into());
+    transport.stream_receive_window(cap.stream_receive_bytes.into());
+    transport.receive_window(cap.receive_bytes.into());
+    transport.send_window(cap.send_bytes.into());
+    transport.datagram_receive_buffer_size(Some(cap.datagram_receive_bytes as usize));
+    transport.datagram_send_buffer_size(cap.datagram_send_bytes as usize);
     config.transport_config(Arc::new(transport));
     config
 }
@@ -266,12 +271,13 @@ mod tests {
         tokio::join!(client, server)
     }
 
-    const IDLE: Duration = Duration::from_secs(5);
+    fn server() -> quinn::ServerConfig {
+        server_config(&Credential::generate(), &crate::content::tests_support::base_server())
+    }
 
     #[tokio::test]
     async fn peers_that_hold_the_keys_they_show_are_taken() {
-        let taken =
-            handshake(server_config(&Credential::generate(), IDLE), client_config(&Credential::generate())).await;
+        let taken = handshake(server(), client_config(&Credential::generate())).await;
         assert_eq!(taken, (true, true));
     }
 
@@ -279,13 +285,13 @@ mod tests {
     async fn a_client_showing_a_key_it_does_not_hold_is_refused() {
         let (player, impostor) = (Credential::generate(), Credential::generate());
         let client = client_showing(Some(Posing::as_(&player, &impostor)));
-        let (_, server_took) = handshake(server_config(&Credential::generate(), IDLE), client).await;
+        let (_, server_took) = handshake(server(), client).await;
         assert!(!server_took, "the server took a player's certificate from one without their key");
     }
 
     #[tokio::test]
     async fn a_client_showing_no_key_is_refused() {
-        let (_, server_took) = handshake(server_config(&Credential::generate(), IDLE), client_showing(None)).await;
+        let (_, server_took) = handshake(server(), client_showing(None)).await;
         assert!(!server_took, "the server took a client with no certificate");
     }
 

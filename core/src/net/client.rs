@@ -165,17 +165,18 @@ enum Joining {
     Over,
     /// The server proved a key no pin names; the client left before saying anything, and the
     /// player is to be asked.
-    Unknown(Fingerprint),
+    Unknown(Fingerprint, Endpoint),
 }
 
 /// A session with the server at `address`, from the join on.
 async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<(), Failure> {
+    let mut probe = None;
     let staged = loop {
         // A server may never answer a join; the client may give it up meanwhile, which drops the
         // join and its connection. No command but that one is taken while joining.
         let joining = select! {
             biased;
-            joining = join(shared, link, address) => joining?,
+            joining = join(shared, link, address, probe.take()) => joining?,
             () = disconnect_asked(shared) => {
                 shared.emit(Event::Closed).await;
                 return Ok(());
@@ -187,11 +188,14 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
             // The player may take as long as they like to answer, so no connection is held
             // meanwhile: a key trusted is pinned, and the join begins again, where the server
             // must prove that same key.
-            Joining::Unknown(offered) => {
+            Joining::Unknown(offered, endpoint) => {
                 shared.offer(Offer { offered, pinned: None });
                 shared.emit(Event::Trust(Verdict::Asked)).await;
                 match trust_answered(shared).await {
-                    Some(true) => link.pins.pin(address, offered).map_err(|_| Failure(MorkFailure::Pins))?,
+                    Some(true) => {
+                        link.pins.pin(address, offered).map_err(|_| Failure(MorkFailure::Pins))?;
+                        probe = Some(endpoint);
+                    }
                     Some(false) => {
                         shared.emit(Event::Trust(Verdict::Refused)).await;
                         return Ok(());
@@ -244,24 +248,49 @@ async fn trust_answered(shared: &Shared) -> Option<bool> {
 
 /// Connects, judges the key the server proved it holds against the player's pins, and only then
 /// says hello, judges what the server announced and runs the content stage.
-async fn join(shared: &'static Shared, link: &Link, address: SocketAddr) -> Result<Joining, Failure> {
+async fn join(
+    shared: &'static Shared,
+    link: &Link,
+    address: SocketAddr,
+    probe: Option<Endpoint>,
+) -> Result<Joining, Failure> {
     // What a previous join announced, failed at or was declined for is not this one's.
     shared.announce(MorkAnnouncement::default());
     shared.serve_with(None);
     shared.tell_detail(MorkDeclineDetail::NONE);
-    let endpoint = open_endpoint(link, address)?;
-    let connection = endpoint
-        .connect(address, SERVER_NAME)
-        .map_err(|_| Failure(MorkFailure::Connect))?
-        .await
-        .map_err(|_| Failure(MorkFailure::Connect))?;
+    let mut retry = probe.is_some();
+    let endpoint = match probe {
+        Some(endpoint) => endpoint,
+        None => open_endpoint(link, address)?,
+    };
+    let connection = loop {
+        let connecting = endpoint.connect(address, SERVER_NAME).map_err(|_| Failure(MorkFailure::Connect))?;
+        match connecting.await {
+            Ok(connection) => break connection,
+            Err(ConnectionError::ConnectionClosed(close))
+                if close.error_code == quinn::TransportErrorCode::CONNECTION_REFUSED =>
+            {
+                // An immediate trust answer can race our own probe's close at a full server.
+                // Only that reconnect gets a second try, after the old connection drains.
+                if retry {
+                    retry = false;
+                    endpoint.wait_idle().await;
+                    continue;
+                }
+                let detail = MorkDeclineDetail::of(format_args!("the server refused a new connection"));
+                shared.decline(Decline::ServerFull, detail).await;
+                return Ok(Joining::Over);
+            }
+            Err(_) => return Err(Failure(MorkFailure::Connect)),
+        }
+    };
     // The client's verifier takes no server without a key it can fingerprint.
     let offered = Fingerprint::of_peer(&connection).ok_or(Failure(MorkFailure::Protocol))?;
     match link.pins.judge(address, offered).map_err(|_| Failure(MorkFailure::Pins))? {
         Judgement::Pinned => {}
         Judgement::Unknown => {
             close(&connection, CloseCode::Done);
-            return Ok(Joining::Unknown(offered));
+            return Ok(Joining::Unknown(offered, endpoint));
         }
         Judgement::Changed { pinned } => {
             close(&connection, CloseCode::Done);

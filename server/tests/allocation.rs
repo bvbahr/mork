@@ -2,7 +2,8 @@
 //! thread: the sim and the generation threads allocate nothing once the server has started, in
 //! steady ticks and across a client leaving and another taking its seat. The network runtime lives
 //! on tokio's and quinn's heap, whose frees no event orders, so its live bytes are printed as
-//! figures (D-NQZOY45L24TQMRQ7). The allocations it still makes are not hidden: quinn's on every
+//! figures (D-NQZOY45L24TQMRQ7). A single stalled connection also has a regression threshold for
+//! its peak, not a hard heap quota. The allocations it still makes are not hidden: quinn's on every
 //! datagram received and the copy of every datagram sent into a `Bytes` are what the control counts
 //! (B-7YKVF46JR7RUJEPJ).
 
@@ -26,7 +27,8 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, Server, threads};
 use mork_test_support::wall::{HangGuard, report};
 use mork_test_support::{
-    CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, name_groups, thread_allocations,
+    CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
+    thread_allocations,
 };
 use support::{Player, ScriptedClient, start_server, start_server_of, start_server_with, wait_for};
 
@@ -845,15 +847,34 @@ fn a_session_ended_while_an_answer_waits_to_be_sent_leaves_the_answer_buffer_to_
     let address = server.local_addr();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime for the raw clients");
     let wants = || (0..4).map(|x| ChunkPos::new(x, 0, 0));
+    let capacity = support::server_content().capacity;
+    let idle = group_live_bytes(Group::Network);
+    let owned = owned_threads_allocations();
     let stalled = runtime.block_on(join_and_stall(address, &Player::new().key(), STALLED_WINDOW, wants()));
-    let stalled = stalled.expect("joined");
+    let mut stalled = stalled.expect("joined");
     wait_for("the server to be blocked", || stalled.blocks_the_server(), |blocked| *blocked);
+    let before_credit = server.stats();
+    runtime.block_on(stalled.check_credit(capacity.datagram_receive_bytes)).expect("the input stream");
+    let received = before_credit.link.bytes_received + u64::from(capacity.datagram_receive_bytes);
+    let running = wait_for(
+        "the queue's worth of traffic and another tick",
+        || server.stats(),
+        |stats| stats.link.bytes_received > received && stats.ticks > before_credit.ticks,
+    );
+    assert_eq!(running.seats_taken, 1);
+    assert_eq!(owned_threads_allocations(), owned, "the sim or generation allocated under backpressure");
     runtime.block_on(stalled.breach_the_input_stream()).expect("breached");
     wait_for(
         "the seat to be free",
         || server.stats(),
         |stats| stats.sessions_ended_lost == 1 && stats.seats_taken == 0,
     );
+
+    // Nextest gives this scenario a process. Include handshake, blocked answers and teardown;
+    // the client runs on separate, uncounted workers. A free is charged where it happens.
+    let peak = group_peak_bytes(Group::Network) - idle;
+    report("allocation.stalled.network_peak_rise", peak, "bytes");
+    assert!(peak > 0 && peak < i64::from(capacity.network_peak_bytes), "network peak rise {peak}");
 
     let before = owned_threads_allocations();
     let wanted = server.stats().chunks_served + wants().count() as u64;

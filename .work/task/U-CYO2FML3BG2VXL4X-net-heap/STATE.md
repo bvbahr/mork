@@ -7,21 +7,21 @@ owner:
 created: 2026-12-12
 success_criteria:
   - The listener rejects connections past the content's player capacity, with a test
-  - Quinn's stream windows, datagram buffers and connection limits come from content and bound the network heap per connection; a test drives a hostile client (many streams, oversized or flooding datagrams) and the server's network heap stays within the content's bound
+  - Quinn's stream windows, datagram buffers and connection limits come from content; a hostile-client test asserts the enforced limits hold and the measured peak network heap stays under a regression threshold from content, not a hard heap ceiling
   - The bound and its measure (per B-HFQL4VYHNZAJF3MU) are recorded; mise run check, the suite and CI pass
 ---
 
 # task/net-heap
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Limit the transport resources a client can hold outside the server block. Catch unexpected growth in the network workers' heap without pretending Quinn's public knobs can enforce a byte quota.
 
 ## Scope
-In: TODO
-Out: TODO
+In: listener admission, Quinn transport settings, a client-visible refusal, and a one-connection high-water check in the stalled-answer scenario.
+Out: changing transport, a hard heap quota, the full owner-attribution rework in B-HFQL4VYHNZAJF3MU, and changes to existing budgets.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+D-PSG42SGCEEZ762OS and D-NQZOY45L24TQMRQ7 still apply. The model counts handshakes and serving tasks through session exit. Closed connections draining inside Quinn are not live sessions. The join gate remains separate.
 
 ### Origin
 Promoted from backlog: B-7YKVF46JR7RUJEPJ Bound tokio's and quinn's heap from content
@@ -37,20 +37,25 @@ perf. Before slice 13: the listener rejects connections past the player capacity
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Dispatch CI on task/net-heap and record the result for review.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- `server/tests/scenarios/handshake.rs` checks that the extra connection gets `ServerFull` before another session starts, both during a pending join and during play, and the next join after release succeeds. `cache.rs` checks that fetching counts against connections but not seats (renamed in the ledger, no new server). `scripts/client-test.sh` checks both logs. `core/src/content/server.rs` checks content limits; `core/src/net/tls.rs` applies them, including the pending-attempt limits.
+- `content/local/server.ts` sizes credit against D-CBCY4M2MH23FPM7A: four seconds at 64 kbit/s per incoming stream, a quarter second at 8 Mbit/s for sending, two seconds at 256 kbit/s for outbound datagrams. The client sends no datagrams in ordinary play. One stream of each kind is a protocol constraint.
+- `server/tests/allocation.rs` checks the stalled session in its own nextest process. The figure is the lifetime high water of group Network minus the live reading before the only handshake, through session loss and before reuse. Group counts update on every allocation; realloc changes the group's total once. This includes mork running there, charges frees where they run, and excludes startup work on the calling thread. It is not ownership attribution or a count of all Quinn allocations.
+- [Eight calibration readings](http://10.11.1.21:8765/_/s/sba55btvl2): 49,518–49,563 bytes. `capacity.network_peak_bytes` = 131,072 bytes, the next power of two above twice that maximum, to allow for platform and scheduling differences. Both scenarios passed 8/8 iterations. `Unread::check_credit` polls 32 excess requests of each stream kind, checks local rejection of an oversized send, then sends three legal frames together exceeding the queue. Sim ticks continue and sim and generation allocations stay flat. This is a bounded loopback exercise, not a sustained flood or a raw oversized packet on the wire.
+
+- Local `mise run check` → `mise run test`, serial: passed. Nextest 941 passed, 10 skipped; Linux and ASan client checks both saw the refusal, all other suite steps passed (unmeasured run).
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
+- [ ] backlog: **owner, perf** — decide whether to patch or replace the channel or change transport for a hard limit. Quinn 0.11.12 `quinn/src/endpoint.rs:614,827` queues endpoint-to-connection events on an unbounded channel before flow control. Its public settings cannot enforce a hard heap ceiling. Account for draining connections too.
+- [ ] learning: an immediate trust answer can race the probe's close at capacity (first suite's `crowd`). Reuse its endpoint and retry a refused post-trust connect once after drain, never a normal refusal. Quinn also charges the in-memory frame record against datagram credit, not just wire overhead (`quinn-proto` 0.11.19 `DatagramState::received`).
+- [ ] backlog: perf — assess pooled outgoing Bytes separately if the copy in `server/src/session.rs` matters; it is not needed to enforce the queue limits and a pool must outlive Quinn's references without stalling the sim.
+- perf: bounded admission and transport credit; the allocation scenario measures worker-group peak, not ownership (B-HFQL4VYHNZAJF3MU). No change to send copies or pooling; receive allocations and per-send copies remain.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 Lead accepted an enforced transport limit plus a measured peak threshold in place of a hard ceiling. Applied content limits, pre-handshake refusal and test accounting.
+- 2026-12-12 First suite exposed a trust-probe race, a cache test expecting three connections with two places and datagram record overhead. Corrected those and the scripted client's expectation. Focused crowd, lossy link, cache, refusal and allocation scenarios passed. `mise run check` and the full local suite passed in sequence.

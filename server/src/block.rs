@@ -55,7 +55,9 @@ pub(crate) struct Shared {
     /// A place for each gate: a join that waits for one is not declined for want of a seat, since
     /// the gates are not seats.
     pub(crate) joining: Semaphore,
-    /// A place for each connection between the announcement and its admission
+    /// A place from before the handshake until the serving task ends, including stalled joins.
+    pub(crate) connections: Semaphore,
+    /// A place for each connection between arrival and admission
     /// (`capacity.joins_in_flight`): the server accepts a connection only once it holds one.
     pub(crate) in_flight: Semaphore,
     /// The shared content's payload, as `SharedContent::load` read it at start, which every
@@ -84,6 +86,7 @@ impl Shared {
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
+            connections: Semaphore::new(capacity.players as usize),
             in_flight: Semaphore::new(capacity.joins_in_flight as usize),
             payload,
             mob_spawns: MobSpawns::new(capacity.mob_room(), spawns),
