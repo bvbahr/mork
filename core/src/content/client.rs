@@ -2,8 +2,8 @@ use serde::Deserialize;
 
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
-    MAX_THREADS, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting, held_key,
-    key_code, reach_chunks, validate_entry_key, validate_player_text, within,
+    MAX_THREADS, MorkHeldKey, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting,
+    held_key, key_code, reach_chunks, validate_entry_key, validate_player_text, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
@@ -301,9 +301,9 @@ impl ControlsContent {
         key_code(&self.devtools_key).expect("the content check named only keys")
     }
 
-    /// Every key is a key, none does two things and none is one the client holds for the walk or the
-    /// pointer (`HELD_KEYS`): a key the client takes for the debug text, a profile or the devtools
-    /// reaches nothing else.
+    /// Every key is a key, none of these controls shares one and none is one the client holds for the
+    /// walk or the pointer (`HELD_KEYS`): no two bindings that can act at the same time share a key
+    /// (D-UHPSJ722ZYLIDYK3). A devtools tool's key is the exception, judged by `DevtoolsContent`.
     fn validate_keys(&self) -> Result<(), String> {
         let keys = &self.kit_slot_keys;
         between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
@@ -538,6 +538,10 @@ impl DevtoolMechanism {
     }
 }
 
+/// The name of the key that frees the pointer, which the client holds (`MorkHeldKey::Escape`) though
+/// content cannot name it: a devtools tool naming it is refused as the pointer's.
+const ESCAPE: &str = "Escape";
+
 /// A tool of the devtools panel.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -570,13 +574,15 @@ pub struct DevtoolsContent {
 impl DevtoolsContent {
     fn validate(&self, controls: &ControlsContent) -> Result<(), String> {
         between("the tools of devtools.tools", self.tools.len(), 0, MAX_DEVTOOLS)?;
-        // Keys the client takes before or alongside the open panel: a tool bound to one would never
-        // be reached, or would fight the key that opens and closes the panel. Play's keys (the
-        // walk, the kit) may overlap, as a tool's key is live only while the panel holds the input.
-        let taken = [
-            ("controls.devtools_key", &controls.devtools_key),
-            ("controls.debug_text_key", &controls.debug_text_key),
-            ("controls.profile_key", &controls.profile_key),
+        // The reserved keys (D-UHPSJ722ZYLIDYK3): the client takes them before or alongside the open
+        // panel, or another tool has them, so a tool bound to one would never be reached or would
+        // fight it. Play's keys (the walk, the kit) are not reserved: a tool's key is live only while
+        // the open panel takes the press.
+        let mut reserved = vec![
+            ("controls.devtools_key's".to_owned(), controls.devtools_key.as_str()),
+            ("controls.debug_text_key's".to_owned(), controls.debug_text_key.as_str()),
+            ("controls.profile_key's".to_owned(), controls.profile_key.as_str()),
+            (MorkHeldKey::Escape.holder().to_owned(), ESCAPE),
         ];
         for (at, tool) in self.tools.iter().enumerate() {
             let id = &tool.id;
@@ -591,15 +597,14 @@ impl DevtoolsContent {
                 return Err(format!("devtools.tools[{at}].id {id:?} is devtools.tools[{earlier}]'s already"));
             }
             validate_player_text(&format!("devtools.tools[{at}].words"), &tool.words)?;
+            // Escape is no key content names, yet a tool naming it is told whose it is.
+            if let Some((holder, _)) = reserved.iter().find(|(_, name)| *name == tool.key) {
+                return Err(format!("devtools.tools[{at}].key {:?} is {holder} already", tool.key));
+            }
             if key_code(&tool.key).is_none() {
                 return Err(format!("devtools.tools[{at}].key {:?} is no key: a key is {KEY_NAMES}", tool.key));
             }
-            if let Some((control, _)) = taken.iter().find(|(_, name)| **name == tool.key) {
-                return Err(format!("devtools.tools[{at}].key {:?} is {control}'s already", tool.key));
-            }
-            if let Some(earlier) = self.tools[..at].iter().position(|earlier| earlier.key == tool.key) {
-                return Err(format!("devtools.tools[{at}].key {:?} is devtools.tools[{earlier}]'s already", tool.key));
-            }
+            reserved.push((format!("devtools.tools[{at}]'s"), &tool.key));
         }
         Ok(())
     }
@@ -964,13 +969,18 @@ mod tests {
         for key in ["W", "A", "S", "D", "1", "9", "F", "F1"] {
             assert_eq!(listed(vec![tool("a", key)]), Ok(()), "{key} may bind a devtool");
         }
-        for bad in ["", "f", "F13", "Space", "Escape"] {
+        for bad in ["", "f", "F13", "Space"] {
             assert_eq!(
                 listed(vec![tool("a", bad)]),
                 Err(format!("devtools.tools[0].key {bad:?} is no key: a key is {KEY_NAMES}")),
                 "{bad:?} is refused"
             );
         }
+        // The reserved keys, each refused with its own holder in the message (D-UHPSJ722ZYLIDYK3).
+        assert_eq!(
+            listed(vec![tool("a", "Escape")]),
+            Err("devtools.tools[0].key \"Escape\" is the pointer's already".into())
+        );
         assert_eq!(
             listed(vec![tool("a", "F12")]),
             Err("devtools.tools[0].key \"F12\" is controls.devtools_key's already".into())

@@ -137,11 +137,11 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
        - The hunter closed on the nearest player: the daylight control.
      - The tick CPU of `stand8` and `hunt` each comes from `busy_cpu.since`, as the other measured phases do.
      - **The desk phase.** The measured `desk` phase lays the search fixture through the desk, paced as `fill` paces, at a column away from the crowd (DESIGN, The fixture). The running server has no bulk path, so this is some 6,750 edits for a 1.8 m box, at least 9.4 s of setup, which is not counted in the figures. Then it runs rounds of stress shapes, their requests made together as `fill` makes them:
-       - 24 spawns that fail at the fixture;
-       - 12 failing spawns together with 12 fresh-chunk edits;
-       - beside the existing 24 fresh-chunk edits.
+       - as many failing spawns at the fixture as the desk's budget holds at the spawn's weight;
+       - those spawns together with the fresh-chunk edits the budget has left;
+       - beside the existing budget's worth of fresh-chunk edits.
        - Each round checks every reply (no place, or the edit's), and the search tally of one spawn, so that the searches measured are the fixture's.
-       - It reports each shape's CPU per request and that times 24 (`desk.cpu_per_failed_spawn`, `desk.spawn_fail.full_tick.cpu`, `desk.spawn_edit_mix.full_tick.cpu`), apart from the existing per-edit figure. These are named stress shapes, not a bound (DESIGN, What is measured).
+       - It reports each shape's CPU per request and a tick of the shape (`desk.cpu_per_failed_spawn`, `desk.spawn_fail.full_tick.cpu`, `desk.spawn_edit_mix.full_tick.cpu`), apart from the existing per-edit figure. These are named stress shapes, not a bound (DESIGN, What is measured).
      - `server/tests/allocation.rs` asserts that ticks with a hunting mob allocate nothing.
      - A `capi` test of `remotes`: a told actor of a mob kind is spawned as a `Figure::Mob` and takes its walk gait while it moves.
   8. **Play.**

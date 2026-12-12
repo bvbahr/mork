@@ -25,7 +25,7 @@ Steps 1–3 merged on main (`5dd55a9c`): `core/src/world/perception.rs`, `core/s
 Static allocation (D-PSG42SGCEEZ762OS): all tables sized from capacities in `Block::allocate` and counted in `heap_bytes` / `block::tests`. No allocation on the tick path. No new server added (`server/tests/servers.txt`).
 
 ## Next
-Lead: amend D-6SOY4R5SXJMLFWWL on main; owner to judge that the measured weight is 23, not about 7 (a spawn takes a tick of the desk). Then join-split's rerun and zombie_1 on the demo server.
+The records are amended; merge; then join-split's rerun (U-SIZEWKKV65V2NFZN) and zombie_1 on the demo server.
 
 ## Evidence
 - Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, all suites green.
@@ -59,8 +59,8 @@ Lead: amend D-6SOY4R5SXJMLFWWL on main; owner to judge that the measured weight 
 - [ ] perf: tick cost of the hunt is bounded by the kept world light (one flood per target per world change or move, not per tick); the desk's spawn shapes are bounded by weighting a spawn in the desk cap (owner: weight): at weight 23 on the reference machine a tick of one failed spawn (4.4 to 4.9 ms) plus one edit takes about 5 ms and the desk phase's tick p95 is 5951 us against 8000 (the earlier 1.327 ms per spawn and 31.861 ms per tick of 24 are superseded)
 - [ ] backlog: a moving target floods on every new voxel; stagger perception or cache across neighbouring voxels if the measured run shows a moving crowd's hunt near the budget
 - [ ] learning: in single-threaded `Sim` unit tests that move actors across chunk boundaries, every `run_tick` must drain `shared.jobs` into `shared.loads.build`, otherwise `take_in` blocks forever on `loads.wait_built` when a load falls due `load_ticks` later with no generation thread running.
-- [ ] decision: amend D-6SOY4R5SXJMLFWWL: the desk's cap is a budget in edits (desk_requests_per_tick, 24); every request weighs 1 except a mob spawn, which weighs content desk_spawn_weight, validated 1..=budget; FIFO, one try-lock, one place per caller, stop at the first request that does not fit. The base weight is 23, not the owner's about 7 (which failed world.tick on rob1 at 14946 us): a failed spawn costs 4.4-4.9 ms against an edit's 0.195 ms there, the ratio giving candidates and the admitted shapes (one spawn plus one edit, about 5 ms) judged against world.tick; 24 spawns take 24 ticks. The weight is fixture-specific: remeasure when the search, fixture, edit cost or machine changes. The stress shapes are measured, not a guarantee that no tick can overrun.
-- [ ] decision: the zombie slice's `DESIGN.md:27-40` and `PLAN.md:140-144` (24 failed spawns, 12+12 mixed, times 24) are updated with D-6SOY4R5SXJMLFWWL; the lead's edit, on main.
+- [x] decision: amend D-6SOY4R5SXJMLFWWL: the desk's cap is a budget in edits (desk_requests_per_tick, 24); every request weighs 1 except a mob spawn, which weighs content desk_spawn_weight, validated 1..=budget; FIFO, one try-lock, one place per caller, stop at the first request that does not fit. The base weight is 23, not the owner's about 7 (which failed world.tick on rob1 at 14946 us): a failed spawn costs 4.4-4.9 ms against an edit's 0.195 ms there, the ratio giving candidates and the admitted shapes (one spawn plus one edit, about 5 ms) judged against world.tick; 24 spawns take 24 ticks. The weight is fixture-specific: remeasure when the search, fixture, edit cost or machine changes. The stress shapes are measured, not a guarantee that no tick can overrun.
+- [x] decision: the zombie slice's `DESIGN.md:27-40` and `PLAN.md:140-144` (24 failed spawns, 12+12 mixed, times 24) are updated with D-6SOY4R5SXJMLFWWL; the lead's edit, on main.
 
 ## Log
 - 2026-12-12 initialized
