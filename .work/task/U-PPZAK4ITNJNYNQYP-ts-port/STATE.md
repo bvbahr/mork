@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-JR35TPL2BSYVAEPD
 owner:
   - BR
@@ -90,6 +90,7 @@ Handed back to the lead: CI on linux and windows, and a check on a quiet host (t
 - Re-review fixes: `clipEntries` is typed `Iterator<[string[], Clip], undefined>`, so `rolePath`'s result is
   checked; `nodeAt` returns a `ClipNode` (a `Clip` or a `ClipGroup`), and `clipAt` narrows it to a clip, throwing
   for a group. The fixtures regenerated after it differ from the base's only in `manifest.json`'s `generator` hash.
+- CI 48930608354 on 5bca51f9 (main b712a76b merged in) passed on linux and windows; its linux check took 53 s of 60, and its suite 164 s against the 151 s the measuring host holds it to (not judged on CI; main's last merge CI read 134 s), 922 tests.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -103,3 +104,5 @@ Handed back to the lead: CI on linux and windows, and a check on a quiet host (t
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 review 6 answered: typed trial overlays and the fixtures' skelly imports, main merged and its content carried
+- 2026-12-12 CI passed (48930608354, after an apt 403 rerun); finalize
+- 2026-12-12 phase execute → finalize
