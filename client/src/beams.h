@@ -105,8 +105,9 @@ typedef struct BeamUniforms {
     "    uint block = uint(in_block.x + BEAM_BLOCKS * (in_block.z + BEAM_BLOCKS * in_block.y));\n"                     \
     "    if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {\n"                                                     \
     "      ivec3 within = at - in_block * BEAM_BLOCK;\n"                                                               \
-    "      uint bit = block * uint(BEAM_BLOCK * BEAM_BLOCK * BEAM_BLOCK)\n"                                            \
-    "               + uint(within.x + BEAM_BLOCK * (within.z + BEAM_BLOCK * within.y));\n"                             \
+    "      uint sub = uint((within.x >> 1) + 2 * ((within.z >> 1) + 2 * (within.y >> 1)));\n"                          \
+    "      uint vox = uint((within.x & 1) + 2 * ((within.z & 1) + 2 * (within.y & 1)));\n"                             \
+    "      uint bit = block * uint(BEAM_BLOCK * BEAM_BLOCK * BEAM_BLOCK) + sub * 8u + vox;\n"                          \
     "      if (beam_bit(base * 32u + bit)) {\n"                                                                        \
     "        return false;\n"                                                                                          \
     "      }\n"                                                                                                        \

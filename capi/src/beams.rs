@@ -17,8 +17,9 @@ pub const MORK_BEAM_BOX_WORDS: u32 = 18812;
 /// The box's side in voxels, and how far it reaches from its centre voxel on each axis.
 pub const MORK_BEAM_BOX_SIDE: u32 = 84;
 pub const MORK_BEAM_REACH: u32 = 41;
-/// The edge of a block of the coarse level, in voxels, and the box's side in blocks. A block's
-/// bits are together, blocks x fastest, then z, then y, and so the voxels within a block.
+/// The edge of a block of the coarse level, in voxels, and the box's side in blocks. A 4-voxel
+/// block's 64 bits are held as eight 2-voxel sub-blocks of one byte each (blocks x fastest, then
+/// z, then y; sub-blocks and voxels within them likewise).
 pub const MORK_BEAM_BLOCK: u32 = 4;
 pub const MORK_BEAM_BLOCKS_A_SIDE: u32 = 21;
 /// Where the coarse level starts among the box's words: a bit a block, set where any of its voxels

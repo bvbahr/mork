@@ -250,6 +250,57 @@ fn a_tie_at_a_blocks_corner_is_stepped_as_the_world_walk_steps_it() {
     assert!(lighted.light_at(point, |v| v == VoxelPos::new(3, 2, 0)) > 0, "and passes the voxel x-first enters");
 }
 
+/// An occupied 4-voxel block whose 2-voxel sub-block along the walk is empty is crossed by the
+/// 2-voxel middle level, and a diagonal tie leaving that sub-block takes the highest axis first.
+#[test]
+fn a_tie_at_a_sub_blocks_corner_inside_an_occupied_block_matches_the_world_walk() {
+    let centre = VoxelPos::new(0, 0, 0);
+    let mut words = vec![0; BEAM_BOX_WORDS];
+    let open = [NO_TOP; AREA];
+    let writer = OpacityBoxWriter::begin(&mut words, centre, [&open; BEAM_BOX_COLUMNS]);
+    let origin = beam_box_origin(centre);
+    let mut set = |v: VoxelPos| {
+        let at = voxel_bit(
+            usize::try_from(v.x - origin.x).expect("in the box"),
+            usize::try_from(v.y - origin.y).expect("in the box"),
+            usize::try_from(v.z - origin.z).expect("in the box"),
+        );
+        writer.words[at / 32] |= 1 << (at % 32);
+    };
+    // `centre` is at box (41, 41, 41) in 4-block (10, 10, 10) [40..44)^3, 2-sub-block [40..42)^3.
+    // Put an opaque voxel in another 2-sub-block of the same 4-block so the 4-block is occupied
+    // while the eye's 2-sub-block stays empty, and put a tied blocker at the y-first exit of that
+    // 2-sub-block: voxel (0, 1, 0) -> box (41, 42, 41).
+    let sibling = VoxelPos::new(2, 0, 2);
+    let tied = VoxelPos::new(0, 1, 0);
+    set(sibling);
+    set(tied);
+    writer.finish();
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.block_opaque([BEAM_REACH / BEAM_BLOCK; 3]), "the eye's 4-block is occupied");
+    assert_eq!(held.sub_bits([BEAM_REACH; 3]), 0, "the eye's 2-sub-block is empty");
+    let eye = MorkPosition { chunk: [0, 0, 0], offset: [0.25; 3] };
+    let quarter = u16::try_from(crate::movement::YAW_STEPS / 4).expect("a yaw");
+    let lighted = Beam::new(WIDEST, MAX_LIGHT_LEVEL, &eye, quarter, 0);
+    let point = [5.5, 5.5, 0.5];
+    let opaque = |v: VoxelPos| v == sibling || v == tied;
+    assert_eq!(lighted.light_at(point, opaque), 0, "the world's walk enters the y-first exit");
+    assert_eq!(held.light_at(&lighted, point), 0);
+    // Without the y-first blocker, the walk crosses the empty 2-sub-block and stays clear.
+    let mut words_clear = vec![0; BEAM_BOX_WORDS];
+    let w2 = OpacityBoxWriter::begin(&mut words_clear, centre, [&open; BEAM_BOX_COLUMNS]);
+    let at = voxel_bit(
+        usize::try_from(sibling.x - origin.x).expect("in the box"),
+        usize::try_from(sibling.y - origin.y).expect("in the box"),
+        usize::try_from(sibling.z - origin.z).expect("in the box"),
+    );
+    w2.words[at / 32] |= 1 << (at % 32);
+    w2.finish();
+    let held_clear = OpacityBox { words: &words_clear, centre };
+    assert_eq!(held_clear.light_at(&lighted, point), lighted.light_at(point, |v| v == sibling));
+    assert!(held_clear.light_at(&lighted, point) > 0);
+}
+
 #[test]
 fn line_of_sight_clear_agrees_with_beam_light_at_on_cases_ends_and_ties() {
     // Wall and face cases.

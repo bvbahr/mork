@@ -193,8 +193,10 @@ pub const BEAM_BOX_SIDE: usize = (2 * BEAM_REACH + 1).next_multiple_of(BEAM_BLOC
 /// The box's side in blocks.
 pub const BEAM_BLOCKS_A_SIDE: usize = BEAM_BOX_SIDE / BEAM_BLOCK;
 const BLOCK_VOXELS: usize = BEAM_BLOCK.pow(3);
-/// The words of the box's voxel bits: a block's bits together, blocks x fastest, then z, then y,
-/// and so voxels within a block.
+/// The words of the box's voxel bits: a 4-voxel block's 64 bits together as eight 2-voxel
+/// sub-blocks of one byte each (blocks x fastest, then z, then y; sub-blocks and voxels within
+/// them likewise), so a single word read gives both a 2-voxel sub-block's occupancy and the
+/// voxel's bit.
 pub const BEAM_VOXEL_WORDS: usize = BEAM_BLOCKS_A_SIDE.pow(3) * BLOCK_VOXELS / 32;
 /// The words of the coarse level, after the voxel bits: a bit a block, set where any of its voxels
 /// is opaque.
@@ -226,11 +228,14 @@ pub const fn beam_box_chunk_offset(n: usize) -> [usize; 3] {
     [n % side, n / (side * side), n / side % side]
 }
 
-/// The bit of the box's voxel `x`, `y`, `z`.
+/// The bit of the box's voxel `x`, `y`, `z`: eight 2-voxel sub-blocks of one byte each inside
+/// each 4-voxel block.
 const fn voxel_bit(x: usize, y: usize, z: usize) -> usize {
     let block = block_index(x / BEAM_BLOCK, y / BEAM_BLOCK, z / BEAM_BLOCK);
-    let (x, y, z) = (x % BEAM_BLOCK, y % BEAM_BLOCK, z % BEAM_BLOCK);
-    block * BLOCK_VOXELS + x + BEAM_BLOCK * (z + BEAM_BLOCK * y)
+    let (bx, by, bz) = (x % BEAM_BLOCK, y % BEAM_BLOCK, z % BEAM_BLOCK);
+    let sub = (bx >> 1) + 2 * ((bz >> 1) + 2 * (by >> 1));
+    let vox = (bx & 1) + 2 * ((bz & 1) + 2 * (by & 1));
+    block * BLOCK_VOXELS + sub * 8 + vox
 }
 
 const fn block_index(x: usize, y: usize, z: usize) -> usize {
@@ -322,6 +327,7 @@ pub struct OpacityBox<'a> {
 
 impl OpacityBox<'_> {
     /// The box's voxel `x`, `y`, `z`, from its lowest.
+    #[cfg(test)]
     fn opaque(&self, at: [usize; 3]) -> bool {
         bit(self.words, voxel_bit(at[0], at[1], at[2]))
     }
@@ -330,14 +336,22 @@ impl OpacityBox<'_> {
         bit(&self.words[BEAM_VOXEL_WORDS..], block_index(block[0], block[1], block[2]))
     }
 
+    /// The eight voxel bits of the 2-voxel sub-block holding `at`.
+    fn sub_bits(&self, at: [usize; 3]) -> u32 {
+        let block = block_index(at[0] / BEAM_BLOCK, at[1] / BEAM_BLOCK, at[2] / BEAM_BLOCK);
+        let word = self.words[block * 2 + ((at[1] >> 1) & 1)];
+        let byte = ((at[0] >> 1) & 1) | (at[2] & 2);
+        (word >> (byte * 8)) & 0xff
+    }
+
     /// `Beam::light_at` from the box: the same for an eye in the box's centre voxel, with a cone
     /// no longer than `MAX_CONE_RANGE_M`.
     pub fn light_at(&self, beam: &Beam, point: [f32; 3]) -> u8 {
         beam.lit(point, |walk| self.walk(beam.frame, walk))
     }
 
-    /// Whether the walk is clear, crossing a block with no opaque voxel in one move: to the voxel
-    /// where it leaves the block, found by the walk's own rule.
+    /// Whether the walk is clear, crossing a clear 4-voxel block or 2-voxel sub-block in one move:
+    /// to the voxel where it leaves the cell, found by the walk's own rule.
     #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // a box is a few dozen voxels
     fn walk(&self, frame: ChunkPos, mut walk: Walk) -> bool {
         let origin = beam_box_origin(self.centre);
@@ -347,23 +361,31 @@ impl OpacityBox<'_> {
             let at: [i32; 3] = std::array::from_fn(|axis| walk.voxel[axis] + shift[axis]);
             assert!(at.iter().all(|&at| (0..BEAM_BOX_SIDE as i32).contains(&at)), "the walk stays in its box");
             let in_block = at.map(|at| at / block);
-            if self.block_opaque(in_block.map(|at| at as usize)) {
-                if self.opaque(at.map(|at| at as usize)) {
-                    return false;
+            let cell = if self.block_opaque(in_block.map(|at| at as usize)) {
+                let sub = self.sub_bits(at.map(|at| at as usize));
+                if sub == 0 {
+                    2
+                } else {
+                    let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
+                    if (sub >> vox) & 1 != 0 {
+                        return false;
+                    }
+                    1
                 }
+            } else {
+                block
+            };
+            if cell == 1 {
                 let Some(axis) = walk.next() else { return true };
                 walk.step(axis);
                 continue;
             }
-            // The steps on each axis to its first voxel past the block, and when the last is taken;
-            // an axis with fewer steps left stays in the block.
+            let mask = cell - 1;
+            // The steps on each axis to its first voxel past the cell, and when the last is taken;
+            // an axis with fewer steps left stays in the cell.
             let leaving = (0..3)
                 .filter_map(|axis| {
-                    let to = if walk.sign[axis] > 0 {
-                        (in_block[axis] + 1) * block - at[axis]
-                    } else {
-                        at[axis] - in_block[axis] * block + 1
-                    };
+                    let to = if walk.sign[axis] > 0 { cell - (at[axis] & mask) } else { (at[axis] & mask) + 1 };
                     (walk.sign[axis] != 0 && to <= walk.left[axis])
                         .then(|| (walk.time(axis, walk.voxel[axis] + (to - 1) * walk.sign[axis]), axis, to))
                 })
