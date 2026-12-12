@@ -269,7 +269,7 @@ pub enum MorkResult {
     QueueFull = 4,
     /// A core is already live in this process; shut it down first.
     AlreadyLive = 5,
-    /// The core could not start its runtime.
+    /// The core could not start its runtime or its workers.
     StartFailed = 6,
     /// A content folder could not be read or holds a value that cannot run.
     BadContent = 7,
@@ -813,7 +813,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         .thread_name(NET_THREADS)
         .enable_all()
         .build()
-        .map_err(|_| MorkResult::StartFailed)?;
+        .map_err(|error| CallError { result: MorkResult::StartFailed, why: format!("starting network: {error}") })?;
     clock::start();
     let link = Arc::new(LinkCounters::default());
     let handle = runtime.handle().clone();
@@ -827,16 +827,25 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         block.write_bytes(0, needed);
         addr_of_mut!((*at).shared).write(Shared::new());
         addr_of_mut!((*at).pool).write(Pool::new());
+        let shared: &'static Shared = &*addr_of!((*at).shared);
+        let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
+        let pool: &'static Pool = &*pool_at.as_ptr();
+        let workers = match workers::start(config.worker_threads, pool, &shared.inbox) {
+            Ok(workers) => workers,
+            Err(error) => {
+                // Only these fields are live. All started workers have joined and the network task
+                // has not started, so neither field is borrowed when the client gets the block back.
+                std::ptr::drop_in_place(pool_at.as_ptr());
+                std::ptr::drop_in_place(addr_of_mut!((*at).shared));
+                return Err(CallError { result: MorkResult::StartFailed, why: format!("starting worker: {error}") });
+            }
+        };
         // The block is aligned to `BLOCK_ALIGNMENT`, and so is `ROWS_AT`, which a row's alignment divides.
         #[allow(clippy::cast_ptr_alignment)]
         let rows_at = block.add(ROWS_AT).cast::<FrameRow>();
         let rows = std::slice::from_raw_parts(rows_at, config.profiling.frames_kept as usize);
         Timings::init_in_place(addr_of_mut!((*at).timings), rows);
         let timings: &'static Timings = &*addr_of!((*at).timings);
-        let shared: &'static Shared = &*addr_of!((*at).shared);
-        let pool_at = NonNull::new_unchecked(addr_of_mut!((*at).pool));
-        let pool: &'static Pool = &*pool_at.as_ptr();
-        let workers = (0..config.worker_threads).map(|index| workers::spawn(index, pool, &shared.inbox)).collect();
         let check = (config.check_pixels > 0).then(|| {
             let at = check_at(config);
             let arena = Arena::fill(block.add(at), needed - at).expect("the block and its places are aligned");
@@ -931,11 +940,7 @@ impl CoreApi {
         self.end_session_and_wait();
         // The content block is the client's again once shutdown returns.
         self.actors = Actors::new(self.actors.easing());
-        self.pool.stop();
-        for worker in std::mem::take(&mut self.workers) {
-            // A worker that panicked has already aborted the process.
-            let _ = worker.join();
-        }
+        workers::stop_and_join(self.pool, std::mem::take(&mut self.workers));
         // SAFETY: the pool lives in the process block, which is freed without running drops, so
         // its heap parts are released here. The workers are joined and the session is over, so
         // nothing uses the pool again; `runtime` being taken below guards a second shutdown.

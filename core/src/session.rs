@@ -21,8 +21,8 @@
 //! Who touches what, which is the whole synchronisation story:
 //! - A task's record (a chunk slot, a column record, a mesh slot, a light slot or a cone job's) is the API thread's while
 //!   Free or delivered, and one worker's from Queued until it publishes a terminal state with a
-//!   release store. The API thread may say meanwhile that it no longer wants the task done,
-//!   which a worker that has not begun it heeds.
+//!   release store. The API thread may ask the worker to skip the task, but the worker may
+//!   already have checked for cancellation and finish normally.
 //! - Its output (a payload, the tops, the pages a mesh took) is plain memory: a worker writes it
 //!   before that store; the client reads it only after the pump that delivered the completion,
 //!   which took it from the completion queue's lock.
@@ -409,8 +409,7 @@ struct Ticket {
     state: AtomicU32,
     handoff: AtomicU32,
     requested_ns: AtomicU64,
-    /// Raised by the API thread when what the task is for was let go: a worker that has not
-    /// begun it finishes it as cancelled.
+    /// Asks the worker to skip a task the API thread no longer needs.
     cancel: AtomicU32,
 }
 
@@ -497,7 +496,7 @@ pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
 
 #[repr(C, align(64))]
 pub struct Session {
-    /// Raised when the session ends: every task in flight finishes as cancelled.
+    /// Asks workers to skip work when the session ends.
     cancel_all: AtomicU32,
     base: *mut u8,
     slots: u32,
@@ -833,9 +832,11 @@ impl Session {
     /// The worker side, for a task a worker has taken from the queue.
     ///
     /// # Safety
-    /// Only a worker holding the task's job may use it, and the session must outlive it.
-    pub unsafe fn worker_side(&self) -> WorkerSide<'_> {
-        WorkerSide { session: self }
+    /// Only the worker holding this job may make its handle, once, and the session must outlive it.
+    pub unsafe fn worker_side(&self, task: Task) -> WorkerSide<'_> {
+        // Writing is progress only. No output may be read until delivery.
+        self.ticket(task).state.store(SlotState::Writing as u32, Relaxed);
+        WorkerSide { session: self, task }
     }
 }
 
@@ -883,9 +884,8 @@ impl ApiSide {
         ticket.cancel.store(0, Relaxed);
         ticket.requested_ns.store(now_ns, Relaxed);
         ticket.handoff.store(Handoff::Requested as u32, Relaxed);
-        // The queue's lock orders the fields for the worker; the release makes the state what a
-        // reader of the view sees.
-        ticket.state.store(SlotState::Queued as u32, Release);
+        // Only the API thread reads Queued or Free. The jobs lock hands the inputs to the worker.
+        ticket.state.store(SlotState::Queued as u32, Relaxed);
         true
     }
 
@@ -980,18 +980,18 @@ impl ApiSide {
     pub fn unrequest(&self, task: Task) {
         let ticket = self.ticket(task);
         ticket.handoff.store(Handoff::Free as u32, Relaxed);
-        ticket.state.store(SlotState::Free as u32, Release);
+        ticket.state.store(SlotState::Free as u32, Relaxed);
     }
 
-    /// Cancels every task in flight, for the end of the session.
+    /// Requests cancellation of all outstanding tasks at session end.
     pub fn cancel_all(&self) {
-        self.cancel_all.store(1, Release);
+        self.cancel_all.store(1, Relaxed);
     }
 
-    /// Says the task need not be done: what it was for was let go. Its completion still comes,
-    /// as cancelled if no worker had begun it.
+    /// Requests that the worker skip a task no longer needed. Its completion still comes,
+    /// possibly with a normal outcome if the worker missed the request.
     pub fn cancel(&self, task: Task) {
-        self.ticket(task).cancel.store(1, Release);
+        self.ticket(task).cancel.store(1, Relaxed);
     }
 
     /// An arena over the region of the replica's tables, for the one replica of the session to
@@ -1016,7 +1016,7 @@ impl ApiSide {
             return false;
         }
         ticket.handoff.store(Handoff::Free as u32, Relaxed);
-        ticket.state.store(SlotState::Free as u32, Release);
+        ticket.state.store(SlotState::Free as u32, Relaxed);
         true
     }
 
@@ -1133,16 +1133,14 @@ impl Session {
 /// One worker's side of a session: reads the task it was given, writes its output, and finishes it.
 pub struct WorkerSide<'s> {
     session: &'s Session,
+    task: Task,
 }
 
 impl WorkerSide<'_> {
     /// Whether the task need not be done: the session is ending, or what it was for was let go.
-    pub fn is_cancelled(&self, task: Task) -> bool {
-        self.session.cancel_all.load(Acquire) != 0 || self.session.ticket(task).cancel.load(Acquire) != 0
-    }
-
-    pub fn mark_writing(&self, task: Task) {
-        self.session.ticket(task).state.store(SlotState::Writing as u32, Release);
+    pub fn is_cancelled(&self) -> bool {
+        // Neither flag publishes data. A racing job may still run and must still finish.
+        self.session.cancel_all.load(Relaxed) != 0 || self.session.ticket(self.task).cancel.load(Relaxed) != 0
     }
 
     /// The slot's payload, for the worker that owns the slot to write.
@@ -1256,7 +1254,16 @@ impl WorkerSide<'_> {
 
     /// Publishes the task's final state. Nothing of the session may be touched afterwards: the
     /// client may get the block back once the job is accounted.
-    pub fn finish(&self, task: Task, outcome: Outcome) {
+    ///
+    /// ```compile_fail,E0382
+    /// use mork_core::session::{Outcome, WorkerSide};
+    /// fn twice(job: WorkerSide<'_>) {
+    ///     job.finish(Outcome::Cancelled);
+    ///     job.finish(Outcome::Cancelled);
+    /// }
+    /// ```
+    pub fn finish(self, outcome: Outcome) {
+        let task = self.task;
         let state = match outcome {
             Outcome::Ready { hash } | Outcome::Mismatch { hash } => {
                 let Task::Chunk(slot) = task else { unreachable!("only a chunk has a hash") };
@@ -1267,6 +1274,7 @@ impl WorkerSide<'_> {
             Outcome::Failed => SlotState::Failed,
             Outcome::Cancelled => SlotState::Cancelled,
         };
+        // ApiSide::state acquires the terminal state before reading the job's output.
         self.session.ticket(task).state.store(state as u32, Release);
     }
 }
@@ -1376,9 +1384,10 @@ mod tests {
         assert!(api.request_column(3, &column, &[7; AREA], 13));
         assert_eq!(api.column_job(3), column);
         // SAFETY: the test plays the worker that owns the record it requested.
-        let worker = unsafe { api.worker_side() };
+        let worker = unsafe { api.worker_side(Task::Column(3)) };
         // SAFETY: as above.
         assert_eq!(unsafe { worker.column_input(3) }, &[7; AREA]);
+        worker.finish(Outcome::Built);
         let light = LightJob {
             body: Body { low: VoxelPos::new(-3, 4, -5), high: VoxelPos::new(-2, 7, -4) },
             eye: VoxelPos::new(-2, 7, -4),
@@ -1389,12 +1398,15 @@ mod tests {
         };
         assert!(api.request_light(LIGHT_SLOTS - 1, &light, 14));
         assert_eq!(api.light_job(LIGHT_SLOTS - 1), light);
+        // SAFETY: the test alone owns the requested light job.
+        let worker = unsafe { api.worker_side(Task::Light(LIGHT_SLOTS - 1)) };
         worker.set_actor_light(LIGHT_SLOTS - 1, ActorLight { sky: 12, block: 7 });
         assert_eq!(api.actor_light(LIGHT_SLOTS - 1), ActorLight { sky: 12, block: 7 });
         // SAFETY: as above; the job is the test's own.
         unsafe { worker.light_buffer_mut(LIGHT_SLOTS - 1, 1) }.fill(9);
         // SAFETY: the buffer was written above, whole.
         assert_eq!(unsafe { api.light_buffer(LIGHT_SLOTS - 1, 1).add(CARRIED_LIGHT_BYTES - 1).read() }, 9);
+        worker.finish(Outcome::Built);
         let cone = ConeJob {
             centre: VoxelPos::new(-40, 3, 77),
             light: LIGHT_SLOTS - 1,
@@ -1404,8 +1416,11 @@ mod tests {
         };
         assert!(api.request_cone(MAX_CONE_JOBS_OUT - 1, &cone, 15));
         assert_eq!(api.cone_job(MAX_CONE_JOBS_OUT - 1), cone);
+        // SAFETY: the test alone owns the requested cone job and its buffer.
+        let worker = unsafe { api.worker_side(Task::Cone(MAX_CONE_JOBS_OUT - 1)) };
         // SAFETY: as above.
         unsafe { worker.beam_buffer_mut(LIGHT_SLOTS - 1, 1) }.fill(0x0102_0304);
+        worker.finish(Outcome::Built);
         // SAFETY: the buffer was written above, whole.
         assert_eq!(unsafe { api.beam_buffer(LIGHT_SLOTS - 1, 1).add(BEAM_BOX_WORDS - 1).read() }, 0x0102_0304);
         // SAFETY: allocated by `session` with this layout.
@@ -1434,7 +1449,7 @@ mod tests {
     fn a_mesh_takes_pages_lowest_first_and_gives_them_back() {
         let (api, block, memory) = session();
         // SAFETY: the test plays the worker, holding the mesh slots it writes.
-        let worker = unsafe { api.worker_side() };
+        let worker = unsafe { api.worker_side(Task::Mesh(0)) };
         let quads = vec![Quad([1, 2, 3]); 2 * PAGE_QUADS + 1];
         let mut pages = Vec::new();
         assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
@@ -1443,10 +1458,17 @@ mod tests {
         assert_eq!([api.next_page(0), api.next_page(1), api.next_page(2)], [1, 2, NO_PAGE]);
         // SAFETY: the pages were written above.
         assert_eq!(unsafe { api.page_regions().0.add(2).read() }, page_header(ChunkPos::new(1, 2, 3), &quads[..1]));
+        worker.finish(Outcome::Built);
+        // SAFETY: the test alone holds the next mesh slot.
+        let worker = unsafe { api.worker_side(Task::Mesh(1)) };
         assert!(!worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 6 * PAGE_QUADS], &mut pages));
         api.free_pages(0);
         assert!(worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 8 * PAGE_QUADS], &mut pages));
+        worker.finish(Outcome::Built);
+        // SAFETY: the test alone holds the last mesh slot.
+        let worker = unsafe { api.worker_side(Task::Mesh(2)) };
         assert!(worker.store_mesh(2, ChunkPos::new(0, 0, 0), &[], &mut pages), "an empty mesh takes no page");
+        worker.finish(Outcome::Built);
         assert_eq!(api.mesh(2).first_page, NO_PAGE);
         // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
