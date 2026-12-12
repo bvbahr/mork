@@ -17,8 +17,14 @@ const FAILING: &[(&str, &str, &str)] = &[
     ("intl_global", "export default { 'f.json': new Intl.NumberFormat().format(1) };", "Intl is denied"),
     // Locale methods
     ("number_locale", "export default { 'f.json': (123).toLocaleString() };", "toLocaleString is denied"),
+    ("bigint_locale", "export default { 'f.json': (123n).toLocaleString() };", "toLocaleString is denied"),
     ("object_locale", "export default { 'f.json': ({ a: 1 }).toLocaleString() };", "toLocaleString is denied"),
-    ("array_locale", "export default { 'f.json': [1, 2].toLocaleString() };", "toLocaleString is denied"),
+    ("array_locale", "export default { 'f.json': [].toLocaleString() };", "toLocaleString is denied"),
+    (
+        "typed_array_locale",
+        "export default { 'f.json': new Uint8Array().toLocaleString() };",
+        "toLocaleString is denied",
+    ),
     ("date_locale", "export default { 'f.json': new Date(0).toLocaleString() };", "toLocaleString is denied"),
     (
         "date_locale_date",
@@ -99,6 +105,36 @@ const FAILING: &[(&str, &str, &str)] = &[
     ("json_map", "export default { 'f.json': new Map() };", "non-plain object"),
     ("json_date_instance", "export default { 'f.json': new Date(0) };", "non-plain object"),
     ("json_proto_override", "export default { 'f.json': { __proto__: { a: 1 } } };", "non-plain object"),
+    (
+        "json_changing_getter",
+        "let n = 0; export default { 'f.json': { get x() { n += 1; return n === 1 ? 1 : Number.NaN; } } };",
+        "accessor property is not representable in JSON at /f.json/x",
+    ),
+    (
+        "json_non_enumerable",
+        "const o: Record<string, unknown> = { a: 1 }; Object.defineProperty(o, 'hidden', { value: 2, enumerable: false }); export default { 'f.json': o };",
+        "non-enumerable property is not representable in JSON at /f.json/hidden",
+    ),
+    (
+        "json_array_extra_field",
+        "const a: number[] = [1, 2]; (a as unknown as Record<string, unknown>).extra = 3; export default { 'f.json': a };",
+        "extra array property (extra) is not representable in JSON at /f.json",
+    ),
+    (
+        "json_lone_surrogate_value",
+        "export default { 'f.json': { s: '\\uD800' } };",
+        "ill-formed Unicode string is not representable in JSON at /f.json/s",
+    ),
+    (
+        "json_lone_surrogate_key",
+        "export default { 'f.json': { ['\\uD800']: 1 } };",
+        "ill-formed Unicode key is not representable in JSON at /f.json/",
+    ),
+    (
+        "pack_keyed_undefined",
+        "import { keyed } from '../lib/pack.ts'; export default { 'f.json': keyed('p', { bad: undefined as unknown }) };",
+        "undefined is not representable in JSON at /f.json/p:bad",
+    ),
     ("json_default_fn", "export default () => ({ 'f.json': 1 });", "default export must not be a function"),
 ];
 
@@ -107,7 +143,9 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
     // Also include sets that must succeed in the same batch:
     // - one that logs to console.log/console.error (stdout forwarded to stderr, result intact);
     // - one that mutates a library object and globalThis, followed by one that reads the library
-    //   cleanly (proving per-Worker isolation).
+    //   cleanly (proving per-Worker isolation);
+    // - one that leaves an active interval running (proving each Worker is terminated after its
+    //   result is collected so Node exits).
     let mut requests: Vec<(&str, &str)> = FAILING.iter().map(|(name, src, _)| (*name, *src)).collect();
     requests.push((
         "console_noise",
@@ -121,12 +159,15 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
         "observer",
         "import common from './common.ts'; export default { 'f.json': { server_is_object: typeof common['server.json'] === 'object', leaked: '__leaked' in globalThis } };",
     ));
+    requests.push(("lingering_interval", "setInterval(() => {}, 60_000); export default { 'f.json': { ok: true } };"));
 
     let results = evaluate_given(&requests).expect("evaluator succeeds as a whole");
     assert_eq!(results.len(), requests.len());
 
     for (index, (name, _, expected)) in FAILING.iter().enumerate() {
         let err = results[index].as_ref().expect_err(&format!("case `{name}` was expected to fail with `{expected}`"));
+        let prefix = format!("content/sets/{name}.content.ts (given): ");
+        assert!(err.starts_with(&prefix), "case `{name}` error not attributed to its set: {err}");
         assert!(err.contains(expected), "case `{name}` failed with unexpected error: {err}");
         assert!(!err.contains("?given=1"), "case `{name}` leaked internal query URL: {err}");
     }
@@ -139,4 +180,8 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
     let observer_files = results[FAILING.len() + 2].as_ref().expect("observer succeeds");
     let observer_json: serde_json::Value = serde_json::from_str(&observer_files["f.json"]).expect("JSON");
     assert_eq!(observer_json, serde_json::json!({ "server_is_object": true, "leaked": false }));
+
+    let interval_files = results[FAILING.len() + 3].as_ref().expect("lingering_interval succeeds and exits");
+    let interval_json: serde_json::Value = serde_json::from_str(&interval_files["f.json"]).expect("JSON");
+    assert_eq!(interval_json, serde_json::json!({ "ok": true }));
 }

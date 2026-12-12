@@ -4,11 +4,8 @@
  */
 export function keyed<V>(contentPack: string, entries: Record<string, V>): Record<string, V> {
   const result: Record<string, V> = {};
-  for (const name of Object.keys(entries)) {
-    const value = entries[name];
-    if (value !== undefined) {
-      result[`${contentPack}:${name}`] = value;
-    }
+  for (const [name, value] of Object.entries(entries)) {
+    result[`${contentPack}:${name}`] = value;
   }
   return result;
 }

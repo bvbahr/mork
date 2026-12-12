@@ -43,8 +43,9 @@ function formatError(error, entryUrl, virtualPath, displayName) {
     if (virtualPath !== null) {
       text = text.replaceAll(virtualPath, displayName);
     }
+    text = `${displayName}: ${text}`;
   }
-  return text;
+  return text.toWellFormed();
 }
 
 /**
@@ -164,18 +165,27 @@ function denyOutsideReads() {
 }
 
 /**
- * Walks `value` and throws if anything cannot be represented faithfully in JSON.
+ * Walks `value` once, refusing anything that cannot be represented faithfully in JSON (including
+ * accessors, non-enumerable properties, extra array properties and lone UTF-16 surrogates), and
+ * returns a fresh plain JSON snapshot so serialization reads only what was validated.
  * @param {unknown} value
  * @param {string} at
  * @param {Set<object>} active
+ * @returns {unknown}
  */
-function validateValue(value, at, active) {
+function snapshotValue(value, at, active) {
   const where = at === '' ? '<root>' : at;
   if (value === undefined) {
     throw new Error(`undefined is not representable in JSON at ${where}`);
   }
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return;
+  if (value === null || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    if (!value.isWellFormed()) {
+      throw new Error(`ill-formed Unicode string is not representable in JSON at ${where}`);
+    }
+    return value;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
@@ -187,7 +197,7 @@ function validateValue(value, at, active) {
     if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
       throw new Error(`integer ${value} exceeds Number.MAX_SAFE_INTEGER at ${where}`);
     }
-    return;
+    return value;
   }
   if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
     throw new Error(`${typeof value} is not representable in JSON at ${where}`);
@@ -201,15 +211,40 @@ function validateValue(value, at, active) {
   }
 
   if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) {
+      const tag = value.constructor && value.constructor.name ? value.constructor.name : 'non-plain array';
+      throw new Error(`non-plain object (${tag}) is not representable in JSON at ${where}`);
+    }
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throw new Error(`symbol key is not representable in JSON at ${where}`);
+    }
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (key === 'length') {
+        continue;
+      }
+      const idx = Number(key);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= value.length || String(idx) !== key) {
+        throw new Error(`extra array property (${key.toWellFormed()}) is not representable in JSON at ${where}`);
+      }
+    }
     active.add(value);
+    /** @type {unknown[]} */
+    const out = new Array(value.length);
     for (let i = 0; i < value.length; i += 1) {
-      if (!(i in value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, i);
+      if (desc === undefined) {
         throw new Error(`array hole is not representable in JSON at ${where}[${i}]`);
       }
-      validateValue(value[i], `${at}[${i}]`, active);
+      if (!('value' in desc)) {
+        throw new Error(`accessor property is not representable in JSON at ${where}[${i}]`);
+      }
+      if (!desc.enumerable) {
+        throw new Error(`non-enumerable property is not representable in JSON at ${where}[${i}]`);
+      }
+      out[i] = snapshotValue(desc.value, `${at}[${i}]`, active);
     }
     active.delete(value);
-    return;
+    return out;
   }
 
   const proto = Object.getPrototypeOf(value);
@@ -222,11 +257,26 @@ function validateValue(value, at, active) {
   }
 
   active.add(value);
-  const record = /** @type {Record<string, unknown>} */ (value);
-  for (const key of Object.keys(record)) {
-    validateValue(record[key], `${at}/${key}`, active);
+  /** @type {Record<string, unknown>} */
+  const out = Object.create(null);
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (!key.isWellFormed()) {
+      throw new Error(`ill-formed Unicode key is not representable in JSON at ${at}/${key.toWellFormed()}`);
+    }
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (desc === undefined) {
+      continue;
+    }
+    if (!('value' in desc)) {
+      throw new Error(`accessor property is not representable in JSON at ${at}/${key}`);
+    }
+    if (!desc.enumerable) {
+      throw new Error(`non-enumerable property is not representable in JSON at ${at}/${key}`);
+    }
+    out[key] = snapshotValue(desc.value, `${at}/${key}`, active);
   }
   active.delete(value);
+  return out;
 }
 
 async function runWorker() {
@@ -245,12 +295,13 @@ async function runWorker() {
   let entryUrl;
   /** @type {string | null} */
   let virtualPath = null;
-  /** @type {string | null} */
-  let displayName = null;
+  /** @type {string} */
+  let displayName;
 
   if (request.kind === 'file') {
     const absPath = path.resolve(realRepo, request.path);
     entryUrl = pathToFileURL(absPath).href;
+    displayName = request.path;
   } else {
     virtualPath = path.join(contentDir, 'sets', `${request.name}.content.ts`);
     const url = pathToFileURL(virtualPath);
@@ -337,8 +388,8 @@ async function runWorker() {
     if (typeof doc === 'function') {
       throw new Error('default export must not be a function');
     }
-    validateValue(doc, '', new Set());
-    port.postMessage(JSON.stringify({ ok: true, value: doc }));
+    const snapshot = snapshotValue(doc, '', new Set());
+    port.postMessage(JSON.stringify({ ok: true, value: snapshot }));
   } catch (error) {
     port.postMessage(
       JSON.stringify({
@@ -357,9 +408,10 @@ async function runWorker() {
  */
 function evaluateInWorker(repoRoot, request, timeoutMs) {
   return new Promise((resolve) => {
-    /** @type {string | null} */
     const displayName =
-      request.kind === 'given' ? `content/sets/${request.name}.content.ts (given)` : null;
+      request.kind === 'file'
+        ? request.path
+        : `content/sets/${request.name}.content.ts (given)`;
     const worker = new Worker(new URL(import.meta.url), {
       workerData: /** @type {WorkerInput} */ ({ repoRoot, request }),
       stdout: true,
@@ -382,15 +434,16 @@ function evaluateInWorker(repoRoot, request, timeoutMs) {
       }
       settled = true;
       clearTimeout(timer);
-      resolve(line);
+      void worker.terminate().finally(() => {
+        resolve(line);
+      });
     };
 
     const timer = setTimeout(() => {
-      void worker.terminate();
       finish(
         JSON.stringify({
           ok: false,
-          error: `evaluation timed out after ${timeoutMs} ms`,
+          error: `${displayName}: evaluation timed out after ${timeoutMs} ms`,
         }),
       );
     }, timeoutMs);
@@ -412,8 +465,8 @@ function evaluateInWorker(repoRoot, request, timeoutMs) {
           ok: false,
           error:
             code === 0
-              ? 'worker exited without producing a result'
-              : `worker exited with code ${code}`,
+              ? `${displayName}: worker exited without producing a result`
+              : `${displayName}: worker exited with code ${code}`,
         }),
       );
     });
