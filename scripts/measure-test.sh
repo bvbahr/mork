@@ -95,27 +95,44 @@ harness stamp identity > "$work/identity"
 { without "$work/identity" '^name '; echo "name moved"; } > "$work/moved.identity"
 { without "$work/identity" '^name '; echo "name other"; } > "$work/other.identity"
 mkdir -p "$work/bundle-out/linux" "$work/bundle-out/cargo/release"
-waiting='^bundle: waiting for another build of this checkout to finish'
+# waitfor <line>: keep the child's output up to and including that line. Read its pipe so an
+# early exit ends the wait at EOF, without a poll or a dependency on the host's waitfor tool.
+waitfor() {
+    local line
+    while IFS= read -r line; do
+        printf '%s\n' "$line"
+        [ "$line" != "$1" ] || return 0
+    done
+    return 1
+}
 # bundled <what> <the identity the later build records> <the refusal wanted>
 bundled() {
+    local output bundling status=0
+    output=$(mktemp "$work/bundle.XXXXXX")
     exec 7>> "$work/bundle-out/build.lock"
     flock -x 7
-    env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" CARGO_BUILD_TARGET_DIR="$cargo_dir" \
-        "$here/scripts/bundle.sh" "$(cat "$work/moved.identity")" > "$work/out" 2>&1 7>&- &
+    # Guard the whole child against a hang, including a silent wait on the lock we hold.
+    exec 6< <(exec timeout 120 env -u CARGO_TARGET_DIR MORK_OUT="$work/bundle-out" CARGO_BUILD_TARGET_DIR="$cargo_dir" \
+        "$here/scripts/bundle.sh" "$(cat "$work/moved.identity")" 2>&1 7>&-)
     bundling=$!
     stop_on_exit "$bundling"
-    for _ in $(seq 100); do
-        ! grep -qs -- "$waiting" "$work/out" || break
-        sleep 0.1
-    done
+    if ! waitfor 'bundle: waiting for another build of this checkout to finish' <&6 > "$output"; then
+        wait "$bundling" || status=$?
+        echo "measure-test: bundle.sh exited $status before reporting its wait for $1:" >&2
+        cat "$output" >&2
+        exit 1
+    fi
     for made in linux/identity linux/world-test.identity cargo/release/identity; do
         cp "$2" "$work/bundle-out/$made"
     done
     exec 7>&-
-    if wait "$bundling" || ! grep -q -- "$waiting" "$work/out" || ! grep -q -- "$3" "$work/out" \
+    cat <&6 >> "$output"
+    exec 6<&-
+    wait "$bundling" || status=$?
+    if [ "$status" -ne 1 ] || ! grep -q -- "$3" "$output" \
         || [ -n "$(find "$work/bundle-out" -maxdepth 1 -name 'bundle.*')" ]; then
-        echo "measure-test: a bundle of $1 was made, not waited for, or refused for another reason:" >&2
-        cat "$work/out" >&2
+        echo "measure-test: bundle.sh exited $status without the expected refusal for $1 or left a bundle:" >&2
+        cat "$output" >&2
         failed=1
     fi
 }
