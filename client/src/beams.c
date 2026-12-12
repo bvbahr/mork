@@ -21,8 +21,15 @@ const char *beams_shader(char *out, size_t capacity, const char *after, bool ref
     bool probed = !reference && beam_probe_enabled();
     const char *light = probed ? BEAMS_GLSL_LIGHT("    probe_side = 0;\n", "      probe_side = 1;\n")
                                : BEAMS_GLSL_LIGHT("", "");
+    const char *before = probed ? BEAM_PROBE_GLSL_WALK : "";
+#ifdef MORK_BEAM_REMOTE_CLEAR
+    /* Cost ceiling only. Keep the candidate and shading intact, but walk only the player's beam. */
+    if (!probed && !reference) {
+        before = "#define beam_clear(i, point) ((i) + 1 != beam_count.y || beam_clear(i, point))\n";
+    }
+#endif
     int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
-                           probed ? BEAM_PROBE_GLSL_WALK : "", light, probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
+                           before, light, probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
@@ -32,6 +39,9 @@ const char *beams_shader(char *out, size_t capacity, const char *after, bool ref
 
 bool beams_init(BeamLights *lights)
 {
+#ifdef MORK_BEAM_REMOTE_CLEAR
+    fprintf(stderr, "beam-probe: remote-clear diagnostic, not acceptance evidence\n");
+#endif
     memset(lights, 0, sizeof *lights);
     lights->boxes = sg_make_buffer(&(sg_buffer_desc){
         .usage = { .storage_buffer = true, .copy_dst = true },

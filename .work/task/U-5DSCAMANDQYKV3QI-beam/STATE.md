@@ -61,6 +61,13 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Remote-clear cost probe
+
+For `frame-beams` deploys only: A ordinary, B built with `MORK_BEAM_REMOTE_CLEAR=1`, identified by the
+`beam-probe: remote-clear` line. The one-based listed index comes from matching the slot's actor to the
+player, zero for none. Terrain and actors short-circuit only the remote `beam_clear` call. No count probe,
+no replay. The deliberately invalid picture must never ship; remove the switch after measuring.
+
 ### Walk-all restored, 2026-12-12
 
 Linked the clean 5dd4449d13 baseline's `beams.o` (renamed entry point) beside the restored identity build's

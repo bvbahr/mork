@@ -64,6 +64,10 @@ case "$variant" in
         # zig's own libc headers stay first, so the system's are searched last.
         window_cflags="-DSOKOL_GLCORE"
         # Diagnostic only: replay the glow checks' frames, never a shipping or timing build.
+        if [ "${MORK_BEAM_REMOTE_CLEAR:-0}" = 1 ]; then
+            [ "$for_bundle" = yes ] || { echo 'remote-clear needs a diagnostic deploy' >&2; exit 2; }
+            window_cflags+=" -DMORK_BEAM_REMOTE_CLEAR"
+        fi
         if [ "${MORK_BEAM_IDENTITY:-0}" = 1 ]; then
             [ "$for_bundle" = no ] || { echo 'beam identity is not a bundle build' >&2; exit 2; }
             window_cflags+=" -DMORK_BEAM_IDENTITY"

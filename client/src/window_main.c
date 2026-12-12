@@ -1392,6 +1392,15 @@ static void frame(void)
         float aspect = world_aspect();
         BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
         app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
+#ifdef MORK_BEAM_REMOTE_CLEAR
+        /* One-based list index, not a storage slot. Zero when no own beam was listed. */
+        beams.count[1] = 0;
+        for (int i = 0; i < beams.count[0]; i++) {
+            if (app.beams.beams[beams.frame[i][3]].actor == view->player_actor) {
+                beams.count[1] = i + 1;
+            }
+        }
+#endif
         beam_probe_note(&app.beams, &app.camera, aspect, &beams, view->player_actor);
         draw_world(view, &beams);
     }
