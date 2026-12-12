@@ -1,4 +1,4 @@
-// The day and night of the sky (DESIGN part 1 of slice/night), named after skelly.day-cycle
+// The day and night of the sky (D-XYRAJCMSOPZD7246), named after skelly.day-cycle
 // (D-BAKQADQCDHI5VPAG): when a new world starts, and the phases the sky goes through, between which
 // every value goes linearly. The night is lit by the moon's level and its hue, and wherever the
 // moon's light reaches at all, under an overhang or deep in a cave's mouth, by at least the sky's

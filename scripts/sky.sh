@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Day and night evidence (slice/night, task 1), not a gameplay or budget scenario:
+# Day and night evidence, not a gameplay or budget scenario:
 # `sky.sh day|night|day-enclosed|night-enclosed` shoots, into sky-<set>-viewpoints in the run folder,
 # the viewpoints of that content set: the standing ones, the open sky and the cave among them, in a world
 # started at noon (content/sets/day.content.ts) or at midnight (night.content.ts); or a tunnel no light

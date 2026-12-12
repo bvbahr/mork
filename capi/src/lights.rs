@@ -1,7 +1,7 @@
-//! The carried lights as the C client mirrors them (slice/night DESIGN part 3, "The C API"): a light
+//! The carried lights as the C client mirrors them (D-KVS3DS6QHWFJRKUP): a light
 //! slot for each actor the server's last frame told of, its published grid borrowed from the
 //! session block, and which slots changed since the client last said it had copied them. Lights of
-//! one colour that fit one grid are drawn as one (DESIGN part 3, "Merging"): the slot that draws
+//! one colour that fit one grid are drawn as one (D-DM4OXZNMGQ7R2LQA): the slot that draws
 //! them holds their merged grid and says which it draws, and the others are not live.
 
 use mork_core::replica::{ACTOR_SAMPLE, COARSE_SAMPLE, Replica};

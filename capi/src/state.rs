@@ -1261,7 +1261,7 @@ impl CoreApi {
         })
     }
 
-    /// Judges a check run's picture of `frame` (slice/night DESIGN part 5): `BadArgument` for a core
+    /// Judges a check run's picture of `frame` (D-XDQ52J3CWCCNGQVL): `BadArgument` for a core
     /// started without the check's storage or samples it cannot read, `BadState` while no connected
     /// session's world is held.
     pub fn check_light(

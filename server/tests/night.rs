@@ -1,7 +1,7 @@
-//! Night falls on the server's clock (slice/night, DESIGN part 1): a client draws the sky of the newest
+//! Night falls on the server's clock (D-GYSU6IRHWRKW2AAF): a client draws the sky of the newest
 //! server tick it heard, computed from the shared day and the game time the server's welcome tells, so
 //! that its sky is the server's at that tick whichever datagrams carried it. And a player spawns with the
-//! spawn kit (DESIGN part 2): its character keeps the kit across its sessions, a stranger in its place starts
+//! spawn kit (D-P4LVRTC4GUFM4IHU): its character keeps the kit across its sessions, a stranger in its place starts
 //! anew, and every client sees what each player wields. Its own binary, because every scenario here runs on
 //! the test set with a day short enough to watch (content/sets/test-nightfall.content.ts), and a process runs on
 //! one content set.
@@ -278,7 +278,7 @@ const FLASHLIGHT: u8 = 2;
 
 /// Every client that holds the world, the carrier's own included, is told the flashlight a player wields as a
 /// beam from its eye along its look, with the box the walk reads, and told of none while the hand holds a point
-/// light or nothing (D-ZS43UVPNS5JBWJAV; slice/night DESIGN part 4). A phase of `every_client_sees_a_change_of_hand`,
+/// light or nothing (D-ZS43UVPNS5JBWJAV). A phase of `every_client_sees_a_change_of_hand`,
 /// which holds the two clients: the carrier wields a point light when it begins.
 fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, carrier: &mut ScriptedClient) {
     let ids = [watcher.view().player_actor, carrier.view().player_actor];

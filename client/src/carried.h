@@ -8,7 +8,7 @@
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
-/* The carried lights (slice/night DESIGN part 3, "The picture"): the GPU mirrors the core's light
+/* The carried lights (D-POPK6KKQKG2YHS3Z): the GPU mirrors the core's light
    slots one to one in a storage buffer, each slot's grid and its pooled copies, copying through a
    staging buffer only the slots the core says were published since it last took them. Each frame
    the client lists the slots whose grid meets the view, with their corners relative to the

@@ -1,4 +1,4 @@
-//! The cone light (slice/night DESIGN part 4): light from a carrier's eye along its look, which
+//! The cone light (D-ZS43UVPNS5JBWJAV): light from a carrier's eye along its look, which
 //! reaches a point within the cone's half angle and range at a level falling linearly from the
 //! item's to 0 at the range, when the straight line from the eye to the point crosses no opaque
 //! voxel. It is the sim's model of a beam, so that the picture's walk and, once it reads light, the

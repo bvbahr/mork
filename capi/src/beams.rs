@@ -1,4 +1,4 @@
-//! The beams as the C client draws them (slice/night DESIGN part 4, "The C API"): for each light
+//! The beams as the C client draws them (D-ZS43UVPNS5JBWJAV): for each light
 //! slot whose actor wields a cone light, its pose this pump and its opacity box, borrowed from the
 //! session block. A slot's box is published anew only when the slot is among `MorkLightSlots`'
 //! changes, which the client takes for both together.

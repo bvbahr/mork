@@ -10,7 +10,7 @@ mod validate;
 
 pub use validate::hour_ms;
 
-/// `time.json`: how fast game time runs and how the day looks (DESIGN part 1 of slice/night).
+/// `time.json`: how fast game time runs and how the day looks (D-ACRGUUGY43XFEXGW).
 /// Tuning only (D-2SMYAVH65PNJUJ37): nothing a world stores or generates depends on it, as a save
 /// keeps the game time itself, so the full digest covers it and the structural one does not.
 #[derive(Clone, Debug, Deserialize, PartialEq)]

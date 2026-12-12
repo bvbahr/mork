@@ -1,4 +1,4 @@
-// Lights that burn without a power source (DESIGN part 2 of slice/night), named after
+// Lights that burn without a power source, named after
 // skelly.chemical-lights: items whose light is a value of the item, so a mod adds another as one entry.
 export default {
   items: {

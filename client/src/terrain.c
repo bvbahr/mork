@@ -119,7 +119,7 @@ static const char *const TERRAIN_VS =
    colours are given in linear terms, converted once (`light_of`); the target is sRGB.
 
    Each carried light whose grid meets the view is a source of its own, at its level and in its
-   colour (slice/night DESIGN part 3, "The picture"). A face of every voxel lights each corner of
+   colour (D-POPK6KKQKG2YHS3Z). A face of every voxel lights each corner of
    its square from the brightest of the grid's four voxels in front around that corner, as the mesh
    lights its corners, and blends the four corners across the square (task/night-tune DESIGN): every
    corner holds the voxel in front, so the face is never below the sim there, and the light is

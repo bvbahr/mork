@@ -94,7 +94,7 @@ pub const NO_PAGE: u32 = u32::MAX;
 /// column a light job has no record of, which it takes as open sky (`OPEN_TOPS`).
 pub const NO_SLOT: u32 = u32::MAX;
 /// The light slots a session holds: one for each actor a frame of the server can tell of, whether
-/// or not the client draws it (slice/night DESIGN part 3).
+/// or not the client draws it (D-KVS3DS6QHWFJRKUP).
 #[allow(clippy::cast_possible_truncation)] // an actor count is a byte
 pub const LIGHT_SLOTS: u32 = MAX_ACTORS as u32;
 /// The bytes of one of a light slot's buffers: a carried light's, at the block's alignment.
@@ -105,7 +105,7 @@ pub const LIGHT_BUFFERS: u32 = 3;
 /// writes it.
 pub const MERGED_BUFFER: u32 = 2;
 /// The cone jobs out at once, each with a record of its own holding the chunk slots and columns of
-/// a beam's box, which it pins (slice/night DESIGN part 4); a beam due past them waits its turn.
+/// a beam's box, which it pins; a beam due past them waits its turn.
 pub const MAX_CONE_JOBS_OUT: u32 = 2;
 /// The chunk slots held apart for the cone jobs out: a chunk replaced or let go under a pinned job
 /// keeps its slot until the job is done, so streaming never finds the slots it needs taken.

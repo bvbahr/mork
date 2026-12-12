@@ -1,4 +1,4 @@
-//! The beams (slice/night DESIGN part 4): a light slot whose actor wields a cone light draws it as a
+//! The beams (D-ZS43UVPNS5JBWJAV): a light slot whose actor wields a cone light draws it as a
 //! beam, from two parts with different lives. Its pose, the eye and the look, is the actor's in the
 //! newest frame told, written as the frame is read, with no job: turning in place and moving
 //! within a voxel move the beam in that pump. Its opacity box, a bit a voxel around the eye's voxel

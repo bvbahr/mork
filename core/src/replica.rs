@@ -688,7 +688,7 @@ pub struct Replica {
     /// Raised by every change to what a frame draws from the replica: a chunk's or column's, an
     /// edit heard, a mesh, light or actor light published, a light slot's actor or box changed. A
     /// frame drawn while `settled` holds is the replica's state for as long as it does not move
-    /// (slice/night DESIGN part 5), which the never-darker check judges against.
+    /// (D-XDQ52J3CWCCNGQVL), which the never-darker check judges against.
     settle_epoch: u64,
     stats: MorkWorldStats,
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
@@ -3390,7 +3390,7 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// What a cone job's box is given of the chunks and columns it meets (DESIGN part 4): a chunk
+    /// What a cone job's box is given of the chunks and columns it meets: a chunk
     /// the client does not want is what the tops make it and a column it does not follow is open
     /// air, both left out; a chunk on its way, or a column followed whose tops are not yet known,
     /// keeps the job unasked; a chunk the server refused is left out like one not wanted.
@@ -3601,7 +3601,7 @@ mod tests {
     }
 
     /// What the client draws of a crowd of one colour three voxels apart, as `crowd` spreads them, once
-    /// all are published (slice/night DESIGN part 3, "Merging"): each light is drawn once, alone or in
+    /// all are published (D-DM4OXZNMGQ7R2LQA): each light is drawn once, alone or in
     /// the one merged grid that holds it, and a merged grid is the brightest of its lights' grids voxel
     /// by voxel and their pooled copies: at each voxel what the lights drawn apart give, though not
     /// what a face interpolates between voxels, which B-63OB62Q6TRLYZ7JJ's test is to sample.

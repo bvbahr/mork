@@ -16,7 +16,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
 
 /* Content's sun, the frame's sky and its fog, which fades as the terrain's does (SKY_GLSL's
    `fade`). An actor is drawn by the light its body stands in (`MorkActorsView::lights`) and by the
-   carried lights at each fragment's voxel (slice/night DESIGN part 3): its sky light as the terrain
+   carried lights at each fragment's voxel (D-KVS3DS6QHWFJRKUP): its sky light as the terrain
    draws it (SKY_GLSL's `sky_lit`) in the sky light's hue, its block light in white and each carried
    light at its level in its colour, through the terrain's light curve, the picture taking the
    sources' brightest channel by channel as the terrain does (CARRIED_GLSL's `carried_tint`). So it

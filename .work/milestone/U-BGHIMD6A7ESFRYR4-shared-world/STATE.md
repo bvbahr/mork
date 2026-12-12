@@ -51,6 +51,7 @@ The slices and their order are in PLAN.md.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
 ## Evidence
+- Night (U-UPRHFJO5K7EPJW3G) delivered server-clock day and night, a content kit with wieldable glowstick and shadow-casting flashlight, and GPU never-darker checks (82180da1, beam CI 49022812562). The tracer reached play at 6737cff7; beam timings cover dusk, not a separate night frame run.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Owner's LAN demo, rob1 server at 9253ffd on 0.0.0.0:7777, about 40 min, stopped 2026-12-07 (log: scratchpad demo/server.log): 71677 ticks, 0 missed; tick busy p99 147 us, max 8.2 ms; tick lateness p99 3.1 ms, max 51 ms (powersave, host shared with builds); 5 sessions, 4 clean, 1 replaced, 0 lost; inputs late 395, refused 0; want pushbacks 891; 28329 chunks served, 0 answers dropped; 2 builds applied, none denied; peak send 153 kbit/s.
 - Review 29 (review-overarching-2026-12-10g.md): 0 Must, 7 Should, 5 Nit; fixes merged 1e68ddb6, CI 48529331584 green (76 of 105 s): doll parts and motions refused when listed twice, D-SW75/D-K5AJ in line with MORK_HARNESS, the cargo path tested again, the machine names and night DESIGN's dead refs gone; leftovers in B-HNIR3OZ6MEFIRBP4.

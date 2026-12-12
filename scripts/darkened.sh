@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The never-darker check's own test (slice/night, task 5), not a scenario: `darkened.sh terrain|actors` runs a
+# The never-darker check's own test (D-YFHP4XFISQ2KNXGW), not a scenario: `darkened.sh terrain|actors` runs a
 # check run whose shaders darken that part's light on purpose (frames.sh's frames_check_darken), the terrain by
 # day (sky.sh day's set) or the watched player lit by its glowstick at night (glow.sh glow's), and passes only
 # when the check fails that run for a pixel drawn darker than the sim: a check that passes it would pass a

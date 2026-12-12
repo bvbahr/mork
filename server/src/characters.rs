@@ -6,7 +6,7 @@
 //! there is none. Keys cost nothing to make, so without that, keys that join once and go would
 //! fill the table and lock every new player out. What each character keeps is plain data, apart
 //! from which seat plays it, so that saving the table is writing it out. A character's kit is its row
-//! of the kit table beside it, sized from the items content's slots (DESIGN part 2 of slice/night), so
+//! of the kit table beside it, sized from the items content's slots (D-P4LVRTC4GUFM4IHU), so
 //! that a character stays of one size whatever a kit holds.
 
 use mork_core::actors::position::MorkPosition;
