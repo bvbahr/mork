@@ -35,12 +35,14 @@ static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
+    MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 46, mesh_pages: 256 };
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
-/// x, and in each span for the chunk the player stands in and the ones above and below it. It holds
-/// those chunks, and the columns they and the ring around them are lit from.
+/// x, and in each span, for as long as it aims, for the chunk the player stands in and the ones above
+/// and below it, wherever the walk took it: a column of its own and the ring of eight around it. It
+/// also keeps the spawn chunk. Count both lighting rings in full, even if neither overlaps any
+/// other want. The walk's rectangle gains one column on every side for its own lighting.
 const _: () = assert!(
-    (SPANS + 2) * 4 + (SPANS + 1) * 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
+    (SPANS + 2) * 4 + 1 + 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 + 9 + 9 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
 /// Server ticks long enough for the transport's buffers to reach the size steady play keeps them at.
@@ -116,25 +118,33 @@ fn walk_to(client: &mut ScriptedClient, x: i32) {
 /// Asks for the chunk the player stands in and the ones above and below it, if the client does not
 /// hold them, wherever its walk took it, and pumps until they are held: the player's eyes, which
 /// it aims from, and the ground it aims at are in them.
-fn hold_around_player(client: &mut ScriptedClient) {
-    let [x, y, z] = client.player().position.chunk;
+fn hold_around_player(client: &mut ScriptedClient) -> Vec<ChunkPos> {
+    let centre = client.player().position.chunk;
+    hold_aim(client, centre)
+}
+
+fn hold_aim(client: &mut ScriptedClient, [x, y, z]: [i32; 3]) -> Vec<ChunkPos> {
     let held = client.view().world.chunks_resident;
-    let mut asked = 0;
-    for pos in [ChunkPos::new(x, y + 1, z), ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)] {
-        if client.held(pos).is_none() {
-            client.want(pos);
-            asked += 1;
-        }
+    let asked: Vec<_> = [ChunkPos::new(x, y + 1, z), ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)]
+        .into_iter()
+        .filter(|&pos| client.held(pos).is_none())
+        .collect();
+    for &pos in &asked {
+        client.want(pos);
     }
-    client.pump_until("the chunks around the player", |view| view.world.chunks_resident == held + asked);
+    let wanted = held + u32::try_from(asked.len()).expect("three chunks at most");
+    client.pump_until("the chunks around the player", |view| view.world.chunks_resident == wanted);
+    asked
 }
 
 /// Plays a tick as a client does: one input for each tick heard, walking ahead and turning, so that
-/// the player crosses into chunks the sim has yet to hold.
-fn keep_walking(client: &mut ScriptedClient) {
-    let heard = client.view().last_server_tick;
-    let yaw = u16::try_from(heard * 400 % 65536).expect("wrapped to a turn");
-    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false, descend: false });
+/// the player crosses into chunks the sim has yet to hold. `step` counts the inputs the walk has
+/// sent, and the turn follows it, not the tick's number: a host that overruns periods skips their
+/// numbers (D-ACRGUUGY43XFEXGW), which would turn the same walk another way each run and take it
+/// to columns the session was not sized for. Returns whether it sent an input.
+fn keep_walking(client: &mut ScriptedClient, step: u64) -> bool {
+    let yaw = u16::try_from(step * 400 % 65536).expect("wrapped to a turn");
+    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false, descend: false })
 }
 
 /// What a span of play showed: the least the network runtime held in it, and how far each player
@@ -145,8 +155,8 @@ struct Span {
 }
 
 /// A span of steady play: both clients walk on to the column at `x`, which the generation threads
-/// build and the sim sends, while the ticks go on.
-fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
+/// build and the sim sends, while the ticks go on. `steps` counts each player's walk across spans.
+fn play_span(server: &Server, clients: &mut [ScriptedClient], steps: &mut [u64], x: i32) -> Span {
     // The operator edits a chunk both clients follow; the sim applies it and tells them. A stone
     // high above the ground also raises a height, so that the column's change, its digest and its
     // heights' encoding are made too.
@@ -165,16 +175,21 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
     // digs or walls itself in over the spans.
     for client in &mut *clients {
         stand_still(server, client);
-        hold_around_player(client);
+        let held = hold_around_player(client);
         let placing = LOOKING_DOWN.iter().find_map(|&look| client.aim(look)?.placing(support::rock()));
         if let Some(placing) = placing {
             build_applied(client, placing);
             build_applied(client, Build::Break { at: placing.at(), look: placing.look() });
         }
+        // The chunks were for the aim alone. Kept, they and their columns would add up as far as the
+        // walk wanders, which the session was not sized for.
+        for pos in held {
+            client.unwant(pos);
+        }
     }
     let from: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
-    pump_ticks(clients, SPAN_TICKS, |client| {
-        keep_walking(client);
+    pump_ticks(clients, SPAN_TICKS, |player, client| {
+        steps[player] += u64::from(keep_walking(client, steps[player]));
         floor = floor.min(group_live_bytes(Group::Network));
     });
     let walked = clients
@@ -225,14 +240,14 @@ fn warm_up_control(client: &mut ScriptedClient) {
 }
 
 /// Pumps the clients until each has heard `ticks` more of the server's ticks, doing `each` to every
-/// client before each of its pumps.
-fn pump_ticks(clients: &mut [ScriptedClient], ticks: u64, mut each: impl FnMut(&mut ScriptedClient)) {
+/// client, by its place among them, before each of its pumps.
+fn pump_ticks(clients: &mut [ScriptedClient], ticks: u64, mut each: impl FnMut(usize, &mut ScriptedClient)) {
     let until: Vec<u64> = clients.iter_mut().map(|client| client.view().last_server_tick + ticks).collect();
     let mut guard = HangGuard::start();
     loop {
         let mut heard = 0;
-        for (client, &until) in clients.iter_mut().zip(&until) {
-            each(client);
+        for (player, (client, &until)) in clients.iter_mut().zip(&until).enumerate() {
+            each(player, client);
             let view = client.view();
             assert_eq!(view.state, MorkConnState::Connected);
             heard += u64::from(view.last_server_tick >= until);
@@ -337,28 +352,16 @@ fn record_pair_frame(
     }
 }
 
-/// Moves `c1` beyond sight range and lays a level stone pad with a corner screen wall at
-/// `x = px + 2, z = pz + 2..=pz + 10` around `c0`. Returns `c0`'s origin and voxel coordinates.
-fn prepare_hunt_pad(server: &Server, c0: &mut ScriptedClient, c1: &mut ScriptedClient) -> (MorkPosition, [i32; 3]) {
-    const YAW_WEST: u16 = 49_152;
-    let p0_origin = c0.player().position;
-    let [px, floor_y, pz] = p0_origin.voxel();
-
-    // Move c1 > 14 m west of c0 (> 12 m sight range even after the hunter walks to c0) along a
-    // cleared strip so c1 stays OutOfSight and cannot become an alternate target on loss.
-    let [c1x, c1y, c1z] = c1.player().position.voxel();
-    let west_min_x = (px - 32).min(c1x - 2);
-    let west_max_x = (c1x + 2).max(px);
-    let west_floor: Vec<VoxelPos> = (west_min_x..=west_max_x)
-        .flat_map(|x| ((c1z - 2)..=(c1z + 2)).map(move |z| VoxelPos::new(x, c1y - 1, z)))
-        .collect();
-    let west_air: Vec<VoxelPos> = (west_min_x..=west_max_x)
-        .flat_map(|x| ((c1z - 2)..=(c1z + 2)).flat_map(move |z| (c1y..=(c1y + 5)).map(move |y| VoxelPos::new(x, y, z))))
-        .collect();
-    support::lay(server, &west_floor, support::rock());
-    support::lay(server, &west_air, AIR);
-    walk_until_pos(c1, c0, YAW_WEST, "allocation hunt: move c1 out of sight", |pos| p0_origin.to(pos)[0] <= -14.0);
-    stand_still(server, c1);
+/// New characters start at their seats, not where the walkers stopped. Put the first seat and
+/// the hunter on the same raised pad above the terrain, within the first player's sim reach.
+fn prepare_hunt_pad(server: &Server, clients: &mut [ScriptedClient]) -> [i32; 3] {
+    for client in &mut *clients {
+        client.disconnect();
+        client.pump_until("the walker to leave", |view| view.state == MorkConnState::Closed);
+    }
+    wait_for("the walkers' seats to be free", || server.stats(), |stats| stats.seats_taken == 0);
+    let players = support::server_content().players;
+    let [px, floor_y, pz] = [players.spawn_x, ABOVE_GROUND, players.spawn_z];
 
     let pad_floor: Vec<VoxelPos> = ((px - 4)..=(px + 12))
         .flat_map(|x| ((pz - 4)..=(pz + 10)).map(move |z| VoxelPos::new(x, floor_y - 1, z)))
@@ -374,7 +377,13 @@ fn prepare_hunt_pad(server: &Server, c0: &mut ScriptedClient, c1: &mut ScriptedC
     support::lay(server, &pad_floor, support::rock());
     support::lay(server, &pad_air, AIR);
     support::lay(server, &corner_wall, support::rock());
-    (p0_origin, [px, floor_y, pz])
+    for client in clients {
+        *client = ScriptedClient::start(None);
+        client.enter(server.local_addr());
+        client.stepping();
+        stand_still(server, client);
+    }
+    [px, floor_y, pz]
 }
 
 /// Tick-qualified loss snapshot captured when `c0` steps behind the corner screen wall.
@@ -421,9 +430,8 @@ fn hide_behind_corner(
             }
             _ => {}
         }
-        // Tick `reply.tick + 1` is already running and sends its actors frame long before
-        // `reply.tick + 2` starts; capturing it now keeps `frames` from missing `reply.tick + 1`
-        // while the next `server.perception` call blocks.
+        // Capture the running tick's frame before the next perception call blocks. Its number
+        // can jump by more than one if the sim overran a period.
         while frames.keys().next_back().is_none_or(|&t| t <= reply.tick) {
             record_pair_frame(c0, c1, p0_handle.id, hunter.id, &mut frames);
             guard.check("allocation hunt: frame for next perception tick");
@@ -433,8 +441,8 @@ fn hide_behind_corner(
     };
     let t_last_seen = last_seen_tick.expect("allocation hunt: c0 was Seen before Hidden");
     assert_eq!(
-        t_lost,
-        t_last_seen + 1,
+        server.ticks_issued(t_last_seen, t_lost),
+        Some(1),
         "allocation hunt: missed perception sample between last Seen tick {t_last_seen} and Hidden tick {t_lost}"
     );
     let &(last_seen, _) = frames
@@ -464,6 +472,7 @@ fn hide_behind_corner(
 /// before `give_up_ticks`, then stands still there through give-up and beyond without following
 /// hidden `c0`.
 fn assert_last_seen_arrival_and_stand(
+    server: &Server,
     c0: &mut ScriptedClient,
     c1: &mut ScriptedClient,
     hunter_id: u16,
@@ -480,11 +489,10 @@ fn assert_last_seen_arrival_and_stand(
         |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M),
     )
     .expect("hunter arrived at last_seen");
-    let give_up_tick = loss.t_last_seen + give_up_ticks;
-    assert!(
-        t_arrived < give_up_tick,
-        "allocation hunt: hunter arrived at tick {t_arrived}, not before give-up tick {give_up_tick}"
-    );
+    // A mob increments ticks_unseen only when it steps, never for a skipped period.
+    let since_seen = |tick| server.ticks_issued(loss.t_last_seen, tick).expect("hunt in recent tick history");
+    let arrived = since_seen(t_arrived);
+    assert!(arrived < give_up_ticks, "hunter arrived after {arrived} ticks, give-up at {give_up_ticks}");
     let moved_after_loss = horiz_dist(&loss.h_lost, &h_arrived);
     assert!(
         moved_after_loss >= dist_at_loss - LAST_SEEN_ARRIVAL_M - 0.05,
@@ -492,20 +500,26 @@ fn assert_last_seen_arrival_and_stand(
          (moved {moved_after_loss:.2} m, dist_at_loss={dist_at_loss:.2} m)"
     );
 
-    let (t_stand, h_stand) =
-        fresh_actor_pos(c0, c1, hunter_id, t_arrived + 4, "allocation hunt: hunter settled at last_seen");
-    assert!(
-        t_stand < give_up_tick,
-        "allocation hunt: hunter settled at tick {t_stand}, leaving no standing window before give-up tick {give_up_tick}"
-    );
+    let mut after = |ticks, what: &str| {
+        let mut next = loss.t_last_seen + ticks;
+        loop {
+            let (tick, pos) = fresh_actor_pos(c0, c1, hunter_id, next, what);
+            let elapsed = since_seen(tick);
+            if elapsed >= ticks {
+                break (elapsed, pos);
+            }
+            next = tick + (ticks - elapsed);
+        }
+    };
+    let (settled, h_stand) = after(arrived + 4, "allocation hunt: hunter settled at last_seen");
+    assert!(settled < give_up_ticks, "hunter settled after {settled} ticks, give-up at {give_up_ticks}");
     assert!(
         horiz_dist(&h_stand, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M,
         "allocation hunt: hunter settled outside LAST_SEEN_ARRIVAL_M ({:.2} m)",
         horiz_dist(&h_stand, &loss.last_seen)
     );
 
-    let (t_given_up, h_given_up) =
-        fresh_actor_pos(c0, c1, hunter_id, give_up_tick + 15, "allocation hunt: hunter after give_up");
+    let (given_up, h_given_up) = after(give_up_ticks + 15, "allocation hunt: hunter after give_up");
     assert!(
         horiz_dist(&h_stand, &h_given_up) < 0.05,
         "allocation hunt: hunter drifted while standing at last_seen through give-up ({:.3} m)",
@@ -517,9 +531,7 @@ fn assert_last_seen_arrival_and_stand(
         horiz_dist(&h_given_up, &loss.last_seen)
     );
 
-    let (t_stood, h_stood) =
-        fresh_actor_pos(c0, c1, hunter_id, t_given_up + 30, "allocation hunt: hunter standing still");
-    assert!(t_stood >= t_given_up + 30);
+    let (_, h_stood) = after(given_up + 30, "allocation hunt: hunter standing still");
     assert!(
         horiz_dist(&h_given_up, &h_stood) < 0.05,
         "allocation hunt: hunter drifted after give-up ({:.3} m)",
@@ -538,11 +550,10 @@ fn assert_last_seen_arrival_and_stand(
 /// and verifies the hunter walks from its loss position to within `LAST_SEEN_ARRIVAL_M` of that
 /// last-seen point and stands still there through give-up.
 fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
+    let [px, floor_y, pz] = prepare_hunt_pad(server, clients);
     let [c0, c1] = clients else { panic!("expected two clients") };
-    stand_still(server, c0);
-    stand_still(server, c1);
-
-    let (p0_origin, [px, floor_y, pz]) = prepare_hunt_pad(server, c0, c1);
+    let p0_origin = c0.player().position;
+    assert_eq!(p0_origin.voxel(), [px, floor_y, pz]);
     let edit_barrier =
         server.perception(ActorHandle { id: 0, incarnation: 0 }, ActorHandle { id: 0, incarnation: 0 }).tick;
 
@@ -558,6 +569,7 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
     let give_up_ticks = (give_up_s * TICK_HZ as f32).round().max(1.0) as u64;
 
+    let stalled = server.stats().mobs_stalled;
     let hunter = server.spawn_mob(hunter_kind, px + 9, pz, 0.0).expect("hunter spawns").handle;
 
     // 1. Establish a Seen target.
@@ -570,6 +582,7 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
         |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
     );
     let (t_h0, h_seen) = fresh_actor_pos(c0, c1, hunter.id, t_seen, "allocation hunt: hunter at seen");
+    assert_eq!(h_seen.voxel()[1], floor_y, "the hunter must stand on the pad");
 
     // 2. Observe the hunter closing in on c0, stopping well beyond reach so the loss leaves an
     // open walk longer than reach to the last-seen point.
@@ -595,9 +608,10 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     );
 
     // 4. Prove movement after loss, arrival within LAST_SEEN_ARRIVAL_M before give-up, and standing.
-    assert_last_seen_arrival_and_stand(c0, c1, hunter.id, &loss, dist_at_loss, give_up_ticks);
+    assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, give_up_ticks);
 
     server.despawn_mob(hunter.id, hunter.incarnation).expect("hunter despawns");
+    assert_eq!(server.stats().mobs_stalled, stalled, "the hunter's pad stayed resident throughout");
 }
 
 /// What the sim and the generation threads have allocated so far.
@@ -612,7 +626,11 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     registers(Group::Generation, threads::GENERATION);
     // The desk that lays, as the hunt's pad and walls are laid in the counted spans: a desk of twice
     // the capacity, under which the zero-allocation rule holds all the same.
-    let server = start_server_with(TICK_HZ, None, support::laying_desk);
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        // The second seat stays beyond the hunter's sight even at its easternmost point.
+        content.players.spawn_spacing_voxels = 40;
+        support::laying_desk(content)
+    });
     let mut clients = vec![join(&server), join(&server)];
     clients.iter_mut().for_each(warm_up_control);
     // Spawn a hunting mob beside the first player so the counted spans also cover mob perception
@@ -622,15 +640,25 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let hunter = server.spawn_mob(hunter_kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
-    pump_ticks(&mut clients, WARM_UP_TICKS, |client| client.walk_once_a_tick(MoveInput::default()));
-    let warmed_up = play_span(&server, &mut clients, 1);
+    pump_ticks(&mut clients, WARM_UP_TICKS, |_, client| {
+        client.walk_once_a_tick(MoveInput::default());
+    });
+    let mut steps = vec![0_u64; clients.len()];
+    let warmed_up = play_span(&server, &mut clients, &mut steps, 1);
 
     let stats_before = server.stats();
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
-    let spans: Vec<_> =
-        (2..=i32::try_from(SPANS).expect("a few spans") + 1).map(|x| play_span(&server, &mut clients, x)).collect();
+    let spans: Vec<_> = (2..=i32::try_from(SPANS).expect("a few spans") + 1)
+        .map(|x| play_span(&server, &mut clients, &mut steps, x))
+        .collect();
     server.despawn_mob(hunter.id, hunter.incarnation).expect("warm-up hunter despawns");
+    // The capacity sum assumes the aim ring overlaps neither the walk nor spawn; only a disjoint ring proves it.
+    let aim = hold_aim(&mut clients[0], [-4, 0, -6]);
+    assert_eq!(aim.len(), 3);
+    for pos in aim {
+        clients[0].unwant(pos);
+    }
     exercise_hunt_lifecycle(&server, &mut clients);
     let (sim, generation) = {
         let after = owned_threads_allocations();
@@ -777,7 +805,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let server = start_server(TICK_HZ, None);
     let mut stays = vec![join(&server)];
     let mut leaves = join(&server);
-    pump_ticks(&mut stays, WARM_UP_TICKS, |_| {});
+    pump_ticks(&mut stays, WARM_UP_TICKS, |_, _| {});
 
     let before = owned_threads_allocations();
     leaves.disconnect();
@@ -788,7 +816,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let mut returns = join(&server);
     wait_for("the seat to be taken again", || server.stats(), |stats| stats.seats_taken == 2);
     walk_to(&mut returns, 1);
-    pump_ticks(&mut stays, SPAN_TICKS, |_| {});
+    pump_ticks(&mut stays, SPAN_TICKS, |_, _| {});
     let after = owned_threads_allocations();
 
     println!(

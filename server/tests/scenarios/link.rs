@@ -20,8 +20,8 @@ const TICKS_TO_SPAN: u64 = 80;
 /// What one tick datagram may cost on the wire, headers included, when nothing else is sent.
 const TICK_WIRE_BYTES_LIMIT: u64 = 200;
 
-/// How many ticks the server has made since it welcomed the client, as far as the client can tell.
-fn ticks_sent(view: &MorkView) -> u64 {
+/// Numbered periods since admission, including any the sim skipped.
+fn periods(view: &MorkView) -> u64 {
     view.last_server_tick.saturating_sub(view.join_tick)
 }
 
@@ -40,12 +40,11 @@ fn a_client_joins_hears_the_ticks_and_leaves_cleanly() {
     client.disconnect();
     client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
 
-    // Loopback loses nothing, and the server counts the client in before it names the join tick:
-    // the client hears every tick after the join tick, in the order it was sent, and no other.
     let view = client.view();
-    assert_eq!(view.ticks_received, ticks_sent(view), "ticks went missing or were heard twice on a clean link");
     assert_eq!(view.link.datagrams_dropped, 0);
     let heard = view.ticks_received;
+    let issued = server.ticks_issued(view.join_tick, view.last_server_tick).expect("session in recent tick history");
+    assert_eq!(heard, issued, "the clean link must carry every issued tick exactly once");
 
     let ticks = after.ticks - before.ticks;
     let bytes = after.link.bytes_sent - before.link.bytes_sent;
@@ -95,9 +94,9 @@ fn a_session_runs_over_a_slow_lossy_link_and_still_ends_cleanly() {
     let joined_after = joining.elapsed(); // wall: guard
     assert!(joined_after >= latency * 3, "joined in {joined_after:?} over a link of {latency:?} each way");
 
-    client.pump_until("the server to tick on", |view| ticks_sent(view) >= TICKS_TO_SPAN);
+    client.pump_until("the server to tick on", |view| periods(view) >= TICKS_TO_SPAN);
     let view = client.view();
-    let span = ticks_sent(view);
+    let span = periods(view);
     assert!(view.ticks_received > 0, "no tick got through a link that loses a fifth");
     assert!(view.ticks_received < span, "all {span} ticks arrived over a link that loses a fifth");
 

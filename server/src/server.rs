@@ -154,6 +154,12 @@ impl Server {
         snapshot(&self.shared, &self.link)
     }
 
+    /// Counts ticks actually completed in `(after, through]`, excluding skipped periods. Returns
+    /// `None` for a reversed interval or one outside the sim's recent history at the next tick.
+    pub fn ticks_issued(&self, after: u64, through: u64) -> Option<u64> {
+        self.shared.desk.ticks(after, through)
+    }
+
     /// Sets a voxel in the world, at the sim's next tick, and tells the clients that hold its
     /// chunk. `Ok(None)` when the voxel already had that block.
     pub fn edit(&self, at: VoxelPos, block: MorkBlockId) -> Result<Option<EditEvent>, EditError> {

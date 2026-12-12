@@ -49,6 +49,36 @@ use crate::stats::HuntWord;
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
+/// The desk can count ticks over a recent interval without confusing skipped periods with lost
+/// datagrams. Keep the last completed numbers and the exclusive lower bound they still cover.
+const TICK_HISTORY: usize = 128;
+struct TickHistory {
+    numbers: [u64; TICK_HISTORY],
+    next: usize,
+    after: u64,
+}
+
+impl TickHistory {
+    const fn new() -> Self {
+        Self { numbers: [0; TICK_HISTORY], next: 0, after: 0 }
+    }
+
+    fn complete(&mut self, tick: u64) {
+        self.after = self.numbers[self.next];
+        self.numbers[self.next] = tick;
+        self.next = (self.next + 1) % TICK_HISTORY;
+    }
+
+    fn last(&self) -> u64 {
+        self.numbers[(self.next + TICK_HISTORY - 1) % TICK_HISTORY]
+    }
+
+    fn count(&self, after: u64, through: u64) -> Option<u64> {
+        (self.after <= after && after <= through && through <= self.last())
+            .then(|| self.numbers.iter().filter(|&&tick| after < tick && tick <= through).count() as u64)
+    }
+}
+
 /// The sim's periods against the wall clock (D-ACRGUUGY43XFEXGW): a tick's number is the count of
 /// periods since the sim began, so a period the sim overran, which is skipped, still has a number
 /// and game time keeps following wall time.
@@ -357,7 +387,7 @@ pub(crate) struct Sim {
     perception: PerceptionScratch,
     hunt_ticks: u32,
     perception_lights: u32,
-    last_tick: u64,
+    completed: TickHistory,
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
@@ -404,7 +434,7 @@ impl Sim {
             perception: PerceptionScratch::new(content.capacity.actors as usize),
             hunt_ticks: 0,
             perception_lights: 0,
-            last_tick: 0,
+            completed: TickHistory::new(),
             characters: Characters::new(
                 content.capacity.characters as usize,
                 content.players.keep_character_after_ticks(content.tick_hz),
@@ -484,7 +514,7 @@ impl Sim {
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, &told);
         }
-        self.last_tick = tick;
+        self.completed.complete(tick);
     }
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
@@ -630,6 +660,7 @@ impl Sim {
         let world = &shared.options.content.world;
         let weights = Weights { spawn: world.desk_spawn_weight };
         shared.desk.serve(world.desk_requests_per_tick, weights, |request| match request {
+            Request::Ticks { after, through } => Reply::Ticks(self.completed.count(after, through)),
             Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
@@ -693,7 +724,7 @@ impl Sim {
 
     /// Copies the last completed tick's perception verdict for `(mob, target)`.
     pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
-        let tick = self.last_tick;
+        let tick = self.completed.last();
         if !self.mobs.is_mob(mob.id) || self.actors.get_with_incarnation(mob.id, mob.incarnation).is_none() {
             return PerceptionReply { tick, state: PerceptionState::NoSuchMob };
         }
@@ -1966,6 +1997,28 @@ mod tests {
             before = started;
         }
         ticks
+    }
+
+    #[test]
+    fn a_skipped_period_is_not_a_lost_tick() {
+        let mut history = TickHistory::new();
+        for tick in [1, 2, 4, 6, 7, 10] {
+            history.complete(tick);
+        }
+        // Heard 4, 6 and 7. The same lifetime count and endpoints can mean an overrun at 5
+        // or a dropped datagram at 5, depending on when the sim skipped a period.
+        let mut dropped = TickHistory::new();
+        for tick in [1, 4, 5, 6, 7, 10] {
+            dropped.complete(tick);
+        }
+        assert_eq!(history.count(3, 7), Some(3));
+        assert_eq!(dropped.count(3, 7), Some(4));
+        assert_eq!(history.count(4, 6), Some(1));
+        for tick in 11..=10 + TICK_HISTORY as u64 {
+            history.complete(tick);
+        }
+        assert_eq!(history.count(3, 7), None);
+        assert_eq!(history.count(10, history.last()), Some(TICK_HISTORY as u64));
     }
 
     /// The answers a tick may start are shared among the clients that want them: an equal part to
