@@ -68,3 +68,4 @@ CI, unit review, then the lead's measured `mise run deploy U-SIZEWKKV65V2NFZN sc
 - 2026-12-12 owner (2026-12-12, join-split sheet + join-mesh follow-up): playable = held; the mesh job goes to backlog (B-HKPRXIFXOVUGRAIA)
 - 2026-12-12 moved the world scenario's viewer, the suite's viewer and the players trial's last joiner to end their join at every chunk held, reporting `viewer.join.meshing_tail` (and the players trial's meshing tail) beside it; dropped `visit.c`'s provisional wording; check and suite pass on the build host
 - 2026-12-12 the review's fixes: the join ends at held independent of the near part's meshing, the tail starts at the join's last lap's instant, both orders tested in the producer's module; descriptions corrected
+- 2026-12-12 the producer tests of `Opening` moved from support/world.rs, which six test targets include, to server/tests/world.rs, so they run once

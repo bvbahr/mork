@@ -24,8 +24,8 @@ use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
-use mork_test_support::wall::{HangGuard, Kbit, Stopwatch, Wall, report};
-use support::world::{self, Checks, Crowd, Viewer, phase};
+use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report};
+use support::world::{self, Checks, Crowd, Opening, Viewer, phase};
 use support::{
     PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
 };
@@ -2007,4 +2007,44 @@ mod actors_pump {
             mean.as_micros()
         );
     }
+}
+
+/// A view of 10 chunks whose near part is 4 of them, with `resident` of the view held, `meshed` of
+/// it meshed and `near` of the near part meshed.
+fn opening_view(resident: u32, meshed: u32, near: u32) -> MorkWorldStats {
+    MorkWorldStats {
+        view_distance_chunks: 10,
+        view_distance_resident: resident,
+        view_distance_meshed: meshed,
+        near_chunks: 4,
+        near_meshed: near,
+        ..MorkWorldStats::default()
+    }
+}
+
+#[test]
+fn the_join_ends_at_held_though_the_near_part_is_not_meshed() {
+    let (mut opening, mut join) = (Opening::new(), Laps::start());
+    assert!(opening.step(&opening_view(1, 0, 0), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held"]);
+    assert!(opening.step(&opening_view(10, 2, 2), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "held"], "held ends the join with the near part unmeshed");
+    assert!(opening.step(&opening_view(10, 6, 4), &mut join).is_none());
+    let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
+    assert_eq!(join.step_names(), ["first_held", "held"], "the join takes no step after it ends");
+    assert_eq!(tail.step_names(), ["near_meshed", "meshed"], "a near part meshed after held is the tail's");
+    assert!(tail.continues(&join), "the tail starts where the join's last step ended");
+}
+
+#[test]
+fn the_join_reports_the_near_part_meshed_before_held_as_its_step() {
+    let (mut opening, mut join) = (Opening::new(), Laps::start());
+    assert!(opening.step(&opening_view(1, 0, 0), &mut join).is_none());
+    assert!(opening.step(&opening_view(5, 4, 4), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "near_meshed"]);
+    assert!(opening.step(&opening_view(10, 6, 4), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "near_meshed", "held"]);
+    let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
+    assert_eq!(tail.step_names(), ["meshed"], "the near part is not reported twice");
+    assert!(tail.continues(&join), "the tail starts where the join's last step ended");
 }
