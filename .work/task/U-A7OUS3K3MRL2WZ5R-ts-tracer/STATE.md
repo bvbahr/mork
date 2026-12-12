@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-JR35TPL2BSYVAEPD
 owner:
   - BR
@@ -58,6 +58,7 @@ Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` 
 - Final tree, fresh roots: `diff -r /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-fix-base /scratch/agent1/mork/U-A7OUS3K3MRL2WZ5R-fix-ts` is empty, 43 sets each, the base compiled from `1e56471e`.
 - Verify-round fixes: an explicit `null` document now reaches `value_to_files` and fails as its own set (`sets.rs` null regression); the lingering-timer case is its own test under `HANG_GUARD` that kills the evaluator when it fires; the stdin-write stderr test has the child exit 0 without reading; `purity.rs` holds a proxy case showing the output is the validated snapshot. `cargo nextest run -p mork-content`: 28 of 28 passed.
 - `env -u MORK_OUT timeout 10m mise run test` before the verify-round fixes: passed (896/896 Rust tests in 39.650 s, client linux/asan, unit asan 1461 checks, ui asan 600 checks, window steps; 162 s total, unmeasured on the loaded build host).
+- CI 48924269856 at a57e802c: linux and windows pass; check 46 s of 60, suite 144 s of 151 on the linux runner.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -67,9 +68,9 @@ Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - perf: evaluator measured on build host at 251 ms median (7 sets) and 809 ms median (45 Workers) under loadavg 14–20; `identity.rs` and `rules.rs` batched into one Node start per test via `overlaid_batch`, dropping `mork-content::identity` from 11.8 s to under 5 s; cold compile and cold mork-content build before/after comparison deferred to `task/ts-port` per PLAN.md.
-- [ ] learning: a Worker with a live timer keeps Node alive after its result is posted, so `evaluate.mjs` terminates each Worker once it has its result; the earlier evidence's "44" failing cases was really 43, and `purity.rs` now holds 51.
-- [ ] learning: Node 26's built-in TypeScript stripper (`amaro`) lazily initializes using `FinalizationRegistry` on the first `.ts` module load in a Worker, so `evaluate.mjs` warms it up via a virtual `.ts` import before installing its purity denials.
-- [ ] learning: `mise where npm:@types/node` places `@types/node` under `node_modules/@types` (when installed via mise's aube backend), which `tsc -p tools/content --typeRoots "$types_root"` reads cleanly with TypeScript 7.0.2 and `checkJs: true`.
+- [x] learning: a Worker with a live timer keeps Node alive after its result is posted, so `evaluate.mjs` terminates each Worker once it has its result; the earlier evidence's "44" failing cases was really 43, and `purity.rs` now holds 51.
+- [x] learning: Node 26's built-in TypeScript stripper (`amaro`) lazily initializes using `FinalizationRegistry` on the first `.ts` module load in a Worker, so `evaluate.mjs` warms it up via a virtual `.ts` import before installing its purity denials.
+- [x] learning: `mise where npm:@types/node` places `@types/node` under `node_modules/@types` (when installed via mise's aube backend), which `tsc -p tools/content --typeRoots "$types_root"` reads cleanly with TypeScript 7.0.2 and `checkJs: true`.
 
 ## Log
 - 2026-12-12 initialized
@@ -82,3 +83,4 @@ Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` 
 - 2026-12-12 verify-2 fixes: the hang test keeps its `Child`, polls `try_wait` under `HangGuard`, kills and reaps it with `Child::kill` and `wait` on a hang, and drains both pipes on their own threads; check recorded at 36 s
 - 2026-12-12 verify-round fixes: null document is a set's own failure, hang guard on Worker shutdown, isolated stdin-write test, snapshot proxy case
 - 2026-12-12 review fixes (part 2): one typed `EvalRequest` and one evaluation path for `compile`, `compile_sets` and the test seams (feature `test-hooks`, not default API); stderr kept on every whole-evaluator failure; `sets.rs` seeds a stale folder and changed later content; `overlay.rs` asserts the overlay's own undefined diagnostics; `check.sh` demands exactly the two missing-name diagnostics
+- 2026-12-12 phase execute → finalize
