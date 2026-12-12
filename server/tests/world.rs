@@ -1909,7 +1909,10 @@ mod actors_pump {
     const COUNTS: [u32; 3] = [128, 192, 256];
     /// Pumps untimed first, so that every attack and flinch has started once, then timed.
     const UNTIMED: u32 = 600;
-    const TIMED: u32 = 3000;
+    /// Enough pumps for a spike that comes once in some thousand to show.
+    const TIMED: u32 = 20_000;
+    /// The longest a system may take in any frame (D-CBCY4M2MH23FPM7A, trials.json's `system.max`).
+    const SYSTEM_MAX: Duration = Duration::from_millis(3);
     /// The pump's step: a frame at the rate the crowd runs at near the limit.
     const DT: f32 = 1.0 / 120.0;
     /// The crowd's grid, metres between neighbours, and the camera's place, as the crowd run has them.
@@ -2008,13 +2011,15 @@ mod actors_pump {
         let mean = each.iter().sum::<Duration>() / u32::try_from(each.len()).expect("a few thousand pumps");
         each.sort_unstable();
         let us = |at: f64| percentile(each, at).as_micros();
+        let over = each.iter().filter(|took| **took > SYSTEM_MAX).count();
         println!(
-            "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us",
+            "actors-pump bench [{}]: {count} actors, {TIMED} pumps {pace}; a pump p50 {} p99 {} max {} mean {} us; {over} over {} us",
             thread_cpu::CLOCK,
             us(0.5),
             us(0.99),
             each.last().expect("timed pumps").as_micros(),
-            mean.as_micros()
+            mean.as_micros(),
+            SYSTEM_MAX.as_micros()
         );
     }
 }
