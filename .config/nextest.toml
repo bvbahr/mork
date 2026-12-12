@@ -19,6 +19,13 @@ slow-timeout = { period = "10s", terminate-after = 12 }
 # suite-times`, so that the suite's growth shows at every merge against main (D-XZPKTZAKR3B25SHE).
 # nextest writes it to suite/junit.xml in its store, which is in the checkout unless a tool config
 # names another place; test.sh names its run folder, so a hand run of the default profile writes none.
+[profile.suite]
+# More tests at once than cores: most of the server's tests wait on ticks, sockets and timers rather
+# than run, so with one a core the run is bound by the sum of their waits, and with six on the
+# measuring host's four it is bound by its longest tests (D-4DCUEZRCVRYPM5K4). Weighting the CPU-heavy
+# tests at two places each (`threads-required`) gave back all of the gain, so none is.
+test-threads = 6
+
 [profile.suite.junit]
 path = "junit.xml"
 
