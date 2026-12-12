@@ -37,11 +37,13 @@ CI's windows job only cross-builds. A Windows runner that starts the server and 
 
 
 ## Next
-Check the final dispatch after sizing the job timeouts from the first run; hand off for review.
+Reviewed (merge, STATE and a comment fixed); merge to main, then finalize.
 
 ## Evidence
 - `env -u MORK_OUT mise run check` passed (34 s of 60).
 - [48988989370](https://github.com/bvbahr/mork/actions/runs/48988989370), fff13dea: windows 4m22s with both caches restored; windows-run 6s. Four tests passed (the worldgen pin and all three folder tests). The client logged `joined:` and `visit-result OK`, the server counted one started, one clean, none declined or lost, and the player key was nonempty under the non-ASCII APPDATA. Linux passed check and failed only the unchanged crowd target (42.9 s vs 42.0 s).
+- [48990604150](https://github.com/bvbahr/mork/actions/runs/48990604150), 196845b3 with the sized guards: linux 14m26s, windows 3m54s, windows-run 11s, all passed.
+- astra review: no Must; merge after STATE and the port comment.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,7 +55,7 @@ Check the final dispatch after sizing the job timeouts from the first run; hand 
 
 - [ ] process: Update the CI gate in AGENTS.md to include windows-run; retire cross-build-only wording in D-URTLLUTTZOJWYH3K, D-2ALCNHCOIESHETD5 and D-25NNWIRHCCKJBMSL once verified.
 - [ ] backlog: Keep the D3D11 adapter, GPU queries and Windows thread CPU clock checks with the Windows rendering work; a headless join does not prove them.
-- perf: No game or local suite step changed. CI reuses one cross-build, stages only the required binaries and sets and runs one visit; no Windows performance claim.
+- perf: No game or local suite step changed; local build-windows and MORK_WINE=1 suite preparation also compile the core test executable. CI reuses one cross-build, stages only the required binaries and sets and runs one visit; no Windows performance claim.
 
 ## Log
 - 2026-12-12 initialized

@@ -221,7 +221,7 @@ jobs:
           mkdir benutzer-äö-日本
           APPDATA=$(cygpath -w "$PWD/benutzer-äö-日本")
           export APPDATA
-          # Read the server's own port as it starts, then drain the log until its one session ends.
+          # Port 0 and the announced address: a fixed port can be taken on a shared runner, and the client must not race the bind.
           ./mork-server.exe --listen 127.0.0.1:0 --sessions 1 --content content/base --data server | tee server.log |
             while read -r event address; do
               echo "$event $address"
