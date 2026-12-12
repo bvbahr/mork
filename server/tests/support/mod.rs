@@ -1091,6 +1091,11 @@ pub fn desk_requests_per_tick() -> u32 {
     server_content().world.desk_requests_per_tick
 }
 
+/// What a mob spawn weighs against the requests the content has a server take in a tick.
+pub fn desk_spawn_weight() -> u32 {
+    server_content().world.desk_spawn_weight
+}
+
 /// What `ask` answers for each of `items`, in their order, asked of the desk by `callers` threads at
 /// once, each asking its share in turn. A request is answered at the sim's next tick, so a caller
 /// waits a tick for each; as many callers as the desk takes in a tick fill each tick it has.

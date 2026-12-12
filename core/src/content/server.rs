@@ -140,6 +140,7 @@ pub struct ServerWorldConfig {
     pub digests_per_tick: u32,
     pub column_digests_per_tick: u32,
     pub desk_requests_per_tick: u32,
+    pub desk_spawn_weight: u32,
     pub answers_per_tick: u32,
     pub stream_kbit_per_s: u32,
     pub sim_reach: ExtentContent,
@@ -202,9 +203,14 @@ pub struct ServerWorldContent {
     /// The same for the digests of the columns whose heights edits have changed, which a standing
     /// roof keeps sending for as long as it stands: its steady cost is set apart from the chunks'.
     pub column_digests_per_tick: u32,
-    /// The most requests the sim takes from the operator's desk in one tick, so that a flood of
-    /// edits makes the desk wait and never the tick overrun.
+    /// The most the sim takes from the operator's desk in one tick, in edits: every request weighs
+    /// one, except a mob spawn, which weighs `desk_spawn_weight`. A flood of requests makes the
+    /// desk wait and never the tick overrun.
     pub desk_requests_per_tick: u32,
+    /// What a mob spawn weighs against `desk_requests_per_tick`: the cost of its search for a
+    /// standing place in edits, so a tick of failed spawns stays inside the tick budget. Measured
+    /// on the search fixture, whose failed spawn costs about 7 edits (D-6SOY4R5SXJMLFWWL).
+    pub desk_spawn_weight: u32,
     /// The most answers the sim starts in a tick. Each seated client may start an equal part of
     /// them; what is left is shared, round after round, among those that want more. So a lone
     /// client, or one joining among idle ones, may start all of them, as far as its answer slots
@@ -247,6 +253,7 @@ impl ServerWorldContent {
             digests_per_tick: self.digests_per_tick,
             column_digests_per_tick: self.column_digests_per_tick,
             desk_requests_per_tick: self.desk_requests_per_tick,
+            desk_spawn_weight: self.desk_spawn_weight,
             answers_per_tick: self.answers_per_tick,
             stream_kbit_per_s: self.stream_kbit_per_s,
             sim_reach: self.sim_reach,
@@ -502,6 +509,8 @@ impl Content for ServerContent {
         within("world.digests_per_tick", world.digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.column_digests_per_tick", world.column_digests_per_tick, MAX_DIGESTS_PER_TICK)?;
         within("world.desk_requests_per_tick", world.desk_requests_per_tick, MAX_QUEUE_DEPTH)?;
+        // A spawn heavier than the tick's budget would never be taken.
+        within("world.desk_spawn_weight", world.desk_spawn_weight, world.desk_requests_per_tick)?;
         // Each seat's part of it is at least an answer, so no client waits on the others.
         between("world.answers_per_tick", world.answers_per_tick, capacity.players, MAX_QUEUE_DEPTH)?;
         within("world.stream_kbit_per_s", world.stream_kbit_per_s, MAX_STREAM_KBIT_PER_S)?;
@@ -562,7 +571,7 @@ mod tests {
             r#""world": {{"terrain_seed": 1, "max_edited_chunks": {edited},
                 "view_distance": {{"horizontal_m": {view_distance_m}, "vertical_m": 0}},
                 "generation_threads": 2, "digests_per_tick": {digests}, "column_digests_per_tick": {digests},
-                "desk_requests_per_tick": 4, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
+                "desk_requests_per_tick": 4, "desk_spawn_weight": 2, "answers_per_tick": {MAX_PLAYERS}, "stream_kbit_per_s": {kbit},
                 "sim_reach": {{"horizontal_m": 8, "vertical_m": 16}}, "chunk_loads_per_tick": 4, "load_ticks": 2,
                 "interest": {{"horizontal_m": 64, "vertical_m": 16}}, "mobs": {{}}}}"#
         )
@@ -692,6 +701,9 @@ mod tests {
         assert!(!with("column_digests_per_tick", MAX_DIGESTS_PER_TICK + 1));
         assert!(with("desk_requests_per_tick", 1) && !with("desk_requests_per_tick", 0));
         assert!(!with("desk_requests_per_tick", MAX_QUEUE_DEPTH + 1));
+        // The test world's cap is 4: a spawn weighs at least one edit and at most the cap.
+        assert!(with("desk_spawn_weight", 1) && with("desk_spawn_weight", 4));
+        assert!(!with("desk_spawn_weight", 0) && !with("desk_spawn_weight", 5));
         assert!(with("answers_per_tick", 2) && with("answers_per_tick", MAX_QUEUE_DEPTH));
         assert!(!with("answers_per_tick", 1), "every seat starts an answer a tick");
         assert!(!with("answers_per_tick", MAX_QUEUE_DEPTH + 1));

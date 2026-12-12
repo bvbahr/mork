@@ -1120,10 +1120,10 @@ mod scenario {
         (hunter, expected_places, expected_columns)
     }
 
-    /// The worst ticks the desk allows, `DESK_ROUNDS` times each: 24 fresh-chunk edits, 24 failing
-    /// spawns at the search fixture, and 12 failing spawns mixed with 12 fresh-chunk edits, made
-    /// together so that they share ticks (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is
-    /// measured).
+    /// The worst ticks the desk allows, `DESK_ROUNDS` times each: a budget's worth of fresh-chunk
+    /// edits, of failing spawns at the search fixture (as many as the budget holds at the spawn's
+    /// weight), and those spawns with the edits the budget has left, made together so that they
+    /// share ticks (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is measured).
     fn desk(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
         let (rock, before) = (support::rock(), server.stats().busy_cpu);
         let at_once = support::desk_requests_per_tick();
@@ -1138,9 +1138,10 @@ mod scenario {
         report("desk.cpu_per_edit", per_edit.as_micros(), "us");
         report("desk.full_tick.cpu", (per_edit * at_once).as_micros(), "us");
 
-        // 24 failing spawns at the fixture.
+        // The failing spawns a tick's budget holds, at the fixture.
+        let spawns = at_once / support::desk_spawn_weight();
         let before_spawns = server.stats().busy_cpu;
-        let batch: Vec<usize> = (0..at_once as usize).collect();
+        let batch: Vec<usize> = (0..spawns as usize).collect();
         for _ in 0..DESK_ROUNDS {
             let replies = support::read_together(&batch, |_| server.spawn_mob(hunter, FIXTURE_X, FIXTURE_Z, 0.0));
             for (i, reply) in replies.into_iter().enumerate() {
@@ -1157,23 +1158,23 @@ mod scenario {
             }
         }
         let cpu_spawns = server.stats().busy_cpu.since(&before_spawns).total();
-        let per_spawn = cpu_spawns / (rounds * at_once);
+        let per_spawn = cpu_spawns / (rounds * spawns);
         report("desk.cpu_per_failed_spawn", per_spawn.as_micros(), "us");
-        report("desk.spawn_fail.full_tick.cpu", (per_spawn * at_once).as_micros(), "us");
+        report("desk.spawn_fail.full_tick.cpu", (per_spawn * spawns).as_micros(), "us");
 
-        // 12 failing spawns together with 12 fresh-chunk edits.
-        let half = at_once / 2;
-        let half_i32 = i32::try_from(half).expect("half fits");
+        // Those spawns together with the fresh-chunk edits the budget has left.
+        let edits = at_once - spawns * support::desk_spawn_weight();
+        let edits_i32 = i32::try_from(edits).expect("a small cap");
         let base_chunk = DESK_ROUNDS * at_once_i32;
         let before_mix = server.stats().busy_cpu;
         for round in 0..DESK_ROUNDS {
-            let ops: Vec<Option<VoxelPos>> = (0..at_once)
+            let ops: Vec<Option<VoxelPos>> = (0..spawns + edits)
                 .map(|n| {
-                    if n < half {
+                    if n < spawns {
                         None
                     } else {
-                        let k = i32::try_from(n - half).expect("small");
-                        Some(in_a_fresh_chunk(base_chunk + round * half_i32 + k))
+                        let k = i32::try_from(n - spawns).expect("small");
+                        Some(in_a_fresh_chunk(base_chunk + round * edits_i32 + k))
                     }
                 })
                 .collect();
@@ -1192,8 +1193,7 @@ mod scenario {
             assert_eq!(tally.columns_to_seed_top, expected_columns);
         }
         let cpu_mix = server.stats().busy_cpu.since(&before_mix).total();
-        let per_mix = cpu_mix / (rounds * at_once);
-        report("desk.spawn_edit_mix.full_tick.cpu", (per_mix * at_once).as_micros(), "us");
+        report("desk.spawn_edit_mix.full_tick.cpu", (cpu_mix / rounds).as_micros(), "us");
     }
 
     /// The server's block, sized from its capacities, and what a seat and a character kept add to it.
