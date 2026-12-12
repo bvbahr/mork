@@ -445,3 +445,5 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: zombie-hunt's measured run failed world.tick (hunt p99 13.4 ms, desk p95 27 ms); sent to a coder
 - 2026-12-12 drive: ts-content counted 155 s of 151 after its strip fix; task/suite-headroom started to cut 20 test-seconds from main's tests
 - 2026-12-12 drive: suite-headroom (5ad44193) and zombie-tick (f2d3d30e) merged; zombie-hunt gated on the owner's desk spawn-cost ruling
+- 2026-12-12 drive: suite-headroom closed: six test-threads put the counted suite at 140 s of 151 (Rust step 57 s against 68); ts-content's content tests fit
+- 2026-12-12 owner's call, from slice/ts-content: the failed CI check took 107 s of its 60 s budget, 74 s of it C analysis and 1 s JavaScript typechecking (both content checks 0 s), so the overrun is not TypeScript's; the 60 s budget is not raised implicitly and is the owner's to judge

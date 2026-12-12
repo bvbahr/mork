@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -46,7 +46,7 @@ DESIGN.md and PLAN.md. What must stay true:
 The cornerstones D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC are kept, and no evaluator runs in a peer. Durable records and other units are edited on main by the lead (AGENTS.md).
 
 ## Next
-Before the slice merges: CI on linux and windows at the merge tip, then the finalize Harvest below, and the owner told of the check's budget (the failed CI check took 107 s of 60, 74 s of it C analysis, against 1 s of JavaScript typechecking and 0 s for both content checks; the 60 s budget is not raised implicitly, and is apart from the suite's 149 of 151 s).
+Merged, harvested and closed. The check's budget (the failed CI check took 107 s of 60, 74 s of it C analysis, not TypeScript) is the owner's and is logged on the project.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -67,15 +67,15 @@ Before the slice merges: CI on linux and windows at the merge tip, then the fina
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: content is compiled from TypeScript by a Node evaluator mork-content runs; peers read only compiled JSON (supersedes D-4YGMDV6C6WHJW46H; DESIGN.md section 7)
-- [ ] decision: the content module rules: purity, a module graph per set, the import roots, the refusals (local; tools/content/evaluate.mjs, content/tsconfig.json)
-- [ ] decision: all JavaScript in mork is TypeScript or type-checked JavaScript, the owner's standing preference (2026-12-12, ts-content sheet); goes in the content-compile decision above, with PILLARS' static analysis
+- [x] decision: D-AMIDXHPWYNKEHYTE, content is compiled from TypeScript by a Node evaluator mork-content runs; peers read only compiled JSON (supersedes D-4YGMDV6C6WHJW46H; DESIGN.md section 7)
+- [x] decision: D-VYQSZ5MVJX4GJ46N, the content module rules: purity, a module graph per set, the import roots, the refusals (local; tools/content/evaluate.mjs, content/tsconfig.json)
+- [x] decision: all JavaScript in mork is TypeScript or type-checked JavaScript, the owner's standing preference (2026-12-12, ts-content sheet); goes in the content-compile decision above, with PILLARS' static analysis
 - [x] backlog: TypeScript types for content generated from the core's Rust types (PILLARS, typed moddability) → recorded 2026-12-12 after the owner's call
-- [ ] backlog: close B-KJRQ33AI66YYJGGH: the evaluator refuses an integer past 2^53, tested by `json_unsafe_int` and `json_large_float_int` (tools/content/tests/purity.rs)
-- [ ] backlog: narrow and retitle B-TGJ3WLXDKC3CF33B: the Jsonnet-style complaint is obsolete; what stays is `content/packs/mork.test.ts` emitting compiled file keys rather than the ordinary pack shape (content/packs/mork.test.ts), and tests that distinguish the decline messages rather than accepting their common suffix
-- [ ] backlog: refresh B-B5CAF5MOADMQS6X2: `overlay.change`'s `base` argument still names any overlaid set (content/lib/overlay.ts), the pack list content/packs/mork.deadvox.ts is still in packs/, and the test helper is `test_shared`, whose words say "the test content pack's shared content" (core/src/content/mod.rs#tests_support)
-- [ ] decision: supersede D-4YGMDV6C6WHJW46H (structural, not a cornerstone, so the lead can do it) with the structural compile decision and the local module-rules decision above; preserve its validation, placement, overlay and data-only peer contracts (DESIGN.md section 7)
-- [ ] perf: the compile's cost was measured and fixed: cold compile median 1.65 s to 1.40 s and cold build of mork-content 2.38 s to 1.91 s at load 40 or more, strip-once cutting an evaluator run of the 43 sets from 3.9 to 2.1 CPU seconds and the crate's tests from 20.8 to 16.0; the counted suite fits, 149 of 151 s, 255.2 test-seconds. Not done: a compile cache or import closures (the owner, as-designed), a cap on Workers (tried, saved no CPU). Gaps: the suite's headroom is 2 s, which task/suite-headroom's further cuts widen (recorded there, not here); the check's 60 s budget overran on CI for C analysis (74 s of 107 s), not for content, and is the owner's to judge at the merge
+- [x] backlog: dropped B-KJRQ33AI66YYJGGH: the evaluator refuses an integer past 2^53, tested by `json_unsafe_int` and `json_large_float_int` (tools/content/tests/purity.rs)
+- [x] backlog: narrowed and retitled B-TGJ3WLXDKC3CF33B: the Jsonnet-style complaint is obsolete; what stays is `content/packs/mork.test.ts` emitting compiled file keys rather than the ordinary pack shape (content/packs/mork.test.ts), and tests that distinguish the decline messages rather than accepting their common suffix
+- [x] backlog: refreshed B-B5CAF5MOADMQS6X2: `overlay.change`'s `base` argument still names any overlaid set (content/lib/overlay.ts), the pack list content/packs/mork.deadvox.ts is still in packs/, and the test helper is `test_shared`, whose words say "the test content pack's shared content" (core/src/content/mod.rs#tests_support)
+- [x] decision: superseded D-4YGMDV6C6WHJW46H (structural, not a cornerstone, so the lead can do it) with the structural compile decision and the local module-rules decision above; preserve its validation, placement, overlay and data-only peer contracts (DESIGN.md section 7)
+- [x] perf: the compile's cost was measured and fixed: cold compile median 1.65 s to 1.40 s and cold build of mork-content 2.38 s to 1.91 s at load 40 or more, strip-once cutting an evaluator run of the 43 sets from 3.9 to 2.1 CPU seconds and the crate's tests from 20.8 to 16.0; the counted suite fits, 149 of 151 s, 255.2 test-seconds. Not done: a compile cache or import closures (the owner, as-designed), a cap on Workers (tried, saved no CPU). Gaps: the suite's headroom is 2 s, which task/suite-headroom's further cuts widen (recorded there, not here); the check's 60 s budget overran on CI for C analysis (74 s of 107 s), not for content, and is the owner's to judge at the merge
 
 ## Log
 - 2026-12-11 initialized
@@ -109,3 +109,4 @@ Before the slice merges: CI on linux and windows at the merge tip, then the fina
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 execute; task/ts-tracer (U-A7OUS3K3MRL2WZ5R) opened on branch slice/ts-content
 - 2026-12-12 counted suite runs on the measuring host: 152, 153, 155 s of 151 (Rust tests 71 s, 267.5 test-seconds against main's 68 s, 257.5); the strip-once change cut CPU, not test-seconds; merges after task/suite-headroom (U-IXPNAXXWYP56L62F) and a counted run that fits
+- 2026-12-12 phase execute → finalize

@@ -8,4 +8,4 @@ created: 2026-12-04
 PILLARS.md says "where two files must agree, a test says so" and that mod changes are attributed, but no test enforces the first in general and nothing attributes a change yet.
 
 ## Notes
-Attribution belongs to the moddable milestone with content overlays (D-4YGMDV6C6WHJW46H). For the first, list the pairs that must agree and point each at its test.
+Attribution belongs to the moddable milestone with content overlays (D-AMIDXHPWYNKEHYTE). For the first, list the pairs that must agree and point each at its test.
