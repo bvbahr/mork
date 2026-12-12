@@ -11,7 +11,9 @@
 use std::iter;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[allow(clippy::disallowed_types, reason = "the pacing clock and its tests use monotonic deadlines")]
+use std::time::Instant;
 
 use mork_core::build::{Build, judge};
 use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
@@ -82,6 +84,7 @@ impl TickHistory {
 /// The sim's periods against the wall clock (D-ACRGUUGY43XFEXGW): a tick's number is the count of
 /// periods since the sim began, so a period the sim overran, which is skipped, still has a number
 /// and game time keeps following wall time.
+#[allow(clippy::disallowed_types, reason = "the scheduler owns the next deadline, not the tick")]
 struct Clock {
     period: Duration,
     /// When the next tick to run is due.
@@ -90,6 +93,7 @@ struct Clock {
     tick: u64,
 }
 
+#[allow(clippy::disallowed_types, reason = "deadline arithmetic on instants the scheduler supplies")]
 impl Clock {
     fn new(start: Instant, period: Duration) -> Self {
         Self { period, due: start + period, tick: 0 }
@@ -477,6 +481,11 @@ impl Sim {
     }
 
     /// The sim thread's whole life.
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "pace and measure the tick here; run_tick receives only its number"
+    )]
     pub(crate) fn run(mut self, shared: &Arc<Shared>) {
         let mut clock = Clock::new(Instant::now(), Duration::from_secs(1) / shared.options.content.tick_hz);
         while !shared.is_stopping() {
@@ -2058,6 +2067,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods, clippy::disallowed_types, reason = "anchor synthetic deadlines")]
     fn a_period_the_work_ran_past_is_skipped_and_still_numbered() {
         let start = Instant::now(); // wall: synthetic
         let mut clock = Clock::new(start, PERIOD);
@@ -2076,6 +2086,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods, clippy::disallowed_types, reason = "anchor synthetic deadlines")]
     fn work_that_fits_its_period_skips_none() {
         let start = Instant::now(); // wall: synthetic
         let mut clock = Clock::new(start, PERIOD);

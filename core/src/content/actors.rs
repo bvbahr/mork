@@ -6,6 +6,7 @@ use super::MorkHabitus;
 use crate::content::{Identified, Structural};
 use crate::identity::IdentityHasher;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod kinds;
 mod validate;
 

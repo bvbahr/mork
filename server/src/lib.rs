@@ -6,20 +6,29 @@
 
 #![forbid(unsafe_code)]
 
+// D-276Z5EFVMZJ73CIW: guard the tick and the systems it runs, not transport or scheduling.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod actors;
 mod block;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod characters;
 mod desk;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod devtools;
 mod gate;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod generation;
 mod lane;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod mobs;
 mod pacer;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod pilot;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod residency;
 mod server;
 mod session;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod sim;
 pub mod stats;
 

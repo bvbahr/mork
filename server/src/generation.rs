@@ -135,6 +135,7 @@ impl Workshop {
 /// the buffer it builds into, and is left uncounted when the system will not tell it. No wall
 /// reading is kept beside it: the one deadline a job has, a load's, is held where it falls due,
 /// by the sim counting the loads it had to wait for (`load_overruns`).
+#[allow(clippy::disallowed_methods, reason = "worker CPU time feeds stats only, never generation")]
 pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
     let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
     while let Some(job) = shared.jobs.next(shared) {

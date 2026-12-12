@@ -115,7 +115,7 @@ enforced where it runs, because a check that is slow gets skipped.
 
 What each language is held to is configured, not described: Rust in `Cargo.toml` and
 `clippy.toml`, TypeScript content in `content/tsconfig.json` and the JavaScript that remains (the
-evaluator, `tools/fixtures`) type-checked in `scripts/check.sh`, so that no JavaScript goes unchecked, C in `scripts/lint-c.sh` and the lists under `client/`, shell in
+evaluator, `tools/fixtures`) type-checked in `scripts/check.sh`, so that no JavaScript goes unchecked, C in `.clang-tidy`, `scripts/lint-c.sh` and the lists under `client/`, shell in
 `scripts/lint-shell.sh` (one shell, bash, failing on a failed pipeline head; git's recorded mode
 tells a script from a library, so a lost exec bit fails the check rather than skip the lint), CI by
 the tools `mise-tasks/check` runs. Memory safety is the reason `unsafe` and the C banned-function list exist:

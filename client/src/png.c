@@ -104,6 +104,9 @@ static uint8_t *zlib_stored(const uint8_t *raw, size_t count, size_t *out_count)
 
 bool png_write_rgba_bottom_up(const char *path, const uint8_t *pixels, int width, int height)
 {
+    if (width <= 0 || height <= 0) {
+        return false;
+    }
     size_t raw_count, zlib_count;
     uint8_t *raw = scanlines(pixels, width, height, &raw_count);
     uint8_t *zlib = raw ? zlib_stored(raw, raw_count, &zlib_count) : nullptr;
