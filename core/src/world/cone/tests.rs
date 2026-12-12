@@ -126,40 +126,24 @@ fn the_box_holds_the_world_around_its_centre_and_a_block_is_marked_where_any_of_
 }
 
 /// Read the writer's words in shader order, not through the core's own addressing functions.
-/// Keep that independent walk tied to the GLSL, including the boundary between the two levels.
+/// `the_shaders_declarations_are_the_copy_here` and `the_shaders_walk_is_the_copy_here` pin the
+/// GLSL for these reads in `shader_clear`, including the boundary between the two levels.
+/// Unlike a ray, visit every voxel, even in blocks the shader would skip.
 #[test]
 fn the_shader_finds_each_voxel_and_block_in_the_published_words() {
-    let shader = include_str!("../../../../client/src/beams.h");
-    for line in [
-        "const int BEAM_SIDE = \" BEAMS_VALUE(MORK_BEAM_BOX_SIDE) \";",
-        "const int BEAM_BLOCK = \" BEAMS_VALUE(MORK_BEAM_BLOCK) \";",
-        "const int BEAM_BLOCKS = \" BEAMS_VALUE(MORK_BEAM_BLOCKS_A_SIDE) \";",
-        "const uint BEAM_WORDS = \" BEAMS_VALUE(MORK_BEAM_BOX_WORDS) \"u;",
-        "const uint BEAM_COARSE_AT = \" BEAMS_VALUE(MORK_BEAM_VOXEL_WORDS) \"u;",
-        "return (beams[at >> 5] >> (at & 31u) & 1u) != 0u;",
-        "uint base = uint(beam_frame[i].w) * BEAM_WORDS;",
-        "ivec3 in_block = at / BEAM_BLOCK;",
-        "uint block = uint(in_block.x + BEAM_BLOCKS * (in_block.z + BEAM_BLOCKS * in_block.y));",
-        "if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {",
-        "ivec3 within = at - in_block * BEAM_BLOCK;",
-        "uint bit = block * uint(BEAM_BLOCK * BEAM_BLOCK * BEAM_BLOCK)",
-        "+ uint(within.x + BEAM_BLOCK * (within.z + BEAM_BLOCK * within.y));",
-        "if (beam_bit(base * 32u + bit)) {",
-    ] {
-        assert!(shader.contains(&format!("{line}\\n\"")), "check the shader walk against {line}");
-    }
     let centre = VoxelPos::new(-20, 37, 5);
     let words = built(centre);
     let lit = OpacityBox { words: &words, centre };
-    let read = |at: usize| words[at >> 5] >> (at & 31) & 1 != 0;
-    let coordinates = |i, side| [i % side, i / (side * side), i / side % side];
-    for block in 0..BEAM_BLOCKS_A_SIDE.pow(3) {
-        let at = coordinates(block, BEAM_BLOCKS_A_SIDE);
-        assert_eq!(read(BEAM_VOXEL_WORDS * 32 + block), lit.block_opaque(at), "block {at:?}");
-        for bit in 0..BEAM_BLOCK.pow(3) {
-            let within = coordinates(bit, BEAM_BLOCK);
-            let voxel = std::array::from_fn(|axis| at[axis] * BEAM_BLOCK + within[axis]);
-            assert_eq!(read(block * BEAM_BLOCK.pow(3) + bit), lit.opaque(voxel), "voxel {voxel:?}");
+    for y in 0..BEAM_BOX_SIDE {
+        for z in 0..BEAM_BOX_SIDE {
+            for x in 0..BEAM_BOX_SIDE {
+                let voxel = [x, y, z];
+                let at = voxel.map(|axis| i32::try_from(axis).expect("a box"));
+                let (block, coarse) = shader_block(&words, 0, at);
+                assert_eq!(coarse, lit.block_opaque(voxel.map(|axis| axis / BEAM_BLOCK)), "block at {voxel:?}");
+                let sub_bits = shader_sub_bits(&words, 0, block, at);
+                assert_eq!(shader_opaque(sub_bits, at), lit.opaque(voxel), "voxel {voxel:?}");
+            }
         }
     }
 }
@@ -453,6 +437,25 @@ fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel
     }
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+fn shader_block(beams: &[u32], base: u32, [ax, ay, az]: [i32; 3]) -> (u32, bool) {
+    let beam_bit = |at: u32| beams[(at >> 5) as usize] >> (at & 31) & 1 != 0;
+    let blocks = BEAM_BLOCKS_A_SIDE as i32;
+    let block = ((ax >> 2) + blocks * ((az >> 2) + blocks * (ay >> 2))) as u32;
+    (block, beam_bit((base + BEAM_VOXEL_WORDS as u32) * 32 + block))
+}
+
+#[allow(clippy::cast_sign_loss)]
+fn shader_sub_bits(beams: &[u32], base: u32, block: u32, [ax, ay, az]: [i32; 3]) -> u32 {
+    let word = beams[(base + (block << 1) + ((ay >> 1) & 1) as u32) as usize];
+    (word >> ((((ax >> 1) & 1) | (az & 2)) << 3) as u32) & 0xff
+}
+
+fn shader_opaque(sub_bits: u32, [ax, ay, az]: [i32; 3]) -> bool {
+    let vox = (ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2);
+    (sub_bits >> vox) & 1 != 0
+}
+
 /// The shader's walk (`beam_clear`, client/src/beams.h) as the GPU runs it, statement for statement, in
 /// `f32` with no multiply and add fused: the position and the steps left packed a byte an axis in two
 /// words, the box read from slot `slot` of `beams`, whose boxes lie one after another, the box's
@@ -462,7 +465,6 @@ fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 #[allow(clippy::float_cmp, clippy::too_many_lines)] // a tie of two times is exact equality, as in the shader
 fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
-    let beam_bit = |at: u32| beams[(at >> 5) as usize] >> (at & 31) & 1 != 0;
     let exit_time = |a: i32, orig: i32, e: f32, inv: f32, to: i32| {
         let face = (a + orig + if inv > 0.0 { to } else { 1 - to }) as f32;
         (face - e) * inv
@@ -499,19 +501,17 @@ fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: 
     let unpack = |p: u32| [(p & 0xff) as i32, ((p >> 8) & 0xff) as i32, ((p >> 16) & 0xff) as i32];
     let (mut p_at, mut p_left) = (pack(at0), pack(left));
     let base = slot * BEAM_BOX_WORDS as u32;
-    let blocks = BEAM_BLOCKS_A_SIDE as i32;
     for _ in 0..3 * side {
-        let [mut ax, mut ay, mut az] = unpack(p_at);
-        let block = ((ax >> 2) + blocks * ((az >> 2) + blocks * (ay >> 2))) as u32;
+        let at = unpack(p_at);
+        let [mut ax, mut ay, mut az] = at;
+        let (block, coarse) = shader_block(beams, base, at);
         let mut cell = 4;
-        if beam_bit((base + BEAM_VOXEL_WORDS as u32) * 32 + block) {
-            let word = beams[(base + (block << 1) + ((ay >> 1) & 1) as u32) as usize];
-            let sub_bits = (word >> ((((ax >> 1) & 1) | (az & 2)) << 3) as u32) & 0xff;
+        if coarse {
+            let sub_bits = shader_sub_bits(beams, base, block, at);
             if sub_bits == 0 {
                 cell = 2;
             } else {
-                let vox = ((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2)) as u32;
-                if (sub_bits >> vox) & 1 != 0 {
+                if shader_opaque(sub_bits, at) {
                     return false;
                 }
                 cell = 1;
@@ -590,7 +590,7 @@ fn shader_walk_in_beams_h() -> Vec<String> {
 /// The declarations the walk reads, `BEAMS_GLSL_DECLS`, as the source writes them: each line of C, its
 /// constants' values still macros that name the Rust constants `shader_clear` uses (`BEAM_BOX_SIDE`,
 /// `BEAM_BLOCK`, `BEAM_BLOCKS_A_SIDE`, `BEAM_BOX_WORDS` for `BEAM_WORDS`, `BEAM_VOXEL_WORDS` for
-/// `BEAM_COARSE_AT`), and `beam_bit`, whose body `shader_clear`'s `beam_bit` repeats.
+/// `BEAM_COARSE_AT`), and `beam_bit`, whose body `shader_block`'s `beam_bit` repeats.
 fn shader_decls_in_beams_h() -> Vec<String> {
     let from = BEAMS_H.find("#define BEAMS_GLSL_DECLS").expect("the shader's declarations");
     let to = BEAMS_H.find("#define BEAMS_GLSL_HELPERS").expect("the shader's helpers");
