@@ -269,6 +269,11 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let server = start_server(TICK_HZ, None);
     let mut clients = vec![join(&server), join(&server)];
     clients.iter_mut().for_each(warm_up_control);
+    // Spawn a hunting mob beside the first player so the counted spans also cover mob perception
+    // and stepping under the zero-allocation rule (D-PSG42SGCEEZ762OS).
+    let [mx, _, mz] = clients[0].player().position.voxel();
+    let hunter_kind = support::shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
+    let hunter = server.spawn_mob(hunter_kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
     pump_ticks(&mut clients, WARM_UP_TICKS, |client| client.walk_once_a_tick(MoveInput::default()));
@@ -284,15 +289,18 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
         (after.0 - before.0, after.1 - before.1)
     };
     let stats = server.stats();
+    let hunt = stats.hunt.since(stats_before.hunt);
+    server.despawn_mob(hunter.id, hunter.incarnation).expect("hunter despawns");
     let ticks = stats.ticks - stats_before.ticks;
     let network_floors: Vec<_> = spans.iter().map(|span| span.network_floor).collect();
     println!(
-        "steady play: {ticks} ticks with two clients walking; the sim made {sim} allocations, the generation \
-         threads {generation}; the network runtime's live bytes held at {network_floors:?}, after {} in the \
-         first span",
-        warmed_up.network_floor
+        "steady play: {ticks} ticks with two clients walking and a hunting mob ({} hunt ticks, {} lights); the sim \
+         made {sim} allocations, the generation threads {generation}; the network runtime's live bytes held at \
+         {network_floors:?}, after {} in the first span",
+        hunt.hunt_ticks, hunt.perception_lights, warmed_up.network_floor
     );
     assert!(ticks > 0, "the server did not tick");
+    assert!(hunt.hunt_ticks > 0 && hunt.perception_lights > 0, "the hunting mob ran perception in the counted spans");
     let (breaks, placings) =
         (stats.breaks_applied - stats_before.breaks_applied, stats.placings_applied - stats_before.placings_applied);
     let ignored = stats.builds_ignored() - stats_before.builds_ignored();
