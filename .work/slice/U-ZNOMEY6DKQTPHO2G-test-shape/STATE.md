@@ -73,6 +73,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
+Check the remaining step 3 evidence and step 6 anchor and timer against the criteria above. With task/flake-hunt merged at 050cb5cd, verify the three loaded suite runs separately from the counted run on the measuring host.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
