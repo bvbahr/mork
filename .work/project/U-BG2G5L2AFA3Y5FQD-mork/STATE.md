@@ -460,3 +460,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: owner chose engineer-first for many beams (beam-round started); zombie gated on the owner's in-play look; test-shape close-out evidence started
 - 2026-12-12 drive: limits slice closed (criteria held, 17 harvested); beam bounded round found no fit, compromise sheet raised; bundle-wait and shelf-store merged and closed.
 - 2026-12-12 drive: beam accept-slower applied, limits proposal started; viewer-join started for CI's red linux gate; static-analysis started from B-6XWLL7VQ4ZOYB7SF.
+- 2026-12-12 drive: budgets-rob1 closed and merged (no budget change); viewer-join merged, main CI green; static-analysis merged after review and re-review (D-F7KKKDRXO7MCKKZR); beam encoded the owner's 24/27 ms frame-beams limits, beam-perf measuring the last two figures; started net-heap, agree-tests and text-ids (U-54IWWFAXE6ZM5XC5); B-AHDLGENGYCIIONZC gated on the owner.

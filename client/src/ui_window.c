@@ -462,7 +462,7 @@ static UiDevtools devtools_shown(UiWindow *ui, const MorkView *view)
         fflush(stdout);
     }
     UiDevtools shown = { .open = ui->input.devtools.open };
-    if (!shown.open) {
+    if (view == nullptr || !shown.open) {
         return shown;
     }
     shown.tool_count = ui->devtools->tool_count;

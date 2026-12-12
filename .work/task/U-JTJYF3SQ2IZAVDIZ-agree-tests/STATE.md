@@ -6,12 +6,12 @@ owner:
   - claude
 created: 2026-12-12
 success_criteria:
-  - 'The sim''s determinism has a check: clippy disallowed-methods/types keep wall-clock time, unseeded RNG and other nondeterministic sources out of the sim code (D-276Z5EFVMZJ73CIW), with any allowed use named and justified'
-  - clang-tidy runs on the client C in mise run check with a curated check set, and check stays within its 60 s budget on gpc21; if it cannot fit, it runs as a separate task the owner is told of
-  - Existing findings are fixed or each suppression is justified; mise run check, the suite and CI pass
+  - Every pair of files that must agree is listed, each pointing at the test that says so; a pair with no test gets one
+  - PILLARS.md's promise points at the list; attribution stays with the moddable milestone, recorded there
+  - mise run check and the suite pass
 ---
 
-# task/static-analysis
+# task/agree-tests
 
 ## Purpose
 TODO: why this unit exists, in one or two sentences.
@@ -24,13 +24,13 @@ Out: TODO
 TODO: what is already true, what must stay true, resources available.
 
 ### Origin
-Promoted from backlog: B-6XWLL7VQ4ZOYB7SF Static analysis the foundation left out
+Promoted from backlog: B-73CXCEED3A3KJ7MM Give two PILLARS promises a mechanism
 
 ### Why
-D-EXHBTKQYWWCHTYMC names clang-tidy for the client, and the sim's determinism (D-276Z5EFVMZJ73CIW) has no check that keeps wall-clock time and unseeded RNG out of it.
+PILLARS.md says "where two files must agree, a test says so" and that mod changes are attributed, but no test enforces the first in general and nothing attributes a change yet.
 
 ### Notes
-clang-tidy in mise-tasks/check within its budget; a crate-level clippy disallowed-methods list for the sim crate when it exists.
+Attribution belongs to the moddable milestone with content overlays (D-AMIDXHPWYNKEHYTE). For the first, list the pairs that must agree and point each at its test.
 
 
 ## Next

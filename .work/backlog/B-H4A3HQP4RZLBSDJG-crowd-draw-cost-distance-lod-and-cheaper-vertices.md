@@ -5,7 +5,9 @@ created: 2026-12-04
 # B-H4A3HQP4RZLBSDJG Crowd draw cost: distance LOD and cheaper vertices
 
 ## Why
-On rob1 the crowd of 300 humanoids takes 5.6 ms of GPU time, triangle-bound: 733k triangles for about 50k fragments. Beside terrain's 7 ms share that is over 12 ms, too much for a 60 Hz budget on the reference, and 1.6 ms over the actors' 4 ms (D-CBCY4M2MH23FPM7A).
+The framed single-kind crowd at 300 spawns (301 drawn) on the reference Radeon VERDE exceeded 4 ms by 0.571 ms: actors 4.374 plus upload 0.197 ms, both p99 upper bounds (U-25AUAKLX5ZM3LGZ3, 7594480851, B-RETNLXFQNLMZ63M3). This exploratory horde load is not a miss at the working 128 (D-NDLPFZEBKPAENHEZ).
+
+Historical comparison only, different renderer provenance and geometry: on rob1 the crowd of 300 humanoids takes 5.6 ms of GPU time, triangle-bound: 733k triangles for about 50k fragments. Beside terrain's 7 ms share that is over 12 ms, too much for a 60 Hz budget on the reference, and 1.6 ms over the actors' 4 ms (D-CBCY4M2MH23FPM7A).
 
 ## Notes
 perf. Candidates, biggest first: distance LOD (2–4x fewer triangles), per-actor frustum culling, packed 12–16 byte vertices, yaw baked into bone matrices, two texels per bone. Measure each on the reference machine (D-BRIC4XEFD4VCJ7SO).

@@ -8,7 +8,9 @@ created: 2026-12-08
 The desk's cap of 24 requests a tick (D-6SOY4R5SXJMLFWWL) was sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99, at 7.3 ms on rob1 then. a_tick_full_of_edits_to_fresh_chunks_holds_the_budget (server/tests/world.rs) has since read 2.5 to 8.1 ms over 40 ticks, and one run failed at 8.13 ms. A test that close to its bound flakes, and a real regression hides among the flakes.
 
 ## Notes
-perf. Merged from B-F6MSKIKCY23PY5YI and B-JSYFN2YQEJG2PN7A's desk-cap bullet.
+Perf: the remaining gap is desk tick CPU p99, not the old flake. U-25AUAKLX5ZM3LGZ3 found the 24/23 fixture held: 4.680 ms estimated full tick, 4.914 and 4.964 ms spawn-shape means, p95 5.695 ms over 36 ticks. Measure enough full desk ticks for p99 alongside the prescribed mean-based estimate; neither means nor short-phase p95 establish the tail.
+
+History. Merged from B-F6MSKIKCY23PY5YI and B-JSYFN2YQEJG2PN7A's desk-cap bullet.
 - The cost is the desk's first edit of a chunk the sim does not hold, which generates it on the sim thread under the cap (rob1: p50 about 70 us, p99 about 280 us a chunk; builds copy from the sim-resident chunks, server/src/residency.rs). Generating it on the pool before the edit applies takes it off the tick.
 - The 8.1 ms came from a loaded host. Owner, overarching-2 sheet (desk-cap = remeasure): re-measure on a quiet reference machine under the CPU tick clock (tick-clock = cpu, done: `busy_cpu`), then set the cap from that measurement (D-6SOY4R5SXJMLFWWL). A quiet reference machine is a measured run that waited for other load to fall under the limit (quiet-rob1 = wait-quiet). Re-measure when generation or the reference machine changes.
 - task/tick-cpu (merged 2b8620b): the re-measure on a quiet rob1 reads 'tick busy [thread cpu]', the budget's clock, beside the wall.
