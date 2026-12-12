@@ -317,7 +317,8 @@ impl Replica {
         if self.ending || !self.settled() || frame.settle_epoch != self.settle_epoch {
             return Ok(MorkLightCheck::default());
         }
-        if !self.flood_carried(check) || !self.light_beams(check, &frame.eye, samples) {
+        let carried = self.flood_carried(check);
+        if !carried || !self.light_beams(check, &frame.eye, samples)? {
             return Ok(MorkLightCheck { unheld_carrier: 1, ..MorkLightCheck::default() });
         }
         let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
@@ -383,17 +384,24 @@ impl Replica {
 
     /// Finds the level the beams give each of `samples`, seen from `eye`, afresh: each published
     /// beam walked from its pose through a box built again from the chunks and tops held, never the
-    /// box the picture read. False when a beam's box is not all held.
-    fn light_beams(&self, check: &mut LightCheck, eye: &MorkPosition, samples: &[MorkLightSample]) -> bool {
+    /// box the picture read. False when a beam's box is not all held; `BadSamples` when a sample's side
+    /// point, nudged off its plane, lies where the eye's position cannot move to (a sample at the edge of
+    /// what `within_view` allows).
+    fn light_beams(
+        &self,
+        check: &mut LightCheck,
+        eye: &MorkPosition,
+        samples: &[MorkLightSample],
+    ) -> Result<bool, BadSamples> {
         let (table, width) = (self.api.table(), self.api.width());
         let levels = &mut check.beamed[..samples.len()];
         levels.fill([0; 2]);
         for view in self.beams() {
-            let Some(job) = self.cone_job_for(view.slot as usize, view.held.centre, None) else { return false };
+            let Some(job) = self.cone_job_for(view.slot as usize, view.held.centre, None) else { return Ok(false) };
             let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
             let mut writer = OpacityBoxWriter::begin(check.box_words, job.centre, tops);
             for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
-                let Some(bytes) = self.api.held_chunk(source) else { return false };
+                let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
                 writer.lay(n, |index| width.block(bytes, index), table);
             }
             writer.finish();
@@ -401,12 +409,12 @@ impl Replica {
             let beam = view.pose.beam;
             for (levels, sample) in levels.iter_mut().zip(samples) {
                 for (level, side) in levels.iter_mut().zip([Side::Front, Side::Behind]) {
-                    let at = eye.moved(nudged_into(eye, sample, side)).expect("a sample within the view of its eye");
+                    let at = eye.moved(nudged_into(eye, sample, side)).ok_or(BadSamples)?;
                     *level = (*level).max(held.light_at(&beam, beam.point(&at)));
                 }
             }
         }
-        true
+        Ok(true)
     }
 
     /// Lays and floods the neighbourhood of the chunk at `pos` as held; false when the chunk is not

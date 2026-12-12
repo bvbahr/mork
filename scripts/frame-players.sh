@@ -20,7 +20,8 @@ shopt -s inherit_errexit
 # of them at differing beats, placing more often than they break, so that what they stack stays within their reach
 # (first-person.sh's placer): at 30 ticks a second the quickest builds about 2.4 times a second and the slowest about
 # 1.9. Quicker beats can keep the near view from being meshed whole, so that the client's connect-to-near-meshed
-# mark, which the run's gates want, may never come; at these beats it does.
+# mark, which the run's gates want, may never come; at these beats it usually does, not always: of the eight
+# flashlights' runs (`beams`) two of four never marked it, and the gate fails such a run.
 frames_seats=(
     "--hold forward,turn-left --pace 0.3"
     "--hold right,turn-left --pace 0.3"

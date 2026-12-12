@@ -3089,6 +3089,16 @@ mod tests {
             assert!((darker.worst - 0.1).abs() < 0.01, "{shown}: a tenth of a level short: {}", darker.worst);
         }
 
+        // A side at the farthest a sample may lie, on a plane between two voxels: the point on its far
+        // side, nudged off the plane, is farther than the eye's position can move, and is refused, not
+        // judged, where a point a little nearer is read.
+        let mut on_plane = drawn;
+        on_plane.eye.offset[0] += 0.25;
+        let at_limit = |metres: f32| MorkLightSample { brightness: 0.0, seen: [metres, 0.0, 0.0] };
+        let limit = crate::actors::position::MAX_MOVE_METRES;
+        assert_eq!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit)]), Err(BadSamples));
+        assert!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit - 1.0)]).is_ok());
+
         pool.stop();
         worker.join().expect("the worker ends");
     }

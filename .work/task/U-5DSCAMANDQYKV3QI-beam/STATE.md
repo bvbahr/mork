@@ -37,20 +37,24 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-The round is run (Evidence, "The measure-first round"): the own beam holds the share with the two walks, the most
-beams do not (0 of 4 runs, up to 25 ms of terrain p99), and nearer coarse terrain would save about 0.45 ms of terrain.
-For the owner: whether eight flashlights are to be allowed to cost this (the walk's cost grows with the beams lit in
-the frame), and whether to move the coarse distance. Why the eight-beam runs vary so much between runs wants a look
-before any decision on the share.
+Awaiting the owner on three things (Evidence, "The measure-first round"):
+- (a) the lighting contract: the never-darker check takes the brighter open voxel on coarse terrain, where
+  D-YFHP4XFISQ2KNXGW (line 21) says the dimmer, and D-ZS43UVPNS5JBWJAV specifies one shadow-casting flashlight and
+  a second draw, where the build walks every beam per pixel;
+- (b) the many-beam miss: eight flashlights, the base kit's, do not hold the terrain share or the GPU's (both valid
+  runs, 15 and 25 ms of terrain p99), and nothing limits simultaneous flashlights; the own beam holds it (4 of 4);
+- (c) the coarse distance: `[32, 64]` for `[48, 96]` would save about 0.4 to 0.5 ms of terrain mean, none of the
+  many-beam miss, and wants a look at shots first.
+Then CI on the tip (no run of it yet), and a repeat of the many-beam case that records the beams published and
+visible and why runs miss the near-meshed mark.
 
 The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
 7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
-do; the whole GPU's p99 is held to 14 ms the same way, 3 of 4. Why 3 of 4: one build's p99 spreads about 1.5 ms
-between runs (6.46 to 7.94 over 16 runs) and the session drifts a quarter of a millisecond of mean, so a run is
-noisy; a build whose runs pass half the time passes 3 of 4 in 31 % of rounds, one that passes four runs in five in
-82 %, so 3 of 4 tells a build that sits at the share from one clearly under it, which 2 of 4 cannot and 4 of 4
-would not allow for a drift of the session. Four runs a case are what the interleaved order (A B B A B A A B,
-four a build) gives, within one round on one machine under its lock.
+do; the whole GPU's p99 is held to 14 ms the same way, 3 of 4. It is a screening rule, not proof of a repeatable
+pass: one build's p99 spreads about 1.5 ms between runs (6.46 to 7.94 over 16 runs), and a build whose runs pass half
+the time passes 3 of 4 in 31 % of rounds (one that passes four in five, in 82 %, assuming runs independent). Four runs
+a case are what the interleaved order (A B B A B A A B, four a build) gives, within one round on one machine under
+its lock. A run that fails its gate is no acceptance evidence, only a diagnostic.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -61,7 +65,7 @@ four a build) gives, within one round on one machine under its lock.
   design's cone (30° half angle, 20 m = 40 voxels, level 15 falling to 0), each through an open box of its own (83 a
   side, a bit a voxel, a storage read a voxel visited, an Amanatides-Woo walk capped at 80 steps), each beam's eye a
   hundredth of a voxel from the last so its set-up is not shared. The standing frame run (base set, the standing
-  viewpoints that `content/sets/night.jsonnet` uses too, at the budget's 128 m view distance) stood in for task 7's
+  viewpoints that `content/sets/night.content.ts` uses too, at the budget's 128 m view distance) stood in for task 7's
   night run. Two interleaved rounds, 0, 1 and 7 beams; p99 / mean in ms (logs in the build host's scratch, named
   after the unit, `-runs/<b0|b1|b7>-<r1|r2>`):
   - 0 beams: terrain 4.10-4.16 / 3.40 and 4.10-4.14 / 3.37; GPU 6.78-6.85 / 5.46 and 5.43.
@@ -79,7 +83,7 @@ four a build) gives, within one round on one machine under its lock.
     applied to the sheet).
 - Core-then-measure, the walk on real boxes (2026-12-11), on the reference machine through `mise run deploy
   U-5DSCAMANDQYKV3QI frame-beam|frame-beam-glow` at efa6b71d42 (AMD VERDE, radeonsi, Mesa 25.0.7; powersave; run lock
-  held; 128 m view distance). `frame-beam`: the eyes run's eight seats on `content/sets/beam.jsonnet`, the windowed
+  held; 128 m view distance). `frame-beam`: the eyes run's eight seats on `content/sets/beam.content.ts` (since gone), the windowed
   client wielding the flashlight over the roof it builds at beside the seven's glowsticks; `frame-beam-glow`: the same
   with the glowstick, the control. p99 / mean in ms (logs in the build host's scratch, named after the unit,
   `-beam-runs`):
@@ -163,9 +167,9 @@ four a build) gives, within one round on one machine under its lock.
   `MORK_BEAM_VOXEL_WORDS = 18523`: `cargo check -p mork-capi` failed (E0080, `MORK_BEAM_VOXEL_WORDS as usize ==
   BEAM_VOXEL_WORDS`), reverted.
 - The flashlight in the base set (2026-12-12), as DESIGN part 4 and the plan's task 6 have it: `mork.light-sources`
-  (`content/packs/mork.light-sources.libsonnet`, a cone of 30 degrees and 20 m, level 15, `#fff1d8`) joins the deadvox
+  (`content/packs/mork.light-sources.ts`, a cone of 30 degrees and 20 m, level 15, `#fff1d8`) joins the deadvox
   pack's list and its spawn kit's second slot, behind the glowstick that stays wielded first. The measurement set
-  `content/sets/beam.jsonnet`, which added the flashlight to `frame-eyes`, is gone: `frame-players.sh beam` and
+  `content/sets/beam.content.ts`, which added the flashlight to `frame-eyes`, is gone: `frame-players.sh beam` and
   `beam-glow` run on `frame-eyes` itself, as base now holds it. The owner's earlier call that it was no item of the base
   set's until its cost was judged (core-then-measure, 2026-12-11) is met by the four one-walk runs above, all under the
   7 ms terrain share. The base kit keeps its 4 slots (the game's choice); the test set's kit (glowstick, candle,
@@ -327,34 +331,38 @@ four a build) gives, within one round on one machine under its lock.
   48 m, so this scenario lights almost no coarse faces: the gap between the builds may be the shader's size or
   register pressure, not the second walk, and these runs cannot say. The share (7 ms at p99) is missed by the two
   walks in nine of sixteen runs, and by front only in two of eight.
-- The measure-first round (2026-12-12), rob1 through deploy under its lock (28 deploys, other agents deploying there
-  too; logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-round/`), b3299cb1 (two walks, A) and the same with the
-  coarse face's back walk off (front only, F). gpu-terrain p99 is the bucket's upper bound; the rule is the one fixed
-  above (3 of 4 runs at most 7 ms terrain, at most 14 ms whole GPU). Terrain p99 / mean, whole-GPU p99, in ms:
+- The measure-first round (2026-12-12), on the reference machine through deploy under its lock (28 deploys, other
+  agents deploying there too; logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-round/`), b3299cb1 (two walks, A)
+  and the same with the coarse face's back walk off (front only, F). gpu-terrain p99 is the bucket's upper bound; the
+  rule is the one fixed above (3 of 4 runs at most 7 ms terrain, at most 14 ms whole GPU). Three runs failed their
+  gate with no near-meshed mark (runs 9 and 19 of the eight flashlights, 14 of glow): they are excluded from the
+  table and its verdicts, and kept as diagnostics below. Terrain p99 / mean, whole-GPU p99, in ms, valid runs:
 
-  | case (runs) | terrain p99 | terrain mean | GPU p99 | holds terrain / GPU |
+  | case (valid runs) | terrain p99 | terrain mean | GPU p99 | holds terrain / GPU |
   |---|---|---|---|---|
-  | own beam, A (4: order A F F A F A A F) | 6.96, 5.95, 5.89, 6.66 | 4.87, 4.72, 4.53, 4.93 | 9.7, 9.0, 8.7, 9.5 | yes 4 of 4 / yes |
-  | own beam, F front only (4) | 6.46, 6.91, 7.04, 7.10 | 4.75, 4.92, 5.06, 5.16 | 9.4, 9.7, 9.9, 9.9 | no, 2 of 4 / yes |
-  | own beam, glow (no beam) (4) | 4.74, 4.61, 5.12, 4.86 | 3.57, 3.50, 3.71, 3.56 | 7.6, 7.4, 7.9, 7.7 | yes / yes |
-  | the most beams, eight flashlights (4) | 8.96, 25.34, 9.98, 15.10 | 5.76, 9.71, 5.95, 8.32 | 11.9, 28.2, 12.8, 17.9 | no, 0 of 4 / no, 2 of 4 |
-  | eight flashlights, coarse from 8 m (4) | 19.46, 21.50, 19.71, 6.20 | 7.42, 8.92, 7.81, 4.16 | 22.3, 24.3, 22.8, 9.0 | no, 1 of 4 / no, 1 of 4 |
-  | own beam, coarse from 32 m (4) | 5.31, 5.63, 6.21, 5.89 | 4.22, 4.15, 4.77, 4.20 | 8.2, 8.6, 9.0, 8.7 | yes 4 of 4 / yes |
-  | glow, coarse from 32 m (4) | 3.62, 4.35, 4.22, 3.74 | 2.94, 3.21, 3.21, 3.01 | 6.4, 7.1, 6.9, 6.5 | yes / yes |
+  | own beam, A (4: order A F F A F A A F) | 6.96, 5.95, 5.89, 6.66 | 4.87, 4.72, 4.53, 4.93 | 9.7, 9.0, 8.7, 9.5 | 4 of 4 / 4 of 4 |
+  | own beam, F front only (4) | 6.46, 6.91, 7.04, 7.10 | 4.75, 4.92, 5.06, 5.16 | 9.4, 9.7, 9.9, 9.9 | 2 of 4 / 4 of 4 |
+  | own beam, glow, no beam (3) | 4.74, 5.12, 4.86 | 3.57, 3.71, 3.56 | 7.6, 7.9, 7.7 | 3 of 3 / 3 of 3 |
+  | the most beams, eight flashlights (2) | 25.34, 15.10 | 9.71, 8.32 | 28.2, 17.9 | 0 of 2 / 0 of 2 |
+  | eight flashlights, coarse from 8 m (4) | 19.46, 21.50, 19.71, 6.20 | 7.42, 8.92, 7.81, 4.16 | 22.3, 24.3, 22.8, 9.0 | 1 of 4 / 1 of 4 |
+  | own beam, coarse from 32 m (4) | 5.31, 5.63, 6.21, 5.89 | 4.22, 4.15, 4.77, 4.20 | 8.2, 8.6, 9.0, 8.7 | 4 of 4 / 4 of 4 |
+  | glow, coarse from 32 m (4) | 3.62, 4.35, 4.22, 3.74 | 2.94, 3.21, 3.21, 3.01 | 6.4, 7.1, 6.9, 6.5 | 4 of 4 / 4 of 4 |
 
-  (The whole-GPU figures are the upper buckets, to a tenth, in the order of the runs.) Verdicts against the rule: the
-  own beam holds the share with the two walks (4 of 4) and misses it front only (2 of 4), so this round gives front
-  only no advantage: A's mean is 0.21 ms below F's (4.76 against 4.97), where the two earlier comparisons gave F 0.28
-  and 0.17 below. Three comparisons disagree in size and the last in sign, so the back walk's own cost on this scenario
-  is not detected, and the earlier gap was the sessions' (rob1 now shares its time with other agents' runs). The own
-  beam over glow costs 1.2 ms of terrain mean (4.76 against 3.58) and 1.5 ms of p99 median (6.3 against 4.8). The most beams do not hold
-  the share: eight beams cost 5.8 to 9.7 ms of terrain mean and 9 to 25 ms of p99, wide between runs of one build (the
-  seven's beams point where their players turn, and nothing here says which beams a run's frame had in view; not
-  diagnosed), and the same eight over coarse terrain from 8 m held it in one run of four. Three runs of the 28 failed
-  their gate with no near-meshed mark (two of the eight-flashlight runs of `beams`, one glow), their timings are in the
-  table all the same. The watched beam reaching coarse terrain is `frame-beams-coarse`: its eight beams light coarse
-  faces, which no set of the base distances has; it is not a set the never-darker check judges (`glow-beam-coarse`
-  is, 0 darker).
+  (The whole-GPU figures are the upper buckets, to a tenth, in the order of the runs.) The failed runs, diagnostics
+  only: the eight flashlights' runs 9 and 19, terrain p99 8.96 and 9.98 ms, GPU 11.9 and 12.8; glow's run 14, terrain
+  4.61, GPU 7.4. Even two valid replacements could not bring the eight flashlights to 3 of 4. Verdicts against the
+  rule: the own beam holds the share with the two walks (4 of 4) and misses it front only (2 of 4; F's 7.04 bucket
+  spans 6.976 to 7.039 ms, so it fails the upper-bound rule, not necessarily the exact threshold). A's mean is 0.21 ms
+  below F's (4.76 against 4.97), where the two earlier comparisons had F 0.28 and 0.17 below: the three disagree in
+  size and the last in sign, and why is not known. They compare two shader variants, not an executed back walk: in
+  this scene the coarse points lie outside the own beam's reach and the range rejection comes before the second
+  traversal, so the back walk is not run. The own beam over glow costs 1.2 ms of terrain mean (4.76 against 3.61) and
+  1.5 ms of p99 median (6.3 against 4.9). The most beams do not hold the share: both valid runs are 8 to 18 ms
+  over it in terrain p99 and 4 to 14 ms over the GPU's. The eight-seat run records neither the beams published nor
+  those visible, nor the coarse pixels lit, so it cannot say that all eight contribute, which overlap, or what each
+  costs; the spread between runs (8.96 to 25.34 ms) is undiagnosed. The watched beam reaching coarse terrain is
+  `frame-beams-coarse`: its eight beams light coarse faces, which no set of the base distances has; it is not a set
+  the never-darker check judges (`glow-beam-coarse` is, 0 darker).
 - Coarse terrain nearer, the owner's question (2026-12-12; answered, nothing changed in the base). The distance is the
   client content's `world.view_distance.coarse_beyond_m`, `[48, 96]` in `content/local/client.ts` (and 3/8 and 3/4
   of the horizontal distance in `content/sets/trial.ts`): chunks past the first are meshed in 2-voxel cells, past the
@@ -362,15 +370,18 @@ four a build) gives, within one round on one machine under its lock.
   "far terrain coarsened" and measures every budget at it, D-ZNEPML7YU2PGJMU4 sets coarse meshes by these distances
   and says the whole view holds the terrain share from every flown viewpoint; D-ZS43UVPNS5JBWJAV records the reason
   (the pages drawn). Run: `frame-beam-near` and `frame-beam-glow-near`, the set `frame-eyes-near` (a content override
-  of `coarse_beyond_m` to `[32, 64]`), four runs each beside the base's. Nearer, at 32 m: terrain mean falls 0.43 ms
-  with the beam (4.76 to 4.33) and 0.49 without (3.58 to 3.09), p99 about 0.5 ms (own beam, median of runs 6.3 to
-  5.8), whole GPU p99 about 0.5 ms; every run held the share. The beam's coarse faces do not change: the own beam
+  of `coarse_beyond_m` to `[32, 64]`), four runs each beside the base's, not interleaved with them (the base's ran in
+  the first half of the round, the near cases among the second's cycles). Nearer, at 32 m: terrain mean falls 0.43 ms
+  with the beam (4.76 to 4.33) and about 0.52 without (3.61 over the three valid runs to 3.09), p99 about 0.5 ms (own
+  beam, median of runs 6.3 to 5.8), whole GPU p99 about 0.5 ms; every run held the share. The near-meshed gate's own
+  size changes with the threshold (fewer fine chunks to mesh), so a run's start differs too. The beam's coarse faces do not change: the own beam
   reaches 20 m, so a coarse boundary at 32 m (or 48 m) is out of its reach, and only a boundary within about 20 m of a
   carrier (or a watched beam, as `frame-beams-coarse`) lights coarse faces. The look: 2-voxel cells start 16 m
   nearer, where fog (from 80 m) has not begun; the shots were not taken, so how it looks is the owner's to see on a
-  shot of the near set. The fine level would draw 121 columns of pages instead of 225 by `mesh_pages`'s own count, so
-  the session's pages follow the distance and shrink with it.
-- The cone bench on the reference machine, with the timed builds held by `black_box` (the final code): 144 / 152 ns a
+  shot of the near set. The pages the session allocates for the fine level follow the distance: 121 columns instead of 225 by
+  `mesh_pages`'s count, an allocation, not the columns drawn (a chunk keeps its level a chunk past its border).
+- The cone bench on the reference machine, with the timed builds held by `black_box` (the final code; its
+  percentiles are of batch averages, not of single queries): 144 / 152 ns a
   point through the box (p50 / p99), 183 / 193 through the world's voxels, the 75,248-byte box built in 2.59 ms at p50
   (2.63 at p99), 30,504 of 200,000 points lit. Before `black_box`: 145 / 153, 183 / 194, 2.72 ms.
 - The coarse-face rule (2026-12-12): a coarse face stands for the cells on both sides and is as bright as the brightest
@@ -414,22 +425,25 @@ four a build) gives, within one round on one machine under its lock.
 - [ ] learning: on real boxes with a coarse level a bit a 4-voxel block the walk still costs terrain 2.2 to 2.4 ms at
   p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it: the steps
   beside surfaces, not open air or length, are the cost; the beam's light without the walk costs about 0.7 ms.
-- [ ] perf: done, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, and the boxes'
-  bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers `MAX_CONE_JOBS_OUT` ×
-  26 aligned blocks), and on the build host the cone's sim query and the box's bytes (Evidence), and the shipped
-  occlusion on the reference machine with the own beam (holds the 7 ms share, 4 of 4 runs) and with eight flashlights
-  (does not: 0 of 4, terrain p99 9 to 25 ms), the latter's wide spread undiagnosed.
+- [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
+  boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
+  `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
+  percentiles of batch averages, not of single queries), and the shipped occlusion on the reference machine with the
+  own beam (4 of 4 valid runs hold the 7 ms share) and with eight flashlights (0 of 2 valid runs, terrain p99 15 and 25
+  ms). Not measured: the beams' upload apart from the aggregate upload spans, the beams published and visible in the
+  eight-flashlight frame, and why its runs vary; the perf criterion is not complete.
 - [ ] learning: on the reference machine the two walks and the front-only build are not told apart on the own beam: the
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
-  after, as rob1's load from other agents moved; compare builds only within one interleaved round.
+  after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
+  is rejected first), so they compare two shader variants; compare builds only within one interleaved round.
 - [ ] decision: coarse terrain's distance, for the lead (the owner asked whether it can move nearer): the figures are in
-  Evidence; `[32, 64]` instead of `[48, 96]` would take about 0.45 ms of terrain mean and nothing of the beam's coarse
-  faces, which only a boundary within about 20 m of a carrier reaches. The distance is named in D-CBCY4M2MH23FPM7A
+  Evidence; `[32, 64]` instead of `[48, 96]` would take about 0.4 to 0.5 ms of terrain mean (cases not interleaved)
+  and nothing of the beam's coarse faces, which only a boundary within about 20 m of a carrier reaches. The distance is named in D-CBCY4M2MH23FPM7A
   (every budget measured at the 128 m by 48 m view distance, far terrain coarsened) and D-ZNEPML7YU2PGJMU4
   (`coarse_beyond_m`); a change of it is an owner's call on those.
 - [ ] backlog: the eight-flashlight frame (`frame-beams`) varies from 9 to 25 ms of terrain p99 between runs of one
-  build and fails its near-meshed gate in two of four: find which beams a frame holds (the seven turn) and what
-  the cost scales with, before the share is ruled on.
+  build and fails its near-meshed gate in two of four: record the beams published and visible and the lit coarse
+  pixels, and find why the mark is missed, before the share is ruled on.
 - [ ] decision: the never-darker check's coarse-face rule, for the lead (the durable records are the lead's): the check
   (`judge`, `core/src/replica/check.rs`) now judges a coarse face by the brighter of its two open voxels and a fine
   face by the front voxel alone, because `mesh_coarse` lights a coarse face from the brightest of the cells on both
