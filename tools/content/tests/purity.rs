@@ -2,13 +2,14 @@
 //! (DESIGN.md sections 1 and 3). Every failing case runs in one evaluator invocation so one Node
 //! start covers the lot (AGENTS.md, Adding a test).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, Stdio};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use mork_content::evaluate_given;
-use mork_test_support::wall::HANG_GUARD;
+use mork_test_support::wall::HangGuard;
 
 /// `(name, source, expected error substring)` for every denial and refusal that must fail.
 const FAILING: &[(&str, &str, &str)] = &[
@@ -213,18 +214,42 @@ fn a_set_leaving_a_timer_running_does_not_keep_the_evaluator_alive() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("node starts");
-    let pid = child.id();
     child.stdin.take().expect("stdin").write_all(requests.to_string().as_bytes()).expect("the request is sent");
-    let (done, finished) = mpsc::channel();
-    std::thread::spawn(move || done.send(child.wait_with_output()).ok());
-    // wall: guard
-    let Ok(output) = finished.recv_timeout(HANG_GUARD) else {
-        // Not waited for: the evaluator is stuck, so it is killed rather than left to run.
-        Command::new("kill").args(["-9", &pid.to_string()]).status().expect("kill runs");
-        panic!("Worker shutdown hung: the evaluator outlived its result by {HANG_GUARD:?} with a timer running");
+    let stdout = drained(child.stdout.take().expect("stdout"));
+    let stderr = drained(child.stderr.take().expect("stderr"));
+    // Owns the child while the guard waits: a hang kills and reaps it as the panic unwinds.
+    let mut evaluator = Reaped(child);
+    let guard = HangGuard::start();
+    let status = loop {
+        if let Some(status) = evaluator.0.try_wait().expect("the evaluator's state is read") {
+            break status;
+        }
+        guard.check("the evaluator's exit (Worker shutdown hung with a timer running)");
+        std::thread::sleep(Duration::from_millis(20)); // wall: pace
     };
-    let output = output.expect("the evaluator ends");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let line: serde_json::Value = serde_json::from_slice(&output.stdout).expect("one JSON line");
+    let (stdout, stderr) = (stdout.join().expect("stdout drained"), stderr.join().expect("stderr drained"));
+    assert!(status.success(), "{}", String::from_utf8_lossy(&stderr));
+    let line: serde_json::Value = serde_json::from_slice(&stdout).expect("one JSON line");
     assert_eq!(line["ok"], true, "{line}");
+}
+
+/// Reads `pipe` to its end on a thread of its own, so a full pipe never stops the evaluator.
+fn drained(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).ok();
+        bytes
+    })
+}
+
+/// A child that is killed and reaped when it goes out of scope still running.
+struct Reaped(Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
+            self.0.kill().expect("the hung evaluator is killed");
+        }
+        self.0.wait().expect("the evaluator is reaped");
+    }
 }
