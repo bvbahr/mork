@@ -191,10 +191,10 @@ typedef struct BeamUniforms {
    colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
    the picture is never darker where the walks agree; past the cone's angle it fades over BEAM_EDGE_COSINE
    to nothing. */
-#define BEAMS_GLSL_LIGHT(front, back)                                                                                  \
+#define BEAMS_GLSL_LIGHT                                                                                               \
     "const float BEAM_EDGE = " BEAM_EDGE_COSINE ";\n"                                                                  \
-    /* Beam `i`'s level at `point`, relative to its frame, where its walk is clear; 0 elsewhere. */                   \
-    "float beam_at(int i, vec3 point) {\n"                                                                             \
+    /* The exact strength used if the walk is clear, including the cone's soft edge. */                                \
+    "float beam_strength(int i, vec3 point) {\n"                                                                             \
     "  vec3 to = point - beam_eye[i].xyz;\n"                                                                           \
     "  float apart = length(to);\n"                                                                                    \
     "  float range = beam_colour[i].w;\n"                                                                              \
@@ -203,15 +203,21 @@ typedef struct BeamUniforms {
     "    return 0.0;\n"                                                                                                \
     "  }\n"                                                                                                            \
     "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);\n"                                   \
-    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                  \
+    "  return beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                         \
+    "}\n"
+
+/* The unsorted reference, also the diagnostic probe's walk-all path. */
+#define BEAMS_GLSL_ALL(front, back)                                                                                    \
+    "float beam_at(int i, vec3 point) {\n"                                                                             \
+    "  float level = beam_strength(i, point);\n"                                                                       \
     "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;\n"                                                    \
     "}\n"                                                                                                              \
     /* A coarse face stands for the cells on both sides of it and is as bright as the brightest of     \
        them: each side's point has its own angle, range and walk, and the face the larger. */                          \
-    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {\n"            \
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, float brightest,\n"                                 \
+    "                 inout vec3 tint, inout float most) {\n"                                                          \
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);\n"                                                            \
     "  precise vec3 behind = p - normal * (1.0 / 256.0);\n"                                                            \
-    "  float brightest = 0.0;\n"                                                                                       \
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
     "    precise vec3 frame = vec3(beam_frame[i].xyz);\n"                                                              \
     front                                                                                                              \
@@ -224,6 +230,49 @@ typedef struct BeamUniforms {
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);\n"                                              \
     "      brightest = max(brightest, level);\n"                                                                       \
     "    }\n"                                                                                                          \
+    "  }\n"                                                                                                            \
+    "  return brightest;\n"                                                                                            \
+    "}\n"
+
+/* Select the strongest remaining positive bound, ties in list order. Save the two strengths, not just
+   their maximum: either walk may be blocked. Test both encodings as well, so even adjacent levels whose
+   pow rounds out of order cannot escape the bound. Leave a relative guard at close comparisons (zeros
+   stay zero); a retained walk consumes exactly the stored strength, never a second approximation. */
+#define BEAMS_GLSL_SKIP                                                                                                \
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, float brightest,\n"                                 \
+    "                 inout vec3 tint, inout float most) {\n"                                                          \
+    "  precise vec3 nudged = p + normal * (1.0 / 256.0);\n"                                                            \
+    "  precise vec3 behind = p - normal * (1.0 / 256.0);\n"                                                            \
+    "  vec2 sides[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n"                                                               \
+    "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
+    "    precise vec3 frame = vec3(beam_frame[i].xyz);\n"                                                              \
+    "    sides[i].x = beam_strength(i, nudged - frame);\n"                                                              \
+    "    sides[i].y = coarse ? beam_strength(i, behind - frame) : 0.0;\n"                                               \
+    "  }\n"                                                                                                            \
+    "  for (int rank = 0; rank < beam_count.x; rank++) {\n"                                                            \
+    "    int best = -1;\n"                                                                                             \
+    "    float bound = 0.0;\n"                                                                                         \
+    "    for (int i = 0; i < beam_count.x; i++) {\n"                                                                   \
+    "      float candidate = max(sides[i].x, sides[i].y);\n"                                                           \
+    "      if (candidate > bound) { best = i; bound = candidate; }\n"                                                  \
+    "    }\n"                                                                                                          \
+    "    if (best < 0) { break; }\n"                                                                                   \
+    "    vec2 pair = sides[best];\n"                                                                                   \
+    "    sides[best] = vec2(0.0);\n"                                                                                   \
+    "    vec3 colour = beam_colour[best].rgb;\n"                                                                       \
+    "    const float guard = 1.0 + 1.0 / 1048576.0;\n"                                                                 \
+    "    if (bound * guard <= brightest) {\n"                                                                          \
+    "      float encoded = 0.0;\n"                                                                                     \
+    "      vec3 channels = vec3(0.0);\n"                                                                               \
+    "      carried_tint(channels, encoded, curve, pair.x, colour);\n"                                                   \
+    "      if (coarse) { carried_tint(channels, encoded, curve, pair.y, colour); }\n"                                   \
+    "      if (encoded * guard <= most && all(lessThanEqual(channels * guard, tint))) { continue; }\n"                 \
+    "    }\n"                                                                                                          \
+    "    precise vec3 frame = vec3(beam_frame[best].xyz);\n"                                                           \
+    "    float level = pair.x > 0.0 && beam_clear(best, nudged - frame) ? pair.x : 0.0;\n"                             \
+    "    if (pair.y > 0.0 && beam_clear(best, behind - frame)) { level = max(level, pair.y); }\n"                      \
+    "    carried_tint(tint, most, curve, level, colour);\n"                                                             \
+    "    brightest = max(brightest, level);\n"                                                                         \
     "  }\n"                                                                                                            \
     "  return brightest;\n"                                                                                            \
     "}\n"
@@ -249,7 +298,7 @@ bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed);
 /* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, then `after`,
    written into `out`, `capacity` bytes long. Null, after saying why on stderr, when the source does
    not fit. */
-const char *beams_shader(char *out, size_t capacity, const char *after);
+const char *beams_shader(char *out, size_t capacity, const char *after, bool reference);
 
 /* The beams whose box `camera` may see in a picture `aspect` times as wide as it is tall. */
 BeamUniforms beams_seen(const BeamLights *lights, const Camera *camera, float aspect);

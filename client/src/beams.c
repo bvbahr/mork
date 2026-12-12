@@ -15,15 +15,17 @@ constexpr size_t BOX_BYTES = (size_t)MORK_BEAM_BOX_WORDS * sizeof(uint32_t);
 constexpr size_t BOXES_BYTES = (size_t)MORK_LIGHT_SLOTS * BOX_BYTES;
 constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
 
-const char *beams_shader(char *out, size_t capacity, const char *after)
+const char *beams_shader(char *out, size_t capacity, const char *after, bool reference)
 {
-    /* The beam probe, when asked for, wraps the walk and the light by renaming them: the shipped text is
-       the picture's, unchanged. */
-    bool probed = beam_probe_enabled();
-    const char *light = probed ? BEAMS_GLSL_LIGHT("    probe_side = 0;\n", "      probe_side = 1;\n")
-                               : BEAMS_GLSL_LIGHT("", "");
-    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
-                           probed ? BEAM_PROBE_GLSL_WALK : "", light, probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
+    /* The probe always counts all eligible walks, including the ones the shipping shader skips. */
+    bool probed = !reference && beam_probe_enabled();
+    const char *light = reference ? BEAMS_GLSL_ALL("", "") : BEAMS_GLSL_SKIP;
+    if (probed) {
+        light = BEAMS_GLSL_ALL("    probe_side = 0;\n", "      probe_side = 1;\n");
+    }
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
+                           BEAMS_GLSL_LIGHT, probed ? BEAM_PROBE_GLSL_WALK : "", light,
+                           probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;

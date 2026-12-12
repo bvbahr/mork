@@ -708,21 +708,67 @@ static bool upload_world(MorkCore *core)
    often than behind it, so that the depth test hides the terrain behind them before its fragments,
    the dearer ones under a carried light, are shaded; the terrain's depth test keeps the actors in
    front where the two meet, as drawing them last did. */
-static void draw_world(const MorkView *view)
+static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
-    BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
-    app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beamed.count[0] };
-    beam_probe_note(&app.beams, &app.camera, aspect, &beamed, view->player_actor);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
+    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
     sg_end_pass();
 }
+
+#ifdef MORK_BEAM_IDENTITY
+/* Replay after the shot, without pumping, composing or uploading again. Compare the world's RGBA8,
+   including actors, not two visits whose poses and streaming can differ. The timer has ended. */
+static bool same_picture(const MorkView *view, const BeamUniforms *beamed)
+{
+    if (!light_check_picture(&app.check.readback, app.target.colour, app.target.width, app.target.height, false)) {
+        return false;
+    }
+    sg_pipeline terrain = app.terrain.pipeline;
+    sg_pipeline actors = app.actors.renderer.actor_pipeline;
+    app.terrain.pipeline = app.terrain.reference;
+    app.actors.renderer.actor_pipeline = app.actors.renderer.reference;
+    draw_world(view, beamed);
+    app.terrain.pipeline = terrain;
+    app.actors.renderer.actor_pipeline = actors;
+    return light_check_picture(&app.check.readback, app.target.colour, app.target.width, app.target.height, true);
+}
+
+static bool beam_identity(const MorkView *view)
+{
+    BeamUniforms beams = beams_seen(&app.beams, &app.camera, world_aspect());
+    if (beams.count[0] == 0 || app.options.beam_probe || !same_picture(view, &beams)) {
+        return false;
+    }
+    /* Reuse the real box, eye and look: weak red first (dominated), strong red, weaker blue
+       (must raise blue), then green of shorter range with its soft edge inside the wider cone. */
+    static_assert(MORK_LIGHT_SLOTS >= 4);
+    beams.count[0] = 4;
+    for (int i = 1; i < beams.count[0]; i++) {
+        memcpy(beams.eye[i], beams.eye[0], sizeof beams.eye[i]);
+        memcpy(beams.look[i], beams.look[0], sizeof beams.look[i]);
+        memcpy(beams.frame[i], beams.frame[0], sizeof beams.frame[i]);
+        memcpy(beams.origin[i], beams.origin[0], sizeof beams.origin[i]);
+        beams.colour[i][3] = beams.colour[0][3];
+    }
+    for (int i = 0; i < beams.count[0]; i++) {
+        beams.colour[i][0] = i < 2 ? 1.0f : 0.0f;
+        beams.colour[i][1] = i == 3 ? 1.0f : 0.0f;
+        beams.colour[i][2] = i == 2 ? 1.0f : 0.0f;
+    }
+    beams.eye[0][3] *= 0.25f;
+    beams.eye[2][3] *= 0.75f;
+    beams.look[3][3] = 0.98f;
+    beams.colour[3][3] *= 0.5f;
+    draw_world(view, &beams);
+    return same_picture(view, &beams);
+}
+#endif
 
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
 {
@@ -1291,7 +1337,11 @@ static void frame(void)
     }
     CpuScope draw = cpu_scope_begin();
     if (app.world) {
-        draw_world(view);
+        float aspect = world_aspect();
+        BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
+        app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
+        beam_probe_note(&app.beams, &app.camera, aspect, &beams, view->player_actor);
+        draw_world(view, &beams);
     }
     draw_text(view, start);
     if (sees_from_eyes() && playing(view)) {
@@ -1315,7 +1365,16 @@ static void frame(void)
 
     /* A check run shoots a viewpoint once its light check has judged a frame of it. The readback, which
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
-    take_shots(app.options.check_light ? check_frame(core, view) : viewpoint_ended);
+    int32_t shot = app.options.check_light ? check_frame(core, view) : viewpoint_ended;
+    take_shots(shot);
+#ifdef MORK_BEAM_IDENTITY
+    if (app.options.check_light && shot >= 0 && !app.shot_failed) {
+        bool same = beam_identity(view);
+        printf("check: beam identity %s, original and four coloured beams: %s\n",
+               app.settings.view.viewpoints[shot].name, same ? "identical" : "failed");
+        app.shot_failed = !same;
+    }
+#endif
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.cull.drawn_count)) {

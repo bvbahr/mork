@@ -40,12 +40,17 @@ runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OX
 The owner ruled (beam-round, Log): two walks for the own beam; the lighting contract amended (D-YFHP4XFISQ2KNXGW and
 D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
 first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
-(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look); step 1 counted below. Recommend timing the exact shader skip on both eight-flashlight workloads,
-not the CPU cull. In slow frames the bound rules out 37–49% of remote fine walks at the base distance and 45–50%
-with coarse from 8 m; the largest aggregate slow-group rejection ratio is about 2.6% (0.17/6.54), not a per-frame maximum. All terrain walks here are fine.
-Keep both coarse evaluations and the colour bounds; check picture identity and never-darker, then compare without
-instrumentation, interleaved against baseline including the own-beam control (`DESIGN.md`, step 2). Get a scene
-that actually walks coarse faces before drawing conclusions about them. Investigate the earlier near-meshed misses.
+(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look).
+Step 1's unguarded bound rules out 37–49% of remote fine walks in slow frames at the base distance and 45–50%
+with coarse from 8 m; the largest aggregate slow-group CPU rejection ratio is about 2.6% (0.17/6.54), not a
+per-frame maximum. All terrain walks there were fine. Step 2 built the shader skip only.
+
+Time baseline 5dd4449d against the skip, both ordinary builds (no probe, no identity replay), interleaved as below
+on `frame-beams`, `frame-beams-coarse` and the own-beam control `frame-beam`. Apply the 3-of-4 rules separately
+per workload, build and metric; record all gate results and exclusions, terrain mean and p99 and GPU p99 beside
+`beam-exposure` (all published/listed pairs including zero, both tails). Report any exposure imbalance; never use
+exposure-filtered timings for acceptance. Get a scene that actually walks coarse faces before drawing conclusions
+about their cost. Investigate the earlier near-meshed misses.
 The branch does not merge until the many-beam miss is resolved (both valid base runs, 15 and 25 ms of terrain p99,
 also over the GPU share) and CI passes on the tip.
 
@@ -59,6 +64,23 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 2 (`client/src/beams.h`, `BEAMS_GLSL_SKIP`): 18 cone tests passed, including the shader text guard and
+  2,048 generated comparisons against unsorted walks (open, rocky and wall boxes, different colours and carried
+  seeds, fine, coarse and actor samples, with explicit soft-edge and split range/wall cases). `replica::check`
+  unit test passed. Final ordinary Linux build and unit-test passed, 1508 checks, 0 failed.
+  Ordinary skip build, software `scripts/glow.sh` on `glow-beam`, `glow-beam-own`, `glow-beam-coarse`: all six
+  viewpoints 0 darker, including 650 and 33,395 coarse-beamed pixels on the last set. No performance inference.
+  `env -u MORK_OUT mise run check`: all stages passed; time alone failed, 137 s then 72 s against 60 s on the
+  loaded host.
+- Same-frame replay: `MORK_BEAM_IDENTITY=1 scripts/build.sh linux` (diagnostic only; bundles refuse it), then
+  `MORK_SOFTWARE_RENDER=1 scripts/glow.sh <set>` in the mise environment. After each judged shot, redraw the
+  same actors and terrain without a pump or upload through separate unsorted walk-all pipelines and compare every
+  RGBA8 byte; repeat with the same box and four beams (dominated red first, strong red, weaker blue, narrower
+  and shorter green with its own soft edge). Uses the check's readback space after judging, no fragment counters.
+  All 12 pairs identical at corner and side across the same three sets, 0 darker in each original. Coarse passed
+  first try; on the loaded host own timed out once before shots then passed, watched timed out three times before
+  shots then passed using `frames_run glow-beam glow-beam 2100 synced` with `glow.sh`'s seats and check needs
+  (longer visit only; diagnostic, not timing evidence). The ordinary runs above needed no extension.
 - Ordinary exposure baseline (`client/src/beam_exposure.c`, `scripts/frames.sh`): Linux unit-test 1508 checks,
   0 failed, including delayed ring reuse, missing terrain and different span tails. Software `glow-beam-coarse`
   printed 0/0:34 and 1/1:317 published/listed frames; 346 timed, all four terrain tail samples 1/1, the GPU
@@ -501,8 +523,11 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   and runs the atomics and readback. Its times cannot establish a saving.
 - [ ] learning: moving the coarse boundary to 8 m gave many more coarse fragments but no coarse walks in either
   count run. A coarse-distance setting alone does not demonstrate coverage of the two-side path.
-- [ ] perf: step 1 found 103–163 million skippable remote fine walks per run, little extra CPU rejection and no
-  coarse attempts. Time the exact shader skip without counters; many-beam budgets and coarse-walk cost remain open.
+- [ ] learning: comparing replays of a single GPU frame holds poses and streaming fixed; separate visits do not.
+  For timings, compare ordinary published/listed distributions and both tails; publication does not prove a walk.
+- [ ] perf: step 2 skips dominated walks with fixed per-fragment storage and records exposure in bounded CPU
+  storage. No timing claim: measure selection cost against walks saved, including the own-beam control. Many-beam
+  budgets, coarse-walk cost and the near-meshed misses remain open; the CPU cull was not built.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
   boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
   `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
@@ -548,6 +573,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
+- 2026-12-12 Step 2: ordinary beam exposure recorded on the baseline, exact shader skip and same-frame replay
+  built and checked locally; timed comparison pending.
 - 2026-12-11 initialized
 - 2026-12-11 phase initialize → execute
 - 2026-12-11 walk-all measured on the reference machine (frame run, 0/1/7 beams, two rounds): one beam terrain p99 7.42-7.68 ms of 7, seven beams GPU p99 34.8-35.3 of 14; misses, gated awaiting owner (drive-calls/2026-12-11-beam)

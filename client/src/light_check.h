@@ -99,6 +99,11 @@ typedef struct LightCheck {
 bool light_check_init(LightCheck *check, uint32_t pixels);
 void light_check_shutdown(LightCheck *check);
 
+#ifdef MORK_BEAM_IDENTITY
+/* Keep a colour picture after judging or compare it byte for byte with the last one kept. */
+bool light_check_picture(LightCheck *check, sg_image image, int width, int height, bool compare);
+#endif
+
 /* Reads back `image`, the check's target, `width` by `height`, once the world's pass that drew it has
    ended, and has the core judge the pixels a world surface covers as a picture of `frame`, into
    `out`. False, after saying why on stderr, when the readback or the core fails. */

@@ -769,19 +769,8 @@ const SHADER_EDGE: f32 = 0.06;
 /// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
 /// from the brighter of its two sides. The beam's frame is the points' own.
 fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p: [f32; 3], normal: [f32; 3]) -> f32 {
-    let strength = |point: [f32; 3]| {
-        let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
-        let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-        let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
-        let short_of = apart * beam.cos_half_angle - along;
-        if apart >= beam.range || short_of > apart * SHADER_EDGE {
-            return 0.0;
-        }
-        let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
-        f32::from(beam.level) * (1.0 - apart / beam.range) * fade
-    };
     let at = |point: [f32; 3]| {
-        let level = strength(point);
+        let level = shader_strength(beam, point);
         if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }
     };
     let nudged: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] * (1.0 / 256.0));
@@ -790,10 +779,98 @@ fn shader_beam_light(slots: &[u32], orig: [i32; 3], beam: &Beam, coarse: bool, p
     if coarse { level.max(at(behind)) } else { level }
 }
 
-/// The text of the shader's `BEAMS_GLSL_LIGHT`, which `shader_beam_light` transcribes.
+fn shader_strength(beam: &Beam, point: [f32; 3]) -> f32 {
+    let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
+    let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
+    let short_of = apart * beam.cos_half_angle - along;
+    if apart >= beam.range || short_of > apart * SHADER_EDGE {
+        return 0.0;
+    }
+    let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
+    f32::from(beam.level) * (1.0 - apart / beam.range) * fade
+}
+
+/// The skip's running maxima, for a test curve and colours of full value. Include both encodings in
+/// the bound, but only the brighter clear point in the result. Compare with the unsorted walk above.
+fn contribution(level: f32, [red, green, blue]: [f32; 3]) -> [f32; 5] {
+    let encoded = (level / f32::from(MAX_LIGHT_LEVEL)).powf(2.0).powf(1.0 / 2.2);
+    [level, encoded, red * encoded, green * encoded, blue * encoded]
+}
+
+fn maxima(a: [f32; 5], b: [f32; 5]) -> [f32; 5] {
+    std::array::from_fn(|i| a[i].max(b[i]))
+}
+
+#[test]
+fn strongest_first_preserves_every_channel_of_the_unsorted_walk() {
+    let centre = VoxelPos::new(8, 8, 8);
+    let origin = beam_box_origin(centre);
+    let orig = [origin.x, origin.y, origin.z];
+    let boxes = [built_of(centre, |_| false), built(centre), built_of(centre, |v| v.z == 12)];
+    let mut skipped = 0;
+    for case in 0..2048 {
+        let roll = |i| (mix(case, i, 0) % 4096) as f32 / 4096.0;
+        let p = match case {
+            0 => [15.0, 8.5, 18.5], // actor in the soft edge
+            2 => [8.5, 8.5, 48.5],  // coarse: only the back is in range
+            5 => [8.5, 8.5, 12.0],  // coarse: the front is in the wall
+            _ => [(roll(0) * 24.0 - 4.0).round(), 8.5, (8.5 + roll(1) * 40.0).round()],
+        };
+        let normal = match case % 3 {
+            0 => [0.0; 3], // actor
+            1 => [1.0, 0.0, 0.0],
+            _ => [0.0, 0.0, 1.0],
+        };
+        let coarse = case % 3 == 2;
+        let point = |sign: f32| std::array::from_fn(|k| p[k] + sign * normal[k] / 256.0);
+        let mut running = contribution(roll(2) * 6.0, [0.0, 1.0, 0.2]);
+        let mut reference = running;
+        let mut pending = Vec::new();
+        for i in 0..8 {
+            let mut lit = beam(
+                ConeContent { half_angle_degrees: 30, range_m: 20 },
+                ChunkPos::new(0, 0, 0),
+                [if case <= 5 { 8.5 } else { 8.0 + roll(3 + i) }, 8.5, 8.5],
+            );
+            lit.level = (1 + mix(case, i, 1) % u32::from(MAX_LIGHT_LEVEL)) as u8;
+            let colour = if i % 2 == 0 { [1.0, 0.25, 0.0] } else { [0.0, roll(12 + i), 1.0] };
+            let words = match (case, i) {
+                (0 | 2, 0) => &boxes[0],
+                (5, 0) => &boxes[2],
+                _ => &boxes[mix(case, i, 2) as usize % boxes.len()],
+            };
+            let actual = shader_beam_light(words, orig, &lit, coarse, p, normal);
+            reference = maxima(reference, contribution(actual, colour));
+            let front = shader_strength(&lit, point(1.0));
+            let back = if coarse { shader_strength(&lit, point(-1.0)) } else { 0.0 };
+            if front.max(back) > 0.0 {
+                pending.push((front, back, lit, words, colour));
+            }
+        }
+        pending.sort_by(|a, b| b.0.max(b.1).total_cmp(&a.0.max(a.1)));
+        for (front, back, lit, words, colour) in pending {
+            let bound = maxima(contribution(front, colour), contribution(back, colour));
+            let guard = 1.0 + 1.0 / 1_048_576.0;
+            if bound.iter().zip(running).all(|(value, held)| value * guard <= held) {
+                skipped += 1;
+                continue;
+            }
+            let clear = |level, sign| {
+                if level > 0.0 && shader_clear(words, 0, orig, lit.eye, point(sign)) { level } else { 0.0 }
+            };
+            let actual = clear(front, 1.0).max(clear(back, -1.0));
+            running = maxima(running, contribution(actual, colour));
+        }
+        assert_eq!(running, reference, "case {case}, point {p:?}");
+    }
+    assert!(skipped > 0, "the comparison exercised the skip");
+}
+
+/// The text of the shader's strength, reference and skip, transcribed above.
 const SHADER_LIGHT_GLSL: &[&str] = &[
     r#"const float BEAM_EDGE = " BEAM_EDGE_COSINE ";"#,
-    "float beam_at(int i, vec3 point) {",
+    "float beam_strength(int i, vec3 point) {",
     "  vec3 to = point - beam_eye[i].xyz;",
     "  float apart = length(to);",
     "  float range = beam_colour[i].w;",
@@ -802,13 +879,16 @@ const SHADER_LIGHT_GLSL: &[&str] = &[
     "    return 0.0;",
     "  }",
     "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);",
-    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;",
+    "  return beam_eye[i].w * (1.0 - apart / range) * fade;",
+    "}",
+    "float beam_at(int i, vec3 point) {",
+    "  float level = beam_strength(i, point);",
     "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;",
     "}",
-    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {",
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, float brightest,",
+    "                 inout vec3 tint, inout float most) {",
     "  precise vec3 nudged = p + normal * (1.0 / 256.0);",
     "  precise vec3 behind = p - normal * (1.0 / 256.0);",
-    "  float brightest = 0.0;",
     "  for (int i = 0; i < beam_count.x; i++) {",
     "    precise vec3 frame = vec3(beam_frame[i].xyz);",
     "    float level = beam_at(i, nudged - frame);",
@@ -819,6 +899,43 @@ const SHADER_LIGHT_GLSL: &[&str] = &[
     "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);",
     "      brightest = max(brightest, level);",
     "    }",
+    "  }",
+    "  return brightest;",
+    "}",
+    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, float brightest,",
+    "                 inout vec3 tint, inout float most) {",
+    "  precise vec3 nudged = p + normal * (1.0 / 256.0);",
+    "  precise vec3 behind = p - normal * (1.0 / 256.0);",
+    r#"  vec2 sides[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];"#,
+    "  for (int i = 0; i < beam_count.x; i++) {",
+    "    precise vec3 frame = vec3(beam_frame[i].xyz);",
+    "    sides[i].x = beam_strength(i, nudged - frame);",
+    "    sides[i].y = coarse ? beam_strength(i, behind - frame) : 0.0;",
+    "  }",
+    "  for (int rank = 0; rank < beam_count.x; rank++) {",
+    "    int best = -1;",
+    "    float bound = 0.0;",
+    "    for (int i = 0; i < beam_count.x; i++) {",
+    "      float candidate = max(sides[i].x, sides[i].y);",
+    "      if (candidate > bound) { best = i; bound = candidate; }",
+    "    }",
+    "    if (best < 0) { break; }",
+    "    vec2 pair = sides[best];",
+    "    sides[best] = vec2(0.0);",
+    "    vec3 colour = beam_colour[best].rgb;",
+    "    const float guard = 1.0 + 1.0 / 1048576.0;",
+    "    if (bound * guard <= brightest) {",
+    "      float encoded = 0.0;",
+    "      vec3 channels = vec3(0.0);",
+    "      carried_tint(channels, encoded, curve, pair.x, colour);",
+    "      if (coarse) { carried_tint(channels, encoded, curve, pair.y, colour); }",
+    "      if (encoded * guard <= most && all(lessThanEqual(channels * guard, tint))) { continue; }",
+    "    }",
+    "    precise vec3 frame = vec3(beam_frame[best].xyz);",
+    "    float level = pair.x > 0.0 && beam_clear(best, nudged - frame) ? pair.x : 0.0;",
+    "    if (pair.y > 0.0 && beam_clear(best, behind - frame)) { level = max(level, pair.y); }",
+    "    carried_tint(tint, most, curve, level, colour);",
+    "    brightest = max(brightest, level);",
     "  }",
     "  return brightest;",
     "}",

@@ -37,6 +37,9 @@ typedef struct ActorLightLevels {
 
 typedef struct ActorsRenderer {
     sg_pipeline actor_pipeline;
+#ifdef MORK_BEAM_IDENTITY
+    sg_pipeline reference;
+#endif
     ActorLighting lighting;
     sg_buffer vertices[MORK_MAX_ACTOR_KINDS];
     sg_buffer indices[MORK_MAX_ACTOR_KINDS];

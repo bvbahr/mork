@@ -242,7 +242,8 @@ static const char *const TERRAIN_FS =
     "  float most = 0.0;\n"
     "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
     "  if (beam_count.x > 0) {\n"
-    "    carried = max(carried, beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face), coarse > 0, curve, tint, most));\n"
+    "    carried = beam_light(v_seen / VOXEL_METRES + carried_eye.xyz, normal_of(v_face),\n"
+    "                         coarse > 0, curve, carried, tint, most);\n"
     "  }\n"
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
@@ -276,13 +277,13 @@ constexpr size_t TERRAIN_FS_CAPACITY = 32768;
 /* The shader's view of the beam probe's counters, past the carried lights' and the beams'. */
 constexpr int TERRAIN_PROBE_VIEW = 5;
 
-static sg_pipeline make_pipeline(LightCheckShading check)
+static sg_pipeline make_pipeline(LightCheckShading check, bool reference)
 {
     static char head[TERRAIN_FS_CAPACITY];
     static char fragment[TERRAIN_FS_CAPACITY];
     static char after[TERRAIN_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, TERRAIN_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
+    const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS, reference);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
@@ -438,7 +439,13 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
-    renderer->pipeline = make_pipeline(check);
+#ifdef MORK_BEAM_IDENTITY
+    renderer->reference = make_pipeline(check, true);
+    if (sg_query_pipeline_state(renderer->reference) != SG_RESOURCESTATE_VALID) {
+        return false;
+    }
+#endif
+    renderer->pipeline = make_pipeline(check, false);
     const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->drawn,
                                   renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {

@@ -49,6 +49,9 @@ typedef struct TerrainRenderer {
     sg_view headers_view;
     sg_view drawn_view;
     sg_pipeline pipeline;
+#ifdef MORK_BEAM_IDENTITY
+    sg_pipeline reference;
+#endif
     /* The live pages and headers as last uploaded, and the runs drawn as last culled; and for
        which camera and picture they were culled. */
     TerrainCull cull;

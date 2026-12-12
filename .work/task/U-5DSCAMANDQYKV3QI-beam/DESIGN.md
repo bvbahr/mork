@@ -5,7 +5,7 @@
 Why: the owner ruled (beam-round, many-beams = cheap-remote) for a cheaper path for others' beams that keeps wall
 occlusion and the never-darker guarantee. The base kit has every player wield a flashlight, and the eight-flashlight
 case misses the terrain share and the GPU's; the own beam, walked per pixel, holds both. The owner's walk-all ruling
-(beam-occlusion) is no budget exception, so the miss is open. Only the diagnostic count is built; neither cull is.
+(beam-occlusion) is no budget exception, so the miss is open. The diagnostic count and shader skip are built; the skip is not timed.
 
 ### What is known
 
@@ -14,8 +14,8 @@ case misses the terrain share and the GPU's; the own beam, walked per pixel, hol
   beam alone. Two more runs failed their gate (diagnostics, p99 8.96 and 9.98 ms): one build's terrain p99 ranges from
   9 to 25 ms between runs, undiagnosed.
 - Those means do not say what the eight beams cost each, or why they are cheaper than eight times the own beam's: the
-  run records no beam counts, so overlap, beams out of view, differing frame contents and where the time goes in the
-  walk are all open.
+  original runs recorded no beam counts. Step 1 found substantial overlap but also windows with no beams; see
+  `STATE.md` for the diagnostic split and `beam-exposure` for the ordinary runs' comparison.
 - The own beam's probes: blocks of 8 voxels and a range of 12 m saved none of its cost, and the front-only shader is not
   told apart from two walks; so the cost does not follow those two settings.
 - A fragment takes the brightest of its lights, channel by channel (`carried_tint`, in `client/src/carried.h`).
@@ -24,10 +24,8 @@ case misses the terrain share and the GPU's; the own beam, walked per pixel, hol
 
 ### What is unknown
 
-- Beams published, listed in the frame's uniforms and surviving each test, per frame, in the eight-flashlight run.
-- How many beams attempt a walk at a fragment, how many of those are clear with a positive contribution, and the
-  distribution over the frame's fragments (the overlap).
-- How the slow frames differ from the fast ones in those counts.
+- How the ordinary builds compare in exposure and time, including the cost of selection and the own-beam case.
+- The cost of the coarse back walk: neither eight-flashlight workload demonstrated positive coarse attempts.
 - Why two of four eight-flashlight runs miss the near-meshed mark.
 - What a shadow map limited to a beam's reach costs: the spike's 1.1 ms is for the whole view, and seven limited views
   are not a measured multiple of it.
@@ -62,8 +60,8 @@ independently each frame. Fragment counts are taken after early depth testing:
   first, the running level, encoded strength and tint starting from what the carried lights already gave and
   taking each earlier beam's actual result, a coarse fragment's bound the larger of its two points'. A skippable
   walk is one whose bound is at most the running level, encoded strength and every tint channel. Sky and block light,
-  which the shaders add after the beams, are not in the running maxima, so the count is a lower bound of what the cull
-  could skip.
+  which the shaders add after the beams, are not in the running maxima. This is the opportunity before applying
+  the numerical guard, not a count of the walks actually skipped.
 
 Besides those, per fragment, for terrain (fine and coarse apart) and actors:
 
@@ -89,17 +87,17 @@ opportunity, if either, is worth building and timing as step 2.
 The aim is a picture identical to the one drawn without it, not within a tolerance: the cull rejects a beam at a
 fragment only where the beam's whole contribution there is provably no more than what the fragment already has.
 
-The bound, per fragment and beam, on the CPU where it removes a beam from the list and in the shader where it skips
-a walk:
+Step 1 did not justify the CPU cull. Only the shader skips a walk. Its bound per fragment and beam:
 
-- The strength before any walk: the shader's `beam_at` level, `beam_eye.w * (1 - apart / range) * fade`, where `fade`
+- The strength before any walk: the shader's `beam_strength` level, `beam_eye.w * (1 - apart / range) * fade`, where `fade`
   includes the soft cone edge (0.06 in cosine, `BEAM_EDGE_COSINE`), not the sim's hard cone: a hard cone would remove
   light the picture shows.
 - A coarse face has two points, the face nudged out and in; the bound is the larger of the two strengths, and a beam
   is rejected only if both are rejected.
-- The CPU test against the view takes the beam's cone and range widened by the soft edge and a numerical margin, and
-  the frustum plus the reach. Fog is no cutoff: the check and the terrain's light are before fog, so a beam in the fog
-  still lights a fragment the fog then hides.
+- `BEAMS_GLSL_SKIP` saves both pre-walk strengths per slot and selects the largest remaining bound first, ties
+  in list order. It feeds those same strengths into the result where clear, guarding close comparisons in favour
+  of walking and testing both encodings rather than assuming rounding preserves their order. The probe counts
+  unguarded opportunities, not how many the shipping path takes. Fog is no cutoff: lighting precedes fog.
 - The invariant the shader must keep is on three maxima that the fragment's result is built from: the level
   (`brightest`, the largest beam level), the encoded strength (`most`, the largest `pow(brightness(level), 1/GAMMA)`)
   and the tint (`tint`, the channel-wise largest of `colour * encoded`). A beam may be skipped only if it cannot raise
@@ -108,8 +106,8 @@ a walk:
   beam's colour times its encoded strength is bounded channel by channel by its colour's channels times the bound
   above; the skip compares those bounds against the running `tint` channel by channel, and against `most` and
   `brightest`.
-- Terrain (`client/src/terrain.c:240-263`) and actors (`client/src/actors_render.c:80-87`) combine the same maxima in
-  their own shaders; both must keep the invariant, as actors also take the sky and block levels in the same maximum.
+- Terrain (`client/src/terrain.c`) and actors (`client/src/actors_render.c`) pass the maxima from carried light;
+  actors fold in sky and block afterwards, so no unrelated level seeds the test.
 
 Verification: a picture of the culled build equals the picture of the uncropped, unsorted path, byte for byte on the
 same shot, over: beams of different colours (one weaker that raises a channel the stronger leaves low), a point on the
@@ -138,6 +136,8 @@ objections stand first:
 
 ### How it is measured
 
+Use `beam-exposure` to compare the published/listed pairs across each window and in each span's p99 tail,
+including frames without beams. Exposure explains differences; it never filters a timing used for acceptance.
 The round's rule: 3 of 4 valid runs at most 7 ms of terrain p99, 3 of 4 at most 14 ms of whole GPU, interleaved with the
 baseline build, a run that fails its gate excluded and reported as a diagnostic, on the eight flashlights
 (`frame-beams`) and with coarse terrain from 8 m (`frame-beams-coarse`), plus the own beam's four runs to show it did

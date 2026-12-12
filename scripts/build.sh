@@ -63,6 +63,11 @@ case "$variant" in
         # sokol_app's X11 and GL come from the system, wherever pkg-config says its distro keeps them;
         # zig's own libc headers stay first, so the system's are searched last.
         window_cflags="-DSOKOL_GLCORE"
+        # Diagnostic only: replay the glow checks' frames, never a shipping or timing build.
+        if [ "${MORK_BEAM_IDENTITY:-0}" = 1 ]; then
+            [ "$for_bundle" = no ] || { echo 'beam identity is not a bundle build' >&2; exit 2; }
+            window_cflags+=" -DMORK_BEAM_IDENTITY"
+        fi
         for include in $(PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --cflags-only-I x11 xi xcursor gl); do
             window_cflags="$window_cflags -idirafter ${include#-I}"
         done

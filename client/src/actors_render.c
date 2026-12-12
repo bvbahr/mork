@@ -58,7 +58,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float sky_level = sky_lit(sky_light_level);\n"                                                                  \
     "  vec3 tint = vec3(0.0);\n"                                                                                       \
     "  float most = 0.0;\n"                                                                                            \
-    "  float level = max(sky_level, block_level);\n"                                                                   \
+    "  float level = 0.0;\n"                                                                   \
     "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
     "  float run = 0.0;\n"                                                                                             \
     "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
@@ -79,8 +79,9 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
     "  if (beam_count.x > 0) {\n"                                                                                      \
-    "    level = max(level, beam_light(p, vec3(0.0), false, curve, tint, most));\n"                                           \
+    "    level = beam_light(p, vec3(0.0), false, curve, level, tint, most);\n"                                           \
     "  }\n"                                                                                                            \
+    "  level = max(level, max(sky_level, block_level));\n"                                                              \
     "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                 \
     "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
@@ -154,13 +155,13 @@ constexpr size_t ACTOR_FS_CAPACITY = 32768;
 /* The shader's view of the beam probe's counters, past the carried lights' and the beams'. */
 constexpr int ACTOR_PROBE_VIEW = 3;
 
-static sg_pipeline make_actor_pipeline(LightCheckShading check)
+static sg_pipeline make_actor_pipeline(LightCheckShading check, bool reference)
 {
     static char head[ACTOR_FS_CAPACITY];
     static char fragment[ACTOR_FS_CAPACITY];
     static char after[ACTOR_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, ACTOR_FS);
+    const char *beamed = beams_shader(after, sizeof after, ACTOR_FS, reference);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
@@ -330,7 +331,13 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(ActorLightLevels),
         .label = "actor lights",
     });
-    renderer->actor_pipeline = make_actor_pipeline(check);
+#ifdef MORK_BEAM_IDENTITY
+    renderer->reference = make_actor_pipeline(check, true);
+    if (sg_query_pipeline_state(renderer->reference) != SG_RESOURCESTATE_VALID) {
+        return false;
+    }
+#endif
+    renderer->actor_pipeline = make_actor_pipeline(check, false);
     if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused a pipeline\n");
         return false;
