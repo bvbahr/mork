@@ -4,7 +4,7 @@ read_if:
   - a test depends on a link conditioner dropping a datagram
 refs:
   - server/tests/world.rs#clients_agree_on_every_chunk_after_edits_on_a_lossy_link
-  - server/tests/world.rs#HangGuard
+  - test-support/src/wall.rs#HangGuard
 ---
 
 # L-OJPOCCNQOQVTWHVY A lossy link does not guarantee a particular repair
