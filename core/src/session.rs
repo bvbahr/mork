@@ -107,6 +107,10 @@ pub const MERGED_BUFFER: u32 = 2;
 /// The cone jobs out at once, each with a record of its own holding the chunk slots and columns of
 /// a beam's box, which it pins (slice/night DESIGN part 4); a beam due past them waits its turn.
 pub const MAX_CONE_JOBS_OUT: u32 = 2;
+/// The chunk slots held apart for the cone jobs out: a chunk replaced or let go under a pinned job
+/// keeps its slot until the job is done, so streaming never finds the slots it needs taken.
+#[allow(clippy::cast_possible_truncation)] // a box's chunk count is a few hundred
+pub const CONE_SLOT_RESERVE: u32 = MAX_CONE_JOBS_OUT * BEAM_BOX_CHUNKS as u32;
 /// The bytes of one of a light slot's beam buffers: a beam's box, at the block's alignment.
 pub const BEAM_BUFFER_BYTES: usize = (BEAM_BOX_WORDS * size_of::<u32>()).next_multiple_of(BLOCK_ALIGNMENT);
 /// A light slot's beam buffers: the published box and the one its next cone job writes.
@@ -132,11 +136,12 @@ pub struct MorkSessionSpec {
 impl MorkSessionSpec {
     /// The chunk slots the block holds, and as many mesh slots; `None` for a spec that cannot
     /// work. An edit is built in a spare slot while the chunk's current version stays readable,
-    /// so without one no edit can land.
+    /// so without one no edit can land. The cone jobs' reserve (`CONE_SLOT_RESERVE`) comes on top
+    /// of the resident chunks and the spares.
     pub fn slots(&self) -> Option<u32> {
         let terrain = (1..=MAX_SLOTS).contains(&self.columns) && (1..=MAX_MESH_PAGES).contains(&self.mesh_pages);
         (terrain && self.resident_chunks >= 1 && self.spare_slots >= 1)
-            .then(|| self.resident_chunks.checked_add(self.spare_slots))
+            .then(|| self.resident_chunks.checked_add(self.spare_slots)?.checked_add(CONE_SLOT_RESERVE))
             .flatten()
             .filter(|slots| *slots <= MAX_SLOTS)
     }
@@ -1297,7 +1302,8 @@ mod tests {
     fn the_footprint_follows_the_width_and_the_slot_count() {
         let narrow = footprint(&SPEC, &palette(256)).expect("accepted");
         let wide = footprint(&SPEC, &palette(257)).expect("accepted");
-        assert_eq!(wide - narrow, 5 * 4096, "five slots, each one byte a voxel wider");
+        let slots = (SPEC.resident_chunks + SPEC.spare_slots + CONE_SLOT_RESERVE) as usize;
+        assert_eq!(wide - narrow, slots * 4096, "every slot, the cone jobs' reserve with them, a byte a voxel wider");
         let lights = layout(&SPEC, VoxelWidth::for_kinds(256).expect("a width"));
         let lights = lights.expect("accepted");
         assert_eq!(

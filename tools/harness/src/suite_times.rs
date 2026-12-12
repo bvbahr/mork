@@ -337,7 +337,57 @@ pub fn hold(targets_file: &str, run: &str, out: &mut dyn Write) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::fmt::Write as _;
+
+    // Only the form used for the world binary: one test or a union of exact names.
+    fn world_tests(entry: &toml::Value) -> Option<BTreeSet<&str>> {
+        let filter = entry["filter"].as_str().expect("filter");
+        let (binary, tests) = filter.split_once('&')?;
+        if binary.trim() != "binary_id(mork-server::world)" {
+            return None;
+        }
+        let tests = tests.trim();
+        let names = match tests.strip_prefix('(') {
+            Some(union) => union.strip_suffix(')').expect("world union"),
+            None => tests,
+        };
+        Some(
+            names
+                .split('|')
+                .map(|s| s.trim().strip_prefix("test(=").and_then(|s| s.strip_suffix(')')).expect("exact test"))
+                .collect(),
+        )
+    }
+
+    /// nextest accepts a filter that selects nothing. The ledger is held to the live test list by
+    /// `harness ledger`, and CI holds the targets to the run; tie the overrides to those same names.
+    #[test]
+    fn the_world_group_runs_the_targeted_tests_and_keeps_their_phases() {
+        let config: toml::Table = include_str!("../../../.config/nextest.toml").parse().expect("nextest config");
+        let ledger = include_str!("../../../server/tests/servers.txt");
+        let held = targets(include_str!("../../../.config/test-targets.txt")).expect("checkout targets");
+        let mut targeted = BTreeSet::new();
+        for (test, _) in &held {
+            let Some(name) = test.strip_prefix("mork-server::world ") else { continue };
+            let key = format!("world::{name}");
+            assert!(ledger.lines().any(|line| line.split_whitespace().next() == Some(&key)), "{key} not listed");
+            targeted.insert(name);
+        }
+        let profiles = &config["profile"];
+        let overrides = |profile: &str| profiles[profile]["overrides"].as_array().expect("overrides").iter();
+        let group = overrides("default")
+            .find(|s| s.get("test-group").and_then(toml::Value::as_str) == Some("world"))
+            .expect("world group");
+        assert!(targeted.contains("viewer"));
+        assert_eq!(world_tests(group), Some(targeted));
+        assert_eq!(group["junit"]["store-success-output"].as_bool(), Some(true));
+        let viewer =
+            overrides("suite").find(|s| world_tests(s) == Some(BTreeSet::from(["viewer"]))).expect("viewer override");
+        let threads = profiles["suite"]["test-threads"].as_integer().expect("suite parallelism");
+        let required = viewer.get("threads-required").and_then(toml::Value::as_integer);
+        assert_eq!(required, Some(threads - 1), "leave one place beside viewer");
+    }
 
     /// A report as nextest writes one: a passed test's tag closes itself, a failed one's encloses its
     /// output, whose markup is escaped.

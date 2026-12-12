@@ -47,10 +47,38 @@ readers act on it. So code, tests and types hold what and how, and prose holds o
   belong to the file that enforces them.
 - Replace superseded text; do not append amendments to it.
 - Generated artifacts are never committed, so they cannot be stale.
-- Where two files must agree, a test says so.
+- Where two files must agree, a test says so. Add the pair and its check to [Agreements](#agreements).
 - A branch keeps its own unit's documents current in the same commits as its change, and the lead
   keeps the records and the rest of `.work/` on main (`AGENTS.md`); a unit's documents are deleted
   when it finishes, and what lasts is a decision or a learning.
+
+### Agreements
+
+These are the boundaries where a change on one side could still compile on the other. Prefer
+one source to two; for generated or shared definitions the check exercises the consumer.
+
+| Files or sets | Check |
+| --- | --- |
+| `capi/src/` constants ↔ `core/src/` bounds | `const` assertions in `capi/src/{actors,lights,settings,state}.rs` |
+| `capi/{src/ffi.rs,cbindgen.toml,build.rs}` ↔ generated `mork_core.h` ↔ `client/src/` | `scripts/{header,lint-c}.sh`; `scripts/client-test.sh` other-digest client |
+| `content/sets/` and its TypeScript imports ↔ `tools/content/evaluate.mjs` ↔ `core/src/content/` | `scripts/check.sh` typechecks; `scripts/content.sh` compiles every set through `local.rs#validate_folder`; `tools/content/tests/{overlay,rules,sets}.rs` |
+| `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
+| `core/src/protocol.rs` ↔ `world/{codec,hash,sky}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `scripts/client-test.sh` joins and content fetch |
+| `assets/skelly-release.json` ↔ `content/shared/assets.ts` ↔ `tools/fixtures/reference.pin` | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
+| Asset packs and stamp ↔ `scripts/env.sh` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
+| `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
+| `core/src/content/keys.rs` ↔ `client/src/window_main.c` ↔ sokol | `every_key_the_client_holds_is_listed_once` and `static_assert` |
+| `core/src/world/cone.rs` ↔ `capi/src/beams.rs` ↔ `client/src/beams.h` | `const` assertions in `beams.rs`; `the_shader_finds_each_voxel_and_block_in_the_published_words` |
+| `core/src/world/mesh.rs` ↔ `client/src/{terrain,actors_render,carried,sky}.{c,h}` | `a_quad_keeps_what_it_was_made_of`, `the_copies_stand_for_the_shaders_as_they_are_written` |
+| `client/src/{terrain,actors_render}.{c,h}` ↔ `{sky,carried,beams}.h` (C, sokol and GLSL) | `tools/harness/tests/checkout/uniforms.rs` |
+| `mise.toml` ↔ `mise-tasks/prerequisites.tsv`, `scripts/{build,env}.sh` | `tools/harness/tests/checkout.rs` setup test; `scripts/prune-builds-test.sh` checkout key |
+| `.github/workflows/ci.yml` ↔ `mise-tasks/`, `.config/nextest.toml`, `scripts/{test,ci-shots,suite-times}.sh` | `tools/harness/tests/checkout.rs` CI tests; `windows-run` checks the staged binaries and test names |
+| `client/deps.pin` ↔ vendor sources; `client/*.txt` ↔ client includes and calls | `scripts/{deps,build,lint-c}.sh` |
+| `.config/{nextest.toml,test-targets.txt}` ↔ `server/tests/servers.txt` and server tests (including `world.rs`) | `tools/harness/src/suite_times.rs` world group test; `scripts/test.sh` ledger and CI suite-targets; `server/tests/support/ledger.rs` |
+| `.config/wall-windows.txt` ↔ tests | `scripts/{wall-check,wall-check-test}.sh` |
+| `tools/harness/trials.json` ↔ `content/sets/`, `scripts/scenarios.sh`, `server/tests/support/mod.rs` | `tools/harness/src/trial/plan.rs` checkout and view-rung tests; `harness scenarios judge` |
+| `capi/src/{timings,profile}.rs` ↔ `tools/harness/src/{timing,profile}.rs` | `scripts/window-play.sh` reads the played client's profile |
+| `scripts/{test,bundle,bundle-run,deploy}.sh` ↔ `tools/harness/src/{identity,stamp,verdict}.rs` | `scripts/measure-test.sh`; `a_client_and_a_server_built_from_different_code_name_nothing` |
 
 ## The core's C API is a contract
 

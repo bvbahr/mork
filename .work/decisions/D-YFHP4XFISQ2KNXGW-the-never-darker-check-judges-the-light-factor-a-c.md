@@ -18,11 +18,12 @@ refs:
 D-DN5S2O3ILYK6OQWP promises a picture never darker than the sim, and only a CPU test of mesh corners stood behind it: a shader or a driver that darkens passed. task/check brought back a check on the GPU, in check runs only, and had to choose what value of a pixel it holds to the sim's light, and what a run that does not check pays for it.
 
 ## Decision
-- The check judges the light factor a pixel's colour is built from, before the albedo, the shading by facing and occlusion and the fog, read back as linear brightness and inverted through the light curve to a level; a side is held to the dimmer of its open voxels, and a point within a hundredth of a voxel of two sides, or on a side seen edge-on, is skipped and counted.
+- The check judges the light factor a pixel's colour is built from, before the albedo, the shading by facing and occlusion and the fog, read back as linear brightness and inverted through the light curve to a level; a fine face is held to the voxel in front of it and a coarse face to the brighter of its two open voxels, and a point within a hundredth of a voxel of two sides, or on a side seen edge-on, is skipped and counted.
 - Only a check run builds that factor apart: a run that does not check draws from one fused product with no such factor, the same product terrain draws without a check.
 
 ## Why
 - The factor is what the sim's light becomes on screen; the albedo and the shading are content's, which make a dark stone dark without darkening the light, so judging the colour would fail honest pictures.
+- A coarse face stands for the cells on both of its sides, and the mesh and the shader's pooled light both take the brightest of them, so holding it to the dimmer voxel would pass a wrongly dark picture that misses the brighter side, which the stronger bound catches; a fine face is one voxel's side, where the open voxel in front is what shows. Amended 2026-12-12 on the owner's answer (beam-round, light-contract = amend), from "the dimmer of its open voxels" for every side, which task/beam's coarse faces lit from both sides made wrong.
 - A level inverted from the factor is the sim's unit, so the oracle compares like with like and stays the core's rule (D-WAITJHUJJGGWCIPM).
 - A split product in runs that do not check cost the reference machine 0.13 ms of terrain GPU time for the same picture (L-PVU7ITZVPDPI4CKO); the fused form costs the GPU nothing, so the check's shader is free outside check runs. The frame thread's CPU outside check runs is not shown unchanged: its mean sits about 0.04 ms over the merge base's, inside its spread, open as B-XOSUYHHCYGKILRNI.
 

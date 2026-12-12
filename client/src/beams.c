@@ -7,13 +7,16 @@ static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
 static_assert((uint64_t)MORK_LIGHT_SLOTS * MORK_BEAM_BOX_WORDS * 32 <= UINT32_MAX,
               "every box's bits are numbered by the shader's uint");
 
+static_assert(MORK_BEAM_BOX_SIDE <= 255, "the shader's walk packs a position and its steps left a byte an axis");
+
 constexpr size_t BOX_BYTES = (size_t)MORK_BEAM_BOX_WORDS * sizeof(uint32_t);
 constexpr size_t BOXES_BYTES = (size_t)MORK_LIGHT_SLOTS * BOX_BYTES;
 constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
 
 const char *beams_shader(char *out, size_t capacity, const char *after)
 {
-    int written = snprintf(out, capacity, "%s%s%s%s", BEAMS_GLSL_HEAD, BEAMS_GLSL_CLEAR, BEAMS_GLSL_LIGHT, after);
+    int written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
+                           BEAMS_GLSL_LIGHT, after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;

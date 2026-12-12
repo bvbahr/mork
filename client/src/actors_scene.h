@@ -59,9 +59,10 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 void actors_scene_upload(ActorsScene *scene);
 
 /* Inside the world's pass: the actors last uploaded, once there are any, lit by the carried lights
-   `seen` lists from `carried`. */
+   `seen` lists from `carried` and the beams `beamed` lists from `beams`. */
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
-                       const CarriedLights *carried, const CarriedUniforms *seen);
+                       const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                       const BeamUniforms *beamed);
 
 /* Prints the load the last upload drew, as `actors: <n> drawn, <t> triangles, <b> bones`, when the
    scene has started. */

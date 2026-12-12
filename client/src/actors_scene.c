@@ -1,6 +1,7 @@
 #include "actors_scene.h"
 
 #include <inttypes.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,7 +49,11 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, uint3
 {
     memset(scene, 0, sizeof *scene);
     scene->core = core;
-    scene->capacity = count + remotes;
+    /* --actors can replace the crowd size after content validation. */
+    if (ckd_add(&scene->capacity, count, remotes)) {
+        fprintf(stderr, "actors: the crowd and players overflow the session's actor count\n");
+        return false;
+    }
     scene->lit_as = view;
     scene->check = check;
     return crowd_alloc(&scene->crowd, count, kind);
@@ -109,13 +114,14 @@ void actors_scene_upload(ActorsScene *scene)
 }
 
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
-                       const CarriedLights *carried, const CarriedUniforms *seen)
+                       const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
+                       const BeamUniforms *beamed)
 {
     if (!scene->started) {
         return;
     }
     gpu_span_begin(GPU_SPAN_ACTORS);
-    actors_render_draw(&scene->renderer, camera, aspect, sky, carried, seen);
+    actors_render_draw(&scene->renderer, camera, aspect, sky, carried, seen, beams, beamed);
     gpu_span_end(GPU_SPAN_ACTORS);
 }
 

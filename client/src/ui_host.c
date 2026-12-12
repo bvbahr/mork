@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <stdatomic.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,25 +74,27 @@ struct UiHost {
     char notice[256];
 };
 
-static size_t align_up(size_t bytes, size_t alignment)
-{
-    return (bytes + alignment - 1) / alignment * alignment;
-}
+/* Sizing and placement must agree on both offsets and the final padding. */
+typedef struct {
+    size_t bytecode;
+    size_t heap;
+    size_t bytes;
+} HostLayout;
 
-/* Where the bytecode and the script's heap lie in the block, after the host. */
-static size_t bytecode_offset(void)
+static bool host_layout(const UiHostConfig *config, HostLayout *layout)
 {
-    return align_up(sizeof(UiHost), UI_HOST_ALIGNMENT);
-}
-
-static size_t heap_offset(const UiHostConfig *config)
-{
-    return bytecode_offset() + align_up(config->bytecode_bytes, UI_HOST_ALIGNMENT);
+    size_t end;
+    return block_round(sizeof(UiHost), UI_HOST_ALIGNMENT, &layout->bytecode)
+        && !ckd_add(&end, layout->bytecode, config->bytecode_bytes)
+        && block_round(end, UI_HOST_ALIGNMENT, &layout->heap)
+        && !ckd_add(&end, layout->heap, config->script_heap_bytes)
+        && block_round(end, UI_HOST_ALIGNMENT, &layout->bytes);
 }
 
 size_t ui_host_footprint(const UiHostConfig *config)
 {
-    return align_up(heap_offset(config) + config->script_heap_bytes, UI_HOST_ALIGNMENT);
+    HostLayout layout;
+    return host_layout(config, &layout) ? layout.bytes : 0;
 }
 
 char *ui_host_compile(const char *source, size_t source_bytes, size_t *bytecode_bytes)
@@ -245,7 +248,12 @@ static void say(char *why, size_t why_bytes, const char *text)
 
 UiHost *ui_host_start(void *block, size_t bytes, const UiHostConfig *config, char *why, size_t why_bytes)
 {
-    if (bytes < ui_host_footprint(config) || (uintptr_t)block % UI_HOST_ALIGNMENT != 0) {
+    HostLayout layout;
+    if (!host_layout(config, &layout)) {
+        say(why, why_bytes, "the UI's footprint overflows");
+        return nullptr;
+    }
+    if (bytes < layout.bytes || (uintptr_t)block % UI_HOST_ALIGNMENT != 0) {
         say(why, why_bytes, "the UI's block is smaller than its footprint");
         return nullptr;
     }
@@ -259,7 +267,7 @@ UiHost *ui_host_start(void *block, size_t bytes, const UiHostConfig *config, cha
     memset(host, 0, sizeof *host);
     host->config = *config;
     host->config.translations = nullptr;
-    char *bytecode = (char *)base + bytecode_offset();
+    char *bytecode = (char *)base + layout.bytecode;
     memcpy(bytecode, config->bytecode, config->bytecode_bytes);
     host->config.bytecode = bytecode;
     snprintf(host->script_name, sizeof host->script_name, "%s", config->script_name);
@@ -282,7 +290,7 @@ UiHost *ui_host_start(void *block, size_t bytes, const UiHostConfig *config, cha
         .keeps_bytes = config->script_keeps_bytes,
         .extra_globals = config->extra_globals,
     };
-    if (!ui_script_init(&host->script, base + heap_offset(config), config->script_heap_bytes, &script)) {
+    if (!ui_script_init(&host->script, base + layout.heap, config->script_heap_bytes, &script)) {
         say(why, why_bytes, ui_script_error(&host->script));
         return nullptr;
     }

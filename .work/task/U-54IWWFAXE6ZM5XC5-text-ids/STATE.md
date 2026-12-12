@@ -35,7 +35,7 @@ From the founding review's negative space (riff review-1, Lens 3); the choice be
 
 
 ## Next
-Lead verification of the shipped-script guard and the branch-tip CI record linked under Evidence before integration.
+Verify the merge with main locally and in CI, then hand the evidence and Harvest drafts to the lead for closure.
 
 ## Evidence
 - Inventory (ids below in `mork.ui`; exact previous words in `content/local/en.ts`):
@@ -69,3 +69,5 @@ Lead verification of the shipped-script guard and the branch-tip CI record linke
 - 2026-12-12 corrected guard passed branch CI 49026040879.
 - 2026-12-12 re-review: replaced the control vocabulary with typed display fields; kept literal id coverage separate. Local check and unmeasured suite passed.
 - 2026-12-12 re-review: moved composition into translated templates and guarded the typed boundary, strict checking and export. Local check and unmeasured suite passed.
+- 2026-12-12 Astra review history: initial review and re-reviews 1–3 said fix; re-review 4 said merge, both remaining musts resolved.
+- 2026-12-12 merged origin/main at d05117ef (beam, cone test and checked sizes); kept both pack ids and cleared the borrowed translations pointer alongside the checked bytecode offset.

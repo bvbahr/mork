@@ -14,11 +14,13 @@
    otherwise. */
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "actors_scene.h"
+#include "beam_exposure.h"
 #include "camera.h"
 #include "core_digest.h"
 #include "crash_log.h"
@@ -105,6 +107,8 @@ static struct {
     TerrainRenderer terrain;
     CarriedLights carried;
     BeamLights beams;
+    BeamExposure exposure;
+    BeamCounts drawn_beams;
     CameraPath path;
     Measure measure;
     /* Whether the camera has been in the player's eyes, which is said once. */
@@ -240,7 +244,7 @@ static void init(void)
     uint32_t crowd = app.settings.session.actors;
     uint32_t remotes = app.settings.remote_actors;
     const char *assets_dir = nullptr;
-    if (!actors_scene_assets(&app.options, crowd + remotes > 0, app.world, &assets_dir)
+    if (!actors_scene_assets(&app.options, crowd != 0 || remotes != 0, app.world, &assets_dir)
         || !host_load_content(&app.host, &app.options, assets_dir, &failure)) {
         if (failure.kind != MorkStartFailure_None) {
             /* A cache that cannot be written is the player's to mend: the core is closed, so the
@@ -264,7 +268,7 @@ static void init(void)
         sapp_quit();
         return;
     }
-    if (crowd + remotes > 0
+    if ((crowd != 0 || remotes != 0)
         && !actors_scene_init(&app.actors, app.host.core, crowd, app.host.content->actor_kind, remotes,
                               &app.settings.view, check_shading(CHECK_DARKEN_ACTORS))) {
         app.actors_failed = true;
@@ -287,7 +291,7 @@ static void init(void)
         walk_hand(&app.walk, app.options.hand);
     }
     /* The session's table holds the crowd and the players, this one among them. */
-    app.settings.session.actors = crowd + remotes;
+    app.settings.session.actors = app.actors.capacity;
     visit_init(&app.visit, app.host.core, app.options.address, visit_ticks(&app.options, &app.settings),
                &app.settings, true, hold_content, nullptr);
     /* What the client's own start took on top: the graphics setup, the content, the world's and the
@@ -696,16 +700,15 @@ static bool upload_world(MorkCore *core)
    often than behind it, so that the depth test hides the terrain behind them before its fragments,
    the dearer ones under a carried light, are shaded; the terrain's depth test keeps the actors in
    front where the two meet, as drawing them last did. */
-static void draw_world(const MorkView *view)
+static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
-    BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
+    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
     sg_end_pass();
 }
@@ -828,11 +831,12 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
         failure = check_failure(&judged);
         uint32_t samples = judged.judged + judged.skipped + judged.outside;
         printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
-               " carried, %" PRIu32 " actors, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
+               " carried, %" PRIu32 " beamed, %" PRIu32 " actors, %" PRIu32 " coarse, %" PRIu32
+               " coarse-beamed, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
                " darker, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
                " frames%s%s\n",
-               name, samples, judged.judged, judged.lit, judged.carried, judged.actors, judged.skipped,
-               judged.outside, judged.darker, (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
+               name, samples, judged.judged, judged.lit, judged.carried, judged.beamed, judged.actors, judged.coarse,
+               judged.coarse_beamed, judged.skipped, judged.outside, judged.darker, (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
                judged.worst_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames,
                failure != nullptr ? ": fails, " : "", failure != nullptr ? failure : "");
     }
@@ -1117,6 +1121,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     actors_scene_report(&app.actors);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
+    beam_exposure_report(&app.exposure);
     report_queue(&view->workers);
 }
 
@@ -1179,6 +1184,9 @@ static void frame(void)
     /* A window opens before the frame counts anything, so that it holds whole frames, and leaves
        out its first frame's interval, which runs from a frame outside it. */
     bool opened = measure_frame_begin(&app.measure, core, start);
+    if (opened) {
+        memset(&app.exposure, 0, sizeof app.exposure);
+    }
     CpuScope whole = cpu_scope_begin();
     if (app.frames > 0 && !opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
@@ -1230,9 +1238,12 @@ static void frame(void)
     watch_pointer();
 
     GpuTimes gpu = {};
-    if (gpu_timer_begin(&gpu)) {
+    bool timed = gpu_timer_begin(&gpu);
+    if (timed) {
         report_gpu(core, &gpu);
+        beam_exposure_time(&app.exposure, &gpu);
     }
+    app.drawn_beams = (BeamCounts){};
     int32_t viewpoint_ended = -1;
     if (app.world && !place_camera(view, &viewpoint_ended)) {
         fprintf(stderr, "the core gave an error for the camera's position\n");
@@ -1264,7 +1275,10 @@ static void frame(void)
     }
     CpuScope draw = cpu_scope_begin();
     if (app.world) {
-        draw_world(view);
+        float aspect = world_aspect();
+        BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
+        app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
+        draw_world(view, &beams);
     }
     draw_text(view, start);
     if (sees_from_eyes() && playing(view)) {
@@ -1284,10 +1298,12 @@ static void frame(void)
     cpu_scope_end(core, MorkTiming_Draw, draw);
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
+    beam_exposure_draw(&app.exposure, gpu_timer_frame(), app.drawn_beams);
 
     /* A check run shoots a viewpoint once its light check has judged a frame of it. The readback, which
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
-    take_shots(app.options.check_light ? check_frame(core, view) : viewpoint_ended);
+    int32_t shot = app.options.check_light ? check_frame(core, view) : viewpoint_ended;
+    take_shots(shot);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.cull.drawn_count)) {
@@ -1306,6 +1322,7 @@ static void cleanup(void)
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
             report_queue(&view->workers);
@@ -1350,9 +1367,14 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(2);
     }
     /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost,
-       but for a run seen from the eyes, which a script walks. */
-    if (app.options.walks && app.options.eyes_shot_path == nullptr) {
-        fprintf(stderr, "--pitch, --hold, --pace and --hand are the headless client's, or need --eyes\n");
+       but for a run seen from the eyes, which a script walks, and for a hand alone in a run that flies
+       viewpoints, whose player stands still: it takes the kit's slot in its hand for the others to see. */
+    bool hand_alone = app.options.hand_given && app.options.held_keys == 0 && !app.options.pitch_given
+                   && app.options.pace == 1.0f;
+    bool flies_viewpoints = app.options.viewpoint_shots_dir != nullptr;
+    if (app.options.walks && app.options.eyes_shot_path == nullptr && !(hand_alone && flies_viewpoints)) {
+        fprintf(stderr, "--pitch, --hold and --pace are the headless client's, or need --eyes; --hand too, but "
+                        "for a run that flies viewpoints\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

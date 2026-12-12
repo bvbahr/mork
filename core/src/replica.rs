@@ -36,7 +36,7 @@ mod beams;
 mod check;
 mod lights;
 pub use beams::{BeamBox, BeamLight, BeamView};
-pub use check::{BadSamples, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
+pub use check::{ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample};
 pub use lights::{Carried, LightSlotView, LitActor};
 
 use crate::actors::arena::{Arena, Full};
@@ -2817,7 +2817,7 @@ mod tests {
 
     /// Tells the replica of a frame of `actors`.
     fn frame(replica: &mut Replica, actors: &[LitActor]) {
-        replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"));
+        replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"), 0);
         for &actor in actors {
             replica.light_actor(Some(actor));
         }
@@ -2929,15 +2929,25 @@ mod tests {
     /// A check run's pixel showing the middle of voxel `at`, seen from `eye`, drawn at `level` under
     /// a light curve of `CURVE`.
     fn pixel(eye: &crate::actors::position::MorkPosition, at: VoxelPos, level: f32) -> MorkLightSample {
+        pixel_at(eye, [at.x, at.y, at.z].map(|at| f64::from(at) + 0.5), level)
+    }
+
+    /// A check run's pixel showing the point `at`, in voxels, seen from `eye`, drawn at `level`.
+    fn pixel_at(eye: &crate::actors::position::MorkPosition, at: [f64; 3], level: f32) -> MorkLightSample {
         use crate::world::coords::{CHUNK_EDGE_METRES, VOXELS_PER_METRE};
         let metres = |chunk: i32, offset: f32| f64::from(chunk) * f64::from(CHUNK_EDGE_METRES) + f64::from(offset);
         let seen = std::array::from_fn(|axis| {
-            let middle = f64::from([at.x, at.y, at.z][axis]) + 0.5;
             #[allow(clippy::cast_possible_truncation)] // near the eye
-            let seen = (middle / f64::from(VOXELS_PER_METRE) - metres(eye.chunk[axis], eye.offset[axis])) as f32;
+            let seen = (at[axis] / f64::from(VOXELS_PER_METRE) - metres(eye.chunk[axis], eye.offset[axis])) as f32;
             seen
         });
         MorkLightSample { brightness: (level / f32::from(MAX_LIGHT)).powf(CURVE), seen }
+    }
+
+    /// A check run's pixel showing an actor's surface at `at`, in voxels, as `pixel_at` shows terrain's.
+    fn actor_pixel(eye: &crate::actors::position::MorkPosition, at: [f64; 3], level: f32) -> MorkLightSample {
+        let sample = pixel_at(eye, at, level);
+        MorkLightSample { brightness: sample.brightness + ACTOR_SAMPLE, ..sample }
     }
 
     const CURVE: f32 = 1.6;
@@ -2985,12 +2995,14 @@ mod tests {
         let judged = |check: &mut LightCheck, samples: &[MorkLightSample]| {
             judged_at_midnight(&replica, check, &drawn, samples).expect("pixels the core can read")
         };
-        let at_level = judged(&mut check, &[pixel(&drawn.eye, beside, 7.0), pixel(&drawn.eye, walker.eye, 8.0)]);
+        let in_voxel =
+            |at: VoxelPos, level: f32| actor_pixel(&drawn.eye, [at.x, at.y, at.z].map(|at| f64::from(at) + 0.5), level);
+        let at_level = judged(&mut check, &[pixel(&drawn.eye, beside, 7.0), in_voxel(walker.eye, 8.0)]);
         assert_eq!((at_level.settled, at_level.judged, at_level.lit, at_level.darker), (1, 2, 2, 0));
-        assert_eq!((at_level.carried, at_level.actors), (2, 2), "lit by the carried light, inside their voxels");
+        assert_eq!((at_level.carried, at_level.actors), (2, 1), "lit by the carried light, one an actor's surface");
         assert!(at_level.worst <= LEVEL_TOLERANCE, "float noise at most: {}", at_level.worst);
 
-        let darker = judged(&mut check, &[pixel(&drawn.eye, beside, 6.9), pixel(&drawn.eye, walker.eye, 8.0)]);
+        let darker = judged(&mut check, &[pixel(&drawn.eye, beside, 6.9), in_voxel(walker.eye, 8.0)]);
         assert_eq!((darker.judged, darker.darker), (2, 1));
         assert_eq!(darker.worst_voxel, [beside.x, beside.y, beside.z]);
         assert!((darker.worst - 0.1).abs() < 0.01, "a tenth of a level short: {}", darker.worst);
@@ -3002,7 +3014,17 @@ mod tests {
         let far = pixel(&drawn.eye, VoxelPos::new(beside.x + 64, beside.y, beside.z), 0.0);
         let sorted = judged(&mut check, &[on_side, on_edge, far]);
         assert_eq!((sorted.judged, sorted.skipped, sorted.outside, sorted.darker, sorted.actors), (1, 1, 1, 1, 0));
-        assert!((sorted.worst - 7.0).abs() < 0.01, "a side judged by the dimmer of its two open voxels");
+        assert!((sorted.worst - 8.0).abs() < 0.01, "a side judged by the voxel in front of it");
+        assert_eq!(sorted.coarse, 0, "a fine face is not a coarse one, though open voxels lie on both its sides");
+        // A face meshed coarse is drawn from the brightest of the cells on both sides: drawn at the dimmer
+        // of the two voxels, level 7 beside the carrier's 8, it is darker than the sim; at the brighter it is not.
+        let coarse_at = |level: f32| {
+            let drawn = pixel(&drawn.eye, beside, level);
+            MorkLightSample { brightness: drawn.brightness + COARSE_SAMPLE, ..on_side }
+        };
+        let dimmer = judged(&mut check, &[coarse_at(7.0), coarse_at(8.0)]);
+        assert_eq!((dimmer.judged, dimmer.darker, dimmer.coarse), (2, 1, 2));
+        assert!((dimmer.worst - 1.0).abs() < 0.01, "a level short: {}", dimmer.worst);
 
         // From an eye on the side between its voxel and the one beside it, that side is seen edge-on.
         let mut on_plane = drawn;
@@ -3012,6 +3034,70 @@ mod tests {
         let unseen =
             judged_at_midnight(&replica, &mut check, &on_plane, &[edge_on]).expect("a pixel the core can read");
         assert_eq!((unseen.judged, unseen.skipped, unseen.darker), (0, 1, 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A beam's light is judged on the sides it lights and inside the voxels an actor is drawn in,
+    /// against its walk through a box built afresh: drawn at the level the sim's walk gives it
+    /// passes, a hair darker it fails.
+    #[test]
+    fn a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh() {
+        use crate::actors::position::MorkPosition;
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let level_walker = beam_carrier(3, feet, [0.0; 3], 0);
+        let eyes = MorkPosition::of_voxel_centre([level_walker.eye.x, level_walker.eye.y, level_walker.eye.z]);
+        let cone = crate::content::ConeContent { half_angle_degrees: 30, range_m: 20 };
+        let slanted = crate::world::cone::Beam::new(cone, 15, &eyes, 0, -8192); // 45 degrees down
+        let walker = LitActor { beam: Some(BeamLight { beam: slanted, colour: [255, 241, 216] }), ..level_walker };
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the beam settled", |replica| replica.settled() && !beams(replica).is_empty());
+        let beam = beams(&replica)[0].pose.beam;
+        let eye = MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
+
+        // A side in the open air ahead of the beam, in its cone, on the plane between two voxels.
+        let eye_voxel = [walker.eye.x, walker.eye.y, walker.eye.z].map(|at| f64::from(at) + 0.5);
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        // And an actor's surface, inside a voxel and on a plane between two, which its shader walks to
+        // as it is, with no nudge to a side.
+        for (shown, at, actors) in [
+            ("a side", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5], false),
+            ("an actor's surface", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.0, eye_voxel[2] + 2.3], true),
+            ("an actor's surface on a plane", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.5, eye_voxel[2] + 2.3], true),
+        ] {
+            #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
+            let level = beam.light_at(at.map(|voxels| voxels as f32), |_| false);
+            assert!(level > 0, "{shown}: the point is in the cone, in the open air");
+            let mut judged = |drawn_level: f32| {
+                let samples = [if actors {
+                    actor_pixel(&drawn.eye, at, drawn_level)
+                } else {
+                    pixel_at(&drawn.eye, at, drawn_level)
+                }];
+                judged_at_midnight(&replica, &mut check, &drawn, &samples).expect("a pixel the core can read")
+            };
+            let sim = f32::from(level);
+            let as_drawn = judged(sim);
+            assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1), "{shown}");
+            assert_eq!((as_drawn.actors, as_drawn.carried, as_drawn.darker), (u32::from(actors), 0, 0), "{shown}");
+            let darker = judged(sim - 0.1);
+            assert_eq!((darker.judged, darker.darker), (1, 1), "{shown}");
+            assert!((darker.worst - 0.1).abs() < 0.01, "{shown}: a tenth of a level short: {}", darker.worst);
+        }
+
+        // A side at the farthest a sample may lie, on a plane between two voxels: the point on its far
+        // side, nudged off the plane, is farther than the eye's position can move, and is refused, not
+        // judged, where a point a little nearer is read.
+        let mut on_plane = drawn;
+        on_plane.eye.offset[0] += 0.25;
+        let at_limit = |metres: f32| MorkLightSample { brightness: 0.0, seen: [metres, 0.0, 0.0] };
+        let limit = crate::actors::position::MAX_MOVE_METRES;
+        assert_eq!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit)]), Err(BadSamples));
+        assert!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit - 1.0)]).is_ok());
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -3064,6 +3150,11 @@ mod tests {
         let mut refused =
             |samples: &[MorkLightSample]| judged_at_midnight(&replica, &mut roomy, &drawn, samples) == Err(BadSamples);
         assert!(refused(&[MorkLightSample { brightness: 1.5, ..good }]));
+        assert!(refused(&[MorkLightSample { brightness: -0.1, ..good }]));
+        assert!(refused(&[MorkLightSample { brightness: ACTOR_SAMPLE + 1.5, ..good }]));
+        assert!(!refused(&[MorkLightSample { brightness: ACTOR_SAMPLE + 0.5, ..good }]), "an actor's surface");
+        assert!(refused(&[MorkLightSample { brightness: COARSE_SAMPLE + 1.5, ..good }]));
+        assert!(!refused(&[MorkLightSample { brightness: COARSE_SAMPLE + 0.5, ..good }]), "a coarse face");
         assert!(refused(&[MorkLightSample { brightness: f32::NAN, ..good }]));
         assert!(refused(&[MorkLightSample { seen: [f32::INFINITY, 0.0, 0.0], ..good }]));
         assert!(!refused(&[good]));
@@ -3234,8 +3325,40 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// At most `MAX_CONE_JOBS_OUT` boxes are built at once, the beams nearest the held volume's
-    /// centre first; a beam due past them waits its turn, and a box done for an actor gone is dropped.
+    /// An eye crossing a chunk's face is an eye entering another voxel like any: the beam keeps the
+    /// box of the chunk's side it left, with the last eye inside it and the newest look, until the box
+    /// for the chunk it entered is built, and the two are published together; the chunks the old box
+    /// pinned are let go.
+    #[test]
+    fn a_beam_whose_eye_crosses_a_chunks_face_keeps_its_box_until_the_next_is_built() {
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let edge = i32::try_from(crate::world::coords::EDGE).expect("a chunk's edge is a few voxels");
+        let last = VoxelPos::new(ORIGIN.voxel(0).x + edge - 1, feet.y, feet.z);
+        let next = VoxelPos::new(last.x + 1, last.y, last.z);
+        let (inside, across) = (beam_carrier(3, last, [0.0; 3], 0), beam_carrier(3, next, [0.0; 3], 1000));
+        assert_ne!(inside.eye.chunk(), across.eye.chunk(), "the step crosses the chunk's face");
+        frame(&mut replica, &[inside]);
+        advance_until(&mut replica, "the beam published", |replica| !beams(replica).is_empty());
+        let before = beams(&replica)[0];
+
+        frame(&mut replica, &[across]);
+        let kept = beams(&replica)[0];
+        assert_eq!(kept.held, before.held, "the box stays until the next is built");
+        assert_eq!(kept.pose.beam.frame, before.pose.beam.frame, "in the chunk frame it was in");
+        assert_eq!(kept.pose.beam.eye, before.pose.beam.eye, "and the last eye inside it");
+        assert_eq!(kept.pose.beam.look, across.beam.expect("a beam").beam.look, "with the newest look");
+        advance_until(&mut replica, "the box across the face", |replica| beams(replica)[0].held.centre == across.eye);
+        assert_eq!(beams(&replica)[0].pose, across.beam.expect("a beam"), "the new box and the new eye together");
+        advance_until(&mut replica, "nothing under way", Replica::lights_settled);
+        assert!(replica.tables.pins.iter().all(|&pins| pins == 0), "the cone jobs are done with the chunks");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// At most `MAX_CONE_JOBS_OUT` boxes are built at once, own first even with earlier slots
+    /// in the same chunk; a beam due past them waits, and a box done for an actor gone is dropped.
     #[test]
     fn a_third_beam_due_waits_while_two_cone_jobs_are_out_and_a_late_box_is_dropped() {
         use crate::session::MAX_CONE_JOBS_OUT;
@@ -3243,13 +3366,15 @@ mod tests {
         // No worker yet: the jobs wait in the queue.
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let far = VoxelPos::new(100, 20, -100);
-        let beamers: Vec<_> = (0..3)
-            .map(|n| beam_carrier(n + 1, VoxelPos::new(far.x + 60 * i32::from(n), far.y, far.z), [0.0; 3], 0))
-            .collect();
-        frame(&mut replica, &beamers);
+        let beamers = [1, 2, 3].map(|id| beam_carrier(id, far, [0.0; 3], 0));
+        replica.light_frame(3, 3);
+        for actor in beamers {
+            replica.light_actor(Some(actor));
+        }
         replica.advance();
         let out: Vec<_> = replica.lights.cones.iter().flatten().map(|out| out.light).collect();
         assert_eq!(out.len(), MAX_CONE_JOBS_OUT as usize, "{out:?}");
+        assert_eq!(out, [2, 0], "the own beam beats both earlier slots");
         // The first leaves before its job is done; the light job finding the light it stood in, if
         // one was out, is dropped alike.
         let lit = u64::from(replica.tables.lights[0].job.is_some());
@@ -3263,6 +3388,111 @@ mod tests {
 
         pool.stop();
         worker.join().expect("the worker ends");
+    }
+
+    /// What a cone job's box is given of the chunks and columns it meets (DESIGN part 4): a chunk
+    /// the client does not want is what the tops make it and a column it does not follow is open
+    /// air, both left out; a chunk on its way, or a column followed whose tops are not yet known,
+    /// keeps the job unasked; a chunk the server refused is left out like one not wanted.
+    #[test]
+    fn a_cone_job_waits_for_a_chunk_on_its_way_and_the_tops_of_a_followed_column_and_leaves_out_the_rest() {
+        let centre = VoxelPos::new(8, 8, 8);
+        let given = |replica: &Replica| {
+            replica.cone_job_for(0, centre, None).map(|job| {
+                let slots = |list: &[u32]| list.iter().filter(|&&slot| slot != NO_SLOT).count();
+                (slots(&job.sources), slots(&job.columns))
+            })
+        };
+        let light_every_column = |replica: &mut Replica| {
+            for column in replica.tables.columns.iter_mut().filter(|column| column.life == Life::Wanted) {
+                (column.topped, column.pending, column.inflight) = (true, None, false);
+            }
+        };
+
+        // Nothing wanted around the eye: every chunk is what the tops make it, every column open air.
+        let mut replica = replica();
+        assert_eq!(given(&replica), Some((0, 0)));
+
+        // Its columns are followed, their tops unknown; then known, with the chunk on its way; then
+        // the server refuses the chunk.
+        replica.want(ORIGIN).expect("room");
+        assert_eq!(given(&replica), None, "the columns' tops are not yet known");
+        light_every_column(&mut replica);
+        assert_eq!(given(&replica), None, "the chunk is on its way");
+        replica.on_event(Event::Refused { pos: ORIGIN, reason: Refusal::TooManyFollowed });
+        assert_eq!(given(&replica), Some((0, NEIGHBOUR_COLUMNS)), "a chunk refused is left out, its columns are read");
+
+        // The chunk held is read from its slot.
+        let mut replica = self::replica();
+        hold(&mut replica, 0, 0, &[0]);
+        assert_eq!(given(&replica), None, "a followed column's tops are not yet known");
+        light_every_column(&mut replica);
+        assert_eq!(given(&replica), Some((1, NEIGHBOUR_COLUMNS)));
+    }
+
+    /// A chunk let go under a cone job keeps its slot until the job is done, and the session's
+    /// reserve (`CONE_SLOT_RESERVE`) means streaming still has all the slots it was given: a cone
+    /// job never takes a slot streaming needs.
+    #[test]
+    fn a_chunk_let_go_under_a_cone_job_keeps_its_slot_but_re_wielding_cannot_keep_the_stale_box() {
+        use crate::session::CONE_SLOT_RESERVE;
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let streaming = (SPEC.resident_chunks + SPEC.spare_slots) as usize;
+        assert_eq!(replica.tables.free_slots.len() + 1, streaming + CONE_SLOT_RESERVE as usize, "one chunk held");
+        let slot = replica.entry_of(ORIGIN).and_then(|index| replica.tables.entries[index].resident);
+        let slot = slot.expect("the chunk is held").slot;
+        let before = replica.tables.pins[slot as usize];
+        let actor = beam_carrier(3, standing_place(), [0.0; 3], 0);
+        frame(&mut replica, &[actor]);
+        // The job is out until a pump takes its completion, whatever the worker does meanwhile.
+        advance_until(&mut replica, "a cone job asked for", |replica| replica.cone_out(0).is_some());
+        // The actor's own light job may read it too: the cone job's is the pin beyond that one.
+        let light_job = u16::from(replica.tables.lights[0].job.is_some());
+        assert_eq!(replica.tables.pins[slot as usize], before + 1 + light_job, "the cone job reads the chunk");
+
+        // The chunk leaves while the beam is away. Re-wield in the same voxel before delivery.
+        frame(&mut replica, &[LitActor { beam: None, ..actor }]);
+        replica.unwant(ORIGIN).expect("queue room");
+        frame(&mut replica, &[actor]);
+        assert!(replica.tables.retired[slot as usize], "the slot is kept until the job is done");
+        assert!(replica.tables.free_slots.len() >= streaming, "and streaming has the slots it was given");
+        advance_until(&mut replica, "the old box dropped", |replica| {
+            assert_eq!(beams(replica), [], "never publish the box that still sees the chunk");
+            assert!(!replica.beams_settled());
+            replica.stats().jobs_orphaned != 0
+        });
+        advance_until(&mut replica, "the replacement box", Replica::lights_settled);
+        assert_eq!(beams(&replica)[0].held.centre, actor.eye);
+        advance_until(&mut replica, "the slot given back", |replica| replica.tables.pins[slot as usize] == 0);
+        assert!(!replica.tables.retired[slot as usize]);
+        assert_eq!(replica.tables.free_slots.len(), streaming + CONE_SLOT_RESERVE as usize, "given back");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The worst case the reserve is declared for: every cone job that may be out reads a whole box of
+    /// chunks, streaming lets all of them go and wants as many others, and each of those finds a slot,
+    /// the ones under the jobs staying taken until the jobs are done.
+    #[test]
+    fn streaming_replacing_every_chunk_under_every_cone_job_still_finds_its_slots() {
+        use crate::session::{CONE_SLOT_RESERVE, MAX_CONE_JOBS_OUT};
+        use crate::world::cone::BEAM_BOX_CHUNKS;
+        let under_jobs = (MAX_CONE_JOBS_OUT as usize) * BEAM_BOX_CHUNKS;
+        let spec = MorkSessionSpec { resident_chunks: 800, spare_slots: 1, columns: 100, ..SPEC };
+        assert!(spec.resident_chunks as usize >= under_jobs, "streaming holds every chunk under the jobs");
+        let (mut replica, pool) = replica_and_pool(&spec);
+        let streaming = (spec.resident_chunks + spec.spare_slots) as usize;
+        let held: Vec<u32> = (0..streaming).map(|_| replica.tables.free_slots.pop().expect("a slot")).collect();
+        assert_eq!(replica.tables.free_slots.len(), CONE_SLOT_RESERVE as usize, "only the reserve is left");
+        for &slot in &held[..under_jobs] {
+            replica.tables.pins[slot as usize] += 1; // a cone job reads it
+            replica.retire(slot);
+            assert!(replica.tables.retired[slot as usize], "the slot is kept until the job is done");
+        }
+        let wanted = (0..under_jobs).filter_map(|_| replica.tables.free_slots.pop()).count();
+        assert_eq!(wanted, under_jobs, "every chunk that replaces one under a job finds a slot");
+        pool.stop();
     }
 
     /// `count` carriers spread along x from `far`, with ids from `first`.
@@ -3468,7 +3698,7 @@ mod tests {
         assert_eq!(published(&replica).len(), LIGHT_SLOTS as usize);
 
         // A level past the brightest is no actor to light: a worker would refuse its light.
-        replica.light_frame(1);
+        replica.light_frame(1, 0);
         replica.light_actor(Some(carrier(98, 1, far, MAX_LIGHT + 1)));
         assert!(replica.actor_light(98, 1).is_none(), "level {} is not lit", MAX_LIGHT + 1);
         assert_eq!(published(&replica), [], "the frame that told of it alone withdrew every other");

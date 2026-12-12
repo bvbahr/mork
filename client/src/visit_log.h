@@ -22,6 +22,7 @@ typedef struct {
     /* Where every line goes, without its newline. */
     void (*output)(const char *line);
     int shown_count;
+    int next_line;
     char shown[VISIT_LOG_LINES][VISIT_LOG_WIDTH];
 } VisitLog;
 

@@ -4,13 +4,16 @@ read_if:
   - a scripts/ check that pipes into grep flakes only from an agent shell
   - you call grep from a script under pipefail
 refs:
-  - scripts/budget.sh#budget_run_measures
+  - scripts/budget.sh#budget_run_listed
+  - scripts/deploy.sh#runs
 ---
 
-# L-XWVFCA7F3VPDMFXR A grep shell function exported by an agent shell flakes scripts' grep checks under pipefail
+# L-XWVFCA7F3VPDMFXR Under pipefail an early grep match can fail the check even without a shell wrapper
 
 ## Observation
-Claude Code's shells export a `grep` function (an ugrep wrapper) into child bash, so a script's bare `grep` is that function, not the binary. Under pipefail the `--list | grep -qxF` check in the ref failed with exit 2 in about 13 of 300 runs from an agent shell (found by task/deploy-fetch on deb15); the same script run from a plain login shell did not.
+Some agent shells export a `grep` function (an ugrep wrapper) into child bash. A run-list check failed about 13 times in 300 from an agent shell but not from a login shell. That comparison alone does not isolate the wrapper.
+
+Even with the real binary, the old deploy check failed under load with statuses `141 0`: `grep -q` found the name and quit while `printf` was still writing. SIGPIPE made the pipeline fail under `pipefail`. The here-string had no failures in 24,000 trials.
 
 ## Why it matters
-A flake in a scripts/ test that only an agent reproduces may be the shell, not the code: rerun it from a plain shell before chasing it. Calling `command grep` in scripts would make them immune. It stops being true when the harness stops exporting the function.
+`command grep` bypasses an exported function, not the pipe race. A here-string for an existing list or a reader that consumes the entire pipe avoids mistaking an early match for a missing name.

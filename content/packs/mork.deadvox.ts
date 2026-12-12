@@ -10,6 +10,7 @@ import structures from './mork.structures.ts';
 import body from './mork.body.ts';
 import bestiary from './mork.bestiary.ts';
 import chemicalLights from './mork.chemical-lights.ts';
+import lightSources from './mork.light-sources.ts';
 
 const contentPacks = [
   [ids.naturalWorld, naturalWorld],
@@ -20,6 +21,7 @@ const contentPacks = [
   [ids.body, body],
   [ids.bestiary, bestiary],
   [ids.chemicalLights, chemicalLights],
+  [ids.lightSources, lightSources],
 ] as const;
 
 export default {
@@ -41,6 +43,6 @@ export default {
     kinds: merged(contentPacks, 'items'),
     // The game's choices: how many slots a kit has, and what a new character carries and wields.
     kit_slots: 4,
-    spawn_kit: [`${ids.chemicalLights}:glowstick`],
+    spawn_kit: [`${ids.chemicalLights}:glowstick`, `${ids.lightSources}:flashlight`],
   },
 };
