@@ -169,8 +169,9 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    # The warm bound binds: 2× the slowest run of 2026-12-08, a warm one (4.1 min); a cold run took 3.1 min.
-    timeout-minutes: 9
+    # The warm bound binds: 2× 4m22s with the core tests and content (48988989370), plus
+    # a minute of margin. Before those additions a cold run took 3.1 min.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -186,3 +187,48 @@ jobs:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
       - name: Cross-build for Windows
         run: mise run build-windows
+      - name: Stage the Windows visit and core tests
+        run: mise exec -- scripts/windows-stage.sh "$RUNNER_TEMP/windows"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tests
+          path: ${{ runner.temp }}/windows
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-run:
+    needs: windows
+    runs-on: windows-latest
+    # No cache here (6 s, 48988989370). Allow for a slow download and guard a hung visit.
+    timeout-minutes: 2
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-tests
+      - name: Worldgen pin and Windows folders
+        shell: bash
+        run: |
+          export MORK_OUT="$GITHUB_WORKSPACE"
+          ./core-test.exe worldgen_is_pinned_across_builds folders::tests:: | tee tests.log
+          # libtest succeeds when a filter matches nothing.
+          for test in worldgen_is_pinned_across_builds the_player_folder_is_under_appdata the_cache_folder_is_under_localappdata; do
+            grep -F "::$test ... ok" tests.log
+          done
+      - name: Headless visit over Quinn with non-ASCII APPDATA
+        shell: bash
+        run: |
+          unset MORK_PLAIN_UDP
+          mkdir benutzer-äö-日本
+          APPDATA=$(cygpath -w "$PWD/benutzer-äö-日本")
+          export APPDATA
+          # Port 0 and the announced address: a fixed port can be taken on a shared runner, and the client must not race the bind.
+          ./mork-server.exe --listen 127.0.0.1:0 --sessions 1 --content content/base --data server | tee server.log |
+            while read -r event address; do
+              echo "$event $address"
+              if [[ $event == listening ]]; then
+                ./client.exe --content content/short-view-distance --ticks 10 "${address%$'\r'}" </dev/null | tee client.log
+              fi
+            done
+          grep '^visit-result OK' client.log
+          grep '^sessions: started 1 clean 1 declined 0 lost 0' server.log
+          test -s benutzer-äö-日本/mork/player.key

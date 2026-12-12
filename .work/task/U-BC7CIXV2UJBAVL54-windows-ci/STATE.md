@@ -17,11 +17,11 @@ success_criteria:
 CI runs the Windows build on a real Windows runner: the server and a headless client join over the real socket path, the worldgen pin, and the cfg(windows) tests.
 
 ## Scope
-In: TODO
-Out: TODO
+In: one headless visit including the non-ASCII APPDATA check, the worldgen pin and folder tests.
+Out: drawing, GPU identification and timer measurements; the Windows world path is undecided (B-QIIXAJKYZDVFKWZY).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Hand off the existing Windows cross-build rather than install a second toolchain and rebuild on Windows. This reuses the cached Rust dependencies and the shipping Zig/GNU runtime mix; only the core test binary and compiled content are extra builds. One short-view visit covers both the default Quinn socket and the default player folder, without Wine or a second server.
 
 ### Origin
 Promoted from backlog: B-62X67LUUJ2HQHUJN Run client and server on real Windows in CI
@@ -37,11 +37,13 @@ CI's windows job only cross-builds. A Windows runner that starts the server and 
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Reviewed (merge, STATE and a comment fixed); merge to main, then finalize.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- `env -u MORK_OUT mise run check` passed (34 s of 60).
+- [48988989370](https://github.com/bvbahr/mork/actions/runs/48988989370), fff13dea: windows 4m22s with both caches restored; windows-run 6s. Four tests passed (the worldgen pin and all three folder tests). The client logged `joined:` and `visit-result OK`, the server counted one started, one clean, none declined or lost, and the player key was nonempty under the non-ASCII APPDATA. Linux passed check and failed only the unchanged crowd target (42.9 s vs 42.0 s).
+- [48990604150](https://github.com/bvbahr/mork/actions/runs/48990604150), 196845b3 with the sized guards: linux 14m26s, windows 3m54s, windows-run 11s, all passed.
+- astra review: no Must; merge after STATE and the port comment.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -51,6 +53,11 @@ CI's windows job only cross-builds. A Windows runner that starts the server and 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 
+- [ ] process: Update the CI gate in AGENTS.md to include windows-run; retire cross-build-only wording in D-URTLLUTTZOJWYH3K, D-2ALCNHCOIESHETD5 and D-25NNWIRHCCKJBMSL once verified.
+- [ ] backlog: Keep the D3D11 adapter, GPU queries and Windows thread CPU clock checks with the Windows rendering work; a headless join does not prove them.
+- perf: No game or local suite step changed; local build-windows and MORK_WINE=1 suite preparation also compile the core test executable. CI reuses one cross-build, stages only the required binaries and sets and runs one visit; no Windows performance claim.
+
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 Sized the hang guards from the first dispatch; no suite targets changed.
