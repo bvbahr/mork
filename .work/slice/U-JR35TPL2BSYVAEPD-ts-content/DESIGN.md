@@ -1,7 +1,7 @@
 # Design
 
 ## Problem
-The owner directed that mork's content moves off Jsonnet (D-WCWESEXMPEBP7WGG). Content is to be designed and built in TypeScript, and the game, server and client alike, still reads only JSON. Today 67 Jsonnet sources (about 1,100 lines) under `content/` (sets, packs, lib, local, shared, `packs.libsonnet`) are compiled by the Rust tool `mork-content`. It does three things:
+The owner directed that mork's content moves off Jsonnet (D-WCWESEXMPEBP7WGG). Content is to be designed and built in TypeScript, and the game, server and client alike, still reads only JSON. Today 69 Jsonnet sources (43 sets and 26 libraries, about 1,100 lines at the design's first count) under `content/` (sets, packs, lib, local, shared, `packs.libsonnet`) are compiled by the Rust tool `mork-content`. It does three things:
 - evaluates each set with rsjsonnet (`tools/content/src/lib.rs#compile`);
 - validates the result through the core's own loads (`#validate`);
 - places it under the checkout's content root with a marker, a partial folder, a lock and a prune (`#compile_sets`, `#place`).
@@ -19,7 +19,7 @@ Two cornerstones bound the design, and it changes neither in substance:
 - D-KLDRXVXUNT5YLWRL: sim surfaces are JSON and CEL, and a server sends only data. What reaches the sim stays compiled JSON.
 - D-EXHBTKQYWWCHTYMC: C client, Rust server and Rust core. Node runs only in the checkout's build tooling, as it already does for the fixtures, and never in a peer.
 
-Both records' wording names Jsonnet, which goes to the owner (call 5).
+Both records' wording named Jsonnet; the owner approved rewording them in place, words only (call 5, answered).
 
 ## Approach
 
@@ -143,13 +143,13 @@ With no Node or DOM declarations, `process`, `fetch`, `console`, `require` and t
 
 `tools/content/tests/purity.rs` gives each denial and refusal a failing set. All of them go in one evaluator run, so one Node start covers the lot (AGENTS.md, Adding a test), and the test asserts each set's error.
 
-The evaluator itself is plain JavaScript, and it is the one file that enforces purity, on every content compile, so it is held to static analysis as the modules it checks are (owner call 7, recommended). `mise run check` gains a third step, "evaluator typecheck": tsc on the evaluator's own tsconfig, with `checkJs` and `strict`, its Node declarations from `@types/node`, pinned beside typescript (section 5). PILLARS' static-analysis paragraph gains JavaScript, and says that `tools/fixtures/*.mjs`, which only make test fixtures and mostly call skelly's code, are not yet under it, with a backlog item. The tracer proves `checkJs` under TypeScript 7 and how mise's `@types/node` is found; if it cannot, the call goes back to the owner. The alternative leaves the evaluator untyped, held by these tests and tools/content's others, and states that exemption and its reason in PILLARS, so the pillar is never silent on it.
+The evaluator itself is plain JavaScript, and it is the one file that enforces purity, on every content compile, so it is held to static analysis as the modules it checks are. The owner ruled (call 7, typecheck-all) that all JavaScript in mork is TypeScript or type-checked JavaScript: standing preference, "using types is preferable in all JavaScript (TypeScript)". So `mise run check` gains a third step, "JavaScript typecheck": tsc with `checkJs` and `strict` over the evaluator and the four `tools/fixtures/*.mjs` files, with Node declarations from `@types/node`, pinned beside typescript (section 5). PILLARS' static-analysis paragraph gains JavaScript. The fixtures mostly call skelly's code untyped, so bringing them in means annotating them. The tracer proves `checkJs` under TypeScript 7 and how mise's `@types/node` is found; if it cannot, the call goes back to the owner.
 
 Skelly's import closures and compile cache are not ported. Mork compiles every set on every run (D-4YGMDV6C6WHJW46H) and has no cache to key. Purity still matters, because it is what makes a compile repeatable, and it is what a cache would rest on later.
 
 ### 4. The migration: all at once
-All 67 sources move on one slice branch, which merges once, so main never holds Jsonnet and TypeScript copies of one library. Skelly migrates in steps for two reasons, neither of which holds here:
-- hundreds of sources and many open PRs: mork has 67 small sources and two open branches that touch content;
+All 69 sources move on one slice branch, which merges once, so main never holds Jsonnet and TypeScript copies of one library. Skelly migrates in steps for two reasons, neither of which holds here:
+- hundreds of sources and many open PRs: mork has 69 small sources and few open branches that touch content;
 - a 42-second compile to cut, source by source: mork's whole compile is short.
 
 So there are no registered pairs, no pair test and no `checkCompileOrder`. The tracer (PLAN.md) proves the path on the test set and its six overlays first, on the same branch.
@@ -166,8 +166,8 @@ So there are no registered pairs, no pair test and no `checkCompileOrder`. The t
 
 ### 5. The build and CI
 - **Build.** `scripts/content.sh` keeps one line, `cargo run --quiet -p mork-content -- "$content_root"`, and mork-content runs Node itself. Every caller (fixtures.sh, the build task, the bundle, the assets task) is unchanged, and content.sh remains the one place content is compiled.
-- **npm packages.** `typescript`, and `@types/node` for the evaluator's typecheck (owner call 7, recommended), both used only by check. Each is pinned exactly in `mise.toml` through mise's npm backend, as `"npm:typescript" = "7.0.2"` is; the probe installed typescript in 1.4 s. There is no `package-lock.json` and no `node_modules` in the repository.
-- **Fixtures.** `scripts/fixtures.sh --key` hashes the compiled `actors.json` and the Node version. Both are unchanged by a byte-identical port, so the CI fixture cache stays valid.
+- **npm packages.** `typescript`, and `@types/node` for the JavaScript typecheck (owner call 7, typecheck-all), both used only by check. Each is pinned exactly in `mise.toml` through mise's npm backend, as `"npm:typescript" = "7.0.2"` is; the probe installed typescript in 1.4 s. There is no `package-lock.json` and no `node_modules` in the repository.
+- **Fixtures.** `scripts/fixtures.sh --key` hashes the compiled `actors.json` and the Node version. Both are unchanged by a byte-identical port, so the CI fixture cache stays valid by the port alone; typing the four `tools/fixtures/*.mjs` files (call 7) regenerates the CI fixture cache once.
 - **Windows CI.** The windows job only cross-builds (`mise run build-windows`) and compiles no content. Its mise step now also installs the npm packages, which takes seconds. A Windows bundle's content is compiled on the Linux host that bundles it. No Windows host compiles content, and the evaluator uses `node:path` and `node:url` anyway.
 - **The bundle.** It carries compiled sets as before; neither the evaluator nor TypeScript ships.
 - **Out of scope.** `tools/fixtures/reference.mjs` compiles skelly's own Jsonnet inside skelly's pinned checkout to make reference fixtures. That is skelly's content and skelly's evaluator, in skelly's checkout: it is neither mork content nor part of mork's build, so criterion 1 does not reach it.
@@ -177,7 +177,7 @@ So there are no registered pairs, no pair test and no `checkCompileOrder`. The t
   - `tools/content/src/lib.rs`'s and `main.rs`'s doc comments;
   - the Jsonnet embedded in tools/content's tests (`identity.rs`, `rules.rs`, `dolls.rs`, `actors.rs`, `new_block.rs`, `support/mod.rs`), rewritten as TypeScript;
   - `mise.toml`'s comment on `node` and `mise-tasks/prerequisites.tsv`, which say Node is there for the fixtures only;
-  - `PILLARS.md`'s content paragraph and its static-analysis paragraph, which gains TypeScript (`content/tsconfig.json`) and, by owner call 7, JavaScript (the evaluator), naming `tools/fixtures/*.mjs` as not yet under it;
+  - `PILLARS.md`'s content paragraph and its static-analysis paragraph, which gains TypeScript (`content/tsconfig.json`) and, by owner call 7, JavaScript (the evaluator and `tools/fixtures/*.mjs`), stating that all JavaScript is TypeScript or type-checked;
   - `README.md`.
 
   The durable records whose refs or text name a `.libsonnet` or `.jsonnet` file are edited on main by the lead, at the merge (AGENTS.md, where unit records are edited).
@@ -231,7 +231,9 @@ A second, local record holds the content module rules: purity, isolation, the im
 - **TypeScript 7 is the native compiler.** If it rejects an option section 3 names, the pin falls back to the last 6.x release, and the tracer records why.
 - **Test time.** Each tools/content test that compiles through `support::overlaid` starts Node, about 0.1 s. `purity.rs` starts it once. The tracer reports the crate's test time against the suite's budget.
 
-### Owner calls (each with a recommendation)
+### Owner calls (each with a recommendation; the owner answered all seven on 2026-12-12, drive-calls/2026-12-11-ts-content)
+Answers: 1 all-at-once, 2 start-now, 3 backlog, 4 none-now, 5 reword, 6 as-designed, 7 typecheck-all. Only call 7 departs from its recommendation; the text below is the question as asked.
+
 1. **Migration shape.** Recommended: all at once, on one branch, after a tracer on the test set and its six overlays on the same branch. The tracer is reviewed and run in CI but not merged alone, so main never holds two copies of a library. This departs from AGENTS.md's "a tracer merges" for that reason. Steps with registered pairs, as skelly does, are the alternative.
 2. **When the port starts relative to the branches editing Jsonnet** (task/beam; devtools' client half and noclip, not yet built). Recommended: start now. The port carries whatever content edits reach main before it merges, and a branch still open after that translates its own edits, which are small. The alternative waits until every open branch editing Jsonnet has merged.
 3. **TypeScript types for content generated from the core's Rust types.** Recommended: out of this slice, as a backlog item. The slice keeps the output byte-identical and adds no schema mirror.
@@ -244,6 +246,6 @@ A second, local record holds the content module rules: purity, isolation, the im
    - no import closures or compile cache.
 
    The reasons are in sections 1 and 3: each of skelly's pieces answers a need of skelly's (its npm toolchain, its 750 sources and cache, its Node-written outputs) that mork has not got. The content module rules themselves stay skelly's.
-7. **Whether the evaluator is held to static analysis** (overarching review 39, finding 4). Recommended: typecheck the evaluator in check (`checkJs`, `strict`, its own tsconfig), `@types/node` pinned beside typescript; PILLARS' static analysis gains JavaScript and names `tools/fixtures/*.mjs` as not yet under it, with a backlog item (section 3). The alternatives: the same with the four fixture files brought in by this slice, which means annotating files that mostly call skelly's code untyped and regenerating the CI fixture cache once; or the evaluator left untyped, with PILLARS stating the exemption and its reason.
+7. **Whether the evaluator is held to static analysis** (overarching review 39, finding 4). Answered typecheck-all: the evaluator and `tools/fixtures`' four `.mjs` files are typechecked in this slice, and the owner's standing preference is that all JavaScript in mork is TypeScript, or type-checked JavaScript ("yes, using types is preferrable in all javascript (typescript)"). As asked, recommended: typecheck the evaluator in check (`checkJs`, `strict`, its own tsconfig), `@types/node` pinned beside typescript; PILLARS' static analysis gains JavaScript and names `tools/fixtures/*.mjs` as not yet under it, with a backlog item (section 3). The alternatives: the same with the four fixture files brought in by this slice, which means annotating files that mostly call skelly's code untyped and regenerating the CI fixture cache once; or the evaluator left untyped, with PILLARS stating the exemption and its reason.
 
 Settled here rather than put to the owner, since they apply existing records: TypeScript is pinned at 7.0.2, and an integer past 2^53 is refused, which applies D-4YGMDV6C6WHJW46H's "carried as a string or refused".

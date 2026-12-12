@@ -16,10 +16,10 @@ supersedes:
 # D-KLDRXVXUNT5YLWRL Mods: sim surfaces are JSON and CEL; UI, base game included, is player-installable Luau; servers never push code
 
 ## Context
-Skelly's content and mod design is its best part: content holds values and code holds mechanisms; the core game is a mod; typed field patches fail closed; CEL rules sit in typed Jsonnet envelopes. UI also needs to be moddable, and a declarative-only UI is hard to make expressive. D-7RVPLTDD2HBAZ6VM chose Janet for UI; the UI spike and the Luau probe then led the owner to Luau (D-XWZZ4ZLC54CTEBWR, 2026-12-04), which superseded only the UI host decision and left this one naming Janet. This restates it with Luau; the sim-surface and no-pushed-code parts are unchanged.
+Skelly's content and mod design is its best part: content holds values and code holds mechanisms; the core game is a mod; typed field patches fail closed; CEL rules sit in typed envelopes (skelly's were Jsonnet; mork's content is compiled to JSON from TypeScript, D-WCWESEXMPEBP7WGG). UI also needs to be moddable, and a declarative-only UI is hard to make expressive. D-7RVPLTDD2HBAZ6VM chose Janet for UI; the UI spike and the Luau probe then led the owner to Luau (D-XWZZ4ZLC54CTEBWR, 2026-12-04), which superseded only the UI host decision and left this one naming Janet. This restates it with Luau; the sim-surface and no-pushed-code parts are unchanged.
 
 ## Decision
-- Every mod surface that reaches the sim is declarative and pure: Jsonnet compiled to JSON for data, CEL for rules.
+- Every mod surface that reaches the sim is declarative and pure: data compiled to JSON, CEL for rules.
 - UI mods are Luau scripts, vetted and installed by the player, and run only on the client, under the host D-XWZZ4ZLC54CTEBWR describes.
 - The base game's own UI is such a script too: the core game is a mod.
 - The HUD is minimal, and modal screens (inventory, crafting) run only while shown.

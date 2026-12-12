@@ -10,6 +10,7 @@ success_criteria:
   - Every content set compiles from TypeScript to JSON whose values match what the Jsonnet sources compiled to before the move, set by set (a comparison run at the last Jsonnet commit)
   - An overlay still states only what it changes, and is refused when it names a key the set it overlays lacks or adds one that set has (tests)
   - Content modules are pure, per skelly's ADR 0011 rules (no clock, environment, file system or network; erasable syntax only; one typecheck over all of them), enforced by the compile and a typecheck in mise run check
+  - The evaluator and tools/fixtures' four .mjs files are typechecked (checkJs, strict) in mise run check
   - mise run check, the suite and branch CI pass on Linux and Windows, and a cold content compile is timed before and after
 ---
 
@@ -21,9 +22,10 @@ Mork's content is designed and built in TypeScript and compiled to the same JSON
 ## Scope
 In:
 - a Node evaluator (tools/content/evaluate.mjs, a Worker per set) that mork-content runs;
-- the port of all 67 Jsonnet sources to TypeScript, with output byte-identical to the Jsonnet build;
+- the port of all 69 Jsonnet sources (43 sets and 26 libraries) to TypeScript, with output byte-identical to the Jsonnet build;
 - the overlay and pack libraries in TypeScript;
 - the content typecheck in `mise run check`, with typescript pinned in mise.toml;
+- the JavaScript typecheck in `mise run check`, over the evaluator and tools/fixtures' four .mjs files, with @types/node pinned (the owner, 2026-12-12: all JavaScript in mork is TypeScript or type-checked JavaScript);
 - the refusal of integers past 2^53 (B-KJRQ33AI66YYJGGH);
 - the names of sets in scripts, tests and docs.
 
@@ -44,7 +46,7 @@ DESIGN.md and PLAN.md. What must stay true:
 The cornerstones D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC are kept, and no evaluator runs in a peer. Durable records and other units are edited on main by the lead (AGENTS.md).
 
 ## Next
-Awaiting the owner: DESIGN's seven calls on drive-calls/2026-12-11-ts-content (dert shelf), pi-checked: calls 1 to 6 on the design, call 7 and the revised call 2 on the sheet; shape and timing gate task/ts-tracer. Then dp phase to execute, and task/ts-tracer.
+All seven calls answered (2026-12-12, ts-content sheet; DESIGN.md, Owner calls); the port starts now. Move the slice to execute (dp phase), then open task/ts-tracer as PLAN.md's Children describe, on the one slice branch that merges once with the tracer not merged alone: the evaluator, mork-content's new interface, the test set and its six overlays, and the JavaScript typecheck of the evaluator with @types/node pinned. task/ts-port follows with the other sources and tools/fixtures' four .mjs files typechecked. The cornerstones' words are already reworded on main; the Harvest's decisions are recorded at finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -58,7 +60,8 @@ Awaiting the owner: DESIGN's seven calls on drive-calls/2026-12-11-ts-content (d
 -->
 - [ ] decision: content is compiled from TypeScript by a Node evaluator mork-content runs; peers read only compiled JSON (supersedes D-4YGMDV6C6WHJW46H; DESIGN.md section 7)
 - [ ] decision: the content module rules: purity, a module graph per set, the import roots, the refusals (local; tools/content/evaluate.mjs, content/tsconfig.json)
-- [ ] backlog: TypeScript types for content generated from the core's Rust types (PILLARS, typed moddability)
+- [ ] decision: all JavaScript in mork is TypeScript or type-checked JavaScript, the owner's standing preference (2026-12-12, ts-content sheet); goes in the content-compile decision above, with PILLARS' static analysis
+- [x] backlog: TypeScript types for content generated from the core's Rust types (PILLARS, typed moddability) → recorded 2026-12-12 after the owner's call
 - [ ] backlog: close B-KJRQ33AI66YYJGGH once the evaluator refuses unsafe integers; retitle B-TGJ3WLXDKC3CF33B's "Jsonnet style" to TypeScript
 
 ## Log
@@ -83,3 +86,10 @@ Awaiting the owner: DESIGN's seven calls on drive-calls/2026-12-11-ts-content (d
   - the impure fixture's `files`;
   - the test seam;
   - two more overlay cases.
+- 2026-12-12 owner (2026-12-12, ts-content sheet): shape = all-at-once: all 69 sources move on one slice branch that merges once, tracer first on the same branch and not merged alone; no paired libraries
+- 2026-12-12 owner (2026-12-12, ts-content sheet): timing = start-now: the port starts now; branches merging after it translate their own edits; the playtest set is written in TypeScript after the port
+- 2026-12-12 owner (2026-12-12, ts-content sheet): types = backlog: TypeScript types generated from the core's Rust types stay out of this slice, filed as a backlog item
+- 2026-12-12 owner (2026-12-12, ts-content sheet): formatter = none-now: no formatter; style held by review, a backlog item if drift shows
+- 2026-12-12 owner (2026-12-12, ts-content sheet): cornerstone-words = reword: D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC edited in place, words only, ids and ranks kept; done on main
+- 2026-12-12 owner (2026-12-12, ts-content sheet): skelly-departures = as-designed: purity by typecheck and evaluator without a Biome profile, a Worker per set, Rust's printer, no import closures or compile cache; the module rules stay skelly's
+- 2026-12-12 owner (2026-12-12, ts-content sheet): evaluator-checked = typecheck-all, with the comment "yes, using types is preferrable in all javascript (typescript)": the evaluator and tools/fixtures' four .mjs files are typechecked in this slice with @types/node pinned; standing preference: all JavaScript in mork is TypeScript or type-checked JavaScript
