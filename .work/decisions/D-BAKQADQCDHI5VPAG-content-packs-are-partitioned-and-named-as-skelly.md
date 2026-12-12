@@ -4,7 +4,7 @@ date: 2026-12-08
 read_if:
   - you add or rename a content pack, or decide which content pack an entry belongs in
 refs:
-  - content/packs.libsonnet
+  - content/packs.ts
   - content/packs
 ---
 

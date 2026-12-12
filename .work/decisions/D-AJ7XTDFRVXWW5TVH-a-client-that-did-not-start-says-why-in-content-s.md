@@ -5,7 +5,7 @@ read_if:
   - you add a way the client can fail to start
   - you change the not-started screen or the client's exit status
 refs:
-  - content/local/start_failures.libsonnet
+  - content/local/start_failures.ts
   - core/src/content/start_failures.rs#StartFailureContent
   - client/src/window_main.c#main
   - capi/src/settings.rs#MorkStartFailure

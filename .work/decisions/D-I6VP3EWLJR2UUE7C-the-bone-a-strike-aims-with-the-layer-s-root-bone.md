@@ -4,7 +4,7 @@ date: 2026-12-10
 read_if:
   - you change which arm strikes, or how the strike blends into the pose
 refs:
-  - content/packs/mork.body.libsonnet
+  - content/packs/mork.body.ts
   - core/src/actors/doll.rs#aim
 ---
 

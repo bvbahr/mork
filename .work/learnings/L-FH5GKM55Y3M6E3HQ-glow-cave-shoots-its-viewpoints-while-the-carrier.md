@@ -3,7 +3,7 @@ date: 2026-12-10
 read_if:
   - you compare shots of glow-cave across looks, builds or runs
 refs:
-  - content/sets/glow-cave.jsonnet
+  - content/sets/glow-cave.content.ts
   - scripts/glow.sh
 ---
 

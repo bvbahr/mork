@@ -7,7 +7,7 @@ read_if:
   - you move the HUD or the crosshair to Luau
   - you give UI scripts a way to style their windows
 refs:
-  - content/local/look.libsonnet
+  - content/local/look.ts
   - core/src/content/ui.rs#UiLookContent
   - client/src/ui_render.c#ui_render_style
   - client/src/screen_text.c#screen_text_crosshair

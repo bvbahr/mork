@@ -6,7 +6,7 @@ read_if:
   - you report a failure a player or server operator meets
   - you add a decline reason or an error message
 refs:
-  - content/local/declines.libsonnet
+  - content/local/declines.ts
   - core/src/protocol.rs#MorkDeclineDetail
   - server/src/session.rs#log_decline
   - client/src/visit_log.c#visit_log_declined
