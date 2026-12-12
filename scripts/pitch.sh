@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pitch evidence, not a gameplay or budget scenario: three headless players join in turn, so that they take the
-# seats content/sets/pitch.jsonnet frames, and hold pitches up, level and down; a windowed client, the fourth
+# seats content/sets/pitch.content.ts frames, and hold pitches up, level and down; a windowed client, the fourth
 # player, flies the set's viewpoints and shoots their dolls bending to the pitch the server carries.
 set -euo pipefail
 shopt -s inherit_errexit

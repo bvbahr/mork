@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-09
 read_if:
   - you add a tool or a script that runs cargo

@@ -125,11 +125,13 @@ impl Mobs {
     }
 }
 
-/// One target's cached `BodyLight` for a single tick, keyed by actor slot.
+/// One target's cached `BodyLight` for a single tick, keyed by actor slot, and the revision of the
+/// held world its world light was made from.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CachedLight {
     pub(crate) tick: u64,
     pub(crate) incarnation: u8,
+    pub(crate) world_revision: u64,
     pub(crate) available: bool,
     pub(crate) light: BodyLight,
 }

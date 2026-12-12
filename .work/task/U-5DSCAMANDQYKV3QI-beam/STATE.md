@@ -1,7 +1,6 @@
 ---
 phase: execute
 parent: U-UPRHFJO5K7EPJW3G
-awaiting: owner
 owner:
   - BR
   - claude
@@ -38,8 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Awaiting the owner's ruling on the beam's GPU share (sheet drive-calls/beam-share.ask.json). Then CI, and the
-measurement with the most beams a test set carries and of a watched beam reaching coarse terrain (Evidence).
+One bounded measurement round (owner: measure-first): the most-beams case, a watched beam reaching coarse terrain, the own-beam A/B under an acceptance rule fixed beforehand, whole-GPU p99 beside terrain. Answer the owner's question: what moving coarse terrain nearer would cost and gain.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -410,3 +408,5 @@ measurement with the most beams a test set carries and of a watched beam reachin
 - 2026-12-12 walk probes (`MORK_BEAM_WALK=default|off|lean`): added `off` (walk and beam path compiled out of `TERRAIN_FS`) and `lean` (fewer live values, no dynamic indexing, 2-voxel middle level), forwarded by `scripts/deploy.sh`; proved `default` == `lean` pixel-for-pixel on a still beam shot and `glow` never-darker check passing on all three variants
 - 2026-12-12 walk probes measured on the reference machine: lean holds the 7 ms terrain share in every run, the walk's code has no detectable additional cost without a beam; owner: lean is the one walk
 - 2026-12-12 the lean walk is the one walk: the `MORK_BEAM_WALK` switch, the `off` path and the old walk removed; the walk's cell (`OpacityBox::cell`) tested, the GLSL walk pinned by a Rust copy equal to `OpacityBox::walk`
+- 2026-12-12 coder started on task/beam-probes: walk compiled out, leaner walk
+- 2026-12-12 owner (2026-12-12, beam-share): measure-first, asking whether coarse terrain can move nearer

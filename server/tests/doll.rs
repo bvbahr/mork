@@ -5,7 +5,7 @@
 //! before two watchers, who each see its strike start on the tick its edit lands, alike; a break the rules deny,
 //! which the watchers never see, the builder's own strike plays from the click and cuts short as the server's word
 //! comes back, while its builds that took effect play on. Its own binary, because every
-//! scenario here runs on the test set with its player drawn as the doll (content/sets/test-doll.jsonnet), and a
+//! scenario here runs on the test set with its player drawn as the doll (content/sets/test-doll.content.ts), and a
 //! process runs on one content set.
 
 mod support;

@@ -7,7 +7,7 @@ read_if:
 refs:
   - core/src/movement.rs#step
   - core/src/content/habitus.rs#MorkHabitus
-  - content/packs/mork.body.libsonnet
+  - content/packs/mork.body.ts
 ---
 
 # D-4DJW22T654YXHX4K One block of rise is walked, not jumped; two blocks are a wall

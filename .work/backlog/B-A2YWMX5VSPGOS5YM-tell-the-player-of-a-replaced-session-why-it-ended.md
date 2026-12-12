@@ -11,4 +11,4 @@ States the core already tells apart reach the player as one generic text, so the
 Each gives a state the core already distinguishes its own player-facing content line, through the start-failure and decline content path. Merged from B-TGZE3NA525SGN5CY and B-3AB3WB76CQYZ3UPO.
 - The replaced state gets a stage and words in content, as the join's declines have.
 - client/src/visit.c#open_session reports every error of mork_core_session_footprint with one line; give OtherContent its own, as the start failures do, in content when it reaches the player. Carried over from B-JL7IMI3R6XCKTFPP, whose layering of test content slice/content delivered.
-- KeyError's variants (core/src/net/trust.rs#KeyError) already tell the key's causes apart; StartFailure (core/src/content/start_failures.rs#StartFailure) and content/local/start_failures.libsonnet gain a kind each.
+- KeyError's variants (core/src/net/trust.rs#KeyError) already tell the key's causes apart; StartFailure (core/src/content/start_failures.rs#StartFailure) and content/local/start_failures.ts gain a kind each.

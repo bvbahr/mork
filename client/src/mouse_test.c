@@ -43,4 +43,12 @@ void mouse_checks(void)
     check(near(frame.turns, -0.25f) && near(frame.pitch_turns, -0.01f),
           "a frame's movements ask for the turns of each together: %g, %g", (double)frame.turns,
           (double)frame.pitch_turns);
+
+    /* The free key frees the pointer once; its OS repeat is taken but must not free the pointer the
+       panel's closing restored. */
+    constexpr uint32_t FREE_KEY = 256;
+    check(mouse_key_down(FREE_KEY, FREE_KEY, false) == MOUSE_KEY_FREE, "a fresh press of the free key frees");
+    check(mouse_key_down(FREE_KEY, FREE_KEY, true) == MOUSE_KEY_HELD, "a repeat of the free key is taken, frees nothing");
+    check(mouse_key_down('W', FREE_KEY, false) == MOUSE_KEY_PASS && mouse_key_down('W', FREE_KEY, true) == MOUSE_KEY_PASS,
+          "another key is not the pointer's");
 }

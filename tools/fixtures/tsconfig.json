@@ -1,0 +1,4 @@
+{
+  "extends": "../content/tsconfig.json",
+  "files": ["cases.mjs", "dolls.mjs", "gen.mjs", "reference.mjs"]
+}

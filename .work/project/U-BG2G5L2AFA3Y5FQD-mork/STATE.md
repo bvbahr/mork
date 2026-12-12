@@ -19,7 +19,7 @@ In:
 - An authoritative Rust server; a C + sokol client; a Rust shared core linked into both (via cbindgen for the client). Both run on Linux and Windows.
 - A procedurally generated cubic-chunk voxel world with persistent edits, streamed to clients.
 - The deadvox survival loop, ported as design and content rather than code: scavenging, bodies, crafting, zombies, darkness.
-- A declarative, pure content and mod pipeline (Jsonnet + CEL); Luau for UI, the base game's and player-installed mods' (D-KLDRXVXUNT5YLWRL).
+- A declarative, pure content and mod pipeline (TypeScript compiled to JSON, + CEL); Luau for UI, the base game's and player-installed mods' (D-KLDRXVXUNT5YLWRL).
 - Graphics and audio consumed from [skelly-assets](https://github.com/roobie/skelly-assets) through a pinned, verified release.
 
 Out:
@@ -428,3 +428,26 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: review 42 merged; D-X2RP3UPR2HQ62XAI and D-T5XZ24HUDQ6WR2KP raised to structural, as the review found
 - 2026-12-12 drive: review briefs now ask the reviewer to check claims against the files, keep the format and propose nothing unasked (agentic-tools' verdict on review 42's slips: brief guidance, not the herder's)
 - 2026-12-12 owner (2026-12-12, review-41 sheet): branch-records = keep-rule: AGENTS.md's rule stands, a branch edits only its own unit's documents and the lead makes the reported changes to other records on main after the merge; briefs say it plainly; landed records stand
+- 2026-12-12 drive: task/zombie-hunt merged (6d4421be), CI 48916209041; merge 1 of 3 since the review at d1c05e30; devtools-keys on its second fix; fog-soften narrowed, in review; beam probes and ts-tracer started
+- 2026-12-12 drive: task/fog-soften merged (21ac8772) and closed, CI 48918367372; merge 2 of 3 since the review at d1c05e30; join-split started; zombie-hunt's base-content fix queued
+- 2026-12-12 drive: join-split merged locally (ac8e500d), pushed only after CI on merge/join-split since the merged suite hit three load flakes; roof flake promoted to task/roof-refetch U-5LWE6ADEWBVUADWS (Sonnet worker); devtools-keys verify 5 sent two Shoulds back; step-ease sheet marked applied; beam probe run 4 failed on a deploy usage error, the rest run on
+- 2026-12-12 drive: task/join-split merged (ac8e500d), CI 48924876647; merge 3 of 3 since the review at d1c05e30; overarching review 43 is due. ts-tracer closed on slice/ts-content, ts-port started
+- 2026-12-12 Correction to 727c2239: the narrowed frame run stayed inside the budgets; only terrain's mean was within 20 µs of the cited base. The GPU and actors' means were lower, and actors' p99 was in a lower bucket. The comparison is in task/fog-soften's last Evidence.
+- 2026-12-12 Overarching review 43 (d1c05e30..add377e9): 1 Must, 5 Should, 4 Nit. Fixed directly: the fog learning, slice/zombie's context and Next, B-AKJYSKDQR6PKSYQO's title and Why, the CI runs on two merge lines, the join's wording and two empty Whys, B-XWANJNOWSNDY73G7's recurrence; B-DB445PHF25GQVI2G noted as a defect on main; backlog made: B-7LO7ZD3YLI2XX7DA, B-ZNKXW4GGOTHXLIS5. Raised to structural: D-4CXQJOFPTWSCCYRH, D-EPAZAW7B2F6GAWUE, D-WVI7RZ4E2DOVIKAN, D-POPK6KKQKG2YHS3Z. Finding 2 (the two cornerstones' staging wording) is put to the owner.
+- 2026-12-12 drive: review 43's records merged (5d0233d0); its one owner call, staging the two content cornerstones' wording, is on drive-calls/review-43.ask.json, astra-checked.
+- 2026-12-12 drive: task/devtools-keys merged (dd177677), CI 48926703238; merge 1 of 3 since the review at add377e9. On the demo server (d5d52d5a) and gated on the owner's play.
+- 2026-12-12 drive: task/check-headroom merged (e0dd6526), CI 48928789047; merge 2 of 3 since the review at add377e9; closed
+- 2026-12-12 drive: task/roof-refetch merged (f6ac250b), CI 48930590087; merge 3 of 3 since the review at add377e9; closed; review 44 due
+- 2026-12-12 Correction to b712a76b: the roof observed overflow with the accelerated laying desk, not proof that one base desk tick overflows the outbox.
+- 2026-12-12 Overarching review 44 (add377e9..b712a76b): 2 Must, 3 Should, 3 Nit. Fixed: finding 2 (B-AWEQFBBJFWFMBFGA's premise), 4, 5, 6, 7 and 8 in part (devtools-keys paths, B-XWANJNOWSNDY73G7's recurrence; zombie-hunt left to its open branch). Backlog made: B-ZLEIEQYW7GMNR3LV (finding 3). Ranks raised to structural: D-6SOY4R5SXJMLFWWL, D-BICKFKUA46XDTJ2L, D-RUITRHNFD63Y27BG. Put to the owner: finding 1 (amend D-UHPSJ722ZYLIDYK3 for the modal tool-key overlap, or keep the blanket rule) and finding 2's choice (B-AWEQFBBJFWFMBFGA).
+- 2026-12-12 drive: review 44's records merged; its two owner calls sheeted (drive-calls/review-44.ask.json)
+- 2026-12-12 drive: task/zombie-basefix merged (24adcc54), CI 48933341440; merge 1 of 3 since review 44; B-ZNKX dropped, done by it
+- 2026-12-12 drive: zombie-hunt's measured run failed world.tick (hunt p99 13.4 ms, desk p95 27 ms); sent to a coder
+- 2026-12-12 drive: ts-content counted 155 s of 151 after its strip fix; task/suite-headroom started to cut 20 test-seconds from main's tests
+- 2026-12-12 drive: suite-headroom (5ad44193) and zombie-tick (f2d3d30e) merged; zombie-hunt gated on the owner's desk spawn-cost ruling
+- 2026-12-12 drive: suite-headroom closed: six test-threads put the counted suite at 140 s of 151 (Rust step 57 s against 68); ts-content's content tests fit
+- 2026-12-12 drive: slice/ts-content closed: content is TypeScript, Jsonnet gone; D-AMIDXHPWYNKEHYTE (supersedes D-4YGMDV6C6WHJW46H) and D-VYQSZ5MVJX4GJ46N
+- 2026-12-12 owner's call, from slice/ts-content: the failed CI check took 107 s of its 60 s budget, 74 s of it C analysis and 1 s JavaScript typechecking (both content checks 0 s), so the overrun is not TypeScript's; the 60 s budget is not raised implicitly and is the owner's to judge
+- 2026-12-12 drive: suite-headroom and ts-content merged and closed; merged main 141/151 s on deb19, CI green
+- 2026-12-12 drive: beam's full walk misses terrain's 7 ms share (sheet beam-share); limits' settle runs leave the actors' frame limit unsettled (sheet actors-limit); both await the owner
+- 2026-12-12 drive: owner answered five sheets; zombie-hunt (weight), beam (measure first) and limits (pump first) released; D-UHPSJ722ZYLIDYK3 amended; B-AWEQFBBJFWFMBFGA dropped (keep)

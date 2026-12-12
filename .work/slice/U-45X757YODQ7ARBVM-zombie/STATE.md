@@ -39,11 +39,11 @@ Out:
 
 ## Context & constraints
 - **Already true:**
-  - Only seats step, and residency is held around players only (B-AKJYSKDQR6PKSYQO, D-4CXQJOFPTWSCCYRH).
+  - Players step first, then mobs in actor-id order; residency is still held around players only (B-AKJYSKDQR6PKSYQO, D-4CXQJOFPTWSCCYRH).
   - `Interest::select` already replicates every actor in the table.
   - `remotes.rs` already spawns a figure for any wire kind.
   - `movement::step` and `MoveInput` already serve a mob's brain.
-  - The server has no light today.
+  - The server assembles perception light from the core's light model.
 - **Must stay true:**
   - per-build determinism (D-276Z5EFVMZJ73CIW);
   - static allocation and zero allocation in steady ticks (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7);
@@ -56,10 +56,11 @@ Out:
   - the C API as a contract.
 - **Resources:**
   - the pinned bestiary's `shambler` model;
-  - task/beam's `Beam::light_at` and its walk (merged; beam is held only for the owner's call);
+  - task/beam's `Beam::light_at` and its walk (merged; the owner chose another bounded probe round);
   - the shared world scenario, and the nightfall set's clock;
   - the reference machine for the measured run, through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`.
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
+- What remains: finish task/zombie-hunt's base-content fix and measured scenario-world run, then task 1 step 8, the demo hand-off.
 
 
 ## Next

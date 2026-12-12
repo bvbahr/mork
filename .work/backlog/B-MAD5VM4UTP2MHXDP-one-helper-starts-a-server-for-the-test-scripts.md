@@ -5,7 +5,7 @@ created: 2026-12-08
 # B-MAD5VM4UTP2MHXDP One helper starts a server for the test scripts, on the set and with the limits each scenario names
 
 ## Why
-Four scripts start a server, three ways: env.sh's server_start (the base set, one session), client-test.sh's start_server (a content folder), window-ui.sh's serve (a set name), and ui-screen.sh inline. One way of doing one thing is a pillar, and the content slice made the split visible: one takes a folder, one a set name, one neither. The scripts around those starts also restate limits content and the suite already say, read logs before they exist, and run the C client's session scenarios on the base set, where a retune of the base set can move or break them (D-4YGMDV6C6WHJW46H).
+Four scripts start a server, three ways: env.sh's server_start (the base set, one session), client-test.sh's start_server (a content folder), window-ui.sh's serve (a set name), and ui-screen.sh inline. One way of doing one thing is a pillar, and the content slice made the split visible: one takes a folder, one a set name, one neither. The scripts around those starts also restate limits content and the suite already say, read logs before they exist, and run the C client's session scenarios on the base set, where a retune of the base set can move or break them (D-AMIDXHPWYNKEHYTE).
 
 ## Notes
 From the second overarching review of 2026-12-08 (part 3, P7). One helper in scripts/env.sh taking the log, the sessions, the address and a set name, which the others call. Merged from B-2PRVVZVPUYUSL6TN, B-J4DBWMZU4UB7D243 and B-AYIYTW7QWW5E52KW.

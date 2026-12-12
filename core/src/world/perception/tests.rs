@@ -691,3 +691,128 @@ fn brighter_carried_light_is_seen_from_further_candle_vs_glowstick() {
     assert_eq!(v_glow, Verdict::Seen, "glowstick at {mid} m is within {glowstick_range} m");
     assert_eq!(light_glow.level(target), glowstick_level);
 }
+
+/// Lights `body` under an overhang from scratch (`compute`) or, when `held` has the world's light of
+/// it, again (`relight`), with a world that fails the test if it is read while `held` is given and
+/// no point light needs the box.
+fn lit_under_roof(held: Option<&mut BodyLight>, sky: SkyLevels, point_lights: &[(VoxelPos, u8)]) -> BodyLight {
+    let stone = test_block("stone");
+    let body = Body { low: VoxelPos::new(0, 10, 0), high: VoxelPos::new(1, 11, 1) };
+    let roof = move |p: VoxelPos| {
+        if p.y == 14 && (-2..=2).contains(&p.x) && (-2..=2).contains(&p.z) { stone } else { AIR }
+    };
+    let mut roof_tops = OPEN_TOPS;
+    for z in 0..=2 {
+        for x in 0..=2 {
+            roof_tops[VoxelPos::new(x, 14, z).column_index()] = 14;
+        }
+    }
+    let table = test_shared().table();
+    let mut actor_box = ActorBox::new();
+    let reads_world = held.is_none() || !point_lights.is_empty();
+    let tops = |col: ColumnPos, dst: &mut ColumnTops| {
+        assert!(reads_world, "a relit body's tops are not read");
+        *dst = if col == ColumnPos::new(0, 0) { roof_tops } else { OPEN_TOPS };
+        true
+    };
+    let chunks = |chunk: ChunkPos| {
+        assert!(reads_world, "a relit body's chunks are not read");
+        Some(move |i| roof(chunk.voxel(i)))
+    };
+    let opaque = |v| table.opaque(roof(v));
+    if let Some(light) = held {
+        assert!(light.holds_world_of(body));
+        assert!(light.relight(&mut actor_box, &table, sky, point_lights, &[], tops, chunks, opaque));
+        *light
+    } else {
+        let mut light = BodyLight::empty(body);
+        assert!(light.compute(&mut actor_box, body, &table, sky, point_lights, &[], tops, chunks, opaque));
+        light
+    }
+}
+
+#[test]
+fn a_body_relit_from_its_held_world_light_is_lit_as_if_flooded_again() {
+    let carried = [(VoxelPos::new(3, 10, 0), 9)];
+    let mut held = lit_under_roof(None, NOON_SKY, &[]);
+    assert!(held.lit_count(1) > 0, "the roof leaves the body some light");
+    for (sky, lights) in
+        [(BASE_NIGHT, &[][..]), (PITCH_DARK, &[][..]), (NOON_SKY, &carried[..]), (BASE_NIGHT, &carried[..])]
+    {
+        let fresh = lit_under_roof(None, sky, lights);
+        let relit = lit_under_roof(Some(&mut held), sky, lights);
+        for y in 10..=11 {
+            for z in 0..=1 {
+                for x in 0..=1 {
+                    let v = VoxelPos::new(x, y, z);
+                    assert_eq!(relit.level(v), fresh.level(v), "{v:?} under {sky:?} with {lights:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failed_light_holds_no_world_light() {
+    let body = unit_body(VoxelPos::new(0, 10, 0));
+    let table = test_shared().table();
+    let mut light = BodyLight::empty(body);
+    let mut actor_box = ActorBox::new();
+    assert!(light.compute(
+        &mut actor_box,
+        body,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |_, d| {
+            *d = OPEN_TOPS;
+            true
+        },
+        |_| Some(|_| AIR),
+        |_| false
+    ));
+    assert!(light.holds_world_of(body));
+    assert!(!light.compute(
+        &mut actor_box,
+        body,
+        &table,
+        NOON_SKY,
+        &[],
+        &[],
+        |_, _| false,
+        |_| Some(|_| AIR),
+        |_| false
+    ));
+    assert!(!light.holds_world_of(body));
+}
+
+#[test]
+fn a_record_lit_again_for_a_smaller_body_equals_a_fresh_record() {
+    let table = test_shared().table();
+    let light_of = |light: &mut BodyLight, body: Body| {
+        let mut actor_box = ActorBox::new();
+        assert!(light.compute(
+            &mut actor_box,
+            body,
+            &table,
+            NOON_SKY,
+            &[],
+            &[],
+            |_, d| {
+                *d = OPEN_TOPS;
+                true
+            },
+            |_| Some(|_| AIR),
+            |_| false
+        ));
+    };
+    let large = Body { low: VoxelPos::new(0, 10, 0), high: VoxelPos::new(3, 12, 3) };
+    let small = unit_body(VoxelPos::new(0, 10, 0));
+    let mut reused = BodyLight::empty(large);
+    light_of(&mut reused, large);
+    light_of(&mut reused, small);
+    let mut fresh = BodyLight::empty(small);
+    light_of(&mut fresh, small);
+    assert!(reused == fresh, "nothing of the larger body's world light stays behind");
+}

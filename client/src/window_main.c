@@ -489,7 +489,7 @@ static void walk_event(const sapp_event *event)
     }
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if ((uint32_t)KEYS[i].code == (uint32_t)event->key_code) {
-            walk_key(&app.walk, KEYS[i].key, down);
+            walk_key_event(&app.walk, KEYS[i].key, down, event->key_repeat);
         }
     }
 }
@@ -544,11 +544,16 @@ static bool pointer_event(const sapp_event *event)
         }
         return true;
     case SAPP_EVENTTYPE_KEY_DOWN:
-        if ((uint32_t)event->key_code != (uint32_t)FREE_POINTER_KEY) {
-            return false;
+        switch (mouse_key_down((uint32_t)event->key_code, (uint32_t)FREE_POINTER_KEY, event->key_repeat)) {
+        case MOUSE_KEY_FREE:
+            free_pointer();
+            return true;
+        case MOUSE_KEY_HELD:
+            return true;
+        case MOUSE_KEY_PASS:
+            break;
         }
-        free_pointer();
-        return true;
+        return false;
     case SAPP_EVENTTYPE_UNFOCUSED:
         free_pointer();
         app.pointer.lent_to_ui = false;

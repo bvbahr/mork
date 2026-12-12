@@ -36,4 +36,9 @@ typedef struct UiRendered {
 /* Between Dear ImGui's NewFrame and Render; `look` is the content's for what the client draws. */
 UiRendered ui_render(const UiHostView *view, const MorkUiLook *look);
 
+/* Applies a change in whether Dear ImGui holds the player's input: losing focus clears any queued
+   and held input immediately so a key pressed before loss and released into play does not stay
+   stuck if focus returns before the next frame. */
+void ui_render_focus(bool focused);
+
 #endif

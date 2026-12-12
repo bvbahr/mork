@@ -94,9 +94,11 @@ One availability policy covers every input perception reads.
 - **The per-tick light.** Each target's light is kept in a table keyed by actor slot, of `capacity.actors` entries. An entry holds:
   - the tick and incarnation it was computed for;
   - whether the inputs were available;
-  - one 4-bit level per voxel of the body's span, its perceived light, sized from `MAX_BODY_VOXELS`³ (365 bytes at most; about 5.8 KB over 16 actors). A level rather than a lit bit, since the range a voxel is seen at depends on its level and on the viewer's kind.
+  - one 4-bit level per voxel of the body's span, its perceived light, sized from `MAX_BODY_VOXELS`³ (365 bytes at most; about 5.8 KB over 16 actors). A level rather than a lit bit, since the range a voxel is seen at depends on its level and on the viewer's kind;
+  - the world's light of each voxel of the body, one byte each, `MAX_BODY_VOXELS`³ (729 bytes per actor), made by the sky and block flood before the sky level, carried lights and beams are laid over it, with a flag that says it is made and for which body;
+  - the residency revision it was made at, which moves whenever a chunk is held or edited and whenever a sky edit moves a column's top.
 
-  A mob asking about a target whose entry is for an earlier tick or another incarnation computes it once; every later mob that tick reads the levels. No whole flood box is retained per target.
+  A mob asking about a target whose entry is for an earlier tick or another incarnation computes it once; every later mob that tick reads the levels. A target whose body and revision are those of its kept world light is relit from it, with no flood, and no box is laid unless a carried point light needs one. No whole flood box is retained per target.
 - **What perception counts.**
   - `perception_lights` counts successful light evaluations: a target whose inputs were all held and whose light was computed.
   - `perception_unavailable` counts attempts that found an input missing.
@@ -170,8 +172,8 @@ No test adds a server.
   - it measures perception's cost with every player lit by the sky;
   - it is the daylight control: the hunter closes on the nearest player by sky light alone, with every hand emptied, as the test set's spawn kit starts each player wielding a glowstick.
 - **Eight players for the measurement.** The measured run seats seven crowd players until the viewer joins, after the `desk` phase.
-  - An eighth light player joins after `stand` and leaves after `hunt`, so `build`, `walk`, `desk` and the viewer's joins run as they did.
-  - Between its join and its leave, two phases run on the same eight players with empty hands: `stand8`, the baseline with no hunter, and `hunt`.
+  - The hunt is the scenario's last phase, on a crowd of its own: after the viewer's phases the viewer and the seven walkers leave, and eight fresh players join near the spawn and gather, so that every earlier phase keeps its setup. The walkers cannot be gathered for a sight shorter than their spread.
+  - Two phases run on those eight players with empty hands: `stand8`, the baseline with no hunter, and `hunt`.
 - **Darkness** joins `night.rs`'s `every_client_sees_the_glowstick_wielded` as phases after its own checks.
   - That test already sets up what the hunt needs: one server on the nightfall set, a watcher and a carrier who both wield the spawn kit's glowstick, the carriers' light slots, the figures' actor light, and a lamp placed by the desk.
   - Its constraints are met, not avoided:
@@ -247,7 +249,7 @@ No test adds a server.
 - **Perceiving on the generation pool.** Rejected for the tracer: perception reads the sim's state between steps, and handing it off would add a tick of lag and a copy.
 
 ## Risks & open questions
-- **Cost.** One perception light floods a 37³ box twice (sky and block, then carriers). With 8 lit players in a zombie's sight, that is up to 16 floods in the tick. Task 1's measured run answers whether that fits the standing 8 ms tick budget (D-NQZOY45L24TQMRQ7). If it does not, the next steps are, in order: caching a box's sky and block flood until an edit or a load changes it (the flood does not depend on the sky level), then staggering perception.
+- **Cost.** One perception light floods a 37³ box twice (sky and block, then carriers). With 8 lit players in a zombie's sight, that is up to 16 floods in the tick. Task 1's measured run answers whether that fits the standing 8 ms tick budget (D-NQZOY45L24TQMRQ7). It did not (13.4 ms at the 99th percentile on the reference machine), so the first step is taken: the sky and block flood is kept until an edit or a load changes it (the flood does not depend on the sky level). A target that moves still floods at each new voxel; staggering perception is the step after.
 - **Memory.** Residency tops cost 1 KB per held column (25 columns per player at a 16 m reach). It is small, and counted.
 - **The night window.** The authored plateau gives some 51 s of wall time below the threshold. If the phases do not fit in it on a loaded host, each phase's window check fails by name. The remedy is a longer plateau in the overlay.
 

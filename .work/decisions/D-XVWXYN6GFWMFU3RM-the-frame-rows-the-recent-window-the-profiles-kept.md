@@ -6,7 +6,7 @@ read_if:
 refs:
   - core/src/content/client.rs#MorkProfiling
   - core/src/content/client.rs#DebugTextContent
-  - content/local/client.libsonnet
+  - content/local/client.ts
 ---
 
 # D-XVWXYN6GFWMFU3RM The frame rows, the recent window, the profiles kept and the text's cadence are client content

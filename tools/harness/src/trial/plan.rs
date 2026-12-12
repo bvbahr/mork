@@ -468,7 +468,7 @@ mod tests {
             .unwrap()
             .filter_map(|entry| {
                 let name = entry.unwrap().file_name().into_string().unwrap();
-                name.strip_prefix("trial-view-")?.strip_suffix(".jsonnet")?.parse().ok()
+                name.strip_prefix("trial-view-")?.strip_suffix(".content.ts")?.parse().ok()
             })
             .collect();
         sets.sort_unstable();

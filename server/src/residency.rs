@@ -166,6 +166,9 @@ pub(crate) struct Residency {
     column_cursor: usize,
     /// Which blocks stop an actor or light.
     table: MorkBlockTable,
+    /// Counts every change to what `chunk`, `column_tops` and the sky edits laid over them make of
+    /// the world, so that what was worked out from them is known to be current while it is the same.
+    revision: u64,
 }
 
 /// The chunks that are `ring` chunks from `centre` in the box that reaches `reach`.
@@ -240,6 +243,7 @@ impl Residency {
             cursor: 0,
             column_cursor: 0,
             table,
+            revision: 0,
         }
     }
 
@@ -443,6 +447,7 @@ impl Residency {
         place.wanted = tick;
         let at = u32::try_from(at).expect("a pool is far smaller than u32");
         self.column_index.insert(col.key(), at).expect("the index holds a column for every place");
+        self.revision += 1;
     }
 
     /// A place that is free or that no one wants this tick, searching on from where the last was found.
@@ -465,6 +470,7 @@ impl Residency {
         place.wanted = tick;
         let at = u32::try_from(at).expect("a pool is far smaller than u32");
         self.index.insert(pos, at).expect("the index holds a chunk for every place");
+        self.revision += 1;
     }
 
     /// Applies an edit the store made to a chunk that is held, so that what actors collide with is
@@ -472,7 +478,20 @@ impl Residency {
     pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, block: MorkBlockId) {
         if let Some(at) = self.index.get(pos) {
             self.places[at as usize].blocks[index] = block;
+            self.revision += 1;
         }
+    }
+
+    /// Notes that the sky's edits changed the tops of a column, which `column_tops` lays over the
+    /// held seed tops.
+    pub(crate) fn tops_edited(&mut self) {
+        self.revision += 1;
+    }
+
+    /// Changes whenever what `chunk` and `column_tops` give changes: work done from them is current
+    /// while this is what it was.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Whether every chunk of the world that an actor in `centre` steps against is held.
@@ -707,6 +726,28 @@ mod tests {
         );
         assert!(rig.residency.solid([probe.x + 1000, probe.y, probe.z]), "not held");
         assert!(rig.residency.solid([0, mork_core::world::coords::MIN_Y - 1, 0]), "below the world");
+    }
+
+    #[test]
+    fn the_revision_moves_with_every_chunk_held_or_edited_and_every_tops_edit_and_with_nothing_else() {
+        let mut rig = Rig::new(27, 1, 8);
+        rig.residency.centre(0, Some(centre()));
+        let start = rig.residency.revision();
+        rig.ticks_until_held_around(centre());
+        let held = rig.residency.revision();
+        assert!(held > start, "holding chunks and columns changes the world");
+        rig.settle();
+        let settled = rig.residency.revision();
+        rig.tick();
+        rig.tick();
+        assert_eq!(rig.residency.revision(), settled, "ticks that hold nothing change nothing");
+        let air = mork_core::world::block::AIR;
+        rig.residency.edited(centre(), 0, air);
+        assert_eq!(rig.residency.revision(), settled + 1, "an edit to a held chunk");
+        rig.residency.edited(ChunkPos::new(40, 1, 40), 0, air);
+        assert_eq!(rig.residency.revision(), settled + 1, "an edit to a chunk not held changes no chunk");
+        rig.residency.tops_edited();
+        assert_eq!(rig.residency.revision(), settled + 2, "an edit that moved a column's top");
     }
 
     #[test]

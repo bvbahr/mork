@@ -122,13 +122,13 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   7. **The shared world's hunt phase and the client.**
      - **The hunt phase.** `support::world` gains a `hunt` phase.
        - Before it, every player empties its hand (the test set's kit starts each one wielding a glowstick) and is brought within sight of the hunter's place.
-       - The desk then spawns a `mork.test:hunter` at the gathered crowd's centre, and the players stand at noon, lit by the sky alone.
-       - The hunter is removed at the phase's end, and each player takes its kit hand back, so the later phases run as before.
-     - **In the suite's `crowd`.** The hunt phase runs after `open`, with the crowd's eight players.
-     - **In the measured `scenario::world`.** The scenario seats seven crowd players until its viewer joins after `desk`.
-       - After `stand`, an eighth light player joins by the crowd's own join path.
-       - Two phases follow on the same eight players with empty hands: `stand8` (the baseline, no hunter) and `hunt`.
-       - Then the eighth leaves, so `build`, `walk`, `desk` and the viewer's joins keep their setup.
+       - The desk then spawns the content's one hunting kind (a kind with sight and hunt; the scenario refuses a content with none or several) eight voxels (4 m) south of the gathered crowd's centre, facing it, and the players stand at noon, lit by the sky alone.
+       - The hunter is removed at the phase's end. No phase follows that needs the players' hands in the measured run; the suite's hunt gives them back.
+     - **The hunt's crowd is its own.** A sight with a field of view and a range shorter than the crowd's spread sees all eight only from a gathered crowd, and a crowd that has walked (`walk`) cannot be gathered: terrain stops some of it on the way back. So the hunt does not share the walkers' crowd. Eight fresh players join near the spawn, as no measurement, gather on held ground, and run the hunt; every phase before it keeps its crowd and setup.
+     - **In the suite's `crowd`.** The walkers leave after `walk`, and the hunt runs last on a fresh crowd of eight.
+     - **In the measured `scenario::world`.** The scenario seats seven crowd players until its viewer joins after `desk`; its phases up to `desk` and the viewer's are as they were.
+       - After the viewer's phases, the viewer and the walkers leave and eight fresh players join and gather.
+       - Two phases follow with empty hands: `stand8` (the baseline, no hunter) and `hunt`, the scenario's last. The fresh joins are reported under no join name.
      - **Checks.**
        - `hunt` asserts eight seated players at its start and end.
        - Between a read after the hunter's spawn and a read before its removal, both from the one atomic word, `hunt_ticks` grew by at least the phase's stated minimum: `TICKS_FOR_A_P99` in the measured run, a stated positive count in the suite.

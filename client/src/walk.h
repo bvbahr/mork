@@ -73,7 +73,15 @@ typedef struct Walk {
    pushing the movement keys all the way. */
 void walk_init(Walk *walk, float turn_rate);
 
-void walk_key(Walk *walk, WalkKey key, bool down);
+/* A key event for the walk: an OS key repeat is no new press, so a key whose first press the walk
+   never saw (the devtools panel took it) does not start moving once the panel lets go. Releases
+   always count. Defined here so the unit tests reach it without the core library. */
+static inline void walk_key_event(Walk *walk, WalkKey key, bool down, bool repeat)
+{
+    if (!(down && repeat)) {
+        walk->held[key] = down;
+    }
+}
 
 /* The key a name names, as a scripted player's keys are given: forward, back, left, right,
    turn-left, turn-right, pitch-up, pitch-down, jump, descend. False when it names none. */

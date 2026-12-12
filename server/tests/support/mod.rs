@@ -67,7 +67,7 @@ fn crash_log_path() -> PathBuf {
 
 /// The content the scenarios run on: the set the test binary chose (`choose_content`), which wins over
 /// the run's `MORK_CONTENT`; else that folder, as `scripts/world.sh` has its budgets measured on the base
-/// set; else the checkout's test set (D-4YGMDV6C6WHJW46H).
+/// set; else the checkout's test set (D-AMIDXHPWYNKEHYTE).
 pub fn content_folder() -> PathBuf {
     CONTENT
         .get_or_init(|| {
@@ -90,6 +90,14 @@ pub fn choose_content(set: &str) {
 pub fn shared() -> &'static SharedContent {
     static SHARED: std::sync::OnceLock<SharedContent> = std::sync::OnceLock::new();
     SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the content's shared content loads"))
+}
+
+/// The number of the one kind of the content the scenarios run on that hunts; fails naming the kinds
+/// that hunt when the content has none or several, as the scenarios' hunter is not a guess.
+pub fn hunting_kind() -> u8 {
+    shared().actors().hunting_kind().unwrap_or_else(|hunters| {
+        panic!("the scenarios need exactly one actor kind with both sight and hunt; the content has: {hunters:?}")
+    })
 }
 
 /// The habitus of the scenarios' players, from the content they run on.
@@ -1114,7 +1122,7 @@ pub fn fill(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
 /// as a floor laid before a walk or a roof between the reads of the light under it, lays them in
 /// that fraction of the ticks; its ticks take as many more edits each, so the tick budget it holds
 /// is held under more work, not less. Twice, not more: more outran the clean roof's column
-/// deltas, which its client then fetched again as whole columns (the roof asserts it does not).
+/// deltas, which its client then fetched again as whole columns (the clean roof now reports those repairs).
 const LAYING_DESK_FACTOR: u32 = 2;
 
 /// `content` with a desk that takes `LAYING_DESK_FACTOR` times its requests a tick, and room for

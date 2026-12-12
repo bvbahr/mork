@@ -10,7 +10,7 @@ use mork_test_support::Scratch;
 
 fn selection(kind: &str, placing: &str) -> String {
     format!(
-        "{{ 'dolls.json': {{ kinds: {{ '{kind}': overlay.new({{ clips: {{
+        "{{ 'dolls.json': {{ kinds: {{ '{kind}': overlay.added({{ clips: {{
             idle: 'doll_locomotion/idle',
             gaits: ['doll_locomotion/walk', 'doll_locomotion/run'],
             rising: 'hold', falling: 'hold', landing: 'hold',
@@ -38,7 +38,7 @@ fn a_clip_selection_keeps_the_structural_identity_and_changes_the_full_digest() 
     let identity = |name, placing| {
         // Both variants make the same test actor a doll. Only its clip choice differs.
         let changes = format!(
-            "{} + {{ 'actors.json': {{ kinds: {{ 'mork.test:player': {{
+            "{{ ...{}, 'actors.json': {{ kinds: {{ 'mork.test:player': {{
                 model: 'skelly.body/player', habitus: {{ eye_height: 1.708 }},
             }} }} }} }}",
             selection("mork.test:player", placing)

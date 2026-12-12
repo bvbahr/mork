@@ -7,7 +7,7 @@ use std::ptr::null;
 use mork_capi::state::MorkConfig;
 use mork_core::content::{ClientContent, Local, MorkRemoteEasing};
 
-/// The test content pack under the local files every set has (common.libsonnet), which the core's
+/// The test content pack under the local files every set has (common.ts), which the core's
 /// mechanisms are tested on.
 pub fn content_folder() -> PathBuf {
     mork_test_support::content::compiled("test")

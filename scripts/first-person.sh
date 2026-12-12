@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First-person evidence, not a gameplay or budget scenario: the windowed client plays content/sets/first-person.jsonnet's
+# First-person evidence, not a gameplay or budget scenario: the windowed client plays content/sets/first-person.content.ts's
 # one player as a script, seen from its eyes (--eyes), and shoots the world from them while its session holds:
 # looking ahead, down at its legs, as far down as play lets it, jumping, walking, running, breaking and placing.
 # Each shot is a visit of its own, to a server of its own, so that each player stands where the set spawns it. The own
@@ -44,7 +44,7 @@ first_person airborne 50 --pitch -0.2 --hold jump
 # Looking down far enough to see the legs step.
 first_person walking 50 --pitch -0.22 --hold forward --pace 0.3
 # Running at play's pace, looking down as the shot of the legs does; it turns as it goes, round a circle of 2.27 m
-# (walkers.jsonnet's run), so that it stays on the level ground it stands on.
+# (walkers.content.ts's run), so that it stays on the level ground it stands on.
 first_person running 50 --pitch -0.2 --hold forward,turn-left
 # A build every few ticks, at the ground ahead, which a builder looks down at; the client shoots a strike's arm's
 # way into one. The placer breaks now and then too, so that the blocks it stacks stay within its reach.

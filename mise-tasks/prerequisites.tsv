@@ -25,7 +25,7 @@ readelf	cmd:readelf	checks the Linux binaries against the glibc floor	apt binuti
 curl	cmd:curl	downloads the pinned skelly-assets	apt curl
 gh	cmd:gh	dispatches CI on a branch and fetches its runs' shots (scripts/ci-shots.sh)	apt gh
 tar	cmd:tar	unpacks the pinned skelly-assets asset packs the client loads	apt tar
-node	cmd:node>=26.12	runs skelly's reference composer, which the actor fixtures are generated from	mise
+node	cmd:node>=26.12	evaluates the TypeScript content (tools/content) and runs skelly's reference composer, which the actor fixtures are generated from	mise
 cmake	cmd:cmake>=3.31	builds Luau's analyzer, which checks the UI mods	mise
 shellcheck	cmd:shellcheck	checks the scripts	mise
 jactionlint	cmd:jactionlint	checks the CI workflow	mise

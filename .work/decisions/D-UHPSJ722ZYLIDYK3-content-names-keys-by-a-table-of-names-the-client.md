@@ -5,6 +5,7 @@ date: 2026-12-10
 read_if:
   - you add a key binding to content
   - you change how kit slot keys are bound or judged
+  - you give a devtools tool a key
 refs:
   - core/src/content/keys.rs#key_code
   - core/src/content/keys.rs#HELD_KEYS
@@ -27,4 +28,5 @@ task/hand put the kit slot keys in the client's content (controls.kit_slot_keys)
 - Reading the joined content at the key crashed the client before a join (overarching review 32, finding 1); one judge at send keeps the bound in one place.
 
 ## Consequences
-- No two controls share a key: content checks every key it names (`ControlsContent::validate_keys`) together when it loads, and against the keys the client still holds for itself (the walk's and the pointer's), which the core lists (`MorkHeldKey`) and the client asserts are its own, so the two lists cannot part; moving those into content is B-VXMLRC5DXCKQLQL7's.
+- No two bindings that can act at the same time share a key (owner, 2026-12-12, review-44 tool-key-overlap: amend). A devtools tool's key may share a walk or kit key, since it acts only while the panel is open and the open panel takes the press; it never shares another tool's key, the panel's own, the debug text's, the profile's or Escape, which one reserved list holds.
+- Content checks every key it names (`ControlsContent::validate_keys`) together when it loads, and against the keys the client still holds for itself (the walk's and the pointer's), which the core lists (`MorkHeldKey`) and the client asserts are its own, so the two lists cannot part; moving those into content is B-VXMLRC5DXCKQLQL7's.

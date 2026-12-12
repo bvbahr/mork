@@ -107,6 +107,8 @@ typedef struct UiDrawList {
     uint64_t seq;
     /* The revision of the view model it shows. */
     uint64_t revision;
+    /* Whether the devtools panel was open in the view model this list was built for. */
+    bool devtools_open;
     uint32_t cmd_count;
     uint32_t text_used;
     /* The list holds the tree's beginning only. */

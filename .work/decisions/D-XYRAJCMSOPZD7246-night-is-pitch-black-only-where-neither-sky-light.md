@@ -10,7 +10,7 @@ refs:
   - core/src/world/light.rs#perceived
   - core/src/content/time.rs#PhaseContent
   - client/src/sky.h#SKY_GLSL
-  - content/packs/mork.day-cycle.libsonnet
+  - content/packs/mork.day-cycle.ts
 ---
 
 # D-XYRAJCMSOPZD7246 Night is pitch black only where neither sky light nor a light source reaches; sky light that reaches is at least the phase's floor

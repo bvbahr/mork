@@ -49,7 +49,7 @@ static bool same_devtools(const UiDevtools *a, const UiDevtools *b)
         const UiTool *x = &a->tools[i];
         const UiTool *y = &b->tools[i];
         if (x->on != y->on || x->admission != y->admission || strcmp(x->id, y->id) != 0
-            || strcmp(x->words, y->words) != 0) {
+            || strcmp(x->words, y->words) != 0 || strcmp(x->key, y->key) != 0) {
             return false;
         }
     }

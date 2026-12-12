@@ -106,10 +106,11 @@ local function ended(lines: {Node | false}, more: Node?): Node
     })
 end
 
--- A tool's toggle, pressed off when the server does not let the player use it.
+-- A tool's toggle, with its key beside its words, pressed off when the server does not let the
+-- player use it.
 local function toggle(tool: types.Tool): Node
     return {
-        tag = "toggle", id = tool.id, label = tool.words, on = tool.on,
+        tag = "toggle", id = tool.id, label = "[" .. tool.key .. "] " .. tool.words, on = tool.on,
         onClick = {verb = "tool", tool = tool.id}, disabled = not tool.usable,
     }
 end
