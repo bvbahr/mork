@@ -108,7 +108,7 @@ They run through mork-content, so they cover the library and the evaluator toget
 As today, whether a set is an overlay is not enforced. The base and test sets assemble packs, and the other sets overlay one of them by convention and review.
 
 ### 3. Purity
-The evaluator enforces purity for authored content: it keeps a repeatable compile from being broken by a slip, with the typecheck and the review beside it. It is not a sandbox for untrusted code, and no adversarial bypass of it has been sought. Mods and server-delivered content stay data, never executable TypeScript (D-KLDRXVXUNT5YLWRL), so nothing untrusted is ever evaluated.
+The evaluator enforces purity for authored content: it keeps a repeatable compile from being broken by a slip, with the typecheck and the review beside it. It is not a sandbox for untrusted code, and no adversarial bypass of it has been sought. Simulation mods and server-delivered content stay data, never executable TypeScript (D-KLDRXVXUNT5YLWRL), so nothing untrusted is ever evaluated here. Player-installed Luau UI mods are code, but they run in the client's Luau host, never in this evaluator.
 
 The rules are skelly ADR 0011's content module rules:
 - a module is a pure function of the files it imports;

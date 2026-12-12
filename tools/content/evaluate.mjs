@@ -436,7 +436,7 @@ async function runWorker() {
         }
         if (filePath !== null && filePath.endsWith('.luau')) {
           // The one source read verbatim into the output: its line endings are the compile's, not the
-          // checkout's, so the bytes are the same on every platform (DESIGN.md section 4).
+          // checkout's, so the bytes are the same on every platform (DESIGN.md section 5).
           const text = fs.readFileSync(filePath, 'utf8').replaceAll('\r\n', '\n');
           return {
             format: 'module',

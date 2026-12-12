@@ -266,7 +266,7 @@ fn evaluate_in(root: &Path, sets: &[(&str, &str)]) -> Vec<serde_json::Value> {
 }
 
 /// A UI script checked out with CRLF compiles to the bytes of the same script checked out with LF
-/// (DESIGN.md section 4): the one source read verbatim into the output.
+/// (DESIGN.md section 5): the one source read verbatim into the output.
 #[test]
 fn a_ui_script_with_crlf_line_endings_compiles_to_the_bytes_of_one_with_lf() {
     let scratch = Scratch::new("content-purity-crlf");
