@@ -381,14 +381,14 @@ fn prepare_hunt_pad(server: &Server, c0: &mut ScriptedClient, c1: &mut ScriptedC
 struct LossSnapshot {
     t_last_seen: u64,
     last_seen: MorkPosition,
-    t_lost: u64,
     t_h_lost: u64,
     h_lost: MorkPosition,
 }
 
 /// Walks `c0` north behind the corner screen wall while sampling perception and actors frames
-/// every tick, capturing `c0`'s position on the last `Seen` tick and the hunter's position on the
-/// first `Hidden` tick, then seals the corridor north of `last_seen`.
+/// every tick, capturing `c0`'s position on the exact last `Seen` tick and the hunter's position
+/// on or after the immediately following `Hidden` tick, then seals the corridor north of
+/// `last_seen`.
 fn hide_behind_corner(
     server: &Server,
     c0: &mut ScriptedClient,
@@ -421,25 +421,43 @@ fn hide_behind_corner(
             }
             _ => {}
         }
+        // Tick `reply.tick + 1` is already running and sends its actors frame long before
+        // `reply.tick + 2` starts; capturing it now keeps `frames` from missing `reply.tick + 1`
+        // while the next `server.perception` call blocks.
+        while frames.keys().next_back().is_none_or(|&t| t <= reply.tick) {
+            record_pair_frame(c0, c1, p0_handle.id, hunter.id, &mut frames);
+            guard.check("allocation hunt: frame for next perception tick");
+            std::thread::sleep(PUMP_INTERVAL); // wall: pace
+        }
         guard.check("allocation hunt: c0 hides behind corner");
     };
     let t_last_seen = last_seen_tick.expect("allocation hunt: c0 was Seen before Hidden");
-    assert!(t_lost > t_last_seen, "allocation hunt: loss tick {t_lost} did not follow last seen tick {t_last_seen}");
-    let (_, &(last_seen, _)) =
-        frames.range(..=t_last_seen).next_back().expect("allocation hunt: frame at or before last seen tick");
+    assert_eq!(
+        t_lost,
+        t_last_seen + 1,
+        "allocation hunt: missed perception sample between last Seen tick {t_last_seen} and Hidden tick {t_lost}"
+    );
+    let &(last_seen, _) = frames
+        .get(&t_last_seen)
+        .unwrap_or_else(|| panic!("allocation hunt: missed actors frame for last Seen tick {t_last_seen}"));
     let (&t_h_lost, &(_, h_lost)) =
         frames.range(t_lost..).next().expect("allocation hunt: frame at or after loss tick");
 
-    // Finish moving c0 north behind the corner and seal the corridor at z = pz + 6 (+3 m, well
-    // north of last_seen) so c0 stays Hidden even after the hunter arrives at last_seen.
+    // Finish moving c0 north behind the corner, seal the pad at z = pz + 6 (+3 m, well north of
+    // last_seen) so c0 stays Hidden, then clear the southern half of the corner screen wall so the
+    // hunter's straight-line steer to `last_seen` cannot snag on the corner's east face.
     walk_until_pos(c0, c1, YAW_NORTH, "allocation hunt: c0 clears seal line", |pos| p0_origin.to(pos)[2] >= 3.5);
     c0.walk_once_a_tick(MoveInput::default());
-    let seal_wall: Vec<VoxelPos> = ((px - 3)..=(px + 1))
+    let seal_wall: Vec<VoxelPos> = ((px - 3)..=(px + 11))
         .flat_map(|x| (floor_y..=(floor_y + 4)).map(move |y| VoxelPos::new(x, y, pz + 6)))
         .collect();
+    let clear_corner: Vec<VoxelPos> = ((pz + 2)..=(pz + 5))
+        .flat_map(|z| (floor_y..=(floor_y + 5)).map(move |y| VoxelPos::new(px + 2, y, z)))
+        .collect();
     support::fill(server, &seal_wall, support::rock());
+    support::fill(server, &clear_corner, AIR);
     stand_still(server, c0);
-    LossSnapshot { t_last_seen, last_seen, t_lost, t_h_lost, h_lost }
+    LossSnapshot { t_last_seen, last_seen, t_h_lost, h_lost }
 }
 
 /// Proves the hunter moves from `loss.h_lost` to within `LAST_SEEN_ARRIVAL_M` of `loss.last_seen`
@@ -462,7 +480,7 @@ fn assert_last_seen_arrival_and_stand(
         |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M),
     )
     .expect("hunter arrived at last_seen");
-    let give_up_tick = loss.t_lost + give_up_ticks;
+    let give_up_tick = loss.t_last_seen + give_up_ticks;
     assert!(
         t_arrived < give_up_tick,
         "allocation hunt: hunter arrived at tick {t_arrived}, not before give-up tick {give_up_tick}"
