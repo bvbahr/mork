@@ -34,7 +34,8 @@ two copies of it that drift apart (owner, 2026-12-08).
   whether each new entry's reason holds (Adding a test, below). Every review brief also asks the reviewer to check each
   claim against the files before it calls a finding carried out, to keep the output's stated format, and to propose
   nothing it was not asked for, as a review model's first pass slips on all three (the lead's verification, or a second
-  round, still follows)
+  round, still follows). A coder's brief has it bound each long run (the suite, a build) in wall-clock time
+  (`timeout 10m mise run test`), as a hung test inside one tool call reports nothing until pi's silence rule fires
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc): push the branch,
   `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
   times several agents, spends GitHub's API limit); its linux and windows jobs are the suite a merge needs (check and
