@@ -39,14 +39,14 @@ Logs use the prefix gpc21:/scratch/agent1/mork/U-OVYRWOZ4XY7GNTH3-. The original
 - Historical counted suites: e0e5901f timed out waiting for the hunter to see c0; b8cf94a2 and 12f99773 failed NoRoom. At 2827ddbf 934/934 passed in 136/151 s, other processes 3.3%. That run predates review fixes.
 
 ## Harvest
-- [ ] learning: tick numbers count periods, not datagrams or sim steps. Count the issued ticks in the same interval; lifetime missed_ticks cannot show which periods were skipped.
-- [ ] learning: a test that needs a link conditioner's dice outcome must play until it occurs, with a HangGuard and bounded reusable inputs.
-- [ ] backlog: dig's lossy edit test and the roof lossy test assert dice outcomes; give them the edit-until-seen loop.
-- [ ] backlog: walk's the_same_inputs_take_every_seat_to_the_same_place (input missed or too early) and two_clients_see_each_other_move_and_leave (SIGTERM) failed under load.
-- [ ] backlog: dig's clean-link “round 1 changed nothing” when all builds were ignored or denied.
-- [ ] backlog: investigate doll's a_watcher_derives_the_walkers_doll under load; the available log says SLOW without a failure reason.
-- [ ] backlog: world::viewer exceeded 19.8 s at 21.9 s in CI 48979337212, passed on rerun. Under 100 spinners at 541c804e it hit the view-open HangGuard 4/4 times; investigate separately without widening it.
-- perf: tick history uses fixed sim storage and one write per step; counting scans it only on a desk query. The steady test checks zero sim and generation allocations. The client's tick pair takes one mutex per received Tick datagram and per view refresh, allocation-free; its contention is unmeasured. No game speed claim or budget change.
+- [x] learning: L-4TI7ELQCHX47ST43: tick numbers count periods, not datagrams or sim steps. Count the issued ticks in the same interval; lifetime missed_ticks cannot show which periods were skipped.
+- [x] learning: L-OJPOCCNQOQVTWHVY: a test that needs a link conditioner's dice outcome must play until it occurs, with a HangGuard and bounded reusable inputs.
+- [x] backlog: B-5YXUBVC4V242NBUN: give dig's lossy edit test the edit-until-seen loop. Roof's lay_and_lift checks state, not a random repair count.
+- [x] backlog: B-ZUUFFFWYEBN3BS3U: walk's the_same_inputs_take_every_seat_to_the_same_place (input missed or too early) and two_clients_see_each_other_move_and_leave (SIGTERM) failed under load.
+- [x] backlog: B-727M7VPJTBSFC2YC: dig's clean-link “round 1 changed nothing” when all builds were ignored or denied.
+- [x] backlog: B-L5AOQJTEEPPETLWC: investigate doll's a_watcher_derives_the_walkers_doll under load; the available log says SLOW without a failure reason.
+- [x] backlog: B-62PXOWNZGE7B342B: world::viewer exceeded 19.8 s at 21.9 s in CI 48979337212, passed on rerun. Under 100 spinners at 541c804e it hit the view-open HangGuard 4/4 times; investigate separately without widening it.
+- [x] perf: tick history uses fixed sim storage and one write per step; counting scans it only on a desk query. The steady test checks zero sim and generation allocations. The client's tick pair takes one mutex per received Tick datagram and per view refresh, allocation-free; its contention is unmeasured (B-YU6NQ7DHQI4FRWJH). No game speed claim or budget change.
 
 ## Log
 - 2026-12-12 initialized, phase initialize → execute
