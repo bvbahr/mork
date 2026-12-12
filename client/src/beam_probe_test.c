@@ -28,10 +28,10 @@ static GpuTimes times_of(uint64_t number, uint64_t terrain_ns, bool timed)
 
 static void bins_checks(void)
 {
-    check(beam_probe_bin(0) == 0, "no beams are the first bin");
-    check(beam_probe_bin(BEAM_PROBE_BINS - 2) == BEAM_PROBE_BINS - 2, "the last exact count has a bin of its own");
-    check(beam_probe_bin(BEAM_PROBE_BINS - 1) == BEAM_PROBE_BINS - 1, "the bin that many and more starts there");
-    check(beam_probe_bin(31) == BEAM_PROBE_BINS - 1, "a count past the bins is in the last");
+    check(BEAM_PROBE_BIN(0) == 0, "no beams are the first bin");
+    check(BEAM_PROBE_BIN(BEAM_PROBE_BINS - 2) == BEAM_PROBE_BINS - 2, "the last exact count has a bin of its own");
+    check(BEAM_PROBE_BIN(BEAM_PROBE_BINS - 1) == BEAM_PROBE_BINS - 1, "the bin that many and more starts there");
+    check(BEAM_PROBE_BIN(31) == BEAM_PROBE_BINS - 1, "a count past the bins is in the last");
     check(BEAM_PROBE_BIN_AT(BEAM_PROBE_ACTOR, BEAM_PROBE_HISTOGRAMS - 1, BEAM_PROBE_BINS - 1) + 1
               + BEAM_PROBE_COUNTERS == BEAM_PROBE_WORDS,
           "the words lay out to the last kind's last bin, then its counters");

@@ -33,16 +33,20 @@
    from what the carried lights gave and take each earlier beam's actual result. The others' (remote) attempts
    and clear walks apart from the own beam's, and the others' attempts at the fragments where the own beam
    attempts too (so that the combined overlap is kept, not only the splits). Per point evaluation: the
-   attempts and the clear walks, a coarse fragment evaluating two points. */
+   same three counts, a coarse fragment evaluating the front and back points separately. */
 #define BEAM_PROBE_ATTEMPTED 0
 #define BEAM_PROBE_CLEAR 1
 #define BEAM_PROBE_SKIPPABLE 2
 #define BEAM_PROBE_REMOTE_ATTEMPTED 3
 #define BEAM_PROBE_REMOTE_CLEAR 4
-#define BEAM_PROBE_POINTS_ATTEMPTED 5
-#define BEAM_PROBE_POINTS_CLEAR 6
-#define BEAM_PROBE_REMOTE_WITH_OWN 7
-#define BEAM_PROBE_HISTOGRAMS 8
+#define BEAM_PROBE_REMOTE_WITH_OWN 5
+#define BEAM_PROBE_FRONT_ATTEMPTED 6
+#define BEAM_PROBE_FRONT_CLEAR 7
+#define BEAM_PROBE_FRONT_SKIPPABLE 8
+#define BEAM_PROBE_BACK_ATTEMPTED 9
+#define BEAM_PROBE_BACK_CLEAR 10
+#define BEAM_PROBE_BACK_SKIPPABLE 11
+#define BEAM_PROBE_HISTOGRAMS 12
 
 /* The counters of a kind: the fragments a beam light was asked for, and those where the own beam attempted a
    walk, walked it clear, and had it skippable. */
@@ -57,6 +61,9 @@
 #define BEAM_PROBE_KIND_WORDS (BEAM_PROBE_HISTOGRAMS * BEAM_PROBE_BINS + BEAM_PROBE_COUNTERS)
 #define BEAM_PROBE_WORDS (1 + BEAM_PROBE_KINDS * BEAM_PROBE_KIND_WORDS)
 
+/* Shared with GLSL, including the overflow bin. */
+#define BEAM_PROBE_BIN(beams) ((beams) < BEAM_PROBE_BINS ? (beams) : BEAM_PROBE_BINS - 1)
+
 /* The word of `kind`'s histogram `histogram` at `bin`, and of its counter. */
 #define BEAM_PROBE_BIN_AT(kind, histogram, bin)                                                                        \
     (1 + (kind) * BEAM_PROBE_KIND_WORDS + (histogram) * BEAM_PROBE_BINS + (bin))
@@ -68,6 +75,8 @@ constexpr uint64_t BEAM_PROBE_SLOW_NS = 7'000'000;
 
 /* One frame's counts, as read back. */
 typedef struct BeamProbeFrame {
+    /* Window membership follows the probe even without a timer. */
+    uint64_t sequence;
     /* The frame's number (gpu_timer_frame); 0 when the timer is not running. */
     uint64_t number;
     /* Whether the world was drawn in it: a frame that drew none counted nothing. */
@@ -100,9 +109,6 @@ typedef struct BeamProbeLedger {
     uint64_t earlier;
     uint64_t unread;
 } BeamProbeLedger;
-
-/* The bin a count of beams goes in. */
-uint32_t beam_probe_bin(uint32_t beams);
 
 /* Adds `frame` to the ledger by its times: `times`, null when the frame's came in none, is the frame's when
    it is of the same frame number and its terrain span was timed. */

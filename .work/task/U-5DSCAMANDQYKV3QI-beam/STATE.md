@@ -41,7 +41,8 @@ The owner ruled (beam-round, Log): two walks for the own beam; the lighting cont
 D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
 first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
 (`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken, awaiting the owner's look); the step-1 count
-probe is built (`frame-beams-probe`), to be reviewed, then deployed and run on rob1 under its lock. The branch does not merge until the many-beam case is resolved: eight
+probe (`frame-beams-probe`, `frame-beams-coarse-probe`) awaits verification of the review fixes, then interleaved
+runs on the reference machine under its lock. The branch does not merge until the many-beam case is resolved: eight
 flashlights, the base kit's, miss the terrain share and the GPU's (both valid runs, 15 and 25 ms of terrain p99).
 Then CI on the tip (no run of it yet), and a repeat of the many-beam case that records the beams published and
 visible and why runs miss the near-meshed mark.
@@ -410,6 +411,13 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   job_keeps_its_slot_from_the_reserve_not_streamings`: with a cone job out and its chunk let go, the slot is retired, not
   free, and streaming still has `resident_chunks + spare_slots` free; it fails with the reserve 0.
 
+- Step 1, count probe review fixes (2026-12-12): `mise run check` passed (23 s of 60), `mise run build` passed,
+  `scripts/unit-test.sh linux` 1505 checks, 0 failed. Both probe runs are listed and drawn by `bundle-run.sh`,
+  neither measured nor recorded. `MORK_SOFTWARE_RENDER=1 scripts/frame-players.sh beams-probe` exited 0 on
+  llvmpipe: 204 frames, 181 slow, 18 fast, 1 unmatched, 4 unread. Slow frames averaged 2.70 published and listed,
+  0.01 cone rejects; of 158,154,116 fine fragments the own beam attempted 66,431,068, clear 57,977,473,
+  skippable 1,457,513. A smoke test only, not a performance result. Neither shader discards or writes depth.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -424,6 +432,10 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it, so the cost
   does not follow those two settings; where in the walk it goes is not measured. The beam's light without the walk
   costs about 0.7 ms.
+- [ ] perf: D-PSG42SGCEEZ762OS — even disabled, the probe adds 96 KiB of static shader source capacity
+  (six arrays grow by 16 KiB each) plus fixed probe state (25,360 bytes in the Linux build by `nm -S`), no
+  steady-state allocation or resize. Only the diagnostic creates the four 2,500-byte GPU counter buffers at init
+  and runs the atomics and readback. Its times cannot establish a saving; the reference-machine counts remain open.
 - [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
   boxes' bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers
   `MAX_CONE_JOBS_OUT` × 26 aligned blocks), the box build and the cone query on the build host (the bench reports
@@ -492,5 +504,6 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 - 2026-12-12 owner (2026-12-12, beam-round): many-beams = cheap-remote (a cheaper path for others' beams that keeps wall occlusion and never-darker)
 - 2026-12-12 owner (2026-12-12, beam-round): coarse-distance = visual-ab (shots at 48 and 32 first)
 - 2026-12-12 owner (2026-12-12, beam-occlusion): walk-all, every beam occluded by the per-pixel walk, provisionally: no exception to the terrain budget, so the many-beam miss stays open (D-ZS43UVPNS5JBWJAV amended on it)
-- 2026-12-12 the beam count probe built (`--beam-probe`, run `frame-beams-probe`, `client/src/beam_probe*.{c,h}`): a diagnostic, kept out of the shipping shaders, bindings and acceptance runs; not deployed, its code awaiting review; its counts decide which of the two cull opportunities, if either, is worth building (`DESIGN.md` `## Remote beams`, step 1)
+- 2026-12-12 the beam count probe built (`--beam-probe`, run `frame-beams-probe`, `client/src/beam_probe*.{c,h}`): a diagnostic, kept out of the shipping shaders, bindings and acceptance runs; its counts decide which of the two cull opportunities, if either, is worth building (`DESIGN.md` `## Remote beams`, step 1)
 - 2026-12-12 coarse-look-48 and coarse-look-32 (software render, same viewpoints, daylight) shot to `/opt/coding/share/mork/beam-coarse/`; `DESIGN.md` `## Remote beams` written, recommending counts first, then an exact cull, with a lit mask only as an exploration; for review before any build
+- 2026-12-12 probe review fixes: early fragment tests, own actor by slot, coarse diagnostic, carried maxima and per-side histograms, unsupported backend refusal, barrier before every slot reuse, timer-independent windows and shared bin formula. Local proof in Evidence; not deployed.

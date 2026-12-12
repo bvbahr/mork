@@ -184,6 +184,10 @@ static LightCheckShading check_shading(CheckDarken part)
 static bool open_world(void)
 {
     if (!app.world) {
+        if (app.options.beam_probe) {
+            fprintf(stderr, "--beam-probe requires a graphics backend with GL world shaders\n");
+            return false;
+        }
         printf("world: left out, as this graphics backend has no world shaders yet\n");
         return true;
     }
@@ -707,7 +711,7 @@ static void draw_world(const MorkView *view)
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
-    beam_probe_note(&app.beams, &app.camera, aspect, &beamed);
+    beam_probe_note(&app.beams, &app.camera, aspect, &beamed, view->player_actor);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
@@ -1346,7 +1350,8 @@ static void cleanup(void)
     sg_shutdown();
     /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. A
        client whose content did not load did not start either. */
-    if (not_started || app.content_failed || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
+    if (not_started || app.content_failed || (app.options.beam_probe && app.world_failed)
+        || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
         exit(1);
     }
 }

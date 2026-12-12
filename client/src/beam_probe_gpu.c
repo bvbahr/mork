@@ -1,6 +1,5 @@
 #include "beam_probe_gpu.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,9 +8,6 @@
 
 /* The size of a voxel, as the beams' own (beams.c). */
 constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
-/* How near the camera's eye a listed beam's eye is for the own beam: the core's API names no owner, and a
-   flashlight is held at the hand. */
-constexpr float OWN_EYE_METRES = 2.5f;
 constexpr size_t COUNTER_BYTES = BEAM_PROBE_WORDS * sizeof(uint32_t);
 
 static struct {
@@ -58,7 +54,6 @@ static void reset_counters(sg_buffer buffer, uint32_t own)
 static bool read_counters(sg_buffer buffer, uint32_t *words)
 {
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, gl_buffer(buffer));
-    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
     while (glGetError() != GL_NO_ERROR) {
     }
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, COUNTER_BYTES, words);
@@ -134,11 +129,6 @@ bool beam_probe_init(void)
 #endif
 }
 
-void beam_probe_shutdown(void)
-{
-    probe.ready = false;
-}
-
 sg_view beam_probe_view(void)
 {
     return probe.ready ? probe.views[probe.slot] : (sg_view){};
@@ -149,12 +139,16 @@ static void settle(int slot, const GpuTimes *times)
 {
     BeamProbeFrame *frame = &probe.held[slot];
     probe.holds[slot] = false;
-    if (frame->number != 0 && frame->number < probe.window_start) {
+#ifdef SOKOL_GLCORE
+    /* Even a discarded slot is about to be cleared by a buffer update. */
+    glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+#endif
+    if (frame->sequence < probe.window_start) {
         probe.ledger.earlier++;
         return;
     }
     if (frame->drawn && !read_counters(probe.buffers[slot], frame->words)) {
-        fprintf(stderr, "beam probe: frame %llu's counters could not be read\n", (unsigned long long)frame->number);
+        fprintf(stderr, "beam probe: frame %llu's counters could not be read\n", (unsigned long long)frame->sequence);
         frame->drawn = false;
     }
     beam_probe_account(&probe.ledger, frame, times);
@@ -170,7 +164,7 @@ void beam_probe_begin(const GpuTimes *times)
         settle(probe.slot, times);
     }
     reset_counters(probe.buffers[probe.slot], 0);
-    probe.held[probe.slot] = (BeamProbeFrame){ .number = gpu_timer_frame() };
+    probe.held[probe.slot] = (BeamProbeFrame){ .sequence = probe.begun, .number = gpu_timer_frame() };
     probe.holds[probe.slot] = true;
 }
 
@@ -182,7 +176,8 @@ static void eye_from_camera(const BeamUniforms *seen, int beam, const Camera *ca
     }
 }
 
-void beam_probe_note(const BeamLights *lights, const Camera *camera, float aspect, const BeamUniforms *seen)
+void beam_probe_note(const BeamLights *lights, const Camera *camera, float aspect, const BeamUniforms *seen,
+                     uint32_t player_actor)
 {
     if (!probe.ready) {
         return;
@@ -196,7 +191,6 @@ void beam_probe_note(const BeamLights *lights, const Camera *camera, float aspec
     camera_frustum(camera, aspect, &frustum);
     float edge = strtof(BEAM_EDGE_COSINE, nullptr);
     uint32_t own = 0;
-    float nearest = OWN_EYE_METRES;
     for (int beam = 0; beam < seen->count[0]; beam++) {
         float eye[3], low[3], high[3];
         eye_from_camera(seen, beam, camera, eye);
@@ -204,10 +198,9 @@ void beam_probe_note(const BeamLights *lights, const Camera *camera, float aspec
         beam_probe_cone_box(eye, seen->look[beam], seen->look[beam][3], seen->colour[beam][3] * VOXEL_METRES, edge,
                             VOXEL_METRES, low, high);
         frame->cone_rejected += frustum_may_see(&frustum, low, high) ? 0 : 1;
-        float apart = sqrtf(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
-        if (apart < nearest) {
-            nearest = apart;
-            own = (uint32_t)seen->frame[beam][3] + 1;
+        uint32_t slot = (uint32_t)seen->frame[beam][3];
+        if (lights->beams[slot].actor == player_actor) {
+            own = slot + 1;
         }
     }
     if (own != 0) {
@@ -222,7 +215,7 @@ void beam_probe_restart(void)
     }
     memset(&probe.ledger, 0, sizeof probe.ledger);
     /* The GPU timer's restart forgets every frame begun, so the window is the frames from the next. */
-    probe.window_start = gpu_timer_frame() + 1;
+    probe.window_start = probe.begun + 1;
 }
 
 void beam_probe_report(void)
@@ -232,7 +225,7 @@ void beam_probe_report(void)
     }
     BeamProbeLedger ledger = probe.ledger;
     for (int slot = 0; slot < GPU_TIMER_RING; slot++) {
-        ledger.unread += probe.holds[slot] && probe.held[slot].number >= probe.window_start ? 1 : 0;
+        ledger.unread += probe.holds[slot] && probe.held[slot].sequence >= probe.window_start ? 1 : 0;
     }
     beam_probe_print(&ledger);
 }

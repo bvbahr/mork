@@ -5,8 +5,7 @@
 Why: the owner ruled (beam-round, many-beams = cheap-remote) for a cheaper path for others' beams that keeps wall
 occlusion and the never-darker guarantee. The base kit has every player wield a flashlight, and the eight-flashlight
 case misses the terrain share and the GPU's; the own beam, walked per pixel, holds both. The owner's walk-all ruling
-(beam-occlusion) is no budget exception, so the miss is open. Nothing here is built: this is what the next review
-sees, and the first step only measures.
+(beam-occlusion) is no budget exception, so the miss is open. Only the diagnostic count is built; neither cull is.
 
 ### What is known
 
@@ -51,8 +50,8 @@ a fallback.
 
 A probe build (`--beam-probe`) counts, and its timings are not acceptance timings (an atomic counter in the fragment
 shader costs time itself); the acceptance runs of the cull are taken on the build without it. In the eight-flashlight
-run (`frame-beams`) and the coarse one (`frame-beams-coarse`), the two opportunities are counted independently, each
-frame:
+run (`frame-beams-probe`) and the coarse one (`frame-beams-coarse-probe`), the two opportunities are counted
+independently each frame. Fragment counts are taken after early depth testing:
 
 - **CPU opportunity:** the beams published, those `beams_seen` lists after its box and frustum test
   (`client/src/beams.c:100-113`), and of those the ones a conservative cone and view test rejects beyond it: the
@@ -70,15 +69,15 @@ Besides those, per fragment, for terrain (fine and coarse apart) and actors:
 
 - the distribution of unique beams per fragment (a beam counted once across a coarse fragment's two evaluations), as a
   histogram of attempted walks, of clear walks with a positive level, and of skippable walks; and the same counted per
-  point evaluation (a coarse fragment evaluates two);
+  point evaluation (front and back apart on coarse terrain; otherwise identical to the unique counts);
 - the own beam apart from the others: a histogram of the others' unique attempts and of the others' clear walks, the
   own beam's attempts, clear walks and skippable walks as counters, and the others' attempts at the fragments where the
   own beam also attempts, so that the combined own-plus-remote overlap is kept, not only the splits. The own beam is the
-  listed beam whose eye is within 2.5 m of the camera's, which in an eyes run is the player's own.
+  listed beam whose slot holds a `MorkBeam.actor` equal to `MorkView.player_actor`.
 
 Each frame's counts are read back four frames later, from the ring slot the GPU timer's result for that frame comes
-from, and tied to the frame by its number, so a result that is late, dropped or forgotten at a measurement-window
-reset is not mistaken for another frame's: the frames whose timing did not match are reported apart (unmatched), as are
+from. The probe numbers frames itself for window membership, even without a timer. It matches timings by timer
+frame number so a late, dropped or forgotten result is not mistaken for another frame's: the frames whose timing did not match are reported apart (unmatched), as are
 the last frames not read at the end. Matched frames are split by their terrain GPU time against the 7 ms share into
 slow and fast, so that the counts of slow frames can be set against the fast ones.
 

@@ -4,11 +4,6 @@
 #include <math.h>
 #include <stdio.h>
 
-uint32_t beam_probe_bin(uint32_t beams)
-{
-    return beams < BEAM_PROBE_BINS ? beams : BEAM_PROBE_BINS - 1;
-}
-
 void beam_probe_account(BeamProbeLedger *ledger, const BeamProbeFrame *frame, const GpuTimes *times)
 {
     if (!frame->drawn) {
@@ -78,8 +73,12 @@ static const char *const HISTOGRAM_NAMES[BEAM_PROBE_HISTOGRAMS] = {
     [BEAM_PROBE_SKIPPABLE] = "skippable",
     [BEAM_PROBE_REMOTE_ATTEMPTED] = "remote-attempted",
     [BEAM_PROBE_REMOTE_CLEAR] = "remote-clear",
-    [BEAM_PROBE_POINTS_ATTEMPTED] = "points-attempted",
-    [BEAM_PROBE_POINTS_CLEAR] = "points-clear",
+    [BEAM_PROBE_FRONT_ATTEMPTED] = "front-attempted",
+    [BEAM_PROBE_FRONT_CLEAR] = "front-clear",
+    [BEAM_PROBE_FRONT_SKIPPABLE] = "front-skippable",
+    [BEAM_PROBE_BACK_ATTEMPTED] = "back-attempted",
+    [BEAM_PROBE_BACK_CLEAR] = "back-clear",
+    [BEAM_PROBE_BACK_SKIPPABLE] = "back-skippable",
     [BEAM_PROBE_REMOTE_WITH_OWN] = "remote-attempted-with-own-attempting",
 };
 
@@ -107,7 +106,9 @@ void beam_probe_print(const BeamProbeLedger *ledger)
                    class->words[BEAM_PROBE_COUNTER_AT(kind, BEAM_PROBE_OWN_ATTEMPTED)],
                    class->words[BEAM_PROBE_COUNTER_AT(kind, BEAM_PROBE_OWN_CLEAR)],
                    class->words[BEAM_PROBE_COUNTER_AT(kind, BEAM_PROBE_OWN_SKIPPABLE)]);
-            for (int histogram = 0; histogram < BEAM_PROBE_HISTOGRAMS; histogram++) {
+            /* A single point's counts are the unique counts. */
+            int histograms = kind == BEAM_PROBE_COARSE ? BEAM_PROBE_HISTOGRAMS : BEAM_PROBE_FRONT_ATTEMPTED;
+            for (int histogram = 0; histogram < histograms; histogram++) {
                 printf("beam-probe %s %s %s, fragments by beams (last bin and more):", CLASS_NAMES[which],
                        KIND_NAMES[kind], HISTOGRAM_NAMES[histogram]);
                 for (int bin = 0; bin < BEAM_PROBE_BINS; bin++) {

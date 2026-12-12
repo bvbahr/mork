@@ -191,7 +191,7 @@ typedef struct BeamUniforms {
    colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
    the picture is never darker where the walks agree; past the cone's angle it fades over BEAM_EDGE_COSINE
    to nothing. */
-#define BEAMS_GLSL_LIGHT                                                                                               \
+#define BEAMS_GLSL_LIGHT(front, back)                                                                                  \
     "const float BEAM_EDGE = " BEAM_EDGE_COSINE ";\n"                                                                  \
     /* Beam `i`'s level at `point`, relative to its frame, where its walk is clear; 0 elsewhere. */                   \
     "float beam_at(int i, vec3 point) {\n"                                                                             \
@@ -214,8 +214,10 @@ typedef struct BeamUniforms {
     "  float brightest = 0.0;\n"                                                                                       \
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
     "    precise vec3 frame = vec3(beam_frame[i].xyz);\n"                                                              \
+    front                                                                                                              \
     "    float level = beam_at(i, nudged - frame);\n"                                                                  \
     "    if (coarse) {\n"                                                                                              \
+    back                                                                                                               \
     "      level = max(level, beam_at(i, behind - frame));\n"                                                          \
     "    }\n"                                                                                                          \
     "    if (level > 0.0) {\n"                                                                                         \
