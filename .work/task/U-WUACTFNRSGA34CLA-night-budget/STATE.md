@@ -25,7 +25,7 @@ Use the glow set's two midnight viewpoints at 720p. The watched player keeps the
 
 
 ## Next
-Rerun check, suite and CI with the cone test fix from main. Hold full stamps for the lead's decision: they name the reference machine.
+Lead to decide whether the extracts suffice or to repeat the visits and how to handle the host field before publication.
 
 ## Evidence
 `mise run deploy U-WUACTFNRSGA34CLA frame-beam-night` on clean 8a2152db, reference machine, synced at 720p. Four attempts, four valid passes, no voids. Both viewpoints held the session each time. The beam was published and listed throughout both reported GPU p99 tails in each visit. [Stamp and timing extracts, first visit shots](http://10.11.1.21:8765/_/s/bmpqdrma7t).
@@ -39,7 +39,9 @@ Upper ends of the reported p99 bins in ms, whole visit. Each visit judged separa
 | 3 | 5.567 | 0.475 | 8.191 | 2.399 | Pass |
 | 4 | 5.556 | 0.475 | 8.191 | 2.431 | Pass |
 
-`mise run check` passed. `mise run test` and CI 49030454379 (8a2152db) Linux Test each passed 963 of 964, 11 skipped, failing only the known `world::cone::tests::the_shader_finds_each_voxel_and_block_in_the_published_words` (task/fix-cone-test). CI windows and windows-run passed.
+Only visit 4's full stamp remains in the deploy output. It names the reference machine and is not published. The shelf extracts for all four visits omit the host, CPU model, power and before/after load.
+
+On 1cebf2b2, `mise run check` and `mise run test` passed in sequence (964 Rust tests passed, 11 skipped). [CI 49032976765](https://github.com/bvbahr/mork/actions/runs/49032976765) passed linux, windows and windows-run.
 
 ## Harvest
 - [x] perf: measured the two-player night scene on the reference machine; all four shares held on every visit. No renderer work or budget change needed. This does not measure eight flashlights.
@@ -50,3 +52,4 @@ Upper ends of the reported p99 bins in ms, whole visit. Each visit judged separa
 - 2026-12-12 Added frame-beam-night to the drawn measurements on frame-players.sh, reusing glow's content rather than copying the night scene.
 - 2026-12-12 Recorded four valid visits and verification; the known cone test blocks a green suite and CI.
 - 2026-12-12 Merged main through d05117ef for the cone test fix.
+- 2026-12-12 Verified the merge locally and in CI. Held the remaining full stamp for the lead's decision.
