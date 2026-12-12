@@ -73,7 +73,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Step 6: measure full `scenarios` on the current setup and compare with 20261212T192307Z-scenarios. The lead or owner pins a passing run after review. The owner enables the timer; the lead records its first run and checks the comparison against the pin. Step 3 awaits the lead's tick.
+Step 6: the lead or owner reviews the passing run below and pins it with `scripts/scenarios-store.sh pin 20261212T224335Z-scenarios`. The owner enables the timer; the lead records its first run and checks the comparison against the pin. Step 3 awaits the lead's tick.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -152,6 +152,33 @@ Criterion 5's loaded series now passes:
 
 Step 6 after the snapshot: task/join-split (35c4df61, ceab1fdb) settled the join endpoint and budget. [20261212T192307Z-scenarios](http://10.11.1.21:8765/_/s/hsu7qitkhp) at 75944808 passed, unpinned; no standing comparison yet.
 
+### Step 6, 2026-12-12: full run on the reference machine
+
+[20261212T224335Z-scenarios](http://10.11.1.21:8765/_/s/vzuhiwy45g) (shelf f78b112), `mise run deploy U-ZNOMEY6DKQTPHO2G scenarios`, exit 0. All five stamps valid: clean 32ca1bdb, powersave, compositor off for drawn visits; quiet wait 10 s, other CPU 0.1 % under the lock before starting and 0.0–0.8 % across parts. Cost to logs back 439 s; world 210, frame-unsynced 27, frame-players 34, frame-eyes 39, ui-screen 26 s.
+
+The store reported **no references** (no anchor). Direct comparison of the two reports' worst figures, not a baseline verdict:
+
+| Budget | Previous 192307Z | Current 224335Z | Limit |
+|---|---:|---:|---:|
+| world.tick (µs) | 5695 | 6015 | 8000 |
+| world.load_overruns | 0 | 0 | 0 |
+| world.missed_ticks | 0 | 0 | 0 |
+| world.generation (µs) | 3135 | 3455 | 8000 |
+| world.steady (kbit/s) | 142 | 142 | 256 |
+| world.burst (kbit/s) | 4886 | 4485 | 8000 |
+| world.edit_drawn (frames) | 3 | 2 | 4 |
+| join (s) | 3.331 | 3.186 | 5 |
+| pump.p99 (µs) | 295 | 519 | 3000 |
+| gpu.p99 (µs) | 8191 | 8319 | 14000 |
+| frame.p99 (µs) | 2239 | 2335 | 8000 |
+| system.max (µs) | 1672 | 2087 | 3000 |
+| actors.gpu-share (µs) | 1882 | 1838 | 4000 |
+| resident (bytes) | 140488704 | 142073856 | 2147483648 |
+| first-frame (µs) | 119516 | 97641 | 500000 |
+| gpu-memory (GiB) | unknown | unknown | 1 |
+
+All 15 judged budgets held. GPU memory was unjudged in all three frame visits (B-FOYAMUIRWG6ZJ7LT). The slowest join changed from frame-unsynced to the viewer. Viewer to held barely moved (3.184 → 3.186 s); the separate meshing tail grew from 1.969 to 2.399 s. The old 5.43–5.54 s readings included that tail. No budget change. A passing verdict qualifies for the anchor; DESIGN, The measured run, reserves the pin to the lead or owner.
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -198,7 +225,7 @@ Step 6 after the snapshot: task/join-split (35c4df61, ceab1fdb) settled the join
 - [x] backlog: B-6CKU3HWAWI3IKXAE (the owner's "do we need to move the limits") is answered by `harness scenarios headroom <store> <runs>`, each budget's worst share over the last settled runs; close it at the merge. Dropped by fix/review-35.
 - [x] backlog: bench is retired in step 6 (scripts/bench.sh and mise-tasks/bench gone; `scenario-world` measures what it did); the backlog items that cite bench need repointing, which is the lead's. D-RD4M4XKIL3AKTVZI's ref moved to `scripts/scenarios.sh` on the branch, at the coordinator's word. Repointed by fix/review-35: D-V5L3RY3OGNJDL3DT, D-4YGMDV6C6WHJW46H, B-QCG4VN2KZZ4TX5TD, B-TFJJWMMNKLCORSTS, B-HJKT3FBRVACT5PKE, slice/limits' STATE and DESIGN; slice/night's PLAN goes with its branch.
 - [ ] backlog: a whole-visit frame-unsynced run may breach `system.max` (single frames of the pump at 3,066 µs and the terrain upload at 3,055 µs seen), as the drawn budgets were set on shorter visits; the first measured run says, and the call is the owner's. 2026-12-11 on the reference machine: terrain-upload 3,368 µs in one frame of run 1, 2,720 µs in run 2; 3 ms stays (measure-then-ask), the figures for an owner sheet.
-- [ ] perf: the world scenario's viewer joins to playable in 5.43 and 5.51 s on the reference machine against the 5 s join budget, beside the crowd at its full view distance; the frame client alone joins in 3.2 to 3.4 s. Judged a breach in both judged runs (5.54 and 5.50 s), on the owner's breaches sheet with the system.max figures.
+- [x] perf: the viewer join breach was settled by task/join-split (ceab1fdb); both full runs in the 2026-12-12 comparison hold 5 s to held.
 - [ ] perf: `desk.tick.cpu.p95` read 6,897 to 7,281 µs of the tick's 8 ms in four runs on the reference machine, the closest any judged figure comes to its budget.
 - [x] backlog: the walk's stalls are seen, not failed (Next). Two fixes, for the lead to file: make the walkers' paths reproducible, each seated and started at a fixed tick rather than when the host let it join and send, so a stall is the same on every host and can be asserted again; and the cause, a walker falling a chunk every 6 to 8 ticks outrunning the loads the base content allows when another walker loads too, its next face 25 chunks at 6 a tick plus `load_ticks` (Evidence, run 7 of the probes, 2 steps stalled), whose levers are `chunk_loads_per_tick` or the vertical reach for a falling walker (D-EPAZAW7B2F6GAWUE). `walk.steps_stalled` shows it in the store meanwhile. Filed as B-T3QKKNJTFWB4FWHF.
 - [x] perf: the GPU memory budget (1 GiB, `gpu-memory`) is judged by no run on the reference machine: its render GPU, a PRIME offload, is missing from the client's fdinfo, so every run reads it unknown. Its fix is to read the radeon driver's own figures; the lead files it and puts the call to the owner. Filed as B-FOYAMUIRWG6ZJ7LT.
@@ -258,3 +285,4 @@ Step 6 after the snapshot: task/join-split (35c4df61, ceab1fdb) settled the join
 - 2026-12-12 task/suite-headroom (U-IXPNAXXWYP56L62F) closed: six test-threads in the suite profile took the Rust step from 68 s to 57 s and the whole suite to 140 s of 151 on the measuring host (counted run of 19f3ab13), making room for the ts-content slice's tests; the step is now bound by its longest tests, crowd and viewer (L-UFLJ4CIJEFEELKTO); flake risk filed as B-43HEZHLN7VXEVTIQ, a laying level for the walk scenarios as B-4SWJ5N2RWJ2GKI2X
 - 2026-12-12 close-out check at 6bd51c20: step 3 evidenced, suite-stamp judgement located; loaded series failed twice in measurement glue, no full anchor or timer run. No retry or host change.
 - 2026-12-12 resumed step 6 at d626d08a: loaded passes accounted for; previous full run located on the shelf.
+- 2026-12-12 step 6: full run at 32ca1bdb passed; anchor review and first timer run remain.
