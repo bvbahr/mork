@@ -544,11 +544,16 @@ static bool pointer_event(const sapp_event *event)
         }
         return true;
     case SAPP_EVENTTYPE_KEY_DOWN:
-        if ((uint32_t)event->key_code != (uint32_t)FREE_POINTER_KEY) {
-            return false;
+        switch (mouse_key_down((uint32_t)event->key_code, (uint32_t)FREE_POINTER_KEY, event->key_repeat)) {
+        case MOUSE_KEY_FREE:
+            free_pointer();
+            return true;
+        case MOUSE_KEY_HELD:
+            return true;
+        case MOUSE_KEY_PASS:
+            break;
         }
-        free_pointer();
-        return true;
+        return false;
     case SAPP_EVENTTYPE_UNFOCUSED:
         free_pointer();
         app.pointer.lent_to_ui = false;

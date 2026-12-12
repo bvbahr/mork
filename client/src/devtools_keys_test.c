@@ -127,6 +127,21 @@ void devtools_keys_checks(void)
           "leaving the world closes the panel and discards any pending intent: open=%d intent=%d", keys.open,
           (int)ask.intent);
 
+    /* A press made in a world the player left stays gone when the world is entered again, even if a
+       rendered action kept the queue from being taken in between. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    devtools_keys_observe(&keys, false, nullptr);
+    ask = devtools_keys_arbitrate(&keys, (UiAsk){ .intent = UI_INTENT_QUIT });
+    devtools_keys_observe(&keys, true,
+                          (const MorkModeAdmission[MORK_MOVEMENT_MODES]){
+                              [MorkMovementMode_Walk] = MorkModeAdmission_Admitted,
+                              [MorkMovementMode_Fly] = MorkModeAdmission_Admitted,
+                          });
+    UiAsk reentered = devtools_keys_take(&keys);
+    check(ask.intent == UI_INTENT_QUIT && reentered.intent == UI_INTENT_NONE,
+          "a press from the world left is gone on re-entry: intent=%d", (int)reentered.intent);
+
     /* Escape then a tool key with no frame between them: Escape closes the panel immediately, so
        the following tool key passes through. */
     keys = in_world_keys(MorkModeAdmission_Admitted, true);

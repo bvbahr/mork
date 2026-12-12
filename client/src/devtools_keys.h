@@ -36,7 +36,7 @@ bool devtools_keys_event(DevtoolsKeys *keys, const MorkDevtools *devtools, uint3
                          bool pressed);
 
 /* Takes the oldest tool intent accepted and not yet taken, or UI_INTENT_NONE when there is none or
-   the player is no longer in the world (which drops them all). An accepted intent survives the
+   the player is no longer in the world (which drops them all, as soon as it is observed). An accepted intent survives the
    panel closing before the next frame as long as the player stays in the world. */
 UiAsk devtools_keys_take(DevtoolsKeys *keys);
 

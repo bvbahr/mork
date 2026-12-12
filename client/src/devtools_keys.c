@@ -5,6 +5,7 @@ void devtools_keys_observe(DevtoolsKeys *keys, bool in_world, const MorkModeAdmi
     keys->in_world = in_world;
     if (!in_world || admissions == nullptr) {
         keys->open = false;
+        keys->asked_count = 0;
         for (uint32_t i = 0; i < MORK_MOVEMENT_MODES; i++) {
             keys->admissions[i] = MorkModeAdmission_NotGranted;
         }
@@ -56,9 +57,6 @@ bool devtools_keys_event(DevtoolsKeys *keys, const MorkDevtools *devtools, uint3
 
 UiAsk devtools_keys_take(DevtoolsKeys *keys)
 {
-    if (!keys->in_world) {
-        keys->asked_count = 0;
-    }
     if (keys->asked_count == 0) {
         return (UiAsk){};
     }
