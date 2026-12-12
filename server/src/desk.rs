@@ -214,6 +214,50 @@ impl Desk {
         drop(guard);
         self.changed.notify_all();
     }
+
+    /// Test-only: enqueues `batch` in order without blocking (asserting room in the desk) and
+    /// returns their request ids so a single-threaded sim tick can serve them through its
+    /// production desk path.
+    #[cfg(test)]
+    pub(crate) fn enqueue_batch_for_test(&self, batch: &[Request]) -> Vec<u64> {
+        let mut inner = self.lock();
+        assert!(
+            inner.held + batch.len() <= inner.replies.len(),
+            "test batch of {} exceeds desk room ({} held of {})",
+            batch.len(),
+            inner.held,
+            inner.replies.len()
+        );
+        let mut ids = Vec::with_capacity(batch.len());
+        for &request in batch {
+            let id = inner.next;
+            inner.next += 1;
+            inner.held += 1;
+            inner.requests.push_back((id, request));
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// Test-only: takes the replies for `ids` in order, asserting every request was answered and
+    /// none remain queued.
+    #[cfg(test)]
+    pub(crate) fn take_replies_for_test(&self, ids: &[u64]) -> Vec<Reply> {
+        let mut inner = self.lock();
+        assert!(inner.requests.is_empty(), "{} requests still queued after one tick", inner.requests.len());
+        let mut replies = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let place = inner
+                .replies
+                .iter_mut()
+                .find(|place| place.is_some_and(|(made, _)| made == id))
+                .unwrap_or_else(|| panic!("no reply for queued request {id}"));
+            let (_, reply) = place.take().expect("found with a reply in it");
+            inner.held -= 1;
+            replies.push(reply);
+        }
+        replies
+    }
 }
 
 #[cfg(test)]

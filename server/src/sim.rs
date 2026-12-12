@@ -2786,7 +2786,6 @@ mod tests {
 
         // Prearranged batch of 24 requests: 8 spawns (slots 0..8, inc 1), then 8 (despawn, spawn)
         // pairs whose handles follow from first-free-slot and incarnation rules (inc 2).
-        let mut replies = Vec::with_capacity(24);
         let mut batch = Vec::with_capacity(24);
         for _ in 0..8 {
             batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 0.0 });
@@ -2796,16 +2795,9 @@ mod tests {
             batch.push(Request::SpawnMob { kind: hunter, x, z, heading_deg: 90.0 });
         }
         assert_eq!(batch.len(), 24);
-        for req in batch {
-            let reply = match req {
-                Request::SpawnMob { kind, x, z, heading_deg } => {
-                    Reply::SpawnMob(sim.spawn_mob(&shared, kind, x, z, heading_deg))
-                }
-                Request::DespawnMob { id, incarnation } => Reply::DespawnMob(sim.despawn_mob(id, incarnation)),
-                _ => unreachable!(),
-            };
-            replies.push(reply);
-        }
+        let ids = shared.desk.enqueue_batch_for_test(&batch);
+        sim.run_tick(&shared, 1);
+        let replies = shared.desk.take_replies_for_test(&ids);
 
         // First 8 spawns take slots 0..8 at incarnation 1.
         for (slot, reply) in replies[..8].iter().enumerate() {
