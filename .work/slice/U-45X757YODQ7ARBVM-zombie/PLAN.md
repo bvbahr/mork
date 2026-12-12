@@ -122,7 +122,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   7. **The shared world's hunt phase and the client.**
      - **The hunt phase.** `support::world` gains a `hunt` phase.
        - Before it, every player empties its hand (the test set's kit starts each one wielding a glowstick) and is brought within sight of the hunter's place.
-       - The desk then spawns the content's one hunting kind (a kind with sight and hunt; the scenario refuses a content with none or several) at the gathered crowd's centre, facing it, and the players stand at noon, lit by the sky alone.
+       - The desk then spawns the content's one hunting kind (a kind with sight and hunt; the scenario refuses a content with none or several) eight voxels (4 m) south of the gathered crowd's centre, facing it, and the players stand at noon, lit by the sky alone.
        - The hunter is removed at the phase's end. No phase follows that needs the players' hands in the measured run; the suite's hunt gives them back.
      - **The hunt's crowd is its own.** A sight with a field of view and a range shorter than the crowd's spread sees all eight only from a gathered crowd, and a crowd that has walked (`walk`) cannot be gathered: terrain stops some of it on the way back. So the hunt does not share the walkers' crowd. Eight fresh players join near the spawn, as no measurement, gather on held ground, and run the hunt; every phase before it keeps its crowd and setup.
      - **In the suite's `crowd`.** The walkers leave after `walk`, and the hunt runs last on a fresh crowd of eight.
