@@ -21,9 +21,10 @@ slow-timeout = { period = "10s", terminate-after = 12 }
 # names another place; test.sh names its run folder, so a hand run of the default profile writes none.
 [profile.suite]
 # More tests at once than cores: most of the server's tests wait on ticks, sockets and timers rather
-# than run, so with one a core the run is bound by the sum of their waits, and with six on the
-# measuring host's four it is bound by its longest tests (D-4DCUEZRCVRYPM5K4). Weighting the CPU-heavy
-# tests at two places each (`threads-required`) gave back all of the gain, so none is.
+# than run, so with one a core the run is bound by the sum of their waits, and with six it is bound
+# by its longest tests (shown on four cores of the build host; the measuring host's counted run
+# confirms the wall gain, D-4DCUEZRCVRYPM5K4). Weighting the CPU-heavy tests at two places each
+# (`threads-required`) gave back all of the gain, so none is.
 test-threads = 6
 
 [profile.suite.junit]
