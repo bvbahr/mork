@@ -81,3 +81,4 @@ The lead's measured scenario-world run of the hunt cache decides the hunt figure
 - 2026-12-12 basefix merged with main (join-split, roof-refetch); the suite hunt window runs one tick over its minimum, as the sim publishes a tick's hunt count before it counts the tick (hunt_ticks 59 below 60 once)
 - 2026-12-12 task/zombie-basefix merged (24adcc54), merge CI 48933341440; the measured scenario-world run is next
 - 2026-12-12 tick cost: first measured run failed `world.tick` (hunt p99 13.4 ms, desk p95 27.4 ms); the world light of a still target is kept across ticks (the DESIGN's first named remedy). The review sent the move of the desk's spawn shapes out of the judged phase back: it is the owner's budget call. The failed spawn's cost and options are in Evidence for the owner's ruling.
+- 2026-12-12 drive: owner sheet drive-calls/desk-spawn-cost.ask.json raised: how to bound a tick of failed spawns (32 ms against 8 ms); astra-reviewed recommendation: weighted desk cap
