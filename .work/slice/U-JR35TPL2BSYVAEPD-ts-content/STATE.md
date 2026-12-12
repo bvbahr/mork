@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -46,7 +46,6 @@ DESIGN.md and PLAN.md. What must stay true:
 The cornerstones D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC are kept, and no evaluator runs in a peer. Durable records and other units are edited on main by the lead (AGENTS.md).
 
 ## Next
-All seven calls answered (2026-12-12, ts-content sheet; DESIGN.md, Owner calls); the port starts now. Move the slice to execute (dp phase), then open task/ts-tracer as PLAN.md's Children describe, on the one slice branch that merges once with the tracer not merged alone: the evaluator, mork-content's new interface, the test set and its six overlays, and the JavaScript typecheck of the evaluator with @types/node pinned. task/ts-port follows with the other sources and tools/fixtures' four .mjs files typechecked. The cornerstones' words are already reworded on main; the Harvest's decisions are recorded at finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -93,3 +92,5 @@ All seven calls answered (2026-12-12, ts-content sheet; DESIGN.md, Owner calls);
 - 2026-12-12 owner (2026-12-12, ts-content sheet): cornerstone-words = reword: D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC edited in place, words only, ids and ranks kept; done on main
 - 2026-12-12 owner (2026-12-12, ts-content sheet): skelly-departures = as-designed: purity by typecheck and evaluator without a Biome profile, a Worker per set, Rust's printer, no import closures or compile cache; the module rules stay skelly's
 - 2026-12-12 owner (2026-12-12, ts-content sheet): evaluator-checked = typecheck-all, with the comment "yes, using types is preferrable in all javascript (typescript)": the evaluator and tools/fixtures' four .mjs files are typechecked in this slice with @types/node pinned; standing preference: all JavaScript in mork is TypeScript or type-checked JavaScript
+- 2026-12-12 phase initialize → execute
+- 2026-12-12 execute; task/ts-tracer (U-A7OUS3K3MRL2WZ5R) opened on branch slice/ts-content

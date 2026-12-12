@@ -76,3 +76,4 @@ Narrow the blend (owner, 2026-12-12, fog-soften sheet: lit-cave narrow): in SKY_
 - 2026-12-12 owner (2026-12-12, fog-soften sheet): look = ship: the far end stays softened at fog.to_sky 0.5
 - 2026-12-12 owner (2026-12-12, fog-soften sheet): crown = backlog: the floating crown is its own fog-curve call, filed as B-I3YO6HHX7WEN5N2P
 - 2026-12-12 owner (2026-12-12, fog-soften sheet): lit-cave = narrow: places no sky light reaches stay dark to the end; full far-end softening where sky light reaches, with a continuous transition; the shader's blend, this task's scope and criteria and the decision's consequences change, and the horizon and tunnel shots are retaken
+- 2026-12-12 coder started on task/fog-soften (narrow the blend)
