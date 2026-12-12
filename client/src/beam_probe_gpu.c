@@ -8,7 +8,6 @@
 
 /* The size of a voxel, as the beams' own (beams.c). */
 constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
-constexpr size_t COUNTER_BYTES = BEAM_PROBE_WORDS * sizeof(uint32_t);
 
 static struct {
     bool enabled;
@@ -31,6 +30,8 @@ static struct {
    asked for. */
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
+
+constexpr size_t COUNTER_BYTES = BEAM_PROBE_WORDS * sizeof(uint32_t);
 
 /* The probe's buffers are read and written behind sokol_gfx's back, as light_check.c reads its picture. */
 static GLuint gl_buffer(sg_buffer buffer)

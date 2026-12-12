@@ -37,7 +37,8 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Check branch CI and resolve the remaining performance evidence gaps with the lead before finalize.
+Get passing CI on the Windows fix (one dispatch used; next dispatch with the lead). Resolve the isolated upload
+and maximum-load per-beam evidence gaps before finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -58,6 +59,12 @@ Check branch CI and resolve the remaining performance evidence gaps with the lea
   both corner and side, zero darker and worst 0.000 levels throughout. Watched `glow-beam` judged 81,860/49,735
   beamed pixels, `glow-beam-own` 81,872/49,741, `glow-beam-coarse` 82,518/70,791 including 650/33,395
   coarse-beamed. Software rendering checks correctness only.
+- CI — gap. [49016429751](https://github.com/bvbahr/mork/actions/runs/49016429751) on 0058ac6b passed Linux
+  (check 39 s, 956 Rust passes, suite 123 s, scenarios; `mork-server::world viewer` 15.7 s against 19.8 s,
+  main comparison 16.5 s). Windows rejected unused GL-only `COUNTER_BYTES`; `windows-run` was skipped.
+  Moved the constant inside the GL guard. Local `mise run build-windows` passed, then check passed every
+  stage but exceeded its time (65/60 s), `mise run test` passed (956 Rust passes, unmeasured 193 s) and
+  the check retry passed (40/60 s). The local cross-build is not a Windows execution or green branch CI.
 - Performance — approved limits met for `frame-beams` (both rounds below). Earlier ordinary 4D/10D/13D/17D
   had tighter third-fastest margins of 0.961/1.401 ms. Own beam held the ordinary terrain share in four valid
   runs. The engineering split found terrain p99 contrasts of ~2.27 ms for the own walk and ~14.59 ms for
@@ -796,6 +803,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
+- 2026-12-12 CI 49016429751 passed Linux, failed the Windows cross-build. Scoped the probe counter size to
+  its GL users, verified by local Windows cross-build, check and suite. No second CI dispatch.
 - 2026-12-12 Local suite passed after a STATE edit during the first rebuild invalidated its checkout stamp;
   reran with the checkout held fixed. JUnit confirmed the criteria and both round regressions.
 - 2026-12-12 The suite exposed `frames_name` unbound in the measurement glue after the exposure gate was added.
