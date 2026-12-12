@@ -630,6 +630,33 @@ mod tests {
         assert!(scan.contains(&child), "the scan finds it too");
     }
 
+    /// The run's supervisor stood in for by a shell that waits for a process of another session and
+    /// environment, which ignores SIGTERM: asked to end, it stays until the grace has passed, and is
+    /// then made to. The grace is a short one here; the driver's own is `GRACE`, which the end-to-end
+    /// test (tests/trial.rs) does not wait out.
+    #[test]
+    fn a_process_that_ignores_the_ask_is_made_to_end_once_the_grace_has_passed() {
+        const IGNORER: &[u8] = b"sleep\x004244\x00";
+        const GRACE: Duration = Duration::from_millis(400);
+        let running = || {
+            fs::read_dir("/proc")
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|entry| fs::read(entry.path().join("cmdline")).is_ok_and(|cmdline| cmdline == IGNORER))
+        };
+        let mut supervisor = Command::new("sh")
+            .args(["-c", "env -i setsid sh -c \"trap '' TERM; exec sleep 4244\" & wait"])
+            .spawn()
+            .expect("sh starts");
+        // Asked only once the sleep is there, the ask ignored from the exec on.
+        while !running() {
+            thread::yield_now();
+        }
+        // The supervisor ends only once what it waits for has, which SIGTERM does not bring about.
+        Processes::new(supervisor.id()).end(&mut supervisor, GRACE).expect("the run ends");
+        assert!(!running(), "what ignored the ask was made to end");
+    }
+
     #[test]
     fn a_process_that_has_ended_is_found_until_it_is_reaped() {
         let find = Find::available();

@@ -317,11 +317,11 @@ fn a_client_that_asks_faster_than_the_sim_takes_waits_on_its_stream_and_is_still
     assert_eq!(client.view().world.wants_refused, 0);
 }
 
-/// Edits every chunk of the held volume, so that each is answered whole and so paced.
+/// Edits every chunk of the held volume, so that each is answered whole and so paced. Asked of the
+/// desk together, as each edit alone would wait a tick for the sim.
 fn edit_window(server: &Server) {
-    for pos in held_volume() {
-        server.edit(voxel_in(pos, 0), support::lamp()).expect("the edit is allowed");
-    }
+    let voxels: Vec<_> = held_volume().into_iter().map(|pos| voxel_in(pos, 0)).collect();
+    support::fill(server, &voxels, support::lamp());
 }
 
 /// An answer that takes longer than a tick to pace must not stop a pushed-back client's answers
@@ -510,10 +510,8 @@ fn a_low_stream_rate_holds_for_a_client_that_asks_for_everything_at_once() {
     });
     // Only edited chunks are answered whole: enough of them that the bound is most of a second at
     // the least, far more than an unpaced stream of them takes on loopback.
+    edit_window(&server);
     let chunks = held_volume();
-    for pos in &chunks {
-        server.edit(voxel_in(*pos, 0), support::lamp()).expect("the edit is allowed");
-    }
     let probe = ChunkPos::new(1, HEIGHT, 1);
     let mut client = ScriptedClient::start(None);
     client.enter(server.local_addr());

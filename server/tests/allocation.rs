@@ -355,8 +355,8 @@ fn prepare_hunt_pad(server: &Server, c0: &mut ScriptedClient, c1: &mut ScriptedC
     let west_air: Vec<VoxelPos> = (west_min_x..=west_max_x)
         .flat_map(|x| ((c1z - 2)..=(c1z + 2)).flat_map(move |z| (c1y..=(c1y + 5)).map(move |y| VoxelPos::new(x, y, z))))
         .collect();
-    support::fill(server, &west_floor, support::rock());
-    support::fill(server, &west_air, AIR);
+    support::lay(server, &west_floor, support::rock());
+    support::lay(server, &west_air, AIR);
     walk_until_pos(c1, c0, YAW_WEST, "allocation hunt: move c1 out of sight", |pos| p0_origin.to(pos)[0] <= -14.0);
     stand_still(server, c1);
 
@@ -371,9 +371,9 @@ fn prepare_hunt_pad(server: &Server, c0: &mut ScriptedClient, c1: &mut ScriptedC
     let corner_wall: Vec<VoxelPos> = ((pz + 2)..=(pz + 10))
         .flat_map(|z| (floor_y..=(floor_y + 5)).map(move |y| VoxelPos::new(px + 2, y, z)))
         .collect();
-    support::fill(server, &pad_floor, support::rock());
-    support::fill(server, &pad_air, AIR);
-    support::fill(server, &corner_wall, support::rock());
+    support::lay(server, &pad_floor, support::rock());
+    support::lay(server, &pad_air, AIR);
+    support::lay(server, &corner_wall, support::rock());
     (p0_origin, [px, floor_y, pz])
 }
 
@@ -454,8 +454,8 @@ fn hide_behind_corner(
     let clear_corner: Vec<VoxelPos> = ((pz + 2)..=(pz + 5))
         .flat_map(|z| (floor_y..=(floor_y + 5)).map(move |y| VoxelPos::new(px + 2, y, z)))
         .collect();
-    support::fill(server, &seal_wall, support::rock());
-    support::fill(server, &clear_corner, AIR);
+    support::lay(server, &seal_wall, support::rock());
+    support::lay(server, &clear_corner, AIR);
     stand_still(server, c0);
     LossSnapshot { t_last_seen, last_seen, t_h_lost, h_lost }
 }
@@ -610,7 +610,9 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     name_server_groups();
     registers(Group::Sim, threads::SIM);
     registers(Group::Generation, threads::GENERATION);
-    let server = start_server(TICK_HZ, None);
+    // The desk that lays, as the hunt's pad and walls are laid in the counted spans: twice the edits
+    // a tick, which the zero-allocation rule holds under all the same.
+    let server = start_server_with(TICK_HZ, None, support::laying_desk);
     let mut clients = vec![join(&server), join(&server)];
     clients.iter_mut().for_each(warm_up_control);
     // Spawn a hunting mob beside the first player so the counted spans also cover mob perception
