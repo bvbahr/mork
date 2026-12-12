@@ -58,6 +58,24 @@ fn a_set_no_longer_in_the_sets_list_loses_its_folder_and_an_unmarked_folder_stay
 }
 
 #[test]
+fn a_set_whose_document_is_null_loses_its_folder_while_the_other_sets_are_placed() {
+    let scratch = Scratch::new("content-sets-null");
+    let out = scratch.path().join("out");
+    assert_eq!(compile_sets(&Sets::Given(&[("first", VALID), ("null", VALID)]), &out), Ok(2));
+    let first_before = held(&out.join("first"));
+
+    let changed = "import test from './test.content.ts'; export default { ...test, 'note.txt': 'changed' };";
+    let why = compile_sets(&Sets::Given(&[("first", changed), ("null", "export default null;")]), &out)
+        .expect_err("a null document fails the run");
+    assert!(
+        why.contains("null is not an object of files"),
+        "the set's own invalid document, not the evaluator's: {why}"
+    );
+    assert_eq!(folders(&out), ["first"], "the null set lost its folder");
+    assert_ne!(held(&out.join("first")), first_before, "the set before it was placed");
+}
+
+#[test]
 fn a_set_that_fails_to_validate_or_fails_in_its_worker_loses_its_folder_and_leaves_none_half_made() {
     let scratch = Scratch::new("content-sets-failed");
     let out = scratch.path().join("out");

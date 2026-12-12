@@ -62,8 +62,16 @@ enum EvalRequest<'a> {
 #[derive(serde::Deserialize)]
 struct EvalLine {
     ok: bool,
+    /// `None` when the field is absent; a present `null` is `Some(Value::Null)`, a set's own
+    /// document, which `value_to_files` refuses.
+    #[serde(default, deserialize_with = "present")]
     value: Option<serde_json::Value>,
     error: Option<String>,
+}
+
+/// Deserializes a field that is there, `null` included, as `Some`.
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error> {
+    <serde_json::Value as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 /// Evaluates one set into its files.
@@ -432,14 +440,16 @@ mod tests {
     }
 
     #[test]
-    fn early_exit_during_stdin_write_keeps_stderr() {
+    fn a_failed_stdin_write_keeps_stderr() {
         let scratch = Scratch::new("content-eval-early-exit");
-        let node = fake_node(scratch.path(), "early.sh", "echo 'early-exit-diagnostic' >&2; exit 1");
-        // Larger than a typical pipe buffer so stdin.write_all hits EPIPE when the child exits.
+        // Exits successfully without reading, so the failed write is the only failure to report.
+        let node = fake_node(scratch.path(), "early.sh", "echo 'early-exit-diagnostic' >&2; exit 0");
+        // Larger than a pipe buffer so stdin.write_all hits EPIPE once the child has exited.
         let large = " ".repeat(512 * 1024);
         let req = EvalRequest::Given { name: "big", source: &large };
-        let err = run_evaluator(&node, &[&req], None).expect_err("early exit fails");
-        assert!(err.contains("early-exit-diagnostic"), "stderr lost on early exit: {err}");
+        let err = run_evaluator(&node, &[&req], None).expect_err("a failed write fails");
+        assert!(err.contains("failed to write to evaluator stdin"), "{err}");
+        assert!(err.contains("early-exit-diagnostic"), "stderr lost on a failed write: {err}");
     }
 
     #[test]

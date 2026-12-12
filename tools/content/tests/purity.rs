@@ -2,7 +2,13 @@
 //! (DESIGN.md sections 1 and 3). Every failing case runs in one evaluator invocation so one Node
 //! start covers the lot (AGENTS.md, Adding a test).
 
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+
 use mork_content::evaluate_given;
+use mork_test_support::wall::HANG_GUARD;
 
 /// `(name, source, expected error substring)` for every denial and refusal that must fail.
 const FAILING: &[(&str, &str, &str)] = &[
@@ -144,8 +150,8 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
     // - one that logs to console.log/console.error (stdout forwarded to stderr, result intact);
     // - one that mutates a library object and globalThis, followed by one that reads the library
     //   cleanly (proving per-Worker isolation);
-    // - one that leaves an active interval running (proving each Worker is terminated after its
-    //   result is collected so Node exits).
+    // - one whose document is a proxy that answers descriptors and reads differently (proving the
+    //   output is the validated snapshot).
     let mut requests: Vec<(&str, &str)> = FAILING.iter().map(|(name, src, _)| (*name, *src)).collect();
     requests.push((
         "console_noise",
@@ -159,7 +165,11 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
         "observer",
         "import common from './common.ts'; export default { 'f.json': { server_is_object: typeof common['server.json'] === 'object', leaked: '__leaked' in globalThis } };",
     ));
-    requests.push(("lingering_interval", "setInterval(() => {}, 60_000); export default { 'f.json': { ok: true } };"));
+    // A proxy whose descriptors and whose reads disagree: the output must be what the walk read.
+    requests.push((
+        "snapshot_proxy",
+        "const doc = new Proxy({ x: 0 }, { get: () => 99, getOwnPropertyDescriptor: () => ({ value: 1, enumerable: true, configurable: true, writable: true }) }); export default { 'f.json': doc };",
+    ));
 
     let results = evaluate_given(&requests).expect("evaluator succeeds as a whole");
     assert_eq!(results.len(), requests.len());
@@ -181,7 +191,40 @@ fn purity_denials_import_refusals_and_json_refusals_all_hold_in_one_run() {
     let observer_json: serde_json::Value = serde_json::from_str(&observer_files["f.json"]).expect("JSON");
     assert_eq!(observer_json, serde_json::json!({ "server_is_object": true, "leaked": false }));
 
-    let interval_files = results[FAILING.len() + 3].as_ref().expect("lingering_interval succeeds and exits");
-    let interval_json: serde_json::Value = serde_json::from_str(&interval_files["f.json"]).expect("JSON");
-    assert_eq!(interval_json, serde_json::json!({ "ok": true }));
+    let proxy_files = results[FAILING.len() + 3].as_ref().expect("snapshot_proxy succeeds");
+    let proxy_json: serde_json::Value = serde_json::from_str(&proxy_files["f.json"]).expect("JSON");
+    assert_eq!(proxy_json, serde_json::json!({ "x": 1 }), "the output is the validated snapshot, not a second read");
+}
+
+#[test]
+fn a_set_leaving_a_timer_running_does_not_keep_the_evaluator_alive() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let requests = serde_json::json!([{
+        "kind": "given",
+        "name": "lingering_interval",
+        "source": "setInterval(() => {}, 60_000); export default { 'f.json': { ok: true } };",
+    }]);
+    let mut child = Command::new("node")
+        .arg("--disallow-code-generation-from-strings")
+        .arg(root.join("tools/content/evaluate.mjs"))
+        .arg(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("node starts");
+    let pid = child.id();
+    child.stdin.take().expect("stdin").write_all(requests.to_string().as_bytes()).expect("the request is sent");
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || done.send(child.wait_with_output()).ok());
+    // wall: guard
+    let Ok(output) = finished.recv_timeout(HANG_GUARD) else {
+        // Not waited for: the evaluator is stuck, so it is killed rather than left to run.
+        Command::new("kill").args(["-9", &pid.to_string()]).status().expect("kill runs");
+        panic!("Worker shutdown hung: the evaluator outlived its result by {HANG_GUARD:?} with a timer running");
+    };
+    let output = output.expect("the evaluator ends");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let line: serde_json::Value = serde_json::from_slice(&output.stdout).expect("one JSON line");
+    assert_eq!(line["ok"], true, "{line}");
 }
