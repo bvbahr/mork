@@ -1,5 +1,5 @@
 //! The results store of the measured scenarios (the owner's answer: a `scenarios/` folder in the dert
-//! shelf, a git repository kept in sync with its origin; host config names it, as `MORK_SCENARIOS_STORE`).
+//! shelf, a git repository kept in sync with its origin; see `scripts/scenarios-store.sh` for lookup).
 //! Each run is an entry of its own under `runs/<id>/`, never written over: its report, its stamps and
 //! logs, its kind (a main-line run, a branch's claim, a bisect's midpoint) and its comparison, which is
 //! written once. Void runs are recorded too, as void, so the store shows what the machine was spent on.

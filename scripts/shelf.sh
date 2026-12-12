@@ -3,6 +3,20 @@
 # sizes.sh), after env.sh: the shelf is a git repository kept in sync with its origin, so each change
 # to a store is a commit of its own, pushed.
 
+# shelf_store <folder> <override variable>: resolve the shelf from this checkout, not the caller's
+# directory. Never append a folder to an empty answer: that would name a store under /.
+shelf_store() {
+    local folder=$1 variable=$2 shelf
+    if [ -n "${!variable:-}" ]; then
+        printf '%s\n' "${!variable}"
+    elif shelf=$(cd "$here" && dert shelf) && [ -n "$shelf" ]; then
+        printf '%s/%s\n' "$shelf" "$folder"
+    else
+        echo "$folder: dert shelf did not name a shelf and $variable names no store" >&2
+        return 1
+    fi
+}
+
 # shelf_keep <store> <message> <who> <path in the store>...: commits the store's paths with the
 # message, and pushes it. A change that leaves the paths as committed makes no commit, and a push that
 # fails is said, as <who>, and left for the next. A store in no repository of its own, which is in

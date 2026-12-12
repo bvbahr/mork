@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-X5SCOV2KF2G6VDXU
 owner:
   - BR
@@ -14,14 +14,14 @@ success_criteria:
 # task/shelf-store
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Keep measured runs and size records on the same project's shelf without silently dropping runs when host config is absent.
 
 ## Scope
-In: TODO
-Out: TODO
+In: store lookup, diagnostics, usage and measurement glue tests.
+Out: store formats, timer behaviour, host config and budgets.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The daily service still requires an explicit scenarios store because `mise x` may not put dert on PATH.
 
 ### Origin
 Promoted from backlog: B-MXZFW26YZ7RGIIEP How a store on the shelf is found: dert shelf for both, or host config for both
@@ -36,20 +36,18 @@ Options: (a) both through `dert shelf`, each in its folder, the variable only an
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+All three criteria hold. Lead: CI, review and integration; include the measurement glue step in the counted suite run (AGENTS.md, Adding a test 5).
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+1. `scripts/shelf.sh#shelf_store` resolves the override first, else `dert shelf` from this checkout. `scripts/measure-test.sh` shadows dert on PATH: pin looks under `scenarios/`, archives land under `sizes/`, and each override selects a different store.
+2. With no override and an empty shelf answer both callers fail naming dert and their variable. `scripts/scenarios-daily.sh` still requires `MORK_SCENARIOS_STORE` before starting and passes it through to deploy; only its comment changed.
+3. [Check and measurement glue log](http://10.11.1.21:8765/_/s/qlnfrjg2sl): `env -u MORK_OUT mise run check` passed all stages in 18 of 60 s; `scripts/measure-test.sh` passed with the checkout's dev harness.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: the owner's limits-set ruling above replaces config-only lookup for scenarios; the timer still requires the override because its PATH need not include dert.
+- perf: no game performance surface; lookup runs on the build host outside measurements, and an override skips dert. No game benchmark needed or performance gap left.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 phase execute → finalize: shared lookup, both callers tested, check passed.
