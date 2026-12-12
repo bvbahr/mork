@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Awaiting the owner: what next for 192 and 256 (sheet drive-calls/pump-spikes.ask.json: cycles, stop or count-rule). The pump's time varies with the host by a cause not established (Evidence, Harvest), so 192 and 256 were not rerun and 128 stands as the reference count, not a hard limit. Then the shelf-store change (MORK_SCENARIOS_STORE and MORK_SIZES_STORE found through dert shelf, B-MXZFW26YZ7RGIIEP), the archive deletion and finalize.
+Read cycles, retired instructions and thread CPU together on slow and normal pumps (bench, and crowd breaches if they come), once the owner has run rob1-perf/perf-counters.sh open on the reference machine; then close it. 128 stands meanwhile. Then the shelf-store change, the archive deletion and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -123,3 +123,4 @@ Awaiting the owner: what next for 192 and 256 (sheet drive-calls/pump-spikes.ask
 - 2026-12-12 owner (2026-12-12, limits-set sheet): players = keep-8: the server stays sized for 8; 16 is recorded as the highest rung measured to hold, bound by the steady send rate on both machines (the 256 kbit/s budget is a placeholder, B-2A7BOWBMRMBGMAOP)
 - 2026-12-12 owner (2026-12-12, limits-set sheet): shelf-store = dert-shelf: the scenarios store and the size trend both find their store through dert shelf, each in its folder, the variable (MORK_SCENARIOS_STORE, MORK_SIZES_STORE) only an override, both failing with the reason when neither names one; the daily scenarios timer keeps setting its variable (B-MXZFW26YZ7RGIIEP)
 - 2026-12-12 owner (2026-12-12, actors-limit): pump-first — 128 for now, investigate actors-pump's spikes (B-Y2USTBOURUFGQ3NX), then rerun 192 and 256; the count is a reference, not a hard limit
+- 2026-12-12 owner (sheet pump-spikes, pump-next): cycles, 128 standing meanwhile; comment: dert shelf a script to tweak the host setting. Shelved as rob1-perf/perf-counters.sh (open sets perf_event_paranoid 2 until close or reboot).

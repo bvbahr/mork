@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-12
-awaiting: owner
 success_criteria:
   - 'every PLAN 1.4-1.7 test passes: residency and sim light inputs, the mobs and hunt module tests, the desk spawn/remove/perception reads, the night phases, the crowd''s hunt phase, allocation.rs and the capi remotes test'
   - mise run check and mise run test pass on the branch; CI linux and windows green
@@ -26,7 +25,7 @@ Steps 1–3 merged on main (`5dd55a9c`): `core/src/world/perception.rs`, `core/s
 Static allocation (D-PSG42SGCEEZ762OS): all tables sized from capacities in `Block::allocate` and counted in `heap_bytes` / `block::tests`. No allocation on the tick path. No new server added (`server/tests/servers.txt`).
 
 ## Next
-Awaiting the owner: spawn weight 23 or another way (sheet drive-calls/pump-spikes.ask.json, question spawn-weight). The branch is reviewed (astra, fixes in b30e5e23), branch CI 48979453875 green, counted suite on deb19 at b30e5e23 142 of 151 s. Then the lead amends D-6SOY4R5SXJMLFWWL and the zombie slice's DESIGN and PLAN on main, merges, and runs join-split's rerun and zombie_1 on the demo server.
+The records are being amended on task/zombie-hunt (D-6SOY4R5SXJMLFWWL, the zombie slice's DESIGN and PLAN); then merge, join-split's rerun (U-SIZEWKKV65V2NFZN) and zombie_1 on the demo server.
 
 ## Evidence
 - Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, all suites green.
@@ -85,3 +84,4 @@ Awaiting the owner: spawn weight 23 or another way (sheet drive-calls/pump-spike
 - 2026-12-12 tick cost: first measured run failed `world.tick` (hunt p99 13.4 ms, desk p95 27.4 ms); the world light of a still target is kept across ticks (the DESIGN's first named remedy). The review sent the move of the desk's spawn shapes out of the judged phase back: it is the owner's budget call. The failed spawn's cost and options are in Evidence for the owner's ruling.
 - 2026-12-12 drive: owner sheet drive-calls/desk-spawn-cost.ask.json raised: how to bound a tick of failed spawns (32 ms against 8 ms); astra-reviewed recommendation: weighted desk cap
 - 2026-12-12 owner (2026-12-12, desk-spawn-cost spawn-bound): weight — each spawn weighs about 7 edits in the desk cap, amending D-6SOY4R5SXJMLFWWL
+- 2026-12-12 owner (sheet pump-spikes, spawn-weight): accept-23; the worker amends D-6SOY4R5SXJMLFWWL and the zombie slice's DESIGN and PLAN on the branch, then it merges
