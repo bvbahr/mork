@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-11
-awaiting: owner
 success_criteria:
   - 'measured first: the per-pixel walk of a beam through its box, on the reference machine from the night viewpoints, its GPU time per beam with the own beam and with the most beams a test set carries; if walk-all misses the reference machine''s share (D-CBCY4M2MH23FPM7A) the call goes back to the owner with the numbers before the rest is built'
   - 'the cone tests pass: the walk in the box equal to the sim''s; turning in place, moving within a voxel, crossing voxels and chunks, late completion'
@@ -38,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to 0.75 ms with a beam beside a glowstick (sheet drive-calls/2026-12-11-beam-measured on the shelf; recommended own-eyes: the own beam unwalked while the camera is at its eyes, the depth test its occlusion, measured first). The flashlight stays out of the base content and the spawn kit until the answer. Then: the answer's drawing of the beam, the cone job's input tests, `the_flashlight_wielded_is_seen_by_every_client`, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
+One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet: find-the-cost), on the reference machine, counterbalanced as in the first runs: (1) in one session, terrain with the walk compiled in and compiled out, no beam drawn, to settle whether the walk's code costs about 0.5 ms every frame; (2) a leaner walk: fewer values live at once, and a finer middle level so the steps beside surfaces cross 2-voxel blocks. Keep one way of drawing every beam, equal to the sim's, with none drawn through a wall; no own-eyes unwalked beam. Then decide with the numbers: close the gap, or return to the owner with them. Until then the flashlight stays out of the base content and the spawn kit. After: the cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -150,3 +149,4 @@ Awaiting the owner: the walk on real boxes misses terrain's 7 ms share by 0.5 to
 - 2026-12-11 code review (pi, anthropic/claude-fable-5-2): a box built for a voxel the eye has gone back out of is dropped, tested; the walk's reciprocal `precise`; the rest to Harvest
 - 2026-12-11 main merged in (fog-soften, sector-cull, pump-worst, no-display-refused, review-40-fixes): the terrain draw binds the beams' uniforms and draws the sector cull's runs; the window build keeps `beams` beside the headless `camera_view`; `frame-beam` and `frame-beam-glow` join main's drawn runs, evidence included
 - 2026-12-11 merged to main (branch CI 48872131371 on task/beam-sync; check and the suite at the merge, 93 s of 151); held for the owner's call on drive-calls/2026-12-11-beam-measured
+- 2026-12-12 owner (2026-12-12, beam-measured sheet): How do we close the beam's last 0.5 to 0.75 ms? = find-the-cost: one bounded round of probes on the walk, then decide; the walk keeps one way of drawing every beam, equal to the sim's, and no beam is drawn through a wall
