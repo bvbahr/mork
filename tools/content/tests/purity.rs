@@ -205,20 +205,22 @@ fn a_set_leaving_a_timer_running_does_not_keep_the_evaluator_alive() {
         "name": "lingering_interval",
         "source": "setInterval(() => {}, 60_000); export default { 'f.json': { ok: true } };",
     }]);
-    let mut child = Command::new("node")
-        .arg("--disallow-code-generation-from-strings")
-        .arg(root.join("tools/content/evaluate.mjs"))
-        .arg(&root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("node starts");
-    child.stdin.take().expect("stdin").write_all(requests.to_string().as_bytes()).expect("the request is sent");
-    let stdout = drained(child.stdout.take().expect("stdout"));
-    let stderr = drained(child.stderr.take().expect("stderr"));
-    // Owns the child while the guard waits: a hang kills and reaps it as the panic unwinds.
-    let mut evaluator = Reaped(child);
+    // Owns the child from its spawn on: a panic in the setup or a hang kills and reaps it as the
+    // panic unwinds.
+    let mut evaluator = Reaped(
+        Command::new("node")
+            .arg("--disallow-code-generation-from-strings")
+            .arg(root.join("tools/content/evaluate.mjs"))
+            .arg(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("node starts"),
+    );
+    evaluator.0.stdin.take().expect("stdin").write_all(requests.to_string().as_bytes()).expect("the request is sent");
+    let stdout = drained(evaluator.0.stdout.take().expect("stdout"));
+    let stderr = drained(evaluator.0.stderr.take().expect("stderr"));
     let guard = HangGuard::start();
     let status = loop {
         if let Some(status) = evaluator.0.try_wait().expect("the evaluator's state is read") {
