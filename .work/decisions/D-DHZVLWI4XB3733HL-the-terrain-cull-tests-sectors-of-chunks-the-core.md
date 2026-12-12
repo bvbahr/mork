@@ -33,6 +33,8 @@ The terrain step broke its 3 ms system budget (D-CBCY4M2MH23FPM7A) on the refere
 - The box rounding matters because the frustum test is monotone in a box's corners: a high corner computed as the sector's low corner plus its edge is rounded at another magnitude and can fall below its last page's.
 - Three judged frame-unsynced runs on the reference machine, interleaved with three of the base, put terrain-cull p99 at 1,296..1,343 µs against 1,904..2,079 and the terrain step's max at 1,509..1,995 against 2,188..3,199, two of the base's three over 3 ms; terrain's GPU time stayed in its bucket and what is drawn is unchanged.
 
+- The full `20261212T192307Z-scenarios` run on the reference machine confirmed the margin after 840e3908. On main commit 75944808 the [frame-unsynced terrain step](http://10.11.1.21:8765/_/s/blp5torp4s) (`terrain-upload`) peaked at 1,399 µs against 3 ms. The store records a branch claim, not a daily baseline.
+
 ## Consequences
 - The cull still grows with the pages of the sectors the frustum may see, about two thirds of the page-by-page cost at the base set's view, more than the pages it examines predict (L-C7YAFWHUQ3ZJT4MQ). The next levers, if a view needs them: each sector's pages as a contiguous range, then each sector's chunk positions beside its chain, then the GPU cull.
 - The client copies the whole chain links each upload, O(the session's pages) rather than O(the live ones); on the reference machine that is terrain-pages p99 63..70 µs against 45..49.
