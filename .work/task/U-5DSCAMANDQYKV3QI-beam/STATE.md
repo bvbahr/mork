@@ -144,6 +144,11 @@ The cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the 
   reproduced here: this tool's shell defines `grep` as a function but does not export it (`declare -f`, not `-fx`),
   and whether the shell that launched run 4 exported it is unknown. Fixed in `deploy.sh` and the same shape in `lint-c.sh` with `command grep` on
   a here-string, fixed-string (`-qxF`, `-qF`), none left in 24,000 for the here-string form.
+- The box's sizes in C have one source (2026-12-12): `MORK_BEAM_BOX_WORDS`, `MORK_BEAM_VOXEL_WORDS` and the other
+  `MORK_BEAM_*` are consts of `capi/src/beams.rs`, which cbindgen exports to the header `beams.h` includes, and
+  const asserts there tie each to the core's `BEAM_*`; no C macro repeats a value. Planted
+  `MORK_BEAM_VOXEL_WORDS = 18523`: `cargo check -p mork-capi` failed (E0080, `MORK_BEAM_VOXEL_WORDS as usize ==
+  BEAM_VOXEL_WORDS`), reverted.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
