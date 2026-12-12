@@ -2817,7 +2817,7 @@ mod tests {
 
     /// Tells the replica of a frame of `actors`.
     fn frame(replica: &mut Replica, actors: &[LitActor]) {
-        replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"));
+        replica.light_frame(u8::try_from(actors.len()).expect("a frame's count"), 0);
         for &actor in actors {
             replica.light_actor(Some(actor));
         }
@@ -3357,8 +3357,8 @@ mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// At most `MAX_CONE_JOBS_OUT` boxes are built at once, the beams nearest the held volume's
-    /// centre first; a beam due past them waits its turn, and a box done for an actor gone is dropped.
+    /// At most `MAX_CONE_JOBS_OUT` boxes are built at once, own first even with earlier slots
+    /// in the same chunk; a beam due past them waits, and a box done for an actor gone is dropped.
     #[test]
     fn a_third_beam_due_waits_while_two_cone_jobs_are_out_and_a_late_box_is_dropped() {
         use crate::session::MAX_CONE_JOBS_OUT;
@@ -3366,13 +3366,15 @@ mod tests {
         // No worker yet: the jobs wait in the queue.
         let (mut replica, pool) = replica_and_pool(&SPEC);
         let far = VoxelPos::new(100, 20, -100);
-        let beamers: Vec<_> = (0..3)
-            .map(|n| beam_carrier(n + 1, VoxelPos::new(far.x + 60 * i32::from(n), far.y, far.z), [0.0; 3], 0))
-            .collect();
-        frame(&mut replica, &beamers);
+        let beamers = [1, 2, 3].map(|id| beam_carrier(id, far, [0.0; 3], 0));
+        replica.light_frame(3, 3);
+        for actor in beamers {
+            replica.light_actor(Some(actor));
+        }
         replica.advance();
         let out: Vec<_> = replica.lights.cones.iter().flatten().map(|out| out.light).collect();
         assert_eq!(out.len(), MAX_CONE_JOBS_OUT as usize, "{out:?}");
+        assert_eq!(out, [2, 0], "the own beam beats both earlier slots");
         // The first leaves before its job is done; the light job finding the light it stood in, if
         // one was out, is dropped alike.
         let lit = u64::from(replica.tables.lights[0].job.is_some());
@@ -3432,7 +3434,7 @@ mod tests {
     /// reserve (`CONE_SLOT_RESERVE`) means streaming still has all the slots it was given: a cone
     /// job never takes a slot streaming needs.
     #[test]
-    fn a_chunk_let_go_under_a_cone_job_keeps_its_slot_from_the_reserve_not_streamings() {
+    fn a_chunk_let_go_under_a_cone_job_keeps_its_slot_but_re_wielding_cannot_keep_the_stale_box() {
         use crate::session::CONE_SLOT_RESERVE;
         let (mut replica, pool, worker) = drawing_the_ground(256);
         let streaming = (SPEC.resident_chunks + SPEC.spare_slots) as usize;
@@ -3440,17 +3442,27 @@ mod tests {
         let slot = replica.entry_of(ORIGIN).and_then(|index| replica.tables.entries[index].resident);
         let slot = slot.expect("the chunk is held").slot;
         let before = replica.tables.pins[slot as usize];
-        frame(&mut replica, &[beam_carrier(3, standing_place(), [0.0; 3], 0)]);
+        let actor = beam_carrier(3, standing_place(), [0.0; 3], 0);
+        frame(&mut replica, &[actor]);
         // The job is out until a pump takes its completion, whatever the worker does meanwhile.
         advance_until(&mut replica, "a cone job asked for", |replica| replica.cone_out(0).is_some());
         // The actor's own light job may read it too: the cone job's is the pin beyond that one.
         let light_job = u16::from(replica.tables.lights[0].job.is_some());
         assert_eq!(replica.tables.pins[slot as usize], before + 1 + light_job, "the cone job reads the chunk");
 
+        // The chunk leaves while the beam is away. Re-wield in the same voxel before delivery.
+        frame(&mut replica, &[LitActor { beam: None, ..actor }]);
         replica.unwant(ORIGIN).expect("queue room");
+        frame(&mut replica, &[actor]);
         assert!(replica.tables.retired[slot as usize], "the slot is kept until the job is done");
         assert!(replica.tables.free_slots.len() >= streaming, "and streaming has the slots it was given");
-        advance_until(&mut replica, "the jobs done", Replica::lights_settled);
+        advance_until(&mut replica, "the old box dropped", |replica| {
+            assert_eq!(beams(replica), [], "never publish the box that still sees the chunk");
+            assert!(!replica.beams_settled());
+            replica.stats().jobs_orphaned != 0
+        });
+        advance_until(&mut replica, "the replacement box", Replica::lights_settled);
+        assert_eq!(beams(&replica)[0].held.centre, actor.eye);
         advance_until(&mut replica, "the slot given back", |replica| replica.tables.pins[slot as usize] == 0);
         assert!(!replica.tables.retired[slot as usize]);
         assert_eq!(replica.tables.free_slots.len(), streaming + CONE_SLOT_RESERVE as usize, "given back");
@@ -3686,7 +3698,7 @@ mod tests {
         assert_eq!(published(&replica).len(), LIGHT_SLOTS as usize);
 
         // A level past the brightest is no actor to light: a worker would refuse its light.
-        replica.light_frame(1);
+        replica.light_frame(1, 0);
         replica.light_actor(Some(carrier(98, 1, far, MAX_LIGHT + 1)));
         assert!(replica.actor_light(98, 1).is_none(), "level {} is not lit", MAX_LIGHT + 1);
         assert_eq!(published(&replica), [], "the frame that told of it alone withdrew every other");

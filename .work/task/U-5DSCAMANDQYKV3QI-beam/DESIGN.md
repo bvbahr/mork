@@ -43,7 +43,7 @@ case misses the terrain share and the GPU's; the own beam, walked per pixel, hol
 Step 1 justified timing the shader skip, not the CPU cull. Step 2 failed the fixed screen (`STATE.md`); the
 mask stays an exploration, not an approved fallback.
 
-#### Step 1: count, diagnostic build only
+#### Step 1: count (diagnostic at b8af281220, removed)
 
 A probe build (`--beam-probe`) counts, and its timings are not acceptance timings (an atomic counter in the fragment
 shader costs time itself); the acceptance runs of the cull are taken on the build without it. In the eight-flashlight
@@ -145,6 +145,6 @@ Judge each KPI independently by D-CBCY4M2MH23FPM7A and `tools/harness/trials.jso
 `frame-beams` run only; ordinary budgets for `frame-beams-coarse` and the own beam). Count consecutive distinct
 valid visits of the same build and workload, reading the upper p99 bounds as `Kpi::figure` does. Interleave builds
 for comparisons but keep their rounds separate. Report and replace visits that fail their gates. The judgement is
-manual; `frames_gates` checks individual visits. Step 1's counts are recorded in every probe run. The never-darker check on `glow-beam`,
-`glow-beam-own` and `glow-beam-coarse` stays at 0 darker, and the picture-identity comparison of step 2 above is run on
-the same viewpoints.
+manual; `frames_gates` checks individual visits. The never-darker check on `glow-beam` and `glow-beam-own`,
+each also run with `-coarse`, stays at 0 darker. The experimental replay went with the alternative shader:
+comparing walk-all with itself would no longer provide independent evidence.

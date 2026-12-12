@@ -14,6 +14,6 @@ int main(void)
     figures_checks();
     mouse_checks();
     terrain_cull_checks();
-    beam_probe_checks();
+    beam_exposure_checks();
     return check_summary("unit-test", "");
 }

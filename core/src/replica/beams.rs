@@ -4,8 +4,8 @@
 //! within a voxel move the beam in that pump. Its opacity box, a bit a voxel around the eye's voxel
 //! (`world::cone::OpacityBox`), is built by a cone job when the eye enters another voxel or a chunk
 //! or column under the box changes, the job pinning the box's chunk slots and columns as a light
-//! job does; `MAX_CONE_JOBS_OUT` are out at once, the beams nearest the held volume's centre first,
-//! where the client's own is.
+//! job does; `MAX_CONE_JOBS_OUT` are out at once, the client's own beam first,
+//! then the beams nearest the held volume's centre.
 //!
 //! The pose is published only with an eye inside the published box's centre voxel, so the walk
 //! never leaves its box: while the eye has left it and the new box is out, the beam keeps the
@@ -86,9 +86,9 @@ impl Replica {
     pub(super) fn tell_beam(&mut self, at: usize) {
         let light = &mut self.tables.lights[at];
         let Some(wielded) = light.actor.and_then(|actor| actor.beam) else {
-            if light.beam.published.is_some() {
-                light.beam.published = None;
-                light.beam.pose = None;
+            // Forget even an unpublished request: changes while put away do not mark it due.
+            let withdrawn = std::mem::take(&mut light.beam);
+            if withdrawn.published.is_some() {
                 self.light_changed(at);
             }
             return;
@@ -144,24 +144,25 @@ impl Replica {
         }
     }
 
-    /// Asks for the boxes of the beams due, nearest the held volume's centre first, as many as
+    /// Asks for the boxes due, own first then nearest the held volume's centre, as many as
     /// cone jobs may be out; a beam whose box cannot be built yet waits for what it lacks.
     pub(super) fn beam_due(&mut self) {
         if self.ending {
             return;
         }
         let centre = self.within.map_or(ChunkPos::new(0, 0, 0), |within| within.centre);
-        let mut due: [Option<(i64, usize)>; LIGHT_SLOTS as usize] = [None; LIGHT_SLOTS as usize];
+        let mut due = [None; LIGHT_SLOTS as usize];
         for (at, slot) in self.tables.lights.iter().enumerate() {
-            let Some(wielded) = slot.actor.and_then(|actor| actor.beam).filter(|_| slot.beam.due) else { continue };
+            let Some(actor) = slot.actor.filter(|_| slot.beam.due) else { continue };
+            let Some(wielded) = actor.beam else { continue };
             if self.cone_out(at).is_none() {
                 let eye = wielded.beam.eye_voxel().chunk();
                 let apart = [eye.x - centre.x, eye.y - centre.y, eye.z - centre.z].map(|d| i64::from(d).pow(2));
-                due[at] = Some((apart.iter().sum(), at));
+                due[at] = Some((u32::from(actor.id) != self.lights.own, apart.iter().sum::<i64>(), at));
             }
         }
-        due.sort_unstable_by_key(|due| due.unwrap_or((i64::MAX, usize::MAX)));
-        for (_, at) in due.into_iter().flatten() {
+        due.sort_unstable();
+        for (_, _, at) in due.into_iter().flatten() {
             let Some(cone) = (0..MAX_CONE_JOBS_OUT).find(|&cone| {
                 self.lights.cones[cone as usize].is_none() && self.api.state(Task::Cone(cone)) == SlotState::Free
             }) else {
@@ -237,8 +238,8 @@ impl Replica {
         let out = self.lights.cones[cone as usize].take().expect("a cone job delivered was out");
         let at = usize::from(out.light);
         let slot = &mut self.tables.lights[at];
-        let asked = slot.beam.asked.take();
-        let Some(wielded) = slot.actor.and_then(|actor| actor.beam).filter(|_| slot.tenancy == out.tenancy) else {
+        let current = slot.actor.and_then(|actor| actor.beam).filter(|_| slot.tenancy == out.tenancy);
+        let Some((wielded, asked)) = current.zip(slot.beam.asked.take()) else {
             self.stats.jobs_orphaned += 1;
             return;
         };
@@ -246,7 +247,6 @@ impl Replica {
             // Cancelled with the session.
             return;
         }
-        let asked = asked.expect("a job out was asked for a beam");
         let now = wielded.beam.eye_voxel();
         if now != job.centre && slot.beam.published.is_some_and(|held| held.centre == now) {
             // The eye came back into the published box's voxel while this one was built: the beam

@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "beam_probe_gpu.h"
 #include "world_target.h"
 
 #define GLSL_TEXT(x) #x
@@ -150,17 +149,15 @@ typedef struct ActorUniforms {
 } ActorUniforms;
 
 /* Room for the fragment stage's source, joined at init (`carried_shader`). */
-constexpr size_t ACTOR_FS_CAPACITY = 32768;
-/* The shader's view of the beam probe's counters, past the carried lights' and the beams'. */
-constexpr int ACTOR_PROBE_VIEW = 3;
+constexpr size_t ACTOR_FS_CAPACITY = 16384;
 
-static sg_pipeline make_actor_pipeline(LightCheckShading check, bool reference)
+static sg_pipeline make_actor_pipeline(LightCheckShading check)
 {
     static char head[ACTOR_FS_CAPACITY];
     static char fragment[ACTOR_FS_CAPACITY];
     static char after[ACTOR_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, ACTOR_FS, reference);
+    const char *beamed = beams_shader(after, sizeof after, ACTOR_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
@@ -230,7 +227,6 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, bool reference)
         },
         .label = "actor shader",
     };
-    beam_probe_declare(&description, ACTOR_PROBE_VIEW);
     sg_shader shader = sg_make_shader(&description);
     return sg_make_pipeline(&(sg_pipeline_desc){
         .shader = shader,
@@ -330,13 +326,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         .size = (size_t)capacity * sizeof(ActorLightLevels),
         .label = "actor lights",
     });
-#ifdef MORK_BEAM_IDENTITY
-    renderer->reference = make_actor_pipeline(check, true);
-    if (sg_query_pipeline_state(renderer->reference) != SG_RESOURCESTATE_VALID) {
-        return false;
-    }
-#endif
-    renderer->actor_pipeline = make_actor_pipeline(check, false);
+    renderer->actor_pipeline = make_actor_pipeline(check);
     if (sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "actors: the GPU refused a pipeline\n");
         return false;
@@ -405,7 +395,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                 [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
             },
             .index_buffer = renderer->indices[kind],
-            .views = { renderer->palette_view, carried->grids_view, beams->boxes_view, beam_probe_view() },
+            .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
             .samplers[0] = renderer->nearest,
         });
         uniforms.first_row = (int32_t)range->first_row;

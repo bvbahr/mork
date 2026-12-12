@@ -34,17 +34,17 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform core_digest crash_log launch visit visit_log report camera camera_view walk dig headless_main"
-window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried beams beam_probe_gpu terrain actors_render crowd actors_scene walk dig ui_window"
+window_sources="platform core_digest crash_log launch visit report window_main shot png gpu display measure camera world_target light_check sky carried beams terrain actors_render crowd actors_scene walk dig ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render ui_input screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs. The camera's view is apart from its placing (camera.c),
 # which calls the core, so the terrain's cull is tested without the core library.
-unit_tested_sources="display_line visit_log kit_keys devtools_keys figures mouse camera_view terrain_cull beam_probe beam_exposure"
+unit_tested_sources="display_line visit_log kit_keys devtools_keys figures mouse camera_view terrain_cull beam_exposure"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test kit_keys_test devtools_keys_test figures_test mouse_test terrain_cull_test beam_probe_test"
+unit_sources="unit_test_main display_line_test visit_log_test kit_keys_test devtools_keys_test figures_test mouse_test terrain_cull_test beam_exposure_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes
@@ -64,11 +64,6 @@ case "$variant" in
         # sokol_app's X11 and GL come from the system, wherever pkg-config says its distro keeps them;
         # zig's own libc headers stay first, so the system's are searched last.
         window_cflags="-DSOKOL_GLCORE"
-        # Diagnostic only: replay the glow checks' frames, never a shipping or timing build.
-        if [ "${MORK_BEAM_IDENTITY:-0}" = 1 ]; then
-            [ "$for_bundle" = no ] || { echo 'beam identity is not a bundle build' >&2; exit 2; }
-            window_cflags+=" -DMORK_BEAM_IDENTITY"
-        fi
         for include in $(PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --cflags-only-I x11 xi xcursor gl); do
             window_cflags="$window_cflags -idirafter ${include#-I}"
         done

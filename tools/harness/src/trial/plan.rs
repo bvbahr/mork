@@ -348,6 +348,9 @@ impl Plan {
         for kpi in kpis {
             let base = self.budget_of(kpi).ok_or_else(|| bad(format!("round {name} has no base budget for {kpi}")))?;
             let limit = count(&limits[kpi], &format!("round {name}'s {kpi} limit"))?;
+            if limit == 0 {
+                return Err(bad(format!("round {name}'s {kpi} limit must be positive")));
+            }
             budgets.push(Budget { limit, ..base.clone() });
         }
         Ok(Round { name: name.to_owned(), valid_visits, passes_per_kpi, budgets })
@@ -500,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn a_misspelt_round_or_a_different_visit_rule_is_refused() {
+    fn a_misspelt_round_a_different_visit_rule_or_invalid_limits_are_refused() {
         let mut json: Value = serde_json::from_str(include_str!("../../trials.json")).unwrap();
         let round = json["rounds"]["frame-beams"].clone();
         json["rounds"]["frame-beems"] = round.clone();
@@ -509,6 +512,13 @@ mod tests {
             json["rounds"] = serde_json::json!({"frame-beams": round});
             json["rounds"]["frame-beams"][field] = 2.into();
             assert!(Plan::parse(&json.to_string()).is_err(), "{field}");
+        }
+        for kpi in ["gpu-terrain.p99", "gpu.p99"] {
+            for invalid in [0.into(), (-1).into(), 1.5.into(), "1".into(), Value::Null] {
+                json["rounds"] = serde_json::json!({"frame-beams": round});
+                json["rounds"]["frame-beams"]["limits_us"][kpi] = invalid;
+                assert!(Plan::parse(&json.to_string()).is_err(), "{kpi}");
+            }
         }
     }
 

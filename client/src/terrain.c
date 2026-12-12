@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "beam_probe_gpu.h"
 #include "world_target.h"
 
 #ifdef SOKOL_GLCORE
@@ -271,18 +270,16 @@ typedef struct TerrainPlacement {
     float eye_offset[4];
 } TerrainPlacement;
 
-/* Room for the fragment stage's source, joined at init (`carried_shader`), the beam probe's text too. */
-constexpr size_t TERRAIN_FS_CAPACITY = 32768;
-/* The shader's view of the beam probe's counters, past the carried lights' and the beams'. */
-constexpr int TERRAIN_PROBE_VIEW = 5;
+/* Room for the fragment stage's source, joined at init (`carried_shader`). */
+constexpr size_t TERRAIN_FS_CAPACITY = 16384;
 
-static sg_pipeline make_pipeline(LightCheckShading check, bool reference)
+static sg_pipeline make_pipeline(LightCheckShading check)
 {
     static char head[TERRAIN_FS_CAPACITY];
     static char fragment[TERRAIN_FS_CAPACITY];
     static char after[TERRAIN_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, TERRAIN_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS, reference);
+    const char *beamed = beams_shader(after, sizeof after, TERRAIN_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
@@ -341,7 +338,6 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool reference)
         },
         .label = "terrain shader",
     };
-    beam_probe_declare(&description, TERRAIN_PROBE_VIEW);
     sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
        one depth, and its own faces never overlap at one. */
@@ -438,13 +434,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
-#ifdef MORK_BEAM_IDENTITY
-    renderer->reference = make_pipeline(check, true);
-    if (sg_query_pipeline_state(renderer->reference) != SG_RESOURCESTATE_VALID) {
-        return false;
-    }
-#endif
-    renderer->pipeline = make_pipeline(check, false);
+    renderer->pipeline = make_pipeline(check);
     const sg_buffer buffers[] = { renderer->quads,         renderer->headers,         renderer->drawn,
                                   renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
@@ -573,7 +563,7 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     sg_apply_pipeline(renderer->pipeline);
     sg_apply_bindings(&(sg_bindings){
         .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view, carried->grids_view,
-                   beams->boxes_view, beam_probe_view() },
+                   beams->boxes_view },
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));

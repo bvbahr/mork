@@ -42,7 +42,7 @@ void light_check_shutdown(LightCheck *check)
 #include <GL/gl.h>
 
 /* Reads `image` into `out`, a pixel a sample, as shot.c reads a picture: sokol_gfx has no readback. */
-static bool read_rgba(sg_image image, int width, int height, GLenum type, void *out)
+static bool read_image(sg_image image, int width, int height, MorkLightSample *out)
 {
     sg_gl_image_info info = sg_gl_query_image_info(image);
     GLuint framebuffer = 0;
@@ -55,7 +55,7 @@ static bool read_rgba(sg_image image, int width, int height, GLenum type, void *
         while (glGetError() != GL_NO_ERROR) {
         }
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
-        glReadPixels(0, 0, width, height, GL_RGBA, type, out);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_FLOAT, out);
         ok = glGetError() == GL_NO_ERROR;
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -64,24 +64,6 @@ static bool read_rgba(sg_image image, int width, int height, GLenum type, void *
     sg_reset_state_cache();
     return ok;
 }
-
-static bool read_image(sg_image image, int width, int height, MorkLightSample *out)
-{
-    return read_rgba(image, width, height, GL_FLOAT, out);
-}
-
-#ifdef MORK_BEAM_IDENTITY
-/* After judging, the check's four floats per pixel hold two RGBA8 pictures side by side. */
-bool light_check_picture(LightCheck *check, sg_image image, int width, int height, bool compare)
-{
-    static_assert(sizeof(MorkLightSample) >= 8);
-    size_t bytes = (size_t)width * (size_t)height * 4;
-    unsigned char *first = (unsigned char *)check->samples;
-    unsigned char *second = first + bytes;
-    return bytes <= (size_t)check->pixels * 4 && read_rgba(image, width, height, GL_UNSIGNED_BYTE, compare ? second : first)
-        && (!compare || memcmp(first, second, bytes) == 0);
-}
-#endif
 
 #else
 

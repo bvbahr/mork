@@ -21,7 +21,6 @@
 
 #include "actors_scene.h"
 #include "beam_exposure.h"
-#include "beam_probe_gpu.h"
 #include "camera.h"
 #include "core_digest.h"
 #include "crash_log.h"
@@ -188,10 +187,6 @@ static LightCheckShading check_shading(CheckDarken part)
 static bool open_world(void)
 {
     if (!app.world) {
-        if (app.options.beam_probe) {
-            fprintf(stderr, "--beam-probe requires a graphics backend with GL world shaders\n");
-            return false;
-        }
         printf("world: left out, as this graphics backend has no world shaders yet\n");
         return true;
     }
@@ -202,7 +197,7 @@ static bool open_world(void)
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
         && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
-        && carried_init(&app.carried) && beams_init(&app.beams) && beam_probe_init()
+        && carried_init(&app.carried) && beams_init(&app.beams)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
@@ -232,10 +227,6 @@ static void init(void)
     gpu_report();
     display_report();
     gpu_timer_init();
-    /* Before the world's shaders are made, whose text it changes. */
-    if (app.options.beam_probe) {
-        beam_probe_enable();
-    }
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
         app.ui_failed = true;
@@ -722,106 +713,6 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     sg_end_pass();
 }
 
-#ifdef MORK_BEAM_IDENTITY
-/* Replay after the shot, without pumping, composing or uploading again. Compare the world's RGBA8,
-   including actors, not two visits whose poses and streaming can differ. The timer has ended. */
-static bool same_picture(const MorkView *view, const BeamUniforms *beamed)
-{
-    if (!light_check_picture(&app.check.readback, app.target.colour, app.target.width, app.target.height, false)) {
-        return false;
-    }
-    sg_pipeline terrain = app.terrain.pipeline;
-    sg_pipeline actors = app.actors.renderer.actor_pipeline;
-    app.terrain.pipeline = app.terrain.reference;
-    app.actors.renderer.actor_pipeline = app.actors.renderer.reference;
-    draw_world(view, beamed);
-    app.terrain.pipeline = terrain;
-    app.actors.renderer.actor_pipeline = actors;
-    return light_check_picture(&app.check.readback, app.target.colour, app.target.width, app.target.height, true);
-}
-
-/* At capacity even the strongest candidate can lose to a weaker one: each eye sits in
-   a separate box with a different wall. Keep the real slots intact for the next shot. */
-static bool full_beam_identity(const MorkView *view, BeamUniforms beams)
-{
-    static_assert(MORK_LIGHT_SLOTS >= 8 && MORK_BEAM_BLOCK == 4);
-    static_assert(MORK_LIGHT_SLOTS <= 4 * (MORK_BEAM_BLOCKS_A_SIDE / 2));
-    static uint32_t boxes[MORK_LIGHT_SLOTS][MORK_BEAM_BOX_WORDS];
-    constexpr int side = MORK_BEAM_BLOCKS_A_SIDE;
-    for (int i = 0; i < MORK_LIGHT_SLOTS; i++) {
-        float offset = ((float)i - 0.5f * (MORK_LIGHT_SLOTS - 1)) / MORK_LIGHT_SLOTS;
-        beams.eye[i][0] += offset;
-        beams.frame[i][3] = i;
-        float angle = offset * 0.4f;
-        float x = beams.look[i][0], z = beams.look[i][2];
-        beams.look[i][0] = x * cosf(angle) - z * sinf(angle);
-        beams.look[i][2] = x * sinf(angle) + z * cosf(angle);
-        /* Solid planes at increasing distances across either horizontal axis, on either side. */
-        int wall = side / 2 + (i & 2 ? -1 : 1) * (1 + i / 4);
-        for (int y = 0; y < side; y++) {
-            for (int along = 0; along < side; along++) {
-                int bx = i & 1 ? wall : along;
-                int bz = i & 1 ? along : wall;
-                int block = bx + side * (bz + side * y);
-                boxes[i][2 * block] = UINT32_MAX;
-                boxes[i][2 * block + 1] = UINT32_MAX;
-                boxes[i][MORK_BEAM_VOXEL_WORDS + block / 32] |= 1u << (block % 32);
-            }
-        }
-    }
-    sg_buffer buffer = sg_make_buffer(&(sg_buffer_desc){ .usage.storage_buffer = true, .data = SG_RANGE(boxes) });
-    sg_view walls = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = buffer });
-    sg_view real = app.beams.boxes_view;
-    app.beams.boxes_view = walls;
-    bool same = false;
-    if (sg_query_view_state(walls) == SG_RESOURCESTATE_VALID) {
-        beams.count[0] = 8;
-        draw_world(view, &beams);
-        if (same_picture(view, &beams)) {
-            beams.count[0] = MORK_LIGHT_SLOTS;
-            draw_world(view, &beams);
-            same = same_picture(view, &beams);
-        }
-    }
-    app.beams.boxes_view = real;
-    sg_destroy_view(walls);
-    sg_destroy_buffer(buffer);
-    return same;
-}
-
-static bool beam_identity(const MorkView *view)
-{
-    BeamUniforms beams = beams_seen(&app.beams, &app.camera, world_aspect());
-    if (beams.count[0] == 0 || app.options.beam_probe || !same_picture(view, &beams)) {
-        return false;
-    }
-    /* Reuse the real box, eye and look: weak red first (dominated), strong red, weaker blue
-       (must raise blue), then green of shorter range with its soft edge inside the wider cone. */
-    beams.count[0] = 4;
-    for (int i = 1; i < MORK_LIGHT_SLOTS; i++) {
-        memcpy(beams.eye[i], beams.eye[0], sizeof beams.eye[i]);
-        memcpy(beams.look[i], beams.look[0], sizeof beams.look[i]);
-        memcpy(beams.frame[i], beams.frame[0], sizeof beams.frame[i]);
-        memcpy(beams.origin[i], beams.origin[0], sizeof beams.origin[i]);
-        memcpy(beams.colour[i], beams.colour[0], sizeof beams.colour[i]);
-    }
-    for (int i = 0; i < beams.count[0]; i++) {
-        beams.colour[i][0] = i < 2 ? 1.0f : 0.0f;
-        beams.colour[i][1] = i == 3 ? 1.0f : 0.0f;
-        beams.colour[i][2] = i == 2 ? 1.0f : 0.0f;
-    }
-    beams.eye[0][3] *= 0.25f;
-    beams.eye[2][3] *= 0.75f;
-    beams.look[3][3] = 0.98f;
-    beams.colour[3][3] *= 0.5f;
-    draw_world(view, &beams);
-    if (!same_picture(view, &beams)) {
-        return false;
-    }
-    return full_beam_identity(view, beams);
-}
-#endif
-
 static void report_gpu(MorkCore *core, const GpuTimes *gpu)
 {
     static const MorkTiming TIMINGS[GPU_SPANS] = {
@@ -1231,7 +1122,6 @@ static void report_window(MorkCore *core, const MorkView *view)
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     beam_exposure_report(&app.exposure);
-    beam_probe_report();
     report_queue(&view->workers);
 }
 
@@ -1296,7 +1186,6 @@ static void frame(void)
     bool opened = measure_frame_begin(&app.measure, core, start);
     if (opened) {
         memset(&app.exposure, 0, sizeof app.exposure);
-        beam_probe_restart();
     }
     CpuScope whole = cpu_scope_begin();
     if (app.frames > 0 && !opened) {
@@ -1355,9 +1244,6 @@ static void frame(void)
         beam_exposure_time(&app.exposure, &gpu);
     }
     app.drawn_beams = (BeamCounts){};
-    /* After the timer begins, which numbers the frame, and with the times it returned, the beam probe's
-       counts of the frame that came in with them being tied to it by that number. */
-    beam_probe_begin(timed ? &gpu : nullptr);
     int32_t viewpoint_ended = -1;
     if (app.world && !place_camera(view, &viewpoint_ended)) {
         fprintf(stderr, "the core gave an error for the camera's position\n");
@@ -1392,7 +1278,6 @@ static void frame(void)
         float aspect = world_aspect();
         BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
         app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
-        beam_probe_note(&app.beams, &app.camera, aspect, &beams, view->player_actor);
         draw_world(view, &beams);
     }
     draw_text(view, start);
@@ -1419,14 +1304,6 @@ static void frame(void)
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
     int32_t shot = app.options.check_light ? check_frame(core, view) : viewpoint_ended;
     take_shots(shot);
-#ifdef MORK_BEAM_IDENTITY
-    if (app.options.check_light && shot >= 0 && !app.shot_failed) {
-        bool same = beam_identity(view);
-        printf("check: beam identity %s, original, four colours, eight and full independent boxes: %s\n",
-               app.settings.view.viewpoints[shot].name, same ? "identical" : "failed");
-        app.shot_failed = !same;
-    }
-#endif
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, app.terrain.cull.drawn_count)) {
@@ -1446,7 +1323,6 @@ static void cleanup(void)
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
         beam_exposure_report(&app.exposure);
-        beam_probe_report();
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
             report_queue(&view->workers);
@@ -1471,8 +1347,7 @@ static void cleanup(void)
     sg_shutdown();
     /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. A
        client whose content did not load did not start either. */
-    if (not_started || app.content_failed || (app.options.beam_probe && app.world_failed)
-        || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
+    if (not_started || app.content_failed || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
         exit(1);
     }
 }

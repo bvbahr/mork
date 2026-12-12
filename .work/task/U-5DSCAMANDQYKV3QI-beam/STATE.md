@@ -37,10 +37,26 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Hand the evidence and Harvest to the lead for review and finalize. All criteria met; the diagnostic is removed.
+Push the final review fixes and run branch CI, then hand the evidence and Harvest to the lead.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Final review fixes
+
+- `mise run check` passed (28 s), then `mise run test` passed (131 s unmeasured, 956 Rust passes,
+  11 skipped, 1,491 C unit checks on Linux and ASan). Rechecked after restoring pre-probe source capacity:
+  all stages passed but over time twice (69/66 s), then passed in 52 s. No limit changes.
+- [Software night shots and check lines](http://10.11.1.21:8765/_/s/sg6h4wn54o): all four `scripts/glow.sh`
+  runs passed, corner and side, zero darker, worst 0.000 levels. `glow-beam-own-coarse` seats no other
+  player and requires coarse-beamed pixels: 650/33,395 of 82,481/70,791 beamed. Watched coarse judged
+  650/33,395 of 82,535/70,787. Ordinary own and watched judged 81,861/49,750 and 81,849/49,744 beamed.
+- `core/src/replica.rs` exercises withdrawal with a box outstanding, release of a pinned chunk while away,
+  re-wield in the same voxel before delivery, and settlement only after a replacement. Two earlier slots in the
+  same chunk compete with the player's beam for both jobs; the player takes the first.
+- `tools/harness/src/trial/plan.rs` rejects nonpositive, fractional, text and null limits for either round KPI. Limits unchanged.
+- Removed the count runs, shader wrappers, counters, replay and duplicate pipelines. The ordinary shader's
+  walk and light text are unchanged; `beam-exposure` still measures listed and published counts by GPU frame.
+
 ### Criteria after the owner’s ruling, 2026-12-12
 
 - Measured first — met. The night-view probe below (0/1/7, two rounds) cost 3.3–3.6 ms terrain p99 for
@@ -59,7 +75,7 @@ Hand the evidence and Harvest to the lead for review and finalize. All criteria 
   beamed pixels, `glow-beam-own` 81,872/49,741, `glow-beam-coarse` 82,518/70,791 including 650/33,395
   coarse-beamed. Software rendering checks correctness only.
 - [x] CI — met. [49018610084](https://github.com/bvbahr/mork/actions/runs/49018610084) on ef328460 passed
-  linux, windows and windows-run (viewer 15.4/19.8 s, crowd 34.6/42.0 s). The final code matches that tip.
+  linux, windows and windows-run (viewer 15.4/19.8 s, crowd 34.6/42.0 s). This predates the final review fixes.
   Earlier [49016429751](https://github.com/bvbahr/mork/actions/runs/49016429751) on 0058ac6b passed Linux
   (check 39 s, 956 Rust passes, suite 123 s, scenarios; `mork-server::world viewer` 15.7 s against 19.8 s,
   main comparison 16.5 s). Windows rejected unused GL-only `COUNTER_BYTES`; `windows-run` was skipped.
@@ -774,10 +790,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   p99 for the own beam on the reference machine, and neither blocks of 8 nor a 12 m range save any of it, so the cost
   does not follow those two settings; where in the walk it goes is not measured. The beam's light without the walk
   costs about 0.7 ms.
-- [ ] perf: D-PSG42SGCEEZ762OS — even disabled, the probe adds 96 KiB of static shader source capacity
-  (six arrays grow by 16 KiB each) plus fixed probe state (25,360 bytes in the Linux build by `nm -S`), no
-  steady-state allocation or resize. Only the diagnostic creates the four 2,500-byte GPU counter buffers at init
-  and runs the atomics and readback. Its times cannot establish a saving.
+- [x] perf: removed the count probe, including its fixed state and extra 96 KiB of shader source capacity.
+  The diagnostic's timings cannot establish a saving.
 - [ ] learning: moving the coarse boundary to 8 m gave many more coarse fragments but no coarse walks in either
   count run. A coarse-distance setting alone does not demonstrate coverage of the two-side path.
 - [ ] learning: comparing replays of a single GPU frame holds poses and streaming fixed; separate visits do not.
@@ -897,3 +911,5 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 owner: accept-slower for many flashlights; limits for that scene to be proposed, then approved.
 - 2026-12-12 eight valid ordinary visits at f7192b1ca3, one incomplete deploy replaced; proposed 24/27 ms only for `frame-beams`, pending independent review and owner sheet.
 - 2026-12-12 owner: frame-beams limits 24/27 ms, three of four; revisit on change.
+- 2026-12-12 final review: discard withdrawn requests, prioritize the own beam, add own/coarse evidence,
+  retire the count probe and self-comparison, and refuse zero GPU limits.

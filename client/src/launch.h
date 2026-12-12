@@ -105,9 +105,6 @@ typedef struct Options {
        part's light on purpose, so that a test sees the check fail. */
     bool check_light;
     CheckDarken check_darken;
-    /* With --beam-probe the windowed client counts what its beams do (beam_probe.h): a diagnostic build
-       of the world's shaders, whose timings are no acceptance run's. */
-    bool beam_probe;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */

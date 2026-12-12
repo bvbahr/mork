@@ -191,7 +191,7 @@ typedef struct BeamUniforms {
    colours gathered into `tint` and `most`. The level is drawn unrounded, the sim's rounded down, so
    the picture is never darker where the walks agree; past the cone's angle it fades over BEAM_EDGE_COSINE
    to nothing. */
-#define BEAMS_GLSL_LIGHT(front, back)                                                                                  \
+#define BEAMS_GLSL_LIGHT                                                                                               \
     "const float BEAM_EDGE = " BEAM_EDGE_COSINE ";\n"                                                                  \
     /* Beam `i`'s level at `point`, relative to its frame, where its walk is clear; 0 elsewhere. */                   \
     "float beam_at(int i, vec3 point) {\n"                                                                             \
@@ -214,10 +214,8 @@ typedef struct BeamUniforms {
     "  float brightest = 0.0;\n"                                                                                       \
     "  for (int i = 0; i < beam_count.x; i++) {\n"                                                                     \
     "    precise vec3 frame = vec3(beam_frame[i].xyz);\n"                                                              \
-    front                                                                                                              \
     "    float level = beam_at(i, nudged - frame);\n"                                                                  \
     "    if (coarse) {\n"                                                                                              \
-    back                                                                                                               \
     "      level = max(level, beam_at(i, behind - frame));\n"                                                          \
     "    }\n"                                                                                                          \
     "    if (level > 0.0) {\n"                                                                                         \
@@ -249,7 +247,7 @@ bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed);
 /* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, then `after`,
    written into `out`, `capacity` bytes long. Null, after saying why on stderr, when the source does
    not fit. */
-const char *beams_shader(char *out, size_t capacity, const char *after, bool reference);
+const char *beams_shader(char *out, size_t capacity, const char *after);
 
 /* The beams whose box `camera` may see in a picture `aspect` times as wide as it is tall. */
 BeamUniforms beams_seen(const BeamLights *lights, const Camera *camera, float aspect);
