@@ -145,6 +145,24 @@ impl Laps {
         self.last = now;
     }
 
+    /// Ends the step `name` now and starts a new span from the same instant, so no gap falls
+    /// between the two.
+    #[must_use]
+    pub fn lap_and_continue(&mut self, name: &'static str) -> Self {
+        self.lap(name);
+        Self { started: self.last, last: self.last, steps: Vec::new() }
+    }
+
+    /// Whether this span started at the exact instant `other`'s last step ended.
+    pub fn continues(&self, other: &Self) -> bool {
+        self.started == other.last
+    }
+
+    /// The names of the steps lapped so far, in order.
+    pub fn step_names(&self) -> Vec<&'static str> {
+        self.steps.iter().map(|(step, _)| *step).collect()
+    }
+
     /// The span, from its start to the end of its last step.
     pub fn wall(&self) -> Wall {
         Wall(self.last - self.started)
@@ -292,9 +310,14 @@ mod tests {
     fn a_span_in_laps_is_the_sum_of_its_steps_each_named_under_it() {
         let mut laps = Laps::start();
         laps.lap("connect");
-        laps.lap("held");
+        let mut tail = laps.lap_and_continue("held");
+        assert!(tail.continues(&laps), "the continued span starts at the exact instant the last lap ended");
+        tail.lap("meshed");
         let steps: Duration = laps.steps.iter().map(|(_, took)| *took).sum();
         assert_eq!(laps.wall().0, steps);
+        assert_eq!(laps.wall().0 + tail.wall().0, tail.last - laps.started);
+        assert_eq!(laps.step_names(), ["connect", "held"]);
+        assert_eq!(tail.step_names(), ["meshed"]);
         let names: Vec<_> = laps.figures("join").into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["join", "join.connect", "join.held"]);
     }

@@ -5,7 +5,7 @@ created: 2026-12-12
 # B-XVMAIX377EDV64WF interest test reads chunks and columns followed torn
 
 ## Why
-TODO: the need or problem, and who has it.
+The interest test can read the new chunk count beside the old column count and fail a correct run.
 
 ## Notes
 - CI 48914800983 (linux) failed server/tests/interest.rs:130 a_chunk_let_go_is_followed_no_longer with (2, 9) for (2, 18): Stats::followed (server/src/stats.rs) stores chunks_followed then columns_followed as two Relaxed stores, and the test's wait_for settles on chunks == 2 alone, so it can read the new chunk count beside the old column count. Not touched by task/zombie-hunt; the job was re-run. Fix: wait on the whole pair, or publish the pair as one word.

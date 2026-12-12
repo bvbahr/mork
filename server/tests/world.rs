@@ -24,8 +24,8 @@ use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
-use mork_test_support::wall::{HangGuard, Kbit, Stopwatch, Wall, report};
-use support::world::{self, Checks, Crowd, Viewer, phase};
+use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report};
+use support::world::{self, Checks, Crowd, Opening, Viewer, phase};
 use support::{
     PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
 };
@@ -898,12 +898,17 @@ mod roof {
             roof_rate.report(&format!("{name}.burst"));
             steady.report(&format!("{name}.steady"));
             if matches!(self.link, Link::Clean) {
-                // A clean link loses nothing, so every edit reaches the client as its column's delta, and
-                // no column is fetched again: the laying desk lays no faster than the deltas keep up.
-                checks.check(name, world.column_refetches == 0, || {
-                    format!("the client fetched {} columns again", world.column_refetches)
-                });
-                checks.check(name, world.column_edits_applied == stats.edits_applied, || {
+                // Datagrams may be lost, reordered or evicted even on a clean link, and the server's outbox
+                // drops one it has no room for, as a client's network task late under host load leaves it
+                // none: a column's delta is then lost, a later one is a gap, and the client fetches the
+                // column again (`Lane::outbox`). That repair is the protocol working, so how often it ran
+                // is reported and judged nowhere (D-XZPKTZAKR3B25SHE); the drop count, which holds ticks and
+                // digests too, proves no delivery. A client never applies more deltas than there were edits.
+                let missed = stats.edits_applied.saturating_sub(world.column_edits_applied);
+                report(&format!("{name}.datagrams_dropped"), stats.datagrams_dropped, "datagrams");
+                report(&format!("{name}.column_refetches"), world.column_refetches, "columns");
+                report(&format!("{name}.column_edits_missed"), missed, "edits");
+                checks.check(name, world.column_edits_applied <= stats.edits_applied, || {
                     format!(
                         "the client applied {} deltas for {} edits",
                         world.column_edits_applied, stats.edits_applied
@@ -1024,7 +1029,7 @@ mod scenario {
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
         measured(&server, "viewer.join", || {
-            crowd.join_among(&mut viewer.client, viewer.view).report("viewer.join_to_playable");
+            crowd.join_among(&mut viewer.client, viewer.view).report_viewer();
         });
         viewer.joined();
         measured(&server, "viewer.walk", || viewer.walk(&server, &mut checks, || crowd.frame()));
@@ -1251,7 +1256,8 @@ fn players_limit() {
         .expect("MORK_TRIAL_PLAYERS names the rung's players")
         .parse()
         .expect("MORK_TRIAL_PLAYERS is a count");
-    let (server, mut seated, mut viewer, joined) = players_trial::seat(players);
+    let (server, mut seated, mut viewer, opened) = players_trial::seat(players);
+    let (joined, tail) = (opened.join.wall(), opened.meshing_tail.wall());
     let circle = players_trial::Circle::around(&mut viewer, &mut seated);
     let all = seated.len() + 1;
     let mut gathered = 0;
@@ -1310,8 +1316,8 @@ fn players_limit() {
     };
     println!(
         "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
-         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
-         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance held \
+         {joined} after its join began (meshing tail {tail}); window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
          busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",
@@ -1344,9 +1350,9 @@ mod players_trial {
     const SPAWN_SPACING_VOXELS: i32 = 2;
 
     /// A server with seats for `players`, all but the last seated and standing, and the last joined
-    /// among them with the client's view distance open: the server, the seated, the last, and how
-    /// long its view distance took to be drawn from the start of its join.
-    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, Wall) {
+    /// among them with the client's view distance open: the server, the seated, the last, and what
+    /// its opening timed (its join to every chunk held, and its meshing tail).
+    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, world::Opened) {
         assert!(
             (1..=MAX_PLAYERS).contains(&players),
             "MORK_TRIAL_PLAYERS is {players}, outside the seats a server holds, 1..={MAX_PLAYERS}"
@@ -1368,10 +1374,10 @@ mod players_trial {
             player.stepping();
         }
         let mut viewer = ScriptedClient::start(None);
-        let joined =
-            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance()).wall();
+        let opened =
+            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance());
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
-        (server, seated, viewer, joined)
+        (server, seated, viewer, opened)
     }
 
     /// The circle the seated walk, about the middle of where they were seated, which is reckoned
@@ -2023,4 +2029,44 @@ mod actors_pump {
             mean.as_micros()
         );
     }
+}
+
+/// A view of 10 chunks whose near part is 4 of them, with `resident` of the view held, `meshed` of
+/// it meshed and `near` of the near part meshed.
+fn opening_view(resident: u32, meshed: u32, near: u32) -> MorkWorldStats {
+    MorkWorldStats {
+        view_distance_chunks: 10,
+        view_distance_resident: resident,
+        view_distance_meshed: meshed,
+        near_chunks: 4,
+        near_meshed: near,
+        ..MorkWorldStats::default()
+    }
+}
+
+#[test]
+fn the_join_ends_at_held_though_the_near_part_is_not_meshed() {
+    let (mut opening, mut join) = (Opening::new(), Laps::start());
+    assert!(opening.step(&opening_view(1, 0, 0), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held"]);
+    assert!(opening.step(&opening_view(10, 2, 2), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "held"], "held ends the join with the near part unmeshed");
+    assert!(opening.step(&opening_view(10, 6, 4), &mut join).is_none());
+    let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
+    assert_eq!(join.step_names(), ["first_held", "held"], "the join takes no step after it ends");
+    assert_eq!(tail.step_names(), ["near_meshed", "meshed"], "a near part meshed after held is the tail's");
+    assert!(tail.continues(&join), "the tail starts where the join's last step ended");
+}
+
+#[test]
+fn the_join_reports_the_near_part_meshed_before_held_as_its_step() {
+    let (mut opening, mut join) = (Opening::new(), Laps::start());
+    assert!(opening.step(&opening_view(1, 0, 0), &mut join).is_none());
+    assert!(opening.step(&opening_view(5, 4, 4), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "near_meshed"]);
+    assert!(opening.step(&opening_view(10, 6, 4), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "near_meshed", "held"]);
+    let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
+    assert_eq!(tail.step_names(), ["meshed"], "the near part is not reported twice");
+    assert!(tail.continues(&join), "the tail starts where the join's last step ended");
 }

@@ -664,6 +664,7 @@ static void build_node(Walk *w, int value, int depth, uint64_t path)
 void ui_tree_build(UiTreeBuilder *builder, lua_State *L, int tree, const UiDevtools *devtools, UiDrawList *out)
 {
     builder->build++;
+    out->devtools_open = devtools->open;
     out->cmd_count = 0;
     out->text_used = 0;
     out->cut = UI_CUT_NONE;

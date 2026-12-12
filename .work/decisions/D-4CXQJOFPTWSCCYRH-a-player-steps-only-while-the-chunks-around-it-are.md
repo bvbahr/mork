@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-05
 read_if:
   - you change residency, the sim's reach or actor stepping
