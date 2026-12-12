@@ -1,14 +1,13 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
   - claude
 created: 2026-12-11
 success_criteria:
-  - The last stretch of the fog blends to the sky regardless of sky light, and cave fog's darkening holds nearer in
-  - Before and after horizon shots from the frame run's horizon view, and the owner's marked view, set side by side for the owner's look
+  - The last stretch of the fog blends to the sky where sky light reaches, continuously in the sky light, so the owner's marked edge stays softened; places no sky light reaches stay dark to the end, lit or not, and cave fog's darkening holds nearer in
+  - Before and after horizon shots from the frame run's horizon view, and the owner's marked view, set side by side for the owner's look; glow-cave-day's tunnel at the base share shows the lit walls still dark
   - The cost on the reference machine's terrain step stays inside its share, judged or argued from the shader change
   - Check and the suite pass
 ---
@@ -19,8 +18,8 @@ success_criteria:
 At the shipped fog, terrain the sky only partly reaches ends a few levels darker than the sky where the view ends, an edge the owner marked; the owner's call is to soften it.
 
 ## Scope
-In: the last stretch of fog blends to the sky's own colour whatever the place's sky light, in the terrain and actor shaders (SKY_GLSL's `fade`), the stretch a content tunable (`view.json`'s `fog.to_sky`); shots of the frame run's horizon view before and after on the reference machine, and the owner's marked crop.
-Out: cave fog's darkening nearer in (D-UHPLHWSKSBGO7K5L, kept); unlit places, black at any distance (D-DN5S2O3ILYK6OQWP); the fog's distances.
+In: the last stretch of fog blends to the sky's own colour where the place's sky light reaches, continuously in it (a place no sky light reaches stays dark to the end; the owner, 2026-12-12, lit-cave: narrow), in the terrain and actor shaders (SKY_GLSL's `fade`), the stretch a content tunable (`view.json`'s `fog.to_sky`); shots of the frame run's horizon view before and after on the reference machine, and the owner's marked crop.
+Out: cave fog's darkening nearer in (D-UHPLHWSKSBGO7K5L, kept); unlit places, black at any distance (D-DN5S2O3ILYK6OQWP); the fog's distances and curve (the floating crown, a backlog item).
 
 ## Context & constraints
 - D-UHPLHWSKSBGO7K5L: fog fades a lit place toward the sky by its sky light; fog is outside never-darker, so the light check is untouched.
@@ -35,11 +34,11 @@ The owner, on the terrain-cull sheet's fog-horizon question (2026-12-11): soften
 
 ### Notes
 - The owner's marked screen cap: drive-calls/2026-12-11-terrain-cull/owner-marked.png on the shelf (a tree crown and far slivers standing out from the fog); the sheet's horizon-before/after/changed shots beside it, 930 pixels changed in the frame run's horizon shot.
-- The sheet's option: let the last stretch of fog blend to the sky regardless of sky light. Cave fog's darkening stays as the owner picked it (darken) nearer in.
+- The sheet's first option let the last stretch of fog blend to the sky regardless of sky light; review 41's lit-cave call narrowed it to where sky light reaches. Cave fog's darkening stays as the owner picked it (darken) nearer in.
 
 
 ## Next
-Awaiting the owner's look: drive-calls/2026-12-11-fog-soften on the shelf (look: ship at 0.5, longer or shorter; crown: backlog or leave; lit-cave: narrow to sky-lit places or accept). Then the lead applies the stretch if changed, narrows the blend if asked (a unit of its own), files the crown item if asked, records the harvest and closes.
+Narrow the blend (owner, 2026-12-12, fog-soften sheet: lit-cave narrow): in SKY_GLSL's fade, the last-stretch turn to the sky's colour scales with the place's sky light, continuous down to none, so a lit place with no sky light stays dark to the end and the marked surface edge stays softened; keep fog.to_sky 0.5 in the base set (look: ship). Then retake the horizon and glow-cave-day tunnel shots on the reference machine at the base share (the lit walls stay dark; the marked edge stays softened), re-argue or re-measure the cost, check, suite, then harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -64,7 +63,7 @@ Awaiting the owner's look: drive-calls/2026-12-11-fog-soften on the shelf (look:
 - [x] decision: D-UHPLHWSKSBGO7K5L amended: over the fog's last stretch, a content share, the colour turns to the sky's whatever the sky light, and a lit place no sky light reaches turns toward the sky there too. → amended on this branch (the lead's review, S4)
 - [x] learning: L-5GIKIV5HAOJP4F54's observation is answered by this change → marked resolved on this branch; slice/night DESIGN's "Fog in caves" item updated with it
 - [ ] perf: fog's last stretch adds a subtract, a divide, a clamp and a mix per terrain and actor fragment, no read or `pow`; argued trivial, and one frame run each side on the reference machine keeps GPU, terrain and actors p99 in the base's bucket, means within 20 µs (Evidence). No gap.
-- [ ] backlog: the floating crown in the owner's marked view stands out by the fog's distance ramp, not by sky light; if the owner wants it softened too, that is the fog's curve or distances, another call
+- [x] backlog: the floating crown in the owner's marked view stands out by the fog's distance ramp, not by sky light; if the owner wants it softened too, that is the fog's curve or distances, another call
 
 ## Log
 - 2026-12-11 initialized
@@ -74,3 +73,6 @@ Awaiting the owner's look: drive-calls/2026-12-11-fog-soften on the shelf (look:
 - 2026-12-11 pi's review through the lead: no Must; the Shoulds and Nits fixed, the decision, the learning and slice/night's DESIGN amended
 - 2026-12-11 merged to main (branch CI 48838851125; check and the suite at the merge, 94 s of 151); held for the owner's look
 - 2026-12-11 glow-cave-day's tunnel at `to_sky` 0.05 and 0.5 on the reference machine, for review 41's call; litcave shots on the shelf
+- 2026-12-12 owner (2026-12-12, fog-soften sheet): look = ship: the far end stays softened at fog.to_sky 0.5
+- 2026-12-12 owner (2026-12-12, fog-soften sheet): crown = backlog: the floating crown is its own fog-curve call, filed as B-I3YO6HHX7WEN5N2P
+- 2026-12-12 owner (2026-12-12, fog-soften sheet): lit-cave = narrow: places no sky light reaches stay dark to the end; full far-end softening where sky light reaches, with a continuous transition; the shader's blend, this task's scope and criteria and the decision's consequences change, and the horizon and tunnel shots are retaken
