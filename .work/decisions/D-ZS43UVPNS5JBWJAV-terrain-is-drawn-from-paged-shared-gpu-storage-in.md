@@ -24,7 +24,7 @@ The chunk-light spike drew a streamed 16³ world with sky and block light on an 
 ## Why
 - Draw calls and buffer binds cost CPU on every driver, and the old GPUs we must run on are the ones that pay most; paging keeps uploads small and the draw count flat however many chunks load.
 - Camera-relative positions keep f32 exact in a horizontally unbounded world.
-- A shadow pass costs a second draw of the visible world (1.1 ms on rob1); one is affordable, several are not. The walk is the sim's own (the cone's voxel walk), so a beam never lights through a wall the sim sees, coarse terrain included, where a shadow map of the coarse meshes would shadow more than the voxels do. Amended 2026-12-12 on the owner's answer (beam-occlusion = walk-all) from "one shadow-casting flashlight, two draws". It is no budget exception: the walk's cost is still held to the terrain share, and the many-beam case that misses it is open (task/beam).
+- A shadow pass costs a second draw of the visible world (1.1 ms on rob1, measured for the whole view). The walk is the sim's own (the cone's voxel walk), so a beam never lights through a wall the sim sees, coarse terrain included, where a shadow map of the coarse meshes would shadow more than the voxels do. Amended 2026-12-12 on the owner's answer (beam-occlusion = walk-all) from "one shadow-casting flashlight, two draws". It is no budget exception: the walk's cost is still held to the terrain share, and the many-beam case that misses it is open (task/beam).
 
 ## Consequences
 - The page pool is freed by unloading (D-KFVSEX4SLQPSYIIH) and its size derived from the view distance (D-ZNEPML7YU2PGJMU4); a mesh that finds no free page is counted, and made again once pages are given back (`wake_out_of_pages`).

@@ -43,27 +43,47 @@ sees, and the first step only measures.
 
 ### Recommendation
 
-Count first (step 1), then build the exact cull (step 2) only if the counts show beams that attempt walks without
-contributing, and measure it. The mask stays an exploration; it is not a fallback.
+Count first (step 1), and let the counts say which of the two cull opportunities below is worth measuring; neither
+count proves a timing saving, which only a timed build of the cull can show. The mask stays an exploration; it is not
+a fallback.
 
 #### Step 1: count, diagnostic build only
 
-A probe build counts, and its timings are not acceptance timings (an atomic counter in the fragment shader costs
-time itself); the acceptance runs of the cull are taken on the build without it. In the eight-flashlight run
-(`frame-beams`) and the coarse one (`frame-beams-coarse`), every frame:
+A probe build (`--beam-probe`) counts, and its timings are not acceptance timings (an atomic counter in the fragment
+shader costs time itself); the acceptance runs of the cull are taken on the build without it. In the eight-flashlight
+run (`frame-beams`) and the coarse one (`frame-beams-coarse`), the two opportunities are counted independently, each
+frame:
 
-- the beams published, those `beams_seen` lists after its frustum test (`client/src/beams.c:100-113`), and those the
-  shader's own cone and range test then rejects at a fragment, so that the cone rejection beyond the existing frustum
-  test is measured, not assumed;
-- the distribution of beams per fragment, as a histogram: how many beams attempt a walk, and how many of those are
-  clear and contribute a positive level; terrain and actors apart;
-- coarse fragments' two evaluations (the front point and the displaced point) counted apart from fine fragments'
-  one;
-- all of the above split into the own beam and the others';
-- each frame's counts set beside its terrain time, so that the slow frames can be told from the fast ones.
+- **CPU opportunity:** the beams published, those `beams_seen` lists after its box and frustum test
+  (`client/src/beams.c:100-113`), and of those the ones a conservative cone and view test rejects beyond it: the
+  cone's bounding box (the soft edge's cosine, the reach and a voxel of margin, both coarse points inside it) outside
+  the frustum.
+- **Shader opportunity:** the attempted walks (a beam whose cone and range test passes, so that it walks) whose
+  pre-walk bound cannot raise any running maximum, in the proposed order: beams sorted by that bound, strongest
+  first, the running level, encoded strength and tint starting from what the carried lights already gave and
+  taking each earlier beam's actual result, a coarse fragment's bound the larger of its two points'. A skippable
+  walk is one whose bound is at most the running level, encoded strength and every tint channel. Sky and block light,
+  which the shaders add after the beams, are not in the running maxima, so the count is a lower bound of what the cull
+  could skip.
 
-The runs are the round's: interleaved, valid runs only (a failed gate excluded and reported), so that the counts of
-slow and fast runs can be compared. The result decides whether step 2 has anything to remove.
+Besides those, per fragment, for terrain (fine and coarse apart) and actors:
+
+- the distribution of unique beams per fragment (a beam counted once across a coarse fragment's two evaluations), as a
+  histogram of attempted walks, of clear walks with a positive level, and of skippable walks; and the same counted per
+  point evaluation (a coarse fragment evaluates two);
+- the own beam apart from the others: a histogram of the others' unique attempts and of the others' clear walks, the
+  own beam's attempts, clear walks and skippable walks as counters, and the others' attempts at the fragments where the
+  own beam also attempts, so that the combined own-plus-remote overlap is kept, not only the splits. The own beam is the
+  listed beam whose eye is within 2.5 m of the camera's, which in an eyes run is the player's own.
+
+Each frame's counts are read back four frames later, from the ring slot the GPU timer's result for that frame comes
+from, and tied to the frame by its number, so a result that is late, dropped or forgotten at a measurement-window
+reset is not mistaken for another frame's: the frames whose timing did not match are reported apart (unmatched), as are
+the last frames not read at the end. Matched frames are split by their terrain GPU time against the 7 ms share into
+slow and fast, so that the counts of slow frames can be set against the fast ones.
+
+The runs are the round's: interleaved, valid runs only (a failed gate excluded and reported). The counts decide which
+opportunity, if either, is worth building and timing as step 2.
 
 #### Step 2: the exact cull
 
