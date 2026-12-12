@@ -469,13 +469,15 @@ impl ScriptedClient {
         self.view().last_server_tick + AHEAD_TICKS.min(u64::from(self.view().input_lead_ticks))
     }
 
-    /// `walk`, unless an input for the next tick has been sent already.
-    pub fn walk_once_a_tick(&mut self, input: MoveInput) {
+    /// `walk`, unless an input for the next tick has been sent already; whether it sent one.
+    pub fn walk_once_a_tick(&mut self, input: MoveInput) -> bool {
         let tick = self.view().clock_tick + 1;
-        if tick > self.last_input_tick {
+        let due = tick > self.last_input_tick;
+        if due {
             self.last_input_tick = tick;
             self.send_input(tick, input);
         }
+        due
     }
 
     /// Tells the server what the player wants for `tick`; the input's sequence number.

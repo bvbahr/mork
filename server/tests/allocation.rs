@@ -130,11 +130,13 @@ fn hold_around_player(client: &mut ScriptedClient) {
 }
 
 /// Plays a tick as a client does: one input for each tick heard, walking ahead and turning, so that
-/// the player crosses into chunks the sim has yet to hold.
-fn keep_walking(client: &mut ScriptedClient) {
-    let heard = client.view().last_server_tick;
-    let yaw = u16::try_from(heard * 400 % 65536).expect("wrapped to a turn");
-    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false, descend: false });
+/// the player crosses into chunks the sim has yet to hold. `step` counts the inputs the walk has
+/// sent, and the turn follows it, not the tick's number: a host that overruns periods skips their
+/// numbers (D-ACRGUUGY43XFEXGW), which would turn the same walk another way each run and take it
+/// to columns the session was not sized for. Returns whether it sent an input.
+fn keep_walking(client: &mut ScriptedClient, step: u64) -> bool {
+    let yaw = u16::try_from(step * 400 % 65536).expect("wrapped to a turn");
+    client.walk_once_a_tick(MoveInput { forward: 127, strafe: 0, yaw, pitch: 0, jump: false, descend: false })
 }
 
 /// What a span of play showed: the least the network runtime held in it, and how far each player
@@ -173,8 +175,9 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
         }
     }
     let from: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
-    pump_ticks(clients, SPAN_TICKS, |client| {
-        keep_walking(client);
+    let mut steps = vec![0_u64; clients.len()];
+    pump_ticks(clients, SPAN_TICKS, |player, client| {
+        steps[player] += u64::from(keep_walking(client, steps[player]));
         floor = floor.min(group_live_bytes(Group::Network));
     });
     let walked = clients
@@ -225,14 +228,14 @@ fn warm_up_control(client: &mut ScriptedClient) {
 }
 
 /// Pumps the clients until each has heard `ticks` more of the server's ticks, doing `each` to every
-/// client before each of its pumps.
-fn pump_ticks(clients: &mut [ScriptedClient], ticks: u64, mut each: impl FnMut(&mut ScriptedClient)) {
+/// client, by its place among them, before each of its pumps.
+fn pump_ticks(clients: &mut [ScriptedClient], ticks: u64, mut each: impl FnMut(usize, &mut ScriptedClient)) {
     let until: Vec<u64> = clients.iter_mut().map(|client| client.view().last_server_tick + ticks).collect();
     let mut guard = HangGuard::start();
     loop {
         let mut heard = 0;
-        for (client, &until) in clients.iter_mut().zip(&until) {
-            each(client);
+        for (player, (client, &until)) in clients.iter_mut().zip(&until).enumerate() {
+            each(player, client);
             let view = client.view();
             assert_eq!(view.state, MorkConnState::Connected);
             heard += u64::from(view.last_server_tick >= until);
@@ -622,7 +625,9 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     let hunter = server.spawn_mob(hunter_kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
-    pump_ticks(&mut clients, WARM_UP_TICKS, |client| client.walk_once_a_tick(MoveInput::default()));
+    pump_ticks(&mut clients, WARM_UP_TICKS, |_, client| {
+        client.walk_once_a_tick(MoveInput::default());
+    });
     let warmed_up = play_span(&server, &mut clients, 1);
 
     let stats_before = server.stats();
@@ -777,7 +782,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let server = start_server(TICK_HZ, None);
     let mut stays = vec![join(&server)];
     let mut leaves = join(&server);
-    pump_ticks(&mut stays, WARM_UP_TICKS, |_| {});
+    pump_ticks(&mut stays, WARM_UP_TICKS, |_, _| {});
 
     let before = owned_threads_allocations();
     leaves.disconnect();
@@ -788,7 +793,7 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     let mut returns = join(&server);
     wait_for("the seat to be taken again", || server.stats(), |stats| stats.seats_taken == 2);
     walk_to(&mut returns, 1);
-    pump_ticks(&mut stays, SPAN_TICKS, |_| {});
+    pump_ticks(&mut stays, SPAN_TICKS, |_, _| {});
     let after = owned_threads_allocations();
 
     println!(

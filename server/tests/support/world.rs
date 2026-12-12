@@ -509,7 +509,9 @@ impl<'a> Crowd<'a> {
     /// Like `stand`, reporting its busiest-connection rate under `<name>.busiest`.
     pub fn stand_named(&mut self, ticks: u64, name: &str) {
         let (before, took) = (self.server.stats(), Stopwatch::start());
-        for_ticks(self.server, ticks, &mut self.players, |_, player| player.walk_once_a_tick(MoveInput::default()));
+        for_ticks(self.server, ticks, &mut self.players, |_, player| {
+            player.walk_once_a_tick(MoveInput::default());
+        });
         busiest(&before.connections, &self.server.stats().connections, took.wall()).report(&format!("{name}.busiest"));
     }
 

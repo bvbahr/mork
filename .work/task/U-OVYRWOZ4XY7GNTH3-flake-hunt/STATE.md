@@ -35,20 +35,33 @@ From task/suite-headroom's harvest (U-IXPNAXXWYP56L62F). Not a defect: a place t
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Open: the steady test's hunt stall under load (see Evidence, steady (B)), and the counted suite on deb19.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+Reproduced on gpc21 with 100 CPU spinners and `--test-threads 6`; logs in /scratch/agent1/mork/U-OVYRWOZ4XY7GNTH3-*.log.
+
+- world lossy ("no edit was lost"), not a defect. Edits go out as unreliable datagrams and a lost one always ends in a refetch, so `refetches == 0` after agreement only says the link's dice dropped none of the few packets the edits made. 150 runs of the old test: refetches min 2, mean about 11, never 0; CI hit it once. Fixed by making the scenario edit on until a loss and a differing digest are seen (HangGuard-bounded). No deterministic fail-without-fix test exists for a dice outcome.
+- link ("ticks went missing", left 40, right 43): the sim numbers a period it overran and does not run it (D-ACRGUUGY43XFEXGW), counted in `missed_ticks`. Under load the tick numbers run ahead of the datagrams sent: received 40 against 41 to 62 numbered, outbox drops 0, kernel UDP receive errors unchanged. The assertion now allows `span - missed_ticks <= heard <= span`.
+- `Shared::ticks()` read its two counters with two loads, so the pair could tear. A real defect, not the link's cause (the repro still failed with it fixed). Fixed with a mutex over the pair; `the_ticks_counted_and_the_highest_tick_are_read_together` fails on a torn read (left 0, right 9).
+- steady (A), `want` NoRoom at allocation.rs:111: the walk turned by the server's tick number, so skipped periods sent the same walk down another path, to more columns than the session holds. 6 of 6 loaded runs failed on it before; none of 9 does after the walk turns by the inputs it has sent.
+- steady (B), the 60 s "hunter sees c0" / "hunter arrives at last_seen" waits: NOT fixed. Under load the hunter mob stalls for good (`mobs_stalled` +1 a tick to 1793, perception `NotEvaluated`): the sim steps a mob only where `Residency::holds_around` its chunk holds, and the hunter, spawned 9 voxels east of c0, can land in a chunk next to c0's whose neighbours are not held. Where c0 stands depends on its walk, so the setup is not independent of host speed. Walking c0 to a place that puts the hunter in c0's own chunk removed the stall in an unloaded run but the hunter then never saw c0 (OutOfSight, not stalled), so that change was dropped.
+- doll (a): seen only as SLOW in the other worker's log, no failure text; not analysed.
+- dig "round 1 changed nothing" (b), clean link: `taken.edits_applied > before` fails when every build of a round is ignored or denied, builds being judged where the player stands (L-E6KBK27TNMYCECM4). A different mechanism from the lossy loss; not analysed further.
+- suite-targets viewer 21.9 s over 19.8 s (c), CI run 48979337212: world tests under load; passed on rerun.
+- Under the same load other tests failed too and were not analysed: walk's `the_same_inputs_take_every_seat_to_the_same_place` ("an input missed its tick or was sent too early"), `walk::two_clients_see_each_other_move_and_leave` (SIGTERM).
+- `env -u MORK_OUT mise run check` passes (48 s of 60).
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] learning: the sim numbers an overrun period without running it (D-ACRGUUGY43XFEXGW), so a test must not read a tick number or a difference of them as a count of ticks run, heard or sent; `stats.missed_ticks` bounds the gap.
+- [ ] learning: a test that asserts an outcome of the link conditioner's dice must keep playing until the outcome comes, bounded by a HangGuard; a fixed scenario only makes it likely.
+- [ ] backlog: the steady allocation test's hunt stalls under load (hunter in a chunk whose neighbours the sim does not hold): make the hunt setup independent of where the walk ended, then prove it with a loaded run at six threads.
+- [ ] backlog: `dig::..._on_a_lossy_link` (`refetches + digests_differing > 0`) and the roof lossy test assert a dice outcome as the world lossy test did; give them the edit-until-seen loop.
+- [ ] backlog: walk's `the_same_inputs_take_every_seat_to_the_same_place` ("an input missed its tick or was sent too early") and `two_clients_see_each_other_move_and_leave` fail under load; probably the same skipped-period family.
+- [ ] backlog: dig's "round 1 changed nothing" on a clean link: a round whose builds are all ignored or denied where the player stands.
+- [ ] backlog: doll's `a_watcher_derives_the_walkers_doll_...` failed once under load on gpc21; no cause named.
+- [ ] backlog: world's `viewer` suite target (19.8 s) was exceeded at 21.9 s in CI run 48979337212; the world tests are load sensitive.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 causes named for link, world lossy and steady (A); steady (B) open
