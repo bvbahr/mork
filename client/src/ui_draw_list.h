@@ -17,8 +17,8 @@ constexpr int UI_LIST_MAX_WINDOWS = 4;
 /* Text bytes per frame, and the most of it one title, label or line takes. */
 constexpr int UI_LIST_MAX_TEXT = 16 * 1024;
 constexpr int UI_LIST_MAX_TITLE = 64;
-/* A toggle keeps the full text (or missing id) after its bracketed key and space. */
-constexpr int UI_LIST_MAX_LABEL = (MORK_KEY_NAME_BYTES - 1) + 3 + (MORK_TEXT_BYTES - 1);
+/* A toggle keeps the key, tool words (or missing id) and translated template. */
+constexpr int UI_LIST_MAX_LABEL = (MORK_KEY_NAME_BYTES - 1) + 2 * (MORK_TEXT_BYTES - 1);
 constexpr int UI_LIST_MAX_LINE = 1024;
 /* The largest size or offset, in pixels, either way. */
 constexpr int UI_LIST_MAX_EXTENT = 4096;

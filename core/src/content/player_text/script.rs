@@ -1,5 +1,5 @@
-//! Collect the base script's translation lookups, including those on unvisited screens.
-//! Whether a value may be displayed is a Luau type check, not a property of its spelling.
+//! Keep the shipped script inside the Luau display types and collect even unvisited lookups.
+//! This catches mistakes in base content; it is not a policy for player-installed scripts.
 
 use super::validate_entry_key;
 use Token::{Code, Literal};
@@ -11,14 +11,24 @@ enum Token<'a> {
 }
 
 pub(super) fn check_script(script: &str, mut translated: impl FnMut(&str)) -> Result<(), &str> {
-    // Only the helper may read the host table. Match its binding and lookup together so a
-    // second access (even through an alias of `...`) cannot introduce an unchecked id.
-    let lookup = lex("local translations: types.Translations = ...
-                      local function words(id: string): Text return translations[id]")?;
+    // Check the whole conversion boundary, not just its casts: inserting prose before an
+    // existing assertion would otherwise give it the same brand as translated words.
+    let helpers = lex("local translations: types.Translations, patterns: types.Patterns = ...
+         local function words(id: string): Text
+             return translations[id] or (id :: unknown) :: Text
+         end
+         local function fill(pattern: Text, value: Text | number, other: Text?): Text
+             local parts = patterns[pattern]
+             if not parts or #parts ~= (if other then 3 else 2) then return pattern end
+             local line = parts[1] .. ((value :: unknown) :: string | number) .. parts[2]
+             if other then line ..= ((other :: unknown) :: string) .. parts[3] end
+             return (line :: unknown) :: Text
+         end")?;
+    let export = lex("local script: types.Script = {ui = ui} return script")?;
     let tokens = lex(script)?;
-    let mut rest = tokens.as_slice();
+    let mut rest = tokens.strip_suffix(export.as_slice()).ok_or("expected typed script export")?;
     loop {
-        if let Some(tail) = rest.strip_prefix(lookup.as_slice()) {
+        if let Some(tail) = rest.strip_prefix(helpers.as_slice()) {
             rest = tail;
             continue;
         }
@@ -29,7 +39,10 @@ pub(super) fn check_script(script: &str, mut translated: impl FnMut(&str)) -> Re
                 tail
             }
             [Code("words"), ..] => return Err("expected words(<literal text id>)"),
-            [Code("translations" | "..."), ..] => return Err("use words for translation lookups"),
+            [Code("translations" | "patterns" | "..."), ..] => return Err("use words and fill for UI text"),
+            [Code("any"), ..] => return Err("any disables display type checking"),
+            [Code(":"), Code(":"), ..] => return Err("only words and fill may assert types"),
+            [Code(".."), ..] => return Err("use a translated template and fill"),
             // The view model field tool.words is not a lookup.
             [Code("."), Code("words"), tail @ ..] | [_, tail @ ..] => tail,
             [] => break,
@@ -50,6 +63,11 @@ fn lex(mut source: &str) -> Result<Vec<Token<'_>>, &str> {
         source = source.trim_ascii_start();
         let Some(first) = source.chars().next() else { return Ok(tokens) };
         if let Some(comment) = source.strip_prefix("--") {
+            if let Some(mode) = comment.strip_prefix('!')
+                && matches!(mode.split_ascii_whitespace().next(), Some("nocheck" | "nonstrict"))
+            {
+                return Err("base UI requires strict type checking");
+            }
             source = match long_string(comment)? {
                 Some((_, rest)) => rest,
                 None => comment.split_once('\n').map_or("", |(_, rest)| rest),

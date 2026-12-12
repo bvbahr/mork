@@ -9,8 +9,10 @@
 -- words and display data from plain strings, including control ids.
 export type Text = {read _display: true}
 
--- The script's top-level argument (...). Show the id itself when there is no translation.
+-- The script's top-level arguments (...). Show the id itself when there is no translation.
+-- Patterns maps a translated template to the literal pieces between its {} slots.
 export type Translations = {read [string]: Text?}
+export type Patterns = {read [Text]: {read [number]: string}?}
 
 -- Where the visit stands: still joining, turned away by the server, ended for another reason, or
 -- in the world, where this screen shows nothing. On a server new to the player, they are asked

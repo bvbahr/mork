@@ -142,14 +142,38 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_script_keeps_the_display_type_boundary() {
+        let ui = ClientUi::load(&base()).expect("base UI");
+        let base = std::str::from_utf8(&ui.script).expect("Luau source");
+        check_script(base, |_| {}).expect("unmodified base");
+        for (original, replacement) in [
+            ("--!strict", "--!nocheck"),
+            ("--!strict", "--!nonstrict"),
+            ("local script: types.Script", "local script"),
+            ("return script", "return {ui = ui}"),
+            ("local TITLE =", "local TITLE: any ="),
+            ("local TITLE =", "local TITLE: Text = 'Joining' :: any\nlocal unused ="),
+            ("local TITLE =", "local unused = 'Joining' :: unknown\nlocal TITLE ="),
+            ("local TITLE =", "local unused = 'Joining' :: Text\nlocal TITLE ="),
+            ("parts[1] ..", "'Joining ' .."),
+            ("fill(TOOL_LABEL, tool.key, tool.words)", "'Enable ' .. tool.words"),
+        ] {
+            let changed = base.replacen(original, replacement, 1);
+            assert_ne!(changed, base, "stale fixture: {original}");
+            assert!(check_script(&changed, |_| {}).is_err(), "accepted {replacement}");
+        }
+    }
+
+    #[test]
     fn only_direct_literal_lookups_can_name_ui_text() {
+        let module = |body: &str| format!("{body}\nlocal script: types.Script = {{ui = ui}} return script");
         let script = r#"--[=[ words('not an id') ]] ]=]
             local private = "a new \"control\""
             local title = words( -- comment
                 [=[mork.ui:joining]=])
             local label = tool.words"#;
         let mut ids = Vec::new();
-        check_script(script, |id| ids.push(id.to_owned())).expect("literal lookup");
+        check_script(&module(script), |id| ids.push(id.to_owned())).expect("literal lookup");
         assert_eq!(ids, ["mork.ui:joining"]);
         for script in [
             "local w = words",
@@ -163,7 +187,7 @@ mod tests {
             "local title = `{words(title_id)}`",
             r"local title = words('mork.ui:\zjoining')",
         ] {
-            assert!(check_script(script, |_| {}).is_err(), "{script}");
+            assert!(check_script(&module(script), |_| {}).is_err(), "{script}");
         }
     }
 }

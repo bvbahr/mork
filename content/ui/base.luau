@@ -9,18 +9,17 @@ type Text = types.Text
 type ViewModel = types.ViewModel
 
 -- The host passes the selected language once. Show a missing translation by its id.
-local translations: types.Translations = ...
+local translations: types.Translations, patterns: types.Patterns = ...
 local function words(id: string): Text
     return translations[id] or (id :: unknown) :: Text
 end
 
--- Only unwrap display data for composition. A plain string cannot enter either helper.
-local function unwrap(value: Text | number): string | number
-    return (value :: unknown) :: string | number
-end
-
-local function withValue(prefix: Text, value: Text | number): Text
-    local line = unwrap(prefix) .. unwrap(value)
+-- The host splits at {} once. A missing translation has no parts: keep its id.
+local function fill(pattern: Text, value: Text | number, other: Text?): Text
+    local parts = patterns[pattern]
+    if not parts or #parts ~= (if other then 3 else 2) then return pattern end
+    local line = parts[1] .. ((value :: unknown) :: string | number) .. parts[2]
+    if other then line ..= ((other :: unknown) :: string) .. parts[3] end
     return (line :: unknown) :: Text
 end
 
@@ -61,6 +60,7 @@ local MIDDLE = {0.5, 0.5}
 -- The devtools panel, in the top right corner, out of the way of the world's middle and of the
 -- debug text down the left; under each tool the server does not let the player use, why not.
 local DEVTOOLS = words("mork.ui:devtools")
+local TOOL_LABEL = words("mork.ui:tool_label")
 local CORNER = {1, 0}
 local INSET = {-16, 16}
 local DENIALS: {[types.Denial]: Text} = {
@@ -109,9 +109,8 @@ end
 -- A tool's toggle, with its key beside its words, pressed off when the server does not let the
 -- player use it.
 local function toggle(tool: types.Tool): Node
-    local label = "[" .. unwrap(tool.key) .. "] " .. unwrap(tool.words)
     return {
-        tag = "toggle", id = tool.id, label = (label :: unknown) :: Text, on = tool.on,
+        tag = "toggle", id = tool.id, label = fill(TOOL_LABEL, tool.key, tool.words), on = tool.on,
         onClick = {verb = "tool", tool = tool.id}, disabled = not tool.usable,
     }
 end
@@ -133,15 +132,15 @@ local function ui(vm: ViewModel): types.Screen
             if vm.startReason then text(vm.startReason) else false,
             if vm.playerFolder then text(PLAYER_FOLDER) else false,
             if vm.playerFolder then text(vm.playerFolder) else false,
-            if vm.startResult then text(withValue(START_RESULT, vm.startResult)) else false,
+            if vm.startResult then text(fill(START_RESULT, vm.startResult)) else false,
             SPACE, QUIT_BUTTON,
         })
     end
     local server = text(vm.address)
     if vm.stage == "connecting" then
-        return window({{tag = "text", text = withValue(CONNECTING, vm.address)}})
+        return window({{tag = "text", text = fill(CONNECTING, vm.address)}})
     elseif vm.stage == "declined" then
-        return ended({text(withValue(DECLINED, vm.address)), if vm.reason then text(vm.reason) else false})
+        return ended({text(fill(DECLINED, vm.address)), if vm.reason then text(vm.reason) else false})
     elseif vm.stage == "failed" then
         return ended({text(FAILED)})
     elseif vm.stage == "trust" then
@@ -153,8 +152,8 @@ local function ui(vm: ViewModel): types.Screen
     elseif vm.stage == "changed" then
         return ended({
             server, text(CHANGED),
-            if vm.key then text(withValue(OFFERED, vm.key)) else false,
-            if vm.pinned then text(withValue(TRUSTED, vm.pinned)) else false,
+            if vm.key then text(fill(OFFERED, vm.key)) else false,
+            if vm.pinned then text(fill(TRUSTED, vm.pinned)) else false,
             text(CHANGED_ADVICE),
         }, button("known-server", KNOWN_SERVER, {verb = "known-server"}))
     elseif vm.stage == "untrusted" then

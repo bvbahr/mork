@@ -48,6 +48,7 @@ typedef struct UiScript {
     const char *interrupted_in;
     /* Registry references to the script's `ui` and to its view of the model at `view_revision`. */
     int translations;
+    int patterns;
     int ui;
     int view;
     uint64_t view_revision;

@@ -1285,6 +1285,9 @@ static void test_base_mod(void)
               && rig_frame(&CONNECTING) && holds(&rig_list, UI_DRAW_WINDOW, "Titel")
               && holds(&rig_list, UI_DRAW_TEXT, "mork.ui:connecting"),
           "the script shows the selected language and names a missing translation");
+    check(rig_start_with_text(base_bytecode, base_bytecode_bytes, "mork.ui:connecting\0<{}> verbinden\0")
+              && rig_frame(&CONNECTING) && holds(&rig_list, UI_DRAW_TEXT, "<127.0.0.1:4000> verbinden"),
+          "the translation places words on either side of the address");
     check(!rig_run("local t = ... t.x = 'changed' return {ui = function() return false end}", &CONNECTING)
               && strstr(ui_script_error(&rig), "readonly") != nullptr,
           "the translation table is read-only: %s", ui_script_error(&rig));

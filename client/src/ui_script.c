@@ -96,19 +96,47 @@ static bool run_protected(UiScript *script, const char *what, lua_CFunction func
 
 /* --- start ----------------------------------------------------------------------------------- */
 
+/* Split translations once, without giving scripts a string library. The template itself
+   indexes its parts, so a missing id needs no entry and inserted values are never parsed. */
+static void add_pattern(lua_State *L, const char *words)
+{
+    const char *part = words;
+    const char *slot = strstr(part, "{}");
+    if (slot == nullptr) {
+        return;
+    }
+    lua_newtable(L);
+    int index = 1;
+    do {
+        lua_pushlstring(L, part, (size_t)(slot - part));
+        lua_rawseti(L, -2, index++);
+        part = slot + 2;
+        slot = strstr(part, "{}");
+    } while (slot != nullptr);
+    lua_pushstring(L, part);
+    lua_rawseti(L, -2, index);
+    lua_setreadonly(L, -1, 1);
+    lua_rawsetfield(L, -2, words);
+}
+
 static int install_call(lua_State *L)
 {
     UiScript *script = lua_tolightuserdata(L, 1);
     luau_env_install(L, script->config.extra_globals);
     /* The script gets data, not a new global or a way to call out of the VM. */
-    lua_newtable(L);
+    lua_newtable(L); /* translations */
+    lua_newtable(L); /* patterns */
     const char *id = script->config.translations;
     while (*id != '\0') {
         const char *words = id + strlen(id) + 1;
         lua_pushstring(L, words);
-        lua_rawsetfield(L, -2, id);
+        lua_rawsetfield(L, -3, id);
+        add_pattern(L, words);
         id = words + strlen(words) + 1;
     }
+    lua_setreadonly(L, -1, 1);
+    script->patterns = lua_ref(L, -1);
+    lua_pop(L, 1);
     lua_setreadonly(L, -1, 1);
     script->translations = lua_ref(L, -1);
     script->config.translations = nullptr;
@@ -161,7 +189,9 @@ static int load_call(lua_State *L)
     }
     lua_getref(L, script->translations);
     lua_unref(L, script->translations);
-    lua_call(L, 1, 1);
+    lua_getref(L, script->patterns);
+    lua_unref(L, script->patterns);
+    lua_call(L, 2, 1);
     if (lua_type(L, -1) == LUA_TTABLE && lua_rawgetfield(L, -1, "ui") == LUA_TFUNCTION && lua_isLfunction(L, -1)) {
         script->ui = lua_ref(L, -1);
         call->defines_ui = true;

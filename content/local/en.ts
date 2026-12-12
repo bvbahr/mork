@@ -1,7 +1,7 @@
 import { keyed } from '../lib/pack.ts';
 import { ids } from '../packs.ts';
 
-// The base language. A prefix includes its space before the value the screen appends.
+// The base language. Each {} takes the next display value supplied by the screen.
 const knownServer = 'Known server';
 
 export default keyed(ids.ui, {
@@ -30,8 +30,8 @@ export default keyed(ids.ui, {
     "The game could not use its cache folder, where it keeps the content it plays. Make room or give the game the folder; the game's output says which folder, and why.",
 
   joining: 'Joining a server',
-  connecting: 'Connecting to ',
-  declined: 'Turned away by ',
+  connecting: 'Connecting to {}',
+  declined: 'Turned away by {}',
   failed: 'The connection to the server ended.',
   retry: 'Try again',
   quit: 'Quit',
@@ -40,8 +40,8 @@ export default keyed(ids.ui, {
   trust: 'Trust and join',
   leave: 'Leave',
   changed: "This server's key is not the one you trusted at its address. Another server may be posing as it, so the game did not join it.",
-  offered: 'Offered: ',
-  trusted: 'Trusted: ',
+  offered: 'Offered: {}',
+  trusted: 'Trusted: {}',
   known_server: knownServer,
   changed_advice: `If its operator told you the key changed, forget the key you trusted under ${knownServer}. The game then asks you about the new key.`,
   untrusted: "You did not trust this server's key, so the game did not join it.",
@@ -56,7 +56,8 @@ export default keyed(ids.ui, {
   cache_unusable: "The game could not use its cache folder to keep this server's content. Its output says which folder or file, and why; free some space or fix its permissions, then try again.",
   not_started: 'The game did not start',
   player_folder: 'Your folder, which keeps your key and the servers you trust:',
-  start_result: "The engine's code for it: ",
+  start_result: "The engine's code for it: {}",
+  tool_label: '[{}] {}',
   devtools: 'Devtools',
   flight: 'Flight',
   not_granted: 'This server does not grant it to you.',
