@@ -37,11 +37,40 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Check `MORK_BEAM_COST=pair` against the original walk in same-frame replay; time DEED EDDE on
-`frame-beams`, D ordinary, E paired read. Remove the trial switch and report feasibility to the owner.
+Return to the owner: no credible fit demonstrated with every light and both limits. In the latest four
+ordinary runs the third-lowest terrain/GPU p99s were 20.223/23.551 ms, gaps of 13.223/9.551 ms to the
+3-of-4 rule. Even free remote checks left terrain over in 3/4 of this split. This is not an impossibility
+proof. Choose a shared gameplay limit on lights switched on (measure before setting it, no per-view drops)
+or accept slower frames with both limits revisited. Neither is authorized here. Actual coarse-walk coverage
+and the missing near-meshed mark remain open.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Engineering round: exact paired read, reference machine, 2026-12-12
+
+Clean 9d84777ee3, 17:59:59–18:09:59 UTC, [logs](http://10.11.1.21:8765/_/s/hd3qy46yqb), same deploy,
+units and exposure keys as the split below. D ordinary, E `MORK_BEAM_COST=pair`, marked in E only. All
+valid, exit 0, no retries. Every deployment in both rounds held the lock exclusively. The separate
+[software replay](http://10.11.1.21:8765/_/s/kq4ikdz4gb) with `MORK_BEAM_IDENTITY=1` compared E against D:
+`glow-beam`, `glow-beam-own`, `glow-beam-coarse`, both viewpoints, original, four colours, eight and full
+capacity. 24 byte-identical pairs, all six originals zero darker; coarse-beamed 650 and 33,395 on the last set.
+
+| id | other CPU | terrain mean | terrain p99 | GPU p99 | all | terrain tail | GPU tail |
+|---|---:|---:|---:|---:|---|---|---|
+| 18D | 0.3% | 8813 | 20735 | 24063 | 31 0 183 1 81 1 5 13 1345 | 8:17 | 8:17 |
+| 19E | 0.5% | 7233 | 13951 | 16895 | 277 1 79 1 10 2 1526 0 0 | 6:19 | 0:1 6:18 |
+| 20E | 0.5% | 8158 | 22783 | 25599 | 32 0 162 0 111 64 390 987 0 | 7:18 | 7:18 |
+| 21D | 0.6% | 6645 | 14207 | 17151 | 248 0 88 2 13 1 1647 0 0 | 6:20 | 6:20 |
+| 22E | 0.3% | 8757 | 22271 | 25343 | 41 0 185 1 91 22 0 507 835 | 8:17 | 8:17 |
+| 23D | 0.3% | 8697 | 20223 | 23551 | 33 0 160 0 69 0 4 1 1413 | 8:17 | 8:17 |
+| 24D | 0.6% | 6999 | 11135 | 13951 | 259 1 72 0 25 1613 0 0 0 | 5:20 | 5:20 |
+| 25E | 0.4% | 9621 | 22015 | 24831 | 39 0 143 0 74 0 9 0 1287 | 8:16 | 8:16 |
+
+D terrain/GPU pass counts 0/4 and 1/4; E 0/4 both. Median p99s D 17.215/20.351 ms, E 22.143/25.087.
+Unequal exposure, not a measured penalty attributable to the read alone; even with eight listed in the terrain
+tail, E 22.015–22.271 vs D 20.223–20.735. No demonstrated saving. Removed trial and all cost switches;
+code identical to 4d351b44. [Final check](http://10.11.1.21:8765/_/s/un2xsyzyga) passed all stages in 51/60 s.
+
 ### Engineering round: separating costs, reference machine, 2026-12-12
 
 [Logs](http://10.11.1.21:8765/_/s/hd3qy46yqb), `mise run deploy U-5DSCAMANDQYKV3QI frame-beams`, clean
@@ -652,7 +681,10 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   terrain p99 from 15.999–20.223 to 6.591–6.956 ms across builds, leaving little room for real visibility.
   No exact replacement built or priced. The engineering round below separates candidate and baseline costs.
 - [ ] perf: split `frame-beams` with four valid runs each. Median terrain p99 3.359 ms without beams, 5.023
-  with candidates, 7.294 with own walk too, 21.887 with every walk; walk-all misses both budgets in 4/4.
+  with candidates, 7.294 with own walk too, 21.887 with every walk; walk-all misses both budgets in 4/4
+  in the split. Exact paired reads removed (0/4 both). No new saving; many-light gap returns to the owner.
+- [ ] learning: removing every remote wall test left terrain within budget 4/4 in one round but only 1/4
+  in another. No reliable allowance for lookup and fallback follows from an invalid picture or listed counts.
 - [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
   cases still fail both shares; the skip also lost the own-beam terrain pass. Coarse-walk cost and the earlier
   near-meshed misses remain open; no CPU cull built, no isolated selection or per-walk cost inferred.
@@ -744,3 +776,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 owner (beam-many sheet): engineer-first, one bounded measured round before any compromise
 - 2026-12-12 added deployment-only cost probes; zero beams after exposure recording, or force all or only remote walks clear.
 - 2026-12-12 removed the split probes after 16 valid runs and one gate miss; paired-read trial with unchanged replay reference.
+- 2026-12-12 paired read matched replay but failed both budgets; removed after eight valid runs. Engineering round complete, no change to gameplay or limits.

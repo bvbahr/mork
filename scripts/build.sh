@@ -63,11 +63,6 @@ case "$variant" in
         # sokol_app's X11 and GL come from the system, wherever pkg-config says its distro keeps them;
         # zig's own libc headers stay first, so the system's are searched last.
         window_cflags="-DSOKOL_GLCORE"
-        case ${MORK_BEAM_COST:-walk} in
-            pair) window_cflags+=" -DMORK_BEAM_COST_PAIR" ;;
-            walk) ;;
-            *) echo 'unknown beam cost probe' >&2; exit 2 ;;
-        esac
         # Diagnostic only: replay the glow checks' frames, never a shipping or timing build.
         if [ "${MORK_BEAM_IDENTITY:-0}" = 1 ]; then
             [ "$for_bundle" = no ] || { echo 'beam identity is not a bundle build' >&2; exit 2; }
