@@ -37,8 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Get passing CI on the Windows fix (one dispatch used; next dispatch with the lead). Resolve the isolated upload
-and maximum-load per-beam evidence gaps before finalize.
+Measure `frame-beam` and `frame-beams` with the temporary split, remove it and record CI on the Windows fix.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -803,6 +802,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
+- 2026-12-12 temporary diagnostic only: time box writes and copies; use the replay pipelines as forced-clear
+  controls at timer frame numbers 1 and 2 modulo 4, ordinary walk-all at 0 and 3. Not an acceptance build.
 - 2026-12-12 CI 49016429751 passed Linux, failed the Windows cross-build. Scoped the probe counter size to
   its GL users, verified by local Windows cross-build, check and suite. No second CI dispatch.
 - 2026-12-12 Local suite passed after a STATE edit during the first rebuild invalidated its checkout stamp;

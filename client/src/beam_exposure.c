@@ -29,6 +29,10 @@ static void record(ExposureTimes *times, BeamCounts beams, uint64_t ns)
 void beam_exposure_time(BeamExposure *window, const GpuTimes *times)
 {
     BeamCounts beams = window->pending[times->frame % GPU_TIMER_RING];
+    printf("beam-split %" PRIu64 " %u %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %d %d %d\n", times->frame,
+           beams.published, beams.listed, times->ns[GPU_SPAN_TERRAIN], times->ns[GPU_SPAN_ACTORS],
+           times->ns[GPU_SPAN_BOXES], times->timed[GPU_SPAN_TERRAIN], times->timed[GPU_SPAN_ACTORS],
+           times->timed[GPU_SPAN_BOXES]);
     if (times->timed[GPU_SPAN_TERRAIN]) {
         record(&window->terrain, beams, times->ns[GPU_SPAN_TERRAIN]);
     }
