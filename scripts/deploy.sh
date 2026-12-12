@@ -130,10 +130,6 @@ began=$(date +%s)
 # the bundle is made.
 [ -z "${MORK_MEASURE_LOCK:-}" ] || budget_lock_shared deploy "$MORK_MEASURE_LOCK"
 handed=$(mktemp)
-if [ "${MORK_BEAM_REMOTE_CLEAR:-0}" = 1 ] && [ "$run" != frame-beams ]; then
-    echo 'remote-clear is only for the frame-beams diagnostic' >&2
-    exit 2
-fi
 "$here/scripts/build.sh" linux --bundle "$handed"
 built=$(cat "$handed")
 bundle=$("$here/scripts/bundle.sh" "$built")

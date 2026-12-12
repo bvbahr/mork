@@ -46,10 +46,13 @@ with coarse from 8 m; the largest aggregate slow-group CPU rejection ratio is ab
 per-frame maximum. All terrain walks there were fine. Step 2 built the shader skip only.
 
 Walk-all restored: the skip failed both shares in every many-beam run and lost the own-beam terrain pass
-(3/4 to 0/4). Measure the optimistic saving from omitting remote traversal alone on `frame-beams`, retaining
-own occlusion, all candidate tests and lighting. Diagnostic only: a deliberately wrong picture. Get a scene
-that actually walks coarse faces before pricing the second walk. Investigate the earlier near-meshed misses;
-none recurred in the skip round. No merge until the miss is resolved and CI passes.
+(3/4 to 0/4). Remote-clear puts terrain just under 7 ms, not well over it but without substantial headroom:
+three of four runs leave only 44–89 µs even with free remote visibility. Stop before building an accelerator.
+Investigate candidate processing and the terrain baseline first. Revisit a certified accelerator only with a
+credible allowance for classification, lookup and ambiguous exact walks; independently review that design and
+obtain the owner's amendment of D-ZS43UVPNS5JBWJAV before building. Get a scene that actually walks coarse
+faces before pricing the second walk. Investigate the earlier near-meshed misses; none recurred in either
+round. No merge until the miss is resolved and CI passes.
 
 The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
 7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
@@ -61,12 +64,35 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-### Remote-clear cost probe
+### Remote-clear cost ceiling, reference machine, 2026-12-12
 
-For `frame-beams` deploys only: A ordinary, B built with `MORK_BEAM_REMOTE_CLEAR=1`, identified by the
-`beam-probe: remote-clear` line. The one-based listed index comes from matching the slot's actor to the
-player, zero for none. Terrain and actors short-circuit only the remote `beam_clear` call. No count probe,
-no replay. The deliberately invalid picture must never ship; remove the switch after measuring.
+`mise run deploy U-5DSCAMANDQYKV3QI frame-beams`, 16:40:21–16:51:09 UTC. Both arms clean 395ccaea2a:
+A ordinary walk-all, B built with `MORK_BEAM_REMOTE_CLEAR=1`. Verified the `beam-probe: remote-clear` marker
+only in B. The one-based list index matched the slot's actor to the player, zero for none. Terrain and actors
+short-circuited only the remote `beam_clear` call; own occlusion, candidate tests and lighting stayed. No count
+probe or replay. Deliberately wrong picture, switch removed after measurement; code back to 91089eb6.
+`mise run check` passed every stage after removal, 48 s of 60.
+
+Local ids in order; build-host scratch `U-5DSCAMANDQYKV3QI-clear-<id>/logs/`. All held the lock exclusively,
+near-meshed present, none excluded or retried. Unfiltered µs, p99 upper bucket. Published = listed throughout;
+all = frame counts at 0/0 through 8/8; tails = pair:count (8:18 means eighteen 8/8 samples), including the
+nearest-rank p99, none truncated.
+
+| id | exit | other CPU | terrain mean | terrain p99 | GPU p99 | all | terrain tail | GPU tail |
+|---|---:|---:|---:|---:|---:|---|---|---|
+| R1A | 0 | 0.3% | 7828 | 15999 | 18943 | 39 0 265 2 57 2 24 18 1373 | 8:18 | 8:18 |
+| R2B | 0 | 0.6% | 4800 | 6911 | 9727 | 35 0 213 1 70 0 16 61 2023 | 8:25 | 8:25 |
+| R3B | 0 | 0.5% | 4683 | 6956 | 9727 | 247 0 136 27 1382 736 0 0 0 | 5:26 | 5:26 |
+| R4A | 0 | 0.3% | 8957 | 17663 | 20479 | 267 1 84 1 14 2 2 1271 0 | 7:17 | 7:17 |
+| R5B | 0 | 0.4% | 4841 | 6911 | 9727 | 42 0 237 1 97 2 6 1 2079 | 8:25 | 8:25 |
+| R6A | 0 | 0.3% | 8528 | 20223 | 23039 | 218 1 97 4 3 10 346 3 1026 | 8:18 | 8:18 |
+| R7A | 0 | 0.7% | 7023 | 16639 | 19455 | 29 0 237 1 95 38 1 1515 0 | 7:20 | 7:20 |
+| R8B | 0 | 0.5% | 4562 | 6591 | 9471 | 33 0 224 0 84 1 3 22 2162 | 8:26 | 8:26 |
+
+B would sit within 7 ms terrain in 4/4 and 14 ms GPU in 4/4. Not acceptance evidence. The terrain margin is
+89, 44, 89 and 409 µs respectively. Even restricting the description to eight-listed tails, the arms are far
+apart, but listing is not overlap and visits differ. This is an optimistic comparison, not a mathematical
+lower bound or a measurement of how many exact fallback walks could fit.
 
 ### Walk-all restored, 2026-12-12
 
@@ -604,6 +630,9 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   count run. A coarse-distance setting alone does not demonstrate coverage of the two-side path.
 - [ ] learning: comparing replays of a single GPU frame holds poses and streaming fixed; separate visits do not.
   For timings, compare ordinary published/listed distributions and both tails; publication does not prove a walk.
+- [ ] perf: interleaved remote-clear with ordinary walk-all on `frame-beams`; removing remote walks cut
+  terrain p99 from 15.999–20.223 to 6.591–6.956 ms across builds, leaving little room for real visibility.
+  No exact replacement built or priced. Many-beam cost remains open, including candidate and baseline costs.
 - [ ] perf: timed the shader skip against walk-all, with bounded exposure recording on both. Both many-beam
   cases still fail both shares; the skip also lost the own-beam terrain pass. Coarse-walk cost and the earlier
   near-meshed misses remain open; no CPU cull built, no isolated selection or per-walk cost inferred.
@@ -691,3 +720,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 owner: coarse-look keep-48 (beam-coarse/beam-coarse.ask.json).
 - 2026-12-12 ordinary comparison: all 24 valid; skip fails both many-beam shares and own terrain.
 - 2026-12-12 restored walk-all, dropping the selector and its Rust model, retaining exposure and same-frame fixtures.
+- 2026-12-12 measured remote-clear on 395ccaea2a, eight valid diagnostics; removed the invalid variant.
