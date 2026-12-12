@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -37,7 +38,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Independent review of the [many-flashlight proposal](http://10.11.1.21:8765/_/s/q5raqernnc), then the lead's owner sheet. Keep walk-all and the current limits pending approval.
+Awaiting the owner: the scene's own limits (sheet /opt/coding/share/mork/beam-limits/beam-limits.ask.json; proposal 24/27 ms astra-reviewed) and when to revisit them. On approval: amend D-CBCY4M2MH23FPM7A, add the frame-beams round to tools/harness/trials.json (Plan::parse must accept rounds), reference it from DESIGN.md.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
