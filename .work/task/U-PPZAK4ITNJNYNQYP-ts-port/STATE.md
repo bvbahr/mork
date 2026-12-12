@@ -31,7 +31,7 @@ TODO: what is already true, what must stay true, resources available.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Run `mise run check` and the suite, take the timings, list main's content edits and the durable records.
+Handed back to the lead: CI on linux and windows, then the merge with main's two content edits (glow-cave-day, test-nightfall) carried into TypeScript.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +43,22 @@ Run `mise run check` and the suite, take the timings, list main's content edits 
   (43 folders, 688 files, markers included). The tracer ported 7 sets before the base, so the same was run against
   1e56471e, the slice's last all-Jsonnet commit (`mork-content content/sets <root>` from its own worktree, 43
   sets): `diff -r` against the tip is empty too.
+- Final comparison at the last commit: `cargo run -q -p mork-content -- /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-tip2`
+  compiled 43 sets; `diff -r` against the base root is empty.
+- Timings (criterion 6), host load average 40 to 43 throughout (the build host is always loaded), five runs each,
+  script `/scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-timings.sh`. Cold build is `cargo clean -p mork-content` then
+  `cargo build -p mork-content` (dependencies stay built); cold compile is the built binary into an empty root.
+  Build, seconds: base 2.75 3.08 2.38 2.18 2.03, median 2.38; tip 2.28 1.58 1.91 1.91 1.85, median 1.91.
+  Compile, seconds: base 1.77 1.85 1.53 1.55 1.65, median 1.65; tip 1.40 1.39 1.40 1.57 1.63, median 1.40.
+  A cold build of mork-content with its dependencies took 59 s at base on this load, the Jsonnet crates among them.
+- `env -u MORK_OUT mise run check`: every step passed; the run overran its 60 s budget (97 s) at load 40 or more.
+  Steps: rust format 2 s, clippy 8 s, clippy for the client's library 14 s, c analysis 20 s, shell analysis 49 s,
+  actionlint 0 s, wall check 2 s, content typecheck 0 s, impure content refused 0 s, javascript typecheck 2 s.
+- `mise run test`: the second run failed one test, the roof flake under load (898 run, 897 passed:
+  `mork-server::world roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_removing_it_lights_it_again`,
+  "the client fetched 20 columns again" and "applied 6350 deltas for 8193 edits"); the next run passed, 898 of 898.
+  The first run died in measurement glue ("another build ran since; build again"), a stale build stamp from the
+  concurrent runs, and passed after a rerun.
 - Fixtures typecheck (criterion 4). `tools/fixtures/tsconfig.json` extends the content config and lists the four
   `.mjs` files; `scripts/check.sh#check_js` runs `tsc -p tools/fixtures` beside the evaluator's. The annotations change
   no behavior: `scripts/fixtures.sh` run at the base worktree and at the tip printed "183 low-level, 300
