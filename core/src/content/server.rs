@@ -699,7 +699,9 @@ mod tests {
         };
         assert!(with("column_digests_per_tick", MAX_DIGESTS_PER_TICK) && !with("column_digests_per_tick", 0));
         assert!(!with("column_digests_per_tick", MAX_DIGESTS_PER_TICK + 1));
-        assert!(with("desk_requests_per_tick", 1) && !with("desk_requests_per_tick", 0));
+        // The test world's spawn weighs 2, which the cap must hold.
+        assert!(with("desk_requests_per_tick", 2) && !with("desk_requests_per_tick", 1));
+        assert!(!with("desk_requests_per_tick", 0));
         assert!(!with("desk_requests_per_tick", MAX_QUEUE_DEPTH + 1));
         // The test world's cap is 4: a spawn weighs at least one edit and at most the cap.
         assert!(with("desk_spawn_weight", 1) && with("desk_spawn_weight", 4));

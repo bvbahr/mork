@@ -426,9 +426,9 @@ mod tests {
         let desk = Desk::new(8);
         let ids = desk.enqueue_batch_for_test(&[a_spawn(), a_read(), a_spawn(), a_read(), a_read()]);
         let weights = Weights { spawn: 4 };
-        assert_eq!(serve_batch(&desk, 10, weights), [true, false, true], "4 + 1 + 4 fit 10, one more would not");
+        assert_eq!(serve_batch(&desk, 9, weights), [true, false, true], "4 + 1 + 4 fit 9, one more would not");
         assert_eq!(queued(&desk), 2);
-        assert_eq!(serve_batch(&desk, 10, weights), [false, false], "the rest weighs two");
+        assert_eq!(serve_batch(&desk, 9, weights), [false, false], "the rest weighs two");
         assert_eq!(desk.take_replies_for_test(&ids).len(), 5);
     }
 
