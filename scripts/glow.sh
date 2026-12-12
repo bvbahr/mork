@@ -16,7 +16,7 @@ case "${1:-}" in
 esac
 frames_check=1
 # A player stands where it spawns, under the open sky: in the cave sets the watched player walks forward into
-# a tunnel until the rock stops it (content/sets/glow-cave.jsonnet).
+# a tunnel until the rock stops it (content/sets/glow-cave.content.ts).
 case "$1" in
     glow-cave | glow-cave-unlit | glow-cave-day) frames_seats=("--hold forward --pace 0.3") ;;
     glow-hand) frames_seats=("--hand 1") ;;

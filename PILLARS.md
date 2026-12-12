@@ -18,7 +18,7 @@ fact copied out of its enforcing file is wrong the day that file changes.
 A number a designer or a modder might want different is content; the code that uses it is a
 mechanism. Then a new entry that selects an existing mechanism needs no code edit, and changing a
 value needs no rebuild. The content types and their bounds are in `core/src/content/`; the files
-are Jsonnet under `content/`, compiled to the JSON both peers read (`tools/content`).
+are TypeScript under `content/`, evaluated and compiled to the JSON both peers read (`tools/content`).
 
 Code owns what content cannot be allowed to say: what makes the state impossible, the wire format,
 memory safety. It states those bounds and checks content against them at load. Content that is
@@ -86,7 +86,8 @@ clone that enables the hook (`.githooks/pre-commit`, whose header says how). It 
 enforced where it runs, because a check that is slow gets skipped.
 
 What each language is held to is configured, not described: Rust in `Cargo.toml` and
-`clippy.toml`, C in `scripts/lint-c.sh` and the lists under `client/`, shell in
+`clippy.toml`, TypeScript content in `content/tsconfig.json` and the JavaScript that remains (the
+evaluator, `tools/fixtures`) type-checked in `scripts/check.sh`, so that no JavaScript goes unchecked, C in `scripts/lint-c.sh` and the lists under `client/`, shell in
 `scripts/lint-shell.sh` (one shell, bash, failing on a failed pipeline head; git's recorded mode
 tells a script from a library, so a lost exec bit fails the check rather than skip the lint), CI by
 the tools `mise-tasks/check` runs. Memory safety is the reason `unsafe` and the C banned-function list exist:

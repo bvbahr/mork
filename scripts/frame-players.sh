@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The eight players' frame, two parts of the measured scenarios (scenarios.sh), `frame-players.sh <players|eyes>`
 # (and `beam`, `beam-glow`, below, which are no part of them):
-# the server's eight seats taken on content/sets/players.libsonnet's roof, seven by headless players each moving its
+# the server's eight seats taken on content/sets/players.ts's roof, seven by headless players each moving its
 # own way, walking, stepping sideways, backing away, jumping or building, and the eighth by the windowed client.
 # Each reads the frame over a whole visit of the standing frame's ticks: `players` from the frame-players set's one
 # viewpoint, which frames all eight dolls, the windowed client's own drawn whole as a camera path draws it; `eyes`

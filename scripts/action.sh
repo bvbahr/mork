@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Action evidence, not a gameplay or budget scenario: three headless players join in turn, so that they take the
-# seats content/sets/action.jsonnet frames; the outer two break and place at the ground ahead of them, the middle one
+# seats content/sets/action.content.ts frames; the outer two break and place at the ground ahead of them, the middle one
 # stands by; a windowed client, the fourth player, flies the set's viewpoints and shoots their dolls striking, as the
 # server tells it each player's last build.
 set -euo pipefail

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-/// The compiled folder of the set `content/sets/<set>.jsonnet`.
+/// The compiled folder of the set `content/sets/<set>.content.ts`.
 #[must_use]
 pub fn compiled(set: &str) -> PathBuf {
     let out =
