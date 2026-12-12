@@ -71,3 +71,4 @@ criteria say "wielded" and "carried light" (owner, 2026-12-10, night sheet; D-WB
 - 2026-12-10 owner, eyeball-main sheet (2026-12-10): night-look tune, glowstick tune: 'the pitch blackness is a bit too janky with a light source eg glow stick' (shot owner-glowstick-2047.png on the sheet's folder); task/night-tune (U-C6Q227MPER5U6YTO)
 - 2026-12-10 task/night-tune: unlit-black revised (look D): black only where neither sky light nor a light source reaches, sky light that reaches at least the night's floor of 2 (D-XYRAJCMSOPZD7246); the shader blend shipped over the corner grid (D-POPK6KKQKG2YHS3Z)
 - 2026-12-10 task/night-tune closed, its harvest recorded
+- 2026-12-12 drive: every child task closed (beam last, 2026-12-12); finalize goes to a coder: retarget the DESIGN cites, verify, harvest
