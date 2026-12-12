@@ -170,8 +170,8 @@ No test adds a server.
   - it measures perception's cost with every player lit by the sky;
   - it is the daylight control: the hunter closes on the nearest player by sky light alone, with every hand emptied, as the test set's spawn kit starts each player wielding a glowstick.
 - **Eight players for the measurement.** The measured run seats seven crowd players until the viewer joins, after the `desk` phase.
-  - An eighth light player joins after `stand` and leaves after `hunt`, so `build`, `walk`, `desk` and the viewer's joins run as they did.
-  - Between its join and its leave, two phases run on the same eight players with empty hands: `stand8`, the baseline with no hunter, and `hunt`.
+  - The hunt is the scenario's last phase, on a crowd of its own: after the viewer's phases the viewer and the seven walkers leave, and eight fresh players join near the spawn and gather, so that every earlier phase keeps its setup. The walkers cannot be gathered for a sight shorter than their spread.
+  - Two phases run on those eight players with empty hands: `stand8`, the baseline with no hunter, and `hunt`.
 - **Darkness** joins `night.rs`'s `every_client_sees_the_glowstick_wielded` as phases after its own checks.
   - That test already sets up what the hunt needs: one server on the nightfall set, a watcher and a carrier who both wield the spawn kit's glowstick, the carriers' light slots, the figures' actor light, and a lamp placed by the desk.
   - Its constraints are met, not avoided:

@@ -239,6 +239,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
     assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0 }));
     let zombie_id = base.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1 numbered");
+    assert_eq!(base.actors().hunting_kind(), Ok(zombie_id));
     assert_eq!(
         base.actors().sight_table().of(zombie_id),
         base.actors().sight_ranges("mork.bestiary:zombie_1").as_ref()
@@ -252,4 +253,24 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(hunter.habitus.walk_speed, 2.0);
     assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
     assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0 }));
+    assert_eq!(test.actors().hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
+}
+
+#[test]
+fn a_content_without_one_hunting_kind_names_the_kinds_that_hunt() {
+    let test = test_shared();
+    let hunter = test.actors().kinds["mork.test:hunter"].clone();
+
+    let mut none = test.actors().clone();
+    none.kinds.values_mut().for_each(|kind| kind.hunt = None);
+    assert_eq!(none.hunting_kind(), Err(vec![]));
+
+    let mut two = test.actors().clone();
+    let other = two.kinds.keys().find(|key| key.as_str() != "mork.test:hunter").expect("another kind").clone();
+    let other_kind = two.kinds.get_mut(&other).expect("the other kind");
+    other_kind.sight = hunter.sight;
+    other_kind.hunt = hunter.hunt;
+    let mut named = vec!["mork.test:hunter", other.as_str()];
+    named.sort_unstable();
+    assert_eq!(two.hunting_kind(), Err(named));
 }
