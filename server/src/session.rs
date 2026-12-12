@@ -37,10 +37,9 @@ enum Joined {
 /// A connection that has not said hello and taken the announcement within `content_patience_ms`
 /// of its arrival is let go, as one whose content stage ran out of it is: a peer that keeps a
 /// connection alive and says nothing, or reads nothing, holds no place for longer.
-pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight) {
+pub(crate) async fn serve_session(pending: Pending, in_flight: InFlight, hello_by: Instant) {
     let shared = in_flight.0.clone();
     let patience_ms = shared.options.content.content_patience_ms;
-    let hello_by = Instant::now() + Duration::from_millis(u64::from(patience_ms));
     let Ok(established) = timeout_at(hello_by, pending.establish()).await else {
         (shared.options.log)(format_args!(
             "a connection let go: no control stream within content_patience_ms, {patience_ms} ms"

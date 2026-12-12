@@ -67,6 +67,7 @@ const UNKNOWN: u8 = u8::MAX;
 static NAMES: OnceLock<GroupNames> = OnceLock::new();
 static GROUP_ALLOCATIONS: [AtomicU64; GROUPS] = [const { AtomicU64::new(0) }; GROUPS];
 static GROUP_LIVE_BYTES: [AtomicI64; GROUPS] = [const { AtomicI64::new(0) }; GROUPS];
+static GROUP_PEAK_BYTES: [AtomicI64; GROUPS] = [const { AtomicI64::new(0) }; GROUPS];
 
 thread_local! {
     /// Allocations made by this thread. A `const` cell with no destructor, so reading it never
@@ -122,12 +123,19 @@ fn group_of_this_thread() -> usize {
 
 fn count_allocation(bytes: usize) {
     mork_heap::count_allocation(bytes);
+    record_allocation(signed(bytes));
+}
+
+/// Count a successful realloc as one change, not a dip followed by a rise: the latter
+/// could hide a concurrent allocation at the peak.
+fn record_allocation(delta: i64) {
     let group = group_of_this_thread();
     GROUP_ALLOCATIONS[group].fetch_add(1, Relaxed);
-    GROUP_LIVE_BYTES[group].fetch_add(signed(bytes), Relaxed);
+    let now = GROUP_LIVE_BYTES[group].fetch_add(delta, Relaxed) + delta;
+    GROUP_PEAK_BYTES[group].fetch_max(now, Relaxed);
     // A thread being torn down has no counter left; its allocations still count in the process's.
     let _ = THREAD_ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
-    let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() + signed(bytes)));
+    let _ = THREAD_LIVE_BYTES.try_with(|live| live.set(live.get() + delta));
 }
 
 fn count_free(bytes: usize) {
@@ -168,8 +176,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
         // SAFETY: the caller's contract is `System`'s.
         let moved = unsafe { System.realloc(at, layout, new_size) };
         if !moved.is_null() {
-            count_free(layout.size());
-            count_allocation(new_size);
+            mork_heap::count_free(layout.size());
+            mork_heap::count_allocation(new_size);
+            record_allocation(signed(new_size) - signed(layout.size()));
         }
         moved
     }
@@ -214,6 +223,12 @@ pub fn thread_live_bytes() -> i64 {
 /// Allocations the threads of `group` have made since the groups were named.
 pub fn group_allocations(group: Group) -> u64 {
     GROUP_ALLOCATIONS[group as usize].load(Relaxed)
+}
+
+/// High water of `group_live_bytes` since naming. Like the live count this charges a free to
+/// the thread doing it, not to the original allocator. Compare in an isolated test process.
+pub fn group_peak_bytes(group: Group) -> i64 {
+    GROUP_PEAK_BYTES[group as usize].load(Relaxed)
 }
 
 /// The bytes the threads of `group` have allocated less those they have freed.

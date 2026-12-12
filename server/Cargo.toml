@@ -13,6 +13,8 @@ bytes = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
 
 [dev-dependencies]
+# Exercise arrival deadlines under a paused clock, without waiting out a content patience.
+tokio = { version = "1", features = ["test-util"] }
 # The clients that misbehave, which the scenarios hold the server against.
 mork-core = { path = "../core", features = ["test-hooks"] }
 # The scenario tests drive the client's core through the same calls the C client makes, and read
