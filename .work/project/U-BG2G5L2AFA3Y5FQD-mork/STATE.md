@@ -443,3 +443,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: review 44's records merged; its two owner calls sheeted (drive-calls/review-44.ask.json)
 - 2026-12-12 drive: task/zombie-basefix merged (24adcc54), CI 48933341440; merge 1 of 3 since review 44; B-ZNKX dropped, done by it
 - 2026-12-12 drive: zombie-hunt's measured run failed world.tick (hunt p99 13.4 ms, desk p95 27 ms); sent to a coder
+- 2026-12-12 drive: ts-content counted 155 s of 151 after its strip fix; task/suite-headroom started to cut 20 test-seconds from main's tests
