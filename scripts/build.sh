@@ -63,7 +63,7 @@ case "$variant" in
         ldflags="-lpthread -ldl -lm -lunwind"
         # sokol_app's X11 and GL come from the system, wherever pkg-config says its distro keeps them;
         # zig's own libc headers stay first, so the system's are searched last.
-        window_cflags="-DSOKOL_GLCORE -DMORK_BEAM_IDENTITY"
+        window_cflags="-DSOKOL_GLCORE"
         # Diagnostic only: replay the glow checks' frames, never a shipping or timing build.
         if [ "${MORK_BEAM_IDENTITY:-0}" = 1 ]; then
             [ "$for_bundle" = no ] || { echo 'beam identity is not a bundle build' >&2; exit 2; }

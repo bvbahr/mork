@@ -830,7 +830,7 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
         [GPU_SPAN_TERRAIN] = MorkTiming_GpuTerrain,
     };
-    for (int span = 0; span < GPU_SPAN_BOXES; span++) {
+    for (int span = 0; span < GPU_SPANS; span++) {
         if (gpu->timed[span]) {
             report_timing(core, TIMINGS[span], gpu->ns[span]);
         }
@@ -1295,7 +1295,6 @@ static void frame(void)
        out its first frame's interval, which runs from a frame outside it. */
     bool opened = measure_frame_begin(&app.measure, core, start);
     if (opened) {
-        printf("beam-split start after %" PRIu64 " (diagnostic, invalid pictures)\n", gpu_timer_frame());
         memset(&app.exposure, 0, sizeof app.exposure);
         beam_probe_restart();
     }
@@ -1394,20 +1393,7 @@ static void frame(void)
         BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
         app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
         beam_probe_note(&app.beams, &app.camera, aspect, &beams, view->player_actor);
-#ifdef MORK_BEAM_IDENTITY
-        sg_pipeline terrain = app.terrain.pipeline;
-        sg_pipeline actors = app.actors.renderer.actor_pipeline;
-        uint64_t phase = gpu_timer_frame() % 4;
-        if (phase == 1 || phase == 2) {
-            app.terrain.pipeline = app.terrain.reference;
-            app.actors.renderer.actor_pipeline = app.actors.renderer.reference;
-        }
-#endif
         draw_world(view, &beams);
-#ifdef MORK_BEAM_IDENTITY
-        app.terrain.pipeline = terrain;
-        app.actors.renderer.actor_pipeline = actors;
-#endif
     }
     draw_text(view, start);
     if (sees_from_eyes() && playing(view)) {

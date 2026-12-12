@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Measure `frame-beam` and `frame-beams` with the temporary split, remove it and record CI on the Windows fix.
+Hand the evidence and Harvest to the lead for review and finalize. All criteria met; the diagnostic is removed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -58,21 +58,59 @@ Measure `frame-beam` and `frame-beams` with the temporary split, remove it and r
   both corner and side, zero darker and worst 0.000 levels throughout. Watched `glow-beam` judged 81,860/49,735
   beamed pixels, `glow-beam-own` 81,872/49,741, `glow-beam-coarse` 82,518/70,791 including 650/33,395
   coarse-beamed. Software rendering checks correctness only.
-- CI — gap. [49016429751](https://github.com/bvbahr/mork/actions/runs/49016429751) on 0058ac6b passed Linux
+- [x] CI — met. [49018610084](https://github.com/bvbahr/mork/actions/runs/49018610084) on ef328460 passed
+  linux, windows and windows-run (viewer 15.4/19.8 s, crowd 34.6/42.0 s). The final code matches that tip.
+  Earlier [49016429751](https://github.com/bvbahr/mork/actions/runs/49016429751) on 0058ac6b passed Linux
   (check 39 s, 956 Rust passes, suite 123 s, scenarios; `mork-server::world viewer` 15.7 s against 19.8 s,
   main comparison 16.5 s). Windows rejected unused GL-only `COUNTER_BYTES`; `windows-run` was skipped.
   Moved the constant inside the GL guard. Local `mise run build-windows` passed, then check passed every
   stage but exceeded its time (65/60 s), `mise run test` passed (956 Rust passes, unmeasured 193 s) and
-  the check retry passed (40/60 s). The local cross-build is not a Windows execution or green branch CI.
-- Performance — approved limits met for `frame-beams` (both rounds below). Earlier ordinary 4D/10D/13D/17D
+  the check retry passed (40/60 s).
+- [x] Performance — met. Approved limits met for `frame-beams` (both rounds below). Earlier ordinary 4D/10D/13D/17D
   had tighter third-fastest margins of 0.961/1.401 ms. Own beam held the ordinary terrain share in four valid
   runs. The engineering split found terrain p99 contrasts of ~2.27 ms for the own walk and ~14.59 ms for
   remote walks together, not a per-beam timer: neither overlap nor the number listed was held fixed.
   `cone_query::bench` on the reference machine: box 144/152 ns, world 183/193 ns per point (p50/p99 of
   batch averages), build 2.59/2.63 ms. `beams_upload` copies 75,248 bytes per changed live box (0 if none,
   601,984 if all eight change); two aligned 75,264-byte buffers per slot in the session. See the soft-edge
-  comparison for aggregate upload spans. **Gap:** the shipped maximum-load per-beam cost and the boxes’ own
-  per-frame upload time are not isolated. Measure or obtain a ruling on the remaining scope before close.
+  comparison for aggregate upload spans and the split below for the boxes alone and occlusion per beam.
+
+### Occlusion and box transfer split, reference machine, 2026-12-12
+
+[Numeric logs and reduction](http://10.11.1.21:8765/_/s/nqk2vko2vb), clean diagnostic 16c267c2b8.
+`mise run deploy U-5DSCAMANDQYKV3QI frame-beam` then `mise run deploy U-5DSCAMANDQYKV3QI frame-beams`
+until a valid visit carried eight. `python3 split.py 1 own.txt` and `python3 split.py 8 many6.txt` in the
+linked folder reproduce the rows. Both exit 0, other CPU 0.4% each. Many visits 1/2 peaked at 7/6; 3–5
+missed near-meshed (excluded, including visit 4 with eight). No change to acceptance runs or limits.
+
+The ordinary terrain and actor pipelines alternated with forced-clear controls in walk/clear/clear/walk
+blocks. Only complete blocks with both spans timed and exactly N published and listed throughout count
+for this contrast. Pair each walk with its adjacent control in that block. Times in ms; walk and clear
+are means of terrain + actors per frame. Divide each paired difference by N before taking statistics.
+
+| N | pairs | walk | clear | terrain/beam mean | actors/beam mean | combined/beam mean / median / p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 own | 1,200 | 6.899 | 5.560 | 1.315 | 0.025 | 1.339 / 1.237 / 1.822 |
+| 8 | 896 | 11.582 | 5.233 | 0.786 | 0.007 | 0.794 / 0.656 / 2.163 |
+
+This estimates average occlusion cost per listed beam, not a marginal eighth beam or an instruction timer.
+Adjacent views, overlap, shader compilation and lit pixels can differ; forced clear makes invalid pictures.
+The diagnostic is not a budget run. The two visits had 2,406/1,797 timed draws at the requested exposure.
+
+`beams_upload` alone: wall time and nested GPU timestamps around the staging writes and copies, not the
+core call, slot bookkeeping or uniforms. Intervals can overlap; do not add them. All changed frames had
+GPU results. Include zero for every frame without a copy, even the first and last four without draw times.
+In µs, CPU/GPU respectively; p99 is nearest rank. No frame changed more than two live boxes.
+
+| visit | frames | mean/frame | p99/frame | one box: frames, mean | two boxes: frames, mean |
+|---|---:|---:|---:|---:|---:|
+| own | 2,646 | 0.136/0.245 | 0/0 | 14, 25.71/46.22 | — |
+| many6 | 2,125 | 1.828/2.399 | 47.17/52.00 | 84, 33.69/43.01 | 18, 58.57/82.49 |
+
+Removed the extra timestamps, per-frame logging and control pipelines after measurement: the split changes
+pictures and scheduling and is useful only for attribution. No permanent build or timing overhead.
+After removal `mise run check` passed (20/60 s), then `mise run test` passed (956 Rust passes, 11 skipped;
+103 s unmeasured). `git diff ef328460` outside the unit record was empty.
 
 ### Approved limits for `frame-beams` alone, reference machine, 2026-12-12
 
@@ -761,9 +799,10 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   changed. Counted skippable walks alone do not predict a speedup.
 - [ ] learning: the eight-seat workload is not shader capacity (31 slots), and even an eight-seat run can have
   no eight-beam draws. Published/listed counts do not measure overlap or per-fragment walks.
-- [ ] perf: measured so far, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, the
-  box storage and upload bytes, box build and cone query on the reference machine and ordinary eight-seat tails.
-  Still missing: isolated upload time and a per-beam attribution at maximum load; see Criteria above.
+- [ ] perf: measured the walk on real boxes at one and eight listed beams, isolated CPU/GPU box transfers
+  over whole visits, storage and upload bytes, box build and cone query and ordinary eight-seat tails.
+  No attribution gap remains. Did not extrapolate simultaneous eight-box transfer time or infer marginal
+  costs from overlapping beams; visit variability remains in the backlog below.
 - [ ] learning: on the reference machine the two walks and the front-only build are not told apart on the own beam: the
   back walk's gap to front only was +0.28 and +0.17 ms of terrain mean in two comparisons and -0.21 ms in the round
   after, whose own-beam scene does not run the back walk at all (the coarse points are out of the beam's range, which
@@ -802,6 +841,8 @@ happens with eight overlapping beams. The instrumented split need not match ordi
   buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
+- 2026-12-12 CI 49018610084 green on ef328460; isolated the box upload and paired one/eight-beam GPU
+  contrasts on the reference machine, then removed the diagnostic. No budget or target changes.
 - 2026-12-12 temporary diagnostic only: time box writes and copies; use the replay pipelines as forced-clear
   controls at timer frame numbers 1 and 2 modulo 4, ordinary walk-all at 0 and 3. Not an acceptance build.
 - 2026-12-12 CI 49016429751 passed Linux, failed the Windows cross-build. Scoped the probe counter size to

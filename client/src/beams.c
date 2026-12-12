@@ -4,8 +4,6 @@
 #include <string.h>
 
 #include "beam_probe_gpu.h"
-#include "platform.h"
-#include <inttypes.h>
 
 static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
 static_assert((uint64_t)MORK_LIGHT_SLOTS * MORK_BEAM_BOX_WORDS * 32 <= UINT32_MAX,
@@ -23,8 +21,7 @@ const char *beams_shader(char *out, size_t capacity, const char *after, bool ref
     bool probed = !reference && beam_probe_enabled();
     const char *light = probed ? BEAMS_GLSL_LIGHT("    probe_side = 0;\n", "      probe_side = 1;\n")
                                : BEAMS_GLSL_LIGHT("", "");
-    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS,
-                           reference ? "bool beam_clear(int i, vec3 point) { return true; }\n" : BEAMS_GLSL_CLEAR,
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
                            probed ? BEAM_PROBE_GLSL_WALK : "", light, probed ? BEAM_PROBE_GLSL_LIGHT : "", after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
@@ -66,10 +63,6 @@ bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed)
     }
     /* Every write to the staging buffer before the first copy from it in the frame. */
     uint64_t copied = changed & beams.live;
-    if (copied) {
-        gpu_span_begin(GPU_SPAN_BOXES);
-    }
-    uint64_t start = now_ns();
     for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
         if ((copied >> slot & 1) != 0) {
             sg_write_buffer_transient(&(sg_write_buffer_desc){
@@ -87,11 +80,6 @@ bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed)
                 .size = BOX_BYTES,
             });
         }
-    }
-    if (copied) {
-        uint64_t elapsed = now_ns() - start;
-        gpu_span_end(GPU_SPAN_BOXES);
-        printf("box-copy %" PRIu64 " %d %" PRIu64 "\n", gpu_timer_frame(), __builtin_popcountll(copied), elapsed);
     }
     memcpy(lights->beams, beams.beams, sizeof lights->beams);
     lights->live = beams.live;
