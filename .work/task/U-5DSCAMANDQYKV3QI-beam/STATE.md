@@ -39,6 +39,15 @@ runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OX
 ## Next
 One bounded measurement round (owner: measure-first): the most-beams case, a watched beam reaching coarse terrain, the own-beam A/B under an acceptance rule fixed beforehand, whole-GPU p99 beside terrain. Answer the owner's question: what moving coarse terrain nearer would cost and gain.
 
+The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
+7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
+do; the whole GPU's p99 is held to 14 ms the same way, 3 of 4. Why 3 of 4: one build's p99 spreads about 1.5 ms
+between runs (6.46 to 7.94 over 16 runs) and the session drifts a quarter of a millisecond of mean, so a run is
+noisy; a build whose runs pass half the time passes 3 of 4 in 31 % of rounds, one that passes four runs in five in
+82 %, so 3 of 4 tells a build that sits at the share from one clearly under it, which 2 of 4 cannot and 4 of 4
+would not allow for a drift of the session. Four runs a case are what the interleaved order (A B B A B A A B,
+four a build) gives, within one round on one machine under its lock.
+
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1, the walk measured first (2026-12-11), on the reference machine through `mise run deploy
