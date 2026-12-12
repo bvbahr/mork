@@ -18,12 +18,12 @@ The chunk-light spike drew a streamed 16³ world with sky and block light on an 
 ## Decision
 - Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call (of each, the runs that may face the eye, D-ZNEPML7YU2PGJMU4), two with the flashlight's shadow pass.
 - Vertices are relative to the camera's chunk, so precision holds far from the origin (D-NSOU4ADVCOQXUYOB).
-- One flashlight casts shadows; other lights do not, until a measured need.
+- Every beam is occluded by a per-pixel walk through its box of opaque voxels in the one terrain draw, with no shadow pass; carried point lights do not cast shadows, until a measured need.
 
 ## Why
 - Draw calls and buffer binds cost CPU on every driver, and the old GPUs we must run on are the ones that pay most; paging keeps uploads small and the draw count flat however many chunks load.
 - Camera-relative positions keep f32 exact in a horizontally unbounded world.
-- A shadow pass costs a second draw of the visible world (1.1 ms on rob1); one is affordable, several are not yet.
+- A shadow pass costs a second draw of the visible world (1.1 ms on rob1); one is affordable, several are not. The walk is the sim's own (the cone's voxel walk), so a beam never lights through a wall the sim sees, coarse terrain included, where a shadow map of the coarse meshes would shadow more than the voxels do. Amended 2026-12-12 on the owner's answer (beam-round, light-contract = amend) from "one shadow-casting flashlight, two draws".
 
 ## Consequences
 - The page pool is freed by unloading (D-KFVSEX4SLQPSYIIH) and its size derived from the view distance (D-ZNEPML7YU2PGJMU4); a mesh that finds no free page is counted, and made again once pages are given back (`wake_out_of_pages`).

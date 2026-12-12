@@ -37,14 +37,11 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Awaiting the owner on three things (Evidence, "The measure-first round"):
-- (a) the lighting contract: the never-darker check takes the brighter open voxel on coarse terrain, where
-  D-YFHP4XFISQ2KNXGW (line 21) says the dimmer, and D-ZS43UVPNS5JBWJAV specifies one shadow-casting flashlight and
-  a second draw, where the build walks every beam per pixel;
-- (b) the many-beam miss: eight flashlights, the base kit's, do not hold the terrain share or the GPU's (both valid
-  runs, 15 and 25 ms of terrain p99), and nothing limits simultaneous flashlights; the own beam holds it (4 of 4);
-- (c) the coarse distance: `[32, 64]` for `[48, 96]` would save about 0.4 to 0.5 ms of terrain mean, none of the
-  many-beam miss, and wants a look at shots first.
+The owner ruled (beam-round, Log): two walks for the own beam; the lighting contract amended (D-YFHP4XFISQ2KNXGW and
+D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
+first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
+(`/opt/coding/share/mork/beam-coarse/`). The branch does not merge until the many-beam case is resolved: eight
+flashlights, the base kit's, miss the terrain share and the GPU's (both valid runs, 15 and 25 ms of terrain p99).
 Then CI on the tip (no run of it yet), and a repeat of the many-beam case that records the beams published and
 visible and why runs miss the near-meshed mark.
 
@@ -489,3 +486,7 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 - 2026-12-12 the lean walk is the one walk: the `MORK_BEAM_WALK` switch, the `off` path and the old walk removed; the walk's cell (`OpacityBox::cell`) tested, the GLSL walk pinned by a Rust copy equal to `OpacityBox::walk`
 - 2026-12-12 coder started on task/beam-probes: walk compiled out, leaner walk
 - 2026-12-12 owner (2026-12-12, beam-share): measure-first, asking whether coarse terrain can move nearer
+- 2026-12-12 owner (2026-12-12, beam-round): own-beam = two-walks
+- 2026-12-12 owner (2026-12-12, beam-round): light-contract = amend (D-YFHP4XFISQ2KNXGW's brighter coarse rule and D-ZS43UVPNS5JBWJAV's per-pixel walk for every beam, both to the branch's rules)
+- 2026-12-12 owner (2026-12-12, beam-round): many-beams = cheap-remote (a cheaper path for others' beams that keeps wall occlusion and never-darker)
+- 2026-12-12 owner (2026-12-12, beam-round): coarse-distance = visual-ab (shots at 48 and 32 first)
