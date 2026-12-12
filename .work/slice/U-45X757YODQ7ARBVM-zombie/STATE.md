@@ -60,10 +60,10 @@ Out:
   - the shared world scenario, and the nightfall set's clock;
   - the reference machine for the measured run, through a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`.
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
+- What remains: finish task/zombie-hunt's base-content fix and measured scenario-world run, then task 1 step 8, the demo hand-off.
 
 
 ## Next
-Finish task/zombie-hunt's base-content fix and measured scenario-world run, then task 1 step 8, the demo hand-off.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
