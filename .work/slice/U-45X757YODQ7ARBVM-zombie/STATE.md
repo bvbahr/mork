@@ -68,6 +68,7 @@ Out:
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Design reviewed in five rounds by the review model (verdicts in the session scratchpad, U-45X757YODQ7ARBVM-verify{,2..5}.md); the close-out check: ready to code task 1 once the owner answers questions 1-4
+- Demo server on gpc21:7777 runs content set demo-zombie (main eaf59a45): two zombie_1 at 10 m and 17 m off the spawn; a client join under xvfb counted 3 actors. The client must load the same set (content/sets/demo-zombie) for the hash to match.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
