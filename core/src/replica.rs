@@ -2929,12 +2929,16 @@ mod tests {
     /// A check run's pixel showing the middle of voxel `at`, seen from `eye`, drawn at `level` under
     /// a light curve of `CURVE`.
     fn pixel(eye: &crate::actors::position::MorkPosition, at: VoxelPos, level: f32) -> MorkLightSample {
+        pixel_at(eye, [at.x, at.y, at.z].map(|at| f64::from(at) + 0.5), level)
+    }
+
+    /// A check run's pixel showing the point `at`, in voxels, seen from `eye`, drawn at `level`.
+    fn pixel_at(eye: &crate::actors::position::MorkPosition, at: [f64; 3], level: f32) -> MorkLightSample {
         use crate::world::coords::{CHUNK_EDGE_METRES, VOXELS_PER_METRE};
         let metres = |chunk: i32, offset: f32| f64::from(chunk) * f64::from(CHUNK_EDGE_METRES) + f64::from(offset);
         let seen = std::array::from_fn(|axis| {
-            let middle = f64::from([at.x, at.y, at.z][axis]) + 0.5;
             #[allow(clippy::cast_possible_truncation)] // near the eye
-            let seen = (middle / f64::from(VOXELS_PER_METRE) - metres(eye.chunk[axis], eye.offset[axis])) as f32;
+            let seen = (at[axis] / f64::from(VOXELS_PER_METRE) - metres(eye.chunk[axis], eye.offset[axis])) as f32;
             seen
         });
         MorkLightSample { brightness: (level / f32::from(MAX_LIGHT)).powf(CURVE), seen }
@@ -3012,6 +3016,48 @@ mod tests {
         let unseen =
             judged_at_midnight(&replica, &mut check, &on_plane, &[edge_on]).expect("a pixel the core can read");
         assert_eq!((unseen.judged, unseen.skipped, unseen.darker), (0, 1, 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A beam's light is judged on the sides it lights, against its walk through a box built afresh:
+    /// drawn at the level the sim's walk gives it passes, a hair darker it fails.
+    #[test]
+    fn a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh() {
+        use crate::actors::position::MorkPosition;
+        let (mut replica, pool, worker) = drawing_the_ground(256);
+        let feet = standing_place();
+        let level_walker = beam_carrier(3, feet, [0.0; 3], 0);
+        let eyes = MorkPosition::of_voxel_centre([level_walker.eye.x, level_walker.eye.y, level_walker.eye.z]);
+        let cone = crate::content::ConeContent { half_angle_degrees: 30, range_m: 20 };
+        let slanted = crate::world::cone::Beam::new(cone, 15, &eyes, 0, -8192); // 45 degrees down
+        let walker = LitActor { beam: Some(BeamLight { beam: slanted, colour: [255, 241, 216] }), ..level_walker };
+        frame(&mut replica, &[walker]);
+        advance_until(&mut replica, "the beam settled", |replica| replica.settled() && !beams(replica).is_empty());
+        let beam = beams(&replica)[0].pose.beam;
+        let eye = MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
+
+        // A side in the open air ahead of the beam, in its cone, on the plane between two voxels.
+        let eye_voxel = [walker.eye.x, walker.eye.y, walker.eye.z].map(|at| f64::from(at) + 0.5);
+        let at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5];
+        let level = beam.light_at(at.map(|metre| metre as f32), |_| false);
+        assert!(level > 0, "the point is in the cone, in the open air");
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let judged = |check: &mut LightCheck, level: f32| {
+            let samples = [pixel_at(&drawn.eye, at, level)];
+            judged_at_midnight(&replica, check, &drawn, &samples).expect("a pixel the core can read")
+        };
+
+        let sim = f32::from(level);
+        let as_drawn = judged(&mut check, sim);
+        assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1));
+        assert_eq!((as_drawn.carried, as_drawn.darker), (0, 0));
+        let darker = judged(&mut check, sim - 0.1);
+        assert_eq!((darker.judged, darker.darker), (1, 1));
+        assert!((darker.worst - 0.1).abs() < 0.01, "a tenth of a level short: {}", darker.worst);
 
         pool.stop();
         worker.join().expect("the worker ends");

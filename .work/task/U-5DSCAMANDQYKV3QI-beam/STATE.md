@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-the never-darker check over beams, the actors' pass, CI.
+the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -164,6 +164,17 @@ the never-darker check over beams, the actors' pass, CI.
   colour, half angle cosine and range of the item, its eye in the eye's voxel, its look equal to `Beam::new`'s, its
   box's origin centred on that voxel and its words held; none before it (a point light) and none after (an empty
   hand). It fails with the look turned by 900 yaw steps in `LitActor::of` (planted, reverted).
+- The never-darker check over beams (2026-12-12): `Replica::check_light` builds each published beam's box afresh
+  (`light_beams`, the chunks and tops held, never the box the picture read) and walks it to every sample, `judge`
+  taking the brighter of the beam's level and the sim's on terrain sides (`MorkLightCheck::beamed` counts the pixels
+  a beam lights above the rest; not yet on actors' pixels, `across == 0`). The oracle first walked to the point on the
+  side's plane, from the beam's side, and 4 of 887k pixels failed at 9 levels: back faces of the beam, which the
+  sim's walk lit and the shader (nudging 1/256 voxel along the face's normal, toward the eye) does not; the oracle now
+  nudges the same way (`in_front_of_sides`). `scripts/glow.sh glow-beam` (set `glow-beam`, the flashlight in the
+  watched player's hand by night; bundle-run.sh run of that name) under `MORK_SOFTWARE_RENDER=1`: 0 darker over both
+  viewpoints (81717 and 49722 beamed pixels), and with the terrain shader's beam light halved (planted, reverted) all
+  beamed pixels fail (worst 6.5 levels). Unit test `a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh`.
+  Not covered: the client's own flashlight and coarse terrain (the backlog item below makes it fail there).
 - Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
   and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
   job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk
@@ -193,7 +204,7 @@ the never-darker check over beams, the actors' pass, CI.
   the upload a frame, the cone's sim query in `bench`, the shipped occlusion with several beams, wait on the owner's
   answer.
 - [ ] backlog: the beam in the actors' pass (`actors_render.c`): actors are not lit by beams yet.
-- [ ] backlog: the never-darker check over beams.
+- [ ] backlog: the never-darker check over beams on coarse terrain and for the client's own flashlight (shots of both).
 - [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
   fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it
   (code review, 2026-12-11).

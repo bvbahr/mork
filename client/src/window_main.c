@@ -823,10 +823,10 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
         failure = check_failure(&judged);
         uint32_t samples = judged.judged + judged.skipped + judged.outside;
         printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
-               " carried, %" PRIu32 " actors, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
+               " carried, %" PRIu32 " beamed, %" PRIu32 " actors, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
                " darker, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
                " frames%s%s\n",
-               name, samples, judged.judged, judged.lit, judged.carried, judged.actors, judged.skipped,
+               name, samples, judged.judged, judged.lit, judged.carried, judged.beamed, judged.actors, judged.skipped,
                judged.outside, judged.darker, (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
                judged.worst_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames,
                failure != nullptr ? ": fails, " : "", failure != nullptr ? failure : "");

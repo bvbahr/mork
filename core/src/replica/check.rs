@@ -18,6 +18,7 @@
 use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
+use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
@@ -61,15 +62,16 @@ pub struct MorkLightFrame {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightCheck {
     pub settled: u8,
-    /// 1 when a carrier's box was not all held, so its light could not be found afresh and the
-    /// settled frame was not judged.
+    /// 1 when a carrier's or a beam's box was not all held, so its light could not be found afresh
+    /// and the settled frame was not judged.
     pub unheld_carrier: u8,
     /// Pixels judged, and of those, ones the sim lights, ones a carried light lights brighter than
-    /// the sky and the blocks do, and ones inside a voxel rather than on its side: actors' surfaces,
-    /// as terrain is drawn on voxels' sides only.
+    /// the sky and the blocks do, ones a beam lights brighter than all of those, and ones inside a
+    /// voxel rather than on its side: actors' surfaces, as terrain is drawn on voxels' sides only.
     pub judged: u32,
     pub lit: u32,
     pub carried: u32,
+    pub beamed: u32,
     pub actors: u32,
     /// Pixels too near a voxel's edge to say which voxel they show, or showing none that is open.
     pub skipped: u32,
@@ -106,20 +108,28 @@ pub struct LightCheck<'a> {
     grids: &'a mut [u8],
     corners: &'a mut [VoxelPos],
     carriers: usize,
+    /// One beam's box, built afresh from the chunks held, and the level the beams give each sample,
+    /// by sample, of the frame's.
+    box_words: &'a mut [u32],
+    beamed: &'a mut [u8],
 }
 
 impl<'a> LightCheck<'a> {
     pub fn in_arena(arena: &Arena<'a>, pixels: u32) -> Result<Self, Full> {
-        let Oracle { volume, actor_box, grids, corners } = Oracle::in_arena(arena)?;
+        let Oracle { volume, actor_box, grids, corners, box_words } = Oracle::in_arena(arena)?;
         let order = arena.slice(pixels as usize, Order::default())?;
-        Ok(Self { order, volume, actor_box, grids, corners, carriers: 0 })
+        let beamed = arena.slice(pixels as usize, 0)?;
+        Ok(Self { order, volume, actor_box, grids, corners, carriers: 0, box_words, beamed })
     }
 
-    /// The bytes it takes of a block, at the block alignment: the oracle's, measured, and the order's
-    /// laid past them, counted rather than measured, as it grows with the picture.
+    /// The bytes it takes of a block, at the block alignment: the oracle's, measured, and what grows
+    /// with the picture laid past them, counted rather than measured.
     pub fn bytes(pixels: u32) -> usize {
         let oracle = Arena::measure(|arena| Oracle::in_arena(arena).map(drop)).expect("the heap makes any buffer");
-        oracle + (pixels as usize * size_of::<Order>()).next_multiple_of(BLOCK_ALIGNMENT)
+        let pixels = pixels as usize;
+        oracle
+            + (pixels * size_of::<Order>()).next_multiple_of(BLOCK_ALIGNMENT)
+            + pixels.next_multiple_of(BLOCK_ALIGNMENT)
     }
 
     /// The carried level at `v`: the brightest of the grids there.
@@ -143,6 +153,7 @@ struct Oracle<'a> {
     actor_box: ActorBox<Arena<'a>>,
     grids: &'a mut [u8],
     corners: &'a mut [VoxelPos],
+    box_words: &'a mut [u32],
 }
 
 impl<'a> Oracle<'a> {
@@ -152,6 +163,7 @@ impl<'a> Oracle<'a> {
             actor_box: ActorBox::made_in(arena)?,
             grids: arena.slice(LIGHT_SLOTS as usize * CARRIED_LIGHT_BYTES, 0)?,
             corners: arena.slice(LIGHT_SLOTS as usize, VoxelPos::new(0, 0, 0))?,
+            box_words: arena.slice(BEAM_BOX_WORDS, 0)?,
         })
     }
 }
@@ -161,6 +173,28 @@ fn voxel_point(eye: &MorkPosition, seen: [f32; 3]) -> [f64; 3] {
     let per_metre = f64::from(VOXELS_PER_METRE);
     std::array::from_fn(|axis| {
         f64::from(eye.chunk[axis]) * EDGE as f64 + (f64::from(eye.offset[axis]) + f64::from(seen[axis])) * per_metre
+    })
+}
+
+/// How far the shader nudges a point along its side's normal before it walks to it, in voxels
+/// (`client/src/beams.h`).
+const SIDE_NUDGE: f64 = 1.0 / 256.0;
+
+/// `seen` with each axis it is on a voxel's side along (within `EDGE_MARGIN`) moved to that side's
+/// plane and a `SIDE_NUDGE` toward the eye: a side is drawn lit by the beam as seen from the open
+/// voxel in front of it, which is the eye's side, never from the solid behind it.
+fn in_front_of_sides(eye: &MorkPosition, seen: [f32; 3]) -> [f32; 3] {
+    let point = voxel_point(eye, seen);
+    let per_metre = f64::from(VOXELS_PER_METRE);
+    std::array::from_fn(|axis| {
+        let plane = point[axis].round();
+        if (point[axis] - plane).abs() >= EDGE_MARGIN {
+            return seen[axis];
+        }
+        let front = plane - SIDE_NUDGE * f64::from(seen[axis]).signum();
+        #[allow(clippy::cast_possible_truncation)] // a few metres from the eye
+        let moved = (f64::from(seen[axis]) + (front - point[axis]) / per_metre) as f32;
+        moved
     })
 }
 
@@ -208,7 +242,7 @@ impl Replica {
         if self.ending || !self.settled() || frame.settle_epoch != self.settle_epoch {
             return Ok(MorkLightCheck::default());
         }
-        if !self.flood_carried(check) {
+        if !self.flood_carried(check) || !self.light_beams(check, &frame.eye, samples) {
             return Ok(MorkLightCheck { unheld_carrier: 1, ..MorkLightCheck::default() });
         }
         let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
@@ -223,8 +257,8 @@ impl Replica {
             let to = from + check.order[from..samples.len()].iter().take_while(|order| order.chunk == chunk).count();
             if self.flood_neighbourhood(&mut check.volume, ChunkPos::new(chunk[0], chunk[1], chunk[2])) {
                 for at in from..to {
-                    let sample = samples[check.order[at].index as usize];
-                    judge(check, &mut out, &frame.eye, sample, sky, exponent);
+                    let index = check.order[at].index as usize;
+                    judge(check, &mut out, &frame.eye, samples[index], check.beamed[index], sky, exponent);
                 }
             } else {
                 out.outside += (to - from) as u32;
@@ -273,6 +307,32 @@ impl Replica {
         true
     }
 
+    /// Finds the level the beams give each of `samples`, seen from `eye`, afresh: each published
+    /// beam walked from its pose through a box built again from the chunks and tops held, never the
+    /// box the picture read. False when a beam's box is not all held.
+    fn light_beams(&self, check: &mut LightCheck, eye: &MorkPosition, samples: &[MorkLightSample]) -> bool {
+        let (table, width) = (self.api.table(), self.api.width());
+        let levels = &mut check.beamed[..samples.len()];
+        levels.fill(0);
+        for view in self.beams() {
+            let Some(job) = self.cone_job_for(view.slot as usize, view.held.centre, None) else { return false };
+            let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
+            let mut writer = OpacityBoxWriter::begin(check.box_words, job.centre, tops);
+            for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
+                let Some(bytes) = self.api.held_chunk(source) else { return false };
+                writer.lay(n, |index| width.block(bytes, index), table);
+            }
+            writer.finish();
+            let held = OpacityBox { words: check.box_words, centre: job.centre };
+            let beam = view.pose.beam;
+            for (level, sample) in levels.iter_mut().zip(samples) {
+                let at = eye.moved(in_front_of_sides(eye, sample.seen)).expect("a sample within the view of its eye");
+                *level = (*level).max(held.light_at(&beam, beam.point(&at)));
+            }
+        }
+        true
+    }
+
     /// Lays and floods the neighbourhood of the chunk at `pos` as held; false when the chunk is not
     /// held, or a column its light depends on has no tops yet.
     fn flood_neighbourhood<S: Store>(&self, volume: &mut LightVolume<S>, pos: ChunkPos) -> bool {
@@ -308,12 +368,14 @@ impl Replica {
 /// from the brightest of the cells on both sides (`Mesher::mesh_coarse`); inside a voxel, as an
 /// actor's surface is, that voxel's. A side seen edge-on, its plane through the eye, is skipped: it
 /// has no area to draw, and the pixels a rasterizer still gives it carry its corners' values
-/// extrapolated, its point and its light alike, anywhere along its line.
+/// extrapolated, its point and its light alike, anywhere along its line. `beam` is the level the
+/// beams give the point.
 fn judge(
     check: &LightCheck,
     out: &mut MorkLightCheck,
     eye: &MorkPosition,
     sample: MorkLightSample,
+    beam: u8,
     sky: SkyLevels,
     exponent: f32,
 ) {
@@ -357,9 +419,14 @@ fn judge(
         out.skipped += 1;
         return;
     };
+    // A beam lights the point itself. Actors' surfaces are not drawn by beams yet.
+    let beam = if across == 0 { 0 } else { beam };
+    let by_beam = beam > level;
+    let level = level.max(beam);
     out.judged += 1;
     out.lit += u32::from(level > 0);
     out.carried += u32::from(by_carried);
+    out.beamed += u32::from(by_beam);
     out.actors += u32::from(across == 0);
     let shortfall = f32::from(level) - drawn_level(sample.brightness, exponent);
     if shortfall > LEVEL_TOLERANCE {
