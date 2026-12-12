@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -52,3 +52,4 @@ Logs use the prefix gpc21:/scratch/agent1/mork/U-OVYRWOZ4XY7GNTH3-. The original
 - 2026-12-12 initialized, phase initialize → execute
 - 2026-12-12 diagnosed link, world and steady; review replaced the lifetime bound, sized all wants, isolated the hunt from the walk and bounded retry voxels.
 - 2026-12-12 541c804e passed check, all ten repeat iterations and the counted suite; recorded the separate viewer failures under stress.
+- 2026-12-12 phase execute → finalize

@@ -1,6 +1,5 @@
 ---
-phase: execute
-awaiting: owner
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -29,7 +28,7 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
 
 
 ## Next
-Awaiting the owner: drive-calls/2026-12-12-join-budget.ask.json (join-budget, meshing-tail).
+Harvest and close: every criterion holds and the owner has ruled.
 
 ## Evidence
 - Criterion 1, the split. Three judged `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` at 0f3553ba, none void (powersave, others 0.4 to 0.5 % of the CPU during the run): `20261211T115049Z`, `20261211T115837Z`, `20261211T120125Z-scenario-world`, each failed on `join` alone. Each step of `viewer.join_to_playable`, min to max, seconds (share of the whole):
@@ -81,3 +80,5 @@ Awaiting the owner: drive-calls/2026-12-12-join-budget.ask.json (join-budget, me
 - 2026-12-12 the review's fixes: the join ends at held independent of the near part's meshing, the tail starts at the join's last lap's instant, both orders tested in the producer's module; descriptions corrected
 - 2026-12-12 the producer tests of `Opening` moved from support/world.rs, which six test targets include, to server/tests/world.rs, so they run once
 - 2026-12-12 three judged scenario-world runs at 544f8ffa on the reference machine, all passed (world.tick holds, join 3.08 to 3.18 s at held); the owner's options drafted in Next
+- 2026-12-12 owner (2026-12-12, join-budget sheet): keep the 5 s join budget; the meshing tail stays report-only, no budget
+- 2026-12-12 phase execute → finalize
