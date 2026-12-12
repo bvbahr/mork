@@ -58,6 +58,7 @@ constexpr float SCREEN_HEIGHT = 720.0f;
 
 /* The base UI mod: its limits, and its script compiled. */
 static MorkUiSettings base;
+static MorkSettings settings_base;
 static char *base_bytecode;
 static size_t base_bytecode_bytes;
 
@@ -65,6 +66,10 @@ static bool load_base(const char *content_dir)
 {
     static uint8_t script[MORK_UI_SCRIPT_BYTES];
     char why[LINE_BYTES] = "";
+    if (!check(mork_core_load_settings(content_dir, &settings_base, why, sizeof why) == MorkResult_Ok,
+               "the base settings load from %s: %s", content_dir, why)) {
+        return false;
+    }
     if (!check(mork_core_load_ui(content_dir, &base, script, sizeof script, why, sizeof why) == MorkResult_Ok,
                "the base UI mod loads from %s: %s", content_dir, why)) {
         return false;
@@ -131,12 +136,13 @@ static UiScript rig;
 static UiDrawList rig_list;
 static unsigned char *rig_heap;
 
-static bool rig_start(const char *bytecode, size_t bytes)
+static bool rig_start_with_text(const char *bytecode, size_t bytes, const char *translations)
 {
     UiScriptConfig config = {
         .name = "case.luau",
         .bytecode = bytecode,
         .bytecode_bytes = bytes,
+        .translations = translations,
         .keeps_bytes = base.script_keeps_bytes,
     };
     if (!ui_script_init(&rig, rig_heap, base.script_heap_bytes, &config)) {
@@ -144,6 +150,11 @@ static bool rig_start(const char *bytecode, size_t bytes)
     }
     ui_script_load(&rig);
     return ui_script_runnable(&rig);
+}
+
+static bool rig_start(const char *bytecode, size_t bytes)
+{
+    return rig_start_with_text(bytecode, bytes, settings_base.translations);
 }
 
 static bool rig_frame(const UiViewModel *view)
@@ -1260,6 +1271,13 @@ static void check_ended(const UiViewModel *view, const char *text)
 
 static void test_base_mod(void)
 {
+    check(rig_start_with_text(base_bytecode, base_bytecode_bytes, "mork.ui:joining\0Titel\0")
+              && rig_frame(&CONNECTING) && holds(&rig_list, UI_DRAW_WINDOW, "Titel")
+              && holds(&rig_list, UI_DRAW_TEXT, "mork.ui:connecting"),
+          "the script shows the selected language and names a missing translation");
+    check(!rig_run("local t = ... t.x = 'changed' return {ui = function() return false end}", &CONNECTING)
+              && strstr(ui_script_error(&rig), "readonly") != nullptr,
+          "the translation table is read-only: %s", ui_script_error(&rig));
     if (!check(rig_start(base_bytecode, base_bytecode_bytes), "the base mod loads: %s",
                ui_script_error(&rig))) {
         return;
@@ -1428,6 +1446,7 @@ static UiHostConfig case_config(const char *name, const char *bytecode, size_t b
         .script_name = name,
         .bytecode = bytecode,
         .bytecode_bytes = bytes,
+        .translations = settings_base.translations,
         .script_heap_bytes = base.script_heap_bytes,
         .script_keeps_bytes = base.script_keeps_bytes,
         .frame_budget_ns = base.frame_budget_ns,

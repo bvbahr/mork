@@ -3,7 +3,7 @@ use serde::Deserialize;
 use super::{
     ActorsContent, BlocksContent, Content, ExtentContent, KEPT_RING_METRES, KEY_NAMES, LocalFile, MAX_KIT_SLOTS,
     MAX_THREADS, MorkHeldKey, ServerWorldContent, SharedContent, at_least, between, chunks_in_reach, columns_lighting,
-    held_key, key_code, reach_chunks, validate_entry_key, validate_player_text, within,
+    held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
 use crate::replica::MorkViewDistance;
@@ -548,7 +548,7 @@ const ESCAPE: &str = "Escape";
 pub struct DevtoolContent {
     /// How the UI script names the tool in its intent: lowercase letters, digits and underscores.
     pub id: String,
-    /// What the panel calls it.
+    /// The text id for the panel's label.
     pub words: String,
     /// The key that toggles the tool while the panel is open, by name (`key_code`).
     pub key: String,
@@ -596,7 +596,7 @@ impl DevtoolsContent {
             if let Some(earlier) = self.tools[..at].iter().position(|earlier| earlier.id == *id) {
                 return Err(format!("devtools.tools[{at}].id {id:?} is devtools.tools[{earlier}]'s already"));
             }
-            validate_player_text(&format!("devtools.tools[{at}].words"), &tool.words)?;
+            validate_entry_key(&format!("devtools.tools[{at}].words"), &tool.words)?;
             // Escape is no key content names, yet a tool naming it is told whose it is.
             if let Some((holder, _)) = reserved.iter().find(|(_, name)| *name == tool.key) {
                 return Err(format!("devtools.tools[{at}].key {:?} is {holder} already", tool.key));
@@ -911,7 +911,7 @@ mod tests {
         let base = ClientContent::load(&base()).expect("the base client content loads");
         let flight = DevtoolContent {
             id: "flight".into(),
-            words: "Flight".into(),
+            words: "mork.ui:flight".into(),
             key: "F".into(),
             mechanism: DevtoolMechanism::Fly,
         };
@@ -945,7 +945,7 @@ mod tests {
         }
         assert!(listed(vec![keyed(&"a".repeat(MORK_DEVTOOL_ID_BYTES - 1), "F")]).is_ok());
         let worded = |words: &str| listed(vec![DevtoolContent { words: words.to_owned(), ..flight.clone() }]);
-        assert!(worded("Vol libre").is_ok());
+        assert!(worded("Vol libre").is_err());
         assert!(worded("").is_err() && worded("Fl\night").is_err());
         let unknown = r#"{"id": "dig", "words": "Dig", "key": "G", "mechanism": "dig"}"#;
         assert!(serde_json::from_str::<DevtoolContent>(unknown).is_err(), "a mechanism the engine lacks is refused");
@@ -958,7 +958,7 @@ mod tests {
         assert_eq!(base.devtools.tools[0].key_code(), u32::from(b'F'), "flight is bound to F in the base set");
         let tool = |id: &str, key: &str| DevtoolContent {
             id: id.to_owned(),
-            words: id.to_owned(),
+            words: format!("test:{id}"),
             key: key.to_owned(),
             mechanism: DevtoolMechanism::Fly,
         };

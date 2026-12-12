@@ -15,14 +15,14 @@ success_criteria:
 # task/text-ids
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Keep player-facing words in one local table per language before the base screens and entries grow.
 
 ## Scope
-In: TODO
-Out: TODO
+In: text in local entries and the base Luau UI, its typed load and tests.
+Out: new translations, language picker, formatting engine, and text outside content.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Use the existing content key grammar and local load; neither scripts nor words belong to a server's payload or cache. No new Luau built-ins.
 
 ### Origin
 Promoted from backlog: B-F44HXGHEBKEOPOSJ Player-facing content strings become ids into per-language text
@@ -35,20 +35,27 @@ From the founding review's negative space (riff review-1, Lens 3); the choice be
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Branch CI and independent review of the pushed tip; the lead records the run at integration.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Inventory (ids below in `mork.ui`; exact previous words in `content/local/en.ts`):
+  - `declines.ts`: protocol_digest, worldgen_version, server_full, asset_pack_missing, content_unusable, content_mismatch.
+  - `start_failures.ts`: key_unusable, no_memory, config_error, core_not_started, start_cache_unusable.
+  - `client.ts`: flight (devtool label).
+  - `base.luau`: joining, connecting, declined, failed, retry, quit, new_server, trust_advice, trust, leave, changed, offered, trusted, known_server, changed_advice, untrusted, trusting, forget_advice, forget, back, forgetting, forgotten, known_servers_unusable, known_servers_advice, cache_unusable, not_started, player_folder, start_result, devtools, not_granted, kind_cannot.
+  - Key names, viewpoint names, crosshair glyphs, control ids, tags, intents and stage names are bindings, identifiers or marks, not prose. The script still joins a key in brackets to its tool label; addresses, fingerprints, paths and result codes come from the view model.
+- Criterion 3: one-off equality check against `f64cc147` compared the original 43 strings (including the composed Known server advice and trailing spaces) to the English table; identical. The corrected comment in `protocol.rs` changes the source digest per D-4Y4EBIKXBMFBDA77; no wire layout or shared data changed.
+- Criteria 1–2: the three entry validators require content keys. `every_player_text_in_base_is_an_id_in_the_base_language` checks every entry and accounts for the script's literals including unvisited screens, requiring each `words` argument in the compiled base table. `a_translation_is_one_paragraph_bounded_in_bytes_and_a_missing_one_shows_its_id` exercises a second language, bounds and a missing id. `test_base_mod` exercises a partial translation in Luau and a refused write to the table.
+
+- Criteria 3–4: [sequential local check and suite](http://10.11.1.21:8765/_/s/c6abev57vm) passed, including the join and window UI scenarios, Luau analysis and Linux/ASan UI tests. No new server or scripted client. Branch CI to follow on this commit.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: `text.json` selects `language` from `languages`, each keyed by `<content pack>:<name>` (`mork.ui` for base). A missing translation displays its id, never another language. The UI script receives the selected table read-only as its top-level argument, so it needs no library, new global or generated code. Cues: `TextContent`, `MorkSettings::from_content`, `install_call`, `content/ui/types.luau`.
+- [ ] learning: the suite's build stamp like a deploy's refuses checkout edits mid-build (including a comment correction here); leave the checkout alone until the suite returns.
+- perf: one local read at settings load, one bounded copy into the script heap at VM init, base labels resolved once at script load, no per-frame translation work. No performance claim or new measurement.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 inventoried and converted base text; kept settings and UI on one selection, separate from shared content.
+- 2026-12-12 local check and unmeasured suite passed on the completed change.

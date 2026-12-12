@@ -258,6 +258,7 @@ UiHost *ui_host_start(void *block, size_t bytes, const UiHostConfig *config, cha
     /* Zeroed in place: the host is too large for a temporary on the stack. */
     memset(host, 0, sizeof *host);
     host->config = *config;
+    host->config.translations = nullptr;
     char *bytecode = (char *)base + bytecode_offset();
     memcpy(bytecode, config->bytecode, config->bytecode_bytes);
     host->config.bytecode = bytecode;
@@ -277,6 +278,7 @@ UiHost *ui_host_start(void *block, size_t bytes, const UiHostConfig *config, cha
         .name = host->script_name,
         .bytecode = bytecode,
         .bytecode_bytes = config->bytecode_bytes,
+        .translations = config->translations,
         .keeps_bytes = config->script_keeps_bytes,
         .extra_globals = config->extra_globals,
     };

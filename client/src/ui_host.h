@@ -24,6 +24,8 @@ typedef struct UiHostConfig {
     /* The script compiled (ui_host_compile), copied into the block. */
     const char *bytecode;
     size_t bytecode_bytes;
+    /* The settings' translations, copied into the VM before start returns. */
+    const char *translations;
     size_t script_heap_bytes;
     size_t script_keeps_bytes;
     uint64_t frame_budget_ns;

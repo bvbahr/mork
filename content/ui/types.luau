@@ -5,6 +5,10 @@
 -- The client's `require` gives back an empty table: the types are for luau-analyze, which fails a
 -- script that reads the view model or builds a node otherwise.
 
+-- The script's top-level argument (...), a read-only table of text ids to the player's words.
+-- Show the id itself when there is no translation.
+export type Translations = {[string]: string?}
+
 -- Where the visit stands: still joining, turned away by the server, ended for another reason, or
 -- in the world, where this screen shows nothing. On a server new to the player, they are asked
 -- whether to trust its key ("trust"); a server whose key is not the one they trusted at its address
@@ -56,7 +60,7 @@ export type ViewModel = {
     pinned: string?,
     -- Where the player's known servers file is, at the stage that asks them to mend it by hand.
     knownServers: string?,
-    -- Why the game did not start, and the words the content has for it (start_failures.json), which
+    -- Why the game did not start, and the words start_failures.json names for it, which
     -- say what the player can do; the player's folder, when it is their key that cannot be used;
     -- and the engine's code for its answer, when the failure is its answer.
     startFailure: StartFailure?,

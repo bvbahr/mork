@@ -1,11 +1,10 @@
 use serde::Deserialize;
 
-use super::{Content, LocalFile, named_text, validate_player_text};
+use super::{Content, LocalFile, named_text, validate_entry_key};
 use crate::protocol::Decline;
 
-/// `declines.json`: what a player is told for each way a join is declined, so the words are
-/// content and the core only says which decline it was. Local: each side shows its own player its
-/// own language, and the words never cross the wire.
+/// `declines.json`: the text id for each way a join is declined. Local: each side shows its
+/// own player its own language, and the words never cross the wire.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclineContent {
@@ -18,12 +17,12 @@ pub struct DeclineContent {
 }
 
 impl DeclineContent {
-    /// The words for `decline`.
-    pub fn text(&self, decline: Decline) -> &str {
+    /// The text id for `decline`.
+    pub fn text_id(&self, decline: Decline) -> &str {
         self.named_text(decline).1
     }
 
-    /// The field that holds the words for `decline`, and the words; a decline added to the
+    /// The field that holds the text id for `decline`, and the id; a decline added to the
     /// protocol has none until this says so.
     fn named_text(&self, decline: Decline) -> (&'static str, &str) {
         match decline {
@@ -44,31 +43,15 @@ impl Content for DeclineContent {
     fn validate(&self) -> Result<(), String> {
         Decline::all().into_iter().try_for_each(|decline| {
             let (field, text) = self.named_text(decline);
-            validate_player_text(field, text)
+            validate_entry_key(field, text)
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Local, MORK_TEXT_BYTES};
+    use super::super::Local;
     use super::*;
-
-    #[test]
-    fn decline_texts_may_be_any_language_bounded_in_bytes() {
-        let said = |text: &str| DeclineContent {
-            protocol_digest: text.to_owned(),
-            worldgen_version: "x".to_owned(),
-            server_full: "x".to_owned(),
-            asset_pack_missing: "x".to_owned(),
-            content_unusable: "x".to_owned(),
-            content_mismatch: "x".to_owned(),
-        };
-        assert!(said("Der Server ist älter: 古い").validate().is_ok());
-        // 128 two-byte characters are 256 bytes, one more than the client's field holds with its NUL.
-        assert!(said(&"ä".repeat(127)).validate().is_ok());
-        assert!(said(&"ä".repeat(128)).validate().is_err_and(|why| why.starts_with("the text for protocol_digest ")));
-    }
 
     /// A decline's words are named by the field of `declines.json` the author edits, not by the
     /// protocol's name for the decline.
@@ -94,11 +77,9 @@ mod tests {
                 ("content_mismatch", "g")
             ]
         );
-        let empty =
-            format!("the text for server_full is not 1..{MORK_TEXT_BYTES} bytes of text without control characters");
-        assert_eq!(full.validate(), Err(empty));
+        assert!(full.validate().is_err_and(|why| why.starts_with("protocol_digest")));
         let keyed: serde_json::Map<String, serde_json::Value> =
-            Decline::all().into_iter().map(|decline| (full.named_text(decline).0.to_owned(), "x".into())).collect();
+            Decline::all().into_iter().map(|decline| (full.named_text(decline).0.to_owned(), "a:x".into())).collect();
         let parsed = DeclineContent::parse(&serde_json::Value::Object(keyed).to_string());
         assert!(parsed.is_ok(), "each name is its key in declines.json: {parsed:?}");
         for decline in Decline::all() {

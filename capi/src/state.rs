@@ -301,8 +301,8 @@ pub enum MorkResult {
 }
 
 /// A call's error, and the core's words for it where the code alone would not say enough to act on,
-/// for the client's log: empty otherwise. The player is told content's words for the client's
-/// failure (`start_failures.json`).
+/// for the client's log: empty otherwise. The player is told the words `start_failures.json`
+/// names for the client's failure.
 #[derive(Debug)]
 pub struct CallError {
     pub result: MorkResult,

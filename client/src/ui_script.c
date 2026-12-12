@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "luau_env.h"
 
@@ -97,8 +98,20 @@ static bool run_protected(UiScript *script, const char *what, lua_CFunction func
 
 static int install_call(lua_State *L)
 {
-    const UiScript *script = lua_tolightuserdata(L, 1);
+    UiScript *script = lua_tolightuserdata(L, 1);
     luau_env_install(L, script->config.extra_globals);
+    /* The script gets data, not a new global or a way to call out of the VM. */
+    lua_newtable(L);
+    const char *id = script->config.translations;
+    while (*id != '\0') {
+        const char *words = id + strlen(id) + 1;
+        lua_pushstring(L, words);
+        lua_rawsetfield(L, -2, id);
+        id = words + strlen(words) + 1;
+    }
+    lua_setreadonly(L, -1, 1);
+    script->translations = lua_ref(L, -1);
+    script->config.translations = nullptr;
     return 0;
 }
 
@@ -146,7 +159,9 @@ static int load_call(lua_State *L)
     if (luau_load(L, chunk_name, script->config.bytecode, script->config.bytecode_bytes, 0) != 0) {
         lua_error(L);
     }
-    lua_call(L, 0, 1);
+    lua_getref(L, script->translations);
+    lua_unref(L, script->translations);
+    lua_call(L, 1, 1);
     if (lua_type(L, -1) == LUA_TTABLE && lua_rawgetfield(L, -1, "ui") == LUA_TFUNCTION && lua_isLfunction(L, -1)) {
         script->ui = lua_ref(L, -1);
         call->defines_ui = true;

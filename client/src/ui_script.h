@@ -28,6 +28,8 @@ typedef struct UiScriptConfig {
     /* The script compiled, which a load reads and does not keep. */
     const char *bytecode;
     size_t bytecode_bytes;
+    /* The selected language, copied into the VM during init. */
+    const char *translations;
     /* Bytes the script may keep after a frame's collection. */
     size_t keeps_bytes;
     /* Globals beyond luau_env's, for the tests' own; nullptr for none. */
@@ -45,6 +47,7 @@ typedef struct UiScript {
     /* The call an interrupt stopped; the supervisor reports it with the time it took. */
     const char *interrupted_in;
     /* Registry references to the script's `ui` and to its view of the model at `view_revision`. */
+    int translations;
     int ui;
     int view;
     uint64_t view_revision;

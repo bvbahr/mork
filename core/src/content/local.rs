@@ -8,7 +8,7 @@ use std::path::Path;
 use super::sealed::PeerLoad;
 use super::{
     ClientContent, ContentError, DeclineContent, Local, MobSpawn, ServerContent, SharedContent, StartFailureContent,
-    UiContent, ViewContent,
+    TextContent, UiContent, ViewContent,
 };
 
 impl PeerLoad for ServerLocal {}
@@ -22,7 +22,8 @@ in_load!(ClientLocal {
     client: ClientContent,
     view: ViewContent,
     declines: DeclineContent,
-    start_failures: StartFailureContent
+    start_failures: StartFailureContent,
+    text: TextContent
 });
 in_load!(ClientUi { ui: UiContent });
 
@@ -55,8 +56,7 @@ impl ServerLocal {
     }
 }
 
-/// The client's local content but its UI: it holds the `ClientContent`, `ViewContent`,
-/// `DeclineContent` and `StartFailureContent` files. It needs no shared content, as the client
+/// The client's settings, including the text its UI will use. It needs no shared content, as the client
 /// reads its settings before it holds any: the shared content it runs with, which may be a
 /// server's, is held to it when that is loaded (`ClientContent::resolve`).
 #[derive(Debug)]
@@ -65,6 +65,7 @@ pub struct ClientLocal {
     pub view: ViewContent,
     pub declines: DeclineContent,
     pub start_failures: StartFailureContent,
+    pub text: TextContent,
 }
 
 impl ClientLocal {
@@ -75,6 +76,7 @@ impl ClientLocal {
             view: ViewContent::load(folder)?,
             declines: DeclineContent::load(folder)?,
             start_failures: StartFailureContent::load(folder)?,
+            text: TextContent::load(folder)?,
         })
     }
 }
