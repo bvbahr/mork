@@ -21,8 +21,8 @@
 //! Who touches what, which is the whole synchronisation story:
 //! - A task's record (a chunk slot, a column record, a mesh slot, a light slot or a cone job's) is the API thread's while
 //!   Free or delivered, and one worker's from Queued until it publishes a terminal state with a
-//!   release store. The API thread may say meanwhile that it no longer wants the task done,
-//!   which a worker that has not begun it heeds.
+//!   release store. The API thread may ask the worker to skip the task, but the worker may
+//!   already have checked for cancellation and finish normally.
 //! - Its output (a payload, the tops, the pages a mesh took) is plain memory: a worker writes it
 //!   before that store; the client reads it only after the pump that delivered the completion,
 //!   which took it from the completion queue's lock.
@@ -409,8 +409,7 @@ struct Ticket {
     state: AtomicU32,
     handoff: AtomicU32,
     requested_ns: AtomicU64,
-    /// Raised by the API thread when what the task is for was let go: a worker that has not
-    /// begun it finishes it as cancelled.
+    /// Asks the worker to skip a task the API thread no longer needs.
     cancel: AtomicU32,
 }
 
@@ -497,7 +496,7 @@ pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
 
 #[repr(C, align(64))]
 pub struct Session {
-    /// Raised when the session ends: every task in flight finishes as cancelled.
+    /// Asks workers to skip work when the session ends.
     cancel_all: AtomicU32,
     base: *mut u8,
     slots: u32,
@@ -984,13 +983,13 @@ impl ApiSide {
         ticket.state.store(SlotState::Free as u32, Relaxed);
     }
 
-    /// Cancels every task in flight, for the end of the session.
+    /// Requests cancellation of all outstanding tasks at session end.
     pub fn cancel_all(&self) {
         self.cancel_all.store(1, Relaxed);
     }
 
-    /// Says the task need not be done: what it was for was let go. Its completion still comes,
-    /// as cancelled if no worker had begun it.
+    /// Requests that the worker skip a task no longer needed. Its completion still comes,
+    /// possibly with a normal outcome if the worker missed the request.
     pub fn cancel(&self, task: Task) {
         self.ticket(task).cancel.store(1, Relaxed);
     }
@@ -1421,6 +1420,7 @@ mod tests {
         let worker = unsafe { api.worker_side(Task::Cone(MAX_CONE_JOBS_OUT - 1)) };
         // SAFETY: as above.
         unsafe { worker.beam_buffer_mut(LIGHT_SLOTS - 1, 1) }.fill(0x0102_0304);
+        worker.finish(Outcome::Built);
         // SAFETY: the buffer was written above, whole.
         assert_eq!(unsafe { api.beam_buffer(LIGHT_SLOTS - 1, 1).add(BEAM_BOX_WORDS - 1).read() }, 0x0102_0304);
         // SAFETY: allocated by `session` with this layout.
@@ -1468,6 +1468,7 @@ mod tests {
         // SAFETY: the test alone holds the last mesh slot.
         let worker = unsafe { api.worker_side(Task::Mesh(2)) };
         assert!(worker.store_mesh(2, ChunkPos::new(0, 0, 0), &[], &mut pages), "an empty mesh takes no page");
+        worker.finish(Outcome::Built);
         assert_eq!(api.mesh(2).first_page, NO_PAGE);
         // SAFETY: allocated by `session` with this layout.
         unsafe { dealloc(block, memory) };
