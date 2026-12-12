@@ -279,6 +279,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             options->walks = true;
         } else if (strcmp(argv[i], "--check-light") == 0) {
             options->check_light = true;
+        } else if (strcmp(argv[i], "--beam-probe") == 0) {
+            options->beam_probe = true;
         } else if (strcmp(argv[i], "--check-darken") == 0) {
             if (!darken_flag(argc, argv, &i, &options->check_darken)) {
                 return false;
@@ -295,7 +297,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY,...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--check-light (windowed)] [--check-darken terrain|actors] [--actors N] ADDRESS\n",
+                        "[--check-light (windowed)] [--beam-probe (windowed, a diagnostic)] [--check-darken terrain|actors] [--actors N] ADDRESS\n",
                 argv[0]);
         return false;
     }

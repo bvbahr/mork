@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "actors_scene.h"
+#include "beam_probe_gpu.h"
 #include "camera.h"
 #include "core_digest.h"
 #include "crash_log.h"
@@ -193,7 +194,7 @@ static bool open_world(void)
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
         && terrain_init(&app.terrain, &app.settings.session, view, app.host.content,
                         check_shading(CHECK_DARKEN_TERRAIN))
-        && carried_init(&app.carried) && beams_init(&app.beams)
+        && carried_init(&app.carried) && beams_init(&app.beams) && beam_probe_init()
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
@@ -223,6 +224,10 @@ static void init(void)
     gpu_report();
     display_report();
     gpu_timer_init();
+    /* Before the world's shaders are made, whose text it changes. */
+    if (app.options.beam_probe) {
+        beam_probe_enable();
+    }
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
         app.ui_failed = true;
@@ -702,6 +707,7 @@ static void draw_world(const MorkView *view)
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     BeamUniforms beamed = beams_seen(&app.beams, &app.camera, aspect);
+    beam_probe_note(&app.beams, &app.camera, aspect, &beamed);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, &beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
@@ -1118,6 +1124,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     actors_scene_report(&app.actors);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
+    beam_probe_report();
     report_queue(&view->workers);
 }
 
@@ -1180,6 +1187,9 @@ static void frame(void)
     /* A window opens before the frame counts anything, so that it holds whole frames, and leaves
        out its first frame's interval, which runs from a frame outside it. */
     bool opened = measure_frame_begin(&app.measure, core, start);
+    if (opened) {
+        beam_probe_restart();
+    }
     CpuScope whole = cpu_scope_begin();
     if (app.frames > 0 && !opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
@@ -1231,9 +1241,13 @@ static void frame(void)
     watch_pointer();
 
     GpuTimes gpu = {};
-    if (gpu_timer_begin(&gpu)) {
+    bool timed = gpu_timer_begin(&gpu);
+    if (timed) {
         report_gpu(core, &gpu);
     }
+    /* After the timer begins, which numbers the frame, and with the times it returned, the beam probe's
+       counts of the frame that came in with them being tied to it by that number. */
+    beam_probe_begin(timed ? &gpu : nullptr);
     int32_t viewpoint_ended = -1;
     if (app.world && !place_camera(view, &viewpoint_ended)) {
         fprintf(stderr, "the core gave an error for the camera's position\n");
@@ -1307,6 +1321,7 @@ static void cleanup(void)
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
         report_timings(app.host.core);
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.frames);
+        beam_probe_report();
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
             report_queue(&view->workers);

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "beam_probe_gpu.h"
+
 static_assert(MORK_LIGHT_SLOTS <= 64, "a slot is a bit of the live mask");
 static_assert((uint64_t)MORK_LIGHT_SLOTS * MORK_BEAM_BOX_WORDS * 32 <= UINT32_MAX,
               "every box's bits are numbered by the shader's uint");
@@ -15,8 +17,13 @@ constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK
 
 const char *beams_shader(char *out, size_t capacity, const char *after)
 {
-    int written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
-                           BEAMS_GLSL_LIGHT, after);
+    /* The beam probe, when asked for, wraps the walk and the light by renaming them: the shipped text is
+       the picture's, unchanged. */
+    bool probed = beam_probe_enabled();
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS,
+                           probed ? "#define beam_clear beam_walk\n" : "", BEAMS_GLSL_CLEAR,
+                           probed ? "#undef beam_clear\n" BEAM_PROBE_GLSL_WALK "#define beam_light beam_light_plain\n" : "",
+                           BEAMS_GLSL_LIGHT, probed ? "#undef beam_light\n" BEAM_PROBE_GLSL_LIGHT : "", after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;

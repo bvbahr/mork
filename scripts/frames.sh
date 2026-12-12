@@ -311,6 +311,8 @@ frames_judge() {
 
     cat "$2"
     grep -E '^(display|window|actors|check): ' "$frames_client_log" || true
+    # The beam probe's counts, when the run asked for them (beam_probe.h).
+    grep '^beam-probe' "$frames_client_log" || true
     grep -F -- "$frames_reported
 $frames_reported_on_work" "$frames_client_log" || true
     echo "server:"

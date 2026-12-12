@@ -20,5 +20,7 @@ void figures_checks(void);
 void mouse_checks(void);
 /* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
 void terrain_cull_checks(void);
+/* The beam probe's bins, its frame ledger and its cone's box (beam_probe_test.c). */
+void beam_probe_checks(void);
 
 #endif

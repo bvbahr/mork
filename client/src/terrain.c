@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "beam_probe_gpu.h"
 #include "world_target.h"
 
 #ifdef SOKOL_GLCORE
@@ -270,8 +271,10 @@ typedef struct TerrainPlacement {
     float eye_offset[4];
 } TerrainPlacement;
 
-/* Room for the fragment stage's source, joined at init (`carried_shader`). */
-constexpr size_t TERRAIN_FS_CAPACITY = 16384;
+/* Room for the fragment stage's source, joined at init (`carried_shader`), the beam probe's text too. */
+constexpr size_t TERRAIN_FS_CAPACITY = 32768;
+/* The shader's view of the beam probe's counters, past the carried lights' and the beams'. */
+constexpr int TERRAIN_PROBE_VIEW = 5;
 
 static sg_pipeline make_pipeline(LightCheckShading check)
 {
@@ -285,7 +288,7 @@ static sg_pipeline make_pipeline(LightCheckShading check)
     if (source == nullptr) {
         return (sg_pipeline){};
     }
-    sg_shader shader = sg_make_shader(&(sg_shader_desc){
+    sg_shader_desc description = {
         .vertex_func.source = TERRAIN_VS,
         .fragment_func.source = source,
         .uniform_blocks[0] = {
@@ -337,7 +340,9 @@ static sg_pipeline make_pipeline(LightCheckShading check)
             },
         },
         .label = "terrain shader",
-    });
+    };
+    beam_probe_declare(&description, TERRAIN_PROBE_VIEW);
+    sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
        one depth, and its own faces never overlap at one. */
     return sg_make_pipeline(&(sg_pipeline_desc){
@@ -562,7 +567,7 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
     sg_apply_pipeline(renderer->pipeline);
     sg_apply_bindings(&(sg_bindings){
         .views = { renderer->quads_view, renderer->headers_view, renderer->drawn_view, carried->grids_view,
-                   beams->boxes_view },
+                   beams->boxes_view, beam_probe_view() },
     });
     sg_apply_uniforms(0, &SG_RANGE(placement));
     sg_apply_uniforms(1, &SG_RANGE(renderer->light));

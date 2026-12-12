@@ -255,6 +255,9 @@ static struct {
     int slot;
     /* Whether the slot's frame was begun and its results not yet read. */
     bool pending[GPU_TIMER_RING];
+    /* The number of the frame each slot holds, and of the frame last begun. */
+    uint64_t frame_of[GPU_TIMER_RING];
+    uint64_t frames;
     /* The stamps the slot's frame took. */
     bool taken[GPU_TIMER_RING][GPU_STAMPS];
     uint64_t dropped;
@@ -284,6 +287,7 @@ static bool read_slot(int slot, GpuTimes *times)
             times->timed[span] = true;
         }
     }
+    times->frame = timer.frame_of[slot];
     return times->timed[GPU_SPAN_FRAME];
 }
 
@@ -331,6 +335,7 @@ bool gpu_timer_begin(GpuTimes *times)
     if (!timer.live) {
         return false;
     }
+    timer.frames++;
     if (!timer.started) {
         timer.started = true;
         return false;
@@ -341,6 +346,7 @@ bool gpu_timer_begin(GpuTimes *times)
         got = read_slot(timer.slot, times);
         timer.dropped += got ? 0 : 1;
     }
+    timer.frame_of[timer.slot] = timer.frames;
     for (int which = 0; which < GPU_STAMPS; which++) {
         timer.taken[timer.slot][which] = false;
     }
@@ -366,6 +372,11 @@ void gpu_span_begin(GpuSpan span)
 void gpu_span_end(GpuSpan span)
 {
     stamp(span, true);
+}
+
+uint64_t gpu_timer_frame(void)
+{
+    return timer.live ? timer.frames : 0;
 }
 
 uint64_t gpu_timer_dropped(void)

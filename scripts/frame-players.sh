@@ -41,26 +41,32 @@ case "${1:-}" in
         # in one visit of three. At -0.1 it built all visit in every run.
         frames_run frame-eyes frame-eyes "$frames_standing_ticks" unsynced --place-every 21 --break-every 30
         ;;
-    beam | beam-glow | beam-near | beam-glow-near | beams | beams-coarse)
+    beam | beam-glow | beam-near | beam-glow-near | beams | beams-coarse | beams-probe)
         # eyes on the frame-eyes set (task/beam): the windowed client wields the kit's flashlight, its beam over the
         # roof it builds at beside the seven's glowsticks, or the glowstick as they do, which rounds interleave to
         # judge what a beam costs the terrain. `beams` has the seven wield their flashlights too, the most beams a
         # set carries, `beams-coarse` that over terrain coarse from 8 m out, so that the seven's beams, watched,
         # reach coarse faces; the `-near` ones are `beam` and `beam-glow` with coarse terrain from 32 m out, the
-        # base set's from 48 m.
+        # base set's from 48 m. `beams-probe` is `beams` with the windowed client counting what its beams do
+        # (beam_probe.h): a diagnostic, its timings inflated by the counting and no acceptance run's.
         frames_eyes=1
         hand=1
         set=frame-eyes
+        probe=()
         case "$1" in
             beam-glow | beam-glow-near) hand=0 ;;
             beams) frames_seats=("${frames_seats[@]/%/ --hand 1}") ;;
+            beams-probe)
+                frames_seats=("${frames_seats[@]/%/ --hand 1}")
+                probe=(--beam-probe)
+                ;;
             beams-coarse)
                 frames_seats=("${frames_seats[@]/%/ --hand 1}")
                 set=frame-eyes-coarse
                 ;;
         esac
         case "$1" in beam-near | beam-glow-near) set=frame-eyes-near ;; esac
-        frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30
+        frames_run "frame-$1" "$set" "$frames_standing_ticks" unsynced --hand "$hand" --place-every 21 --break-every 30 "${probe[@]}"
         ;;
-    *) echo "usage: frame-players.sh players|eyes|beam|beam-glow|beams|beams-coarse|beam-near|beam-glow-near" >&2; exit 2 ;;
+    *) echo "usage: frame-players.sh players|eyes|beam|beam-glow|beams|beams-coarse|beams-probe|beam-near|beam-glow-near" >&2; exit 2 ;;
 esac

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "beam_probe_gpu.h"
 #include "world_target.h"
 
 #define GLSL_TEXT(x) #x
@@ -149,7 +150,9 @@ typedef struct ActorUniforms {
 } ActorUniforms;
 
 /* Room for the fragment stage's source, joined at init (`carried_shader`). */
-constexpr size_t ACTOR_FS_CAPACITY = 16384;
+constexpr size_t ACTOR_FS_CAPACITY = 32768;
+/* The shader's view of the beam probe's counters, past the carried lights' and the beams'. */
+constexpr int ACTOR_PROBE_VIEW = 3;
 
 static sg_pipeline make_actor_pipeline(LightCheckShading check)
 {
@@ -163,7 +166,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
     if (source == nullptr) {
         return (sg_pipeline){};
     }
-    sg_shader shader = sg_make_shader(&(sg_shader_desc){
+    sg_shader_desc description = {
         .vertex_func.source = ACTOR_VS,
         .fragment_func.source = source,
         .attrs = {
@@ -226,7 +229,9 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
             .stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0, .glsl_name = "palette",
         },
         .label = "actor shader",
-    });
+    };
+    beam_probe_declare(&description, ACTOR_PROBE_VIEW);
+    sg_shader shader = sg_make_shader(&description);
     return sg_make_pipeline(&(sg_pipeline_desc){
         .shader = shader,
         .layout = {
@@ -394,7 +399,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                 [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
             },
             .index_buffer = renderer->indices[kind],
-            .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
+            .views = { renderer->palette_view, carried->grids_view, beams->boxes_view, beam_probe_view() },
             .samplers[0] = renderer->nearest,
         });
         uniforms.first_row = (int32_t)range->first_row;
