@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -38,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Awaiting the owner: which way for many flashlights (sheet /opt/coding/share/mork/beam-many/beam-many.ask.json). Walk-all restored; remote-clear probe leaves under 0.1 ms terrain headroom in 3 of 4 runs.
+One measured engineering round (owner, beam-many: engineer-first): price terrain baseline, candidate processing and wall checks on rob1; keep every light and both limits; report whether a credible fit exists, else back to the owner for a gameplay or performance compromise.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -699,3 +698,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 ordinary comparison: all 24 valid; skip fails both many-beam shares and own terrain.
 - 2026-12-12 restored walk-all, dropping the selector and its Rust model, retaining exposure and same-frame fixtures.
 - 2026-12-12 measured remote-clear on 395ccaea2a, eight valid diagnostics; removed the invalid variant.
+- 2026-12-12 owner (beam-many sheet): engineer-first, one bounded measured round before any compromise
