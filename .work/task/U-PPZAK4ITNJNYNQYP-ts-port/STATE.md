@@ -82,11 +82,14 @@ Handed back to the lead: CI on linux and windows, and a check on a quiet host (t
   47 s, wall check 2 s, javascript typecheck 2 s), so it is over budget, not failed. `mise run test`: 922 run, 922
   passed, exit 0.
 - Fixtures typecheck (criterion 4). `tools/fixtures/tsconfig.json` extends the content config and lists the four
-  `.mjs` files; `scripts/check.sh#check_js` runs `tsc -p tools/fixtures` beside the evaluator's. The annotations change
-  no behavior: `scripts/fixtures.sh` run at the base worktree and at the tip printed "183 low-level, 300
-  orchestrated, 9 doll" both times, and `diff -r` of the two fixture folders is empty. The key hashes the `.mjs`
-  bytes, so the CI fixture cache regenerates once (skelly-assets and skelly fetched at `reference.pin`, `npm ci`,
-  about four minutes on a runner).
+  `.mjs` files; `scripts/check.sh#check_js` runs `tsc -p tools/fixtures` beside the evaluator's. Valid output is
+  unchanged (the guards listed above only add diagnostics): `scripts/fixtures.sh` at the base and at the tip printed
+  "183 low-level, 300 orchestrated, 9 doll" both times, and `diff -r` of the two fixture folders differs only in
+  `manifest.json`'s `generator` hash, which hashes the `.mjs` bytes. That hash is why the CI fixture cache
+  regenerates once (skelly-assets and skelly fetched at `reference.pin`, `npm ci`, about four minutes on a runner).
+- Re-review fixes: `clipEntries` is typed `Iterator<[string[], Clip], undefined>`, so `rolePath`'s result is
+  checked; `nodeAt` returns a `ClipNode` (a `Clip` or a `ClipGroup`), and `clipAt` narrows it to a clip, throwing
+  for a group. The fixtures regenerated after it differ from the base's only in `manifest.json`'s `generator` hash.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

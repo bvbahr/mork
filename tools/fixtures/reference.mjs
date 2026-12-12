@@ -104,10 +104,12 @@ import { isDeepStrictEqual } from 'node:util';
 /** @typedef {{ IDENTITY_M: number[] }} MathApi mobgen's core/math.ts */
 /**
  * @typedef {{
- *   nodeAt: (set: object, path: string[]) => Clip | undefined,
- *   clipEntries: (node: object, path: string[]) => Iterator<[string[], Clip]>,
- * }} ClipFramesApi site/clipFrames.mjs; `nodeAt` is a group where the path names one
+ *   nodeAt: (set: object, path: string[]) => ClipNode | undefined,
+ *   clipEntries: (node: object, path: string[]) => Iterator<[string[], Clip], undefined>,
+ * }} ClipFramesApi site/clipFrames.mjs
  */
+/** @typedef {{ frames?: undefined } & Record<string, unknown>} ClipGroup A group of clips, which has no frames of its own. */
+/** @typedef {Clip | ClipGroup} ClipNode What a path in a stance's set names: a clip, or a group of them. */
 /** @typedef {{ compileJsonnetFiles: (sources: string[]) => string[] }} JsonnetApi tools/jsonnet/index.mjs */
 
 // scripts/fixtures.sh chooses the checkouts and has checked that they are at the pin, clean and prepared.
@@ -313,9 +315,9 @@ export const rolePath = (set, role) => {
  * @returns {Clip}
  */
 export const clipAt = (set, clipPath) => {
-  const clip = clipFrames.nodeAt(set, clipPath.split('/'));
-  if (!clip) throw new Error(`the standing set has no clip at ${clipPath}`);
-  return clip;
+  const node = clipFrames.nodeAt(set, clipPath.split('/'));
+  if (node?.frames === undefined) throw new Error(`the standing set has no clip at ${clipPath}`);
+  return node;
 };
 
 /**
