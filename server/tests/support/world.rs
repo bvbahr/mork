@@ -372,11 +372,22 @@ impl<'a> Crowd<'a> {
     /// Every player opens the crowd's view at once, each asking for more chunks and columns than the
     /// answers it may have in flight.
     pub fn open(&mut self) {
+        self.open_unreported().report("open.drawn");
+    }
+
+    /// The players join at once as players the server has not met, and open the crowd's view: a
+    /// crowd to stand and hunt with, whose joins and opening are no measurement.
+    pub fn seat(&mut self) {
+        join_together(self.server, &mut self.players);
+        self.open_unreported();
+    }
+
+    fn open_unreported(&mut self) -> Wall {
         let (spec, start, view_distance) = crowd_view();
         for player in &mut self.players {
             player.begin_world(&spec);
         }
-        open_together(&mut self.players, start, view_distance).report("open.drawn");
+        open_together(&mut self.players, start, view_distance)
     }
 
     /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`: how
@@ -389,12 +400,7 @@ impl<'a> Crowd<'a> {
 
     /// The last player leaves, and a new one joins among the others and opens the crowd's view.
     pub fn join_last_among_the_others(&mut self) {
-        let mut last = self.players.pop().expect("a crowd");
-        last.disconnect();
-        last.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
-        drop(last);
-        let others = self.players.len() as u64;
-        wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
+        self.remove_last_player();
         let mut joining = ScriptedClient::start(None);
         self.join_among(&mut joining, crowd_view()).wall().report("join_among.drawn");
         self.players.push(joining);
@@ -406,13 +412,6 @@ impl<'a> Crowd<'a> {
             player.walk_once_a_tick(MoveInput::default());
             player.view();
         }
-    }
-
-    /// Joins one more light player among the existing crowd and opens the crowd's view.
-    pub fn add_light_player(&mut self) {
-        let mut joining = ScriptedClient::start(None);
-        self.join_among(&mut joining, crowd_view());
-        self.players.push(joining);
     }
 
     /// Removes the last player from the crowd and waits for its seat to be free.
@@ -458,27 +457,19 @@ impl<'a> Crowd<'a> {
         busiest(&before.connections, &self.server.stats().connections, took.wall()).report(&format!("{name}.busiest"));
     }
 
-    /// Walks every player to within `GATHER_RADIUS_M` of the crowd's horizontal midpoint and waits
-    /// for residency to settle with everyone standing still, so that a mob with a sight range
-    /// shorter than the crowd's spread has all of them in view. The later phases start from there.
+    /// Walks every player to within `GATHER_RADIUS_M` of the crowd's `midpoint` and waits for
+    /// residency to settle with everyone standing still, so that a mob with a sight range shorter
+    /// than the crowd's spread has all of them in view. It is for a crowd near its spawn, on ground
+    /// held: a crowd that has walked far (`walk`) may be stopped by terrain on the way back.
     pub fn gather(&mut self) {
         wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
         pump_current(self.server, &mut self.players);
-        let voxels: Vec<[i32; 3]> = self.players.iter_mut().map(|p| p.player().position.voxel()).collect();
-        let centre_x = i32::midpoint(
-            voxels.iter().map(|v| v[0]).min().expect("players"),
-            voxels.iter().map(|v| v[0]).max().expect("players"),
-        );
-        let centre_z = i32::midpoint(
-            voxels.iter().map(|v| v[2]).min().expect("players"),
-            voxels.iter().map(|v| v[2]).max().expect("players"),
-        );
-        let centre = MorkPosition::of_voxel_centre([centre_x, voxels[0][1], centre_z]);
+        let centre = &self.midpoint();
         let mut guard = HangGuard::start();
         loop {
             let mut arrived = 0_usize;
             for player in &mut self.players {
-                let [dx, _, dz] = player.player().position.to(&centre);
+                let [dx, _, dz] = player.player().position.to(centre);
                 let dist = dx.hypot(dz);
                 if dist <= GATHER_RADIUS_M {
                     arrived += 1;
@@ -500,15 +491,47 @@ impl<'a> Crowd<'a> {
                 }
             }
             if arrived == self.players.len() {
-                break;
+                wait_for(
+                    "the ground around every player to be held",
+                    || self.server.stats().residency_settled,
+                    |&held| held,
+                );
+                for_ticks(self.server, 3, &mut self.players, |_, player| {
+                    player.walk_once_a_tick(MoveInput::default());
+                });
+                pump_current(self.server, &mut self.players);
+                // The neutral ticks let the crowd come to rest: it counts only as gathered if it did so
+                // within the radius and standing, else it walks on.
+                arrived = self
+                    .players
+                    .iter_mut()
+                    .map(ScriptedClient::player)
+                    .filter(|player| {
+                        let [dx, _, dz] = player.position.to(centre);
+                        dx.hypot(dz) <= GATHER_RADIUS_M && player.grounded == 1
+                    })
+                    .count();
+                if arrived == self.players.len() {
+                    break;
+                }
             }
             guard.saw((arrived as u64, self.players.len() as u64));
-            guard.check("the crowd to gather");
+            guard.check("the crowd to gather within reach of its midpoint, standing");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
-        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
-        for_ticks(self.server, 3, &mut self.players, |_, player| player.walk_once_a_tick(MoveInput::default()));
-        pump_current(self.server, &mut self.players);
+    }
+
+    /// The midpoint of the extent the players stand over, at the first player's height: where the
+    /// crowd stands as a whole, to gather at later (`gather`) or to place a mob by.
+    pub fn midpoint(&mut self) -> MorkPosition {
+        let voxels: Vec<[i32; 3]> = self.players.iter_mut().map(|p| p.player().position.voxel()).collect();
+        let middle = |axis: usize| {
+            i32::midpoint(
+                voxels.iter().map(|v| v[axis]).min().expect("players"),
+                voxels.iter().map(|v| v[axis]).max().expect("players"),
+            )
+        };
+        MorkPosition::of_voxel_centre([middle(0), voxels[0][1], middle(2)])
     }
 
     /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand within sight of a
@@ -528,22 +551,12 @@ impl<'a> Crowd<'a> {
         pump_current(self.server, &mut self.players);
 
         let positions: Vec<_> = self.players.iter_mut().map(|p| p.player().position).collect();
-        let voxels: Vec<[i32; 3]> = positions.iter().map(MorkPosition::voxel).collect();
-        let min_x = voxels.iter().map(|v| v[0]).min().expect("players");
-        let max_x = voxels.iter().map(|v| v[0]).max().expect("players");
-        let min_z = voxels.iter().map(|v| v[2]).min().expect("players");
-        let max_z = voxels.iter().map(|v| v[2]).max().expect("players");
-        let centre_x = i32::midpoint(min_x, max_x);
-        let centre_z = i32::midpoint(min_z, max_z);
+        let [centre_x, _, centre_z] = self.midpoint().voxel();
 
         let unavail_before = self.server.stats().perception_unavailable;
-        let hunter_kind = super::shared()
-            .actors()
-            .hunting_kind()
-            .expect("the loaded content has no actor kind with both sight and hunt");
         let hunter = self
             .server
-            .spawn_mob(hunter_kind, centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
+            .spawn_mob(super::hunting_kind(), centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
             .expect("hunter spawns")
             .handle;
 
@@ -595,7 +608,7 @@ impl<'a> Crowd<'a> {
         });
     }
 
-    /// The players, gathered where they spawned, each following the chunks around itself, break and
+    /// The players, standing where they spawned (so before `gather`), each following the chunks around itself, break and
     /// place at the ground about them at every tick for `ticks`. Every build the server took is
     /// accounted for, applied or ignored, and a build is denied only as builds among others are.
     pub fn build(&mut self, ticks: u64, checks: &mut Checks) {
@@ -708,6 +721,12 @@ pub struct Viewer {
 impl Viewer {
     pub fn start() -> Self {
         Self { client: ScriptedClient::start(None), view: super::client_view_distance() }
+    }
+
+    /// Leaves, and waits for the server to close the session.
+    pub fn leave(&mut self) {
+        self.client.disconnect();
+        self.client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
     }
 
     /// Joins, alone, and stands until the view distance is drawn, in the join's steps

@@ -943,13 +943,19 @@ fn crowd() {
     let mut crowd = Crowd::start(&server, world::CROWD);
     phase("join", || crowd.join(&mut checks));
     phase("open", || crowd.open());
-    crowd.gather();
-    phase("hunt", || crowd.hunt(world::SUITE.hunt, &mut checks));
     phase("join_among", || crowd.join_last_among_the_others());
     phase("build", || crowd.build(world::SUITE.build, &mut checks));
     phase("walk", || crowd.walk(world::SUITE.walk, &mut checks));
     phase("leave", || crowd.leave());
     drop(crowd);
+    // The hunt has a crowd of its own, near the spawn, as the walkers are far from one another
+    // and there is no way back to gather them.
+    let mut hunters = Crowd::start(&server, world::CROWD);
+    hunters.seat();
+    hunters.gather();
+    phase("hunt", || hunters.hunt(world::SUITE.hunt, &mut checks));
+    hunters.leave();
+    drop(hunters);
     checks.tick_budget(&server.stop());
     checks.assert_all();
 }
@@ -1004,20 +1010,11 @@ mod scenario {
         measured(&server, "join", || crowd.join(&mut checks));
         measured(&server, "open", || crowd.open());
         let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk));
-        crowd.add_light_player();
-        crowd.gather();
-        crowd.empty_hands();
-        let stood8 = measured(&server, "stand8", || crowd.stand_named(world::MEASURED.walk, "stand8"));
-        let hunted = measured(&server, "hunt", || crowd.hunt(world::MEASURED.hunt, &mut checks));
-        crowd.restore_hands();
-        crowd.remove_last_player();
         let built = measured(&server, "build", || crowd.build(world::MEASURED.build, &mut checks));
         let network = group_live_bytes(Group::Network);
         let walked = measured(&server, "walk", || crowd.walk(world::MEASURED.walk, &mut checks));
         report("walk.network.live_bytes_growth", group_live_bytes(Group::Network) - network, "bytes");
-        for (phase, ticks) in
-            [("stand", stood), ("stand8", stood8), ("hunt", hunted), ("build", built), ("walk", walked)]
-        {
+        for (phase, ticks) in [("stand", stood), ("build", built), ("walk", walked)] {
             checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
                 format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
             });
@@ -1032,7 +1029,25 @@ mod scenario {
         viewer.joined();
         measured(&server, "viewer.walk", || viewer.walk(&server, &mut checks, || crowd.frame()));
         measured(&server, "viewer.edit_drawn", || viewer.edit_drawn(&server, &mut checks));
+        // The hunt comes last, with a crowd of its own: eight fresh players near the spawn, as the
+        // walkers are far apart and cannot be gathered, and the phases before keep their setup. Their
+        // joins are no measurement.
+        viewer.leave();
+        crowd.leave();
         drop((crowd, viewer));
+        let mut hunters = Crowd::start(&server, world::CROWD);
+        hunters.seat();
+        hunters.gather();
+        hunters.empty_hands();
+        let stood8 = measured(&server, "stand8", || hunters.stand_named(world::MEASURED.walk, "stand8"));
+        let hunted = measured(&server, "hunt", || hunters.hunt(world::MEASURED.hunt, &mut checks));
+        for (phase, ticks) in [("stand8", stood8), ("hunt", hunted)] {
+            checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
+                format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
+            });
+        }
+        hunters.leave();
+        drop(hunters);
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);
         // The roof's worlds come after the shared one, so that no phase shares the machine with
@@ -1084,8 +1099,7 @@ mod scenario {
     /// setup is not counted in `desk`'s figures. Returns `(hunter_kind, expected_places, expected_columns)`.
     fn lay_spawn_fixture(server: &Server) -> (u8, u32, u32) {
         let shared = support::shared();
-        let hunter =
-            shared.actors().hunting_kind().expect("the loaded content has no actor kind with both sight and hunt");
+        let hunter = support::hunting_kind();
         let habitus = shared.actors().habitus_table();
         let habitus = habitus.of(hunter).expect("hunter habitus");
         let reach = mork_core::movement::reach_columns(habitus);

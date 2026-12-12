@@ -91,6 +91,14 @@ pub fn shared() -> &'static SharedContent {
     SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the content's shared content loads"))
 }
 
+/// The number of the one kind of the content the scenarios run on that hunts; fails naming the kinds
+/// that hunt when the content has none or several, as the scenarios' hunter is not a guess.
+pub fn hunting_kind() -> u8 {
+    shared().actors().hunting_kind().unwrap_or_else(|hunters| {
+        panic!("the scenarios need exactly one actor kind with both sight and hunt; the content has: {hunters:?}")
+    })
+}
+
 /// The habitus of the scenarios' players, from the content they run on.
 pub fn player_habitus() -> MorkHabitus {
     shared().actors().player_habitus()

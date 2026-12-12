@@ -162,11 +162,20 @@ impl ActorsContent {
         self.kind_number(&self.player).expect("validation found it among the kinds")
     }
 
-    /// The number of the first kind (in key order) that has both `sight` and `hunt`; `None` when
-    /// no kind hunts.
-    pub fn hunting_kind(&self) -> Option<u8> {
-        let at = self.kinds.values().position(|kind| kind.sight.is_some() && kind.hunt.is_some())?;
-        Some(u8::try_from(at).expect("a kind number is below MORK_MAX_ACTOR_KINDS"))
+    /// The number of the one kind that has both `sight` and `hunt`. A content with none or with
+    /// several has no one hunting kind to pick: the keys of the kinds that hunt are the error.
+    pub fn hunting_kind(&self) -> Result<u8, Vec<&str>> {
+        let hunters: Vec<(usize, &str)> = self
+            .kinds
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, kind))| kind.sight.is_some() && kind.hunt.is_some())
+            .map(|(at, (key, _))| (at, key.as_str()))
+            .collect();
+        match hunters[..] {
+            [(at, _)] => Ok(u8::try_from(at).expect("a kind number is below MORK_MAX_ACTOR_KINDS")),
+            _ => Err(hunters.into_iter().map(|(_, key)| key).collect()),
+        }
     }
 
     /// The habitus of the player's kind.
