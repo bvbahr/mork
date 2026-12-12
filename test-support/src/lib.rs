@@ -15,6 +15,8 @@
 //!
 //! `sources` reads the workspace's Rust sources as Rust, for the tests that hold which files a digest of source covers.
 //!
+//! `perf` is a thread's own cycle and instruction counts, for the diagnostics that ask why a stretch of work was slow.
+//!
 //! `wall` is the wall time a test may measure, and the one limit it may put on it.
 
 // An allocator is unsafe by its trait's contract; it only counts, and hands every call to the system's.
@@ -22,6 +24,7 @@
 
 pub mod assets;
 pub mod content;
+pub mod perf;
 mod scratch;
 pub mod sources;
 pub mod wall;

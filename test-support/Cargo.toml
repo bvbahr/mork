@@ -7,6 +7,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The kernel's counters, read by `perf`.
+libc = "0.2"
+
 [dependencies]
 # The process's heap counts, which the counting allocator counts through, as the shipped client's does.
 mork-heap = { path = "../heap" }
