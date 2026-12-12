@@ -37,7 +37,8 @@ typedef struct LightCheckShading {
 /* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses, in three steps a stage takes
    in turn: `lit_surface` gives the encoded colour of a surface of linear colour `albedo`, shaded by
    content's factors `occlusion` and `facing`, in a light of linear brightness `bright`; `lit_hue`
-   lays a hue on that encoded colour; `lit_checked` ends it, the point the pixel shows being `seen`.
+   lays a hue on that encoded colour; `lit_checked` ends it, the point the pixel shows being `seen`, on
+   an actor's surface or not (the check judges that point as it is, where terrain's is on a side).
    A run that does not check takes one power of the surface and its light together and lays the hue
    on it, in terrain's product as it was before the check, so it pays nothing for the check: on the
    reference machine the same product grouped otherwise cost terrain 0.13 ms (task/check, measured).
@@ -46,9 +47,12 @@ typedef struct LightCheckShading {
    same picture, the light darkened by CHECK_DARKEN, and that factor written, in linear terms, with
    the point to the second colour. Rounding may carry a full light a hair past 1, which is taken as
    1: lowering a brightness never hides a darker one. */
+#define LIGHT_CHECK_TEXT(x) #x
+#define LIGHT_CHECK_VALUE(x) LIGHT_CHECK_TEXT(x)
 #define LIGHT_CHECK_GLSL                                                                                               \
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
+    "const float CHECK_ACTOR = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_ACTOR) ");\n"                               \
     "vec3 light_factor;\n"                                                                                             \
     "vec3 lit_surface(vec3 albedo, float bright, float occlusion, float facing) {\n"                                   \
     "  light_factor = vec3(pow(bright, 1.0 / GAMMA) * CHECK_DARKEN);\n"                                                \
@@ -58,9 +62,9 @@ typedef struct LightCheckShading {
     "  light_factor *= hue;\n"                                                                                         \
     "  return lit * hue;\n"                                                                                            \
     "}\n"                                                                                                              \
-    "vec3 lit_checked(vec3 lit, vec3 seen) {\n"                                                                        \
+    "vec3 lit_checked(vec3 lit, vec3 seen, bool actor) {\n"                                                            \
     "  float brightest = max(light_factor.r, max(light_factor.g, light_factor.b));\n"                                  \
-    "  check_light = vec4(min(pow(brightest, GAMMA), 1.0), seen);\n"                                                   \
+    "  check_light = vec4(min(pow(brightest, GAMMA), 1.0) + (actor ? CHECK_ACTOR : 0.0), seen);\n"                     \
     "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#else\n"                                                                                                          \
@@ -70,7 +74,7 @@ typedef struct LightCheckShading {
     "vec3 lit_hue(vec3 lit, vec3 hue) {\n"                                                                             \
     "  return lit * hue;\n"                                                                                            \
     "}\n"                                                                                                              \
-    "vec3 lit_checked(vec3 lit, vec3 seen) {\n"                                                                        \
+    "vec3 lit_checked(vec3 lit, vec3 seen, bool actor) {\n"                                                            \
     "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#endif\n"

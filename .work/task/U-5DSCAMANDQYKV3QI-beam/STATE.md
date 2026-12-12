@@ -37,7 +37,8 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI, and the measured run of the actors' pass.
+CI, and a measured run of the soft outward edge (it changes the terrain's and the actors' fragment stage) beside the
+actors' pass's four below.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -176,7 +177,48 @@ CI, and the measured run of the actors' pass.
   watched player's hand by night; bundle-run.sh run of that name) under `MORK_SOFTWARE_RENDER=1`: 0 darker over both
   viewpoints (81717 and 49722 beamed pixels), and with the terrain shader's beam light halved (planted, reverted) all
   beamed pixels fail (worst 6.5 levels). Unit test `a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh`.
-  Not covered: the client's own flashlight and coarse terrain (the backlog item below makes it fail there).
+  The own beam and coarse terrain are below.
+- The never-darker check over the own beam and over coarse terrain (2026-12-12): `glow.sh glow-beam-own` (set
+  `glow-beam-own`: no headless player, so the windowed client's own player stands on the pad with the flashlight in
+  its hand, `--hand 1`, which the windowed client takes in a run that flies viewpoints) and `glow.sh glow-beam-coarse`
+  (set `glow-beam-coarse`: `glow-beam` with `coarse_beyond_m` [1, 2], so the pad's terrain beyond a metre or two is
+  meshed coarser); both are bundle-run.sh runs. Both pass under `MORK_SOFTWARE_RENDER=1`, 0 darker of 887k judged
+  pixels in each viewpoint (own 81835 and 49752 beamed, coarse 81830 and 49740), and with the terrain shader's beam
+  light halved (planted, reverted) every beamed pixel fails in both (81841 and 49751 of 81841 and 49751 in the own run,
+  worst 6.5 levels). The oracle no longer judges a coarse face at the point the shader walks to: a point on a plane is
+  judged by the dimmer of its open voxels, each with the beam's level walked to the point from that voxel's side
+  (`BeamSides`: in front, which the shader walks from, and behind), so a coarse face the shader lights from a voxel
+  that is solid (the walk ends in it, dark) while the voxel behind is open and lit fails it. That gap did not show in
+  this scene: no pixel failed on the unmodified shader, so the shader's walk is left as it is (a walk from both sides
+  of a face, as `mesh_coarse` lights from the brightest of both, is the fix if a scene shows it). Not shown: a planted
+  break that fails coarse faces alone.
+- The actors' pixels are judged where the shader walks (2026-12-12): the actor shader never nudges a point off a
+  voxel's plane, but the oracle nudged every sample within `EDGE_MARGIN` of one. The check's target now marks an
+  actor's sample (`MORK_LIGHT_SAMPLE_ACTOR`, 2, added to its brightness by `lit_checked`), and the oracle takes such a
+  sample as inside the voxel it lies in, whatever plane it is on, never nudged; `actors` counts them by that mark.
+  Tested in `a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh` (an actor on a plane) and in the refusals
+  (`the_check_refuses_what_is_no_pixel_of_a_picture`).
+- The soft outward edge (2026-12-12), `BEAMS_GLSL_LIGHT`: a point up to `BEAM_EDGE_COSINE` (0.06 of a cosine) outside
+  the cone's angle is lit by a level fading from the cone's to nothing, so the edge no longer cuts. The sim's cone is
+  hard-edged and the soft edge only adds light outside it, so the picture is never darker; all four glow-beam runs and
+  `glow` pass. Not measured: the extra fragment work on the reference machine (a measured `frame-beam` run).
+- The cone job's slots (2026-12-12): `a_chunk_let_go_under_a_cone_job_keeps_its_slot...` now asserts the cone job's
+  pin as the one beyond the actor's light job (a carrier's own light job may read the chunk too), and
+  `streaming_replacing_every_chunk_under_every_cone_job_still_finds_its_slots` takes the declared worst case through
+  `Replica::retire`: streaming holding 800 chunks, 2 × 343 of them under cone jobs and let go, as many wanted: it fails
+  with the reserve one slot short (685), and so with a reserve of 1 (checked, reverted).
+- A beam's eye crossing a chunk's face (2026-12-12): `a_beam_whose_eye_crosses_a_chunks_face_keeps_its_box_until_the_next_is_built`;
+  it fails with the kept pose not keeping the chunk frame (planted, reverted).
+- Perf, on the build host, unmeasured (2026-12-12): the cone's sim query, one flashlight over scattered solid voxels,
+  148 ns a point (`cargo test --release -p mork-core --lib -- --ignored --nocapture cone_query_cost`, also prints a
+  beam's box: 75,248 bytes). The upload: a box is copied to the GPU only when its slot changes (the eye enters another
+  voxel or terrain under it changes), 75,248 bytes each, and the beams' uniforms every frame; the frame runs below
+  time it inside `gpu-upload` (mean 63 to 70 us, p99 117 to 175 us over all four runs) and `terrain-upload` (mean
+  194 to 203 us), where no run without a beam stands beside them: a `frame-beam-glow` run gives that difference.
+- The actors' pass measured (2026-12-12), four `frame-beam` runs of cac12e3a on the reference machine, in the build
+  host's scratch, `U-5DSCAMANDQYKV3QI-tip/` (all exit 0); gpu-terrain p99 6528..6591, 6208..6230, 6080..6143,
+  6400..6463 us (means 4651, 4565, 4439, 4759), gpu-actors p99 1696..1711, 1728..1743, 1712..1727, 1696..1711 us (means
+  1544, 1573, 1571, 1566). Before the actors' pass gpu-actors p99 was 1648..1663 in all four runs.
 - The actors' pass (2026-12-12), `client/src/actors_render.c`: `lit` takes `beam_light` at the fragment's own point
   (no side, so no nudge), through the same `beams_shader` walk and boxes as the terrain, bound as the terrain binds
   them (`actors_render_draw` and `actors_scene_draw` gain the beams); the check's oracle judges actor pixels against
@@ -210,15 +252,13 @@ CI, and the measured run of the actors' pass.
   beside surfaces, not open air or length, are the cost; the beam's light without the walk costs about 0.7 ms.
 - [ ] perf: done, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, and the boxes'
   bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers `MAX_CONE_JOBS_OUT` ×
-  26 aligned blocks); not done,
-  the upload a frame, the cone's sim query in `bench`, the shipped occlusion with several beams, wait on the owner's
-  answer.
-- [ ] backlog: the actors' pass's GPU time on the reference machine (frame-players beam runs, measured), and a shot
-  showing an actor lit by the beam, not just the check's count.
-- [ ] backlog: the never-darker check over beams on coarse terrain and for the client's own flashlight (shots of both).
+  26 aligned blocks), and on the build host the cone's sim query and the box's bytes (Evidence); not done, the shipped
+  occlusion with several beams, which waits on the owner's answer, and the upload a frame on the reference machine.
+- [ ] backlog: a shot showing an actor lit by the beam, not just the check's count.
 - [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
   fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it
-  (code review, 2026-12-11).
+  (code review, 2026-12-11). The check judges it now (see Evidence) and `glow-beam-coarse` shows no failing pixel, so
+  the shader is as it was; a scene that fails would justify the walk from both sides of a face.
 - [ ] backlog: the GLSL walk against the sim's beyond equal times: it compares with `<` and `==` where `Walk::earlier`
   uses `total_cmp` (NaN and signed zero differ), GLSL's division is not bound to round correctly and a GPU may fuse
   what the copy in `cone/tests.rs` does not, and a point on an inner edge is nudged along its normal only, where
@@ -229,14 +269,13 @@ CI, and the measured run of the actors' pass.
 - [ ] backlog: a `LitActor`'s beam is not checked as its other fields are (level, range against
   `MAX_CONE_RANGE_VOXELS`, a finite eye and look, the eye voxel equal to `eye`), though the box's size and the walk
   staying in its box rest on them.
-- [ ] backlog: tests not yet written: a beam's eye crossing a chunk face (the kept pose in the old frame), put away
-  and wielded again while a job is out, slot reuse with a cone job out, `mork_core_beams` and `MorkBeam`'s layout in
+- [ ] backlog: tests not yet written: put away and wielded again while a job is out, slot reuse with a cone job out, `mork_core_beams` and `MorkBeam`'s layout in
   `capi/tests/c_api.rs`.
 - [ ] backlog: cleanups from the review: one slot mirror for `beams.c` and `carried.c`; the two-way dependency between
   them (`carried_upload` uploads beams, the beams' GLSL uses `carried_tint` and `carried_eye`); `BeamLights` keeping
   whole `MorkBeam`s with pointers past the pump; the third stringify pair; cone jobs folded into the light jobs'
-  counters and time; a box for a beam put away counted as orphaned; DESIGN part 4 behind the code (84 a side and
-  75,248 bytes, `shape: { cone }`, the pose in the tables, no versions in the job's inputs).
+  counters and time; a box for a beam put away counted as orphaned; DESIGN part 4 beside the code now in its box size,
+  buffers and job inputs (`shape: { cone }` and the pose in the tables are still to follow).
 
 ## Log
 - 2026-12-11 initialized

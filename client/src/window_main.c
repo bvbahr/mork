@@ -1345,9 +1345,14 @@ sapp_desc sokol_main(int argc, char *argv[])
         exit(2);
     }
     /* The window's player walks and pitches by its keys, so a walk given on the command line would be lost,
-       but for a run seen from the eyes, which a script walks. */
-    if (app.options.walks && app.options.eyes_shot_path == nullptr) {
-        fprintf(stderr, "--pitch, --hold, --pace and --hand are the headless client's, or need --eyes\n");
+       but for a run seen from the eyes, which a script walks, and for a hand alone in a run that flies
+       viewpoints, whose player stands still: it takes the kit's slot in its hand for the others to see. */
+    bool hand_alone = app.options.hand_given && app.options.held_keys == 0 && !app.options.pitch_given
+                   && app.options.pace == 1.0f;
+    bool flies_viewpoints = app.options.viewpoint_shots_dir != nullptr;
+    if (app.options.walks && app.options.eyes_shot_path == nullptr && !(hand_alone && flies_viewpoints)) {
+        fprintf(stderr, "--pitch, --hold and --pace are the headless client's, or need --eyes; --hand too, but "
+                        "for a run that flies viewpoints\n");
         exit(2);
     }
     crash_log_install(app.options.crash_log);

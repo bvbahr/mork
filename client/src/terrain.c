@@ -259,7 +259,7 @@ static const char *const TERRAIN_FS =
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen), level, v_light.x, length(v_seen)), 1.0);\n"
+    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, false), level, v_light.x, length(v_seen)), 1.0);\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */

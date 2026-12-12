@@ -85,7 +85,7 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
-    "  return fade(curve, fog, lit_checked(lit, seen), level, sky_light_level, length(seen));\n"                      \
+    "  return fade(curve, fog, lit_checked(lit, seen, true), level, sky_light_level, length(seen));\n"                 \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */
