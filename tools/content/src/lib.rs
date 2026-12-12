@@ -1,6 +1,5 @@
-//! Compiles content from TypeScript (and, while the port is in flight, remaining Jsonnet sets)
-//! into the folders the server and the client read (D-4YGMDV6C6WHJW46H, D-WCWESEXMPEBP7WGG). A set
-//! is a module whose default export is an object whose fields are the files of one folder: a string
+//! Compiles content from TypeScript into the folders the server and the client read
+//! (D-4YGMDV6C6WHJW46H, D-WCWESEXMPEBP7WGG). A set is a module whose default export is an object whose fields are the files of one folder: a string
 //! is written as it is, anything else as JSON. Every folder is validated through the core's types
 //! before it is put in place, so a mistake is the build's error and never a peer's (`place`). A run
 //! compiles every set and leaves its output root holding those sets alone (`compile_sets`), as a
@@ -19,8 +18,8 @@ use mork_tool_support::placing::{self, Partial};
 /// Marks a folder as this tool's output, which is the only kind it replaces.
 const MARKER: &str = ".mork-content";
 
-/// Suffix of a TypeScript content set under `content/sets/`.
-const TS_SUFFIX: &str = ".content.ts";
+/// Suffix of a content set under `content/sets/`; any other `.ts` file there is a library.
+const SUFFIX: &str = ".content.ts";
 
 /// The files of a compiled set, by their path in its folder.
 pub type Files = BTreeMap<String, String>;
@@ -79,22 +78,14 @@ pub fn compile(set: Set<'_>) -> Result<Files, String> {
     let (name, request) = match set {
         Set::Checkout(name) => {
             let sets_dir = repo_root().join("content/sets");
-            let ts_path = sets_dir.join(format!("{name}{TS_SUFFIX}"));
-            let jsonnet_path = sets_dir.join(format!("{name}.jsonnet"));
-            if ts_path.is_file() && jsonnet_path.is_file() {
-                return Err(format!("set {name} exists in both TypeScript and Jsonnet"));
-            }
-            if ts_path.is_file() {
-                (name, EvalRequest::File { path: format!("content/sets/{name}{TS_SUFFIX}") })
-            } else if jsonnet_path.is_file() {
-                return compile_jsonnet(&jsonnet_path);
-            } else {
+            if !sets_dir.join(format!("{name}{SUFFIX}")).is_file() {
                 return Err(format!("set {name} not found in {}", sets_dir.display()));
             }
+            (name, EvalRequest::File { path: format!("content/sets/{name}{SUFFIX}") })
         }
         Set::Given { name, source } => (name, EvalRequest::Given { name, source }),
     };
-    let mut results = evaluate_ts(Path::new("node"), &[(name, request)], None)?;
+    let mut results = evaluate(Path::new("node"), &[(name, &request)], None)?;
     results.pop().ok_or_else(|| "evaluator returned no result".to_string())?
 }
 
@@ -103,9 +94,10 @@ pub fn compile(set: Set<'_>) -> Result<Files, String> {
 #[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub fn evaluate_given(sets: &[(&str, &str)]) -> Result<Vec<Result<Files, String>>, String> {
-    let requests: Vec<(&str, EvalRequest<'_>)> =
-        sets.iter().map(|(name, source)| (*name, EvalRequest::Given { name, source })).collect();
-    evaluate_ts(Path::new("node"), &requests, None)
+    let requests: Vec<EvalRequest<'_>> =
+        sets.iter().map(|(name, source)| EvalRequest::Given { name, source }).collect();
+    let named: Vec<(&str, &EvalRequest<'_>)> = sets.iter().map(|(name, _)| *name).zip(&requests).collect();
+    evaluate(Path::new("node"), &named, None)
 }
 
 /// Compiles every set in `sets` into `out/<set>`, puts each in place once it is validated (`place`),
@@ -133,15 +125,9 @@ pub fn compile_sets_with_node(
 }
 
 fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Option<u64>) -> Result<usize, String> {
-    enum Entry<'a> {
-        TsFile(String),
-        TsGiven(&'a str),
-        Jsonnet(PathBuf),
-    }
-
     let _lock = placing::lock(out).map_err(|error| error.to_string())?;
 
-    let mut entries: BTreeMap<String, Entry<'_>> = BTreeMap::new();
+    let mut requests: BTreeMap<String, EvalRequest<'_>> = BTreeMap::new();
     match sets {
         Sets::Checkout => {
             let sets_dir = repo_root().join("content/sets");
@@ -151,60 +137,37 @@ fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Opti
                 let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
-                if let Some(name) = file_name.strip_suffix(TS_SUFFIX) {
-                    if entries.contains_key(name) {
-                        return Err(format!("set {name} exists in both TypeScript and Jsonnet"));
-                    }
-                    entries.insert(name.to_string(), Entry::TsFile(format!("content/sets/{file_name}")));
-                } else if let Some(name) = file_name.strip_suffix(".jsonnet") {
-                    if entries.contains_key(name) {
-                        return Err(format!("set {name} exists in both TypeScript and Jsonnet"));
-                    }
-                    entries.insert(name.to_string(), Entry::Jsonnet(path));
+                if let Some(name) = file_name.strip_suffix(SUFFIX) {
+                    requests.insert(name.to_string(), EvalRequest::File { path: format!("content/sets/{file_name}") });
                 }
             }
         }
         Sets::Given(list) => {
             for (name, source) in *list {
-                if entries.insert((*name).to_string(), Entry::TsGiven(source)).is_some() {
+                if requests.insert((*name).to_string(), EvalRequest::Given { name, source }).is_some() {
                     return Err(format!("duplicate set name {name}"));
                 }
             }
         }
     }
 
-    for name in entries.keys() {
+    for name in requests.keys() {
         // Its folder would be another set's half-made one (`place`).
         if Path::new(name).extension().is_some_and(|extension| extension == "partial") {
             return Err(format!("{name}: a set's name does not end in .partial"));
         }
     }
 
-    // Evaluate every TypeScript set up front in one evaluator run. A failure of the evaluator as a
-    // whole fails the run before touching any folder.
-    let ts_sets: Vec<(&str, EvalRequest<'_>)> = entries
-        .iter()
-        .filter_map(|(name, entry)| match entry {
-            Entry::TsFile(rel) => Some((name.as_str(), EvalRequest::File { path: rel.clone() })),
-            Entry::TsGiven(source) => Some((name.as_str(), EvalRequest::Given { name: name.as_str(), source })),
-            Entry::Jsonnet(_) => None,
-        })
-        .collect();
-    let ts_outcomes = evaluate_ts(node, &ts_sets, timeout_ms)?;
-    let mut ts_results: BTreeMap<String, Result<Files, String>> =
-        ts_sets.iter().map(|(name, _)| (*name).to_string()).zip(ts_outcomes).collect();
+    // Evaluate every set up front in one evaluator run. A failure of the evaluator as a whole fails
+    // the run before touching any folder.
+    let named: Vec<(&str, &EvalRequest<'_>)> =
+        requests.iter().map(|(name, request)| (name.as_str(), request)).collect();
+    let outcomes = evaluate(node, &named, timeout_ms)?;
 
     let mut compiled = BTreeSet::new();
-    for (name, entry) in &entries {
+    for ((name, _), outcome) in named.iter().zip(outcomes) {
         let folder = out.join(name);
-        let result = match entry {
-            Entry::TsFile(_) | Entry::TsGiven(_) => {
-                ts_results.remove(name).ok_or_else(|| format!("missing evaluator result for {name}"))?
-            }
-            Entry::Jsonnet(path) => compile_jsonnet(path),
-        }
-        .and_then(|files| place(&files, &folder));
-        if let Err(why) = result {
+        if let Err(why) = outcome.and_then(|files| place(&files, &folder)) {
             return Err(match withdraw(&folder) {
                 Ok(()) => why,
                 Err(kept) => format!("{why}; and {kept}"),
@@ -213,21 +176,20 @@ fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Opti
         compiled.insert(OsString::from(name));
     }
     prune(out, &compiled)?;
-    Ok(entries.len())
+    Ok(named.len())
 }
 
-/// Evaluates a batch of TypeScript sets in one `evaluate.mjs` run, converting each succeeding
-/// document into its `Files` map. Returns `Err` only on a whole-evaluator failure; each set's own
-/// error is an inner `Err`.
-fn evaluate_ts(
+/// Evaluates a batch of sets in one `evaluate.mjs` run, converting each succeeding document into its
+/// `Files` map. Returns `Err` only on a whole-evaluator failure; each set's own error is an inner `Err`.
+fn evaluate(
     node: &Path,
-    sets: &[(&str, EvalRequest<'_>)],
+    sets: &[(&str, &EvalRequest<'_>)],
     timeout_ms: Option<u64>,
 ) -> Result<Vec<Result<Files, String>>, String> {
     if sets.is_empty() {
         return Ok(Vec::new());
     }
-    let requests: Vec<&EvalRequest<'_>> = sets.iter().map(|(_, req)| req).collect();
+    let requests: Vec<&EvalRequest<'_>> = sets.iter().map(|(_, request)| *request).collect();
     let outcomes = run_evaluator(node, &requests, timeout_ms)?;
     Ok(sets
         .iter()
@@ -319,19 +281,6 @@ fn value_to_files(name: &str, value: serde_json::Value) -> Result<Files, String>
             Ok((file_name, text))
         })
         .collect()
-}
-
-/// Transitional Jsonnet evaluator for sets not yet ported to TypeScript (removed in task/ts-port).
-fn compile_jsonnet(set: &Path) -> Result<Files, String> {
-    let arena = rsjsonnet_lang::arena::Arena::new();
-    let mut session = rsjsonnet_front::Session::new(&arena);
-    let failed = || format!("{} does not evaluate", set.display());
-    let thunk = session.load_real_file(set).ok_or_else(failed)?;
-    let value = session.eval_value(&thunk).ok_or_else(failed)?;
-    let json = session.manifest_json(&value, false).ok_or_else(failed)?;
-    let parsed: serde_json::Value =
-        serde_json::from_str(&json).map_err(|error| format!("{} is not an object of files: {error}", set.display()))?;
-    value_to_files(&set.display().to_string(), parsed)
 }
 
 /// Removes `folder` when it is one this wrote, so a set that failed leaves none to answer for it.

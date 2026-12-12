@@ -34,6 +34,14 @@ TODO: what is already true, what must stay true, resources available.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Comparison (criterion 2). Base is 9d3e94b1, a worktree at `/scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-wt-base`; its
+  own `mork-content` (built with `cargo build -p mork-content` there) compiled every set:
+  `mork-content /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-base` prints "compiled 43 content sets". The tip's
+  `cargo run --quiet -p mork-content -- /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-tip` prints the same count.
+  `diff -r /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-base /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-tip` is empty, exit 0
+  (43 folders, 688 files, markers included). The tracer ported 7 sets before the base, so the same was run against
+  1e56471e, the slice's last all-Jsonnet commit (`mork-content content/sets <root>` from its own worktree, 43
+  sets): `diff -r` against the tip is empty too.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
