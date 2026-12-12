@@ -63,7 +63,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 ## Next
-Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content set demo-zombie (load content/sets/demo-zombie in the client so the hash matches). Play does not close tasks 2–4: show the chase stance (the owner's choice; D-WVI7RZ4E2DOVIKAN still needs amendment), wander and climb, and retire the crowd bench's direct actor calls.
+The lead redeploys the demo with the owner's one-fixed zombie (the set had shipped two). Then awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content set demo-zombie (load content/sets/demo-zombie in the client so the hash matches). Play does not close tasks 2–4: show the chase stance (the owner's choice; D-WVI7RZ4E2DOVIKAN still needs amendment), wander and climb, and retire the crowd bench's direct actor calls.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

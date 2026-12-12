@@ -11,7 +11,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
 **1. Tracer: one zombie hunts by sight and light.**
   - [x] Steps 1–7 shipped. The glowstick is the carried light for the play test.
   - [x] The measured hunt and weighted desk passed (STATE, Evidence).
-  - [ ] Step 8: the demo is deployed. Check the one-fixed setup before judgement.
+  - [ ] Step 8: the demo is deployed with the owner's one-fixed setup. Two zombies shipped at first; the set is restored to one before judgement.
 
   Tracer steps:
   1. **Content.**
@@ -200,7 +200,7 @@ Every measurement is a bare `mise run deploy U-45X757YODQ7ARBVM scenario-world`,
   - **Done when:** the owner says it hunts (criterion 3). The feel values are retuned in content from their notes.
 
 ## Children
-Task 1 shipped through zombie-sight and zombie-hunt. The owner's judgement is task 5, not a substitute for tasks 2–4.
+Task 1's implementation and measurements shipped through zombie-sight and zombie-hunt; its hand-off of the approved demo (step 8) remains open. The owner's judgement is task 5, not a substitute for tasks 2–4.
 
 ## Verification
 - **Criterion 1** (a lit player seen and chased, a dark one not):
