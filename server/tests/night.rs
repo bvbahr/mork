@@ -17,12 +17,14 @@ use mork_capi::sky::MorkSky;
 use mork_capi::state::{MorkConnState, MorkResult, MorkView};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::MorkActorLight;
+use mork_core::content::LightShape;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::join_with_inputs;
 use mork_core::protocol::{CloseCode, Message};
 use mork_core::replica::LitActor;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::AIR;
+use mork_core::world::cone::{Beam, beam_box_origin};
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::perception::Verdict;
@@ -153,7 +155,7 @@ fn spawn_item(slot: u8) -> u8 {
 /// The test set's spawn kit's slot that holds the other light than the one wielded first (the candle), and
 /// its empty slot.
 const OTHER_LIGHT: u8 = 1;
-const EMPTY: u8 = 2;
+const EMPTY: u8 = 3;
 
 /// Takes the kit's `slot` into the player's hand, and waits until the server has applied it.
 fn choose_hand(client: &mut ScriptedClient, slot: u8) {
@@ -229,7 +231,8 @@ fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
 }
 
 /// A second client sees the first player's change of hand: the item its figure wields and the light carried
-/// around its eye, which is the new item's.
+/// around its eye, which is the new item's; and, in a phase of its own, the flashlight's beam, which the carrier
+/// sees too, as it holds the world.
 #[test]
 fn every_client_sees_a_change_of_hand() {
     support::choose_content("test-nightfall");
@@ -238,7 +241,11 @@ fn every_client_sees_a_change_of_hand() {
     watcher.enter(server.local_addr());
     watcher.load_actors();
     watcher.begin_world(&WATCHER);
-    let mut carrier = entered(&Player::new(), server.local_addr());
+    let mut carrier = ScriptedClient::start_as(&Player::new(), None);
+    carrier.enter(server.local_addr());
+    carrier.load_actors();
+    carrier.begin_world(&WATCHER);
+    carrier.pump_until("the server to tell the player's actor", |view| view.player.tick > 0);
     let carrier_id = carrier.view().player_actor;
     let light_level = |item| u32::from(shared().items().wielded_light(item).expect("a light").level);
     let (first, other) = (light_level(spawn_wielded()), light_level(spawn_item(OTHER_LIGHT)));
@@ -261,7 +268,62 @@ fn every_client_sees_a_change_of_hand() {
     watcher.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |watcher| {
         light_of_the_carrier(watcher).is_some_and(|slot| slot.level == other)
     });
+
+    the_flashlight_wielded_is_seen_by_every_client(&mut watcher, &mut carrier);
     server.stop();
+}
+
+/// The test set's spawn kit's slot that holds the flashlight, a cone light.
+const FLASHLIGHT: u8 = 2;
+
+/// Every client that holds the world, the carrier's own included, is told the flashlight a player wields as a
+/// beam from its eye along its look, with the box the walk reads, and told of none while the hand holds a point
+/// light or nothing (D-ZS43UVPNS5JBWJAV; slice/night DESIGN part 4). A phase of `every_client_sees_a_change_of_hand`,
+/// which holds the two clients: the carrier wields a point light when it begins.
+fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, carrier: &mut ScriptedClient) {
+    let ids = [watcher.view().player_actor, carrier.view().player_actor];
+    for client in [&mut *watcher, &mut *carrier] {
+        assert_eq!(client.beams().live, 0, "a point light is no beam");
+    }
+
+    choose_hand(carrier, FLASHLIGHT);
+    carrier.pump_until("the carrier to stand", |view| {
+        view.player.grounded == 1 && view.player.velocity.iter().all(|speed| speed.abs() < f32::EPSILON)
+    });
+    let light = shared().items().wielded_light(spawn_item(FLASHLIGHT)).expect("the flashlight gives light");
+    let LightShape::Cone(cone) = light.shape else { panic!("the flashlight is a cone light") };
+    let eyes = carrier.player().position.moved([0.0, support::player_habitus().eye_height, 0.0]).expect("in the world");
+    let expected = Beam::new(cone, light.level, &eyes, carrier.player().yaw, 0);
+    let [eye_x, eye_y, eye_z] = eye_voxel(&carrier.player().position);
+
+    for (name, client) in [("the watcher", &mut *watcher), ("the carrier", &mut *carrier)] {
+        let mut beams = client.beams();
+        client.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |client| {
+            beams = client.beams();
+            beams.live.count_ones() == 1 && beams.beams[beams.live.trailing_zeros() as usize].actor == ids[1]
+        });
+        let at = beams.live.trailing_zeros() as usize;
+        let beam = beams.beams[at];
+        assert_eq!(beam.actor, ids[1], "{name} is told the carrier's beam, and no other");
+        assert_eq!(beam.level, u32::from(light.level), "{name}");
+        assert_eq!(beam.colour, light.colour.map(|channel| f32::from(channel) / 255.0), "{name}");
+        assert_eq!((beam.cos_half_angle, beam.range), (expected.cos_half_angle, expected.range), "{name}");
+        let eye = [0, 1, 2].map(|axis| beam.frame[axis] * 16 + beam.eye[axis].floor() as i32);
+        assert_eq!(eye, [eye_x, eye_y, eye_z], "{name}: from the carrier's eye");
+        assert!(
+            beam.look.iter().zip(expected.look).all(|(got, want)| (got - want).abs() < 1e-3),
+            "{name}: along its look"
+        );
+        let origin = beam_box_origin(VoxelPos::new(eye_x, eye_y, eye_z));
+        assert_eq!(beam.origin, [origin.x, origin.y, origin.z], "{name}: the box is centred on the eye's voxel");
+        assert!(!beam.words.is_null(), "{name} holds the box the walk reads");
+    }
+
+    // Put away, it is withdrawn from every client at once.
+    choose_hand(carrier, 0);
+    for client in [watcher, carrier] {
+        client.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |client| client.beams().live == 0);
+    }
 }
 
 /// A stranger who takes the place of a character that came and went starts with the spawn kit, its first slot

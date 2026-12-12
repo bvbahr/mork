@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-the_flashlight_wielded_is_seen_by_every_client, the never-darker check over beams, the actors' pass, CI.
+the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -156,6 +156,14 @@ the_flashlight_wielded_is_seen_by_every_client, the never-darker check over beam
   `beam-glow` run on `frame-eyes` itself, as base now holds it. The owner's earlier call that it was no item of the base
   set's until its cost was judged (core-then-measure, 2026-12-11) is met by the four one-walk runs above, all under the
   7 ms terrain share.
+- Criterion 4, `the_flashlight_wielded_is_seen_by_every_client` (2026-12-12), in `server/tests/night.rs`, a phase of
+  `every_client_sees_a_change_of_hand` rather than a test of its own (AGENTS.md, Adding a test: that test already holds
+  the two clients, so `servers.txt` gains no line; both now hold the world, the carrier's too). The carrier takes the
+  test set's kit slot 2 (a flashlight, added to `mork.test`, whose kit has 4 slots, the last one empty) into its
+  hand: the watcher and the carrier each read through `mork_core_beams` one beam, the carrier's actor, with its level,
+  colour, half angle cosine and range of the item, its eye in the eye's voxel, its look equal to `Beam::new`'s, its
+  box's origin centred on that voxel and its words held; none before it (a point light) and none after (an empty
+  hand). It fails with the look turned by 900 yaw steps in `LitActor::of` (planted, reverted).
 - Criterion 3, the cone job's inputs (2026-12-12), in `core/src/replica.rs`: `a_cone_job_waits_for_a_chunk_on_its_way_
   and_the_tops_of_a_followed_column_and_leaves_out_the_rest` (no chunk wanted and no column followed: nothing given,
   job asked; a chunk on its way or a followed column whose tops are unknown: unasked; a chunk refused: left out; a chunk
@@ -186,7 +194,6 @@ the_flashlight_wielded_is_seen_by_every_client, the never-darker check over beam
   answer.
 - [ ] backlog: the beam in the actors' pass (`actors_render.c`): actors are not lit by beams yet.
 - [ ] backlog: the never-darker check over beams.
-- [ ] backlog: criterion 4 (`the_flashlight_wielded_is_seen_by_every_client`) is not done.
 - [ ] backlog: the beam on coarse terrain: the walk ends at a coarse quad's own point, which may lie inside or behind
   fine opaque voxels, so it shadows where the sim lights; it wants `mesh_coarse`'s rule as `carried_light` follows it
   (code review, 2026-12-11).

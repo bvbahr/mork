@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mork_capi::actors::ContentFailure;
+use mork_capi::beams::MorkBeams;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::state::{
     self, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline, MorkPlayer,
@@ -600,6 +601,12 @@ impl ScriptedClient {
     pub fn light_slots(&mut self) -> MorkLightSlots {
         self.view();
         self.core().light_slots().expect("a session's world is held")
+    }
+
+    /// The beams as the C client reads them (`mork_core_beams`), after a pump; borrowed until the next.
+    pub fn beams(&mut self) -> MorkBeams {
+        self.view();
+        self.core().beams().expect("a session's world is held")
     }
 
     /// A frame of the C client's (`client/src/window_main.c`) as the slots see it: a pump, a frame
