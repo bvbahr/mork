@@ -1763,8 +1763,9 @@ mod mesh_job {
 
 /// The cone's sim query alone (`Beam::light_at`, and the same through the beam's box,
 /// `OpacityBox::light_at`, as the check and the cone jobs ask it), with one flashlight, over the
-/// base set's generated terrain at its surface: a fixed set of points spread through the cone's
-/// reach ahead of the eye, every chunk of the beam's box generated and stored before the clock
+/// base set's generated terrain, the eye just above its surface: a fixed set of points filling
+/// the volume ahead of the eye through the cone's reach (not samples of the terrain's surface),
+/// every chunk of the beam's box generated and stored before the clock
 /// runs. Timed in batches of points on the thread's CPU, so that the clock's reading is a small
 /// part of a batch; the box's own build is timed beside it, as a cone job pays it a beam's pose
 /// change. One run a process, by name through `scripts/world.sh`: `--ignored --exact
@@ -1841,7 +1842,8 @@ mod cone_query {
         };
         // Looking level along +z.
         let beam = Beam::new(FLASHLIGHT, LEVEL, &eye, 0, 0);
-        // A fixed set of points, ahead of the eye through the cone's reach and a little beyond its sides.
+        // A fixed set of points filling the volume ahead of the eye, through the cone's reach and a
+        // little beyond its sides.
         let reach = beam.range;
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let mut unit = || {
@@ -1873,6 +1875,7 @@ mod cone_query {
             .map(|_| {
                 let started = thread_cpu::used();
                 build(&mut words);
+                std::hint::black_box(&words);
                 thread_cpu::since(started).expect("the system tells the thread's CPU")
             })
             .collect();

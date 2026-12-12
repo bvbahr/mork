@@ -37,10 +37,8 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI, and new measured `frame-beam` and `frame-beam-glow` runs of this commit: the back walk is now on coarse faces only,
-which should win back the 1 ms the walk on every face cost (15367602, below), and the cone's sim query in `bench`:
-`mise run deploy U-5DSCAMANDQYKV3QI world --ignored --exact cone_query::bench` gives the figure (`world.sh`'s ignored
-benches, as `mesh_job::bench` does).
+CI. The owner's call: the coarse-only back walk costs about 0.9 ms of gpu-terrain p99 over the front-only build and
+misses the 7 ms share (7.10 to 7.36 ms), for the coarse faces lit as the check holds them (the A/B, below).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -214,7 +212,7 @@ benches, as `mesh_job::bench` does).
   it fails with the kept pose not keeping the chunk frame (planted, reverted).
 - Perf, on the build host, unmeasured (2026-12-12): the cone's sim query is the world scenarios' `cone_query::bench`
   (`server/tests/world.rs`, the ignored bench `scripts/world.sh` runs on the target, D-ZPKOLVF6FK4D3ZIK): one flashlight
-  over a fixed 200,000 points through the base set's terrain at its surface, 15 % of them lit; a trial run here gave a
+  over a fixed 200,000 points filling the volume ahead of the eye through the base set's terrain, 15 % of them lit; a trial run here gave a
   point p50 121 ns through the box and 162 ns through the world's voxels, the 75,248-byte box built in about 2.3 ms; the
   reference machine's run is the figure. It replaces the ignored unit test `cone_query_cost` (148 ns a point, over
   scattered voxels). The upload: a box is copied to the GPU only when its slot changes (the eye enters another
@@ -261,6 +259,30 @@ benches, as `mesh_job::bench` does).
   The back walk on every face cost about 1 ms of gpu-terrain p99, so the next build walks the back of coarse faces
   only (the face's mesh level carried into the shader), and wants new runs. The upload spans moved with the runs
   (frame-beam-glow's too), so their differences are the runs', not the beam's.
+- The coarse-only back walk measured (2026-12-12), b2cee61d against 27d3b392 (front only: no back walk, so a coarse face
+  across a wall is lit by its front side alone, which the never-darker check judges darker than the mesh), each built
+  and deployed from its own checkout, `frame-beam` then `frame-beam-glow` a turn, order A B B A B A A B (A 27d3b392,
+  B b2cee61d), all sixteen exit 0, other processes 0.0 to 0.7 %; logs in the build host's scratch,
+  `mork-ab-logs/`. gpu-terrain p99 / mean in ms, a run each:
+
+  | | frame-beam p99 | frame-beam mean | frame-beam-glow p99 | frame-beam-glow mean |
+  |---|---|---|---|---|
+  | A front-only | 5.95, 6.27, 6.53, 7.10 | 4.63, 4.85, 4.89, 5.10 (4.87) | 4.67, 4.74, 4.80, 5.18 | 3.42, 3.57, 3.71, 3.83 (3.63) |
+  | B coarse-only | 7.10, 7.30, 7.36, 7.36 | 5.00, 5.13, 5.20, 5.28 (5.15) | 4.74, 4.80, 5.18, 5.25 | 3.55, 3.57, 3.64, 3.64 (3.60) |
+
+  Without a beam the two builds are the same (mean 3.63 against 3.60), so the session's drift of the first runs (glow
+  +0.64 ms against the earlier session's) is the session's, not the build's: within these runs glow moves 0.4 ms between
+  its own repeats. With a beam, the back walk costs about 0.3 ms of mean and about 0.9 ms of p99 (medians 6.4 against
+  7.35), and its lowest p99 (7.10) is the front-only build's highest. Front-only held the 7 ms terrain share in
+  three runs of four (the fourth 7.10, 0.1 over); coarse-only misses it in all four, by 0.1 to 0.4 ms. What remains is
+  that 0.9 ms at p99: the walk of the other side of every coarse face. What it buys is a coarse face (a far chunk's
+  mesh, lit from the brightest of the cells on both sides) that a wall hides from the eye's side but not from its other
+  side, lit as the mesh and the never-darker check hold it; without it such a face is dimmer than the sim's level
+  (the planted break in the coarse-face rule's entry above). Whether that is a
+  difference worth 0.9 ms at p99 over the share, or the share is to move, is the owner's to see and call.
+- The cone bench on the reference machine, with the timed builds held by `black_box` (the final code): 144 / 152 ns a
+  point through the box (p50 / p99), 183 / 193 through the world's voxels, the 75,248-byte box built in 2.59 ms at p50
+  (2.63 at p99), 30,504 of 200,000 points lit. Before `black_box`: 145 / 153, 183 / 194, 2.72 ms.
 - The coarse-face rule (2026-12-12): a coarse face stands for the cells on both sides and is as bright as the brightest
   of them. The sample carries the face's mesh level (`COARSE_SAMPLE`, 4, added to its brightness, as the actor's 2): the
   oracle (`judge`) judges a coarse face by the brighter level of its two open voxels and counts it in `coarse` and
