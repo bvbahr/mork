@@ -182,6 +182,13 @@ static bool contains(const char *text, size_t length, const char *part)
     return false;
 }
 
+/* Whether a command's text is `expected`. */
+static bool text_is(const UiDrawList *list, const UiDrawCmd *cmd, const char *expected)
+{
+    size_t length = strlen(expected);
+    return cmd->length == length && memcmp(list->text + cmd->text, expected, length) == 0;
+}
+
 /* Whether a command of `op` holds text with `part` in it. */
 static bool holds(const UiDrawList *list, UiDrawOp op, const char *part)
 {
@@ -319,7 +326,7 @@ static void test_base_devtools(void)
         }
     }
     check(first >= 0 && second > first && cmds[first].tool == 0 && cmds[second].tool == 1
-              && holds(&rig_list, UI_DRAW_TOGGLE, "[F] Flight") && holds(&rig_list, UI_DRAW_TOGGLE, "[H] Hover"),
+              && text_is(&rig_list, &cmds[first], "[F] Flight") && text_is(&rig_list, &cmds[second], "[H] Hover"),
           "the panel has a toggle a tool, in content's order, with each tool's key beside its words");
     check(first >= 0 && second >= 0 && (cmds[first].flags & UI_DRAW_ON) && !(cmds[first].flags & UI_DRAW_DISABLED)
               && !(cmds[second].flags & UI_DRAW_ON) && (cmds[second].flags & UI_DRAW_DISABLED),

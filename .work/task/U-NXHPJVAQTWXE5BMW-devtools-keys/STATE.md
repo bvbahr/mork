@@ -59,4 +59,5 @@ Ready for review: all criteria met, check and suite green on the branch tip.
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 added per-tool `key` to client content, core validation and tests, and `MorkDevtool` in the C API (8c584a0c)
 - 2026-12-12 wired client tool-key routing (`devtools_keys`), view model, Luau script `[key] words`, `unit-test`/`ui-test` checks, `window-ui.sh` key-press shots, and README controls
-- 2026-12-12 review Must fix: routed devtools keys against live panel state and retained mode admissions, delivering accepted intents across a same-frame close while in-world, with unit-test coverage for F12+tool and tool+Escape sequences
+- 2026-12-12 review Must fix: routed devtools keys against live panel state and retained mode admissions, delivering accepted intents across a same-frame close while in-world, with unit-test coverage for F12+tool and tool+Escape sequences (c1eb339e)
+- 2026-12-12 review Should fix: checked each toggle command's own text against its expected label in `ui_test_main.c#test_base_devtools`
