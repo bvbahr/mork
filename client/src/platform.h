@@ -7,6 +7,9 @@
 
 /* The client owns every byte the core uses; this is where they come from. */
 
+/* Rounds a block or an offset up to its alignment. False if it would not fit. */
+[[nodiscard]] bool block_round(size_t bytes, size_t alignment, size_t *rounded);
+
 /* Returns a zero-filled block of at least `bytes`, aligned to `alignment`, or nullptr. */
 void *block_alloc(size_t bytes, size_t alignment);
 void block_free(void *block);

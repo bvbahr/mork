@@ -25,9 +25,12 @@ void visit_log_show(VisitLog *log, const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    log_into(log, log->shown[log->shown_count % VISIT_LOG_LINES], format, args);
+    log_into(log, log->shown[log->next_line], format, args);
     va_end(args);
-    log->shown_count++;
+    log->next_line = (log->next_line + 1) % VISIT_LOG_LINES;
+    if (log->shown_count < VISIT_LOG_LINES) {
+        log->shown_count++;
+    }
 }
 
 void visit_log_keep(VisitLog *log, const char *format, ...)
@@ -47,9 +50,9 @@ void visit_log_declined(VisitLog *log, const char *told, const MorkDeclineDetail
 
 const char *visit_log_shown(const VisitLog *log, int i)
 {
-    int held = log->shown_count < VISIT_LOG_LINES ? log->shown_count : VISIT_LOG_LINES;
-    if (i < 0 || i >= held) {
+    if (i < 0 || i >= log->shown_count) {
         return nullptr;
     }
-    return log->shown[(log->shown_count - held + i) % VISIT_LOG_LINES];
+    int oldest = log->shown_count == VISIT_LOG_LINES ? log->next_line : 0;
+    return log->shown[(oldest + i) % VISIT_LOG_LINES];
 }

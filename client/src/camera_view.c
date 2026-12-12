@@ -61,8 +61,8 @@ void camera_frustum(const Camera *camera, float aspect, Frustum *out)
     camera_view_projection(camera, aspect, m);
     /* A point is seen when each clip coordinate lies within its w: the planes are w's row plus or
        minus each other row (Gribb and Hartmann). */
-    for (int row = 0; row < 3; row++) {
-        for (int column = 0; column < 4; column++) {
+    for (size_t row = 0; row < 3; row++) {
+        for (size_t column = 0; column < 4; column++) {
             float w = m[column * 4 + 3], c = m[column * 4 + row];
             out->planes[2 * row][column] = w + c;
             out->planes[2 * row + 1][column] = w - c;

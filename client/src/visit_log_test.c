@@ -21,7 +21,7 @@ static void keep_output(const char *line)
 static MorkDeclineDetail detail_of(const char *text)
 {
     MorkDeclineDetail detail = {};
-    memcpy(detail.text, text, strlen(text));
+    snprintf((char *)detail.text, sizeof detail.text, "%s", text);
     return detail;
 }
 
@@ -55,7 +55,7 @@ static void check_declined(const char *reason, const char *told, const char *det
     check(strstr(output, detail_line) != nullptr, "%s: the detail is not kept whole: %s", reason, output);
 }
 
-void visit_log_checks(void)
+static void check_declines(void)
 {
     /* The details as the core's MorkAnnouncement::disagreement and the server's join make them. */
     check_declined("protocol_digest", "this server runs another version of the game",
@@ -70,4 +70,26 @@ void visit_log_checks(void)
     char whole[MORK_DECLINE_DETAIL_BYTES] = {};
     memset(whole, 'x', sizeof whole - 1);
     check_declined("a detail that fills its field", "the server is full", whole);
+}
+
+/* A retry adds to the same log: after two laps the held lines are still oldest first. */
+static void check_ring(void)
+{
+    VisitLog log = {.output = keep_output};
+    for (int i = 0; i <= 2 * VISIT_LOG_LINES; i++) {
+        visit_log_show(&log, "%d", i);
+    }
+    for (int i = 0; i < VISIT_LOG_LINES; i++) {
+        char expected[VISIT_LOG_WIDTH];
+        snprintf(expected, sizeof expected, "%d", VISIT_LOG_LINES + 1 + i);
+        const char *line = visit_log_shown(&log, i);
+        check(line != nullptr && strcmp(line, expected) == 0, "line %d after the visit log fills twice", i);
+    }
+    check(visit_log_shown(&log, VISIT_LOG_LINES) == nullptr, "the visit log holds only its last lines");
+}
+
+void visit_log_checks(void)
+{
+    check_declines();
+    check_ring();
 }

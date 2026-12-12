@@ -25,7 +25,7 @@ Use the glow set's two midnight viewpoints at 720p. The watched player keeps the
 
 
 ## Next
-Review and rerun verification after the separate cone test fix reaches the branch. The measurement is complete.
+Rerun check, suite and CI with the cone test fix from main. Hold full stamps for the lead's decision: they name the reference machine.
 
 ## Evidence
 `mise run deploy U-WUACTFNRSGA34CLA frame-beam-night` on clean 8a2152db, reference machine, synced at 720p. Four attempts, four valid passes, no voids. Both viewpoints held the session each time. The beam was published and listed throughout both reported GPU p99 tails in each visit. [Stamp and timing extracts, first visit shots](http://10.11.1.21:8765/_/s/bmpqdrma7t).
@@ -49,3 +49,4 @@ Upper ends of the reported p99 bins in ms, whole visit. Each visit judged separa
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 Added frame-beam-night to the drawn measurements on frame-players.sh, reusing glow's content rather than copying the night scene.
 - 2026-12-12 Recorded four valid visits and verification; the known cone test blocks a green suite and CI.
+- 2026-12-12 Merged main through d05117ef for the cone test fix.
