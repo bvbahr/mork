@@ -1,1 +1,45 @@
 allow-unwrap-in-tests = true
+
+# D-276Z5EFVMZJ73CIW: sim inputs come from ticks and seeded streams. Reject the
+# collections at the source: Clippy cannot see where iteration will affect a tick.
+# External paths need allow-invalid because not every workspace crate links them.
+disallowed-types = [
+    "std::time::Instant",
+    "std::time::SystemTime",
+    "std::hash::RandomState",
+    "std::collections::HashMap",
+    "std::collections::HashSet",
+    { path = "tokio::time::Instant", allow-invalid = true },
+    { path = "ring::rand::SystemRandom", allow-invalid = true },
+    { path = "rand::rngs::ThreadRng", allow-invalid = true },
+    { path = "rand::rngs::OsRng", allow-invalid = true },
+    { path = "rand::rngs::SysRng", allow-invalid = true },
+    { path = "getrandom::SysRng", allow-invalid = true },
+]
+
+# Catch calls even when the result type is inferred or the function imported directly.
+disallowed-methods = [
+    "std::time::Instant::now",
+    "std::time::SystemTime::now",
+    { path = "tokio::time::Instant::now", allow-invalid = true },
+    { path = "mork_core::clock::now_ns", allow-invalid = true },
+    { path = "mork_core::thread_cpu::used", allow-invalid = true },
+    { path = "mork_core::thread_cpu::since", allow-invalid = true },
+    { path = "rand::thread_rng", allow-invalid = true },
+    { path = "rand::rng", allow-invalid = true },
+    { path = "rand::make_rng", allow-invalid = true },
+    { path = "rand::fill", allow-invalid = true },
+    { path = "rand::random", allow-invalid = true },
+    { path = "rand::random_iter", allow-invalid = true },
+    { path = "rand::random_range", allow-invalid = true },
+    { path = "rand::random_bool", allow-invalid = true },
+    { path = "rand::random_ratio", allow-invalid = true },
+    { path = "rand::SeedableRng::from_entropy", allow-invalid = true },
+    { path = "rand::SeedableRng::from_os_rng", allow-invalid = true },
+    { path = "rand::SeedableRng::try_from_os_rng", allow-invalid = true },
+    { path = "getrandom::fill", allow-invalid = true },
+    { path = "getrandom::fill_uninit", allow-invalid = true },
+    { path = "getrandom::u32", allow-invalid = true },
+    { path = "getrandom::u64", allow-invalid = true },
+    { path = "getrandom::getrandom", allow-invalid = true },
+]

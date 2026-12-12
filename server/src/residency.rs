@@ -889,6 +889,7 @@ mod tests {
             let sky = SkyStore::new(SEED, *worldgen(), table, 4);
             let mut buf = [NO_TOP; AREA];
             rig.residency.centre(0, Some(centre()));
+            #[allow(clippy::disallowed_types, reason = "test oracle checks each column independently of order")]
             let mut dispatched = std::collections::HashMap::<ColumnPos, u64>::new();
             let mut held_cols = Vec::new();
             let mut overruns = 0;

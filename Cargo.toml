@@ -20,6 +20,10 @@ undocumented_unsafe_blocks = "deny"
 dbg_macro = "deny"
 todo = "deny"
 unwrap_used = "deny"
+# The disallowed lists are sim rules, not general bans: the network needs time and entropy.
+# Only the modules that run the sim deny them (core/src/lib.rs and server/src/lib.rs).
+disallowed_methods = "allow"
+disallowed_types = "allow"
 # Pedantic lints whose findings are noise here: the core's API is C-shaped, and its docs say why, not what.
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"

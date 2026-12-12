@@ -14,14 +14,14 @@ success_criteria:
 # task/static-analysis
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Catch nondeterministic sim inputs and C defects at check time, before either reaches a player.
 
 ## Scope
-In: TODO
-Out: TODO
+In: shared rules and server tick systems, client-owned C, tool setup and findings.
+Out: changing simulation semantics, linting third-party code, changing budgets or targets.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Core mixes rules with transport and client services; the server mixes tick work with pacing. A crate-wide ban would catch the wrong code. The C check already generates the API and resolves the build's dependencies.
 
 ### Origin
 Promoted from backlog: B-6XWLL7VQ4ZOYB7SF Static analysis the foundation left out
@@ -34,20 +34,18 @@ clang-tidy in mise-tasks/check within its budget; a crate-level clippy disallowe
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Finish the suite, recheck the additional entropy paths and mode admission coverage, and collect the branch workflow result.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The workspace leaves the two Clippy lints off outside explicitly guarded modules in core/src/lib.rs and server/src/lib.rs. Temporary negative probes rejected core clock and CPU reads, SystemTime, Tokio Instant, HashSet, RandomState, ring SystemRandom and rand 0.10's rng and random. The initial server run also rejected Instant and HashMap; local exceptions cover pacing, synthetic deadlines, worker telemetry and a test oracle only.
+- clang-tidy --verify-config passed. scripts/lint-c.sh shares C23 flags between analyzers and only selects client/src translation units; generated and third-party includes are system headers for tidy. Fixed PNG dimension handling, explicit UI null guards (including a case timing out before its first poll), integer sweep counters and an unused assignment. Kept bitwise camera comparisons and the name-guarded enum cast with local reasons. Layout advice and the unavailable Annex K API policy are excluded in .clang-tidy.
+
+- gpc21: mise run check passed warm in 41/60 s (18 s C analysis). Under parallel host load the uncached baseline already exceeded the budget at 75 s, and the first combined run took 90 s (49 s in Rust format and Clippy alone). No budget or target changed.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- perf: no game hot-path changes. Run independent C translation units in parallel to pay for both analyzers; the check's existing budget is the gate. No change to suite steps or targets.
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 scoped the sim guard and exercised it with negative probes; pinned clang-tidy via mise and addressed the client findings.
