@@ -17,11 +17,11 @@ success_criteria:
 Find why the roof world test's client refetches columns on a clean link under host load, and end the flake the measured way
 
 ## Scope
-In: TODO
-Out: TODO
+In: the roof test's clean-link refetch and delta checks (server/tests/world.rs, `roof::World::lay_and_lift`)
+Out: the server's outbox and the replica's refetch, which work as designed
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The server's outbox drops a datagram it has no room for, and the digests make the loss good (`Lane::outbox`); D-XZPKTZAKR3B25SHE moves a check that flakes to a measured figure, never slack or a rerun.
 
 ### Origin
 Promoted from backlog: B-TTSVHDLKAKABMINS The roof world test refetches columns on a clean link under host load
@@ -39,7 +39,12 @@ Promoted from backlog: B-TTSVHDLKAKABMINS The roof world test refetches columns 
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Cause: the server's outbox is full, so it drops column-edit datagrams, the next delta of that column is a gap, and the digests have the client fetch the column again (core/src/replica.rs#on_column_edit, server/src/sim.rs#send). Reproduced at load average about 28 with the suite running beside: a run printing "the client applied 5774 deltas, fetched 15 columns again" had "27 datagrams dropped" by the server (a probe print, since folded into the figures); the 2419 edits without a delta are the 27 lost ones plus the deltas of those columns that arrived while their fetch was out. Log: /scratch/agent1/mork/U-5LWE6ADEWBVUADWS-loop-1.log (run with the FAIL).
+- Refetching after a drop is the protocol working (`Lane::outbox`: "what a lost one costs digests repair"), so the test's premise, that a clean link loses nothing, was wrong: the loss is the outbox's, not the wire's.
+- Fix: `roof.clean.datagrams_dropped`, `roof.clean.column_refetches` and `roof.clean.column_edits_missed` are reported figures; the two checks hold only where no datagram was dropped.
+- After the fix a run with drops passed and reported them: 34 datagrams dropped, 20 refetches, 583 edits missed (/scratch/agent1/mork/U-5LWE6ADEWBVUADWS-loop-3.log).
+- Roof test 20 of 20 beside the suite, twice (loop-2, loop-3); `timeout 10m mise run test` passes (suite-3.log, 126 s of 151 s, not judged: build host).
+- `mise run check`: every step passes; it overran its 60 s budget at 144 s, in shell analysis (51 s) and clippy (56 s plus 14 s), as the check-headroom task knows.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,7 +53,11 @@ Promoted from backlog: B-TTSVHDLKAKABMINS The roof world test refetches columns 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: a "clean link loses nothing" premise holds for the wire only; the server's outbox drops datagrams under host load, so a test that counts repairs on a clean link flakes unless it is a figure or conditioned on the drop count
+- [ ] backlog: should the outbox's depth let a tick's 24 edits' datagrams through when the network task is late, or is dropping and repairing the intended price at load (owner call: capacity.outbox)
+- perf: no performance surface beyond three reported figures; no gaps left
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 cause found (outbox drops), the roof's clean-link counts become figures
