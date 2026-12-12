@@ -756,3 +756,29 @@ fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
         "both clear and blocked walks were tried: {clear} clear, {blocked} blocked"
     );
 }
+
+/// What the sim's cone query costs, one flashlight over a scatter of solid voxels: the beam's own
+/// `light_at` per point through the world's voxel walk, and the same through a box built for it, in
+/// nanoseconds on this machine, and the bytes of one box. A local figure, unmeasured: the build
+/// host's, run by name: `cargo test --release -p mork-core --lib -- --ignored --nocapture cone_query_cost`.
+#[test]
+#[ignore = "a measurement, run by name"]
+fn cone_query_cost() {
+    const POINTS: usize = 200_000;
+    let cone = ConeContent { half_angle_degrees: 30, range_m: 20 };
+    let frame = ChunkPos::new(0, 0, 0);
+    let lit = beam(cone, frame, [8.5, 8.5, 8.5]);
+    let solid = |v: VoxelPos| mix(v.x, v.y, v.z).is_multiple_of(12);
+    // Points spread through the cone's reach, ahead of the eye.
+    let points: Vec<[f32; 3]> = (0..POINTS)
+        .map(|n| {
+            let h = |k: i32| (mix(n as i32, k, 7) % 1000) as f32 / 1000.0;
+            [8.5 + (h(0) - 0.5) * 20.0, 8.5 + (h(1) - 0.5) * 20.0, 8.5 + h(2) * 38.0]
+        })
+        .collect();
+    let started = std::time::Instant::now(); // wall: measure
+    let lit_points = points.iter().filter(|&&point| lit.light_at(point, solid) > 0).count();
+    let per_query = started.elapsed().as_nanos() as f64 / POINTS as f64; // wall: measure
+    println!("sim cone query, one flashlight, {POINTS} points ({lit_points} lit): {per_query:.0} ns a point");
+    println!("a beam's box: {} bytes", BEAM_BOX_WORDS * size_of::<u32>());
+}

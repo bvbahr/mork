@@ -377,17 +377,17 @@ mechanism that sizes a beam's box, below) only for a cone, each refused at load 
   eased drawing of it, and is written into the slot's header by the pump that applies the frame, with no job: turning
   in place and moving within a voxel move the beam in that pump.
 - **The opacity box** (a bit a voxel) is centred on a voxel and reaches `MAX_CONE_RANGE_M` plus one voxel each way,
-  `2 × (MAX_CONE_RANGE_M / 0.5 + 1) + 1` = 83 a side (71,474 bytes), so it holds every walk from any eye within its
-  centre voxel. It is rebuilt by a job, on the contract above, when the eye enters another voxel or a chunk or
+  `2 × (MAX_CONE_RANGE_M / 0.5 + 1) + 1` = 83 a side, rounded up to the coarse level's 4-voxel blocks, 84 (75,248
+  bytes with the coarse level, `BEAM_BOX_WORDS`), so it holds every walk from any eye within its centre voxel. It is rebuilt by a job, on the contract above, when the eye enters another voxel or a chunk or
   column under it changes; the pose plays no part in it.
 - **Coherence.** The pose is published only with an eye inside the published box's centre voxel: while the eye has
   left it and the new box is out, the beam keeps the newest direction and the last eye that was inside, so the walk
   never leaves its box; the new box and the new eye are published together. A box listed for an identity the slot no
   longer holds is dropped, as a grid is.
 
-**The cone job's inputs.** A box of 83 spans at most seven chunks a side: up to 343 chunk slots and 49 columns, which
+**The cone job's inputs.** A box of 84 spans at most seven chunks a side: up to 343 chunk slots and 49 columns, which
 the job pins and reads as a mesh job does. They are frozen: the session block holds `MAX_CONE_JOBS_OUT` (2) input
-tables of 343 slot references with their versions and 49 column references, and at most that many cone jobs are out
+tables of 343 slot references and 49 column references (no versions: the job builds from what is held), and at most that many cone jobs are out
 (own beam first, then nearest); a due beam past it waits its turn. A chunk the client does not hold is what its tops
 make it, as in a mesh; a column the client does not follow is open air (brighter, never darker, and over terrain the
 client neither holds nor draws); a followed column whose tops are not yet known keeps the job unlisted until they
@@ -467,12 +467,12 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | Item kinds and their lights | the content block, `ItemsContent` | item count × a kind (≈ 24 bytes), at most `MORK_MAX_ITEM_KINDS` | content load |
 | Kit table | the server's block | `characters × (kit_slots + 1)` bytes | server start (D-NQZOY45L24TQMRQ7) |
 | Light slots: identity, origin, versions, due, a job out | the session block | `MAX_ACTORS` × a header | session freeze (D-VJ4AJBXXRDPTBKNA) |
-| A slot's light, published, second and merged buffer | the session block | 3 × the slot's bytes: `CARRIED_LIGHT_BYTES` for a point grid with its pooled copies; 71,474 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
+| A slot's light, published, second and merged buffer | the session block | 3 × the slot's bytes: `CARRIED_LIGHT_BYTES` for a point grid with its pooled copies; a beam's box (75,248 bytes, 75,264 at the block's alignment) has two buffers a slot, published and second, as a beam has no merged one | session freeze |
 | Actor lights | the session block | `MAX_ACTORS` × 2 levels, published and second | session freeze |
 | A flood's scratch | each worker's scratch, beside `LightVolume`'s | the largest box flooded: an `ActorBox`, `ACTOR_BOX_SIDE` a side (B-YPZKNWQ6F4WOIWVI) | worker start |
 | The check's samples, sorted by chunk | the process block, only when the client is started for checks | the render target's pixels × (a 16-byte sample + a 4-byte index): 18.4 MB at 1280 × 720 | process init |
 | The check's oracle | the same | one `LightVolume` (a neighbourhood at a time, the samples sorted by chunk), `MAX_ACTORS` grids flooded afresh (829 KB), the settle epoch | process init |
-| Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references and versions, 49 column references), ≈ 11 KB; the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |
+| Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references, 49 column references; no versions, the box is built from what is held); the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |
 | GPU: the slots' mirror and its staging | `terrain.c`, as the pages' (`terrain_init`) | `MAX_ACTORS` × a slot's bytes, twice | renderer init |
 | GPU: the check's target and readback | `world_target.c` and `light_check.c`, in check runs only | the render size × 16 bytes | renderer init |
 
