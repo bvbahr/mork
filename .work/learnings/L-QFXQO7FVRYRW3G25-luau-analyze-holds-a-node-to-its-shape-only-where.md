@@ -6,12 +6,13 @@ read_if:
 refs:
   - content/ui/types.luau
   - scripts/ui-analyze.sh
+  - client/tests/ui-rejects/direct_screen.luau#ui
 ---
 
 # L-QFXQO7FVRYRW3G25 luau-analyze holds a node to its shape only where the return type names the node
 
 ## Observation
-- luau-analyze does not hold a table literal returned straight as `types.Screen` (a union of a node, a list of nodes and false) to the node's shape; it does when the function's return type is `types.Node`.
+- A union of a node and an unrestricted list of nodes lets luau-analyze accept a malformed tagged node as a list with no numeric entries. Requiring the list to have no tag closes that route through `types.Screen`.
 - A comparison of the stage with a string no stage has is not caught at all.
 
 ## Why it matters

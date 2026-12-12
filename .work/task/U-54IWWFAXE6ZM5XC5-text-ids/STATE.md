@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-EYF5V55I3D7NBFHE
 owner:
   - BR
@@ -60,12 +60,13 @@ Lead: verify the checkout test adjustment, record the Harvest on main and close 
 2. Pass — `every_player_text_in_base_is_an_id_in_the_base_language` resolves all entry and literal script ids in local English, even on unvisited screens; a second-language test verifies selection and missing ids.
 3. Pass — the original wording comparison, join and window scenarios and Linux/ASan UI tests cover the English labels, failures and composed lines.
 4. Pass — sequential local check and suite and all three CI jobs succeeded on 1c139064.
+- On main at 25d29929 (text-ids merged): mise run check 25 s, mise run test 969 passed, 11 skipped.
 
 ## Harvest
-- [ ] decision: `text.json` selects `language` from `languages`, each keyed by `<content pack>:<name>` (`mork.ui` for base). A missing translation displays its id, never another language. The UI script receives the selected table read-only as its top-level argument, so it needs no library, new global or generated code. Cues: `TextContent`, `MorkSettings::from_content`, `install_call`, `content/ui/types.luau`.
-- [ ] decision: Luau's `Text` brand separates display fields from ordinary strings: a control word can be prose in another position, which a vocabulary scan cannot tell. The host passes strings and the read-only pieces of templates split at `{}`. Only `words` for missing ids and `fill` for typed display values assert the brand. `Windows` excludes a tag so a malformed node cannot pass as a list. Rust checks literal lookup ids against English, not the words on screen. Cues: `content/ui/types.luau`, `content/ui/base.luau`, `client/tests/ui-rejects`, `check_script`.
-- [ ] decision: the source guard catches accidents in shipped UI, not adversarial scripts. It checks the trusted helpers and typed export to keep display prose translatable without imposing a source policy on player mods (D-KLDRXVXUNT5YLWRL). Cue: `check_script`.
-- [ ] learning: the suite's build stamp like a deploy's refuses checkout edits mid-build (including a comment correction here); leave the checkout alone until the suite returns.
+- [x] decision (D-KXNRJ3JUHPPXMNEZ amended): `text.json` selects `language` from `languages`, each keyed by `<content pack>:<name>` (`mork.ui` for base). A missing translation displays its id, never another language. The UI script receives the selected table read-only as its top-level argument, so it needs no library, new global or generated code. Cues: `TextContent`, `MorkSettings::from_content`, `install_call`, `content/ui/types.luau`.
+- [x] decision (D-JLEQJRMM4IFKIHHJ, structural; L-QFXQO7FVRYRW3G25 and L-QWDERIZ4T6W2FRMM corrected): Luau's `Text` brand separates display fields from ordinary strings: a control word can be prose in another position, which a vocabulary scan cannot tell. The host passes strings and the read-only pieces of templates split at `{}`. Only `words` for missing ids and `fill` for typed display values assert the brand. `Windows` excludes a tag so a malformed node cannot pass as a list. Rust checks literal lookup ids against English, not the words on screen. Cues: `content/ui/types.luau`, `content/ui/base.luau`, `client/tests/ui-rejects`, `check_script`.
+- [x] decision (D-KTYO7L723HV5Z7X7): the source guard catches accidents in shipped UI, not adversarial scripts. It checks the trusted helpers and typed export to keep display prose translatable without imposing a source policy on player mods (D-KLDRXVXUNT5YLWRL). Cue: `check_script`.
+- [x] learning (L-7AXGZLQWRJYLKZRV extended): the suite's build stamp like a deploy's refuses checkout edits mid-build (including a comment correction here); leave the checkout alone until the suite returns.
 - perf: one local read at settings load, bounded copy and template split at VM init, base labels resolved once at script load. Composed lines look up the pre-split parts and join their display values when drawn. No performance claim or new measurement.
 
 ## Log
@@ -82,3 +83,4 @@ Lead: verify the checkout test adjustment, record the Harvest on main and close 
 - 2026-12-12 merged origin/main at d05117ef (beam, cone test and checked sizes); kept both pack ids and cleared the borrowed translations pointer alongside the checked bytecode offset.
 - 2026-12-12 taught the checkout test which C sources carry `Text`; it still distinguishes control keys and unions, and refuses unknown sources.
 - 2026-12-12 verified all four criteria on 1c139064; local check and suite and CI 49033958032 passed. Harvest drafts handed to the lead.
+- 2026-12-12 phase execute → finalize
