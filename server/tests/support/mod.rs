@@ -529,6 +529,20 @@ impl ScriptedClient {
         self.view().player
     }
 
+    /// The actors of the last actors frame received from the server (after pumping), with its tick.
+    pub fn told_actors(&mut self) -> (u64, Vec<mork_core::protocol::ActorWire>) {
+        let _ = self.view();
+        let (tick, actors) = self.core().told_actors();
+        (tick, actors.to_vec())
+    }
+
+    /// The wire record of actor `id` in the last actors frame received from the server (after pumping).
+    pub fn told_actor(&mut self, id: u16) -> Option<(u64, mork_core::protocol::ActorWire)> {
+        let _ = self.view();
+        let (tick, actors) = self.core().told_actors();
+        actors.iter().copied().find(|actor| actor.id == id).map(|actor| (tick, actor))
+    }
+
     /// Where the other players are drawn, in metres from the player's own position, after a frame
     /// of the actors: each call is a sixtieth of a second on, in which they ease toward the server's.
     pub fn others(&mut self) -> Vec<[f32; 3]> {
