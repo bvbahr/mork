@@ -46,6 +46,7 @@ DESIGN.md and PLAN.md. What must stay true:
 The cornerstones D-KLDRXVXUNT5YLWRL and D-EXHBTKQYWWCHTYMC are kept, and no evaluator runs in a peer. Durable records and other units are edited on main by the lead (AGENTS.md).
 
 ## Next
+Before the slice merges: a counted suite run on the measuring host (CI's suite read 164 s against main's 134 s, 922 tests; AGENTS.md's rule for a unit that lengthens a non-Rust step), the slice's own review, then the finalize notes: B-TGJ3 and B-B5CA may be moot, D-4YGMDV6C6WHJW46H to supersede, the owner told of the check's budget.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
