@@ -82,7 +82,9 @@ static void test_pool(void)
     check(!ui_pool_init(&pool, region, 64), "a pool too small for its bookkeeping fails");
     check(ui_pool_init(&pool, region, sizeof region), "a pool starts");
     unsigned char *a = ui_pool_alloc(&pool, 100);
-    if (!check(a != nullptr && ui_pool_live(&pool) >= 100, "an allocation is counted live")) {
+    bool live = a != nullptr && ui_pool_live(&pool) >= 100;
+    check(live, "an allocation is counted live");
+    if (!live) {
         return;
     }
     memset(a, 7, 100);
@@ -96,7 +98,7 @@ static void test_pool(void)
         filled++;
     }
     unsigned char *shrunk = ui_pool_realloc(&pool, b, 10);
-    check(shrunk == b && shrunk[9] == 7, "a shrink in a full pool keeps its block");
+    check(shrunk != nullptr && shrunk == b && shrunk[9] == 7, "a shrink in a full pool keeps its block");
     for (int i = 0; i < filled; i++) {
         ui_pool_free(&pool, fill[i]);
     }
@@ -397,7 +399,8 @@ static bool quoted_after(const char *line, const char *marker, char *out, size_t
 static void test_builtins(const char *builtins_path)
 {
     FILE *file = open_file(builtins_path, "r");
-    if (!check(file != nullptr, "Luau's built-ins at %s can be read", builtins_path)) {
+    check(file != nullptr, "Luau's built-ins at %s can be read", builtins_path);
+    if (file == nullptr) {
         return;
     }
     char line[LINE_BYTES];
@@ -1107,10 +1110,10 @@ static void test_input_gate(void)
             stale_asked = stale_rendered.asked;
         }
     }
-    constexpr float SWEEP_STEP = 6.0f;
-    for (float y = 0.0f; y < 240.0f; y += SWEEP_STEP) {
-        for (float x = 0.0f; x < 320.0f; x += SWEEP_STEP) {
-            ImGuiIO_AddMousePosEvent(io, x, y);
+    constexpr int SWEEP_STEP = 6;
+    for (int y = 0; y < 240; y += SWEEP_STEP) {
+        for (int x = 0; x < 320; x += SWEEP_STEP) {
+            ImGuiIO_AddMousePosEvent(io, (float)x, (float)y);
             ImGuiIO_AddMouseButtonEvent(io, 0, true);
             UiRendered pressed_at = render_gated(&input, &drawn);
             ImGuiIO_AddMouseButtonEvent(io, 0, false);
@@ -1166,7 +1169,7 @@ static void test_input_gate(void)
 
     /* Case B: Down already held across a frame, then Escape -> Down up into play -> F12 reopen
        before the next frame, followed by a fresh Up key press to confirm ImGui still takes input. */
-    down_in = gate_key(&input, &devtools, DEVTOOLS_KEY, DOWN_KEY, true, ImGuiKey_DownArrow);
+    gate_key(&input, &devtools, DEVTOOLS_KEY, DOWN_KEY, true, ImGuiKey_DownArrow);
     render_gated(&input, &drawn);
     bool was_down = igIsKeyDown(ImGuiKey_DownArrow);
     lost = gate_key(&input, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true, ImGuiKey_None);
@@ -1274,6 +1277,8 @@ static void test_base_mod(void)
         if (UI_DECLINE_NAMES[decline] == nullptr) {
             continue;
         }
+        /* The name table above excludes retired values; the analyzer cannot see its definition. */
+        // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
         view = stage_view(UI_STAGE_DECLINED, (MorkDecline)decline, revision++);
         check_ended(&view, view.reason);
     }
@@ -1369,14 +1374,16 @@ typedef struct Case {
 static bool read_case(const char *path, Case *out)
 {
     FILE *file = open_file(path, "rb");
-    if (!check(file != nullptr, "the case %s can be read", path)) {
+    check(file != nullptr, "the case %s can be read", path);
+    if (file == nullptr) {
         return false;
     }
     size_t bytes = fread(out->source, 1, sizeof out->source - 1, file);
     fclose(file);
     out->source[bytes] = '\0';
     const char *expect = strstr(out->source, "-- expect: ");
-    if (!check(expect != nullptr, "the case %s says what it expects", path)) {
+    check(expect != nullptr, "the case %s says what it expects", path);
+    if (expect == nullptr) {
         return false;
     }
     char line[LINE_BYTES];
@@ -1456,7 +1463,7 @@ static void run_case(const char *path)
     bool done = false;
     uint64_t lists = 0;
     uint64_t last_seq = 0;
-    UiHostView view = {};
+    UiHostView view = { .error = "" }; /* The hang guard can expire before the first poll. */
     /* wall: guard */
     for (uint64_t revision = 1; !done && now_ms() - start < CASE_CAP_MS; revision++) {
         UiViewModel model = stage_view(revision % 2 ? UI_STAGE_CONNECTING : UI_STAGE_FAILED, MorkDecline_None, revision);

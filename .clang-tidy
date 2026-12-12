@@ -1,0 +1,25 @@
+# Keep the C client and its own headers under analysis, not generated or vendor headers.
+HeaderFilterRegex: '(^|/)src/[^/]+\.h$'
+# No layout advice: field order also serves locality and readability. Annex K's
+# optional _s functions are absent on glibc; client/banned-functions.txt holds the API rule.
+WarningsAsErrors: '*'
+Checks: >-
+  -*,
+  bugprone-assert-side-effect,
+  bugprone-macro-repeated-side-effects,
+  bugprone-misplaced-operator-in-strlen-in-alloc,
+  bugprone-misplaced-pointer-arithmetic-in-alloc,
+  bugprone-multiple-statement-macro,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-realloc-usage,
+  bugprone-suspicious-semicolon,
+  bugprone-suspicious-string-compare,
+  bugprone-too-small-loop-variable,
+  cert-arr39-c,
+  cert-exp42-c,
+  cert-flp30-c,
+  cert-str34-c,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling

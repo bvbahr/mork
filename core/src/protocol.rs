@@ -1000,16 +1000,19 @@ pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
 
 /// An offset in steps, rounded to the nearest and held to what the field can say.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to the field first
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 fn to_offset_steps(metres: f32) -> u16 {
     (metres * OFFSET_STEPS_PER_METRE).round().clamp(0.0, f32::from(u16::MAX)) as u16
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 fn offset_of_steps(steps: u16) -> f32 {
     f32::from(steps) / OFFSET_STEPS_PER_METRE
 }
 
 /// Where an `Actors` message tells a client an actor at `position` is: its offset in whole steps.
 /// A client aims from where it is told its player stands, so the server judges its builds from there.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub fn told_position(position: &MorkPosition) -> MorkPosition {
     MorkPosition {
         chunk: position.chunk,
