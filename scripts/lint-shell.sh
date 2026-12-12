@@ -51,5 +51,21 @@ while read -r mode _ _ path; do
     linted+=("$path")
 done <<< "$listed"
 
-shellcheck -x --source-path=SCRIPTDIR "${linted[@]}" || failed=1
+# Each file is linted on its own, as -x makes every one parse the libraries it sources again, which is
+# most of the time. They run side by side, one per core; each report is held in a file and printed
+# in file order once all are done, so that reports never interleave and a failing file fails the step.
+reports=$(mktemp -d)
+trap 'rm -rf "$reports"' EXIT
+for i in "${!linted[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done
+    {
+        shellcheck -x --source-path=SCRIPTDIR "${linted[i]}" > "$reports/$i.out" 2>&1 \
+            && echo 0 > "$reports/$i.status" || echo 1 > "$reports/$i.status"
+    } &
+done
+wait
+for i in "${!linted[@]}"; do
+    cat "$reports/$i.out"
+    [ "$(< "$reports/$i.status")" = 0 ] || failed=1
+done
 exit "$failed"
