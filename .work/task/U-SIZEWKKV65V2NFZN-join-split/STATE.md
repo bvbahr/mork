@@ -5,7 +5,6 @@ owner:
   - BR
   - claude
 created: 2026-12-11
-awaiting: owner
 success_criteria:
   - The world scenario's join_to_playable is split into its phases (connect, handshake, first chunks requested, meshed, playable) on the reference machine, each with its share across at least three judged runs
   - The split is on a sheet for the owner, with a recommendation checked against the code
@@ -29,7 +28,7 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
 
 
 ## Next
-Awaiting the owner: the join-split answers (playable = held, join-cost = fix-mesh-job) conflict, as the mesh-job question assumed drawn; follow-up sheet drive-calls/2026-12-12-join-mesh.
+The join ends at every chunk held (owner, 2026-12-12): move the world scenario's viewer (server/tests/support/world.rs, OPENING), the suite's viewer and the players trial's last joiner to end their join at every chunk held, as D-CBCY4M2MH23FPM7A and the C client's mark measure it, with the meshing tail (to every chunk meshed) reported beside it; drop the C client's 'provisional' wording in visit.c's listen_step comment; check, suite, CI, then the lead's measured scenario-world run, harvest and close.
 
 ## Evidence
 - Criterion 1, the split. Three judged `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` at 0f3553ba, none void (powersave, others 0.4 to 0.5 % of the CPU during the run): `20261211T115049Z`, `20261211T115837Z`, `20261211T120125Z-scenario-world`, each failed on `join` alone. Each step of `viewer.join_to_playable`, min to max, seconds (share of the whole):
@@ -64,3 +63,4 @@ Awaiting the owner: the join-split answers (playable = held, join-cost = fix-mes
 - 2026-12-11 the unit review's fixes: the suite's viewer and the scenario's join share one opening (`open`) with its near part a step, `near_meshed`, so `viewer.near_drawn` (the suite's near wait from its own start) is gone and `.near`/`.far` with it; the join's last step is `answer`; the workers' CPU is `viewer.workers.cpu` in seconds
 - 2026-12-11 three judged scenario-world runs at 0f3553ba, failed on join alone; the 0.3 s drop traced to main's light work or the runs' spread, unsettled and filed; the sheet takes the new steps; awaiting the owner
 - 2026-12-11 the re-check's fixes: the later runs counted in full, which puts the drop within the runs' spread; the workers' CPU shown only, and why; the sheet offers near-drawn; awaiting the owner
+- 2026-12-12 owner (2026-12-12, join-split sheet + join-mesh follow-up): playable = held; the mesh job goes to backlog (B-HKPRXIFXOVUGRAIA)
