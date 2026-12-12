@@ -36,8 +36,11 @@ library a script sources again for each script, which is most of a file's time, 
   per core, the step takes 11-15 s under the same load.
 - Planted fault `echo $1` (SC2086) appended to scripts/action.sh (a script) and to scripts/budget.sh (a library): the
   step reported it with its file and line and exited 1 each time; both removed.
-- The whole check on the build host: 58 s of 60 under load 30, with clippy at 17 s and 13 s there. CI's runs: pending
-  the lead's two.
+- The whole check on the build host: 58 s of 60 under load 30, with clippy at 17 s and 13 s there.
+- CI's linux runner, two runs of 954f9e5a: the check took 31 s of 60 (run 48925225311) and 41 s of 60 (run
+  48926598963), 29 s and 19 s of headroom, where main's ran at 45-62 s. Run 48925225311's suite passed on linux and
+  windows (140 s of 151); run 48926598963's linux suite failed on the allocation hunt's miss, a test this change cannot
+  reach (B-EF7R65X3PEWMLXYO), and its windows job passed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
