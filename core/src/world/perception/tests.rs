@@ -786,3 +786,33 @@ fn a_failed_light_holds_no_world_light() {
     ));
     assert!(!light.holds_world_of(body));
 }
+
+#[test]
+fn a_record_lit_again_for_a_smaller_body_equals_a_fresh_record() {
+    let table = test_shared().table();
+    let light_of = |light: &mut BodyLight, body: Body| {
+        let mut actor_box = ActorBox::new();
+        assert!(light.compute(
+            &mut actor_box,
+            body,
+            &table,
+            NOON_SKY,
+            &[],
+            &[],
+            |_, d| {
+                *d = OPEN_TOPS;
+                true
+            },
+            |_| Some(|_| AIR),
+            |_| false
+        ));
+    };
+    let large = Body { low: VoxelPos::new(0, 10, 0), high: VoxelPos::new(3, 12, 3) };
+    let small = unit_body(VoxelPos::new(0, 10, 0));
+    let mut reused = BodyLight::empty(large);
+    light_of(&mut reused, large);
+    light_of(&mut reused, small);
+    let mut fresh = BodyLight::empty(small);
+    light_of(&mut fresh, small);
+    assert!(reused == fresh, "nothing of the larger body's world light stays behind");
+}

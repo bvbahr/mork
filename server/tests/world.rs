@@ -1025,8 +1025,7 @@ mod scenario {
             });
         }
         let fixture = lay_spawn_fixture(&server);
-        measured(&server, "desk", || desk(&server));
-        phase("desk.spawn_shapes", || desk_spawn_shapes(&server, fixture));
+        measured(&server, "desk", || desk(&server, fixture));
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
         measured(&server, "viewer.join", || {
@@ -1133,9 +1132,11 @@ mod scenario {
         (hunter, expected_places, expected_columns)
     }
 
-    /// The desk's worst tick of edits, `DESK_ROUNDS` times: 24 fresh-chunk edits made together so
-    /// that they share ticks (D-6SOY4R5SXJMLFWWL), judged under the tick budget.
-    fn desk(server: &Server) {
+    /// The worst ticks the desk allows, `DESK_ROUNDS` times each: 24 fresh-chunk edits, 24 failing
+    /// spawns at the search fixture, and 12 failing spawns mixed with 12 fresh-chunk edits, made
+    /// together so that they share ticks (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is
+    /// measured).
+    fn desk(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
         let (rock, before) = (support::rock(), server.stats().busy_cpu);
         let at_once = support::desk_requests_per_tick();
         let at_once_i32 = i32::try_from(at_once).expect("a small cap");
@@ -1148,17 +1149,6 @@ mod scenario {
         let per_edit = cpu / (rounds * at_once);
         report("desk.cpu_per_edit", per_edit.as_micros(), "us");
         report("desk.full_tick.cpu", (per_edit * at_once).as_micros(), "us");
-    }
-
-    /// The desk's spawn stress shapes: 24 failing spawns at the search fixture, and 12 failing
-    /// spawns mixed with 12 fresh-chunk edits. They are named shapes reported as per-request CPU
-    /// and per-tick CPU, not a bound on every tick the desk admits (slice/zombie DESIGN, What is
-    /// measured), so they run outside `measured` and no tick percentile is judged over them.
-    fn desk_spawn_shapes(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
-        let rock = support::rock();
-        let at_once = support::desk_requests_per_tick();
-        let at_once_i32 = i32::try_from(at_once).expect("a small cap");
-        let rounds = DESK_ROUNDS.unsigned_abs();
 
         // 24 failing spawns at the fixture.
         let before_spawns = server.stats().busy_cpu;

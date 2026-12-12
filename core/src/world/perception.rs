@@ -158,6 +158,7 @@ impl BodyLight {
         assert!(body.fits(), "a body fits its box");
         if !world_held {
             self.world_made = false;
+            self.world.fill(0);
         }
         if (!world_held || !point_lights.is_empty()) && !lay_box(actor_box, body, table, column_tops, chunk_blocks) {
             return false;

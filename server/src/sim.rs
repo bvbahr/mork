@@ -2490,21 +2490,52 @@ mod tests {
         assert_eq!(diff.perception_lights, 10, "2 players lit once per tick across 3 mobs");
     }
 
-    #[test]
-    fn a_still_targets_kept_light_is_the_light_a_fresh_flood_gives_through_edits_of_the_world() {
-        let mut arena = Arena::open();
-        let player = arena.add_player(0, 3.0, 0.0);
-        arena.settle();
-        arena.add_hunter(0.0, 0.0);
-        let habitus = arena.shared.options.habitus_table.player();
-        let body =
-            Body::of_actor(habitus, &arena.sim.actors.get(player).expect("player").state.position).expect("fits");
-        let fresh = |arena: &Arena| {
+    /// A hunter's hold on a player who stands still, the player's body, and the light the hunter
+    /// has kept of it over three ticks, which is the light a fresh flood gives.
+    struct Stood {
+        arena: Arena,
+        player: u16,
+        body: Body,
+    }
+
+    impl Stood {
+        fn new() -> Self {
+            let mut arena = Arena::open();
+            let player = arena.add_player(0, 3.0, 0.0);
+            arena.settle();
+            arena.add_hunter(0.0, 0.0);
+            let habitus = arena.shared.options.habitus_table.player();
+            let position = arena.sim.actors.get(player).expect("player").state.position;
+            let body = Body::of_actor(habitus, &position).expect("fits");
+            let mut stood = Self { arena, player, body };
+            for _ in 0..3 {
+                stood.step();
+                assert_eq!(stood.kept(), stood.fresh(), "the light of a target that has not moved");
+            }
+            stood
+        }
+
+        /// The voxel column of the body's first voxel.
+        fn column(&self) -> (i32, i32) {
+            (self.body.low.x, self.body.low.z)
+        }
+
+        fn step(&mut self) {
+            self.arena.step_tick();
+        }
+
+        /// The light the hunter holds of the target.
+        fn kept(&mut self) -> BodyLight {
+            self.arena.sim.light_cache.slot(self.player).light
+        }
+
+        /// The light a flood of the world as it is now gives the body.
+        fn fresh(&self) -> BodyLight {
             let (mut actor_box, mut light) = (ActorBox::new(), BodyLight::default());
             let (mut points, mut beams) = ([(VoxelPos::new(0, 0, 0), 0); 16], Vec::new());
-            let tick = arena.tick;
-            assert!(arena.sim.compute_body_light(
-                &arena.shared,
+            let (tick, body) = (self.arena.tick, self.body);
+            assert!(self.arena.sim.compute_body_light(
+                &self.arena.shared,
                 tick,
                 body,
                 &mut actor_box,
@@ -2513,25 +2544,69 @@ mod tests {
                 &mut beams
             ));
             light
-        };
-        let kept = |arena: &mut Arena| arena.sim.light_cache.slot(player).light;
-        for _ in 0..3 {
-            arena.step_tick();
-            assert_eq!(kept(&mut arena), fresh(&arena), "the light of a target that has not moved");
         }
-        let open = kept(&mut arena);
-        // A roof over the body, in a chunk the sim holds: the kept light must not outlive the open sky.
-        let (cx, cz) = arena.centre;
-        for dz in -2..=2 {
-            for dx in 1..=5 {
-                let roof = VoxelPos::new(cx + dx * 2, arena.floor_y + 5, cz + dz);
-                arena.sim.edit(roof, block("stone"), &arena.shared).expect("a roof");
-            }
+
+        fn edit(&mut self, at: VoxelPos, name: &str) {
+            self.arena.sim.edit(at, block(name), &self.arena.shared).expect("an edit of the world");
         }
-        arena.step_tick();
-        let roofed = kept(&mut arena);
-        assert_eq!(roofed, fresh(&arena), "the light of a target after its world changed");
-        assert_ne!(roofed, open, "the roof shades the body");
+
+        /// The effective tops of the body's column.
+        fn tops(&self) -> mork_core::world::light::ColumnTops {
+            let (x, z) = self.column();
+            let mut tops = [0; mork_core::world::coords::AREA];
+            let column = VoxelPos::new(x, 0, z).chunk().column();
+            assert!(self.arena.sim.residency.column_tops(column, &self.arena.sim.sky, &mut tops));
+            tops
+        }
+
+        /// That the light the hunter keeps after an edit is the light a fresh flood gives, which is
+        /// not the light it kept before.
+        fn assert_relit_by(&mut self, edit: impl FnOnce(&mut Self), what: &str) {
+            let before = self.kept();
+            edit(self);
+            self.step();
+            let kept = self.kept();
+            assert_eq!(kept, self.fresh(), "{what}: kept as a flood of the world as it is");
+            assert_ne!(kept, before, "{what}: the edit changed the light the body has");
+        }
+    }
+
+    #[test]
+    fn a_roof_over_a_still_target_in_a_held_chunk_is_seen_in_its_light() {
+        let mut stood = Stood::new();
+        let (cx, cz) = stood.arena.centre;
+        let floor_y = stood.arena.floor_y;
+        stood.assert_relit_by(
+            |stood| {
+                for dz in -2..=2 {
+                    for dx in 1..=5 {
+                        stood.edit(VoxelPos::new(cx + dx * 2, floor_y + 5, cz + dz), "stone");
+                    }
+                }
+            },
+            "a roof",
+        );
+    }
+
+    #[test]
+    fn an_edit_far_above_the_held_chunks_that_only_moves_a_top_is_seen_in_a_still_targets_light() {
+        let mut stood = Stood::new();
+        let (x, z) = stood.column();
+        let far = VoxelPos::new(x, 600, z);
+        assert!(stood.arena.sim.residency.chunk(far.chunk()).is_none(), "the chunk is not held");
+        let tops = stood.tops();
+        stood.assert_relit_by(|stood| stood.edit(far, "stone"), "a block far above");
+        assert_ne!(stood.tops(), tops, "the edit moved the column's top");
+    }
+
+    #[test]
+    fn an_edit_in_a_held_chunk_that_moves_no_top_is_seen_in_a_still_targets_light() {
+        let mut stood = Stood::new();
+        let (x, z) = stood.column();
+        let beside = VoxelPos::new(x + 1, stood.arena.floor_y + 1, z);
+        let tops = stood.tops();
+        stood.assert_relit_by(|stood| stood.edit(beside, "lamp"), "a lamp beside the body");
+        assert_eq!(stood.tops(), tops, "the edit moved no top");
     }
 
     #[test]
