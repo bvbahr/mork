@@ -14,6 +14,7 @@
    otherwise. */
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -739,6 +740,55 @@ static bool same_picture(const MorkView *view, const BeamUniforms *beamed)
     return light_check_picture(&app.check.readback, app.target.colour, app.target.width, app.target.height, true);
 }
 
+/* At capacity even the strongest candidate can lose to a weaker one: each eye sits in
+   a separate box with a different wall. Keep the real slots intact for the next shot. */
+static bool full_beam_identity(const MorkView *view, BeamUniforms beams)
+{
+    static_assert(MORK_LIGHT_SLOTS >= 8 && MORK_BEAM_BLOCK == 4);
+    static_assert(MORK_LIGHT_SLOTS <= 4 * (MORK_BEAM_BLOCKS_A_SIDE / 2));
+    static uint32_t boxes[MORK_LIGHT_SLOTS][MORK_BEAM_BOX_WORDS];
+    constexpr int side = MORK_BEAM_BLOCKS_A_SIDE;
+    for (int i = 0; i < MORK_LIGHT_SLOTS; i++) {
+        float offset = ((float)i - 0.5f * (MORK_LIGHT_SLOTS - 1)) / MORK_LIGHT_SLOTS;
+        beams.eye[i][0] += offset;
+        beams.frame[i][3] = i;
+        float angle = offset * 0.4f;
+        float x = beams.look[i][0], z = beams.look[i][2];
+        beams.look[i][0] = x * cosf(angle) - z * sinf(angle);
+        beams.look[i][2] = x * sinf(angle) + z * cosf(angle);
+        /* Solid planes at increasing distances across either horizontal axis, on either side. */
+        int wall = side / 2 + (i & 2 ? -1 : 1) * (1 + i / 4);
+        for (int y = 0; y < side; y++) {
+            for (int along = 0; along < side; along++) {
+                int bx = i & 1 ? wall : along;
+                int bz = i & 1 ? along : wall;
+                int block = bx + side * (bz + side * y);
+                boxes[i][2 * block] = UINT32_MAX;
+                boxes[i][2 * block + 1] = UINT32_MAX;
+                boxes[i][MORK_BEAM_VOXEL_WORDS + block / 32] |= 1u << (block % 32);
+            }
+        }
+    }
+    sg_buffer buffer = sg_make_buffer(&(sg_buffer_desc){ .usage.storage_buffer = true, .data = SG_RANGE(boxes) });
+    sg_view walls = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = buffer });
+    sg_view real = app.beams.boxes_view;
+    app.beams.boxes_view = walls;
+    bool same = false;
+    if (sg_query_view_state(walls) == SG_RESOURCESTATE_VALID) {
+        beams.count[0] = 8;
+        draw_world(view, &beams);
+        if (same_picture(view, &beams)) {
+            beams.count[0] = MORK_LIGHT_SLOTS;
+            draw_world(view, &beams);
+            same = same_picture(view, &beams);
+        }
+    }
+    app.beams.boxes_view = real;
+    sg_destroy_view(walls);
+    sg_destroy_buffer(buffer);
+    return same;
+}
+
 static bool beam_identity(const MorkView *view)
 {
     BeamUniforms beams = beams_seen(&app.beams, &app.camera, world_aspect());
@@ -747,14 +797,13 @@ static bool beam_identity(const MorkView *view)
     }
     /* Reuse the real box, eye and look: weak red first (dominated), strong red, weaker blue
        (must raise blue), then green of shorter range with its soft edge inside the wider cone. */
-    static_assert(MORK_LIGHT_SLOTS >= 4);
     beams.count[0] = 4;
-    for (int i = 1; i < beams.count[0]; i++) {
+    for (int i = 1; i < MORK_LIGHT_SLOTS; i++) {
         memcpy(beams.eye[i], beams.eye[0], sizeof beams.eye[i]);
         memcpy(beams.look[i], beams.look[0], sizeof beams.look[i]);
         memcpy(beams.frame[i], beams.frame[0], sizeof beams.frame[i]);
         memcpy(beams.origin[i], beams.origin[0], sizeof beams.origin[i]);
-        beams.colour[i][3] = beams.colour[0][3];
+        memcpy(beams.colour[i], beams.colour[0], sizeof beams.colour[i]);
     }
     for (int i = 0; i < beams.count[0]; i++) {
         beams.colour[i][0] = i < 2 ? 1.0f : 0.0f;
@@ -766,7 +815,10 @@ static bool beam_identity(const MorkView *view)
     beams.look[3][3] = 0.98f;
     beams.colour[3][3] *= 0.5f;
     draw_world(view, &beams);
-    return same_picture(view, &beams);
+    if (!same_picture(view, &beams)) {
+        return false;
+    }
+    return full_beam_identity(view, beams);
 }
 #endif
 
@@ -1370,7 +1422,7 @@ static void frame(void)
 #ifdef MORK_BEAM_IDENTITY
     if (app.options.check_light && shot >= 0 && !app.shot_failed) {
         bool same = beam_identity(view);
-        printf("check: beam identity %s, original and four coloured beams: %s\n",
+        printf("check: beam identity %s, original, four colours, eight and full independent boxes: %s\n",
                app.settings.view.viewpoints[shot].name, same ? "identical" : "failed");
         app.shot_failed = !same;
     }

@@ -84,8 +84,9 @@ opportunity, if either, is worth building and timing as step 2.
 
 #### Step 2: the exact cull
 
-The aim is a picture identical to the one drawn without it, not within a tolerance: the cull rejects a beam at a
-fragment only where the beam's whole contribution there is provably no more than what the fragment already has.
+The aim is a picture identical to the one drawn without it, not within a tolerance. The maxima argument assumes
+consistent arithmetic. The relative guard favours walking near ties but does not prove a bound on rounding across
+compiled shader paths. Same-frame replay tests byte identity on the renderer and scenes used, not universally.
 
 Step 1 did not justify the CPU cull. Only the shader skips a walk. Its bound per fragment and beam:
 
@@ -115,7 +116,9 @@ cone's soft edge, a point at the range, a coarse face one side of which is in re
 wall, a beam out of view whose cone reaches into it, an actor and terrain alike; the never-darker check
 (0 darker) alone cannot show identity, as it only bounds from below. The shader's Rust transcription
 (`shader_clear` and `shader_beam_light` in `core/src/world/cone/tests.rs`) gets the cull and is held to the uncropped
-transcription over generated beams and faces.
+transcription over generated beams and faces. The GPU replay adds overlapping colours and independent synthetic
+walls both at the eight-seat workload size and at the shader's full `MORK_LIGHT_SLOTS` capacity. It compares the
+whole picture; it does not trace which individual rays hit each boundary.
 
 #### The lit mask: exploratory, not an approved fallback
 

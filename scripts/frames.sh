@@ -104,9 +104,6 @@ timing gpu [
 timing gpu-upload [
 timing gpu-actors [
 timing gpu-terrain [
-beam-exposure all
-beam-exposure gpu-terrain
-beam-exposure gpu p99
 timing terrain-upload [
 timing terrain-pages [
 timing terrain-cull [
@@ -119,6 +116,9 @@ timing actors-pump [
 timing actors-script [
 timing ui [
 untimed gpu frames:'
+frames_exposure='beam-exposure all
+beam-exposure gpu-terrain
+beam-exposure gpu p99'
 # The timings taken only when there is work for them: a visit always has some, as the world is
 # meshed and the UI's script runs as it loads, but a measured window held on a still view may not.
 frames_reported_on_work='timing mesh-job [
@@ -317,7 +317,8 @@ frames_judge() {
     # The beam probe's counts, when the run asked for them (beam_probe.h).
     grep '^beam-probe' "$frames_client_log" || true
     grep -F -- "$frames_reported
-$frames_reported_on_work" "$frames_client_log" || true
+$frames_reported_on_work
+$frames_exposure" "$frames_client_log" || true
     echo "server:"
     grep -v '^listening ' "$run_dir/$1-server.log" || true
     budget_run_verdict "$1" "$2" "$frames_void_why" "$render_path"
@@ -334,6 +335,10 @@ frames_gates() {
     frames_wanted_all=$frames_reported
     [ "$frames_ticks" = window ] || frames_wanted_all="$frames_reported
 $frames_reported_on_work"
+    case "$frames_name" in
+        frame-beam*) frames_wanted_all="$frames_wanted_all
+$frames_exposure" ;;
+    esac
     frames_old_ifs=$IFS
     IFS='
 '

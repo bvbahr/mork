@@ -9,7 +9,7 @@ void beam_exposure_draw(BeamExposure *window, uint64_t number, BeamCounts beams)
     window->frames[beams.published][beams.listed]++;
 }
 
-/* Descending, earlier frame first on a tie. Outside the retained tail a single comparison suffices. */
+/* Keep earlier frames on ties so a later equal time cannot change the exposure at the cutoff. */
 static void record(ExposureTimes *times, BeamCounts beams, uint64_t ns)
 {
     uint64_t at = times->frames++;

@@ -4,9 +4,9 @@
 #include "gpu.h"
 #include "mork_core.h"
 
-/* Ordinary runs: pair each result with the draw that issued it, before the ring slot is reused.
-   No world drawn counts as zero exposure. Retain the slowest samples for exact nearest-rank tails
-   through 25,599 timed frames per window; explicitly report truncation for longer visits. */
+/* The p99 rank is unknown until the window closes. Bound storage rather than allocating per
+   draw, and flag truncation so a partial tail cannot pass for the whole tail. Count undrawn
+   frames as zero to match the unfiltered timings. */
 #define EXPOSURE_SLOWEST 256
 
 typedef struct BeamCounts {

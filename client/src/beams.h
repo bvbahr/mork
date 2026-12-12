@@ -235,9 +235,9 @@ typedef struct BeamUniforms {
     "}\n"
 
 /* Select the strongest remaining positive bound, ties in list order. Save the two strengths, not just
-   their maximum: either walk may be blocked. Test both encodings as well, so even adjacent levels whose
-   pow rounds out of order cannot escape the bound. Leave a relative guard at close comparisons (zeros
-   stay zero); a retained walk consumes exactly the stored strength, never a second approximation. */
+   their maximum: either walk may be blocked and pow need not preserve order at adjacent levels.
+   Favour walking near ties: carried_tint encodes a retained strength again, so compiled paths may
+   round differently. The 2^-20 relative margin is a precaution, not a proven error bound. */
 #define BEAMS_GLSL_SKIP                                                                                                \
     "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, float brightest,\n"                                 \
     "                 inout vec3 tint, inout float most) {\n"                                                          \

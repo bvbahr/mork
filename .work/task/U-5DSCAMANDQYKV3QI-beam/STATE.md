@@ -64,6 +64,15 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Review: `BEAMS_GLSL_SKIP` uses a 2^-20 relative margin, not a proven error bound. `carried_tint` encodes
+  retained strengths again; byte identity on software renders is not a guarantee across compiled GPU paths.
+  `frames.sh` requires the three exposure lines only for `frame-beam*`, keeping them visible for other runs.
+  Same-frame software replay repeated at the ordinary 300 ticks on all three beam sets: 24 identical pairs
+  (six viewpoints × original, four colours, eight and full capacity), 0 darker in each original. Eight is the
+  workload size; `MORK_LIGHT_SLOTS` is 31. Both new fixtures offset each eye and rotate each look, with a
+  separate solid plane at a different axis, side or distance in each box. This checks whole pictures, not
+  per-ray coverage. Linux unit-test 1508 checks, 0 failed. `mise run check` passed every stage but failed
+  its unchanged 60 s budget (198 s under load). Build-host scratch `U-5DSCAMANDQYKV3QI-time-{glow-*,check}`.
 - Step 2 (`client/src/beams.h`, `BEAMS_GLSL_SKIP`): 18 cone tests passed, including the shader text guard and
   2,048 generated comparisons against unsorted walks (open, rocky and wall boxes, different colours and carried
   seeds, fine, coarse and actor samples, with explicit soft-edge and split range/wall cases). `replica::check`
@@ -80,7 +89,8 @@ its lock. A run that fails its gate is no acceptance evidence, only a diagnostic
   All 12 pairs identical at corner and side across the same three sets, 0 darker in each original. Coarse passed
   first try; on the loaded host own timed out once before shots then passed, watched timed out three times before
   shots then passed using `frames_run glow-beam glow-beam 2100 synced` with `glow.sh`'s seats and check needs
-  (longer visit only; diagnostic, not timing evidence). The ordinary runs above needed no extension.
+  (diagnostic only: 2,100 ticks lengthened both the derived shell hang guard and client deadline; not evidence
+  of passing the ordinary visit or its guards). The ordinary runs above needed no extension.
 - Ordinary exposure baseline (`client/src/beam_exposure.c`, `scripts/frames.sh`): Linux unit-test 1508 checks,
   0 failed, including delayed ring reuse, missing terrain and different span tails. Software `glow-beam-coarse`
   printed 0/0:34 and 1/1:317 published/listed frames; 346 timed, all four terrain tail samples 1/1, the GPU
@@ -602,3 +612,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 coarse-look-48 and coarse-look-32 (software render, same viewpoints, daylight) shot to `/opt/coding/share/mork/beam-coarse/`; `DESIGN.md` `## Remote beams` written, recommending counts first, then an exact cull, with a lit mask only as an exploration; for review before any build
 - 2026-12-12 probe review fixes: early fragment tests, own actor by slot, coarse diagnostic, carried maxima and per-side histograms, unsupported backend refusal, barrier before every slot reuse, timer-independent windows and shared bin formula. Local proof in Evidence; not deployed.
 - 2026-12-12 step 1 deployed P1 C1 P2 C2, four valid diagnostics; counts favour timing the shader skip on both workloads.
+- 2026-12-12 step 2 review: independent occluders at eight and full shader capacity, guard limits and exposure gate scope checked before timing.
