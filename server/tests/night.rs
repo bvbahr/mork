@@ -440,6 +440,67 @@ fn fresh_actor_pos(
     (tick, wire.state.position)
 }
 
+type VerdictCheck<'a> = (ActorHandle, &'a str, fn(PerceptionState) -> bool);
+
+/// Holds a dark interval of `WATCHED_TICKS` starting at completed tick `start_tick`: samples
+/// distinct completed-tick perception verdicts across the entire hold (requiring every checked
+/// target to stay evaluated and available), and checks hunter stillness on tick-qualified actors
+/// frames taken after `start_tick` and at or after `start_tick + WATCHED_TICKS`.
+fn hold_dark_interval(
+    server: &Server,
+    primary: &mut ScriptedClient,
+    other: &mut ScriptedClient,
+    hunter: ActorHandle,
+    start_tick: u64,
+    checks: &[VerdictCheck<'_>],
+    phase: &str,
+) {
+    let end_tick = start_tick + WATCHED_TICKS;
+    let hunt_before = server.stats().hunt;
+    let (t_start_frame, h_start) =
+        fresh_actor_pos(primary, other, hunter.id, start_tick, &format!("{phase}: hunter start frame"));
+
+    let mut last_tick = start_tick;
+    let mut distinct_ticks = 0u64;
+    let mut guard = mork_test_support::wall::HangGuard::start();
+    while last_tick < end_tick {
+        let _ = primary.view();
+        let _ = other.view();
+        let mut pass_max = last_tick;
+        for &(target, label, predicate) in checks {
+            let reply = server.perception(hunter, target);
+            assert!(
+                reply.tick >= start_tick,
+                "{phase}: {label} perception tick {} predates start_tick {start_tick}",
+                reply.tick
+            );
+            assert!(predicate(reply.state), "{phase}: {label} broke hold at tick {}: {:?}", reply.tick, reply.state);
+            pass_max = pass_max.max(reply.tick);
+        }
+        if pass_max > last_tick {
+            distinct_ticks += 1;
+            last_tick = pass_max;
+        }
+        guard.saw((last_tick.saturating_sub(start_tick), WATCHED_TICKS));
+        guard.check(format_args!("{phase}: {WATCHED_TICKS}-tick dark hold"));
+    }
+    assert!(
+        distinct_ticks >= 5,
+        "{phase}: expected distinct completed-tick perception samples across hold, got {distinct_ticks}"
+    );
+    let hunt_diff = server.stats().hunt.since(hunt_before);
+    assert!(hunt_diff.hunt_ticks > 0, "{phase}: hunter did not tick during hold");
+
+    let (t_end_frame, h_end) =
+        fresh_actor_pos(primary, other, hunter.id, end_tick, &format!("{phase}: hunter end frame"));
+    assert!(
+        t_end_frame >= end_tick && t_end_frame > t_start_frame,
+        "{phase}: stale end frame ({t_end_frame} vs start {t_start_frame}, end {end_tick})"
+    );
+    let moved = h_start.to(&h_end);
+    assert!(moved[0].hypot(moved[2]) < 0.05, "{phase}: hunter moved during dark hold: {moved:?}");
+}
+
 fn assert_phase_window(server: &Server, last_dark: u64, unavail_before: u64, phase: &str) {
     let stats = server.stats();
     assert!(
@@ -507,17 +568,21 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let barrier = b.player().tick.max(lamp_barrier);
 
     // Phase 1: dark only — B empty-handed within full range, A far away (> 12 m).
-    let (t0, _) = wait_perception(server, hunter, b_handle, barrier, "phase 1: B dark", |s| {
-        s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 }
-    });
-    let h_start = b.told_actor(hunter.id).expect("hunter").1.state.position;
-    b.pump_until("phase 1: 2 s hold", |v| v.clock_tick >= t0 + WATCHED_TICKS);
-    wait_perception(server, hunter, b_handle, t0 + WATCHED_TICKS - 1, "phase 1 end: B still dark", |s| {
-        s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 }
-    });
-    let h_end = b.told_actor(hunter.id).expect("hunter").1.state.position;
-    let moved = h_start.to(&h_end);
-    assert!(moved[0].hypot(moved[2]) < 0.05, "phase 1: hunter moved while B was dark: {moved:?}");
+    let b_dark: fn(PerceptionState) -> bool =
+        |s| s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 };
+    let a_out: fn(PerceptionState) -> bool =
+        |s| s == PerceptionState::Evaluated { verdict: Verdict::OutOfSight, lit_voxels: 0 };
+    let (t0, _) = wait_perception(server, hunter, b_handle, barrier, "phase 1: B dark", b_dark);
+    let (t0_a, _) = wait_perception(server, hunter, a_handle, barrier, "phase 1: A out of sight", a_out);
+    hold_dark_interval(
+        server,
+        b,
+        a,
+        hunter,
+        t0.max(t0_a),
+        &[(b_handle, "B", b_dark), (a_handle, "A", a_out)],
+        "phase 1 (dark only)",
+    );
     assert_phase_window(server, last_dark, unavail_before, "phase 1 (dark only)");
 
     // Phase 2: too far for a candle — A wields candle and walks to midpoint between candle and glowstick ranges.
@@ -525,28 +590,25 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let barrier = walk_until(a, b, YAW_WEST, "phase 2: A walks to candle-dark distance", |pos| {
         hunter_pos0.to(pos)[0] <= target_a_dist
     });
-    let (t0, _) = wait_perception(
+    let a_candle_dark: fn(PerceptionState) -> bool =
+        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels } if lit_voxels > 0);
+    let (t0_a, _) = wait_perception(server, hunter, a_handle, barrier, "phase 2: A too far for candle", a_candle_dark);
+    let (t0_b, _) = wait_perception(server, hunter, b_handle, barrier, "phase 2: B still dark", b_dark);
+    hold_dark_interval(
         server,
+        a,
+        b,
         hunter,
-        a_handle,
-        barrier,
-        "phase 2: A too far for candle",
-        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels } if lit_voxels > 0),
+        t0_a.max(t0_b),
+        &[(a_handle, "A (candle)", a_candle_dark), (b_handle, "B", b_dark)],
+        "phase 2 (too far for candle)",
     );
-    wait_perception(server, hunter, b_handle, barrier, "phase 2: B still dark", |s| {
-        s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 }
-    });
-    let h_start = a.told_actor(hunter.id).expect("hunter").1.state.position;
-    a.pump_until("phase 2: 2 s hold", |v| v.clock_tick >= t0 + WATCHED_TICKS);
-    let h_end = a.told_actor(hunter.id).expect("hunter").1.state.position;
-    let moved = h_start.to(&h_end);
-    assert!(moved[0].hypot(moved[2]) < 0.05, "phase 2: hunter moved for too-far candle: {moved:?}");
     assert_phase_window(server, last_dark, unavail_before, "phase 2 (too far for candle)");
 
     // Phase 3: a brighter light — A takes up glowstick; hunter chases A, never toward B.
     choose_hand(a, 0);
     let barrier = a.player().tick;
-    wait_perception(
+    let (phase3_seen_tick, _) = wait_perception(
         server,
         hunter,
         a_handle,
@@ -554,17 +616,19 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         "phase 3: A seen with glowstick",
         |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
     );
-    let h_start = a.told_actor(hunter.id).expect("hunter").1.state.position;
+    let (_, h_start) = fresh_actor_pos(a, b, hunter.id, phase3_seen_tick, "phase 3: hunter start frame");
     wait_for(
         "phase 3: hunter chases A",
         || {
             let _ = b.view();
-            a.told_actor(hunter.id).expect("hunter").1.state.position
+            a.told_actor(hunter.id).filter(|&(t, _)| t > phase3_seen_tick).map(|(_, w)| w.state.position)
         },
-        |pos| {
-            let dx = h_start.to(pos)[0];
-            assert!(dx >= -0.1, "phase 3: hunter moved toward B instead of A (dx={dx})");
-            dx >= 2.0
+        |opt| {
+            opt.is_some_and(|pos| {
+                let dx = h_start.to(&pos)[0];
+                assert!(dx >= -0.1, "phase 3: hunter moved toward B instead of A (dx={dx})");
+                dx >= 2.0
+            })
         },
     );
     assert_phase_window(server, last_dark, unavail_before, "phase 3 (brighter light)");
