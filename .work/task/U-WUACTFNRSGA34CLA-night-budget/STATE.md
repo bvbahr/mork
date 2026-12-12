@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -54,3 +54,5 @@ On 1cebf2b2, `mise run check` and `mise run test` passed in sequence (964 Rust t
 - 2026-12-12 Merged main through d05117ef for the cone test fix.
 - 2026-12-12 Verified the merge locally and in CI. Held the remaining full stamp for the lead's decision.
 - 2026-12-12 The extracts were accepted for visits 1–3. Published visit 4's stamp and verified that only the hostname changed.
+- 2026-12-12 Astra review: run, gate registration and figures correct; fix first on the stale verification (must) and the stamps (should), both resolved. Criteria verified: the run is listed in runs, measurements and drawn on frame-players.sh; four valid visits hold every share; check, suite and CI pass.
+- 2026-12-12 phase execute → finalize
