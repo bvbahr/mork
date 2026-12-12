@@ -110,25 +110,33 @@ A measured frame-beam run of the one walk on the reference machine (the owner's 
       viewpoints).
     - `frame-players.sh beam` (`default`, `lean`) and `frame-players.sh beam-glow` (`default`, `off`, `lean`) all
       exit 0 with `beams: walk=<mode>` logged; unknown `MORK_BEAM_WALK=bogus` is refused cleanly (exit 1).
-- Walk-cost probes on the reference machine (2026-12-12, logs on the build host at /scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probes/deploys, each run's log shows its beams: walk= mode): gpu-terrain p99 / mean in ms. (1) frame-beam-glow, the walk compiled in (default) and out (off), order A B B A B A A B; run 4 (default) void, deploy.sh refused it with its usage line, cause not found: default 4.80-5.31 / 3.52-3.77 (3 runs), off 4.67-5.31 / 3.64-3.87 (4 runs). The walk's code costs nothing with no beam drawn; the 0.5 ms seen across sessions was between-session noise. (2) frame-beam, default and lean, order A B B A B A A B, all valid: default 6.91-7.30 / 5.28-5.43, lean 5.63-6.59 / 4.38-4.62; whole GPU p99 default 9.73-10.11, lean 8.45-9.34. Lean saves about 0.9 ms of mean and 0.6-1.3 ms at p99 and holds the 7 ms terrain share in every run (0.4 to 1.4 ms under), where default misses it in 3 of 4. Both carry the 2-voxel middle level of ee12ac00; default already ran 0.3-0.6 ms under the first runs' 7.49-7.74.
+- Walk-cost probes on the reference machine (2026-12-12, logs on the build host at /scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probes/deploys, each run's log shows its beams: walk= mode): gpu-terrain p99 / mean in ms. (1) frame-beam-glow, the walk compiled in (default) and out (off), order A B B A B A A B; run 4 (default) was refused before measuring, deploy.sh printed its usage line (cause below): default 4.80-5.31 / 3.52-3.77 (3 runs), off 4.67-5.31 / 3.64-3.87 (4 runs). The walk's code has no detectable additional cost without a beam; the 0.5 ms seen across sessions was between-session noise. (2) frame-beam, default and lean, order A B B A B A A B, all valid: default 6.91-7.30 / 5.28-5.43, lean 5.63-6.59 / 4.38-4.62; whole GPU p99 default 9.73-10.11, lean 8.45-9.34. Lean saves about 0.9 ms of mean and 0.6-1.3 ms at p99 and holds the 7 ms terrain share in every run (0.4 to 1.4 ms under), where default misses it in 3 of 4. Both carry the 2-voxel middle level of ee12ac00; default already ran 0.3-0.6 ms under the first runs' 7.49-7.74.
 - The lean walk is the one walk (2026-12-12): `MORK_BEAM_WALK`, the `off` path, the old default walk, the `beams: walk=`
   line and the switch's forwarding in `deploy.sh`, its unset in `measure-test.sh` and `beams` in `frames.sh`'s
   grep are gone; `beams_shader` joins one set of parts. The lean text is the walk unchanged (the 2-voxel middle level
   included), so the reference machine's lean numbers above stand for it; the measured run of the merged build is the
   owner's deploy. Tests, in `core/src/world/cone/tests.rs`: `OpacityBox::cell` (the walk's cell: block, sub-block or
   voxel) is pinned for each of a block's eight sub-blocks and voxels, and fails with the sub-block skip removed;
-  `shader_clear`, a step-for-step Rust copy of the GLSL walk, equals `OpacityBox::walk` over 48,000 candidate points
-  and the tie lines (more than 1000 clear and 1000 blocked), and fails with its tie rule flipped; the GLSL lines it
-  copies are pinned to `beams.h` as `mesh.rs` pins the carried grid's. No GL context runs in the suite, so the copy
+  `shader_clear`, a statement-for-statement Rust copy of the GLSL walk (the byte-packed position and steps left, the
+  box read from the second of three slots, the others solid), equals `OpacityBox::walk` over 48,000 candidate points
+  and the tie lines (more than 1000 clear and 1000 blocked), and fails with its tie rule flipped. The walk's whole
+  text, helpers included, is extracted from `beams.h` and compared line by line, in order, with a copy held beside
+  `shader_clear`; each shader-only mutation failed that test: the `p_left` repack shift `<< 8` to `<< 9`, `cell = 2` to
+  `cell = 4`, one repeated `beam_advance` dropped. No GL context runs in the suite, so the copy
   does not prove the GPU's arithmetic (division not correctly rounded, fused operations): the frame runs and the
   software-rendered shot (identical to the default walk's pixel for pixel) stand for that. On the build host `mise
   run check` passes (34 s of 60) and the suite passes (172 s of 151, unmeasured, load above 25); with the walk the
   only one, `MORK_SOFTWARE_RENDER=1 scripts/frame-players.sh beam` exits 0 (its first try timed out at load 31 before
   the near view was meshed, the second passed) and `scripts/glow.sh glow` shows 0 darker, worst 0.000 levels.
-- Deploy run 4's refusal: `grep -qx` on `printf | grep -q` under `pipefail` fails the pipe when grep exits at its first
-  match while printf is still writing (SIGPIPE), so a valid run was refused with the usage line on a loaded host;
-  reproduced under load as 1 to 2 refusals in 3000 in 5 of 8 parallel loops, none in 24,000 with a here-string. Fixed in `deploy.sh` and the same
-  shape in `lint-c.sh`.
+- Deploy run 4's refusal, cause suspected, not shown for that run (its log holds the usage line, not the pipe's
+  statuses). `deploy.sh` checked the name with `printf | grep -qx` under `pipefail`. Reproduced under load with the
+  real binary (`command grep`, no function in the script, the old pipe form, PIPESTATUS recorded): 1 to 7 nonzero pipes
+  in 3000 in 8 of 8 parallel loops, every one statuses `141 0`, printf killed by SIGPIPE after grep quit at its first
+  match (an earlier loop with a bare `grep` that was no function there gave 1 to 2 in 3000 in 5 of 8). So the hazard
+  needs no wrapper. L-XWVFCA7F3VPDMFXR's exported `grep` function wrapper is a second possible cause, not
+  reproduced here: this tool's shell defines `grep` as a function but does not export it (`declare -f`, not `-fx`),
+  and whether the shell that launched run 4 exported it is unknown. Fixed in `deploy.sh` and the same shape in `lint-c.sh` with `command grep` on
+  a here-string, fixed-string (`-qxF`, `-qF`), none left in 24,000 for the here-string form.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -191,5 +199,5 @@ A measured frame-beam run of the one walk on the reference machine (the owner's 
 - 2026-12-12 owner (2026-12-12, beam-measured sheet): How do we close the beam's last 0.5 to 0.75 ms? = find-the-cost: one bounded round of probes on the walk, then decide; the walk keeps one way of drawing every beam, equal to the sim's, and no beam is drawn through a wall
 - 2026-12-12 opacity box (`world::cone`): packed each 4-voxel block's 64 bits as eight 2-voxel sub-block bytes (zero extra words, zero extra storage reads) and added the 2-voxel middle level to `OpacityBox::walk`, tested equal to the sim's walk across 4-voxel, 2-voxel and 1-voxel steps
 - 2026-12-12 walk probes (`MORK_BEAM_WALK=default|off|lean`): added `off` (walk and beam path compiled out of `TERRAIN_FS`) and `lean` (fewer live values, no dynamic indexing, 2-voxel middle level), forwarded by `scripts/deploy.sh`; proved `default` == `lean` pixel-for-pixel on a still beam shot and `glow` never-darker check passing on all three variants
-- 2026-12-12 walk probes measured on the reference machine: lean holds the 7 ms terrain share in every run, the walk's code costs nothing with no beam drawn; owner: lean is the one walk
+- 2026-12-12 walk probes measured on the reference machine: lean holds the 7 ms terrain share in every run, the walk's code has no detectable additional cost without a beam; owner: lean is the one walk
 - 2026-12-12 the lean walk is the one walk: the `MORK_BEAM_WALK` switch, the `off` path and the old walk removed; the walk's cell (`OpacityBox::cell`) tested, the GLSL walk pinned by a Rust copy equal to `OpacityBox::walk`

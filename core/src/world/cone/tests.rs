@@ -409,17 +409,30 @@ fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel
     }
 }
 
-/// The shader's walk (`beam_clear`, client/src/beams.h) as the GPU runs it, step for step, in `f32`
-/// with no multiply and add fused, over the box `words` of one slot whose lowest voxel is `orig`
-/// voxels from the frame's. It is the nearest to running the GLSL that the suite has, which has no
-/// GL context: `the_shaders_walk_is_the_copy_here` ties the copy to the source, and what a GPU
-/// does with the arithmetic (division that is not correctly rounded, say) is for the frame runs.
+/// The shader's walk (`beam_clear`, client/src/beams.h) as the GPU runs it, statement for statement, in
+/// `f32` with no multiply and add fused: the position and the steps left packed a byte an axis in two
+/// words, the box read from slot `slot` of `beams`, whose boxes lie one after another, the box's
+/// lowest voxel `orig` voxels from the frame's. It is the nearest to running the GLSL that the suite
+/// has, which has no GL context: `the_shaders_walk_is_the_copy_here` ties it to the source, and what a
+/// GPU does with the arithmetic (division that is not correctly rounded, say) is for the frame runs.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
-#[allow(clippy::float_cmp)] // a tie of two crossing times is exact equality, as in the shader
-fn shader_clear(words: &[u32], orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
-    let exit_time = |a: i32, k: usize, per_unit: f32, to: i32| {
-        let face = (a + orig[k] + if per_unit > 0.0 { to } else { 1 - to }) as f32;
-        (face - eye[k]) * per_unit
+#[allow(clippy::float_cmp, clippy::too_many_lines)] // a tie of two times is exact equality, as in the shader
+fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
+    let beam_bit = |at: u32| beams[(at >> 5) as usize] >> (at & 31) & 1 != 0;
+    let exit_time = |a: i32, orig: i32, e: f32, inv: f32, to: i32| {
+        let face = (a + orig + if inv > 0.0 { to } else { 1 - to }) as f32;
+        (face - e) * inv
+    };
+    let advance = |a: &mut i32, l: &mut i32, orig: i32, e: f32, inv: f32, when: f32, tie_wins: bool| {
+        let (sgn, off) = if inv > 0.0 { (1, 1) } else { (-1, 0) };
+        while *l > 0 {
+            let t = ((*a + orig + off) as f32 - e) * inv;
+            if !(t < when || (tie_wins && t == when)) {
+                break;
+            }
+            *a += sgn;
+            *l -= 1;
+        }
     };
     let voxel = eye.map(|at| at.floor() as i32);
     let delta: [f32; 3] = std::array::from_fn(|k| point[k] - eye[k]);
@@ -432,109 +445,217 @@ fn shader_clear(words: &[u32], orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -
             left[k] = (voxel[k] - point[k].floor() as i32).max(0);
         }
     }
-    let mut at: [i32; 3] = std::array::from_fn(|k| voxel[k] - orig[k]);
-    let end: [i32; 3] = std::array::from_fn(|k| at[k] + if delta[k] > 0.0 { left[k] } else { -left[k] });
+    let at0: [i32; 3] = std::array::from_fn(|k| voxel[k] - orig[k]);
+    let end_at: [i32; 3] = std::array::from_fn(|k| at0[k] + if delta[k] > 0.0 { left[k] } else { -left[k] });
     let side = BEAM_BOX_SIDE as i32;
-    if at.iter().chain(&end).any(|c| !(0..side).contains(c)) {
+    if at0.iter().chain(&end_at).any(|c| !(0..side).contains(c)) {
         return false;
     }
+    let pack = |v: [i32; 3]| v[0] as u32 | (v[1] as u32) << 8 | (v[2] as u32) << 16;
+    let unpack = |p: u32| [(p & 0xff) as i32, ((p >> 8) & 0xff) as i32, ((p >> 16) & 0xff) as i32];
+    let (mut p_at, mut p_left) = (pack(at0), pack(left));
+    let base = slot * BEAM_BOX_WORDS as u32;
     let blocks = BEAM_BLOCKS_A_SIDE as i32;
     for _ in 0..3 * side {
-        let block = ((at[0] >> 2) + blocks * ((at[2] >> 2) + blocks * (at[1] >> 2))) as usize;
-        let coarse = BEAM_VOXEL_WORDS * 32 + block;
+        let [mut ax, mut ay, mut az] = unpack(p_at);
+        let block = ((ax >> 2) + blocks * ((az >> 2) + blocks * (ay >> 2))) as u32;
         let mut cell = 4;
-        if words[coarse >> 5] >> (coarse & 31) & 1 != 0 {
-            let word = words[(block << 1) + ((at[1] >> 1) & 1) as usize];
-            let sub_bits = (word >> ((((at[0] >> 1) & 1) | (at[2] & 2)) << 3)) & 0xff;
+        if beam_bit((base + BEAM_VOXEL_WORDS as u32) * 32 + block) {
+            let word = beams[(base + (block << 1) + ((ay >> 1) & 1) as u32) as usize];
+            let sub_bits = (word >> ((((ax >> 1) & 1) | (az & 2)) << 3) as u32) & 0xff;
             if sub_bits == 0 {
                 cell = 2;
             } else {
-                let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
+                let vox = ((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2)) as u32;
                 if (sub_bits >> vox) & 1 != 0 {
                     return false;
                 }
                 cell = 1;
             }
         }
+        let [mut lx, mut ly, mut lz] = unpack(p_left);
         let m = cell - 1;
-        let (mut exit, mut to_exit, mut when) = (None, 0, 0.0);
-        for k in 0..3 {
-            let to = if per_unit[k] > 0.0 { cell - (at[k] & m) } else { (at[k] & m) + 1 };
-            if to <= left[k] {
-                let time = exit_time(at[k], k, per_unit[k], to);
-                if exit.is_none() || time <= when {
-                    (exit, to_exit, when) = (Some(k), to, time);
-                }
+        let (mut exit_axis, mut to_exit, mut when) = (-1, 0, 0.0);
+        let mut to = if per_unit[0] > 0.0 { cell - (ax & m) } else { (ax & m) + 1 };
+        if to <= lx {
+            (exit_axis, to_exit) = (0, to);
+            when = exit_time(ax, orig[0], eye[0], per_unit[0], to);
+        }
+        to = if per_unit[1] > 0.0 { cell - (ay & m) } else { (ay & m) + 1 };
+        if to <= ly {
+            let ty = exit_time(ay, orig[1], eye[1], per_unit[1], to);
+            if exit_axis < 0 || ty <= when {
+                (exit_axis, to_exit, when) = (1, to, ty);
             }
         }
-        let Some(exit) = exit else { return true };
-        if cell > 1 {
-            for k in (0..3).filter(|&k| k != exit) {
-                let (sign, off) = if per_unit[k] > 0.0 { (1, 1) } else { (-1, 0) };
-                while left[k] > 0 {
-                    let time = ((at[k] + orig[k] + off) as f32 - eye[k]) * per_unit[k];
-                    if !(time < when || (k > exit && time == when)) {
-                        break;
-                    }
-                    at[k] += sign;
-                    left[k] -= 1;
-                }
+        to = if per_unit[2] > 0.0 { cell - (az & m) } else { (az & m) + 1 };
+        if to <= lz {
+            let tz = exit_time(az, orig[2], eye[2], per_unit[2], to);
+            if exit_axis < 0 || tz <= when {
+                (exit_axis, to_exit, when) = (2, to, tz);
             }
         }
-        at[exit] += if per_unit[exit] > 0.0 { to_exit } else { -to_exit };
-        left[exit] -= to_exit;
+        if exit_axis < 0 {
+            return true;
+        }
+        if exit_axis == 0 {
+            if cell > 1 {
+                advance(&mut ay, &mut ly, orig[1], eye[1], per_unit[1], when, true);
+                advance(&mut az, &mut lz, orig[2], eye[2], per_unit[2], when, true);
+            }
+            ax += if per_unit[0] > 0.0 { to_exit } else { -to_exit };
+            lx -= to_exit;
+        } else if exit_axis == 1 {
+            if cell > 1 {
+                advance(&mut ax, &mut lx, orig[0], eye[0], per_unit[0], when, false);
+                advance(&mut az, &mut lz, orig[2], eye[2], per_unit[2], when, true);
+            }
+            ay += if per_unit[1] > 0.0 { to_exit } else { -to_exit };
+            ly -= to_exit;
+        } else {
+            if cell > 1 {
+                advance(&mut ax, &mut lx, orig[0], eye[0], per_unit[0], when, false);
+                advance(&mut ay, &mut ly, orig[1], eye[1], per_unit[1], when, false);
+            }
+            az += if per_unit[2] > 0.0 { to_exit } else { -to_exit };
+            lz -= to_exit;
+        }
+        p_at = pack([ax, ay, az]);
+        p_left = pack([lx, ly, lz]);
     }
     true
 }
 
-/// `shader_clear`'s source in client/src/beams.h, line by line as the string literals hold them.
+/// The shader's walk as client/src/beams.h holds it, from `BEAMS_GLSL_HELPERS` to the end of
+/// `BEAMS_GLSL_CLEAR`: each string literal's text, in order, as the GPU's compiler sees its line.
 const BEAMS_H: &str = include_str!("../../../../client/src/beams.h");
-const SHADER_WALK_GLSL: [&str; 38] = [
-    "precise float face = float(a + orig + (inv > 0.0 ? to : 1 - to));",
-    "precise float time = (face - e) * inv;",
-    "int sgn = inv > 0.0 ? 1 : -1;",
-    "int off = inv > 0.0 ? 1 : 0;",
-    "precise float face = float(a + orig + off);",
-    "precise float t = (face - e) * inv;",
-    "if (!(t < when || (tie_wins && t == when))) {",
-    "precise vec3 per_unit = 1.0 / delta;",
-    "if (delta.x > 0.0) { left.x = max(0, int(ceil(point.x)) - 1 - voxel.x); }",
-    "else if (delta.x < 0.0) { left.x = max(0, voxel.x - int(floor(point.x))); }",
-    "if (delta.y > 0.0) { left.y = max(0, int(ceil(point.y)) - 1 - voxel.y); }",
-    "else if (delta.y < 0.0) { left.y = max(0, voxel.y - int(floor(point.y))); }",
-    "if (delta.z > 0.0) { left.z = max(0, int(ceil(point.z)) - 1 - voxel.z); }",
-    "else if (delta.z < 0.0) { left.z = max(0, voxel.z - int(floor(point.z))); }",
-    "|| any(lessThan(end_at, ivec3(0))) || any(greaterThanEqual(end_at, ivec3(BEAM_SIDE)))) {",
-    "for (int moves = 0; moves < 3 * BEAM_SIDE; moves++) {",
-    "uint block = uint((ax >> 2) + BEAM_BLOCKS * ((az >> 2) + BEAM_BLOCKS * (ay >> 2)));",
-    "if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {",
-    "uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];",
-    "uint sub_bits = (word >> uint((((ax >> 1) & 1) | (az & 2)) << 3)) & 0xffu;",
-    "uint vox = uint((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2));",
-    "if (((sub_bits >> vox) & 1u) != 0u) {",
-    "int m = cell - 1, exit_axis = -1, to_exit = 0;",
-    "int to = per_unit.x > 0.0 ? cell - (ax & m) : (ax & m) + 1;",
-    "to = per_unit.y > 0.0 ? cell - (ay & m) : (ay & m) + 1;",
-    "to = per_unit.z > 0.0 ? cell - (az & m) : (az & m) + 1;",
-    "exit_axis = 0; to_exit = to; when = beam_exit_time(ax, orig.x, eye.x, per_unit.x, to);",
-    "if (exit_axis < 0 || ty <= when) { exit_axis = 1; to_exit = to; when = ty; }",
-    "if (exit_axis < 0 || tz <= when) { exit_axis = 2; to_exit = to; when = tz; }",
-    "if (exit_axis < 0) { return true; }",
-    "beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, true);",
-    "beam_advance(az, lz, orig.z, eye.z, per_unit.z, when, true);",
-    "beam_advance(ax, lx, orig.x, eye.x, per_unit.x, when, false);",
-    "beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, false);",
-    "ax += per_unit.x > 0.0 ? to_exit : -to_exit; lx -= to_exit;",
-    "ay += per_unit.y > 0.0 ? to_exit : -to_exit; ly -= to_exit;",
-    "az += per_unit.z > 0.0 ? to_exit : -to_exit; lz -= to_exit;",
-    "if (cell > 1) {",
+
+fn shader_walk_in_beams_h() -> Vec<String> {
+    let from = BEAMS_H.find("#define BEAMS_GLSL_HELPERS").expect("the shader's helpers");
+    let to = BEAMS_H.find("#define BEAMS_GLSL_LIGHT").expect("the shader's light");
+    BEAMS_H[from..to]
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix('"'))
+        .map(|text| {
+            let text = text.trim_end_matches(|c: char| c == '\\' || c.is_whitespace());
+            text.strip_suffix("\\n\"").expect("a literal ends in a newline").to_string()
+        })
+        .collect()
+}
+
+/// The text `shader_clear` is a transcription of: a change to the shader's walk, in any statement or
+/// its order, fails `the_shaders_walk_is_the_copy_here` until this copy and `shader_clear` follow.
+const SHADER_WALK_GLSL: &[&str] = &[
+    "float beam_exit_time(int a, int orig, float e, float inv, int to) {",
+    "  precise float face = float(a + orig + (inv > 0.0 ? to : 1 - to));",
+    "  precise float time = (face - e) * inv;",
+    "  return time;",
+    "}",
+    "void beam_advance(inout int a, inout int l, int orig, float e, float inv, float when, bool tie_wins) {",
+    "  int sgn = inv > 0.0 ? 1 : -1;",
+    "  int off = inv > 0.0 ? 1 : 0;",
+    "  while (l > 0) {",
+    "    precise float face = float(a + orig + off);",
+    "    precise float t = (face - e) * inv;",
+    "    if (!(t < when || (tie_wins && t == when))) {",
+    "      break;",
+    "    }",
+    "    a += sgn;",
+    "    l -= 1;",
+    "  }",
+    "}",
+    "bool beam_clear(int i, vec3 point) {",
+    "  vec3 eye = beam_eye[i].xyz;",
+    "  ivec3 orig = beam_origin[i].xyz;",
+    "  ivec3 voxel = ivec3(floor(eye));",
+    "  precise vec3 delta = point - eye;",
+    "  precise vec3 per_unit = 1.0 / delta;",
+    "  ivec3 left = ivec3(0);",
+    "  if (delta.x > 0.0) { left.x = max(0, int(ceil(point.x)) - 1 - voxel.x); }",
+    "  else if (delta.x < 0.0) { left.x = max(0, voxel.x - int(floor(point.x))); }",
+    "  if (delta.y > 0.0) { left.y = max(0, int(ceil(point.y)) - 1 - voxel.y); }",
+    "  else if (delta.y < 0.0) { left.y = max(0, voxel.y - int(floor(point.y))); }",
+    "  if (delta.z > 0.0) { left.z = max(0, int(ceil(point.z)) - 1 - voxel.z); }",
+    "  else if (delta.z < 0.0) { left.z = max(0, voxel.z - int(floor(point.z))); }",
+    "  ivec3 at0 = voxel - orig;",
+    "  ivec3 end_at = at0 + ivec3(delta.x > 0.0 ? left.x : -left.x,",
+    "                             delta.y > 0.0 ? left.y : -left.y,",
+    "                             delta.z > 0.0 ? left.z : -left.z);",
+    "  if (any(lessThan(at0, ivec3(0))) || any(greaterThanEqual(at0, ivec3(BEAM_SIDE)))",
+    "      || any(lessThan(end_at, ivec3(0))) || any(greaterThanEqual(end_at, ivec3(BEAM_SIDE)))) {",
+    "    return false;",
+    "  }",
+    "  uint p_at = uint(at0.x) | (uint(at0.y) << 8) | (uint(at0.z) << 16);",
+    "  uint p_left = uint(left.x) | (uint(left.y) << 8) | (uint(left.z) << 16);",
+    "  uint base = uint(beam_frame[i].w) * BEAM_WORDS;",
+    "  for (int moves = 0; moves < 3 * BEAM_SIDE; moves++) {",
+    "    int ax = int(p_at & 0xffu), ay = int((p_at >> 8) & 0xffu), az = int((p_at >> 16) & 0xffu);",
+    "    uint block = uint((ax >> 2) + BEAM_BLOCKS * ((az >> 2) + BEAM_BLOCKS * (ay >> 2)));",
+    "    int cell = 4;",
+    "    if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {",
+    "      uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];",
+    "      uint sub_bits = (word >> uint((((ax >> 1) & 1) | (az & 2)) << 3)) & 0xffu;",
+    "      if (sub_bits == 0u) {",
+    "        cell = 2;",
+    "      } else {",
+    "        uint vox = uint((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2));",
+    "        if (((sub_bits >> vox) & 1u) != 0u) {",
+    "          return false;",
+    "        }",
+    "        cell = 1;",
+    "      }",
+    "    }",
+    "    int lx = int(p_left & 0xffu), ly = int((p_left >> 8) & 0xffu), lz = int((p_left >> 16) & 0xffu);",
+    "    int m = cell - 1, exit_axis = -1, to_exit = 0;",
+    "    float when = 0.0;",
+    "    int to = per_unit.x > 0.0 ? cell - (ax & m) : (ax & m) + 1;",
+    "    if (to <= lx) {",
+    "      exit_axis = 0; to_exit = to; when = beam_exit_time(ax, orig.x, eye.x, per_unit.x, to);",
+    "    }",
+    "    to = per_unit.y > 0.0 ? cell - (ay & m) : (ay & m) + 1;",
+    "    if (to <= ly) {",
+    "      float ty = beam_exit_time(ay, orig.y, eye.y, per_unit.y, to);",
+    "      if (exit_axis < 0 || ty <= when) { exit_axis = 1; to_exit = to; when = ty; }",
+    "    }",
+    "    to = per_unit.z > 0.0 ? cell - (az & m) : (az & m) + 1;",
+    "    if (to <= lz) {",
+    "      float tz = beam_exit_time(az, orig.z, eye.z, per_unit.z, to);",
+    "      if (exit_axis < 0 || tz <= when) { exit_axis = 2; to_exit = to; when = tz; }",
+    "    }",
+    "    if (exit_axis < 0) { return true; }",
+    "    if (exit_axis == 0) {",
+    "      if (cell > 1) {",
+    "        beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, true);",
+    "        beam_advance(az, lz, orig.z, eye.z, per_unit.z, when, true);",
+    "      }",
+    "      ax += per_unit.x > 0.0 ? to_exit : -to_exit; lx -= to_exit;",
+    "    } else if (exit_axis == 1) {",
+    "      if (cell > 1) {",
+    "        beam_advance(ax, lx, orig.x, eye.x, per_unit.x, when, false);",
+    "        beam_advance(az, lz, orig.z, eye.z, per_unit.z, when, true);",
+    "      }",
+    "      ay += per_unit.y > 0.0 ? to_exit : -to_exit; ly -= to_exit;",
+    "    } else {",
+    "      if (cell > 1) {",
+    "        beam_advance(ax, lx, orig.x, eye.x, per_unit.x, when, false);",
+    "        beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, false);",
+    "      }",
+    "      az += per_unit.z > 0.0 ? to_exit : -to_exit; lz -= to_exit;",
+    "    }",
+    "    p_at = uint(ax) | (uint(ay) << 8) | (uint(az) << 16);",
+    "    p_left = uint(lx) | (uint(ly) << 8) | (uint(lz) << 16);",
+    "  }",
+    "  return true;",
+    "}",
 ];
 
 #[test]
 fn the_shaders_walk_is_the_copy_here() {
-    for line in SHADER_WALK_GLSL {
-        assert!(BEAMS_H.contains(line), "client/src/beams.h no longer says `{line}`: change `shader_clear` to match");
+    let held = shader_walk_in_beams_h();
+    for (n, (said, copy)) in held.iter().zip(SHADER_WALK_GLSL).enumerate() {
+        assert_eq!(said, copy, "line {n} of the shader's walk in client/src/beams.h: change `shader_clear` to match");
     }
+    assert_eq!(held.len(), SHADER_WALK_GLSL.len(), "the shader's walk has another length in client/src/beams.h");
 }
 
 #[test]
@@ -553,12 +674,16 @@ fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
         let world = VoxelPos::new(frame.x * 16 + centre[0], frame.y * 16 + centre[1], frame.z * 16 + centre[2]);
         let words = built(world);
         let held = OpacityBox { words: &words, centre: world };
+        // The box in the second of three slots, the others solid, so that a walk read from the wrong
+        // slot is blocked.
+        let mut slots = vec![u32::MAX; 3 * BEAM_BOX_WORDS];
+        slots[BEAM_BOX_WORDS..2 * BEAM_BOX_WORDS].copy_from_slice(&words);
         let origin = beam_box_origin(world);
         let orig = [origin.x - (frame.x << SHIFT), origin.y - (frame.y << SHIFT), origin.z - (frame.z << SHIFT)];
         let reach = BEAM_REACH as f32 - 1.0;
         let mut agree = |eye: [f32; 3], point: [f32; 3]| {
             let sim = held.walk(frame, Walk::new(eye, point));
-            assert_eq!(shader_clear(&words, orig, eye, point), sim, "eye {eye:?} point {point:?}");
+            assert_eq!(shader_clear(&slots, 1, orig, eye, point), sim, "eye {eye:?} point {point:?}");
             if sim { clear += 1 } else { blocked += 1 }
         };
         for _ in 0..40 {

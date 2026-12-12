@@ -56,9 +56,9 @@ shift 2
 case "$unit" in
     ''|-*|*[!A-Za-z0-9-]*) die "a unit is letters, digits and dashes, not starting with a dash" ;;
 esac
-# A here-string, not a pipe: under pipefail a grep -q that exits at its first match fails the pipe
-# when printf is still writing, which refused valid runs on a loaded host.
-grep -qx -- "$run" <<< "$runs" || die "$usage"
+# A here-string, not a pipe: under pipefail a grep -q that exits at its first match can fail the pipe
+# with printf's SIGPIPE, and `command` keeps an agent shell's exported grep function out of it.
+command grep -qxF -- "$run" <<< "$runs" || die "$usage"
 host=${MORK_DEPLOY_HOST:?MORK_DEPLOY_HOST names the ssh destination}
 remote_lock=${MORK_DEPLOY_LOCK:?MORK_DEPLOY_LOCK names the file every measured run on the target holds exclusively}
 remote_root=${MORK_DEPLOY_DIR:-mork-runs}

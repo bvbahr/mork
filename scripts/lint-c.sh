@@ -53,7 +53,7 @@ if diagnostics=$(printf '%s\n' "$ignored" | gcc -std=c23 -Wall -Wextra -Werror -
     echo "lint-c: ignoring a mork_core_connect result compiled; MORK_NODISCARD does not bite" >&2
     exit 1
 fi
-if ! grep -q 'ignoring return value' <<< "$diagnostics"; then
+if ! command grep -qF 'ignoring return value' <<< "$diagnostics"; then
     echo "lint-c: the ignored-result snippet failed for another reason:" >&2
     echo "$diagnostics" >&2
     exit 1
