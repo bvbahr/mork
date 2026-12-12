@@ -249,6 +249,8 @@ fn a_library_that_cannot_be_loaded_fails_the_sets_importing_it_and_no_others() {
     for (index, name) in ["first", "second"].iter().enumerate() {
         assert_eq!(lines[index]["ok"], false, "{name} imports the library: {}", lines[index]);
         let error = lines[index]["error"].as_str().expect("an error");
+        let prefix = format!("content/sets/{name}.content.ts (given): ");
+        assert!(error.starts_with(&prefix), "{name}'s error is attributed to {name}: {error}");
         assert!(error.contains("content/lib/unstrippable.ts"), "{name}'s error names the library: {error}");
         assert!(error.contains("TypeScript enum is not supported"), "{name}'s error says why: {error}");
     }
