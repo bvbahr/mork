@@ -121,8 +121,10 @@ A measured frame-beam run of the one walk on the reference machine (the owner's 
   and the tie lines (more than 1000 clear and 1000 blocked), and fails with its tie rule flipped; the GLSL lines it
   copies are pinned to `beams.h` as `mesh.rs` pins the carried grid's. No GL context runs in the suite, so the copy
   does not prove the GPU's arithmetic (division not correctly rounded, fused operations): the frame runs and the
-  software-rendered shot (identical to the default walk's pixel for pixel) stand for that. Suite and check pass on
-  the build host.
+  software-rendered shot (identical to the default walk's pixel for pixel) stand for that. On the build host `mise
+  run check` passes (34 s of 60) and the suite passes (172 s of 151, unmeasured, load above 25); with the walk the
+  only one, `MORK_SOFTWARE_RENDER=1 scripts/frame-players.sh beam` exits 0 (its first try timed out at load 31 before
+  the near view was meshed, the second passed) and `scripts/glow.sh glow` shows 0 darker, worst 0.000 levels.
 - Deploy run 4's refusal: `grep -qx` on `printf | grep -q` under `pipefail` fails the pipe when grep exits at its first
   match while printf is still writing (SIGPIPE), so a valid run was refused with the usage line on a loaded host;
   reproduced under load as 1 to 2 refusals in 3000 in 5 of 8 parallel loops, none in 24,000 with a here-string. Fixed in `deploy.sh` and the same
