@@ -104,6 +104,7 @@ All 20,000 pumps counted per row. Each pair is normal (thread CPU through p99, 1
 Both runs: slow pumps retire much the same instruction count (median within 0.7% in every row). After idle they spend more cycles per instruction. In run 1 the six breaches took 3,078–3,607 µs at 0.782–0.793 effective GHz against normal 0.792–0.793. At 192 they used 2.646–2.692 M cycles for 3.008–3.019 M instructions; at 256, 2.412–2.857 M for 3.981–4.023 M. That is consistent with stalls, not a clock drop or substantially more instructions. Run 2 had a milder tail, no breaches and about 4–6% more CPU time per cycle in the idle tail. Back to back the larger change in both runs was CPU time per cycle. User cycles per charged CPU time are not a direct clock reading. Neither the source of the extra cycles nor whether the same thing happened in a crowd frame is established.
 
 Counted-run review: `cargo test -p mork-server --no-run` built all server tests. Both `env -u MORK_OUT mise run check` runs passed every stage but exceeded the 60 s total budget (119 s and 108 s). The six recorded breaches are unchanged by the exact comparison; the table above reports the original runs, not a rerun with the shared percentile convention.
+- task/shelf-store (U-J4SGPPJN3CV4U5AJ, closed): both stores found through dert shelf, overrides must name an existing directory (D-EXVRBQMKNZ7DUNBV); reviewed (fix first, fixed); 122 harness tests and check pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

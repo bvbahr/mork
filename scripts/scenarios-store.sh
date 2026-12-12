@@ -7,9 +7,9 @@
 #   scenarios-store.sh pin <id>                      a run within every budget pinned as the anchor of
 #                                                    its run on its machine, which the lead or the
 #                                                    owner does
-# (`harness scenarios record`, `compare` and `pin`). The store is the host's, from its own config,
-# so no repo file names it:
-#   MORK_SCENARIOS_STORE     the store's folder; unset, nothing is kept, and the script says so
+# (`harness scenarios record`, `compare` and `pin`). The store is `scenarios/` on the project's
+# `dert shelf` unless overridden; without either the command fails.
+#   MORK_SCENARIOS_STORE     overrides the store's folder (required for the daily timer)
 #   MORK_SCENARIOS_KIND      why a recorded run was made: main, branch (the default, a unit's claim)
 #                            or bisect
 #   MORK_SCENARIOS_CONFIRMS  the id of the run a recorded one runs again to confirm, if any
@@ -23,13 +23,10 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/shelf.sh"
 
-usage="usage: scenarios-store.sh <record <deploy logs folder> | compare <id> | pin <id>>"
+usage="usage: scenarios-store.sh <record <deploy logs folder> | compare <id> | pin <id>>
+Store: scenarios/ on the project's dert shelf, or set MORK_SCENARIOS_STORE to an existing directory."
 [ $# -eq 2 ] || { echo "$usage" >&2; exit 2; }
-store=${MORK_SCENARIOS_STORE:-}
-if [ -z "$store" ]; then
-    echo "scenarios-store: MORK_SCENARIOS_STORE names no results store on this host, so nothing is kept" >&2
-    exit 0
-fi
+store=$(shelf_store scenarios MORK_SCENARIOS_STORE)
 
 # Commits the store's `$1` with the message `$2`, and pushes it; pinning the id already pinned changes
 # nothing, and nothing is committed.
@@ -42,7 +39,7 @@ case $1 in
             echo "scenarios-store: $logs passed unjudged, as the run measures nothing there, so it is not kept"
             exit 0
         fi
-        mkdir -p -- "$store"
+        shelf_prepare "$store" MORK_SCENARIOS_STORE
         id=$(harness scenarios record "$logs" "$store" "${MORK_SCENARIOS_KIND:-branch}" \
             ${MORK_SCENARIOS_CONFIRMS:+"$MORK_SCENARIOS_CONFIRMS"})
         compared=0

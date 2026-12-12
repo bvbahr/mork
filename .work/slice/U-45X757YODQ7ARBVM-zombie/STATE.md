@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -64,6 +65,7 @@ Out:
 
 
 ## Next
+Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777, content set demo-zombie (load content/sets/demo-zombie in the client so the hash matches). Every other criterion holds.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

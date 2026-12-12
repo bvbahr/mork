@@ -12,7 +12,8 @@
 # records as a main-line run. A run that ends neither passed, failed nor void is broken, which only a
 # fix mends: the day stops there. So does a round that kept no run, or left the store owing what it
 # owed before, as a loop that changes nothing would hold the machine all day.
-# The host's config gives what deploy.sh and scenarios-store.sh read, MORK_SCENARIOS_STORE among it.
+# The host's config must set MORK_SCENARIOS_STORE for the service and its deploys: `mise x` may
+# not have dert on PATH.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"

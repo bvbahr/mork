@@ -457,3 +457,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: zombie-hunt closed; d3d11-actors scrapped (D-URTLLUTTZOJWYH3K, Windows world path B-QIIXAJKYZDVFKWZY to the owner); demo server runs demo-zombie; join budget sheet raised; delegation now pi-herder astra only (owner)
 - 2026-12-12 drive: windows-ci merged and closed; flake-hunt merged (050cb5cd) after two astra reviews; owner ruled keep-48, keep-5, report-only; join-split and flake-hunt to finalize, harvest delegated; beam skip timing on rob1
 - 2026-12-12 drive: beam skip measured and dropped, walk-all restored; remote-clear probe leaves <0.1 ms headroom; beam gated on the owner sheet beam-many
+- 2026-12-12 drive: owner chose engineer-first for many beams (beam-round started); zombie gated on the owner's in-play look; test-shape close-out evidence started
