@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -38,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Awaiting the owner: which compromise for many flashlights (sheet /opt/coding/share/mork/beam-compromise/beam-compromise.ask.json, astra-reviewed). The bounded round found no fit: terrain p99 21.9 ms walk-all against 7 ms.
+Owner chose accept-slower (beam-compromise sheet, 2026-12-12): every flashlight stays; prepare proposed higher terrain and whole-GPU limits for the many-beams scene, from fresh reference-machine runs, for the owner to approve. No limit changes until approved.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -774,3 +773,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 removed the split probes after 16 valid runs and one gate miss; paired-read trial with unchanged replay reference.
 - 2026-12-12 paired read matched replay but failed both budgets; removed after eight valid runs. Engineering round complete, no change to gameplay or limits.
 - 2026-12-12 Bounded round done (1365c624..0334fa1f): no credible fit; paired reads trial 0/4, removed. Compromise sheet raised.
+- 2026-12-12 owner: accept-slower for many flashlights; limits for that scene to be proposed, then approved.
