@@ -35,7 +35,7 @@ From the founding review's negative space (riff review-1, Lens 3); the choice be
 
 
 ## Next
-Rerun branch CI on the review fixes and have the lead verify them before integration.
+Record branch CI for the default-deny guard and have the lead verify the review fixes before integration.
 
 ## Evidence
 - Inventory (ids below in `mork.ui`; exact previous words in `content/local/en.ts`):
@@ -48,7 +48,7 @@ Rerun branch CI on the review fixes and have the lead verify them before integra
 - Criteria 1–2: the three entry validators require content keys. `every_player_text_in_base_is_an_id_in_the_base_language` checks every entry and accounts for the script's literals including unvisited screens, requiring each `words` argument in the compiled base table. `a_translation_is_one_paragraph_bounded_in_bytes_and_a_missing_one_shows_its_id` exercises a second language, bounds and a missing id. `test_base_mod` exercises a partial translation in Luau and a refused write to the table.
 
 - Criteria 3–4: [sequential local check and suite](http://10.11.1.21:8765/_/s/c6abev57vm) passed, including the join and window UI scenarios, Luau analysis and Linux/ASan UI tests. No new server or scripted client.
-- [x] Criterion 4: branch CI 49021098941 passed linux, windows and windows-run at `0151f14d`.
+- [Default-deny verification](http://10.11.1.21:8765/_/s/u7r6we2ft6): the prior guard accepted both review expressions, `""..words(title_id)` and a prose tag. All four are now refused, the six focused tests pass with unchanged UI scripts, and sequential `mise run check` and `mise run test` passed (unmeasured).
 - [Review verification](http://10.11.1.21:8765/_/s/h57cozyvcz): `inline_words_cannot_hide_behind_a_variable` failed before tightening the guard, then passed for the two-line example and each line alone. `test_base_devtools` keeps a maximum-length missing id beside its key. Sequential check and unmeasured suite passed after all fixes.
 
 ## Harvest
@@ -62,3 +62,4 @@ Rerun branch CI on the review fixes and have the lead verify them before integra
 - 2026-12-12 inventoried and converted base text; kept settings and UI on one selection, separate from shared content.
 - 2026-12-12 local check and unmeasured suite passed on the completed change.
 - 2026-12-12 review: require literal lookups and delimited fields, size toggle labels for key and words, and key English entries with the registered UI pack id.
+- 2026-12-12 re-review: lex Luau before checking direct literal text lookups; allow only the typed host vocabulary, the module path, join window id and key decoration outside them.

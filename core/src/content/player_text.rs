@@ -75,9 +75,13 @@ macro_rules! named_text {
 pub(super) use named_text;
 
 #[cfg(test)]
+mod script;
+
+#[cfg(test)]
 mod tests {
     use super::super::tests_support::base;
     use super::super::{ClientLocal, ClientUi, Local, StartFailure};
+    use super::script::check_script;
     use super::*;
     use crate::protocol::Decline;
 
@@ -132,8 +136,7 @@ mod tests {
             translated(&tool.words);
         }
 
-        // The base script uses simple double-quoted literals. Account for each, even on a screen
-        // no test visits: only the host vocabulary, control ids and punctuation bypass words().
+        // Account for literals even on screens no test visits.
         let ui = ClientUi::load(&base()).expect("base UI");
         check_script(std::str::from_utf8(&ui.script).expect("Luau source"), translated).expect("base UI text");
     }
@@ -148,51 +151,35 @@ local TITLE = words(title_id)"#;
         }
     }
 
-    fn check_script(script: &str, translated: impl Fn(&str)) -> Result<(), &str> {
-        let mut next_is_field = false;
-        for line in script.lines() {
-            if line.trim_start().starts_with("--") {
-                continue;
-            }
-            assert!(!line.contains(['\'', '`', '\\']) && !line.contains("[[") && !line.contains("[="), "{line}");
-            // Count calls independently of literals: a variable or a split call has none to check.
-            // tool.words is a field, not a reference to the lookup function.
-            if line.trim() == "local function words(id: string): string" {
-                continue;
-            }
-            let references = line
-                .split('"')
-                .step_by(2)
-                .flat_map(|code| code.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.')))
-                .filter(|token| *token == "words")
-                .count();
-            let mut lookups = 0;
-            let mut rest = line;
-            while let Some((before, quoted)) = rest.split_once('"') {
-                let (literal, after) = quoted.split_once('"').expect("simple string literal");
-                if before.ends_with("words(") || literal.contains(':') {
-                    if !before.ends_with("words(") || !after.starts_with(')') {
-                        return Err(line);
-                    }
-                    lookups += 1;
-                    translated(literal);
-                } else if !matches!(literal, "" | "[" | "] " | "@mork/types") {
-                    let field = before
-                        .rsplit_once(['{', ','])
-                        .map(|(_, name)| name)
-                        .or_else(|| (next_is_field && rest == line).then_some(before));
-                    let field = matches!(field.map(str::trim), Some("tag =" | "id =" | "verb ="));
-                    if !field && !["button(", "vm.stage == ", "["].iter().any(|prefix| before.ends_with(prefix)) {
-                        return Err(line);
-                    }
-                }
-                rest = after;
-            }
-            next_is_field = line.trim_end().ends_with(['{', ',']);
-            if references != lookups {
-                return Err(line);
-            }
+    #[test]
+    fn inline_words_are_rejected_regardless_of_expression_or_field() {
+        let accepted: Vec<_> = [
+            r#"local TITLE = ""..words(({id = "Joining a server"}).id)"#,
+            r#"local TITLE = ({id = "Joining a server"}).id"#,
+            r#"local TITLE = ""..words(title_id)"#,
+            r#"local node = {tag = "Joining a server"}"#,
+        ]
+        .into_iter()
+        .filter(|script| check_script(script, |_| {}).is_ok())
+        .collect();
+        assert!(accepted.is_empty(), "accepted: {accepted:#?}");
+    }
+
+    #[test]
+    fn comments_are_not_words_and_long_strings_are_literals() {
+        let script = "--[=[ 'not a literal' ]]\n]=] local title = ''..words( -- comment\n [=[mork.ui:joining]=])";
+        let mut ids = Vec::new();
+        check_script(script, |id| ids.push(id.to_owned())).expect("literal lookup");
+        assert_eq!(ids, ["mork.ui:joining"]);
+        for script in [
+            "--[[comment]] local title = 'Joining a server'",
+            "local title = [==[Joining -- a server]==]",
+            "local title = `Joining a server`",
+            "local title = 'mork.ui:joining'",
+            "local title = words('retry')",
+            "local title = words('mork.ui:joining' .. '')",
+        ] {
+            assert!(check_script(script, |_| {}).is_err(), "{script}");
         }
-        Ok(())
     }
 }
