@@ -6,7 +6,13 @@ owner:
   - claude
 created: 2026-12-13
 success_criteria:
-  - scenario tests cover restore, each identity mismatch, a crash mid-flush and a restart
+  - Tracer scenario edits terrain, moves, turns and changes hand, stops cleanly, restarts on the same data and rejoins by key; chunk blocks and version, character position, yaw, kit and hand return, another key gets none of that character.
+  - Restart scenarios recover both seeds, untouched terrain, rebuilt skylight and advancing game time without offline catch-up; tuning alone still loads.
+  - Three scenario variants change save format, worldgen or structural content identity alone; each refuses startup before listening, names the difference and remedy, logs saved and expected values and leaves the save intact.
+  - A parent kills a server mid-periodic-write and restarts it; the previous complete cut returns, never a mixture. After publication the new cut returns. Controlled deadlines show at most 60 seconds of play at risk even with a busy writer; clean stop commits the final boundary or reports failure.
+  - Active play counts once across repeated cuts, takeover, leave and restart. Indexed fingerprint lookup agrees with occupied rows through replacement and reload, with no table scan on a waiting takeover.
+  - A full kept table still declines a stranger until the approved escape frees a place; restart reflects the release and the newcomer inherits neither kit nor play.
+  - Allocation and footprint checks cover snapshot, writer and index; the measured world run exercises capture within existing server budgets.
 ---
 
 # slice/persist
@@ -15,11 +21,14 @@ success_criteria:
 The world survives a restart: the server saves and restores with save-format, worldgen and structural content identity, refuses a mismatch with a message saying why, and flushes changed chunks and characters periodically so a crash loses at most the last minute (shared-world PLAN slice 11b, criterion 8).
 
 ## Scope
-In: TODO
-Out: TODO
+In: one authoritative world per server data folder, startup, periodic and clean-stop checkpoints, operator diagnostics, crash proof, all three character-table items below. Tracer first; its playable path already honours identity, allocation and crash contracts.
+
+Out: migration, backups, paging beyond declared capacities, client caches, key recovery, allowlists and new game spawn rules. Mob continuity is an open scope call (DESIGN), not silently assumed either way.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- Shared-world 11b follows 5b, 10 and 11a. `server/src/main.rs` already owns the data folder and persistent server key. `Server::start` and `Block::new` must agree on restored options before threads or welcomes.
+- `core/src/world/store.rs#ChunkStore` and `server/src/characters.rs#Characters` live only in the sim. `Sim::edit` maintains sky too; a seated actor can be newer than its row. Rejoin remains at rest by proven fingerprint, newest session wins (D-PGXHPDFUMPM7NPDX, D-P4LVRTC4GUFM4IHU).
+- D-NBS3LU6YPYZ5Y76P, D-NQZOY45L24TQMRQ7, D-PSG42SGCEEZ762OS and D-276Z5EFVMZJ73CIW: fixed block, one sim writer, no disk wait or wall clock in gameplay. Use existing allocation tests, shared scenarios and reference-machine world run; no new budgets.
 
 ### Origin
 Promoted from backlog: B-DE4D5UEPTLYUSUCU Slice 11b's character table: kept characters released, live play counted, a lookup by player
@@ -35,19 +44,18 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Stay in initialize for independent review and owner rulings on kept characters, mobs and storage failure (DESIGN). Apply answers to scope and criteria before execute.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] decision: Publish one whole world image under a single-writer lock; separate replacements can join a later character to earlier terrain.
+- [ ] decision: Saved seeds and game time govern restarts; creation settings cannot regenerate the ground under edits or advance a stopped world.
+- [ ] decision: One reusable snapshot refreshed by dirty slot, scheduled from the last durable cut rather than completion, bounds memory and exposes a late writer.
+- [ ] decision: Project live actor and play into the saved character without ending a seat; rebuild the sorted fingerprint index rather than saving a second authority.
+- perf: design only. Capture cost, rewrite volume, frozen bytes and indexed lookup remain to prove in PLAN.
 
 ## Log
 - 2026-12-13 initialized
+- Designed 11b from the milestone, character backlog and current server; owner gates in DESIGN.
