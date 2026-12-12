@@ -147,8 +147,8 @@ struct Span {
 }
 
 /// A span of steady play: both clients walk on to the column at `x`, which the generation threads
-/// build and the sim sends, while the ticks go on.
-fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
+/// build and the sim sends, while the ticks go on. `steps` counts each player's walk across spans.
+fn play_span(server: &Server, clients: &mut [ScriptedClient], steps: &mut [u64], x: i32) -> Span {
     // The operator edits a chunk both clients follow; the sim applies it and tells them. A stone
     // high above the ground also raises a height, so that the column's change, its digest and its
     // heights' encoding are made too.
@@ -175,7 +175,6 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], x: i32) -> Span {
         }
     }
     let from: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
-    let mut steps = vec![0_u64; clients.len()];
     pump_ticks(clients, SPAN_TICKS, |player, client| {
         steps[player] += u64::from(keep_walking(client, steps[player]));
         floor = floor.min(group_live_bytes(Group::Network));
@@ -628,13 +627,15 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     pump_ticks(&mut clients, WARM_UP_TICKS, |_, client| {
         client.walk_once_a_tick(MoveInput::default());
     });
-    let warmed_up = play_span(&server, &mut clients, 1);
+    let mut steps = vec![0_u64; clients.len()];
+    let warmed_up = play_span(&server, &mut clients, &mut steps, 1);
 
     let stats_before = server.stats();
     let before = owned_threads_allocations();
     let network_before = group_allocations(Group::Network);
-    let spans: Vec<_> =
-        (2..=i32::try_from(SPANS).expect("a few spans") + 1).map(|x| play_span(&server, &mut clients, x)).collect();
+    let spans: Vec<_> = (2..=i32::try_from(SPANS).expect("a few spans") + 1)
+        .map(|x| play_span(&server, &mut clients, &mut steps, x))
+        .collect();
     server.despawn_mob(hunter.id, hunter.incarnation).expect("warm-up hunter despawns");
     exercise_hunt_lifecycle(&server, &mut clients);
     let (sim, generation) = {
