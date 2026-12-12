@@ -14,4 +14,5 @@ slow host.
   at last_seen after 60.0s", from `server/tests/allocation.rs#assert_last_seen_arrival_and_stand`. The run before it on
   the same branch passed.
 - Review 43, finding 5: this test and the night test take the arrival tolerance and give-up time from different
-  sources. Start there: a give-up that ends the chase before arrival would read as this.
+  sources. Start there: a give-up that ends the chase before arrival would read as this. That finding's item is
+  B-7LO7ZD3YLI2XX7DA.
