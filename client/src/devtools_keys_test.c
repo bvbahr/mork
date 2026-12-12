@@ -4,6 +4,7 @@
 #include "devtools_keys.h"
 #include "test_check.h"
 #include "unit_test.h"
+#include "walk.h"
 
 constexpr uint32_t DEVTOOLS_KEY = 301; /* sokol's F12 */
 
@@ -135,4 +136,61 @@ void devtools_keys_checks(void)
     check(esc_taken && !keys.open && !tool_taken && ask.intent == UI_INTENT_NONE,
           "Escape then tool key with no frame between lets the key pass through: esc=%d open=%d tool=%d intent=%d",
           esc_taken, keys.open, tool_taken, (int)ask.intent);
+
+    /* A tool key held across Escape: the panel took the press, so the OS repeats that follow the
+       close are no press the walk may start moving on; the release and a fresh press still count. */
+    Walk walk = {};
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    bool down_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'W', true);
+    esc_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true);
+    bool repeat_taken = devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'W', false);
+    walk_key_event(&walk, WALK_FORWARD, true, true);
+    check(down_taken && esc_taken && !repeat_taken && !walk.held[WALK_FORWARD],
+          "a key repeat after the panel closed starts no walking: forward=%d", walk.held[WALK_FORWARD]);
+    walk_key_event(&walk, WALK_FORWARD, true, false);
+    check(walk.held[WALK_FORWARD], "a fresh press starts walking");
+    walk_key_event(&walk, WALK_FORWARD, true, true);
+    check(walk.held[WALK_FORWARD], "a repeat of a held key leaves it held");
+    walk_key_event(&walk, WALK_FORWARD, false, false);
+    check(!walk.held[WALK_FORWARD], "a release stops walking");
+
+    /* Several presses between two updates all reach dispatch, one a frame, in the order made. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, '1', true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, (uint32_t)MorkHeldKey_Escape, true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, DEVTOOLS_KEY, true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'W', true);
+    UiAsk first = devtools_keys_take(&keys);
+    UiAsk second = devtools_keys_take(&keys);
+    UiAsk third = devtools_keys_take(&keys);
+    UiAsk fourth = devtools_keys_take(&keys);
+    check(first.tool == 2 && second.tool == 0 && third.tool == 1 && fourth.intent == UI_INTENT_NONE,
+          "presses between updates keep their order across Escape and reopening: %u %u %u intent=%d",
+          (unsigned)first.tool, (unsigned)second.tool, (unsigned)third.tool, (int)fourth.intent);
+
+    /* A press beside a rendered action: the action goes first and the press waits for the next frame. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, 'F', true);
+    UiAsk rendered = { .intent = UI_INTENT_QUIT };
+    UiAsk now = devtools_keys_arbitrate(&keys, rendered);
+    UiAsk later = devtools_keys_arbitrate(&keys, (UiAsk){});
+    check(now.intent == UI_INTENT_QUIT && later.intent == UI_INTENT_TOOL && later.tool == 0,
+          "a rendered action leaves the pending key press for the next frame: now=%d later=%d tool=%u",
+          (int)now.intent, (int)later.intent, (unsigned)later.tool);
+
+    /* A full queue drops the newest presses and keeps the earlier ones in order. */
+    keys = in_world_keys(MorkModeAdmission_Admitted, true);
+    for (uint32_t i = 0; i < DEVTOOLS_KEYS_PENDING; i++) {
+        (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, i % 2 == 0 ? 'F' : 'W', true);
+    }
+    (void)devtools_keys_event(&keys, &devtools, DEVTOOLS_KEY, '1', true);
+    uint32_t taken_count = 0;
+    bool in_order = true;
+    for (UiAsk next = devtools_keys_take(&keys); next.intent != UI_INTENT_NONE; next = devtools_keys_take(&keys)) {
+        in_order = in_order && next.tool == (taken_count % 2 == 0 ? 0 : 1);
+        taken_count++;
+    }
+    check(taken_count == DEVTOOLS_KEYS_PENDING && in_order,
+          "a full queue keeps the earlier presses in order and drops the newest: taken=%u", taken_count);
 }

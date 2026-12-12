@@ -577,8 +577,7 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
     ui->stopped = shown.disabled;
     close_unseen_devtools(ui);
     give_pressed_key(ui);
-    UiAsk key_asked = devtools_keys_take(&ui->input.devtools);
-    UiAsk asked = ui->rendered.asked.intent != UI_INTENT_NONE ? ui->rendered.asked : key_asked;
+    UiAsk asked = devtools_keys_arbitrate(&ui->input.devtools, ui->rendered.asked);
     ui->step_asked |= asked.intent != UI_INTENT_NONE;
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
     sync_focus(ui);

@@ -17,11 +17,6 @@ void walk_init(Walk *walk, float turn_rate)
     *walk = (Walk){ .turn_rate = turn_rate, .pace = 1.0f };
 }
 
-void walk_key(Walk *walk, WalkKey key, bool down)
-{
-    walk->held[key] = down;
-}
-
 bool walk_key_named(const char *name, size_t length, WalkKey *key)
 {
     for (int i = 0; i < WALK_KEYS; i++) {

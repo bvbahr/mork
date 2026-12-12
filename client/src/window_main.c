@@ -489,7 +489,7 @@ static void walk_event(const sapp_event *event)
     }
     for (size_t i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) {
         if ((uint32_t)KEYS[i].code == (uint32_t)event->key_code) {
-            walk_key(&app.walk, KEYS[i].key, down);
+            walk_key_event(&app.walk, KEYS[i].key, down, event->key_repeat);
         }
     }
 }

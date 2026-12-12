@@ -44,7 +44,9 @@ bool devtools_keys_event(DevtoolsKeys *keys, const MorkDevtools *devtools, uint3
         if (devtools->tools[i].key_code == key_code) {
             uint32_t mode = (uint32_t)devtools->tools[i].mode;
             if (pressed && mode < MORK_MOVEMENT_MODES && keys->admissions[mode] == MorkModeAdmission_Admitted) {
-                keys->asked = (UiAsk){ .intent = UI_INTENT_TOOL, .tool = (uint8_t)i };
+                if (keys->asked_count < DEVTOOLS_KEYS_PENDING) {
+                    keys->asked[keys->asked_count++] = (UiAsk){ .intent = UI_INTENT_TOOL, .tool = (uint8_t)i };
+                }
             }
             return true;
         }
@@ -54,7 +56,21 @@ bool devtools_keys_event(DevtoolsKeys *keys, const MorkDevtools *devtools, uint3
 
 UiAsk devtools_keys_take(DevtoolsKeys *keys)
 {
-    UiAsk asked = keys->in_world ? keys->asked : (UiAsk){};
-    keys->asked = (UiAsk){};
-    return asked;
+    if (!keys->in_world) {
+        keys->asked_count = 0;
+    }
+    if (keys->asked_count == 0) {
+        return (UiAsk){};
+    }
+    UiAsk oldest = keys->asked[0];
+    keys->asked_count--;
+    for (uint32_t i = 0; i < keys->asked_count; i++) {
+        keys->asked[i] = keys->asked[i + 1];
+    }
+    return oldest;
+}
+
+UiAsk devtools_keys_arbitrate(DevtoolsKeys *keys, UiAsk rendered)
+{
+    return rendered.intent != UI_INTENT_NONE ? rendered : devtools_keys_take(keys);
 }

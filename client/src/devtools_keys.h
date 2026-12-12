@@ -13,11 +13,16 @@
    untouched. A tool the server does not admit still claims its key while open and asks for
    nothing. */
 
+/* The accepted tool presses kept between two updates, which hand on one a frame. A press that finds
+   the queue full is dropped: the earlier presses were made first and keep their order. */
+constexpr uint32_t DEVTOOLS_KEYS_PENDING = 8;
+
 typedef struct DevtoolsKeys {
     bool in_world;
     bool open;
     MorkModeAdmission admissions[MORK_MOVEMENT_MODES];
-    UiAsk asked;
+    UiAsk asked[DEVTOOLS_KEYS_PENDING];
+    uint32_t asked_count;
 } DevtoolsKeys;
 
 /* Updates whether the player is in the world and the server's mode admissions for them; leaving
@@ -30,9 +35,13 @@ void devtools_keys_observe(DevtoolsKeys *keys, bool in_world, const MorkModeAdmi
 bool devtools_keys_event(DevtoolsKeys *keys, const MorkDevtools *devtools, uint32_t devtools_key, uint32_t key_code,
                          bool pressed);
 
-/* Takes and clears the tool intent accepted since the last frame, or UI_INTENT_NONE when the
-   player is no longer in the world. An accepted intent survives the panel closing before the next
-   frame as long as the player stays in the world. */
+/* Takes the oldest tool intent accepted and not yet taken, or UI_INTENT_NONE when there is none or
+   the player is no longer in the world (which drops them all). An accepted intent survives the
+   panel closing before the next frame as long as the player stays in the world. */
 UiAsk devtools_keys_take(DevtoolsKeys *keys);
+
+/* The one ask a frame hands on: the `rendered` action when there is one, else the oldest accepted
+   key press. A rendered action leaves the key presses waiting, in order, for the frames after. */
+UiAsk devtools_keys_arbitrate(DevtoolsKeys *keys, UiAsk rendered);
 
 #endif
