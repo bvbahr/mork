@@ -120,6 +120,45 @@ fn the_box_holds_the_world_around_its_centre_and_a_block_is_marked_where_any_of_
     }
 }
 
+/// Read the writer's words in shader order, not through the core's own addressing functions.
+/// Keep that independent walk tied to the GLSL, including the boundary between the two levels.
+#[test]
+fn the_shader_finds_each_voxel_and_block_in_the_published_words() {
+    let shader = include_str!("../../../../client/src/beams.h");
+    for line in [
+        "const int BEAM_SIDE = \" BEAMS_VALUE(MORK_BEAM_BOX_SIDE) \";",
+        "const int BEAM_BLOCK = \" BEAMS_VALUE(MORK_BEAM_BLOCK) \";",
+        "const int BEAM_BLOCKS = \" BEAMS_VALUE(MORK_BEAM_BLOCKS_A_SIDE) \";",
+        "const uint BEAM_WORDS = \" BEAMS_VALUE(MORK_BEAM_BOX_WORDS) \"u;",
+        "const uint BEAM_COARSE_AT = \" BEAMS_VALUE(MORK_BEAM_VOXEL_WORDS) \"u;",
+        "return (beams[at >> 5] >> (at & 31u) & 1u) != 0u;",
+        "uint base = uint(beam_frame[i].w) * BEAM_WORDS;",
+        "ivec3 in_block = at / BEAM_BLOCK;",
+        "uint block = uint(in_block.x + BEAM_BLOCKS * (in_block.z + BEAM_BLOCKS * in_block.y));",
+        "if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {",
+        "ivec3 within = at - in_block * BEAM_BLOCK;",
+        "uint bit = block * uint(BEAM_BLOCK * BEAM_BLOCK * BEAM_BLOCK)",
+        "+ uint(within.x + BEAM_BLOCK * (within.z + BEAM_BLOCK * within.y));",
+        "if (beam_bit(base * 32u + bit)) {",
+    ] {
+        assert!(shader.contains(&format!("{line}\\n\"")), "check the shader walk against {line}");
+    }
+    let centre = VoxelPos::new(-20, 37, 5);
+    let words = built(centre);
+    let lit = OpacityBox { words: &words, centre };
+    let read = |at: usize| words[at >> 5] >> (at & 31) & 1 != 0;
+    let coordinates = |i, side| [i % side, i / (side * side), i / side % side];
+    for block in 0..BEAM_BLOCKS_A_SIDE.pow(3) {
+        let at = coordinates(block, BEAM_BLOCKS_A_SIDE);
+        assert_eq!(read(BEAM_VOXEL_WORDS * 32 + block), lit.block_opaque(at), "block {at:?}");
+        for bit in 0..BEAM_BLOCK.pow(3) {
+            let within = coordinates(bit, BEAM_BLOCK);
+            let voxel = std::array::from_fn(|axis| at[axis] * BEAM_BLOCK + within[axis]);
+            assert_eq!(read(block * BEAM_BLOCK.pow(3) + bit), lit.opaque(voxel), "voxel {voxel:?}");
+        }
+    }
+}
+
 #[test]
 fn a_chunk_not_laid_is_what_its_column_tops_make_it() {
     let table = test_shared().table();

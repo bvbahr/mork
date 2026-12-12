@@ -22,9 +22,13 @@ fn fields(source: &str, block: &str) -> Vec<String> {
     declarations.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
 }
 
-fn check_block(block: &str, header: &str, renderer: &str) {
+fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
     let start = format!(".size = sizeof({block}),");
-    let (_, desc) = renderer.split_once(&start).unwrap_or_else(|| panic!("missing {start}"));
+    let (before, desc) = renderer.split_once(&start).unwrap_or_else(|| panic!("missing {start}"));
+    let (_, entry) = before.rsplit_once(".uniform_blocks[").expect("block descriptor");
+    let (index, _) = entry.split_once(']').expect("block index");
+    let apply = format!("sg_apply_uniforms({index}, &{upload});");
+    assert!(renderer.lines().any(|line| line.trim() == apply), "{block} needs {apply}");
     let desc = desc.split(".uniform_blocks[").next().expect("uniform block");
     let (shader, prefix, members) = match block {
         "CarriedUniforms" => {
@@ -86,8 +90,8 @@ fn check_block(block: &str, header: &str, renderer: &str) {
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     for source in [TERRAIN, ACTORS, SKY, CARRIED, BEAMS] {
-        let declared = source.matches("\"uniform ").count() - source.matches("\"uniform sampler").count();
-        let described = source.matches("SG_UNIFORMTYPE_").count();
+        let declared = source.matches("\"uniform ").count();
+        let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
         // Both renderers describe the sky uniforms from the shared header.
         let sky = SKY.matches("\"uniform ").count();
         match source {
@@ -99,13 +103,29 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     assert_eq!(fields(SKY, "Fog"), ["float fog[4]"]);
     assert_eq!(fields(SKY, "LightCurve"), ["float curve[4]"]);
     assert!(TERRAIN.contains("const uint KINDS = \" GLSL_VALUE(MORK_BLOCK_KINDS) \"u;"));
-    check_block("TerrainPlacement", TERRAIN, TERRAIN);
-    check_block("TerrainLight", include_str!("../../../../client/src/terrain.h"), TERRAIN);
-    check_block("ActorUniforms", ACTORS, ACTORS);
-    check_block("ActorLighting", include_str!("../../../../client/src/actors_render.h"), ACTORS);
+    let terrain = include_str!("../../../../client/src/terrain.h");
+    let actors = include_str!("../../../../client/src/actors_render.h");
+    check_block("TerrainPlacement", TERRAIN, TERRAIN, "SG_RANGE(placement)");
+    check_block("TerrainLight", terrain, TERRAIN, "SG_RANGE(renderer->light)");
+    check_block("ActorUniforms", ACTORS, ACTORS, "SG_RANGE(uniforms)");
+    check_block("ActorLighting", actors, ACTORS, "SG_RANGE(renderer->lighting)");
     for renderer in [TERRAIN, ACTORS] {
-        check_block("SkyUniforms", SKY, renderer);
-        check_block("CarriedUniforms", CARRIED, renderer);
+        check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
+        check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
     }
-    check_block("BeamUniforms", BEAMS, TERRAIN);
+    check_block("BeamUniforms", BEAMS, TERRAIN, "(sg_range){ beamed, sizeof *beamed }");
+}
+
+#[test]
+fn the_actor_sampler_reads_the_bound_palette() {
+    let (_, pair) = ACTORS.split_once(".texture_sampler_pairs[0] = {").expect("palette descriptor");
+    let (pair, _) = pair.split_once('}').expect("end of pair");
+    let (_, name) = pair.split_once(".glsl_name = \"").expect("sampler name");
+    let (name, _) = name.split_once('"').expect("end of name");
+    assert!(ACTORS.contains(&format!("\"uniform sampler2D {name};\\n\"")), "actor shader lacks {name}");
+    assert!(pair.contains(".stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0,"));
+    assert!(ACTORS.contains(".views[0].texture = {"));
+    assert!(ACTORS.contains(".views = { renderer->palette_view,"));
+    assert!(ACTORS.contains(".samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX,"));
+    assert!(ACTORS.contains(".samplers[0] = renderer->nearest,"));
 }

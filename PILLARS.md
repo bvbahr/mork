@@ -66,8 +66,9 @@ one source to two; for generated or shared definitions the check exercises the c
 | `core/src/protocol.rs` ↔ `world/{codec,hash,sky}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `scripts/client-test.sh` joins and content fetch |
 | `assets/skelly-release.json` ↔ `content/shared/assets.ts` ↔ `tools/fixtures/reference.pin` | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
 | Asset packs and stamp ↔ `scripts/env.sh` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
-| `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
+| `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
 | `core/src/content/keys.rs` ↔ `client/src/window_main.c` ↔ sokol | `every_key_the_client_holds_is_listed_once` and `static_assert` |
+| `core/src/world/cone.rs` ↔ `capi/src/beams.rs` ↔ `client/src/beams.h` | `const` assertions in `beams.rs`; `the_shader_finds_each_voxel_and_block_in_the_published_words` |
 | `core/src/world/mesh.rs` ↔ `client/src/{terrain,actors_render,carried,sky}.{c,h}` | `a_quad_keeps_what_it_was_made_of`, `the_copies_stand_for_the_shaders_as_they_are_written` |
 | `client/src/{terrain,actors_render}.{c,h}` ↔ `{sky,carried,beams}.h` (C, sokol and GLSL) | `tools/harness/tests/checkout/uniforms.rs` |
 | `mise.toml` ↔ `mise-tasks/prerequisites.tsv`, `scripts/{build,env}.sh` | `tools/harness/tests/checkout.rs` setup test; `scripts/prune-builds-test.sh` checkout key |

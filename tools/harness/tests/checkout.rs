@@ -2,6 +2,8 @@
 
 #[path = "checkout/uniforms.rs"]
 mod uniforms;
+#[path = "checkout/view.rs"]
+mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
