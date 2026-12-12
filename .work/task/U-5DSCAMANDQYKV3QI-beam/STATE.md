@@ -150,3 +150,4 @@ One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet:
 - 2026-12-11 main merged in (fog-soften, sector-cull, pump-worst, no-display-refused, review-40-fixes): the terrain draw binds the beams' uniforms and draws the sector cull's runs; the window build keeps `beams` beside the headless `camera_view`; `frame-beam` and `frame-beam-glow` join main's drawn runs, evidence included
 - 2026-12-11 merged to main (branch CI 48872131371 on task/beam-sync; check and the suite at the merge, 93 s of 151); held for the owner's call on drive-calls/2026-12-11-beam-measured
 - 2026-12-12 owner (2026-12-12, beam-measured sheet): How do we close the beam's last 0.5 to 0.75 ms? = find-the-cost: one bounded round of probes on the walk, then decide; the walk keeps one way of drawing every beam, equal to the sim's, and no beam is drawn through a wall
+- 2026-12-12 coder started on task/beam-probes: walk compiled out, leaner walk

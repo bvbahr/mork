@@ -69,14 +69,10 @@ impl LitActor {
         light: Option<LightContent>,
     ) -> Option<Self> {
         let feet = &state.position;
-        let voxel = |delta: [f32; 3]| {
-            let [x, y, z] = feet.moved(delta)?.voxel();
-            Some(VoxelPos::new(x, y, z))
-        };
-        let (radius, height) = (habitus.radius, habitus.height);
-        let body = Body { low: voxel([-radius, 0.0, -radius])?, high: voxel([radius, height, radius])? };
+        let body = Body::of_actor(habitus, feet)?;
         let eyes = feet.moved([0.0, habitus.eye_height, 0.0])?;
-        let eye = voxel([0.0, habitus.eye_height, 0.0])?;
+        let [ex, ey, ez] = eyes.voxel();
+        let eye = VoxelPos::new(ex, ey, ez);
         let (mut level, mut colour, mut beam) = (0, [0; 3], None);
         match light {
             Some(LightContent { shape: LightShape::Point, level: point, colour: tint }) => {

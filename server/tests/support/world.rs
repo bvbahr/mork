@@ -64,12 +64,13 @@ const SETTLE_FRAMES: u32 = 600;
 /// tick p99 (DESIGN, measure mode).
 #[derive(Clone, Copy)]
 pub struct Spans {
-    pub walk_ticks: u64,
-    pub build_ticks: u64,
+    pub walk: u64,
+    pub build: u64,
+    pub hunt: u64,
 }
 
-pub const SUITE: Spans = Spans { walk_ticks: 300, build_ticks: 240 };
-pub const MEASURED: Spans = Spans { walk_ticks: 1000, build_ticks: 1000 };
+pub const SUITE: Spans = Spans { walk: 300, build: 240, hunt: 60 };
+pub const MEASURED: Spans = Spans { walk: 1000, build: 1000, hunt: 1000 };
 
 /// The checks of a run, each named by its phase; the test asserts them once, at its end.
 #[derive(Default)]
@@ -167,42 +168,96 @@ pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_dista
     all_drawn(players, "the view distances to open")
 }
 
-/// A step of a wait: its name, and whether the view's world shows it done.
-type Step = (&'static str, fn(&MorkWorldStats) -> bool);
+/// A view distance opening, read pump by pump from the client's world: the join's steps, ending at
+/// the first pump that sees every chunk held, and the meshing tail from that same instant until every
+/// chunk is meshed (D-CBCY4M2MH23FPM7A; owner, 2026-12-12; `client/src/visit.c#listen_step`).
+///
+/// The steps are independent milestones, none gating another: `held` ends the join whether or not
+/// the near part is meshed. `near_meshed` is a step of the join if a pump saw it by the time it
+/// saw `held`, and of the tail if it came after.
+pub struct Opening {
+    first_held: bool,
+    near_meshed: bool,
+    tail: Option<Laps>,
+}
 
-/// The steps of a view distance opening, after the session that holds it is begun, each named and
-/// done when the view's world shows it: the first of its chunks held, its near part meshed, all of
-/// them held (where the C client's connect-to-playable ends, `visit.c`), and all of them meshed,
-/// which is the view drawn. Each ends at the first pump that sees it and every step before it done,
-/// so a step that a later one overtook ends with it, at nought. Meshing goes nearest first and
-/// starts with the first chunk held, so the last step is what meshing has left once the last chunk
-/// arrives.
-const OPENING: [Step; 4] = [
-    ("first_held", |world| world.view_distance_resident > 0),
-    ("near_meshed", |world| world.near_chunks > 0 && world.near_meshed >= world.near_chunks),
-    ("held", |world| world.view_distance_chunks > 0 && world.view_distance_resident >= world.view_distance_chunks),
-    ("meshed", |world| world.view_distance_chunks > 0 && is_drawn(world)),
-];
+impl Opening {
+    pub fn new() -> Self {
+        Self { first_held: false, near_meshed: false, tail: None }
+    }
+
+    /// Notes what `world` shows, lapping the join's steps onto `join` until it ends and the tail's
+    /// onto the tail; returns the tail once every chunk is meshed.
+    pub fn step(&mut self, world: &MorkWorldStats, join: &mut Laps) -> Option<Laps> {
+        let near_meshed = world.near_chunks > 0 && world.near_meshed >= world.near_chunks;
+        let held = world.view_distance_chunks > 0 && world.view_distance_resident >= world.view_distance_chunks;
+        if self.tail.is_none() {
+            if !self.first_held && world.view_distance_resident > 0 {
+                join.lap("first_held");
+                self.first_held = true;
+            }
+            if !self.near_meshed && near_meshed {
+                join.lap("near_meshed");
+                self.near_meshed = true;
+            }
+            if held {
+                self.tail = Some(join.lap_and_continue("held"));
+            }
+        }
+        let tail = self.tail.as_mut()?;
+        if !self.near_meshed && near_meshed {
+            tail.lap("near_meshed");
+            self.near_meshed = true;
+        }
+        if world.view_distance_chunks > 0 && is_drawn(world) {
+            tail.lap("meshed");
+            return self.tail.take();
+        }
+        None
+    }
+}
+
+/// What opening a view distance timed: the join, ending once every chunk of the view is held
+/// (D-CBCY4M2MH23FPM7A; owner, 2026-12-12), in its steps; and the meshing tail after it, starting
+/// at the same instant, until every chunk is meshed, with `near_meshed` among its steps if the near
+/// part was meshed after the join ended.
+pub struct Opened {
+    pub join: Laps,
+    pub meshing_tail: Laps,
+}
+
+impl Opened {
+    /// Prints the join (`viewer.join_to_playable`) and its steps, and the meshing tail beside it
+    /// (`viewer.join.meshing_tail`, with `near_meshed` if that fell after `held`), which no budget
+    /// holds.
+    pub fn report_viewer(&self) {
+        self.join.report("viewer.join_to_playable");
+        self.meshing_tail.report("viewer.join.meshing_tail");
+    }
+}
 
 /// Begins `joining`'s session for `view` and opens it, doing `each` with the client before every
 /// pump until the view distance is drawn, and laps onto `laps`, which timed the join before it,
-/// `session` beginning the session and then each step of `OPENING`.
-pub fn open(joining: &mut ScriptedClient, laps: &mut Laps, view: View, mut each: impl FnMut(&mut ScriptedClient)) {
+/// `session` beginning the session and then each join step of `Opening` (ending at every chunk
+/// held). Returns the meshing tail after `held`, until every chunk is meshed.
+pub fn open(
+    joining: &mut ScriptedClient,
+    laps: &mut Laps,
+    view: View,
+    mut each: impl FnMut(&mut ScriptedClient),
+) -> Laps {
     let (spec, start, view_distance) = view;
     joining.begin_world(&spec);
     joining.look_from(start, view_distance);
     laps.lap("session");
-    let (mut guard, mut steps) = (HangGuard::start(), OPENING.iter().peekable());
+    let (mut guard, mut opening) = (HangGuard::start(), Opening::new());
     loop {
         each(joining);
         let view = joining.view();
         assert!(view.state != MorkConnState::Failed, "the session failed ({:?}) while opening", view.failure);
         let world = view.world;
-        while let Some(&(step, _)) = steps.next_if(|(_, done)| done(&world)) {
-            laps.lap(step);
-        }
-        if steps.peek().is_none() {
-            return;
+        if let Some(tail) = opening.step(&world, laps) {
+            return tail;
         }
         guard.saw(drawn(&world));
         guard.check("the view distance to open");
@@ -211,21 +266,21 @@ pub fn open(joining: &mut ScriptedClient, laps: &mut Laps, view: View, mut each:
 }
 
 /// Enters the server at `address` as `joining` and opens `view`, pumping `idle` as it waits, until
-/// the view distance is drawn: how long each step took from the start of the join, the join's own
-/// (`ScriptedClient::join`) and the opening's (`open`).
+/// the view distance is drawn: the join's steps up to every chunk held (`ScriptedClient::join` and
+/// `Opening`), and the meshing tail after it (`open`).
 pub fn join_and_open(
     address: SocketAddr,
     joining: &mut ScriptedClient,
     idle: &mut [ScriptedClient],
     view: View,
-) -> Laps {
-    let mut laps = joining.enter(address);
-    open(joining, &mut laps, view, |_| {
+) -> Opened {
+    let mut join = joining.enter(address);
+    let meshing_tail = open(joining, &mut join, view, |_| {
         for player in &mut *idle {
             player.view();
         }
     });
-    laps
+    Opened { join, meshing_tail }
 }
 
 /// How long the players took from asking to join until the last of them was welcomed by the server,
@@ -369,11 +424,11 @@ impl<'a> Crowd<'a> {
         open_together(&mut self.players, start, view_distance).report("open.drawn");
     }
 
-    /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`: how
-    /// long each step took (`join_and_open`). The answers a tick may start are shared among the
-    /// clients that want them, not among those that have a seat (D-GMUQHCL2EVCVVUDV), so it opens as
-    /// a lone client would.
-    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Laps {
+    /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`:
+    /// its join up to every chunk held and its meshing tail (`join_and_open`). The answers a tick
+    /// may start are shared among the clients that want them, not among those that have a seat
+    /// (D-GMUQHCL2EVCVVUDV), so it opens as a lone client would.
+    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Opened {
         join_and_open(self.server.local_addr(), joining, &mut self.players, view)
     }
 
@@ -386,7 +441,9 @@ impl<'a> Crowd<'a> {
         let others = self.players.len() as u64;
         wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
         let mut joining = ScriptedClient::start(None);
-        self.join_among(&mut joining, crowd_view()).wall().report("join_among.drawn");
+        let opened = self.join_among(&mut joining, crowd_view());
+        opened.join.wall().report("join_among.held");
+        opened.meshing_tail.report("join_among.meshing_tail");
         self.players.push(joining);
     }
 
@@ -398,12 +455,129 @@ impl<'a> Crowd<'a> {
         }
     }
 
+    /// Joins one more light player among the existing crowd and opens the crowd's view.
+    pub fn add_light_player(&mut self) {
+        let mut joining = ScriptedClient::start(None);
+        self.join_among(&mut joining, crowd_view());
+        self.players.push(joining);
+    }
+
+    /// Removes the last player from the crowd and waits for its seat to be free.
+    pub fn remove_last_player(&mut self) {
+        let mut last = self.players.pop().expect("a crowd");
+        last.disconnect();
+        last.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+        drop(last);
+        let others = self.players.len() as u64;
+        wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
+    }
+
+    /// Empties every player's hand (slot `kit_slots - 1`, the test kit's empty slot) and waits for
+    /// the server to apply each change.
+    pub fn empty_hands(&mut self) {
+        let empty = super::shared().items().kit_slots - 1;
+        assert_eq!(super::shared().items().spawn_kit().items()[usize::from(empty)], 0, "last kit slot is empty");
+        self.choose_hands(empty);
+    }
+
+    /// Restores every player's spawn-kit first hand (slot 0) and waits for the server to apply it.
+    pub fn restore_hands(&mut self) {
+        self.choose_hands(0);
+    }
+
+    fn choose_hands(&mut self, slot: u8) {
+        let seqs: Vec<u32> = self.players.iter_mut().map(|player| player.choose_hand(slot)).collect();
+        for (player, seq) in self.players.iter_mut().zip(seqs) {
+            player.pump_until("the hand to be applied", |view| view.player.applied_seq >= seq);
+        }
+    }
+
     /// The players stand where they are for `ticks`, gathered in one another's view: what a player is
     /// sent while the others stand, beside what it is sent while they build.
     pub fn stand(&mut self, ticks: u64) {
+        self.stand_named(ticks, "stand");
+    }
+
+    /// Like `stand`, reporting its busiest-connection rate under `<name>.busiest`.
+    pub fn stand_named(&mut self, ticks: u64, name: &str) {
         let (before, took) = (self.server.stats(), Stopwatch::start());
         for_ticks(self.server, ticks, &mut self.players, |_, player| player.walk_once_a_tick(MoveInput::default()));
-        busiest(&before.connections, &self.server.stats().connections, took.wall()).report("stand.busiest");
+        busiest(&before.connections, &self.server.stats().connections, took.wall()).report(&format!("{name}.busiest"));
+    }
+
+    /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand at noon within sight of
+    /// a `mork.test:hunter` spawned at the crowd's centre. Verifies eight seated players at start
+    /// and end, `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks`, no
+    /// `perception_unavailable` growth, and that the hunter closed on the nearest player.
+    pub fn hunt(&mut self, ticks: u64, checks: &mut Checks) {
+        let seated_start = self.server.stats().seats_taken;
+        checks.check("hunt", self.players.len() == CROWD && seated_start == CROWD as u64, || {
+            format!("expected {CROWD} seated players at start, got {} ({seated_start} seats)", self.players.len())
+        });
+        let need_hands = self.players.iter_mut().any(|p| p.player().wielded != 0);
+        if need_hands {
+            self.empty_hands();
+        }
+        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
+        pump_current(self.server, &mut self.players);
+
+        let positions: Vec<_> = self.players.iter_mut().map(|p| p.player().position).collect();
+        let voxels: Vec<[i32; 3]> = positions.iter().map(mork_core::actors::position::MorkPosition::voxel).collect();
+        let min_x = voxels.iter().map(|v| v[0]).min().expect("players");
+        let max_x = voxels.iter().map(|v| v[0]).max().expect("players");
+        let centre_x = i32::midpoint(min_x, max_x);
+        let centre_z = voxels[0][2];
+
+        let unavail_before = self.server.stats().perception_unavailable;
+        let hunter_kind = super::shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
+        let hunter = self.server.spawn_mob(hunter_kind, centre_x, centre_z + 4, 0.0).expect("hunter spawns").handle;
+
+        let nearest_dist = |from: &mork_core::actors::position::MorkPosition| {
+            positions
+                .iter()
+                .map(|p| {
+                    let [dx, dy, dz] = from.to(p);
+                    (dx * dx + dy * dy + dz * dz).sqrt()
+                })
+                .fold(f32::INFINITY, f32::min)
+        };
+        let initial_pos = wait_for("hunter in actors frame", || self.players[0].told_actor(hunter.id), Option::is_some)
+            .expect("hunter")
+            .1
+            .state
+            .position;
+        let dist_before = nearest_dist(&initial_pos);
+
+        let before = self.server.stats();
+        for_ticks(self.server, ticks, &mut self.players, |_, player| player.walk_once_a_tick(MoveInput::default()));
+        let after = self.server.stats();
+        let final_pos = self.players[0].told_actor(hunter.id).expect("hunter still in frame").1.state.position;
+        let dist_after = nearest_dist(&final_pos);
+
+        self.server.despawn_mob(hunter.id, hunter.incarnation).expect("hunter despawns");
+        let unavail_after = self.server.stats().perception_unavailable;
+        if need_hands {
+            self.restore_hands();
+        }
+
+        let hunt = after.hunt.since(before.hunt);
+        let expected_lights = u32::try_from(CROWD).expect("small") * hunt.hunt_ticks;
+        let seated_end = self.server.stats().seats_taken;
+        checks.check("hunt", self.players.len() == CROWD && seated_end == CROWD as u64, || {
+            format!("expected {CROWD} seated players at end, got {} ({seated_end} seats)", self.players.len())
+        });
+        checks.check("hunt", u64::from(hunt.hunt_ticks) >= ticks, || {
+            format!("hunt_ticks {} below minimum {ticks}", hunt.hunt_ticks)
+        });
+        checks.check("hunt", hunt.perception_lights == expected_lights, || {
+            format!("perception_lights {} != {CROWD} * hunt_ticks ({expected_lights})", hunt.perception_lights)
+        });
+        checks.check("hunt", unavail_after == unavail_before, || {
+            format!("perception_unavailable grew ({unavail_before} -> {unavail_after})")
+        });
+        checks.check("hunt", dist_after < dist_before - 0.5, || {
+            format!("hunter did not close on nearest player ({dist_before:.2} m -> {dist_after:.2} m)")
+        });
     }
 
     /// The players, gathered where they spawned, each following the chunks around itself, break and
@@ -459,7 +633,7 @@ impl<'a> Crowd<'a> {
     /// of it held first. The steps stalled for chunks show whether the loads the content allows keep
     /// ahead of walkers who diverge.
     pub fn walk(&mut self, ticks: u64, checks: &mut Checks) {
-        assert!(ticks >= SUITE.walk_ticks, "the walk's floor holds over the suite's span or a longer one");
+        assert!(ticks >= SUITE.walk, "the walk's floor holds over the suite's span or a longer one");
         wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
         let from: Vec<_> = self.players.iter_mut().map(|player| player.player().position).collect();
         let way = u16::try_from(65536 / self.players.len()).expect("a turn is shared among a few");
@@ -521,24 +695,27 @@ impl Viewer {
         Self { client: ScriptedClient::start(None), view: super::client_view_distance() }
     }
 
-    /// Joins, alone, and stands until the view distance is drawn, in the join's steps
-    /// (`ScriptedClient::join`), then `stepping` until the player steps, and the opening's (`open`).
+    /// Joins, alone, and stands until the view distance is drawn, timing the join to every chunk
+    /// held in its steps (`ScriptedClient::join`, `stepping`, and `Opening`), with the meshing
+    /// tail reported beside it.
     pub fn join(&mut self, server: &Server) {
         let client = &mut self.client;
-        let mut laps = client.enter(server.local_addr());
+        let mut join = client.enter(server.local_addr());
         client.stepping();
-        laps.lap("stepping");
-        open(client, &mut laps, self.view, ScriptedClient::stand);
-        laps.report("viewer.join_to_playable");
+        join.lap("stepping");
+        let meshing_tail = open(client, &mut join, self.view, ScriptedClient::stand);
+        Opened { join, meshing_tail }.report_viewer();
         self.joined();
     }
 
-    /// Reports what the client's join cost it, once its view distance is drawn: its inputs' latency,
-    /// if it sent any while the view distance arrived, its pump's CPU over that time, and the session
-    /// the view distance takes; and the workers' CPU on every job so far, with their jobs and counts
-    /// printed. The workers' CPU says where the join's time went, which `join_to_playable` judges
-    /// already, so it is in seconds, which a comparison shows and never flags: flagged, a run whose
-    /// join holds would need a confirming run over the account alone.
+    /// Reports what opening the view distance cost the client, once every chunk is drawn (the
+    /// judged join through `held` plus the meshing tail): its inputs' latency, if it sent any
+    /// while the view distance arrived, its pump's CPU over that time, and the session the view
+    /// distance takes; and the workers' CPU on every job across the whole opening, the meshing tail
+    /// included, which `join_to_playable` no longer judges, with their jobs and counts printed. The
+    /// workers' CPU says where the opening's time went, so it is in seconds, which a comparison
+    /// shows and never flags: flagged, a run whose join holds would need a confirming run over the
+    /// account alone.
     pub fn joined(&mut self) {
         let (spec, ..) = self.view;
         let client = &mut self.client;

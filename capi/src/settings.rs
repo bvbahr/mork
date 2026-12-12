@@ -44,6 +44,7 @@ pub const MORK_MAX_KIT_SLOTS: usize = 9;
 pub const MORK_DEBUG_LEVELS: usize = 6;
 pub const MORK_MAX_DEVTOOLS: usize = 16;
 pub const MORK_DEVTOOL_ID_BYTES: usize = 32;
+pub const MORK_KEY_NAME_BYTES: usize = 16;
 /// How many keys the client holds for its own controls (`MorkHeldKey`): the walk's table of them and
 /// the key that frees the pointer are as many.
 pub const MORK_HELD_KEYS: usize = 11;
@@ -70,6 +71,7 @@ const _: () = {
     assert!(MORK_DEBUG_LEVELS == mork_core::content::MORK_DEBUG_LEVELS);
     assert!(MORK_MAX_DEVTOOLS == mork_core::content::MAX_DEVTOOLS);
     assert!(MORK_DEVTOOL_ID_BYTES == mork_core::content::MORK_DEVTOOL_ID_BYTES);
+    assert!(MORK_KEY_NAME_BYTES == mork_core::content::MORK_KEY_NAME_BYTES);
     assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
@@ -228,6 +230,10 @@ pub struct MorkDevtool {
     /// NUL-terminated, as the UI script names it.
     pub id: [c_char; MORK_DEVTOOL_ID_BYTES],
     pub words: MorkText,
+    /// The key's name, NUL-terminated, as content states it (for the UI script to show).
+    pub key_name: [c_char; MORK_KEY_NAME_BYTES],
+    /// The key code, as `sokol_app` numbers keys, that toggles the tool while the panel is open.
+    pub key_code: u32,
     /// The movement mode the tool asks for while on: its mechanism's.
     pub mode: MorkMovementMode,
 }
@@ -244,14 +250,23 @@ pub struct MorkDevtools {
 
 impl MorkDevtools {
     fn from_content(content: &DevtoolsContent) -> Self {
-        let unset =
-            MorkDevtool { id: [0; MORK_DEVTOOL_ID_BYTES], words: MorkText::EMPTY, mode: MorkMovementMode::Walk };
+        let unset = MorkDevtool {
+            id: [0; MORK_DEVTOOL_ID_BYTES],
+            words: MorkText::EMPTY,
+            key_name: [0; MORK_KEY_NAME_BYTES],
+            key_code: 0,
+            mode: MorkMovementMode::Walk,
+        };
         let mut tools = [unset; MORK_MAX_DEVTOOLS];
         for (tool, entry) in tools.iter_mut().zip(&content.tools) {
             for (char, byte) in tool.id.iter_mut().zip(entry.id.bytes()) {
                 *char = c_char::from_ne_bytes([byte]);
             }
-            (tool.words, tool.mode) = (MorkText::of(&entry.words), entry.mechanism.mode());
+            for (char, byte) in tool.key_name.iter_mut().zip(entry.key.bytes()) {
+                *char = c_char::from_ne_bytes([byte]);
+            }
+            (tool.words, tool.key_code, tool.mode) =
+                (MorkText::of(&entry.words), entry.key_code(), entry.mechanism.mode());
         }
         Self {
             enabled: u8::from(content.enabled),

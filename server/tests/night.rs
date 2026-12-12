@@ -22,10 +22,12 @@ use mork_core::net::test_peers::join_with_inputs;
 use mork_core::protocol::{CloseCode, Message};
 use mork_core::replica::LitActor;
 use mork_core::session::MorkSessionSpec;
+use mork_core::world::block::AIR;
 use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_core::world::light::MAX_LIGHT;
+use mork_core::world::perception::Verdict;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::Server;
+use mork_server::{ActorHandle, PerceptionState, Server};
 use mork_test_support::wall::HANG_GUARD;
 use mork_test_support::{CountingAllocator, thread_allocations};
 use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
@@ -287,7 +289,7 @@ fn a_replaced_character_starts_with_the_spawn_kit() {
 /// light around the first player's eye, and its own around its own, as the C client reads them, and each
 /// figure is drawn by the light its own body stands in (task 3).
 #[test]
-fn every_client_sees_the_glowstick_wielded() {
+fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     support::choose_content("test-nightfall");
     let server = start_server(TICK_HZ, None);
     let mut watcher = ScriptedClient::start(None);
@@ -356,7 +358,376 @@ fn every_client_sees_the_glowstick_wielded() {
         lit.1 == [beside]
     });
     assert_eq!(lit, (Some(open), vec![beside]), "the watcher under open sky, the carrier lit by the lamp too");
+
+    run_night_hunt_phases(&server, &mut watcher, &mut carrier, lamp);
     server.stop();
+}
+
+/// Yaw pointing due east (+X) and due west (-X) in wire units.
+const YAW_EAST: u16 = 16_384;
+const YAW_WEST: u16 = 49_152;
+
+fn dark_window() -> (u64, u64) {
+    let day = day();
+    let seen_from = shared().actors().seen_from_level;
+    let day_ticks = u64::from(MS_PER_DAY) * u64::from(TICK_HZ) / (u64::from(day.game_time_factor()) * 1000);
+    let is_dark = |t| day.sky_at(u64::from(day.start_ms()), TICK_HZ, t).sim_levels().level < seen_from;
+    let first = (0..day_ticks).find(|&t| is_dark(t)).expect("dark window starts");
+    let last = (first..day_ticks).take_while(|&t| is_dark(t)).last().expect("dark window ends");
+    (first, last)
+}
+
+fn actor_handle(client: &mut ScriptedClient, id: u16) -> ActorHandle {
+    let (_, wire) = wait_for("actor in frame", || client.told_actor(id), Option::is_some).expect("found");
+    ActorHandle { id: wire.id, incarnation: wire.incarnation }
+}
+
+fn wait_perception(
+    server: &Server,
+    hunter: ActorHandle,
+    target: ActorHandle,
+    after_tick: u64,
+    what: &str,
+    pred: impl Fn(PerceptionState) -> bool,
+) -> (u64, PerceptionState) {
+    let reply = wait_for(what, || server.perception(hunter, target), |r| r.tick > after_tick && pred(r.state));
+    (reply.tick, reply.state)
+}
+
+fn walk_until(
+    client: &mut ScriptedClient,
+    other: &mut ScriptedClient,
+    yaw: u16,
+    what: &str,
+    reached: impl Fn(&MorkPosition) -> bool,
+) -> u64 {
+    let input = MoveInput { yaw, forward: 127, ..MoveInput::default() };
+    let stop = MoveInput { yaw, forward: 0, ..MoveInput::default() };
+    wait_for(
+        what,
+        || {
+            client.walk_once_a_tick(input);
+            let _ = other.view();
+            client.player().position
+        },
+        |pos| reached(pos),
+    );
+    let seq = client.walk(stop);
+    client.pump_until("walker to stop", |v| {
+        v.player.applied_seq >= seq && v.player.velocity.iter().all(|s| s.abs() < 1e-3)
+    });
+    client.player().tick
+}
+
+/// Waits until `client` holds an actors frame at or after `min_tick` containing `id`, and returns
+/// `(frame_tick, position)`.
+fn fresh_actor_pos(
+    client: &mut ScriptedClient,
+    other: &mut ScriptedClient,
+    id: u16,
+    min_tick: u64,
+    what: &str,
+) -> (u64, mork_core::actors::position::MorkPosition) {
+    let (tick, wire) = wait_for(
+        what,
+        || {
+            let _ = other.view();
+            client.told_actor(id).filter(|&(tick, _)| tick >= min_tick)
+        },
+        Option::is_some,
+    )
+    .expect("actor in fresh frame");
+    (tick, wire.state.position)
+}
+
+type VerdictCheck<'a> = (ActorHandle, &'a str, fn(PerceptionState) -> bool);
+
+/// Holds a dark interval of `WATCHED_TICKS` starting at completed tick `start_tick`: samples
+/// distinct completed-tick perception verdicts across the entire hold (requiring every checked
+/// target to stay evaluated and available), and checks hunter stillness on tick-qualified actors
+/// frames taken after `start_tick` and at or after `start_tick + WATCHED_TICKS`.
+fn hold_dark_interval(
+    server: &Server,
+    primary: &mut ScriptedClient,
+    other: &mut ScriptedClient,
+    hunter: ActorHandle,
+    start_tick: u64,
+    checks: &[VerdictCheck<'_>],
+    phase: &str,
+) {
+    let end_tick = start_tick + WATCHED_TICKS;
+    let hunt_before = server.stats().hunt;
+    let (t_start_frame, h_start) =
+        fresh_actor_pos(primary, other, hunter.id, start_tick, &format!("{phase}: hunter start frame"));
+
+    let mut last_tick = start_tick;
+    let mut distinct_ticks = 0u64;
+    let mut guard = mork_test_support::wall::HangGuard::start();
+    while last_tick < end_tick {
+        let _ = primary.view();
+        let _ = other.view();
+        let mut pass_max = last_tick;
+        for &(target, label, predicate) in checks {
+            let reply = server.perception(hunter, target);
+            assert!(
+                reply.tick >= start_tick,
+                "{phase}: {label} perception tick {} predates start_tick {start_tick}",
+                reply.tick
+            );
+            assert!(predicate(reply.state), "{phase}: {label} broke hold at tick {}: {:?}", reply.tick, reply.state);
+            pass_max = pass_max.max(reply.tick);
+        }
+        if pass_max > last_tick {
+            distinct_ticks += 1;
+            last_tick = pass_max;
+        }
+        guard.saw((last_tick.saturating_sub(start_tick), WATCHED_TICKS));
+        guard.check(format_args!("{phase}: {WATCHED_TICKS}-tick dark hold"));
+    }
+    assert!(
+        distinct_ticks >= 5,
+        "{phase}: expected distinct completed-tick perception samples across hold, got {distinct_ticks}"
+    );
+    let hunt_diff = server.stats().hunt.since(hunt_before);
+    assert!(hunt_diff.hunt_ticks > 0, "{phase}: hunter did not tick during hold");
+
+    let (t_end_frame, h_end) =
+        fresh_actor_pos(primary, other, hunter.id, end_tick, &format!("{phase}: hunter end frame"));
+    assert!(
+        t_end_frame >= end_tick && t_end_frame > t_start_frame,
+        "{phase}: stale end frame ({t_end_frame} vs start {t_start_frame}, end {end_tick})"
+    );
+    let moved = h_start.to(&h_end);
+    assert!(moved[0].hypot(moved[2]) < 0.05, "{phase}: hunter moved during dark hold: {moved:?}");
+}
+
+fn assert_phase_window(server: &Server, last_dark: u64, unavail_before: u64, phase: &str) {
+    let stats = server.stats();
+    assert!(
+        stats.last_tick() <= last_dark,
+        "{phase}: ran past dark window (tick {} > last_dark {last_dark})",
+        stats.last_tick()
+    );
+    assert_eq!(
+        stats.perception_unavailable, unavail_before,
+        "{phase}: perception_unavailable grew ({unavail_before} -> {})",
+        stats.perception_unavailable
+    );
+}
+
+#[allow(clippy::too_many_lines)] // five sequential night-hunt phases sharing one server and two players
+fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut ScriptedClient, lamp: VoxelPos) {
+    const LAST_SEEN_TOL_M: f32 = 0.25;
+    // Remove the lamp from the glowstick check and lay a level stone walkway at A's ground height
+    // with headroom cleared above it so B, the hunter and A stand at one elevation with clear
+    // sightlines and no ledges.
+    server.edit(lamp, AIR).expect("lamp removal allowed");
+    let [base_x, floor_y, base_z] = a.player().position.voxel();
+    let walkway: Vec<VoxelPos> = ((base_x - 22)..=(base_x + 26))
+        .flat_map(|x| ((base_z - 1)..=(base_z + 1)).map(move |z| VoxelPos::new(x, floor_y - 1, z)))
+        .collect();
+    let headroom: Vec<VoxelPos> = ((base_x - 22)..=(base_x + 26))
+        .flat_map(|x| {
+            ((base_z - 1)..=(base_z + 1))
+                .flat_map(move |z| (floor_y..=(floor_y + 3)).map(move |y| VoxelPos::new(x, y, z)))
+        })
+        .collect();
+    support::fill(server, &walkway, support::rock());
+    support::fill(server, &headroom, AIR);
+    let lamp_barrier =
+        server.perception(ActorHandle { id: 0, incarnation: 0 }, ActorHandle { id: 0, incarnation: 0 }).tick;
+
+    let (first_dark, last_dark) = dark_window();
+    let b_id = u16::try_from(b.view().player_actor).expect("id");
+    let a_id = u16::try_from(a.view().player_actor).expect("id");
+    let b_handle = actor_handle(b, b_id);
+    let a_handle = actor_handle(a, a_id);
+
+    // Position B at base_x - 5 m and A at base_x + 11 m on the level walkway, with B empty-handed
+    // before the hunter spawns at base_x - 2 m (3 m east of B, 13 m west of A).
+    let a_origin = a.player().position;
+    choose_hand(b, EMPTY);
+    walk_until(b, a, YAW_EAST, "setup: B walks onto walkway", |pos| a_origin.to(pos)[0] >= -5.0);
+    walk_until(a, b, YAW_EAST, "setup: A walks east out of sight", |pos| a_origin.to(pos)[0] >= 11.0);
+    b.pump_until("dark window to begin", |v| v.clock_tick >= first_dark);
+    let unavail_before = server.stats().perception_unavailable;
+
+    let hunter_kind = shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
+    let hunter = server.spawn_mob(hunter_kind, base_x - 4, base_z, 0.0).expect("hunter spawns").handle;
+    let hunter_pos0 = wait_for("hunter in actors frame", || b.told_actor(hunter.id), Option::is_some)
+        .expect("hunter")
+        .1
+        .state
+        .position;
+
+    let ranges = shared().actors().sight_ranges("mork.test:hunter").expect("hunter sight");
+    let candle_level = shared().items().wielded_light(spawn_item(OTHER_LIGHT)).expect("candle").level;
+    let glowstick_level = shared().items().wielded_light(spawn_wielded()).expect("glowstick").level;
+    let target_a_dist = f32::midpoint(ranges.range_m(candle_level), ranges.range_m(glowstick_level));
+    let give_up_ticks = u64::from(TICK_HZ) * 2;
+    let barrier = b.player().tick.max(lamp_barrier);
+
+    // Phase 1: dark only — B empty-handed within full range, A far away (> 12 m).
+    let b_dark: fn(PerceptionState) -> bool =
+        |s| s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 };
+    let a_out: fn(PerceptionState) -> bool =
+        |s| s == PerceptionState::Evaluated { verdict: Verdict::OutOfSight, lit_voxels: 0 };
+    let (t0, _) = wait_perception(server, hunter, b_handle, barrier, "phase 1: B dark", b_dark);
+    let (t0_a, _) = wait_perception(server, hunter, a_handle, barrier, "phase 1: A out of sight", a_out);
+    hold_dark_interval(
+        server,
+        b,
+        a,
+        hunter,
+        t0.max(t0_a),
+        &[(b_handle, "B", b_dark), (a_handle, "A", a_out)],
+        "phase 1 (dark only)",
+    );
+    assert_phase_window(server, last_dark, unavail_before, "phase 1 (dark only)");
+
+    // Phase 2: too far for a candle — A wields candle and walks to midpoint between candle and glowstick ranges.
+    choose_hand(a, OTHER_LIGHT);
+    let barrier = walk_until(a, b, YAW_WEST, "phase 2: A walks to candle-dark distance", |pos| {
+        hunter_pos0.to(pos)[0] <= target_a_dist
+    });
+    let a_candle_dark: fn(PerceptionState) -> bool =
+        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels } if lit_voxels > 0);
+    let (t0_a, _) = wait_perception(server, hunter, a_handle, barrier, "phase 2: A too far for candle", a_candle_dark);
+    let (t0_b, _) = wait_perception(server, hunter, b_handle, barrier, "phase 2: B still dark", b_dark);
+    hold_dark_interval(
+        server,
+        a,
+        b,
+        hunter,
+        t0_a.max(t0_b),
+        &[(a_handle, "A (candle)", a_candle_dark), (b_handle, "B", b_dark)],
+        "phase 2 (too far for candle)",
+    );
+    assert_phase_window(server, last_dark, unavail_before, "phase 2 (too far for candle)");
+
+    // Phase 3: a brighter light — A takes up glowstick; hunter chases A, never toward B.
+    choose_hand(a, 0);
+    let barrier = a.player().tick;
+    let (phase3_seen_tick, _) = wait_perception(
+        server,
+        hunter,
+        a_handle,
+        barrier,
+        "phase 3: A seen with glowstick",
+        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
+    );
+    let (_, h_start) = fresh_actor_pos(a, b, hunter.id, phase3_seen_tick, "phase 3: hunter start frame");
+    wait_for(
+        "phase 3: hunter chases A",
+        || {
+            let _ = b.view();
+            a.told_actor(hunter.id).filter(|&(t, _)| t > phase3_seen_tick).map(|(_, w)| w.state.position)
+        },
+        |opt| {
+            opt.is_some_and(|pos| {
+                let dx = h_start.to(&pos)[0];
+                assert!(dx >= -0.1, "phase 3: hunter moved toward B instead of A (dx={dx})");
+                dx >= 2.0
+            })
+        },
+    );
+    assert_phase_window(server, last_dark, unavail_before, "phase 3 (brighter light)");
+
+    // Phase 4: swap — A empties hand, B takes up glowstick; hunter turns toward B.
+    choose_hand(a, EMPTY);
+    choose_hand(b, 0);
+    let barrier = a.player().tick.max(b.player().tick);
+    wait_perception(server, hunter, a_handle, barrier, "phase 4: A dark", |s| {
+        s == PerceptionState::Evaluated { verdict: Verdict::Dark, lit_voxels: 0 }
+    });
+    let (t_b_seen, _) = wait_perception(
+        server,
+        hunter,
+        b_handle,
+        barrier,
+        "phase 4: B seen",
+        |s| matches!(s, PerceptionState::Evaluated { verdict: Verdict::Seen, lit_voxels } if lit_voxels > 0),
+    );
+    let (_, h_swap) = fresh_actor_pos(b, a, hunter.id, t_b_seen, "phase 4: hunter at swap");
+    let b_pos = b.player().position;
+    let (_, h_approached) = wait_for(
+        "phase 4: hunter turns toward B and closes within give_up reach",
+        || {
+            let _ = a.view();
+            b.told_actor(hunter.id).filter(|&(t, _)| t > t_b_seen).map(|(t, w)| (t, w.state.position))
+        },
+        |opt| {
+            opt.is_some_and(|(_, pos)| {
+                let walked_west = h_swap.to(&pos)[0] <= -1.0;
+                let dist_to_b = b_pos.to(&pos);
+                walked_west && dist_to_b[0].hypot(dist_to_b[2]) <= 2.8
+            })
+        },
+    )
+    .expect("hunter approached B");
+    assert_phase_window(server, last_dark, unavail_before, "phase 4 (swap)");
+
+    // Phase 5: lost before contact — B is still separated from the hunter, empties hand, and walks
+    // away west in the dark; the hunter walks to B's last_seen, arrives within tolerance, stands
+    // still there, and forgets without following B.
+    let b_last_seen = b.player().position;
+    let sep_before_loss = h_approached.to(&b_last_seen);
+    let dist_before_loss = sep_before_loss[0].hypot(sep_before_loss[2]);
+    assert!(dist_before_loss >= 1.4, "phase 5: hunter not separated from B before loss (dist={dist_before_loss:.2} m)");
+    choose_hand(b, EMPTY);
+    let dark_tick = b.player().tick;
+    let barrier = walk_until(b, a, YAW_WEST, "phase 5: B walks away in the dark", |pos| b_last_seen.to(pos)[0] <= -5.0);
+    let (t_lost, _) = wait_perception(server, hunter, b_handle, barrier, "phase 5: B dark/out of sight", |s| {
+        matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark | Verdict::OutOfSight, lit_voxels: 0 })
+    });
+    // Wait for a fresh actors frame showing arrival within LAST_SEEN_TOL_M of b_last_seen.
+    let (t_arrived, h_arrived) = wait_for(
+        "phase 5: hunter arrives at last_seen",
+        || {
+            let _ = a.view();
+            b.told_actor(hunter.id).filter(|&(t, _)| t >= t_lost).map(|(t, w)| (t, w.state.position))
+        },
+        |opt| {
+            opt.is_some_and(|(_, pos)| {
+                let d = pos.to(&b_last_seen);
+                d[0].hypot(d[2]) <= LAST_SEEN_TOL_M
+            })
+        },
+    )
+    .expect("hunter arrived at last_seen");
+    let moved_after_loss = h_approached.to(&h_arrived)[0];
+    assert!(
+        moved_after_loss <= -1.0,
+        "phase 5: hunter did not walk toward last_seen after loss (dx={moved_after_loss:.2} m)"
+    );
+    // Stand still at last_seen through give_up_s and for 30 ticks beyond it, judged on fresh frames.
+    let after_give_up = (dark_tick + give_up_ticks + 15).max(t_arrived + 1);
+    let (t_given_up, h_given_up) =
+        fresh_actor_pos(b, a, hunter.id, after_give_up, "phase 5: hunter frame after give_up");
+    let drift_to_give_up = h_arrived.to(&h_given_up);
+    assert!(
+        drift_to_give_up[0].hypot(drift_to_give_up[2]) < 0.05,
+        "phase 5: hunter drifted after arriving at last_seen: {drift_to_give_up:?}"
+    );
+    let (t_settled, h_settled) =
+        fresh_actor_pos(b, a, hunter.id, t_given_up + 30, "phase 5: hunter frame 30 ticks after give_up");
+    assert!(t_settled >= t_given_up + 30);
+    let drift = h_given_up.to(&h_settled);
+    assert!(drift[0].hypot(drift[2]) < 0.05, "phase 5: hunter still moving after give_up: {drift:?}");
+    let dist_from_last_seen = b_last_seen.to(&h_settled);
+    assert!(
+        dist_from_last_seen[0].hypot(dist_from_last_seen[2]) <= LAST_SEEN_TOL_M,
+        "phase 5: hunter did not stand within {LAST_SEEN_TOL_M} m of last_seen (offset={dist_from_last_seen:?})"
+    );
+    let b_now = b.player().position;
+    let dist_from_b = b_now.to(&h_settled);
+    assert!(
+        dist_from_b[0].hypot(dist_from_b[2]) >= 4.0,
+        "phase 5: hunter followed B into the dark (dist={dist_from_b:?})"
+    );
+    assert_phase_window(server, last_dark, unavail_before, "phase 5 (lost before contact)");
+
+    server.despawn_mob(hunter.id, hunter.incarnation).expect("despawn hunter");
 }
 
 /// Ticks the carrier walks one way before it turns back, which keeps it within a few metres of where it

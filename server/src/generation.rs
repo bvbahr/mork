@@ -153,7 +153,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
                 lane.wake.notify_one();
             }
             Job::Load { slot } => {
-                shared.loads.build(slot as usize, &mut workshop.generator, worldgen, seed);
+                shared.loads.build(slot as usize, &mut workshop.generator, worldgen, seed, &shared.options.blocks);
                 shared.stats.record_work(thread_cpu::since(started));
             }
         }

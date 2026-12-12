@@ -14,6 +14,7 @@ mod devtools;
 mod gate;
 mod generation;
 mod lane;
+mod mobs;
 mod pacer;
 mod pilot;
 mod residency;
@@ -22,6 +23,9 @@ mod session;
 mod sim;
 pub mod stats;
 
+pub use actors::SearchTally;
+pub use desk::{ActorHandle, DespawnMobError, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
+pub use mobs::LAST_SEEN_ARRIVAL_M;
 pub use server::{Server, ServerOptions, block_bytes};
 
 /// The names of the threads the server starts, as prefixes: the generation threads are numbered.

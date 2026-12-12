@@ -529,6 +529,20 @@ impl ScriptedClient {
         self.view().player
     }
 
+    /// The actors of the last actors frame received from the server (after pumping), with its tick.
+    pub fn told_actors(&mut self) -> (u64, Vec<mork_core::protocol::ActorWire>) {
+        let _ = self.view();
+        let (tick, actors) = self.core().told_actors();
+        (tick, actors.to_vec())
+    }
+
+    /// The wire record of actor `id` in the last actors frame received from the server (after pumping).
+    pub fn told_actor(&mut self, id: u16) -> Option<(u64, mork_core::protocol::ActorWire)> {
+        let _ = self.view();
+        let (tick, actors) = self.core().told_actors();
+        actors.iter().copied().find(|actor| actor.id == id).map(|actor| (tick, actor))
+    }
+
     /// Where the other players are drawn, in metres from the player's own position, after a frame
     /// of the actors: each call is a sixtieth of a second on, in which they ease toward the server's.
     pub fn others(&mut self) -> Vec<[f32; 3]> {
@@ -1464,7 +1478,11 @@ fn start_server_on(
         blocks: served.table(),
         worldgen: served.worldgen(),
         habitus_table: served.actors().habitus_table(),
+        sight_table: served.actors().sight_table(),
+        hunt_table: served.actors().hunt_table(),
         game_time_at_start_ms: u64::from(served.time().day().start_ms()),
+        day: served.time().day(),
+        item_lights: served.items().wielded_lights(),
         spawn_kit: served.items().spawn_kit(),
         link,
         stop_after_sessions: None,

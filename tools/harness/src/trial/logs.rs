@@ -194,7 +194,7 @@ fn duration_us(said: &str) -> Option<u64> {
 }
 
 /// The players scenario's figures in its `players:` line, its tick read already, and its last joiner's
-/// join: `... drawn <duration> after its join began; ... steady <n> kbit/s ...; <n> ticks missed, <n>
+/// join: `... held <duration> after its join began ...; ... steady <n> kbit/s ...; <n> ticks missed, <n>
 /// loads waited for; ...`.
 fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -203,8 +203,8 @@ fn scenario(line: &str, tick: &Timing) -> Option<(Scenario, u64)> {
     };
     let after =
         |word: &str| -> Option<u64> { words.get(words.iter().position(|said| *said == word)? + 1)?.parse().ok() };
-    let drawn = words.iter().position(|said| *said == "drawn")?;
-    let join = duration_us(words.get(drawn + 1)?)?;
+    let held = words.iter().position(|said| *said == "held")?;
+    let join = duration_us(words.get(held + 1)?)?;
     Some((
         Scenario {
             tick_p99: tick.p99[1],
@@ -647,12 +647,12 @@ pub mod tests {
     pub fn players_line(tick_p99_high: u64, steady_kbit: u64, missed: u64, joined: &str) -> String {
         format!(
             "players: 4 seated, 4 of 4 at their places when the window opened and 4 at the fewest in it, the farthest \
-             30 m from the centre; the last joiner's view distance drawn {joined} after its join began; window 10s of \
-             300 ticks: tick busy [thread cpu] p50 100..110 p95 200..210 p99 300..{tick_p99_high} max 400 mean 120 us, \
-             300 counted, [wall] p50 1..2 p95 1..2 p99 1..2 max 3 mean 1 us, 300 counted; lateness p50 1..2; steady \
-             {steady_kbit} kbit/s to the busiest; {missed} ticks missed, 2 loads waited for; inputs late 0, refused 0; \
-             the process's CPU 900 ms, of which the sim thread's ticks 30 ms and the rest the scripted clients' and \
-             the server's other threads"
+             30 m from the centre; the last joiner's view distance held {joined} after its join began (meshing tail \
+             2.00s); window 10s of 300 ticks: tick busy [thread cpu] p50 100..110 p95 200..210 p99 \
+             300..{tick_p99_high} max 400 mean 120 us, 300 counted, [wall] p50 1..2 p95 1..2 p99 1..2 max 3 mean 1 \
+             us, 300 counted; lateness p50 1..2; steady {steady_kbit} kbit/s to the busiest; {missed} ticks missed, 2 \
+             loads waited for; inputs late 0, refused 0; the process's CPU 900 ms, of which the sim thread's ticks 30 \
+             ms and the rest the scripted clients' and the server's other threads"
         )
     }
 
@@ -693,11 +693,11 @@ pub mod tests {
         assert_eq!(logs.load.len(), 1);
     }
 
-    /// The players line of the trial's first rung on the reference machine (2026-12-10), as world-test
-    /// printed it.
+    /// The players line of the trial's first rung on the reference machine, updated to the `held`
+    /// phrasing world-test prints (owner, 2026-12-12).
     const REFERENCE_PLAYERS: &str = "players: 1 seated, 1 of 1 at their places when the window opened and 1 at \
-        the fewest in it, the farthest 0 m from the centre; the last joiner's view distance drawn 5.28s after its join \
-        began; window 20s of 600 ticks: tick busy [thread cpu] p50 53..53 p95 66..66 p99 73..73 max 95 mean 51 us, \
+        the fewest in it, the farthest 0 m from the centre; the last joiner's view distance held 3.20s after its join \
+        began (meshing tail 2.08s); window 20s of 600 ticks: tick busy [thread cpu] p50 53..53 p95 66..66 p99 73..73 max 95 mean 51 us, \
         600 counted, [wall] p50 61..61 p95 75..75 p99 83..83 max 104 mean 59 us, 600 counted; lateness p50 164..165 \
         p95 272..275 p99 288..291 max 379 mean 180 us, 600 counted; steady 79 kbit/s to the busiest; 0 ticks missed, \
         0 loads waited for; inputs late 0, refused 0; the process's CPU 1480 ms, of which the sim thread's ticks 30 ms \
@@ -718,7 +718,7 @@ pub mod tests {
             Some(Scenario { tick_p99: 73, steady_kbit: 79, missed_ticks: 0, load_overruns: 0 }),
             "the figures the scenario judges"
         );
-        assert_eq!(logs.join_us, Some(5_280_000));
+        assert_eq!(logs.join_us, Some(3_200_000));
         assert_eq!(logs.verdict.as_deref(), Some("holds"));
         let plan = plan();
         let server = &plan.trial(crate::trial::plan::Kind::Players).unwrap().limits[0];

@@ -24,8 +24,8 @@ use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::Server;
 use mork_server::stats::ServerStats;
 use mork_test_support::CountingAllocator;
-use mork_test_support::wall::{HangGuard, Kbit, Stopwatch, Wall, report};
-use support::world::{self, Checks, Crowd, Viewer, phase};
+use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report};
+use support::world::{self, Checks, Crowd, Opening, Viewer, phase};
 use support::{
     PeakRate, ScriptedClient, assert_tick_budget, generation_work, start_server, start_server_with, tick_busy, wait_for,
 };
@@ -943,9 +943,10 @@ fn crowd() {
     let mut crowd = Crowd::start(&server, world::CROWD);
     phase("join", || crowd.join(&mut checks));
     phase("open", || crowd.open());
+    phase("hunt", || crowd.hunt(world::SUITE.hunt, &mut checks));
     phase("join_among", || crowd.join_last_among_the_others());
-    phase("build", || crowd.build(world::SUITE.build_ticks, &mut checks));
-    phase("walk", || crowd.walk(world::SUITE.walk_ticks, &mut checks));
+    phase("build", || crowd.build(world::SUITE.build, &mut checks));
+    phase("walk", || crowd.walk(world::SUITE.walk, &mut checks));
     phase("leave", || crowd.leave());
     drop(crowd);
     checks.tick_budget(&server.stop());
@@ -1001,21 +1002,30 @@ mod scenario {
         let mut viewer = Viewer::start();
         measured(&server, "join", || crowd.join(&mut checks));
         measured(&server, "open", || crowd.open());
-        let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk_ticks));
-        let built = measured(&server, "build", || crowd.build(world::MEASURED.build_ticks, &mut checks));
+        let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk));
+        crowd.add_light_player();
+        crowd.empty_hands();
+        let stood8 = measured(&server, "stand8", || crowd.stand_named(world::MEASURED.walk, "stand8"));
+        let hunted = measured(&server, "hunt", || crowd.hunt(world::MEASURED.hunt, &mut checks));
+        crowd.restore_hands();
+        crowd.remove_last_player();
+        let built = measured(&server, "build", || crowd.build(world::MEASURED.build, &mut checks));
         let network = group_live_bytes(Group::Network);
-        let walked = measured(&server, "walk", || crowd.walk(world::MEASURED.walk_ticks, &mut checks));
+        let walked = measured(&server, "walk", || crowd.walk(world::MEASURED.walk, &mut checks));
         report("walk.network.live_bytes_growth", group_live_bytes(Group::Network) - network, "bytes");
-        for (phase, ticks) in [("stand", stood), ("build", built), ("walk", walked)] {
+        for (phase, ticks) in
+            [("stand", stood), ("stand8", stood8), ("hunt", hunted), ("build", built), ("walk", walked)]
+        {
             checks.check(phase, ticks >= TICKS_FOR_A_P99, || {
                 format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
             });
         }
-        measured(&server, "desk", || desk(&server));
+        let fixture = lay_spawn_fixture(&server);
+        measured(&server, "desk", || desk(&server, fixture));
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
         measured(&server, "viewer.join", || {
-            crowd.join_among(&mut viewer.client, viewer.view).report("viewer.join_to_playable");
+            crowd.join_among(&mut viewer.client, viewer.view).report_viewer();
         });
         viewer.joined();
         measured(&server, "viewer.walk", || viewer.walk(&server, &mut checks, || crowd.frame()));
@@ -1062,23 +1072,118 @@ mod scenario {
         counted
     }
 
-    /// The worst tick the desk allows, `DESK_ROUNDS` times: as many edits as it takes in a tick, each
-    /// to a chunk never edited, made together so that they share ticks (D-6SOY4R5SXJMLFWWL). What an
-    /// edit costs is the sim thread's CPU over the phase spread over its edits, the phase's few idle
-    /// ticks in it; a tick full of them costs as many, which the tick's budget holds
-    /// (`desk.full_tick.cpu`), so an edit fits its share of the budget.
-    fn desk(server: &Server) {
+    /// Column of the search fixture for the desk's spawn stress shapes: the interior of chunk
+    /// column (200, 200), far from the crowd and from `in_a_fresh_chunk`, so all 27 columns of the
+    /// window fit in one chunk column (~65 chunks, well within `max_edited_chunks`).
+    const FIXTURE_X: i32 = 200 * 16 + 8;
+    const FIXTURE_Z: i32 = 200 * 16 + 8;
+
+    /// Lays the search fixture (DESIGN, The fixture) through the desk before the measured rounds so
+    /// setup is not counted in `desk`'s figures. Returns `(hunter_kind, expected_places, expected_columns)`.
+    fn lay_spawn_fixture(server: &Server) -> (u8, u32, u32) {
+        let shared = support::shared();
+        let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter kind");
+        let habitus = shared.actors().habitus_table();
+        let habitus = habitus.of(hunter).expect("hunter habitus");
+        let reach = mork_core::movement::reach_columns(habitus);
+        let search = 2 * reach + 1;
+        #[allow(clippy::cast_possible_truncation)]
+        let tall = (habitus.height / mork_core::world::coords::VOXEL_METRES).ceil().max(1.0) as i32;
+        let table = shared.table();
+        let seed = support::server_content().world.terrain_seed;
+        let worldgen = shared.worldgen();
+        let mut voxels = Vec::new();
+        for cz in (FIXTURE_Z - reach)..=(FIXTURE_Z + reach) {
+            for cx in (FIXTURE_X - search - reach)..=(FIXTURE_X + search + reach) {
+                let seed_top =
+                    mork_core::world::worldgen::column_top(&worldgen, seed, cx, cz, |block| table.solid(block));
+                let mut y = mork_core::world::coords::MAX_Y - 1;
+                while y > seed_top {
+                    voxels.push(VoxelPos::new(cx, y, cz));
+                    y -= tall;
+                }
+            }
+        }
+        support::fill(server, &voxels, support::rock());
+        let expected_places = u32::try_from(2 * search + 1).expect("positive");
+        let expected_columns = u32::try_from((2 * (search + reach) + 1) * (2 * reach + 1)).expect("positive");
+        (hunter, expected_places, expected_columns)
+    }
+
+    /// The worst ticks the desk allows, `DESK_ROUNDS` times each: 24 fresh-chunk edits, 24 failing
+    /// spawns at the search fixture, and 12 failing spawns mixed with 12 fresh-chunk edits, made
+    /// together so that they share ticks (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is
+    /// measured).
+    fn desk(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
         let (rock, before) = (support::rock(), server.stats().busy_cpu);
         let at_once = support::desk_requests_per_tick();
         let at_once_i32 = i32::try_from(at_once).expect("a small cap");
+        let rounds = DESK_ROUNDS.unsigned_abs();
         for round in 0..DESK_ROUNDS {
             let voxels: Vec<_> = (0..at_once_i32).map(|n| in_a_fresh_chunk(round * at_once_i32 + n)).collect();
             support::fill(server, &voxels, rock);
         }
         let cpu = server.stats().busy_cpu.since(&before).total();
-        let per_edit = cpu / (DESK_ROUNDS.unsigned_abs() * at_once);
+        let per_edit = cpu / (rounds * at_once);
         report("desk.cpu_per_edit", per_edit.as_micros(), "us");
         report("desk.full_tick.cpu", (per_edit * at_once).as_micros(), "us");
+
+        // 24 failing spawns at the fixture.
+        let before_spawns = server.stats().busy_cpu;
+        let batch: Vec<usize> = (0..at_once as usize).collect();
+        for _ in 0..DESK_ROUNDS {
+            let replies = support::read_together(&batch, |_| server.spawn_mob(hunter, FIXTURE_X, FIXTURE_Z, 0.0));
+            for (i, reply) in replies.into_iter().enumerate() {
+                match reply {
+                    Err(mork_server::SpawnMobError::NoPlace(tally)) => {
+                        if i == 0 {
+                            assert_eq!(tally.places_tried, expected_places);
+                            assert_eq!(tally.columns_to_seed_top, expected_columns);
+                            assert!(tally.steps >= expected_columns * 100);
+                        }
+                    }
+                    other => panic!("expected fixture spawn to fail with NoPlace, got {other:?}"),
+                }
+            }
+        }
+        let cpu_spawns = server.stats().busy_cpu.since(&before_spawns).total();
+        let per_spawn = cpu_spawns / (rounds * at_once);
+        report("desk.cpu_per_failed_spawn", per_spawn.as_micros(), "us");
+        report("desk.spawn_fail.full_tick.cpu", (per_spawn * at_once).as_micros(), "us");
+
+        // 12 failing spawns together with 12 fresh-chunk edits.
+        let half = at_once / 2;
+        let half_i32 = i32::try_from(half).expect("half fits");
+        let base_chunk = DESK_ROUNDS * at_once_i32;
+        let before_mix = server.stats().busy_cpu;
+        for round in 0..DESK_ROUNDS {
+            let ops: Vec<Option<VoxelPos>> = (0..at_once)
+                .map(|n| {
+                    if n < half {
+                        None
+                    } else {
+                        let k = i32::try_from(n - half).expect("small");
+                        Some(in_a_fresh_chunk(base_chunk + round * half_i32 + k))
+                    }
+                })
+                .collect();
+            let results = support::read_together(&ops, |op| match op {
+                None => match server.spawn_mob(hunter, FIXTURE_X, FIXTURE_Z, 0.0) {
+                    Err(mork_server::SpawnMobError::NoPlace(tally)) => Some(tally),
+                    other => panic!("expected mix spawn to fail with NoPlace, got {other:?}"),
+                },
+                Some(at) => {
+                    server.edit(*at, rock).expect("mix edit allowed");
+                    None
+                }
+            });
+            let tally = results[0].expect("first mix item was a spawn");
+            assert_eq!(tally.places_tried, expected_places);
+            assert_eq!(tally.columns_to_seed_top, expected_columns);
+        }
+        let cpu_mix = server.stats().busy_cpu.since(&before_mix).total();
+        let per_mix = cpu_mix / (rounds * at_once);
+        report("desk.spawn_edit_mix.full_tick.cpu", (per_mix * at_once).as_micros(), "us");
     }
 
     /// The server's block, sized from its capacities, and what a seat and a character kept add to it.
@@ -1129,7 +1234,8 @@ fn players_limit() {
         .expect("MORK_TRIAL_PLAYERS names the rung's players")
         .parse()
         .expect("MORK_TRIAL_PLAYERS is a count");
-    let (server, mut seated, mut viewer, joined) = players_trial::seat(players);
+    let (server, mut seated, mut viewer, opened) = players_trial::seat(players);
+    let (joined, tail) = (opened.join.wall(), opened.meshing_tail.wall());
     let circle = players_trial::Circle::around(&mut viewer, &mut seated);
     let all = seated.len() + 1;
     let mut gathered = 0;
@@ -1188,8 +1294,8 @@ fn players_limit() {
     };
     println!(
         "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
-         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
-         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance held \
+         {joined} after its join began (meshing tail {tail}); window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
          busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",
@@ -1222,9 +1328,9 @@ mod players_trial {
     const SPAWN_SPACING_VOXELS: i32 = 2;
 
     /// A server with seats for `players`, all but the last seated and standing, and the last joined
-    /// among them with the client's view distance open: the server, the seated, the last, and how
-    /// long its view distance took to be drawn from the start of its join.
-    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, Wall) {
+    /// among them with the client's view distance open: the server, the seated, the last, and what
+    /// its opening timed (its join to every chunk held, and its meshing tail).
+    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, world::Opened) {
         assert!(
             (1..=MAX_PLAYERS).contains(&players),
             "MORK_TRIAL_PLAYERS is {players}, outside the seats a server holds, 1..={MAX_PLAYERS}"
@@ -1246,10 +1352,10 @@ mod players_trial {
             player.stepping();
         }
         let mut viewer = ScriptedClient::start(None);
-        let joined =
-            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance()).wall();
+        let opened =
+            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance());
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
-        (server, seated, viewer, joined)
+        (server, seated, viewer, opened)
     }
 
     /// The circle the seated walk, about the middle of where they were seated, which is reckoned
@@ -1901,4 +2007,44 @@ mod actors_pump {
             mean.as_micros()
         );
     }
+}
+
+/// A view of 10 chunks whose near part is 4 of them, with `resident` of the view held, `meshed` of
+/// it meshed and `near` of the near part meshed.
+fn opening_view(resident: u32, meshed: u32, near: u32) -> MorkWorldStats {
+    MorkWorldStats {
+        view_distance_chunks: 10,
+        view_distance_resident: resident,
+        view_distance_meshed: meshed,
+        near_chunks: 4,
+        near_meshed: near,
+        ..MorkWorldStats::default()
+    }
+}
+
+#[test]
+fn the_join_ends_at_held_though_the_near_part_is_not_meshed() {
+    let (mut opening, mut join) = (Opening::new(), Laps::start());
+    assert!(opening.step(&opening_view(1, 0, 0), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held"]);
+    assert!(opening.step(&opening_view(10, 2, 2), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "held"], "held ends the join with the near part unmeshed");
+    assert!(opening.step(&opening_view(10, 6, 4), &mut join).is_none());
+    let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
+    assert_eq!(join.step_names(), ["first_held", "held"], "the join takes no step after it ends");
+    assert_eq!(tail.step_names(), ["near_meshed", "meshed"], "a near part meshed after held is the tail's");
+    assert!(tail.continues(&join), "the tail starts where the join's last step ended");
+}
+
+#[test]
+fn the_join_reports_the_near_part_meshed_before_held_as_its_step() {
+    let (mut opening, mut join) = (Opening::new(), Laps::start());
+    assert!(opening.step(&opening_view(1, 0, 0), &mut join).is_none());
+    assert!(opening.step(&opening_view(5, 4, 4), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "near_meshed"]);
+    assert!(opening.step(&opening_view(10, 6, 4), &mut join).is_none());
+    assert_eq!(join.step_names(), ["first_held", "near_meshed", "held"]);
+    let tail = opening.step(&opening_view(10, 10, 4), &mut join).expect("every chunk is meshed");
+    assert_eq!(tail.step_names(), ["meshed"], "the near part is not reported twice");
+    assert!(tail.continues(&join), "the tail starts where the join's last step ended");
 }

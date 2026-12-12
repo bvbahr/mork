@@ -34,6 +34,8 @@ use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
 use mork_core::protocol::ActorWire;
+#[cfg(feature = "test-inputs")]
+use mork_core::protocol::MAX_ACTORS;
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
@@ -658,6 +660,23 @@ pub struct MorkCore {
     api: CoreApi,
 }
 
+#[cfg(feature = "test-inputs")]
+const EMPTY_WIRE: ActorWire = ActorWire {
+    id: 0,
+    incarnation: 0,
+    kind: 0,
+    state: mork_core::movement::ActorState {
+        position: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
+        velocity: [0.0; 3],
+        grounded: false,
+        yaw: 0,
+        pitch: 0,
+        mode: MorkMovementMode::Walk,
+    },
+    last_build: None,
+    wielded: 0,
+};
+
 /// The API thread's side of the core.
 pub struct CoreApi {
     shared: &'static Shared,
@@ -676,6 +695,9 @@ pub struct CoreApi {
     /// The tick of the actors frame being heard, which the player's state is as of once the
     /// frame's own actor has come too.
     frame_tick: u64,
+    /// The actors of the last frame received from the server, for scripted-client tests (zero heap).
+    #[cfg(feature = "test-inputs")]
+    last_frame_actors: ([ActorWire; MAX_ACTORS], usize, u64),
     /// The session's now, which the view's `clock_tick` shows, and the game time at the server's
     /// tick 0, from its welcome: with the content's day, the sky.
     clock: Clock,
@@ -833,6 +855,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
             frame_tick: 0,
+            #[cfg(feature = "test-inputs")]
+            last_frame_actors: ([EMPTY_WIRE; MAX_ACTORS], 0, 0),
             clock: Clock::default(),
             game_time_at_start_ms: 0,
             timings,
@@ -1298,6 +1322,12 @@ impl CoreApi {
         self.shared.ignore_ticks(ignore);
     }
 
+    /// The actors of the last frame received from the server, with its tick.
+    #[cfg(feature = "test-inputs")]
+    pub fn told_actors(&self) -> (u64, &[ActorWire]) {
+        (self.last_frame_actors.2, &self.last_frame_actors.0[..self.last_frame_actors.1])
+    }
+
     /// The version of the chunk the mesh drawn of it is of, if one is.
     pub fn mesh_version(&self, pos: ChunkPos) -> Option<u32> {
         self.replica.as_ref().filter(|replica| !replica.is_ending())?.mesh_version(pos)
@@ -1667,11 +1697,21 @@ impl CoreApi {
                 self.view.player.applied_tick = header.applied_tick;
                 self.view.player.refused_seq = header.refused_seq;
                 self.actors.on_frame(header, count);
+                #[cfg(feature = "test-inputs")]
+                {
+                    self.last_frame_actors.1 = 0;
+                    self.last_frame_actors.2 = header.tick;
+                }
                 if let Some(replica) = &mut self.replica {
                     replica.light_frame(count);
                 }
             }
             Event::Actor(wire) => {
+                #[cfg(feature = "test-inputs")]
+                if self.last_frame_actors.1 < MAX_ACTORS {
+                    self.last_frame_actors.0[self.last_frame_actors.1] = wire;
+                    self.last_frame_actors.1 += 1;
+                }
                 self.light_actor(&wire);
                 let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
                 if let Some(own) = self.actors.on_actor(&wire, own) {

@@ -334,3 +334,14 @@ UiRendered ui_render(const UiHostView *view, const MorkUiLook *look)
     }
     return pass.rendered;
 }
+
+void ui_render_focus(bool focused)
+{
+    ImGuiIO *io = igGetIO();
+    if (!focused) {
+        ImGuiIO_ClearEventsQueue(io);
+        ImGuiIO_ClearInputKeys(io);
+        ImGuiIO_ClearInputMouse(io);
+    }
+    ImGuiIO_AddFocusEvent(io, focused);
+}

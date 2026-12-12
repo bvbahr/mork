@@ -204,9 +204,10 @@ static void push_devtools(lua_State *L, const UiDevtools *devtools)
     lua_createtable(L, (int)devtools->tool_count, 0);
     for (uint32_t i = 0; i < devtools->tool_count; i++) {
         const UiTool *tool = &devtools->tools[i];
-        lua_createtable(L, 0, 5);
+        lua_createtable(L, 0, 6);
         set_string(L, "id", tool->id);
         set_string(L, "words", tool->words);
+        set_string(L, "key", tool->key);
         set_boolean(L, "on", tool->on);
         set_boolean(L, "usable", tool->admission == MorkModeAdmission_Admitted);
         if (tool->admission != MorkModeAdmission_Admitted) {
