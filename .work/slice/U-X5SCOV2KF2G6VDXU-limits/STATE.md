@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -29,9 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-Awaiting the owner's ruling on the actors' frame limit (sheet drive-calls/actors-limit.ask.json).
-
-The actors' settle-runs are done (Evidence): the frame limit stays unsettled by the trial's rule; the GPU share is recorded at 256, the view stays at 128 m, the server sized for 8 with 16 the highest players rung measured to hold. Then, in order: the shelf-store change (dert-shelf: both stores through dert shelf, the variable only an override; promote B-MXZFW26YZ7RGIIEP to a task under this slice), the bundle and results archives deleted from the file host, and the slice's finalize with its Harvest.
+Investigate actors-pump's spikes over 3 ms at 192 and 256 actors (owner: pump-first; B-Y2USTBOURUFGQ3NX), then rerun the 192 and 256 rungs; 128 stands as the reference count meanwhile (a reference, not a hard limit). Then the shelf-store change, the archive deletion and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -121,3 +118,4 @@ The actors' settle-runs are done (Evidence): the frame limit stays unsettled by 
 - 2026-12-12 owner (2026-12-12, limits-set sheet): view = keep-128: 128 m stays the reference machine's view, a stronger machine may see farther as D-CBCY4M2MH23FPM7A's memory clause permits; 160 m is not aimed for yet
 - 2026-12-12 owner (2026-12-12, limits-set sheet): players = keep-8: the server stays sized for 8; 16 is recorded as the highest rung measured to hold, bound by the steady send rate on both machines (the 256 kbit/s budget is a placeholder, B-2A7BOWBMRMBGMAOP)
 - 2026-12-12 owner (2026-12-12, limits-set sheet): shelf-store = dert-shelf: the scenarios store and the size trend both find their store through dert shelf, each in its folder, the variable (MORK_SCENARIOS_STORE, MORK_SIZES_STORE) only an override, both failing with the reason when neither names one; the daily scenarios timer keeps setting its variable (B-MXZFW26YZ7RGIIEP)
+- 2026-12-12 owner (2026-12-12, actors-limit): pump-first — 128 for now, investigate actors-pump's spikes (B-Y2USTBOURUFGQ3NX), then rerun 192 and 256; the count is a reference, not a hard limit

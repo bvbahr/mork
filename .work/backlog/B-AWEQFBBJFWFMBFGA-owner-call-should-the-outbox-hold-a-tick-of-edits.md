@@ -13,3 +13,4 @@ The roof's laying desk takes twice the base desk's requests per tick. Under host
   (L-WSVEY3N6VL7LSZIF).
 - Review 44, finding 2: the premise corrected.
 - On the owner sheet drive-calls/review-44.ask.json (question outbox-room).
+- owner (2026-12-12, review-44 outbox-room): keep — 64 with counted drops and digest repair (D-NQZOY45L24TQMRQ7); reopen only with repair-traffic figures.

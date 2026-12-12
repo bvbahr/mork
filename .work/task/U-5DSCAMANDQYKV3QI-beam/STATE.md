@@ -1,7 +1,6 @@
 ---
 phase: execute
 parent: U-UPRHFJO5K7EPJW3G
-awaiting: owner
 owner:
   - BR
   - claude
@@ -38,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet: find-the-cost), on the reference machine, counterbalanced as in the first runs: (1) in one session, terrain with the walk compiled in and compiled out, no beam drawn, to settle whether the walk's code costs about 0.5 ms every frame; (2) a leaner walk: fewer values live at once, and a finer middle level so the steps beside surfaces cross 2-voxel blocks. Keep one way of drawing every beam, equal to the sim's, with none drawn through a wall; no own-eyes unwalked beam. Then decide with the numbers: close the gap, or return to the owner with them. Until then the flashlight stays out of the base content and the spawn kit. After: the cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
+One bounded measurement round (owner: measure-first): the most-beams case, a watched beam reaching coarse terrain, the own-beam A/B under an acceptance rule fixed beforehand, whole-GPU p99 beside terrain. Answer the owner's question: what moving coarse terrain nearer would cost and gain.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -152,3 +151,4 @@ One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet:
 - 2026-12-11 merged to main (branch CI 48872131371 on task/beam-sync; check and the suite at the merge, 93 s of 151); held for the owner's call on drive-calls/2026-12-11-beam-measured
 - 2026-12-12 owner (2026-12-12, beam-measured sheet): How do we close the beam's last 0.5 to 0.75 ms? = find-the-cost: one bounded round of probes on the walk, then decide; the walk keeps one way of drawing every beam, equal to the sim's, and no beam is drawn through a wall
 - 2026-12-12 coder started on task/beam-probes: walk compiled out, leaner walk
+- 2026-12-12 owner (2026-12-12, beam-share): measure-first, asking whether coarse terrain can move nearer

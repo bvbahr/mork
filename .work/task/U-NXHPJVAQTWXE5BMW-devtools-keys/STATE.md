@@ -36,7 +36,7 @@ Out:
 - AGENTS.md, Adding a test: test module behaviour without a server first, extend existing scenarios (`window-ui.sh`), add no new server.
 
 ## Next
-Awaiting the owner: the keys' look and feel in play, and review 44's call on tool keys sharing play keys (drive-calls/review-44.ask.json, tool-key-overlap; amend D-UHPSJ722ZYLIDYK3 or forbid). Main d5d52d5a is on the demo server (port 7777); the shots are on the shelf in devtools-keys/. When the owner answers, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.
+Awaiting the owner: the keys' look and feel in play. Main d5d52d5a is on the demo server (port 7777); the shots are on the shelf in devtools-keys/. Before finalize: one reserved-key list (other tools' keys, the panel's, the debug text's, the profile's, Escape) and code comments that follow D-UHPSJ722ZYLIDYK3 as amended (owner: amend). When the owner has judged the feel, harvest: the keys checked against F3 and F9; the decision on inert stale lists; the backlog item on serializing flight toggles.
 
 ## Evidence
 - Content and load checks (criterion 1): `content/local/client.libsonnet` binds flight to `"F"`; `core/src/content/client.rs` validates each tool's `key` (known key name, unique among tools, not `controls.devtools_key`/`debug_text_key`/`profile_key`, not Escape; walk and kit overlaps allowed), tested by `each_devtool_has_its_own_key_neither_the_devtools_key_nor_escape_and_may_overlap_play` and `the_devtools_are_a_bounded_list_of_tools_each_named_once_in_words_a_player_reads`; `capi/src/settings.rs` exposes `key_name` and `key_code` on `MorkDevtool`.
@@ -72,3 +72,4 @@ Awaiting the owner: the keys' look and feel in play, and review 44's call on too
 - 2026-12-12 verify4 fixes: the walk ignores OS key repeats so a tool key held across Escape starts no walking (`walk_key_event`); accepted tool presses queue in order (8 deep) and a rendered action no longer discards a pending one (`devtools_keys_arbitrate`); unit-test checks for both
 - 2026-12-12 verify5 Should fixes: leaving the world clears the press queue at observation; an Escape key repeat is taken without freeing the pointer (`mouse_key_down`); unit-test checks for both; the toggle-twice finding went to the Harvest as a backlog item
 - 2026-12-12 verify 6 (astra): both verify-5 fixes hold, no Must; merge
+- 2026-12-12 owner (2026-12-12, review-44 tool-key-overlap): amend — a tool key may share a walk or kit key; D-UHPSJ722ZYLIDYK3 amended on main
