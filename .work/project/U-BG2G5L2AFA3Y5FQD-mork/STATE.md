@@ -431,3 +431,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: merged task/zombie-hunt (6d4421be; counted merge 1 of 3); devtools-keys on its second fix; fog-soften narrowed, in review; beam probes and ts-tracer started
 - 2026-12-12 drive: merged and closed task/fog-soften (21ac8772; counted merge 2 of 3); join-split started; zombie-hunt's base-content fix queued
 - 2026-12-12 drive: join-split merged locally (ac8e500d), pushed only after CI on merge/join-split since the merged suite hit three load flakes; roof flake promoted to task/roof-refetch U-5LWE6ADEWBVUADWS (Sonnet worker); devtools-keys verify 5 sent two Shoulds back; step-ease sheet marked applied; beam probe run 4 failed on a deploy usage error, the rest run on
+- 2026-12-12 drive: task/join-split merged (ac8e500d), CI 48924876647; merge 3 of 3 since the review at d1c05e30; overarching review 43 is due. ts-tracer closed on slice/ts-content, ts-port started
