@@ -3042,7 +3042,8 @@ mod tests {
         // A side in the open air ahead of the beam, in its cone, on the plane between two voxels.
         let eye_voxel = [walker.eye.x, walker.eye.y, walker.eye.z].map(|at| f64::from(at) + 0.5);
         let at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5];
-        let level = beam.light_at(at.map(|metre| metre as f32), |_| false);
+        #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
+        let level = beam.light_at(at.map(|voxels| voxels as f32), |_| false);
         assert!(level > 0, "the point is in the cone, in the open air");
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);

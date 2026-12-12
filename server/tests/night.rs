@@ -300,7 +300,7 @@ fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, 
         let mut beams = client.beams();
         client.frames_until(Duration::from_millis(5), FRAMES_WITHIN, |client| {
             beams = client.beams();
-            beams.live.count_ones() == 1 && beams.beams[beams.live.trailing_zeros() as usize].actor == ids[1]
+            beams.live.is_power_of_two() && beams.beams[beams.live.trailing_zeros() as usize].actor == ids[1]
         });
         let at = beams.live.trailing_zeros() as usize;
         let beam = beams.beams[at];
@@ -308,6 +308,7 @@ fn the_flashlight_wielded_is_seen_by_every_client(watcher: &mut ScriptedClient, 
         assert_eq!(beam.level, u32::from(light.level), "{name}");
         assert_eq!(beam.colour, light.colour.map(|channel| f32::from(channel) / 255.0), "{name}");
         assert_eq!((beam.cos_half_angle, beam.range), (expected.cos_half_angle, expected.range), "{name}");
+        #[allow(clippy::cast_possible_truncation)] // a voxel of the beam's chunk
         let eye = [0, 1, 2].map(|axis| beam.frame[axis] * 16 + beam.eye[axis].floor() as i32);
         assert_eq!(eye, [eye_x, eye_y, eye_z], "{name}: from the carrier's eye");
         assert!(
