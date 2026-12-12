@@ -438,6 +438,14 @@ mod tests {
         for part in Part::ALL {
             assert!(!plan.scenario(part).is_empty(), "{}", part.name());
         }
+        // An omitted run could leave the judge reading an old log. The order matters too: only
+        // the first drawn part wakes a cold GPU.
+        let script = include_str!("../../../../scripts/scenarios.sh");
+        let order = Part::ALL.map(Part::name).join(" ");
+        let all = format!("all) run=scenarios parts=\"{order}\" ;;");
+        assert!(script.lines().any(|line| line.trim() == all), "scenarios.sh needs {all}");
+        let world = format!("world) run=scenario-world parts={} ;;", Part::World.name());
+        assert!(script.lines().any(|line| line.trim() == world), "scenarios.sh needs {world}");
         // The budgets' decision sets them; the edit drawn within frames is a bound the release build
         // keeps, which the build profiles' decision says the measured world holds.
         for budget in &plan.budgets {
