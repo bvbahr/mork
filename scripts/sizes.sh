@@ -18,7 +18,7 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/shelf.sh"
 
 usage="usage: sizes.sh [bundle <archive> | results <archive>]
-Store: sizes/ on the project's dert shelf, or set MORK_SIZES_STORE to override it."
+Store: sizes/ on the project's dert shelf, or set MORK_SIZES_STORE to an existing directory."
 case $# in
     0) kind=bundle archive="" ;;
     2) kind=$1 archive=$2 ;;
@@ -53,6 +53,7 @@ mkdir -p "$out"
 unpacked=$(mktemp -d "$out/sizes.XXXXXX")
 remove_on_exit "$unpacked"
 tar -C "$unpacked" -xzf "$archive"
+shelf_prepare "$store" MORK_SIZES_STORE
 harness sizes record "$kind" "$archive" "$unpacked" "$store"
 merged="sizes.jsonl merge=union"
 grep -qxF "$merged" "$store/.gitattributes" 2> /dev/null || echo "$merged" >> "$store/.gitattributes"

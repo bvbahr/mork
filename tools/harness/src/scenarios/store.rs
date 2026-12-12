@@ -359,10 +359,19 @@ fn record_at(
     Ok(())
 }
 
+/// Create only the child: a missing store must not be silently recreated.
+fn ensure_child(folder: &Path) -> Done {
+    match fs::create_dir(folder) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && folder.is_dir() => Ok(()),
+        Err(error) => Err(fail(format!("{} cannot be made: {error}", folder.display()))),
+    }
+}
+
 /// A new entry's folder, named `stem`, with a count after it when another entry was recorded in the
 /// same second, as an entry is never written over; its id and its path.
 fn new_folder(store: &Path, stem: &str) -> Result<(String, PathBuf), Exit> {
-    fs::create_dir_all(store.join(RUNS))?;
+    ensure_child(&store.join(RUNS))?;
     let mut count = 1;
     loop {
         let id = if count == 1 { stem.to_owned() } else { format!("{stem}-{count}") };
@@ -383,7 +392,7 @@ pub fn pin(store: &Path, id: &str, out: &mut dyn Write) -> Done {
     if entry.verdict != PASSED {
         return Err(fail(format!("{id} is {}, and only a run within every budget anchors", entry.verdict)));
     }
-    fs::create_dir_all(store.join(ANCHORS))?;
+    ensure_child(&store.join(ANCHORS))?;
     fs::write(store.join(ANCHORS).join(anchor_key(&entry.run, &entry.machine)), format!("{id}\n"))?;
     Ok(writeln!(out, "{id} anchors {} on {}", entry.run, entry.machine)?)
 }
@@ -890,6 +899,8 @@ mod tests {
     fn a_run_is_recorded_once_with_its_verdict_logs_and_kind() {
         let work = work("store-record");
         let store = work.join("store");
+        assert!(new_folder(&store, "missing").is_err());
+        fs::create_dir(&store).unwrap();
         let id = recorded(&store, &logs(&work, 0, Some(500), "c1"), Kind::Main, None, 0).unwrap();
         assert_eq!(id, "20261211T000000Z-scenario-world");
         let entry = Entry::load(&store.join(RUNS).join(&id)).unwrap();
@@ -923,6 +934,7 @@ mod tests {
     fn a_flagged_run_is_confirmed_against_the_references_it_was_compared_with() {
         let work = work("store-compare");
         let store = work.join("store");
+        fs::create_dir(&store).unwrap();
         let plan = plan();
         let compare = |id: &str| {
             let all = entries(&store).unwrap();
@@ -992,6 +1004,7 @@ mod tests {
     fn a_confirmation_that_comes_back_void_or_broken_holds_the_store_for_a_look() {
         let work = work("store-confirm-void");
         let store = work.join("store");
+        fs::create_dir(&store).unwrap();
         let anchors = Anchors::new();
         let flagged = recorded(&store, &logs(&work, 0, Some(500), "c1"), Kind::Main, None, 0).unwrap();
         let flags =
@@ -1019,6 +1032,7 @@ mod tests {
     fn a_breach_compared_before_any_anchor_is_confirmed_once_one_is_pinned() {
         let work = work("store-breach-unanchored");
         let store = work.join("store");
+        fs::create_dir(&store).unwrap();
         let anchor = recorded(&store, &logs(&work, 0, Some(500), "c0"), Kind::Main, None, 0).unwrap();
         let breach = recorded(&store, &logs(&work, 1, Some(9000), "c1"), Kind::Main, None, 60).unwrap();
         let unreferenced = json!({ "flags": [], "references": { "baseline": [], "anchor": null } });

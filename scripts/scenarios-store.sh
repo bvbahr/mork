@@ -24,7 +24,7 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/shelf.sh"
 
 usage="usage: scenarios-store.sh <record <deploy logs folder> | compare <id> | pin <id>>
-Store: scenarios/ on the project's dert shelf, or set MORK_SCENARIOS_STORE to override it."
+Store: scenarios/ on the project's dert shelf, or set MORK_SCENARIOS_STORE to an existing directory."
 [ $# -eq 2 ] || { echo "$usage" >&2; exit 2; }
 store=$(shelf_store scenarios MORK_SCENARIOS_STORE)
 
@@ -39,7 +39,7 @@ case $1 in
             echo "scenarios-store: $logs passed unjudged, as the run measures nothing there, so it is not kept"
             exit 0
         fi
-        mkdir -p -- "$store"
+        shelf_prepare "$store" MORK_SCENARIOS_STORE
         id=$(harness scenarios record "$logs" "$store" "${MORK_SCENARIOS_KIND:-branch}" \
             ${MORK_SCENARIOS_CONFIRMS:+"$MORK_SCENARIOS_CONFIRMS"})
         compared=0

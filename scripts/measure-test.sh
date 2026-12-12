@@ -363,11 +363,16 @@ done
 # Both stores use the project's shelf unless overridden. Shadow dert for the whole block, even
 # when the host sets overrides. A missing run shows which folder pin looked in without writing it.
 shelf=$work/shelf
-mkdir -p "$work/shelf-bin"
-printf '%s\n' '#!/usr/bin/env bash' '[ "$*" = shelf ] || exit 1' "echo \"\$TEST_SHELF\"" > "$work/shelf-bin/dert"
+mkdir -p "$work/shelf-bin" "$shelf" "$work/override" "$work/no-dert"
+for tool in bash dirname sha256sum cut; do
+    ln -s "$(command -v "$tool")" "$work/no-dert/$tool"
+done
+# A nonzero exit must invalidate even an otherwise usable answer.
+printf '%s\n' '#!/usr/bin/env bash' '[ "$*" = shelf ] || exit 1' "echo \"\$TEST_SHELF\"" "exit \"\$TEST_DERT_STATUS\"" \
+    > "$work/shelf-bin/dert"
 chmod +x "$work/shelf-bin/dert"
 saved_path=$PATH
-export PATH="$work/shelf-bin:$PATH" TEST_SHELF=$shelf
+export PATH="$work/shelf-bin:$PATH" TEST_SHELF=$shelf TEST_DERT_STATUS=0
 unset MORK_SCENARIOS_STORE MORK_SIZES_STORE
 store_refusal() {
     local reason=$1
@@ -381,10 +386,6 @@ store_refusal() {
 store_refusal "$shelf/scenarios/runs/missing/" "$here/scripts/scenarios-store.sh" pin missing
 MORK_SCENARIOS_STORE=$work/override store_refusal "$work/override/runs/missing/" \
     "$here/scripts/scenarios-store.sh" pin missing
-TEST_SHELF='' store_refusal 'dert shelf did not name a shelf and MORK_SCENARIOS_STORE names no store' \
-    "$here/scripts/scenarios-store.sh" pin missing
-TEST_SHELF='' store_refusal 'dert shelf did not name a shelf and MORK_SIZES_STORE names no store' \
-    "$here/scripts/sizes.sh" results missing
 
 # The size trend records a bundle archive and a results archive once each, keyed to the commit their
 # provenance names, in a store on a shelf of the test's own, a git repository with no origin: each
@@ -406,6 +407,28 @@ tar -C "$made" -czf "$made/mork-bundle-sizes-test.tar.gz" mork-bundle-sizes-test
 cp "$made/mork-bundle-sizes-test/provenance" "$made/results/"
 echo shot > "$made/results/trials/view/shot.png"
 tar -C "$made/results" -czf "$made/trials-test-sizes-test.tar.gz" provenance trials
+# A lookup failure must stop both writers before they create even a folder. Give each a
+# separate empty shelf and keep the missing override inside it so either write is visible.
+refuse_lookup() {
+    local variable=$1 empty=$work/empty-$1 reason="dert shelf did not name a shelf and $1 names no store"
+    shift
+    mkdir "$empty"
+    store_refusal "$reason" env PATH="$work/no-dert" "$@"
+    store_refusal "$reason" env TEST_SHELF='' "$@"
+    store_refusal "$reason" env TEST_SHELF="$empty" TEST_DERT_STATUS=1 "$@"
+    store_refusal "$variable is empty" env TEST_SHELF="$empty" "$variable=" "$@"
+    store_refusal "$variable is not an existing directory: $empty/missing" \
+        env TEST_SHELF="$empty" "$variable=$empty/missing" "$@"
+    if ! rmdir "$empty"; then
+        echo "measure-test: a refused lookup for $variable wrote into $empty" >&2
+        failed=1
+    fi
+}
+mkdir "$work/store-logs"
+echo 1 > "$work/store-logs/status"
+refuse_lookup MORK_SCENARIOS_STORE "$here/scripts/scenarios-store.sh" record "$work/store-logs"
+refuse_lookup MORK_SIZES_STORE "$here/scripts/sizes.sh" results "$made/trials-test-sizes-test.tar.gz"
+
 # recorded <recorded|already> <bundle|results> <archive>
 recorded() {
     status=0
@@ -418,6 +441,8 @@ recorded() {
         || { echo "measure-test: $3 was not $1 (exit $status):" >&2; cat "$work/out" >&2; failed=1; }
 }
 recorded recorded bundle "$made/mork-bundle-sizes-test.tar.gz"
+[[ $(stat -c %A "$shelf/sizes") == ?????w* ]] \
+    || { echo "measure-test: the shelf's sizes folder lacks group write" >&2; failed=1; }
 recorded already bundle "$made/mork-bundle-sizes-test.tar.gz"
 recorded recorded results "$made/trials-test-sizes-test.tar.gz"
 recorded already results "$made/trials-test-sizes-test.tar.gz"
@@ -448,7 +473,7 @@ if MORK_SIZES_STORE=$work/refused-shelf/sizes "$here/scripts/sizes.sh" results "
     failed=1
 fi
 PATH=$saved_path
-unset TEST_SHELF
+unset TEST_SHELF TEST_DERT_STATUS
 
 # A drawing measurement with no display and no software run asked for is refused (display_needed),
 # exit 2, before it stamps or starts anything: the shot, which play.sh takes, among them.

@@ -7,13 +7,30 @@
 # directory. Never append a folder to an empty answer: that would name a store under /.
 shelf_store() {
     local folder=$1 variable=$2 shelf
-    if [ -n "${!variable:-}" ]; then
+    if [[ -v $variable ]]; then
+        if [ -z "${!variable}" ]; then
+            echo "$folder: $variable is empty" >&2
+            return 1
+        fi
+        if [ ! -d "${!variable}" ]; then
+            echo "$folder: $variable is not an existing directory: ${!variable}" >&2
+            return 1
+        fi
         printf '%s\n' "${!variable}"
-    elif shelf=$(cd "$here" && dert shelf) && [ -n "$shelf" ]; then
+    elif shelf=$(cd "$here" && dert shelf) && [ -d "$shelf" ]; then
         printf '%s/%s\n' "$shelf" "$folder"
     else
         echo "$folder: dert shelf did not name a shelf and $variable names no store" >&2
         return 1
+    fi
+}
+
+# shelf_prepare <store> <override variable>: only a first write on the shared shelf makes a
+# store. Never recreate an override, even if it disappeared since lookup.
+shelf_prepare() {
+    if [[ ! -v $2 && ! -d $1 ]]; then
+        mkdir -- "$1"
+        chmod g+w -- "$1"
     fi
 }
 

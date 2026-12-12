@@ -36,12 +36,12 @@ Options: (a) both through `dert shelf`, each in its folder, the variable only an
 
 
 ## Next
-All three criteria hold. Lead: CI, review and integration; include the measurement glue step in the counted suite run (AGENTS.md, Adding a test 5).
+Lead: verify the review fixes, run CI and integrate; include the measurement glue step in the counted suite run (AGENTS.md, Adding a test 5).
 
 ## Evidence
 1. `scripts/shelf.sh#shelf_store` resolves the override first, else `dert shelf` from this checkout. `scripts/measure-test.sh` shadows dert on PATH: pin looks under `scenarios/`, archives land under `sizes/`, and each override selects a different store.
-2. With no override and an empty shelf answer both callers fail naming dert and their variable. `scripts/scenarios-daily.sh` still requires `MORK_SCENARIOS_STORE` before starting and passes it through to deploy; only its comment changed.
-3. [Check and measurement glue log](http://10.11.1.21:8765/_/s/qlnfrjg2sl): `env -u MORK_OUT mise run check` passed all stages in 18 of 60 s; `scripts/measure-test.sh` passed with the checkout's dev harness.
+2. `scripts/measure-test.sh#refuse_lookup` checks that both writers fail without writing when dert is missing, refuses or returns nothing, or an override is empty or names a missing directory. The harness tests also check that neither writer creates a missing store. `scripts/scenarios-daily.sh` still requires `MORK_SCENARIOS_STORE` before starting and passes it through to deploy; only its comment changed.
+3. [Review fixes: check and test results](http://10.11.1.21:8765/_/s/ue6527nad4): `env -u MORK_OUT mise run check` passed all stages alone in 18 of 60 s; `cargo test -p mork-harness` passed 122 tests and `scripts/measure-test.sh` passed with the checkout's dev harness.
 
 ## Harvest
 - [ ] decision: the owner's limits-set ruling above replaces config-only lookup for scenarios; the timer still requires the override because its PATH need not include dert.
@@ -51,3 +51,4 @@ All three criteria hold. Lead: CI, review and integration; include the measureme
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 phase execute → finalize: shared lookup, both callers tested, check passed.
+- 2026-12-12 review: reject invalid overrides without falling back; only a first write on the default shelf may make a store. Both callers and writers tested.
