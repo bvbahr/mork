@@ -49,6 +49,7 @@ Independent review and integration by the lead; no server ledger changes.
 ### Verification
 - 75a82991: [local check and suite excerpts](http://10.11.1.21:8765/_/s/si3cnmhksk). `mise run check` passed, then `mise run test` passed (956 Rust tests; Linux and ASan client, unit and UI steps). Time unjudged on the build host.
 - [CI 49027238136](https://github.com/bvbahr/mork/actions/runs/49027238136) passed on 75a82991: linux (including check, test and scenarios), windows and windows-run.
+- On main merged in (cone fix): mise run test 964 passed, 11 skipped. CI 49030455514 at fcc08372 failed only on main's known cone test, fixed on main since.
 
 ## Harvest
 - perf: checks are at allocation, capture and reporting boundaries; no per-element checks in bounded draw/upload loops. No performance claim, new measured run or known performance gap.
