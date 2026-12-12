@@ -169,9 +169,9 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    # Allow for building the core tests and compiling content on top of the previous warm bound
-    # (2× 4.1 min on 2026-12-08; a cold run took 3.1 min).
-    timeout-minutes: 14
+    # The warm bound binds: 2× 4m22s with the core tests and content (48988989370), plus
+    # a minute of margin. Before those additions a cold run took 3.1 min.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -199,8 +199,8 @@ jobs:
   windows-run:
     needs: windows
     runs-on: windows-latest
-    # No build or cache here. Allow for the artifact download and guard a hung visit.
-    timeout-minutes: 5
+    # No cache here (6 s, 48988989370). Allow for a slow download and guard a hung visit.
+    timeout-minutes: 2
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

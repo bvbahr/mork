@@ -37,10 +37,11 @@ CI's windows job only cross-builds. A Windows runner that starts the server and 
 
 
 ## Next
-Verify the branch dispatch and local check.
+Check the final dispatch after sizing the job timeouts from the first run; hand off for review.
 
 ## Evidence
-- jactionlint and ShellCheck on the changed scripts passed.
+- `env -u MORK_OUT mise run check` passed (34 s of 60).
+- [48988989370](https://github.com/bvbahr/mork/actions/runs/48988989370), fff13dea: windows 4m22s with both caches restored; windows-run 6s. Four tests passed (the worldgen pin and all three folder tests). The client logged `joined:` and `visit-result OK`, the server counted one started, one clean, none declined or lost, and the player key was nonempty under the non-ASCII APPDATA. Linux passed check and failed only the unchanged crowd target (42.9 s vs 42.0 s).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -57,3 +58,4 @@ Verify the branch dispatch and local check.
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 Sized the hang guards from the first dispatch; no suite targets changed.
