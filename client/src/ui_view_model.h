@@ -34,11 +34,12 @@ typedef enum : uint8_t {
 constexpr int UI_STAGES = UI_STAGE_NOT_STARTED + 1;
 constexpr int UI_ADDRESS_BYTES = 64;
 
-/* A tool of the devtools panel: content's id and words for it, whether the mode it drives is the
-   player's now, and whether the server admits that mode for the player, or why not. */
+/* A tool of the devtools panel: content's id, words and key for it, whether the mode it drives is
+   the player's now, and whether the server admits that mode for the player, or why not. */
 typedef struct UiTool {
     char id[MORK_DEVTOOL_ID_BYTES];
     char words[MORK_TEXT_BYTES];
+    char key[MORK_KEY_NAME_BYTES];
     bool on;
     MorkModeAdmission admission;
 } UiTool;

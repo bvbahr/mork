@@ -546,7 +546,16 @@ pub struct DevtoolContent {
     pub id: String,
     /// What the panel calls it.
     pub words: String,
+    /// The key that toggles the tool while the panel is open, by name (`key_code`).
+    pub key: String,
     pub mechanism: DevtoolMechanism,
+}
+
+impl DevtoolContent {
+    /// The code of the key that toggles the tool while the panel is open.
+    pub fn key_code(&self) -> u32 {
+        key_code(&self.key).expect("the content check named only keys")
+    }
 }
 
 /// The devtools panel: whether its key opens it, and the tools it lists, in its order. Showing the
@@ -559,8 +568,16 @@ pub struct DevtoolsContent {
 }
 
 impl DevtoolsContent {
-    fn validate(&self) -> Result<(), String> {
+    fn validate(&self, controls: &ControlsContent) -> Result<(), String> {
         between("the tools of devtools.tools", self.tools.len(), 0, MAX_DEVTOOLS)?;
+        // Keys the client takes before or alongside the open panel: a tool bound to one would never
+        // be reached, or would fight the key that opens and closes the panel. Play's keys (the
+        // walk, the kit) may overlap, as a tool's key is live only while the panel holds the input.
+        let taken = [
+            ("controls.devtools_key", &controls.devtools_key),
+            ("controls.debug_text_key", &controls.debug_text_key),
+            ("controls.profile_key", &controls.profile_key),
+        ];
         for (at, tool) in self.tools.iter().enumerate() {
             let id = &tool.id;
             let id_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
@@ -574,6 +591,15 @@ impl DevtoolsContent {
                 return Err(format!("devtools.tools[{at}].id {id:?} is devtools.tools[{earlier}]'s already"));
             }
             validate_player_text(&format!("devtools.tools[{at}].words"), &tool.words)?;
+            if key_code(&tool.key).is_none() {
+                return Err(format!("devtools.tools[{at}].key {:?} is no key: a key is {KEY_NAMES}", tool.key));
+            }
+            if let Some((control, _)) = taken.iter().find(|(_, name)| **name == tool.key) {
+                return Err(format!("devtools.tools[{at}].key {:?} is {control}'s already", tool.key));
+            }
+            if let Some(earlier) = self.tools[..at].iter().position(|earlier| earlier.key == tool.key) {
+                return Err(format!("devtools.tools[{at}].key {:?} is devtools.tools[{earlier}]'s already", tool.key));
+            }
         }
         Ok(())
     }
@@ -653,7 +679,7 @@ impl Content for ClientContent {
         )?;
         validate_entry_key("controls.place_block", &self.controls.place_block)?;
         self.controls.validate_keys()?;
-        self.devtools.validate()?;
+        self.devtools.validate(&self.controls)?;
         if let Some(kind) = &self.world.actor_kind {
             validate_entry_key("world.actor_kind", kind)?;
         }
@@ -878,37 +904,89 @@ mod tests {
     #[test]
     fn the_devtools_are_a_bounded_list_of_tools_each_named_once_in_words_a_player_reads() {
         let base = ClientContent::load(&base()).expect("the base client content loads");
-        let flight = DevtoolContent { id: "flight".into(), words: "Flight".into(), mechanism: DevtoolMechanism::Fly };
+        let flight = DevtoolContent {
+            id: "flight".into(),
+            words: "Flight".into(),
+            key: "F".into(),
+            mechanism: DevtoolMechanism::Fly,
+        };
         assert!(base.devtools.enabled, "on until BETA");
         assert_eq!(base.devtools.tools, std::slice::from_ref(&flight), "the base's flight, in its words");
         let listed = |tools: Vec<DevtoolContent>| {
             ClientContent { devtools: DevtoolsContent { tools, ..base.devtools.clone() }, ..base.clone() }.validate()
         };
-        let named = |id: &str| DevtoolContent { id: id.to_owned(), ..flight.clone() };
+        let keyed = |id: &str, key: &str| DevtoolContent { id: id.to_owned(), key: key.to_owned(), ..flight.clone() };
         assert_eq!(listed(vec![]), Ok(()), "a panel may list nothing");
-        assert_eq!(listed(vec![named("a"), named("b_2")]), Ok(()), "two tools may drive one mechanism");
-        let ids = (0..MAX_DEVTOOLS).map(|at| named(&format!("t{at}")));
+        assert_eq!(listed(vec![keyed("a", "A"), keyed("b_2", "B")]), Ok(()), "two tools may drive one mechanism");
+        let tool_at = |at: usize| {
+            let letter = char::from(b'A' + u8::try_from(at).expect("at most 16"));
+            keyed(&format!("t{at}"), &letter.to_string())
+        };
+        let ids = (0..MAX_DEVTOOLS).map(tool_at);
         assert_eq!(listed(ids.clone().collect()), Ok(()));
         assert_eq!(
-            listed(ids.chain([named("past")]).collect()),
+            listed(ids.chain([keyed("past", "Z")]).collect()),
             Err(format!("the tools of devtools.tools 17 is outside 0..={MAX_DEVTOOLS}"))
         );
         assert_eq!(
-            listed(vec![named("a"), named("a")]),
+            listed(vec![keyed("a", "A"), keyed("a", "B")]),
             Err("devtools.tools[1].id \"a\" is devtools.tools[0]'s already".into())
         );
         for id in ["", "Flight", "fly-through", "fly through", &"a".repeat(MORK_DEVTOOL_ID_BYTES)] {
             assert!(
-                listed(vec![named(id)]).is_err_and(|why| why.starts_with("devtools.tools[0].id")),
+                listed(vec![keyed(id, "F")]).is_err_and(|why| why.starts_with("devtools.tools[0].id")),
                 "{id:?} is no tool id"
             );
         }
-        assert!(listed(vec![named(&"a".repeat(MORK_DEVTOOL_ID_BYTES - 1))]).is_ok());
+        assert!(listed(vec![keyed(&"a".repeat(MORK_DEVTOOL_ID_BYTES - 1), "F")]).is_ok());
         let worded = |words: &str| listed(vec![DevtoolContent { words: words.to_owned(), ..flight.clone() }]);
         assert!(worded("Vol libre").is_ok());
         assert!(worded("").is_err() && worded("Fl\night").is_err());
-        let unknown = r#"{"id": "dig", "words": "Dig", "mechanism": "dig"}"#;
+        let unknown = r#"{"id": "dig", "words": "Dig", "key": "G", "mechanism": "dig"}"#;
         assert!(serde_json::from_str::<DevtoolContent>(unknown).is_err(), "a mechanism the engine lacks is refused");
+    }
+
+    #[test]
+    fn each_devtool_has_its_own_key_neither_the_devtools_key_nor_escape_and_may_overlap_play() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        assert!(!base.devtools.tools.is_empty(), "the base set lists its tools");
+        assert_eq!(base.devtools.tools[0].key_code(), u32::from(b'F'), "flight is bound to F in the base set");
+        let tool = |id: &str, key: &str| DevtoolContent {
+            id: id.to_owned(),
+            words: id.to_owned(),
+            key: key.to_owned(),
+            mechanism: DevtoolMechanism::Fly,
+        };
+        let listed = |tools: Vec<DevtoolContent>| {
+            ClientContent { devtools: DevtoolsContent { tools, ..base.devtools.clone() }, ..base.clone() }.validate()
+        };
+        // Play's bindings (the walk, the kit) may overlap: tool keys are live only while the panel holds input.
+        for key in ["W", "A", "S", "D", "1", "9", "F", "F1"] {
+            assert_eq!(listed(vec![tool("a", key)]), Ok(()), "{key} may bind a devtool");
+        }
+        for bad in ["", "f", "F13", "Space", "Escape"] {
+            assert_eq!(
+                listed(vec![tool("a", bad)]),
+                Err(format!("devtools.tools[0].key {bad:?} is no key: a key is {KEY_NAMES}")),
+                "{bad:?} is refused"
+            );
+        }
+        assert_eq!(
+            listed(vec![tool("a", "F12")]),
+            Err("devtools.tools[0].key \"F12\" is controls.devtools_key's already".into())
+        );
+        assert_eq!(
+            listed(vec![tool("a", "F3")]),
+            Err("devtools.tools[0].key \"F3\" is controls.debug_text_key's already".into())
+        );
+        assert_eq!(
+            listed(vec![tool("a", "F9")]),
+            Err("devtools.tools[0].key \"F9\" is controls.profile_key's already".into())
+        );
+        assert_eq!(
+            listed(vec![tool("a", "F"), tool("b", "F")]),
+            Err("devtools.tools[1].key \"F\" is devtools.tools[0]'s already".into())
+        );
     }
 
     #[test]

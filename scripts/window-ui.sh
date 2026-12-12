@@ -91,11 +91,11 @@ ended 'started 2 clean 0 declined 2 lost 0'
 echo "ok: window UI declined, retried and quit"
 
 # The player trusts a new server; once in the world, that visit opens the devtools panel by the
-# keyboard alone: the devtools key opens it, Down comes to its first tool, Space switches flight on
-# and again off, and the key closes it; the server grants each mode in turn. Each key's shot is named for its step, as all share the
-# stage, and shows the screen the key is pressed on.
+# keyboard alone: the devtools key opens it, F (flight's key) switches flight on and again off, and
+# the devtools key closes it; the server grants each mode in turn. Each key's shot is named for its
+# step, as all share the stage, and shows the screen the key is pressed on.
 serve trusted 1 127.0.0.1:0
-client trusted --ticks 10 --ui-clicks leave,retry,trust,key:devtools,key:down,key:space,key:space,key:devtools \
+client trusted --ticks 10 --ui-clicks leave,retry,trust,key:devtools,key:F,key:F,key:devtools \
     --shot "$run_dir/window-ui-trusted.png"
 trusting_player=$(player_folder "$log")
 grep -q "^not trusting the server's key" "$log" || fail "leaving did not refuse the key"
@@ -105,14 +105,14 @@ grep -q '^joined' "$log" || fail "the client did not join once it trusted the se
 grep -q '^ui: devtools panel opened' "$log" || fail "the devtools key did not open the panel"
 modes=$({ grep -E '^(devtools: flight asks for|movement:) mode' "$log" || true; } | tr '\n' ';')
 [ "$modes" = 'devtools: flight asks for mode fly;movement: mode fly;devtools: flight asks for mode walk;movement: mode walk;' ] \
-    || fail "Space on the panel's flight did not switch flight on and off, each granted: $modes"
+    || fail "flight's key on the open panel did not switch flight on and off, each granted: $modes"
 grep -q '^ui: devtools panel closed' "$log" || fail "the devtools key did not close the panel"
 # The refusal costs the server nothing: the connection closes before a session would start.
 ended 'started 1 clean 1 declined 0 lost 0'
 for stage in trust untrusted; do
     [ -s "$shots/$stage.png" ] || fail "no shot of the $stage screen"
 done
-for shot in playing-5-down playing-6-space playing-7-space playing-8-devtools; do
+for shot in playing-5-F playing-6-F playing-7-devtools; do
     [ -s "$shots/$shot.png" ] || fail "no shot of the devtools panel at $shot"
 done
 echo "ok: window UI asked to trust, left, was asked again and trusted"
@@ -161,7 +161,7 @@ fi
 forget_shots=$shots/forget
 mkdir -p "$forget_shots"
 client forget --ticks 10 \
-    --ui-clicks known-server,back,known-server,forget,retry,trust,key:devtools,key:down,key:space,key:escape \
+    --ui-clicks known-server,back,known-server,forget,retry,trust,key:devtools,key:F,key:escape \
     --ui-shots "$forget_shots" --shot "$run_dir/window-ui-forget.png" --player "$trusting_player"
 grep -q "^the server's key changed: it offers" "$log" || fail "the forget client did not meet the changed key"
 grep -q "^forgot the key trusted at $address" "$log" || fail "the key was not forgotten"
@@ -176,7 +176,7 @@ ended 'started 1 clean 1 declined 0 lost 0'
 for stage in changed known-server forgotten trust; do
     [ -s "$forget_shots/$stage.png" ] || fail "no shot of the $stage screen"
 done
-for shot in playing-8-down playing-9-space playing-10-escape; do
+for shot in playing-8-F playing-9-escape; do
     [ -s "$forget_shots/$shot.png" ] || fail "no shot of the denied devtools panel at $shot"
 done
 echo "ok: window UI forgot a changed key, was asked afresh and trusted"

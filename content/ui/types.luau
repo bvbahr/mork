@@ -25,11 +25,12 @@ export type StartFailure = "key-unusable" | "no-memory" | "config-error" | "core
 export type Denial = "not-granted" | "kind-cannot"
 
 -- A tool of the devtools panel, as content names it (client.devtools): its id, which a "tool" intent
--- names, and its words; whether the player moves in its mode now; and whether the server lets them,
--- or why not.
+-- names, its words and its key; whether the player moves in its mode now; and whether the server
+-- lets them, or why not.
 export type Tool = {
     id: string,
     words: string,
+    key: string,
     on: boolean,
     usable: boolean,
     denied: Denial?,

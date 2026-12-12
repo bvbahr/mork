@@ -10,6 +10,7 @@ int main(void)
     display_line_checks();
     visit_log_checks();
     kit_keys_checks();
+    devtools_keys_checks();
     figures_checks();
     mouse_checks();
     terrain_cull_checks();
