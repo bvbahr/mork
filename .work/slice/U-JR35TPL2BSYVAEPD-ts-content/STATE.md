@@ -97,3 +97,4 @@ Before the slice merges: a counted suite run on the measuring host (CI's suite r
 - 2026-12-12 owner (2026-12-12, ts-content sheet): evaluator-checked = typecheck-all, with the comment "yes, using types is preferrable in all javascript (typescript)": the evaluator and tools/fixtures' four .mjs files are typechecked in this slice with @types/node pinned; standing preference: all JavaScript in mork is TypeScript or type-checked JavaScript
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 execute; task/ts-tracer (U-A7OUS3K3MRL2WZ5R) opened on branch slice/ts-content
+- 2026-12-12 counted suite runs on the measuring host: 152, 153, 155 s of 151 (Rust tests 71 s, 267.5 test-seconds against main's 68 s, 257.5); the strip-once change cut CPU, not test-seconds; merges after task/suite-headroom (U-IXPNAXXWYP56L62F) and a counted run that fits

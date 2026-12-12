@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-05
 read_if:
   - you change the edit desk or what an edit costs the tick

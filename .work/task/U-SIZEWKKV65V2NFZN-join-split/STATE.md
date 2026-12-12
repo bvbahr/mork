@@ -28,7 +28,7 @@ Out: any change to the join itself, the budget (the owner's) or the C client's o
 
 
 ## Next
-CI, unit review, then the lead's measured `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` run on the reference machine to confirm `viewer.join_to_playable` passes under 5 s with `viewer.join.meshing_tail` reported beside it; then harvest and close.
+Waits on zombie-hunt's tick fix (task/zombie-tick): the measured scenario-world of b5ebf2f6 failed world.tick on the hunt and desk figures only (hunt p99 13439 us, desk p95 26879 us); join-split's own phases held. Rerun once the fix merges.
 
 ## Evidence
 - Criterion 1, the split. Three judged `mise run deploy U-SIZEWKKV65V2NFZN scenario-world` at 0f3553ba, none void (powersave, others 0.4 to 0.5 % of the CPU during the run): `20261211T115049Z`, `20261211T115837Z`, `20261211T120125Z-scenario-world`, each failed on `join` alone. Each step of `viewer.join_to_playable`, min to max, seconds (share of the whole):

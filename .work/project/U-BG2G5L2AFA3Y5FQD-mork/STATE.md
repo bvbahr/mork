@@ -437,3 +437,10 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: review 43's records merged (5d0233d0); its one owner call, staging the two content cornerstones' wording, is on drive-calls/review-43.ask.json, astra-checked.
 - 2026-12-12 drive: task/devtools-keys merged (dd177677), CI 48926703238; merge 1 of 3 since the review at add377e9. On the demo server (d5d52d5a) and gated on the owner's play.
 - 2026-12-12 drive: task/check-headroom merged (e0dd6526), CI 48928789047; merge 2 of 3 since the review at add377e9; closed
+- 2026-12-12 drive: task/roof-refetch merged (f6ac250b), CI 48930590087; merge 3 of 3 since the review at add377e9; closed; review 44 due
+- 2026-12-12 Correction to b712a76b: the roof observed overflow with the accelerated laying desk, not proof that one base desk tick overflows the outbox.
+- 2026-12-12 Overarching review 44 (add377e9..b712a76b): 2 Must, 3 Should, 3 Nit. Fixed: finding 2 (B-AWEQFBBJFWFMBFGA's premise), 4, 5, 6, 7 and 8 in part (devtools-keys paths, B-XWANJNOWSNDY73G7's recurrence; zombie-hunt left to its open branch). Backlog made: B-ZLEIEQYW7GMNR3LV (finding 3). Ranks raised to structural: D-6SOY4R5SXJMLFWWL, D-BICKFKUA46XDTJ2L, D-RUITRHNFD63Y27BG. Put to the owner: finding 1 (amend D-UHPSJ722ZYLIDYK3 for the modal tool-key overlap, or keep the blanket rule) and finding 2's choice (B-AWEQFBBJFWFMBFGA).
+- 2026-12-12 drive: review 44's records merged; its two owner calls sheeted (drive-calls/review-44.ask.json)
+- 2026-12-12 drive: task/zombie-basefix merged (24adcc54), CI 48933341440; merge 1 of 3 since review 44; B-ZNKX dropped, done by it
+- 2026-12-12 drive: zombie-hunt's measured run failed world.tick (hunt p99 13.4 ms, desk p95 27 ms); sent to a coder
+- 2026-12-12 drive: ts-content counted 155 s of 151 after its strip fix; task/suite-headroom started to cut 20 test-seconds from main's tests
