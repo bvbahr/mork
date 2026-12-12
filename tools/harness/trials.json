@@ -2,6 +2,7 @@
   "schema": 1,
   "memory_cap_percent": 80,
   "budgets": [
+    { "kpi": "gpu-terrain.p99", "limit_us": 7000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "gpu.p99", "limit_us": 14000, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "frame.p99", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A" },
     {
@@ -43,6 +44,12 @@
     },
     { "kpi": "world.edit_drawn", "limit_count": 4, "ref": "D-RST3TMLDWCF77PJZ", "figures": ["viewer.edit_drawn.frames"] }
   ],
+  "rounds": {
+    "frame-beams": {
+      "valid_visits": 4, "passes_per_kpi": 3,
+      "limits_us": { "gpu-terrain.p99": 24000, "gpu.p99": 27000 }
+    }
+  },
   "scenarios": {
     "world": [
       "world.tick", "world.load_overruns", "world.missed_ticks", "world.generation", "world.steady", "world.burst",

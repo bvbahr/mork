@@ -20,5 +20,7 @@ void figures_checks(void);
 void mouse_checks(void);
 /* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
 void terrain_cull_checks(void);
+/* The beams listed in each span's slow frames (beam_exposure_test.c). */
+void beam_exposure_checks(void);
 
 #endif

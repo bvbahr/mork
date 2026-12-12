@@ -77,6 +77,7 @@ Do not close. The lead can tick step 3. Resolve B-DK4TGFGXNF4FHYD2 (including th
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- After main CI 49027423190: the exhaustive cone agreement now uses the GLSL-pinned `shader_clear` reads for coarse blocks and sub-block voxels, including skipped cells. All 23 cone tests, `mise run check` and `mise run test` passed locally (964 Rust tests passed, 11 skipped).
 - Baseline, 2026-12-10: one whole suite on deb15 at 249fc8fe (load 0.75 at start, 2 to 4.6 during; not judged, since it ran under schedutil without the lock).
   - Suite: 97 s of 120; rust tests 38 s; 707 passed, 5 skipped.
   - world.rs: 25 tests, 138.9 of 267.1 test-seconds.

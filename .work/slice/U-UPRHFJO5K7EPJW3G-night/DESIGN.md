@@ -187,8 +187,9 @@ by definition, so the 0 is a limit of the mechanism, not a value.
 
 **Content.** A new shared file, `items.json` (`core/src/content/items.rs#ItemsContent`):
 
-- `kinds`: a keyed map, `<content pack>:<name>` to `{ light: null | { shape, level, colour, cone } }`. `shape` is
-  `point` (task 6 adds `cone`, Part 4); `level` is 1..=`MAX_LIGHT`; `colour` full-value as above.
+- `kinds`: a keyed map, `<content pack>:<name>` to `{ light: null | { shape, level, colour } }`. `shape` is `point`
+  or `{ cone: { half_angle_degrees, range_m } }` (Part 4); `level` is 1..=`MAX_LIGHT`; `colour` full-value as
+  above.
   Items are numbered by their rank among the names (D-KXNRJ3JUHPPXMNEZ), from 1, 0 being an empty slot, up to a
   bound of the mechanism (`MORK_MAX_ITEM_KINDS`, 255, a byte on the wire).
 - `kit_slots`: how many slots a kit has, 1..=`MAX_KIT_SLOTS` (9, one key each).
@@ -377,17 +378,17 @@ mechanism that sizes a beam's box, below) only for a cone, each refused at load 
   eased drawing of it, and is written into the slot's header by the pump that applies the frame, with no job: turning
   in place and moving within a voxel move the beam in that pump.
 - **The opacity box** (a bit a voxel) is centred on a voxel and reaches `MAX_CONE_RANGE_M` plus one voxel each way,
-  `2 × (MAX_CONE_RANGE_M / 0.5 + 1) + 1` = 83 a side (71,474 bytes), so it holds every walk from any eye within its
-  centre voxel. It is rebuilt by a job, on the contract above, when the eye enters another voxel or a chunk or
+  `2 × (MAX_CONE_RANGE_M / 0.5 + 1) + 1` = 83 a side, rounded up to the coarse level's 4-voxel blocks, 84 (75,248
+  bytes with the coarse level, `BEAM_BOX_WORDS`), so it holds every walk from any eye within its centre voxel. It is rebuilt by a job, on the contract above, when the eye enters another voxel or a chunk or
   column under it changes; the pose plays no part in it.
 - **Coherence.** The pose is published only with an eye inside the published box's centre voxel: while the eye has
   left it and the new box is out, the beam keeps the newest direction and the last eye that was inside, so the walk
   never leaves its box; the new box and the new eye are published together. A box listed for an identity the slot no
   longer holds is dropped, as a grid is.
 
-**The cone job's inputs.** A box of 83 spans at most seven chunks a side: up to 343 chunk slots and 49 columns, which
+**The cone job's inputs.** A box of 84 spans at most seven chunks a side: up to 343 chunk slots and 49 columns, which
 the job pins and reads as a mesh job does. They are frozen: the session block holds `MAX_CONE_JOBS_OUT` (2) input
-tables of 343 slot references with their versions and 49 column references, and at most that many cone jobs are out
+tables of 343 slot references and 49 column references (no versions: the job builds from what is held), and at most that many cone jobs are out
 (own beam first, then nearest); a due beam past it waits its turn. A chunk the client does not hold is what its tops
 make it, as in a mesh; a column the client does not follow is open air (brighter, never darker, and over terrain the
 client neither holds nor draws); a followed column whose tops are not yet known keeps the job unlisted until they
@@ -397,8 +398,9 @@ in its footprint: a cone job never takes a slot streaming needs.
 
 **The picture: how a beam is shadowed (call `cone-shadows`).** Whatever the answer, every beam drawn is occluded as
 the sim occludes it; no beam is ever drawn through a wall. The recommendation: each beam is walked per pixel through
-its published box, the sim's own walk in the shader, from its published pose. A pixel is lit where the walk is clear, the walk treating an occluder it grazes within the check's
-edge margin as clear, so it errs toward lit; the outward soft edge stays outside the sim's cone. That holds on coarse
+its published box, the sim's own walk in the shader, from its published pose. A pixel is lit where the walk is clear, the walk's ends decided as the sim's are (a point on a face
+is walked to from the voxel in front of it); the check skips a pixel too near a voxel's edge to say which voxel it
+shows, instead of judging it, so the walk has no margin of its own; the outward soft edge stays outside the sim's cone. That holds on coarse
 terrain too, where a shadow map of the coarse meshes would shadow more than the voxels do, and for every beam told
 of, so there is no count of shadowed beams to overflow. The other answers keep the spike's shadow maps for some beams
 and use this walk for the rest; the call lists them with what is measured and what is not.
@@ -467,12 +469,12 @@ Every table is sized from declared capacities and frozen (D-PSG42SGCEEZ762OS):
 | Item kinds and their lights | the content block, `ItemsContent` | item count × a kind (≈ 24 bytes), at most `MORK_MAX_ITEM_KINDS` | content load |
 | Kit table | the server's block | `characters × (kit_slots + 1)` bytes | server start (D-NQZOY45L24TQMRQ7) |
 | Light slots: identity, origin, versions, due, a job out | the session block | `MAX_ACTORS` × a header | session freeze (D-VJ4AJBXXRDPTBKNA) |
-| A slot's light, published, second and merged buffer | the session block | 3 × the slot's bytes: `CARRIED_LIGHT_BYTES` for a point grid with its pooled copies; 71,474 for a beam's box once task 6 lands (call `cone-shadows`) | session freeze |
+| A slot's light, published, second and merged buffer | the session block | 3 × the slot's bytes: `CARRIED_LIGHT_BYTES` for a point grid with its pooled copies; a beam's box (75,248 bytes, 75,264 at the block's alignment) has two buffers a slot, published and second, as a beam has no merged one | session freeze |
 | Actor lights | the session block | `MAX_ACTORS` × 2 levels, published and second | session freeze |
 | A flood's scratch | each worker's scratch, beside `LightVolume`'s | the largest box flooded: an `ActorBox`, `ACTOR_BOX_SIDE` a side (B-YPZKNWQ6F4WOIWVI) | worker start |
-| The check's samples, sorted by chunk | the process block, only when the client is started for checks | the render target's pixels × (a 16-byte sample + a 4-byte index): 18.4 MB at 1280 × 720 | process init |
-| The check's oracle | the same | one `LightVolume` (a neighbourhood at a time, the samples sorted by chunk), `MAX_ACTORS` grids flooded afresh (829 KB), the settle epoch | process init |
-| Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references and versions, 49 column references), ≈ 11 KB; the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |
+| The check's samples, sorted by chunk | the process block, only when the client is started for checks | the render target's pixels × (a 16-byte sample + a 16-byte `Order`: its chunk and index + a 2-byte `BeamSides`, the beams' level on a face's front and behind sides): 31.3 MB at 1280 × 720 | process init |
+| The check's oracle | the same | one `LightVolume` (a neighbourhood at a time, the samples sorted by chunk), `MAX_ACTORS` grids flooded afresh (829 KB), a fresh beam opacity box (75,248 bytes, built from the chunks held), the settle epoch | process init |
+| Cone job inputs | the session block | `MAX_CONE_JOBS_OUT` × (343 chunk slot references, 49 column references; no versions, the box is built from what is held); the chunk slots' reserve of `MAX_CONE_JOBS_OUT × 343` | session freeze |
 | GPU: the slots' mirror and its staging | `terrain.c`, as the pages' (`terrain_init`) | `MAX_ACTORS` × a slot's bytes, twice | renderer init |
 | GPU: the check's target and readback | `world_target.c` and `light_check.c`, in check runs only | the render size × 16 bytes | renderer init |
 
@@ -493,7 +495,10 @@ The C API (D-WAITJHUJJGGWCIPM):
   integers, which a light within the server's interest leaves small, and hands the GPU that offset in voxels, with
   the eye's offset in its chunk as a float; no world coordinate reaches a float. A lead's slot holds the merged light
   (Part 3, Merging), its `merges` the other slots it draws, which are then not live. The slots hold point lights
-  alone; the cone's fields come with Part 4.
+  alone; a beam's pose and box come by `mork_core_beams`.
+- `MorkResult mork_core_beams(MorkCore *core, MorkBeams *out)` (`capi/src/ffi.rs#mork_core_beams`): each light slot's
+  cone light, its pose this pump and its box, valid until the next pump; a slot's box is new where
+  `mork_core_light_slots` names the slot among its changes. No session's world held is `MorkResult_BadState`.
 - `MorkResult mork_core_light_slots_taken(MorkCore *core, uint64_t through)`
   (`capi/src/ffi.rs#mork_core_light_slots_taken`): acknowledges the changes up to the sequence `through`, as
   `mork_core_terrain_taken` does; a `through` past the latest is `MorkResult_BadArgument` and acknowledges nothing,
@@ -502,11 +507,14 @@ The C API (D-WAITJHUJJGGWCIPM):
 - `MorkResult mork_core_check_light(MorkCore *core, const MorkLightFrame *frame, const MorkLightSample *samples,
   uint32_t count, MorkLightCheck *out)`: `frame` holds the settle epoch and `clock_tick` of the view drawn. A null
   `core`, `frame` or `out`, a null `samples` with `count > 0`, `count` past the render target's pixels, a core
-  started without the check's storage, or any sample whose brightness is not finite or outside 0..=1 or whose point
+  started without the check's storage, or any sample whose brightness is not finite or outside 0..=1 (a fine terrain
+  face), 2..=3 (an actor's surface, marked by 2 added to its brightness) or 4..=5 (a face meshed coarse, marked by 4)
+  or whose point
   is not finite or lies past the view distance from the camera's chunk is `MorkResult_BadArgument`; no session
   connected is `MorkResult_BadState`; either leaves `*out` untouched. On `MorkResult_Ok`, `*out` says whether
   the frame was settled, or that a carried light's box was not all held, and if it was judged, the counts (judged,
-  lit, carried, actors, skipped at an edge or seen edge-on, outside what is held), the worst shortfall and its voxel.
+  lit, carried, beamed, actors, coarse, coarse-beamed, skipped at an edge or seen edge-on, outside what is held,
+  darker than the sim), the worst shortfall and its voxel.
 - `mork_core_send_input` gains `const uint8_t *hand`, null for no choice; a slot past `kit_slots` is
   `MorkResult_BadArgument`.
 
@@ -668,8 +676,13 @@ the GPU check once it lands.
 - **The per-pixel walk's cost** (call `cone-shadows`): a walk of at most 40 voxels' length visits at most
   `1 + ⌈√3 × 40⌉ + 3` = 74 voxels (the eye's offset within its voxel adds at most one crossing an axis), unmeasured; task
   6 measures it first on the reference machine, against the spike's measured shadow pass.
-- **Coarse terrain** under a beam or a light: the pooled grids and the walk follow `mesh_coarse`'s rule; the GPU
-  check covers it once task 5 lands; until then the CPU test covers the pooled grids.
+- **Coarse terrain** under a beam or a light: a coarse face is as bright as the brightest light across the cells it
+  stands for (`mesh_coarse`'s rule): the pooled grids follow it, the shader of a coarse face (its mesh level, past 0)
+  walks to the voxel in front of it and to the one behind, each point with its own angle, range and walk, and takes the
+  larger, and the check, told a face is coarse by its sample's mark, demands the brighter of the two open voxels'
+  levels, a fine face being lit from the voxel in front alone (glass and lamps leave open voxels on both sides of a
+  fine face too). The
+  GPU check covers it in `glow-beam-coarse`, which needs coarse-beamed pixels to pass.
 - **Fog in caves**: settled by task/cave-fog and task/fog-soften (D-UHPLHWSKSBGO7K5L). Short of the fog's
   last stretch (`view.json`'s `fog.to_sky`), fog fades a lit place toward the sky only as far as sky light reaches it,
   so cave walls fade into the dark by day as by night; over that stretch it turns a place the sky light reaches to the

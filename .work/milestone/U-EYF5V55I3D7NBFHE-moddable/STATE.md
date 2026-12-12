@@ -17,7 +17,7 @@ success_criteria:
 Make mork moddable on the declarative pipeline, with typed patches, pure rules and client-side UI scripts.
 
 ## Scope
-In: TODO
+In: Attribute each content change to the mod that supplied its overlay (D-AMIDXHPWYNKEHYTE).
 Out: TODO
 
 ## Context & constraints

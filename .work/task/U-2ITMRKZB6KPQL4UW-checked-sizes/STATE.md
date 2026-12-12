@@ -6,12 +6,13 @@ owner:
   - claude
 created: 2026-12-12
 success_criteria:
-  - 'The sim''s determinism has a check: clippy disallowed-methods/types keep wall-clock time, unseeded RNG and other nondeterministic sources out of the sim code (D-276Z5EFVMZJ73CIW), with any allowed use named and justified'
-  - clang-tidy runs on the client C in mise run check with a curated check set, and check stays within its 60 s budget on gpc21; if it cannot fit, it runs as a separate task the owner is told of
-  - Existing findings are fixed or each suppression is justified; mise run check, the suite and CI pass
+  - every size the C client computes from content, the network or a server-chosen count (allocation sizes, buffer lengths, element counts times strides) uses C23 ckd_* checked arithmetic, and an overflow is refused visibly instead of wrapping; the sites are listed in Evidence
+  - a test drives at least one such site with values that would wrap and sees the refusal
+  - the C lint (scripts/lint-c.sh, clang-tidy) or a check fails on a new unchecked multiplication feeding an allocation, if a reasonable rule exists; otherwise the reason is recorded
+  - mise run check and mise run test pass; branch CI passes on all three jobs
 ---
 
-# task/static-analysis
+# task/checked-sizes
 
 ## Purpose
 TODO: why this unit exists, in one or two sentences.
@@ -22,15 +23,6 @@ Out: TODO
 
 ## Context & constraints
 TODO: what is already true, what must stay true, resources available.
-
-### Origin
-Promoted from backlog: B-6XWLL7VQ4ZOYB7SF Static analysis the foundation left out
-
-### Why
-D-EXHBTKQYWWCHTYMC names clang-tidy for the client, and the sim's determinism (D-276Z5EFVMZJ73CIW) has no check that keeps wall-clock time and unseeded RNG out of it.
-
-### Notes
-clang-tidy in mise-tasks/check within its budget; a crate-level clippy disallowed-methods list for the sim crate when it exists.
 
 
 ## Next

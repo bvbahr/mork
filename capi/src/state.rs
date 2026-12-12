@@ -1703,7 +1703,7 @@ impl CoreApi {
                     self.last_frame_actors.2 = header.tick;
                 }
                 if let Some(replica) = &mut self.replica {
-                    replica.light_frame(count);
+                    replica.light_frame(count, self.view.player_actor);
                 }
             }
             Event::Actor(wire) => {
