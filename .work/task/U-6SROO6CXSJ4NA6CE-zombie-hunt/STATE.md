@@ -25,14 +25,15 @@ Steps 1–3 merged on main (`5dd55a9c`): `core/src/world/perception.rs`, `core/s
 Static allocation (D-PSG42SGCEEZ762OS): all tables sized from capacities in `Block::allocate` and counted in `heap_bytes` / `block::tests`. No allocation on the tick path. No new server added (`server/tests/servers.txt`).
 
 ## Next
-Step 7b: the shared world's `hunt` phase (`support::world`, `world::crowd`, `scenario::world` with `stand8`/`hunt` and desk spawn stress shapes).
+Ready for lead review, CI dispatch, and measured `scenario-world` deploy on the reference machine.
 
 ## Evidence
-- Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (including 2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, client/UI/window suites green.
+- Step 4 (server light inputs): `mise run check` clean; `mise run test` 891/891 Rust tests (2 new residency tests + 3 new sim light input tests + exact `block::tests` byte accounting), 1461/1461 C unit tests, all suites green.
 - Step 5a (mobs table, hunt brain, light cache, verdicts, hunt counters): `mise run check` clean; `cargo test -p mork-server --lib` 95/95 passed (9 new hunt/brain/counter tests + exact `block::tests` byte accounting).
 - Step 5b (generalised `spawn_state` with `SearchTally`, `Sim::spawn_mob`/`despawn_mob`/`perception`, content spawns at start, desk requests, search fixture & prearranged batch): `mise run check` clean (24 s); `mise run test` 906/906 Rust tests (6 new tests: search fixture, desk spawn/despawn/perception/cap, prearranged 24-request batch), 1461/1461 C unit tests, all suites green.
-- Step 6 (night phases): `mise run check` clean (24 s); `mise run test` 906/906 Rust tests (`every_client_sees_the_glowstick_wielded_and_night_hunt` 17.2 s, all 5 night hunt phases green, no new server added in `servers.txt`), 1461/1461 C unit tests, all suites green.
-- Step 7a (`allocation.rs` hunting-mob zero-allocation check + `capi` remotes mob-figure walk test): `mise run check` clean; `a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving` 0.03 s, `steady_ticks_allocate_nothing_on_the_sim_and_generation_threads` 10.72 s (140 hunt ticks, 140 lights, 0 sim allocations, 0 gen allocations).
+- Step 6 (night phases): `mise run check` clean (24 s); `mise run test` 906/906 Rust tests (`every_client_sees_the_glowstick_wielded_and_night_hunt` 17.1 s, all 5 night hunt phases green, no new server added in `servers.txt`), 1461/1461 C unit tests, all suites green.
+- Step 7a (`allocation.rs` hunting-mob zero-allocation check + `capi` remotes mob-figure walk test): `mise run check` clean; `a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving` 0.03 s, `steady_ticks_allocate_nothing_on_the_sim_and_generation_threads` 10.7 s (140 hunt ticks, 140 lights, 0 sim allocations, 0 gen allocations).
+- Step 7b (`support::world` `hunt` phase, `world::crowd` hunt after `open`, `scenario::world` `stand8`/`hunt` and `desk` spawn stress shapes): `mise run check` clean (26 s); `mise run test` 907/907 Rust tests (`world::crowd` 23.4 s with `hunt` 2.1 s, `night` 17.1 s, `allocation` 10.7 s), 1461/1461 C unit tests, 597+600 UI checks, all client/window/asan suites green (88 s total).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,7 +42,8 @@ Step 7b: the shared world's `hunt` phase (`support::world`, `world::crowd`, `sce
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] perf: step 4 adds 1 KB per resident column (`resident_columns_per_player * players`) and `ColumnTops` per load slot, all statically allocated in the block; tick-path light cost will be measured in step 7's `scenario-world` hunt phase.
+- [ ] perf: static allocation held across every new table (`Residency` column tops, `Mobs`, `LightCache`, `Verdicts`, `PerceptionScratch`), proven by exact `block::tests` byte accounting and 0 sim/gen allocations under a hunting mob in `allocation.rs`; per-tick perception light cost (`stand8` vs `hunt`) and desk spawn stress shapes (`desk.spawn_fail.full_tick.cpu`, `desk.spawn_edit_mix.full_tick.cpu`) are wired into `scenario::world` ready for the lead's measured run on the reference machine.
+- [ ] learning: in single-threaded `Sim` unit tests that move actors across chunk boundaries, every `run_tick` must drain `shared.jobs` into `shared.loads.build`, otherwise `take_in` blocks forever on `loads.wait_built` when a load falls due `load_ticks` later with no generation thread running.
 
 ## Log
 - 2026-12-12 initialized
@@ -51,3 +53,4 @@ Step 7b: the shared world's `hunt` phase (`support::world`, `world::crowd`, `sce
 - 2026-12-12 step 5b: added `SearchTally`/`spawn_mob_state`, `Sim::spawn_mob`/`despawn_mob`/`perception`, content spawns at start, desk requests and 6 module tests (fixture, desk spawn/despawn/perception/cap, prearranged batch)
 - 2026-12-12 step 6: authored night plateau in `test-nightfall.jsonnet`, added `told_actors` test-inputs hook in `capi`, and appended all 5 night hunt phases to `night.rs` (renamed test, no new server)
 - 2026-12-12 step 7a: added hunting-mob zero-allocation check to `allocation.rs` and `a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving` to `capi/src/remotes/tests.rs`
+- 2026-12-12 step 7b: added `Crowd::hunt`/`stand8`/desk spawn stress shapes in `support/world.rs` and `world.rs`, fixed `desk::tests::perception_read_takes_a_desk_place_and_counts_against_the_cap` try-lock retry; full `mise run check` and `mise run test` (907/907) green

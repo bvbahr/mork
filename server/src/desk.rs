@@ -289,6 +289,17 @@ mod tests {
     fn perception_read_takes_a_desk_place_and_counts_against_the_cap() {
         let desk = Desk::new(8);
         let handle = ActorHandle { id: 0, incarnation: 1 };
+        let serve_tick = |most: usize, tick_num: u64| loop {
+            let mut served = 0;
+            desk.serve(most, |_| {
+                served += 1;
+                Reply::Perception(PerceptionReply { tick: tick_num, state: PerceptionState::NotEvaluated })
+            });
+            if served > 0 {
+                return served;
+            }
+            std::thread::yield_now();
+        };
         std::thread::scope(|scope| {
             let callers: Vec<_> = (0..4)
                 .map(|_| {
@@ -297,14 +308,8 @@ mod tests {
                 })
                 .collect();
             wait_until_queued(&desk, 4);
-            let mut served = 0;
-            desk.serve(2, |_| {
-                served += 1;
-                Reply::Perception(PerceptionReply { tick: 7, state: PerceptionState::NotEvaluated })
-            });
-            assert_eq!((served, queued(&desk)), (2, 2), "perception reads count against the cap");
-            desk.serve(2, |_| Reply::Perception(PerceptionReply { tick: 8, state: PerceptionState::NotEvaluated }));
-            assert_eq!(queued(&desk), 0);
+            assert_eq!((serve_tick(2, 7), queued(&desk)), (2, 2), "perception reads count against the cap");
+            assert_eq!((serve_tick(2, 8), queued(&desk)), (2, 0));
             for caller in callers {
                 let reply = caller.join().expect("no panic");
                 assert_eq!(reply.state, PerceptionState::NotEvaluated);
