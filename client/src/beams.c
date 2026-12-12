@@ -15,7 +15,7 @@ constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK
 
 const char *beams_shader(char *out, size_t capacity, const char *after)
 {
-    int written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_WALK,
+    int written = snprintf(out, capacity, "%s%s%s%s%s", BEAMS_GLSL_DECLS, BEAMS_GLSL_HELPERS, BEAMS_GLSL_CLEAR,
                            BEAMS_GLSL_LIGHT, after);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "beams: a shader's source is past its %zu bytes\n", capacity);

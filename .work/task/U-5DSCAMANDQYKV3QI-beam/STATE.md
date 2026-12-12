@@ -1,6 +1,7 @@
 ---
 phase: execute
 parent: U-UPRHFJO5K7EPJW3G
+awaiting: owner
 owner:
   - BR
   - claude
@@ -37,9 +38,8 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-CI. Whether to keep walk once (below): it is exact (0 darker) and no cheaper on the reference machine than the two
-walks, which cost about 0.2 ms of mean and 0.4 to 0.7 ms of p99 over front only, the share held in 6 of 8 runs
-against 7 of 16.
+Awaiting the owner's ruling on the beam's GPU share (sheet drive-calls/beam-share.ask.json). Then CI, and the
+measurement with the most beams a test set carries and of a watched beam reaching coarse terrain (Evidence).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -273,43 +273,30 @@ against 7 of 16.
 
   Without a beam the two builds are the same (mean 3.63 against 3.60), so the session's drift of the first runs (glow
   +0.64 ms against the earlier session's) is the session's, not the build's: within these runs glow moves 0.4 ms between
-  its own repeats. With a beam, the back walk costs about 0.3 ms of mean and about 0.9 ms of p99 (medians 6.4 against
-  7.35), and its lowest p99 (7.10) is the front-only build's highest. Front-only held the 7 ms terrain share in
-  three runs of four (the fourth 7.10, 0.1 over); coarse-only misses it in all four, by 0.1 to 0.4 ms. What remains is
-  that 0.9 ms at p99: the walk of the other side of every coarse face. What it buys is a coarse face (a far chunk's
-  mesh, lit from the brightest of the cells on both sides) that a wall hides from the eye's side but not from its other
-  side, lit as the mesh and the never-darker check hold it; without it such a face is dimmer than the sim's level
-  (the planted break in the coarse-face rule's entry above). Whether that is a
-  difference worth 0.9 ms at p99 over the share, or the share is to move, is the owner's to see and call.
+  its own repeats. With a beam, the coarse-only build is 0.28 ms of mean and 0.93 ms of median p99 above the front-only
+  build (6.4 against 7.35), as a comparison of the two builds: not the second walk's own cost (see the scenario's
+  reach, below). Front-only held the 7 ms terrain share in three runs of four (the fourth 7.10, 0.1 over); coarse-only
+  misses it in all four, by 0.1 to 0.4 ms. What the back walk buys is a coarse face (a far chunk's mesh, lit from the
+  brightest of the cells on both sides) that a wall hides from the eye's side but not from its other side, lit as the
+  mesh and the never-darker check hold it; without it such a face is dimmer than the sim's level (the planted break
+  in the coarse-face rule's entry above).
 - Front-only against the check and the eye (2026-12-12, software render, `glow-beam-coarse`, e79b1bde with
   `beam_light`'s back walk switched off, the unchanged check): it passes, 0 darker on both viewpoints, with the same
   counts as the shipped build (corner 548,339 coarse, 650 coarse-beamed; side 597,006 coarse, 33,395 coarse-beamed; the
   build with the back walk gave the same, 0 darker). The two builds' side shots look the same: no coarse face on this
-  set's terrain is lit differently by the back walk, so dropping it needs no change of the check, but the set is also
-  no scene that shows what it buys; that is held by the unit tests of the shader's model alone.
-- Walk once (2026-12-12), built: `beam_walk` says how far it got (`BEAM_BLOCKED`, `BEAM_ENDS` for only the last voxel
-  opaque, `BEAM_CLEAR`), and `beam_both` walks to the point the eye is not on the side of: clear, both sides are lit
-  (each its own strength); ends at an opaque last voxel, the near side is lit; blocked, the near side is walked on its
-  own. The premise, tried in the shader's model over 200,000 faces (the eye in a voxel's corner and middle, the plane
-  before, behind and at the eye, points on edges and corners; `a_coarse_face_walked_once_is_lit_as_walked_twice`): the
-  walk to the far point passes the near voxel when the eye is on either side of the plane and crosses it in the face's
-  own column, and fails in two cases. (1) The eye in the plane of the face, and any ray that slants so that its
-  crossing of the plane, a 256th from the face's point, leaves the face's voxel column: the far walk then runs
-  through the far layer's neighbours, which are opaque in a coarse face's terrain, and reads the near side dark
-  (1,965 of 10,639 in-plane faces darker or brighter with one walk). Those keep two walks (`beam_both`'s test of the
-  slant against the point's distance from the column's edge, false in the plane); a generic face (no point on an
-  edge) takes one walk in over 90 % of the lit ones. (2) Two rays 128th of a voxel apart can part round an opaque
-  voxel's edge (about 0.05 % of faces, on edges and corners that the lattice crowds): a blocked far walk is
-  therefore walked again to the near side on its own, which leaves no face darker, and a clear far walk lights the
-  near side with a strength at most a 256th of a voxel's falloff off, brighter than two walks (51 of 190,000). Planted
-  breaks, each failing the test: a blocked far walk read as dark (`never darker` 0 against 9.26); the slant fallback
-  removed (brighter than two walks in 400 of 200,000 faces). The never-darker check on `glow-beam-coarse` (software
-  render): 0 darker on both viewpoints, the same counts as before (650 and 33,395 coarse-beamed); `glow-beam` and
-  `glow` 0 darker.
-- Walk once measured (2026-12-12), `frame-beam` and `frame-beam-glow` on the reference machine, all 32 deploys exit 0,
-  logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-once-logs/`. A is e79b1bde's code (two walks), B walk once, F
-  27d3b392 (front only). gpu-terrain p99 / mean in ms, a run each (the rounds' orders: A B B A B A A B with glow; B A A
-  B A B B A; F A A F A F F A):
+  set's terrain is lit differently by the back walk. That does not settle the rule: the check now takes the brighter
+  open voxel for a coarse face and the front for a fine one, where the accepted decision says the dimmer, and the
+  wall model of the shader's tests is a case that the front alone is darker than (Harvest); the set is no scene that
+  shows it, and it is held by the unit tests of the shader's model.
+- Walk once, tried and reverted (2026-12-12; 37e7a08d, reverted): one walk to the side of a coarse face the eye is not
+  on, answering for both sides. It was not exact: the premise (the walk to the far point passes the near voxel) fails
+  with the eye in the face's plane and with a ray that crosses the plane out of the face's voxel column, which then
+  kept two walks, and two rays a 128th of a voxel apart can part round an opaque voxel's edge, so it lit 51 of 190,000
+  lattice faces brighter than two walks (0 darker; the bound on how much brighter was not tested). It saved nothing
+  measurable (below), so the two walks stay. Measured (2026-12-12), `frame-beam` and `frame-beam-glow` on the
+  reference machine, all 32 deploys exit 0, logs in the build host's scratch, `U-5DSCAMANDQYKV3QI-once-logs/`. A is
+  e79b1bde's code (two walks), B walk once, F 27d3b392 (front only). gpu-terrain p99 / mean in ms, a run each (the
+  rounds' orders: A B B A B A A B with glow; B A A B A B B A; F A A F A F F A):
 
   | | frame-beam p99 | mean (avg) | frame-beam-glow p99 / mean |
   |---|---|---|---|
@@ -320,27 +307,17 @@ against 7 of 16.
   | A, round 3 | 6.85, 6.59, 6.66, 7.23 | 5.02, 4.85, 4.79, 5.00 (4.92) | |
   | F, round 3 | 6.14, 6.34, 6.40, 7.17 | 4.57, 4.74, 4.74, 4.95 (4.75) | |
 
-  Within the sessions: walk once (B, 8 runs) is not cheaper than two walks (A, the same 8 rounds): mean 5.05 against
-  4.96, p99 median 7.17 against 7.00, three runs of eight under the 7 ms share against four. The two walks against
-  front only (A, F: 4 runs of round 3 each): mean 4.92 against 4.75 (+0.17 ms), p99 median 6.76 against 6.37 (+0.4);
-  pooled over the sessions, front only (8 runs) holds the share in six, with a median p99 of 6.37; two walks (16
-  runs) in seven, median 7.10. So the back walk costs about 0.2 ms of mean and 0.4 to 0.7 ms of p99, less than the
-  first four-run A/B's 0.3 and 0.9, which a session's drift (the two-walk build's own mean ran 4.89 to 5.15 between
-  sessions) blurred; a run's p99 alone spreads 1.5 ms (6.46 to 7.94 for one build). Walk once removes the second walk
-  of a coarse face and the cost stays: what the back walk adds is the shader's size and live values more than its
-  walks, or a coarse face is too few of a frame-beam's pixels to see either, and the A/B cannot tell which. No
-  detectable gain from walk once; it keeps correctness (0 darker, never-darker model test) at the price of a three-state walk, a
-  coarse face's one more function and the model that follows, so whether to keep it is the owner's reading of the
-  code's cost, not of the frame's.
-- A cheaper way to the same result, now built (as the walk once above); before it was: the walk to the back point passes through the front voxel, so one walk to
-  the back point, noting whether the front voxel was open on the way, answers both sides (each side's own strength from
-  its own angle, range and fade) for the price of one walk, where now a coarse face pays two; the 0.9 ms of p99 is that
-  second walk, so the estimate is a saving of most of it (0.5 to 0.8 ms), at the cost of a changed walk to keep in step
-  with `shader_clear` and its pinned text. Moderate confidence: the face lies on a voxel boundary, so the two points
-  are in neighbouring voxels, but the walk's end-of-ray handling would need the test for it. A per-chunk flag of
-  faces whose far side can differ (set in `mesh_coarse`, which already reads the cells on both sides) would skip the
-  walk where it cannot matter, which on this scene is all of them; about a day, near no mesh cost, but its rule must
-  be conservative and would be one more thing the mesh and the shader agree on.
+  Walk once (B, 8 runs) is no cheaper than two walks (A, the same two rounds' 8 runs): mean 5.05 against 4.96, p99
+  median 7.17 against 7.00, three runs of eight under the 7 ms share against four. The predicted saving of 0.5 to
+  0.8 ms of p99 from one walk instead of two is disproved. Two walks against front only, as builds (not the second
+  walk's own cost): round 3, mean 4.92 against 4.75 (+0.17 ms), median p99 6.76 against 6.37 (+0.39 ms); the first
+  comparison, +0.28 ms and +0.93 ms. The sessions drift (the two-walk build's own mean ran 4.89 to 5.15) and one
+  build's p99 spreads 1.5 ms between runs (6.46 to 7.94). The own beam reaches 20 m and coarse terrain starts past
+  48 m, so this scenario lights almost no coarse faces: the gap between the builds may be the shader's size or
+  register pressure, not the second walk, and these runs cannot say. The share (7 ms at p99) is missed by the two
+  walks in nine of sixteen runs, and by front only in two of eight.
+- Still outstanding: the shipped build's measurement with the most beams a test set carries (the early seven-beam
+  open-box probe is not it), and a watched beam reaching coarse terrain.
 - The cone bench on the reference machine, with the timed builds held by `black_box` (the final code): 144 / 152 ns a
   point through the box (p50 / p99), 183 / 193 through the world's voxels, the 75,248-byte box built in 2.59 ms at p50
   (2.63 at p99), 30,504 of 200,000 points lit. Before `black_box`: 145 / 153, 183 / 194, 2.72 ms.
@@ -388,7 +365,15 @@ against 7 of 16.
 - [ ] perf: done, the walk's GPU cost per beam on the reference machine on the probe and on real boxes, and the boxes'
   bytes in the session block (75,264 a buffer aligned, two a light slot; the cone jobs' headers `MAX_CONE_JOBS_OUT` ×
   26 aligned blocks), and on the build host the cone's sim query and the box's bytes (Evidence); not done, the shipped
-  occlusion with several beams, which waits on the owner's answer, and a measured run of the both-sides walk.
+  occlusion with the most beams a test set carries, and a watched beam reaching coarse terrain (Evidence), which wait
+  on the owner's ruling on the share.
+- [ ] decision: the never-darker check's coarse-face rule, for the lead (the durable records are the lead's): the check
+  (`judge`, `core/src/replica/check.rs`) now judges a coarse face by the brighter of its two open voxels and a fine
+  face by the front voxel alone, because `mesh_coarse` lights a coarse face from the brightest of the cells on both
+  sides; D-YFHP4XFISQ2KNXGW (line 21) says the dimmer open voxel. Record the intended rule beside D-DN5S2O3ILYK6OQWP
+  (the never-darker promise), and amend the walk-all design in D-ZS43UVPNS5JBWJAV (the shader walks a coarse face's
+  two sides, the brighter taken). The owner's ruling on front-only (which would drop the coarse back walk and weaken
+  the check's promise for distant coarse faces) is on the sheet drive-calls/beam-share.ask.json.
 - [ ] backlog: a shot showing an actor lit by the beam, not just the check's count.
 - [ ] backlog: the GLSL walk against the sim's beyond equal times: it compares with `<` and `==` where `Walk::earlier`
   uses `total_cmp` (NaN and signed zero differ), GLSL's division is not bound to round correctly and a GPU may fuse
