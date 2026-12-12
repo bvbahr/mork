@@ -457,6 +457,10 @@ mod tests {
         let pump = plan.budget_of("pump.p99").unwrap();
         assert!(pump.holds("viewer.pump.p99_high"));
         assert!(!pump.holds("viewer.join.pump.p99_high"), "the join's pumps are no play's");
+        let join = plan.budget_of("join").unwrap();
+        assert!(join.holds("viewer.join_to_playable"));
+        assert!(!join.holds("viewer.join.meshing_tail"), "the meshing tail is reported beside the join, not judged");
+        assert!(!join.holds("viewer.join_to_playable.held"), "a step of the join is not judged as the whole");
     }
 
     /// The view trial's rungs are listed in trials.json and nowhere else: each has its content set,

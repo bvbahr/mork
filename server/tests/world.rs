@@ -1025,7 +1025,7 @@ mod scenario {
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
         measured(&server, "viewer.join", || {
-            crowd.join_among(&mut viewer.client, viewer.view).report("viewer.join_to_playable");
+            crowd.join_among(&mut viewer.client, viewer.view).report_viewer();
         });
         viewer.joined();
         measured(&server, "viewer.walk", || viewer.walk(&server, &mut checks, || crowd.frame()));
@@ -1234,7 +1234,8 @@ fn players_limit() {
         .expect("MORK_TRIAL_PLAYERS names the rung's players")
         .parse()
         .expect("MORK_TRIAL_PLAYERS is a count");
-    let (server, mut seated, mut viewer, joined) = players_trial::seat(players);
+    let (server, mut seated, mut viewer, opened) = players_trial::seat(players);
+    let (joined, tail) = (opened.join.wall(), opened.meshing_tail);
     let circle = players_trial::Circle::around(&mut viewer, &mut seated);
     let all = seated.len() + 1;
     let mut gathered = 0;
@@ -1293,8 +1294,8 @@ fn players_limit() {
     };
     println!(
         "players: {players} seated, {gathered} of {all} at their places when the window opened and {fewest} at \
-         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance drawn \
-         {joined:.2?} after its join began; window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
+         the fewest in it, the farthest {farthest:.0} m from the centre; the last joiner's view distance held \
+         {joined} after its join began (meshing tail {tail}); window {WINDOW:?} of {ticks} ticks: tick busy [{}] {busy_cpu}, [{}] {busy_wall}; lateness {}; steady {steady} kbit/s to the \
          busiest; {missed} ticks missed, {overruns} loads waited for; inputs late {}, refused {}; the process's CPU \
          {cpu}, of which the sim thread's ticks {} ms and the rest the scripted clients' and the server's other \
          threads",
@@ -1327,9 +1328,9 @@ mod players_trial {
     const SPAWN_SPACING_VOXELS: i32 = 2;
 
     /// A server with seats for `players`, all but the last seated and standing, and the last joined
-    /// among them with the client's view distance open: the server, the seated, the last, and how
-    /// long its view distance took to be drawn from the start of its join.
-    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, Wall) {
+    /// among them with the client's view distance open: the server, the seated, the last, and what
+    /// its opening timed (its join to every chunk held, and its meshing tail).
+    pub fn seat(players: u32) -> (Server, Vec<ScriptedClient>, ScriptedClient, world::Opened) {
         assert!(
             (1..=MAX_PLAYERS).contains(&players),
             "MORK_TRIAL_PLAYERS is {players}, outside the seats a server holds, 1..={MAX_PLAYERS}"
@@ -1351,10 +1352,10 @@ mod players_trial {
             player.stepping();
         }
         let mut viewer = ScriptedClient::start(None);
-        let joined =
-            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance()).wall();
+        let opened =
+            world::join_and_open(server.local_addr(), &mut viewer, &mut seated, support::client_view_distance());
         wait_for("the ground around every player to be held", || server.stats().residency_settled, |settled| *settled);
-        (server, seated, viewer, joined)
+        (server, seated, viewer, opened)
     }
 
     /// The circle the seated walk, about the middle of where they were seated, which is reckoned

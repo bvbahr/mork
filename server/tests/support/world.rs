@@ -171,29 +171,51 @@ pub fn open_together(players: &mut [ScriptedClient], start: ChunkPos, view_dista
 /// A step of a wait: its name, and whether the view's world shows it done.
 type Step = (&'static str, fn(&MorkWorldStats) -> bool);
 
-/// The steps of a view distance opening, after the session that holds it is begun, each named and
-/// done when the view's world shows it: the first of its chunks held, its near part meshed, all of
-/// them held (where the C client's connect-to-playable ends, `visit.c`), and all of them meshed,
-/// which is the view drawn. Each ends at the first pump that sees it and every step before it done,
-/// so a step that a later one overtook ends with it, at nought. Meshing goes nearest first and
-/// starts with the first chunk held, so the last step is what meshing has left once the last chunk
-/// arrives.
-const OPENING: [Step; 4] = [
+/// The steps of a view distance opening up to playable, after the session that holds it is begun,
+/// each named and done when the view's world shows it: the first of its chunks held, its near part
+/// meshed, and all of them held, which ends the join (D-CBCY4M2MH23FPM7A; owner, 2026-12-12;
+/// `visit.c`). Each ends at the first pump that sees it and every step before it done, so a step
+/// that a later one overtook ends with it, at nought. The meshing tail after `held`, until every
+/// chunk is meshed, is timed apart (`open`).
+const OPENING: [Step; 3] = [
     ("first_held", |world| world.view_distance_resident > 0),
     ("near_meshed", |world| world.near_chunks > 0 && world.near_meshed >= world.near_chunks),
     ("held", |world| world.view_distance_chunks > 0 && world.view_distance_resident >= world.view_distance_chunks),
-    ("meshed", |world| world.view_distance_chunks > 0 && is_drawn(world)),
 ];
+
+/// What opening a view distance timed: the join, ending once every chunk of the view is held
+/// (D-CBCY4M2MH23FPM7A; owner, 2026-12-12), in its steps; and the meshing tail after it, until
+/// every chunk is meshed.
+pub struct Opened {
+    pub join: Laps,
+    pub meshing_tail: Wall,
+}
+
+impl Opened {
+    /// Prints the join (`viewer.join_to_playable`) and its steps, and the meshing tail beside it
+    /// (`viewer.join.meshing_tail`), which no budget holds.
+    pub fn report_viewer(&self) {
+        self.join.report("viewer.join_to_playable");
+        self.meshing_tail.report("viewer.join.meshing_tail");
+    }
+}
 
 /// Begins `joining`'s session for `view` and opens it, doing `each` with the client before every
 /// pump until the view distance is drawn, and laps onto `laps`, which timed the join before it,
-/// `session` beginning the session and then each step of `OPENING`.
-pub fn open(joining: &mut ScriptedClient, laps: &mut Laps, view: View, mut each: impl FnMut(&mut ScriptedClient)) {
+/// `session` beginning the session and then each step of `OPENING` (ending at every chunk held).
+/// Returns the meshing tail after `held`, until every chunk is meshed.
+pub fn open(
+    joining: &mut ScriptedClient,
+    laps: &mut Laps,
+    view: View,
+    mut each: impl FnMut(&mut ScriptedClient),
+) -> Wall {
     let (spec, start, view_distance) = view;
     joining.begin_world(&spec);
     joining.look_from(start, view_distance);
     laps.lap("session");
     let (mut guard, mut steps) = (HangGuard::start(), OPENING.iter().peekable());
+    let mut tail = None;
     loop {
         each(joining);
         let view = joining.view();
@@ -203,7 +225,10 @@ pub fn open(joining: &mut ScriptedClient, laps: &mut Laps, view: View, mut each:
             laps.lap(step);
         }
         if steps.peek().is_none() {
-            return;
+            let started = tail.get_or_insert_with(Stopwatch::start);
+            if world.view_distance_chunks > 0 && is_drawn(&world) {
+                return started.wall();
+            }
         }
         guard.saw(drawn(&world));
         guard.check("the view distance to open");
@@ -212,21 +237,21 @@ pub fn open(joining: &mut ScriptedClient, laps: &mut Laps, view: View, mut each:
 }
 
 /// Enters the server at `address` as `joining` and opens `view`, pumping `idle` as it waits, until
-/// the view distance is drawn: how long each step took from the start of the join, the join's own
-/// (`ScriptedClient::join`) and the opening's (`open`).
+/// the view distance is drawn: the join's steps up to every chunk held (`ScriptedClient::join` and
+/// `OPENING`), and the meshing tail after it (`open`).
 pub fn join_and_open(
     address: SocketAddr,
     joining: &mut ScriptedClient,
     idle: &mut [ScriptedClient],
     view: View,
-) -> Laps {
-    let mut laps = joining.enter(address);
-    open(joining, &mut laps, view, |_| {
+) -> Opened {
+    let mut join = joining.enter(address);
+    let meshing_tail = open(joining, &mut join, view, |_| {
         for player in &mut *idle {
             player.view();
         }
     });
-    laps
+    Opened { join, meshing_tail }
 }
 
 /// How long the players took from asking to join until the last of them was welcomed by the server,
@@ -370,11 +395,11 @@ impl<'a> Crowd<'a> {
         open_together(&mut self.players, start, view_distance).report("open.drawn");
     }
 
-    /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`: how
-    /// long each step took (`join_and_open`). The answers a tick may start are shared among the
-    /// clients that want them, not among those that have a seat (D-GMUQHCL2EVCVVUDV), so it opens as
-    /// a lone client would.
-    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Laps {
+    /// `joining` joins among the players, who stand idle with their views drawn, and opens `view`:
+    /// its join up to every chunk held and its meshing tail (`join_and_open`). The answers a tick
+    /// may start are shared among the clients that want them, not among those that have a seat
+    /// (D-GMUQHCL2EVCVVUDV), so it opens as a lone client would.
+    pub fn join_among(&mut self, joining: &mut ScriptedClient, view: View) -> Opened {
         join_and_open(self.server.local_addr(), joining, &mut self.players, view)
     }
 
@@ -387,7 +412,9 @@ impl<'a> Crowd<'a> {
         let others = self.players.len() as u64;
         wait_for("the last player's seat to be free", || self.server.stats(), |stats| stats.seats_taken == others);
         let mut joining = ScriptedClient::start(None);
-        self.join_among(&mut joining, crowd_view()).wall().report("join_among.drawn");
+        let opened = self.join_among(&mut joining, crowd_view());
+        opened.join.wall().report("join_among.held");
+        opened.meshing_tail.report("join_among.meshing_tail");
         self.players.push(joining);
     }
 
@@ -639,15 +666,16 @@ impl Viewer {
         Self { client: ScriptedClient::start(None), view: super::client_view_distance() }
     }
 
-    /// Joins, alone, and stands until the view distance is drawn, in the join's steps
-    /// (`ScriptedClient::join`), then `stepping` until the player steps, and the opening's (`open`).
+    /// Joins, alone, and stands until the view distance is drawn, timing the join to every chunk
+    /// held in its steps (`ScriptedClient::join`, `stepping`, and `OPENING`), with the meshing
+    /// tail reported beside it.
     pub fn join(&mut self, server: &Server) {
         let client = &mut self.client;
-        let mut laps = client.enter(server.local_addr());
+        let mut join = client.enter(server.local_addr());
         client.stepping();
-        laps.lap("stepping");
-        open(client, &mut laps, self.view, ScriptedClient::stand);
-        laps.report("viewer.join_to_playable");
+        join.lap("stepping");
+        let meshing_tail = open(client, &mut join, self.view, ScriptedClient::stand);
+        Opened { join, meshing_tail }.report_viewer();
         self.joined();
     }
 

@@ -327,7 +327,7 @@ static void listen_step(Visit *visit, const MorkView *view)
         visit->near_meshed = true;
         report_mark("connect-to-near-meshed", visit->connect_ns);
     }
-    /* Playable until slice 6 says more: every chunk within the view distance is in. */
+    /* Every chunk within the view distance held ends the join (D-CBCY4M2MH23FPM7A; owner, 2026-12-12). */
     if (!visit->playable && world->view_distance_chunks > 0
         && world->view_distance_resident >= world->view_distance_chunks) {
         visit->playable = true;
