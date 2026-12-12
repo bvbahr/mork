@@ -35,12 +35,13 @@ static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
-    MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
+    MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 40, mesh_pages: 256 };
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
 /// x, and in each span, for as long as it aims, for the chunk the player stands in and the ones above
-/// and below it. It holds those chunks, and the columns they and the ring around them are lit from.
+/// and below it, wherever the walk took it: a column of its own and the ring of eight around it. It
+/// holds those chunks, and the columns they and the ring around them are lit from.
 const _: () = assert!(
-    (SPANS + 2) * 4 + 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
+    (SPANS + 2) * 4 + 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 + 9 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
 /// Server ticks long enough for the transport's buffers to reach the size steady play keeps them at.
