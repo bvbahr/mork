@@ -6,6 +6,9 @@
 /// What the names a control may be bound to are, for a refusal to tell.
 pub const KEY_NAMES: &str = "a digit 0 to 9, a capital letter A to Z or a function key F1 to F12";
 
+/// The room the client keeps for a key's name as content states it, its NUL included.
+pub const MORK_KEY_NAME_BYTES: usize = 16;
+
 /// The code `sokol_app` gives F1; F2 to F12 follow it in order (`SAPP_KEYCODE_F1`).
 const F1_CODE: u32 = 290;
 /// The function keys a control may be bound to: those every keyboard has.

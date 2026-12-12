@@ -59,7 +59,7 @@ local ids = import '../packs.libsonnet';
   "devtools": {
     "enabled": true,
     "tools": [
-      { "id": "flight", "words": "Flight", "mechanism": "fly" }
+      { "id": "flight", "words": "Flight", "key": "F", "mechanism": "fly" }
     ]
   },
   // Room past the base content's block for a server's content with more and larger kinds.
