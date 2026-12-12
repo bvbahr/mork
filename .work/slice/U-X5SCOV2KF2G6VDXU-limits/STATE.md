@@ -28,7 +28,7 @@ Plan: its units are merged: task/trial-instruments, then, after task/harness-lan
 - Measurement rules reused, not re-implemented: the harness's stamp, `verdict::quiet`, `verdict::powersave`, `lock::measured` and `wait::wait_quiet`, reached through `scripts/env.sh#harness` and `scripts/budget.sh`'s measurement gate, together with `frames_run`'s gates; each number has one home (DESIGN.md, One home per number).
 
 ## Next
-128 actors stands meanwhile as a reference, not a hard limit. B-Y2USTBOURUFGQ3NX carries the follow-up: establish the cause of the actors-pump spikes, then rerun 192 and 256 after any fix. Before finalize: the shelf-store change (B-MXZFW26YZ7RGIIEP) and the lead's removal of `mork-bundle-85ccf750cb.tar.gz` from files.lan (still present, HTTP HEAD 200 on 2026-12-12).
+128 actors stands meanwhile as a reference, not a hard limit. B-Y2USTBOURUFGQ3NX carries the follow-up: establish the cause of the actors-pump spikes, then rerun 192 and 256 after any fix. Before finalize: the shelf-store change (B-MXZFW26YZ7RGIIEP). The lead removed `mork-bundle-85ccf750cb.tar.gz` from files.lan on 2026-12-12 (DELETE 204, then HEAD 404).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
