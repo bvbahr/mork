@@ -31,7 +31,7 @@ TODO: what is already true, what must stay true, resources available.
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Handed back to the lead: CI on linux and windows, then the merge with main's two content edits (glow-cave-day, test-nightfall) carried into TypeScript.
+Handed back to the lead: CI on linux and windows, and a check on a quiet host (the 60 s budget overran under load).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,6 +59,28 @@ Handed back to the lead: CI on linux and windows, then the merge with main's two
   "the client fetched 20 columns again" and "applied 6350 deltas for 8193 edits"); the next run passed, 898 of 898.
   The first run died in measurement glue ("another build ran since; build again"), a stale build stamp from the
   concurrent runs, and passed after a rerun.
+- Review fixes (review 6). Trial overlays are `Changes<typeof base>`: a planted `actorz` field failed `tsc -p
+  content` with TS2353, then was reverted. The fixtures' imports of skelly are cast to JSDoc API typedefs
+  (`ComposeApi`, `GaitApi`, `PoseApi`, `JointsApi`, `MathApi`, `ClipFramesApi`, `JsonnetApi`, `KinematicsApi`,
+  `DollRigApi`, `SkellyApi`): a planted string for `groundOffset`'s smoothing failed `tsc -p tools/fixtures` with
+  TS2345, then was reverted. Typing them found two unchecked indexes, now guarded. The unused `sampleOverlay` and
+  `slerp` re-exports are dropped. Fixture output after the typing: `diff -r` against the base's fixture folder is
+  empty except `manifest.json`'s `generator` hash, which is the hash of the changed `.mjs` bytes.
+- The guards in `gen.mjs`, `cases.mjs`, `dolls.mjs` and `reference.mjs` (`mobNamed`, `nth`, `transformOf`, a missing
+  clip, a missing `walkOnce`, an empty compile result) are runtime diagnostics, not annotations: they throw where
+  the reference would have returned undefined and failed later. The output for valid input is unchanged, per the
+  fixture comparison above.
+- Main's content edits carried (criterion 3). `git merge main` (d5d52d5a) conflicted in `glow-cave-day.content.ts`,
+  `test-nightfall.content.ts`, `README.md` and `content/local/client.libsonnet`; the last was deleted and its change
+  (the flight tool's `key: 'F'`, 8c584a0c) ported into `content/local/client.ts`. Main's changes to the two sets
+  (8f68c81e, 5b0d8bea) are ported by hand. The luau files merged cleanly. Proof: main's tip in a scratch worktree
+  (`/scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-wt-main`, removed after) with its own `mork-content content/sets
+  /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-main-out` compiled 43 sets; the slice tip's `cargo run -q -p mork-content --
+  /scratch/agent1/mork/U-PPZAK4ITNJNYNQYP-tip3` compiled 43; `diff -r` of the two is empty, exit 0.
+- After the merge: `env -u MORK_OUT mise run check` passed every step and took 95 s against the 60 s budget at load
+  30 or more (rust format 2 s, clippy 12 s, clippy for the client's library 8 s, c analysis 22 s, shell analysis
+  47 s, wall check 2 s, javascript typecheck 2 s), so it is over budget, not failed. `mise run test`: 922 run, 922
+  passed, exit 0.
 - Fixtures typecheck (criterion 4). `tools/fixtures/tsconfig.json` extends the content config and lists the four
   `.mjs` files; `scripts/check.sh#check_js` runs `tsc -p tools/fixtures` beside the evaluator's. The annotations change
   no behavior: `scripts/fixtures.sh` run at the base worktree and at the tip printed "183 low-level, 300
@@ -77,3 +99,4 @@ Handed back to the lead: CI on linux and windows, then the merge with main's two
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 review 6 answered: typed trial overlays and the fixtures' skelly imports, main merged and its content carried
