@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -73,10 +73,10 @@ Lead: record the harvest on main, tick the boxes and move the unit to finalize.
 - After removing diagnostic timing, `mise run check` passed (26 s), then `mise run test` passed (942 Rust tests, 10 skipped, crowd 27.484 s, all remaining steps passed, unmeasured).
 
 ## Harvest
-- [ ] decision: count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
-- [ ] backlog: **owner, perf** — decide whether to patch or replace the channel or change transport for a hard limit. Quinn 0.11.12 `quinn/src/endpoint.rs:614,827` queues endpoint-to-connection events on an unbounded channel before flow control. Its public settings cannot enforce a hard heap ceiling. Account for draining connections too.
-- [ ] learning: an immediate trust answer can race the probe's close at capacity (first suite's `crowd`). Retry a refused post-trust connect once after the probe's own endpoint drains, never a normal refusal. Sharing the endpoint would also wait out the refused handshake's drain timer. Quinn also charges the in-memory frame record against datagram credit, not just wire overhead (`quinn-proto` 0.11.19 `DatagramState::received`).
-- [ ] backlog: perf — assess pooled outgoing Bytes separately if the copy in `server/src/session.rs` matters; it is not needed to enforce the queue limits and a pool must outlive Quinn's references without stalling the sim.
+- [x] decision (D-LXIQ4QTCORFCS2HI; D-KYR4DJWGXA6T6D4N corrected): count active serving tasks from before handshake to task exit against player capacity, refusing before authentication. The refusal has no player identity or seat detail. The network high water is a regression check, not a runtime quota or a quiescent-live assertion.
+- [x] backlog (B-64H7VMQE23TACTO5, needs owner; B-HFQL4VYHNZAJF3MU corrected): **owner, perf** — decide whether to patch or replace the channel or change transport for a hard limit. Quinn 0.11.12 `quinn/src/endpoint.rs:614,827` queues endpoint-to-connection events on an unbounded channel before flow control. Its public settings cannot enforce a hard heap ceiling. Account for draining connections too.
+- [x] learning (L-VW2O3TL4FQFTGS4G extended; L-G3LJU3IHTD55AQLV): an immediate trust answer can race the probe's close at capacity (first suite's `crowd`). Retry a refused post-trust connect once after the probe's own endpoint drains, never a normal refusal. Sharing the endpoint would also wait out the refused handshake's drain timer. Quinn also charges the in-memory frame record against datagram credit, not just wire overhead (`quinn-proto` 0.11.19 `DatagramState::received`).
+- [x] backlog (B-D3R6OLUNM6QJ7PPH): perf — assess pooled outgoing Bytes separately if the copy in `server/src/session.rs` matters; it is not needed to enforce the queue limits and a pool must outlive Quinn's references without stalling the sim.
 - perf: bounded admission and transport credit; the allocation scenario measures worker-group peak, not ownership (B-HFQL4VYHNZAJF3MU). No change to send copies or pooling; receive allocations and per-send copies remain.
 
 ## Log
@@ -92,3 +92,4 @@ Lead: record the harvest on main, tick the boxes and move the unit to finalize.
 - 2026-12-12 Shared the departure wait between the crowd's single and full exits. Compared phases and timed post-trust retries against main before repeating local verification.
 - 2026-12-12 Astra reviews: three “fix first” verdicts. All findings resolved, the last by 4a59951f.
 - 2026-12-12 Merged main with the cone-test fix. Check, suite and CI 49031758932 passed; handed the harvest to the lead.
+- 2026-12-12 phase execute → finalize
