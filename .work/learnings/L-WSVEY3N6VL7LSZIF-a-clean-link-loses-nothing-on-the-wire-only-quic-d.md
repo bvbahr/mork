@@ -5,7 +5,7 @@ read_if:
   - a test's premise is that no datagram is lost
 refs:
   - server/src/sim.rs#send
-  - server/tests/world.rs#the_roof_is_known_on_a_lossy_link_by_its_digests
+  - server/tests/world.rs#lay_and_lift
 ---
 
 # L-WSVEY3N6VL7LSZIF A clean link loses nothing on the wire only: QUIC datagrams and a loaded outbox still lose them
