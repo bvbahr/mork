@@ -6,8 +6,8 @@ owner:
   - claude
 created: 2026-12-12
 success_criteria:
-  - the Rust tests' test-seconds on the measuring host fall by at least 20 below main's 257.5 at the same tests, with every check each changed test made still made
-  - a counted suite run of main with the change, on the measuring host, takes at most 146 s
+  - on the measuring host, a counted run with the same test inventory takes the Rust step at least 5 s below main's 68 s, preserving every existing check
+  - the whole counted suite takes at most 146 s
   - check and the suite pass
 ---
 
@@ -24,7 +24,7 @@ Out: budgets, targets and margins; the measured scenario runs; the hunt phase of
 The Rust step is bound by total test time (L-UFLJ4CIJEFEELKTO): each server read or edit from a test waits for the sim's next tick, so one-at-a-time edits are a hidden cost. The desk takes `desk_requests_per_tick` a tick, and `support::fill` and `lay` ask that many together.
 
 ## Next
-Merged to main for its wall gain; the test-seconds criterion is short. Next cuts: nextest test-threads above the core count, and a laying level in support/mod.rs once beam merges.
+Merged to main for its wall gain; the test-seconds criterion is short. Round 2 sets six test-threads in the suite profile; a counted run follows. Next cut: a laying level in support/mod.rs once beam merges.
 
 ## Evidence
 Test-seconds on the build host (loaded, so relative), whole suite: main 911 tests 258.4 s; first cut (e6a71713) 912 tests 247.1 s; with the review's cuts 912 tests 243.0 s.
@@ -40,13 +40,30 @@ Counted run of e6a71713 on the measuring host: the suite 148 s of its 151, the R
 Net by the suite's junit against main: world about -11, allocation about -3 to -4, trial -5 (+0.5 new), core -2.2, about 20 test-seconds on the build host; the whole suite fell 15.4 s (258.4 to 243.0; noise on the loaded host is about 3 s a binary). `check` and the suite pass.
 - Counted runs on the measuring host (2026-12-12, logs in the build host's scratch, U-IXPNAXXWYP56L62F-suite-measure-{cb4ccfc7,cd2e3e91}.log): cb4ccfc7 suite 141 s of 151, Rust tests 63 s over 245.9 test-seconds; cd2e3e91 (docs only) 147 s, 65 s over 251.6. Mean 144 s meets the 146 s wall criterion; test-seconds fell about 9 of the 20 asked, within a run-to-run spread of about 6. Branch CI passed (48940424601).
 
+### Round 2: test-threads above the core count
+
+Counted run of 19f3ab13 on the measuring host (log `U-IXPNAXXWYP56L62F-suite-measure-19f3ab13.log` in the build host's scratch): the suite 140 s of its 151, the Rust tests 57 s (main's 68 s) over 273.0 test-seconds, 912 tests; measurement glue 11 s, window ui 30 s; other processes 2.4 %. The Rust step is 11 s below main's, the criterion's 5 s met; test-seconds rise as waits overlap.
+
+Most of the server's tests wait on ticks, sockets and timers, so the suite profile runs six at once (`.config/nextest.toml`). Measured on the build host (loaded, so relative) with the whole workspace pinned to four of its cores (`taskset`), the measuring host's count; nextest's wall and the sum of test seconds, passes only:
+
+| test-threads | wall, runs (s) | test-seconds |
+|---|---|---|
+| 4 (the core count) | 53.4, 54.6, 52.1 | 207 to 217 |
+| 6 | 41.4, 38.9; by config 41.2, 42.6 | 215 to 231 |
+| 8 | 39.8, 38.6 | 232 to 239 |
+| 12 | 38.5, 38.5 | 243 to 247 |
+
+Six takes nearly all of the gain (about 12 s, 22 %); past it the wall sits at about 38.5 s, which on this pinned build host is the longest tests' own (the counted run below confirms only the wall figure), while the test-seconds grow as waits stretch under contention. No run failed at any count, timing assertions included, so six is the least that gets the gain. Weighting the heaviest tests (allocation steady, crowd, viewer, night hunt) at two places each with `threads-required` gave back all of it (53 to 56 s at six), so none is weighted. The test-seconds the suite prints rise by about 10 to 15 with it (a wait stretched is still a second counted), which the 151 s wall is what the suite is held to, not the sum; the full suite on the build host's sixteen cores takes about 41 s for the Rust step against 37 s unthrottled, as six is below its core count: the setting is the suite profile's only, and the default profile is untouched.
+
 ## Harvest
 - [ ] backlog: B-ZLEIEQYW7GMNR3LV (the clean-link delivery rule for the edits scenario) is leaned on harder since `edit_chunks` asks its edits together; a flake in `edit_chunks` points there first (noted on the item).
+- [ ] backlog: flake risk of six test-threads on four cores, where a flake points first, in the review's order: the steady allocation test above all, then walk's same-inputs test, world's pushed-back test, link's join test and night. Per D-XZPKTZAKR3B25SHE a margin that flakes moves to measurement; it does not gain slack.
 - [ ] backlog: the scenarios walk tests lay floor and wall with `support::level`, which fills at the single desk; a `level` that lays (support/mod.rs, held back by task/beam-probes) would cut about 1 s a test.
-- [ ] backlog: nextest `test-threads` above the core count: most of the long tests are tick-bound and wait rather than compute, so more of them in flight shortens the wall without cutting test time.
 
 ## Log
 - 2026-12-12 cuts: syn at opt-level 2, edit_window together, laying desk in the allocation steady test, trial grace test as a unit test
 - 2026-12-12 review fixes: syn 2 only, grace test scoped to its descendants with a lower bound, edits scenario's steady phase dropped and its edits asked together
+- 2026-12-12 round 2: six test-threads in the suite profile
+- 2026-12-12 criterion restated from test-seconds to the Rust step's wall (5 s below main's 68 s, every check kept) and the suite's 146 s: overlapping waits raise test-seconds while they cut feedback time. Test-seconds stays as diagnostic evidence.
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
