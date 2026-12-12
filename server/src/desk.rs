@@ -78,6 +78,22 @@ pub(crate) enum Request {
     Perception { mob: ActorHandle, target: ActorHandle },
 }
 
+/// What each kind of request weighs against a tick's budget, in edits: a spawn's search costs
+/// several edits (`world.desk_spawn_weight`), every other request one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Weights {
+    pub(crate) spawn: u32,
+}
+
+impl Weights {
+    fn of(self, request: &Request) -> u32 {
+        match request {
+            Request::SpawnMob { .. } => self.spawn,
+            _ => 1,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reply {
     Edit(Result<Option<EditEvent>, EditError>),
@@ -194,15 +210,24 @@ impl Desk {
         }
     }
 
-    /// Sim side: takes the requests waiting, at most `most` of them, oldest first, and replies to
-    /// each with what `answer` makes of it. The desk is held from the first to the last, so a tick
-    /// takes the requests made before it began, and a caller its reply wakes queues its next for
-    /// the next tick. When a caller holds the desk at that moment the tick takes none, and they are
-    /// taken at the next, since the sim does not wait.
-    pub(crate) fn serve(&self, most: usize, mut answer: impl FnMut(Request) -> Reply) {
+    /// Sim side: takes the requests waiting, oldest first, while their weights (`Weights`) fit
+    /// `budget`, and replies to each with what `answer` makes of it. The first request that does
+    /// not fit ends the tick's take and waits for the next, so none is passed over. The desk is
+    /// held from the first to the last, so a tick takes the requests made before it began, and a
+    /// caller its reply wakes queues its next for the next tick. When a caller holds the desk at
+    /// that moment the tick takes none, and they are taken at the next, since the sim does not
+    /// wait. A request that outweighs the whole budget would never be taken: content validation
+    /// keeps `Weights::spawn` within it.
+    pub(crate) fn serve(&self, budget: u32, weights: Weights, mut answer: impl FnMut(Request) -> Reply) {
         let Ok(mut guard) = self.inner.try_lock() else { return };
         let inner = &mut *guard;
-        let taken = inner.requests.len().min(most);
+        let mut left = budget;
+        let mut taken = 0;
+        for (_, request) in &inner.requests {
+            let Some(rest) = left.checked_sub(weights.of(request)) else { break };
+            left = rest;
+            taken += 1;
+        }
         if taken == 0 {
             return;
         }
@@ -309,14 +334,17 @@ mod tests {
         }
     }
 
-    /// A tick of the sim's that serves at most `most` and counts the requests it answered. A tick
-    /// that finds a caller holding the desk takes none, and the callers the tick before woke may
-    /// hold it: such a tick is made again, bounded by `HangGuard`.
-    fn serve_tick(desk: &Desk, most: usize, mut answer: impl FnMut(Request) -> Reply) -> usize {
+    /// Every request weighs one, as a spawn does where it weighs no more than an edit.
+    const UNIT: Weights = Weights { spawn: 1 };
+
+    /// A tick of the sim's that serves at most `most` unit requests and counts the requests it
+    /// answered. A tick that finds a caller holding the desk takes none, and the callers the tick
+    /// before woke may hold it: such a tick is made again, bounded by `HangGuard`.
+    fn serve_tick(desk: &Desk, most: u32, mut answer: impl FnMut(Request) -> Reply) -> usize {
         let guard = HangGuard::start();
         loop {
             let mut answered = 0;
-            desk.serve(most, |req| {
+            desk.serve(most, UNIT, |req| {
                 answered += 1;
                 answer(req)
             });
@@ -328,7 +356,7 @@ mod tests {
         }
     }
 
-    fn tick(desk: &Desk, most: usize) -> usize {
+    fn tick(desk: &Desk, most: u32) -> usize {
         serve_tick(desk, most, |_| Reply::EditedState(None))
     }
 
@@ -370,6 +398,59 @@ mod tests {
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2);
         });
+    }
+
+    fn a_spawn() -> Request {
+        Request::SpawnMob { kind: 0, x: 0, z: 0, heading_deg: 0.0 }
+    }
+
+    fn a_read() -> Request {
+        Request::EditedState { pos: ChunkPos::new(0, 0, 0) }
+    }
+
+    /// A tick over a batch already queued: the requests it took, spawns as `true`, in order.
+    fn serve_batch(desk: &Desk, budget: u32, weights: Weights) -> Vec<bool> {
+        let mut taken = Vec::new();
+        desk.serve(budget, weights, |request| {
+            taken.push(matches!(request, Request::SpawnMob { .. }));
+            match request {
+                Request::SpawnMob { .. } => Reply::SpawnMob(Err(SpawnMobError::NoRoom)),
+                _ => Reply::EditedState(None),
+            }
+        });
+        taken
+    }
+
+    #[test]
+    fn a_tick_takes_requests_while_their_weights_fit_its_budget() {
+        let desk = Desk::new(8);
+        let ids = desk.enqueue_batch_for_test(&[a_spawn(), a_read(), a_spawn(), a_read(), a_read()]);
+        let weights = Weights { spawn: 4 };
+        assert_eq!(serve_batch(&desk, 9, weights), [true, false, true], "4 + 1 + 4 fit 9, one more would not");
+        assert_eq!(queued(&desk), 2);
+        assert_eq!(serve_batch(&desk, 9, weights), [false, false], "the rest weighs two");
+        assert_eq!(desk.take_replies_for_test(&ids).len(), 5);
+    }
+
+    #[test]
+    fn a_spawn_that_does_not_fit_ends_the_take_and_nothing_behind_it_is_taken_ahead() {
+        let desk = Desk::new(8);
+        let ids = desk.enqueue_batch_for_test(&[a_spawn(), a_spawn(), a_read(), a_read()]);
+        let weights = Weights { spawn: 4 };
+        assert_eq!(serve_batch(&desk, 6, weights), [true], "the second spawn leaves 2 and does not fit");
+        assert_eq!(queued(&desk), 3, "the reads behind it wait their turn");
+        assert_eq!(serve_batch(&desk, 6, weights), [true, false, false], "4 + 1 + 1 fit 6, in order");
+        assert_eq!(desk.take_replies_for_test(&ids).len(), 4);
+    }
+
+    #[test]
+    fn a_spawn_that_weighs_the_whole_budget_is_taken_alone() {
+        let desk = Desk::new(8);
+        let ids = desk.enqueue_batch_for_test(&[a_spawn(), a_read()]);
+        let weights = Weights { spawn: 5 };
+        assert_eq!(serve_batch(&desk, 5, weights), [true]);
+        assert_eq!(serve_batch(&desk, 5, weights), [false]);
+        assert_eq!(desk.take_replies_for_test(&ids).len(), 2);
     }
 
     #[test]

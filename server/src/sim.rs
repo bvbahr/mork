@@ -35,7 +35,7 @@ use crate::actors::{Actor, ActorTable, Built, Interest, spawn_mob_state, spawn_s
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
 use crate::desk::{
-    ActorHandle, DespawnMobError, PerceptionReply, PerceptionState, Reply, Request, SpawnMobError, SpawnedMob,
+    ActorHandle, DespawnMobError, PerceptionReply, PerceptionState, Reply, Request, SpawnMobError, SpawnedMob, Weights,
 };
 use crate::devtools::admission;
 use crate::gate::{Full, Gate};
@@ -627,8 +627,9 @@ impl Sim {
     }
 
     fn take_operator_requests(&mut self, shared: &Shared) {
-        let most = shared.options.content.world.desk_requests_per_tick as usize;
-        shared.desk.serve(most, |request| match request {
+        let world = &shared.options.content.world;
+        let weights = Weights { spawn: world.desk_spawn_weight };
+        shared.desk.serve(world.desk_requests_per_tick, weights, |request| match request {
             Request::Edit { at, block } => Reply::Edit(self.edit(at, block, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
@@ -2952,7 +2953,9 @@ mod tests {
             content.capacity.players = 8;
             content.capacity.actors = 16; // mob_room = 8
             content.capacity.operator_requests = 32;
-            content.world.desk_requests_per_tick = 24;
+            // 16 spawns at 2 and 8 despawns at 1 fill the tick's budget exactly.
+            content.world.desk_spawn_weight = 2;
+            content.world.desk_requests_per_tick = 16 * 2 + 8;
         });
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");

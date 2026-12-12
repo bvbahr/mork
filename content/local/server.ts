@@ -26,6 +26,7 @@ export default {
     digests_per_tick: 8,
     column_digests_per_tick: 2,
     desk_requests_per_tick: 24,
+    desk_spawn_weight: 23,
     answers_per_tick: 512,
     stream_kbit_per_s: 8000,
     sim_reach: { horizontal_m: 16, vertical_m: 16 },
