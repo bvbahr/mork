@@ -239,6 +239,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
     assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0 }));
     let zombie_id = base.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1 numbered");
+    assert_eq!(base.actors().hunting_kind(), Some(zombie_id));
     assert_eq!(
         base.actors().sight_table().of(zombie_id),
         base.actors().sight_ranges("mork.bestiary:zombie_1").as_ref()
@@ -252,4 +253,11 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(hunter.habitus.walk_speed, 2.0);
     assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
     assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0 }));
+    assert_eq!(test.actors().hunting_kind(), test.actors().kind_number("mork.test:hunter"));
+
+    let mut no_hunters = test.actors().clone();
+    for kind in no_hunters.kinds.values_mut() {
+        kind.hunt = None;
+    }
+    assert_eq!(no_hunters.hunting_kind(), None);
 }

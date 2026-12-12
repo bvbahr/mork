@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use mork_capi::state::MorkConnState;
+use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::movement::MoveInput;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
@@ -47,6 +48,14 @@ const DENIED_AMONG_OTHERS: [Denied; 6] =
 const LEAST_MEAN_WALKED_M: f32 = 12.0;
 /// Rounds of 2 ms the crowd's burst is read over: 20 ms at the least.
 const PEAK_ROUNDS: u32 = 10;
+/// Distance within which a player counts as gathered at the crowd's midpoint.
+const GATHER_RADIUS_M: f32 = 0.5;
+/// Voxels south of the gathered crowd where the hunter spawns, facing north (`180°`), so every
+/// player stays inside a directional field of view (such as `zombie_1`'s 120°) even after the
+/// hunter closes to its reach.
+const HUNTER_OFFSET_Z_VOXELS: i32 = 8;
+/// Heading in degrees facing `-Z` (north), toward the crowd from `centre_z + HUNTER_OFFSET_Z_VOXELS`.
+const HUNTER_HEADING_DEG: f32 = 180.0;
 
 /// A frame of the client at 60 Hz: one pump each.
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -449,10 +458,63 @@ impl<'a> Crowd<'a> {
         busiest(&before.connections, &self.server.stats().connections, took.wall()).report(&format!("{name}.busiest"));
     }
 
-    /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand at noon within sight of
-    /// a `mork.test:hunter` spawned at the crowd's centre. Verifies eight seated players at start
-    /// and end, `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks`, no
-    /// `perception_unavailable` growth, and that the hunter closed on the nearest player.
+    /// Walks every player to within `GATHER_RADIUS_M` of the crowd's horizontal midpoint and waits
+    /// for residency to settle with everyone standing still, so that a mob with a sight range
+    /// shorter than the crowd's spread has all of them in view. The later phases start from there.
+    pub fn gather(&mut self) {
+        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
+        pump_current(self.server, &mut self.players);
+        let voxels: Vec<[i32; 3]> = self.players.iter_mut().map(|p| p.player().position.voxel()).collect();
+        let centre_x = i32::midpoint(
+            voxels.iter().map(|v| v[0]).min().expect("players"),
+            voxels.iter().map(|v| v[0]).max().expect("players"),
+        );
+        let centre_z = i32::midpoint(
+            voxels.iter().map(|v| v[2]).min().expect("players"),
+            voxels.iter().map(|v| v[2]).max().expect("players"),
+        );
+        let centre = MorkPosition::of_voxel_centre([centre_x, voxels[0][1], centre_z]);
+        let mut guard = HangGuard::start();
+        loop {
+            let mut arrived = 0_usize;
+            for player in &mut self.players {
+                let [dx, _, dz] = player.player().position.to(&centre);
+                let dist = dx.hypot(dz);
+                if dist <= GATHER_RADIUS_M {
+                    arrived += 1;
+                    player.walk_once_a_tick(MoveInput::default());
+                } else {
+                    let heading = dx.atan2(dz).rem_euclid(std::f32::consts::TAU);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let yaw = (heading / std::f32::consts::TAU * 65536.0) as u32 as u16;
+                    #[allow(clippy::cast_possible_truncation)]
+                    let forward = (dist * 64.0).min(127.0) as i8;
+                    player.walk_once_a_tick(MoveInput {
+                        forward,
+                        strafe: 0,
+                        yaw,
+                        pitch: 0,
+                        jump: true,
+                        descend: false,
+                    });
+                }
+            }
+            if arrived == self.players.len() {
+                break;
+            }
+            guard.saw((arrived as u64, self.players.len() as u64));
+            guard.check("the crowd to gather");
+            std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+        wait_for("the ground around every player to be held", || self.server.stats().residency_settled, |&held| held);
+        for_ticks(self.server, 3, &mut self.players, |_, player| player.walk_once_a_tick(MoveInput::default()));
+        pump_current(self.server, &mut self.players);
+    }
+
+    /// The daylight hunt phase (PLAN 1.7): eight empty-handed players stand within sight of a
+    /// hunting mob spawned from the loaded content. Verifies eight seated players at start and end,
+    /// `hunt_ticks >= ticks`, `perception_lights == 8 * hunt_ticks`, no `perception_unavailable`
+    /// growth, and that the hunter closed on the nearest player.
     pub fn hunt(&mut self, ticks: u64, checks: &mut Checks) {
         let seated_start = self.server.stats().seats_taken;
         checks.check("hunt", self.players.len() == CROWD && seated_start == CROWD as u64, || {
@@ -466,15 +528,24 @@ impl<'a> Crowd<'a> {
         pump_current(self.server, &mut self.players);
 
         let positions: Vec<_> = self.players.iter_mut().map(|p| p.player().position).collect();
-        let voxels: Vec<[i32; 3]> = positions.iter().map(mork_core::actors::position::MorkPosition::voxel).collect();
+        let voxels: Vec<[i32; 3]> = positions.iter().map(MorkPosition::voxel).collect();
         let min_x = voxels.iter().map(|v| v[0]).min().expect("players");
         let max_x = voxels.iter().map(|v| v[0]).max().expect("players");
+        let min_z = voxels.iter().map(|v| v[2]).min().expect("players");
+        let max_z = voxels.iter().map(|v| v[2]).max().expect("players");
         let centre_x = i32::midpoint(min_x, max_x);
-        let centre_z = voxels[0][2];
+        let centre_z = i32::midpoint(min_z, max_z);
 
         let unavail_before = self.server.stats().perception_unavailable;
-        let hunter_kind = super::shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
-        let hunter = self.server.spawn_mob(hunter_kind, centre_x, centre_z + 4, 0.0).expect("hunter spawns").handle;
+        let hunter_kind = super::shared()
+            .actors()
+            .hunting_kind()
+            .expect("the loaded content has no actor kind with both sight and hunt");
+        let hunter = self
+            .server
+            .spawn_mob(hunter_kind, centre_x, centre_z + HUNTER_OFFSET_Z_VOXELS, HUNTER_HEADING_DEG)
+            .expect("hunter spawns")
+            .handle;
 
         let nearest_dist = |from: &mork_core::actors::position::MorkPosition| {
             positions

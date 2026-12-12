@@ -162,6 +162,13 @@ impl ActorsContent {
         self.kind_number(&self.player).expect("validation found it among the kinds")
     }
 
+    /// The number of the first kind (in key order) that has both `sight` and `hunt`; `None` when
+    /// no kind hunts.
+    pub fn hunting_kind(&self) -> Option<u8> {
+        let at = self.kinds.values().position(|kind| kind.sight.is_some() && kind.hunt.is_some())?;
+        Some(u8::try_from(at).expect("a kind number is below MORK_MAX_ACTOR_KINDS"))
+    }
+
     /// The habitus of the player's kind.
     pub fn player_habitus(&self) -> MorkHabitus {
         self.kinds[&self.player].habitus

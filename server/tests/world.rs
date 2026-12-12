@@ -943,6 +943,7 @@ fn crowd() {
     let mut crowd = Crowd::start(&server, world::CROWD);
     phase("join", || crowd.join(&mut checks));
     phase("open", || crowd.open());
+    crowd.gather();
     phase("hunt", || crowd.hunt(world::SUITE.hunt, &mut checks));
     phase("join_among", || crowd.join_last_among_the_others());
     phase("build", || crowd.build(world::SUITE.build, &mut checks));
@@ -1004,6 +1005,7 @@ mod scenario {
         measured(&server, "open", || crowd.open());
         let stood = measured(&server, "stand", || crowd.stand(world::MEASURED.walk));
         crowd.add_light_player();
+        crowd.gather();
         crowd.empty_hands();
         let stood8 = measured(&server, "stand8", || crowd.stand_named(world::MEASURED.walk, "stand8"));
         let hunted = measured(&server, "hunt", || crowd.hunt(world::MEASURED.hunt, &mut checks));
@@ -1082,7 +1084,8 @@ mod scenario {
     /// setup is not counted in `desk`'s figures. Returns `(hunter_kind, expected_places, expected_columns)`.
     fn lay_spawn_fixture(server: &Server) -> (u8, u32, u32) {
         let shared = support::shared();
-        let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter kind");
+        let hunter =
+            shared.actors().hunting_kind().expect("the loaded content has no actor kind with both sight and hunt");
         let habitus = shared.actors().habitus_table();
         let habitus = habitus.of(hunter).expect("hunter habitus");
         let reach = mork_core::movement::reach_columns(habitus);
