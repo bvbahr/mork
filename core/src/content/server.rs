@@ -209,7 +209,9 @@ pub struct ServerWorldContent {
     pub desk_requests_per_tick: u32,
     /// What a mob spawn weighs against `desk_requests_per_tick`: the cost of its search for a
     /// standing place in edits, so a tick of failed spawns stays inside the tick budget. Measured
-    /// on the search fixture, whose failed spawn costs about 7 edits (D-6SOY4R5SXJMLFWWL).
+    /// on the reference machine at the search fixture (`desk.cpu_per_failed_spawn` against
+    /// `desk.cpu_per_edit` of the world scenario), and so only as good as that fixture
+    /// (D-6SOY4R5SXJMLFWWL).
     pub desk_spawn_weight: u32,
     /// The most answers the sim starts in a tick. Each seated client may start an equal part of
     /// them; what is left is shared, round after round, among those that want more. So a lone
