@@ -4,6 +4,7 @@
 #include "platform.h"
 
 #include <inttypes.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,10 +52,23 @@ uint64_t ticks_to_ns(uint64_t ticks, uint64_t hertz)
     return ticks / hertz * NANOS_PER_SECOND + ticks % hertz * NANOS_PER_SECOND / hertz;
 }
 
+bool block_round(size_t bytes, size_t alignment, size_t *rounded)
+{
+    size_t mask;
+    if (ckd_sub(&mask, alignment, 1) || (alignment & mask) != 0 || ckd_add(rounded, bytes, mask)) {
+        return false;
+    }
+    *rounded &= ~mask;
+    return true;
+}
+
 void *block_alloc(size_t bytes, size_t alignment)
 {
     /* aligned_alloc wants a size that is a multiple of the alignment. */
-    size_t rounded = (bytes + alignment - 1) / alignment * alignment;
+    size_t rounded;
+    if (!block_round(bytes, alignment, &rounded)) {
+        return nullptr;
+    }
 #ifdef _WIN32
     void *block = _aligned_malloc(rounded, alignment);
 #else
@@ -316,8 +330,7 @@ bool resident_bytes(uint64_t *out)
     if (end == resident + 1) {
         return false;
     }
-    *out = pages * (uint64_t)page_bytes;
-    return true;
+    return !ckd_mul(out, pages, page_bytes);
 #endif
 }
 
@@ -355,12 +368,11 @@ static bool fdinfo_bytes(const char *value, uint64_t *out)
         return false;
     }
     uint64_t scale = read == 1 ? 1 : strcmp(unit, "KiB") == 0 ? 1024 : strcmp(unit, "MiB") == 0 ? 1024 * 1024 : 0;
-    *out = amount * scale;
-    return scale != 0;
+    return scale != 0 && !ckd_mul(out, amount, scale);
 }
 
 /* Adds the memory keys of one descriptor's fdinfo to `*total`, unless its DRM client is among the
-   `*seen` already counted, which it joins; whether it held any memory key. */
+   `*seen` already counted, which it joins. Refuse an unreadable total rather than report part. */
 static bool fdinfo_memory(FILE *info, uint64_t seen[DRM_CLIENTS], size_t *seen_count, uint64_t *total)
 {
     static const char TOTAL[] = "drm-total-";
@@ -368,30 +380,33 @@ static bool fdinfo_memory(FILE *info, uint64_t seen[DRM_CLIENTS], size_t *seen_c
     uint64_t client = 0;
     bool has_client = false;
     uint64_t bytes = 0;
-    bool has_memory = false;
     while (fgets(line, sizeof line, info) != nullptr) {
         uint64_t amount = 0;
         const char *colon = strchr(line, ':');
         if (sscanf(line, "drm-client-id: %" SCNu64, &client) == 1) {
             has_client = true;
-        } else if (strncmp(line, TOTAL, sizeof TOTAL - 1) == 0 && colon != nullptr && fdinfo_bytes(colon + 1, &amount)) {
-            bytes += amount;
-            has_memory = true;
+        } else if (strncmp(line, TOTAL, sizeof TOTAL - 1) == 0) {
+            if (colon == nullptr || !fdinfo_bytes(colon + 1, &amount) || ckd_add(&bytes, bytes, amount)) {
+                return false;
+            }
         }
     }
-    if (!has_memory || !has_client) {
-        return has_memory;
+    if (ferror(info)) {
+        return false;
+    }
+    if (bytes == 0 || !has_client) {
+        return true;
     }
     for (size_t i = 0; i < *seen_count; i++) {
         if (seen[i] == client) {
             return true;
         }
     }
-    if (*seen_count < DRM_CLIENTS) {
-        seen[(*seen_count)++] = client;
+    if (*seen_count == DRM_CLIENTS) {
+        return false;
     }
-    *total += bytes;
-    return true;
+    seen[(*seen_count)++] = client;
+    return !ckd_add(total, *total, bytes);
 }
 #endif
 
@@ -408,7 +423,7 @@ bool gpu_memory_bytes(uint64_t *out)
     uint64_t seen[DRM_CLIENTS];
     size_t seen_count = 0;
     uint64_t total = 0;
-    bool any = false;
+    bool valid = true;
     for (struct dirent *entry = readdir(descriptors); entry != nullptr; entry = readdir(descriptors)) {
         char path[FDINFO_PATH];
         int written = snprintf(path, sizeof path, "/proc/self/fdinfo/%s", entry->d_name);
@@ -417,12 +432,15 @@ bool gpu_memory_bytes(uint64_t *out)
         }
         FILE *info = fopen(path, "r");
         if (info != nullptr) {
-            any = fdinfo_memory(info, seen, &seen_count, &total) || any;
+            valid = fdinfo_memory(info, seen, &seen_count, &total);
             fclose(info);
+            if (!valid) {
+                break;
+            }
         }
     }
     closedir(descriptors);
     *out = total;
-    return any && total > 0;
+    return valid && total > 0;
 #endif
 }

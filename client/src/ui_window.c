@@ -1,6 +1,7 @@
 #include "ui_window.h"
 
 #include <inttypes.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -322,10 +323,15 @@ bool ui_window_open(UiWindow *ui, const Options *options, const MorkSettings *se
     };
     /* The host first, then Dear ImGui's heap. */
     size_t host_bytes = ui_host_footprint(&config);
-    ui->block_bytes = host_bytes + mod.draw_heap_bytes;
-    ui->block = block_alloc(ui->block_bytes, UI_HOST_ALIGNMENT);
+    size_t block_bytes;
+    if (host_bytes == 0 || ckd_add(&block_bytes, host_bytes, mod.draw_heap_bytes)) {
+        fprintf(stderr, "ui: the UI's block size overflows\n");
+        ui_host_free_bytecode(bytecode);
+        return false;
+    }
+    ui->block = block_alloc(block_bytes, UI_HOST_ALIGNMENT);
     if (ui->block == nullptr) {
-        fprintf(stderr, "ui: no memory for the UI's block of %zu bytes\n", ui->block_bytes);
+        fprintf(stderr, "ui: no memory for the UI's block of %zu bytes\n", block_bytes);
         ui_host_free_bytecode(bytecode);
         return false;
     }
@@ -351,6 +357,8 @@ bool ui_window_open(UiWindow *ui, const Options *options, const MorkSettings *se
         ui_window_close(ui);
         return false;
     }
+    /* A failed open closes the block too, but has no frozen bytes to subtract. */
+    ui->block_bytes = block_bytes;
     report_block_frozen("ui", ui->block_bytes);
     return true;
 }

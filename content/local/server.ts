@@ -9,6 +9,18 @@ export default {
     players: 8,
     pending_joins: 8,
     joins_in_flight: 8,
+    control_streams: 1,
+    input_streams: 1,
+    // At 64 kbit/s up, either stream has four seconds of credit. Neither can starve the other.
+    stream_receive_bytes: 32768,
+    receive_bytes: 65536,
+    // A quarter second at the 8 Mbit/s chunk burst, rounded up.
+    send_bytes: 262144,
+    // No client datagrams in play. Outbound, two seconds at 256 kbit/s steady.
+    datagram_receive_bytes: 1024,
+    datagram_send_bytes: 65536,
+    // Regression threshold for the measured network-worker peak above an idle server, not a quota.
+    network_peak_bytes: 131072,
     input_ring: 256,
     outbox: 64,
     answers_in_flight: 256,

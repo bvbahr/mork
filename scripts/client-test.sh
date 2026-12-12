@@ -200,13 +200,13 @@ grep -q '^content: sent 1 ' "$server_log" \
     || { echo "FAIL: the server did not send its content once:" >&2; cat "$server_log" >&2; exit 1; }
 echo "ok: a server of other content, fetched once"
 
-# A full server declines a second player while the first plays, and both logs say which capacity
-# was full, in the same words. The first then ends abruptly, as nothing else would end it. This
+# A full server refuses a second connection before a session starts. Only the server knows
+# which capacity was full. The first then ends abruptly, as nothing else would end it. This
 # server spans the scenarios after this one too, as it is stopped last, so its guard, longer than the
 # others', spans them, and a slow runner (wine, asan on a loaded host) is not failed by the guard. On its
 # free local port it can, rarely, take the one the trusted server freed, which the changed-key and
 # exposed-key scenarios below use.
-start_server full 2 "$(content_dir one-seat)" "" 180
+start_server full 1 "$(content_dir one-seat)" "" 180
 seated_log=$run_dir/client-seated.log
 # shellcheck disable=SC2086
 timeout 60 $runner "$client" --content "$base" --player "$(player seated)" --ticks 1000000 "$server_addr" > "$seated_log" 2>&1 &
@@ -225,12 +225,11 @@ pkill -KILL -P "$killed_pid"
 wait "$killed_pid" 2> /dev/null || true
 killed_pid=""
 [ "$status" -eq 1 ] || { echo "FAIL: a join to a full server ended with status $status, not 1" >&2; exit 1; }
-detail="every seat is taken: capacity.players is 1"
-grep -qF "decline detail: $detail" "$run_dir/client-full.log" \
-    || { echo "FAIL: the client did not log which capacity was full:" >&2; cat "$run_dir/client-full.log" >&2; exit 1; }
+grep -qF "decline detail: the server refused a new connection" "$run_dir/client-full.log" \
+    || { echo "FAIL: the client did not log the refusal:" >&2; cat "$run_dir/client-full.log" >&2; exit 1; }
 # The server ends once it counts the first's session lost, after the content's idle timeout: the
 # scenarios below run while it waits, and it is stopped and its log read after them.
-full_pid=$server_pid full_log=$server_log full_detail=$detail
+full_pid=$server_pid full_log=$server_log
 server_pid=""
 
 # Another server on the address of one the player trusted, with a key of its own: the client must
@@ -308,7 +307,7 @@ echo "ok: abrupt ends"
 # The full server, which counted its first player's session lost while the scenarios above ran.
 server_pid=$full_pid server_log=$full_log
 full_pid=""
-stop_server 2 0 1 1
-grep -qF "declined by the server for server_full: $full_detail" "$server_log" \
+stop_server 1 0 0 1
+grep -qF "connection refused: capacity.players is 1" "$server_log" \
     || { echo "FAIL: the server did not log which capacity was full:" >&2; cat "$server_log" >&2; exit 1; }
 echo "ok: full server"

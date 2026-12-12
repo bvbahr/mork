@@ -1,5 +1,6 @@
 #include "actors_render.h"
 
+#include <stdckdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -284,13 +285,19 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
             fprintf(stderr, "actors: the core gave an error for kind %u's mesh\n", (unsigned)kind);
             return false;
         }
+        size_t vertex_bytes, index_bytes;
+        if (ckd_mul(&vertex_bytes, mesh.vertex_count, sizeof *mesh.vertices)
+            || ckd_mul(&index_bytes, mesh.index_count, sizeof *mesh.indices) || mesh.index_count > INT32_MAX) {
+            fprintf(stderr, "actors: kind %u's mesh is too large to draw\n", (unsigned)kind);
+            return false;
+        }
         renderer->vertices[kind] = sg_make_buffer(&(sg_buffer_desc){
-            .data = { mesh.vertices, mesh.vertex_count * sizeof *mesh.vertices },
+            .data = { mesh.vertices, vertex_bytes },
             .label = "actor mesh vertices",
         });
         renderer->indices[kind] = sg_make_buffer(&(sg_buffer_desc){
             .usage.index_buffer = true,
-            .data = { mesh.indices, mesh.index_count * sizeof *mesh.indices },
+            .data = { mesh.indices, index_bytes },
             .label = "actor mesh indices",
         });
         renderer->index_counts[kind] = mesh.index_count;
