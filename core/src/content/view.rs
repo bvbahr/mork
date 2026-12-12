@@ -67,8 +67,9 @@ pub struct FogContent {
     pub start_m: f32,
     pub end_m: f32,
     /// The last share of the fog's depth, in (0, 1], over which its haze turns from the place's sky
-    /// light to the sky's own colour, so that the view's end melts into the sky wherever the sky only
-    /// partly reaches, while nearer in fog keeps fading a place by its sky light (D-UHPLHWSKSBGO7K5L).
+    /// light to the sky's own colour where sky light reaches, so that the view's end melts into the sky
+    /// wherever the sky only partly reaches, while places no sky light reaches stay dark to the end and
+    /// nearer in fog keeps fading a place by its sky light (D-UHPLHWSKSBGO7K5L).
     pub to_sky: f32,
 }
 
