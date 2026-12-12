@@ -1,6 +1,5 @@
 ---
 phase: execute
-awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -38,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Awaiting the owner: the scene's own limits (sheet /opt/coding/share/mork/beam-limits/beam-limits.ask.json; proposal 24/27 ms astra-reviewed) and when to revisit them. On approval: amend D-CBCY4M2MH23FPM7A, add the frame-beams round to tools/harness/trials.json (Plan::parse must accept rounds), reference it from DESIGN.md.
+Owner approved (beam-limits sheet, 2026-12-12): frame-beams only, terrain p99 24 ms and whole-GPU p99 27 ms, each in at least three of four valid visits; revisit when the beam traversal, coarse terrain or reference machine changes. Now: amend D-CBCY4M2MH23FPM7A, encode the round in tools/harness/trials.json, reference from DESIGN.md, then the remaining criteria.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -818,3 +817,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 Bounded round done (1365c624..0334fa1f): no credible fit; paired reads trial 0/4, removed. Compromise sheet raised.
 - 2026-12-12 owner: accept-slower for many flashlights; limits for that scene to be proposed, then approved.
 - 2026-12-12 eight valid ordinary visits at f7192b1ca3, one incomplete deploy replaced; proposed 24/27 ms only for `frame-beams`, pending independent review and owner sheet.
+- 2026-12-12 owner: frame-beams limits 24/27 ms, three of four; revisit on change.
