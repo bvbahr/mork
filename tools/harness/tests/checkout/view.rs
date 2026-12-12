@@ -32,13 +32,17 @@ fn string_type(value: &str) -> &'static str {
 fn check_table(table: &str, body: &str) {
     let mut fields = BTreeMap::new();
     let mut depth = 0_usize;
-    let mut pushed = (table == "Devtools").then_some("{Tool}");
+    let mut pushed = None;
     for line in body.lines().map(str::trim).filter(|s| !s.is_empty()) {
         let ty = match line.split_once('(').map(|(call, _)| call) {
             Some("set_string") => string_type(line.split_once("\", ").expect("string value").1),
             Some("set_boolean") => "boolean",
             Some("lua_setfield") => pushed.take().expect("field value on stack"),
             Some("lua_setreadonly") => continue,
+            Some("lua_createtable") if line == "lua_createtable(L, (int)devtools->tool_count, 0);" => {
+                assert!(pushed.replace("{Tool}").is_none());
+                continue;
+            }
             Some("lua_pushnumber") => {
                 assert!(pushed.replace("number").is_none());
                 continue;
@@ -81,12 +85,14 @@ fn the_view_model_declares_the_fields_and_types_pushed_by_the_client() {
     }
     let (_, panel) = SCRIPT.split_once("static void push_devtools(").expect("panel");
     let (panel, view) = panel.split_once("static void push_view(").expect("view");
-    let (_, array) = panel.split_once("lua_createtable(L, (int)devtools->tool_count, 0);").expect("tools array");
+    // Only the loop fills a different table. Keep both sides of it in the outer stack walk.
+    let (before, array) = after_table(panel).split_once("for (").expect("tools loop");
     let tool = after_table(array);
     let (tool, tools) = tool.split_once("lua_rawseti(L, -2, (int)i + 1);").expect("array of tools");
-    let (_, tools) = tools.split_once('}').expect("end of loop");
+    let (_, after) = tools.split_once('}').expect("end of loop");
+    let (after, _) = after.split_once("\n}").expect("end of panel");
     let view = after_table(view);
     check_table("Tool", tool);
-    check_table("Devtools", tools.split_once('}').expect("end of panel").0);
+    check_table("Devtools", &format!("{before}{after}"));
     check_table("ViewModel", view.split_once("int fresh = lua_ref(").expect("end of view").0);
 }

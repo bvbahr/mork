@@ -48,6 +48,8 @@ Watch branch CI and hand back for independent verification.
 - View probes: changing Luau `revision` to `string` failed the `ViewModel` comparison against C's `number`; renaming C's `usable` to `useable` failed the nested `Tool` comparison.
 - Uniform probes: swapping terrain descriptors 3 and 4 failed on the missing slot 4 upload of `seen`; renaming only the actor sampler descriptor to `palette_changed` failed against GLSL. All probes undone; six checkout tests and the core beam test passed.
 - After review, `mise run check` passed in 50 s of 60; then `mise run test` passed (110 s, unmeasured): 949 Rust tests passed, 10 skipped; doc, Linux, UI, window and ASan steps passed. `dp check` passed.
+- Re-review probes (undone): adding `set_boolean(L, "open", devtools->open);` immediately after outer table creation failed on the extra `Devtools.open`. Moving `uses` first, indenting JUnit inputs further and inserting a blank line between name and path passed; swapping the two upload names then failed on the PNG glob in place of JUnit.
+- Re-review verification: `mise run check` exceeded its time budget (83 s) then passed unchanged (49 s of 60). `mise run test` passed (151 s, unmeasured): 949 Rust tests passed, 10 skipped; doc, Linux, UI, window and ASan steps passed.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
@@ -66,3 +68,4 @@ Watch branch CI and hand back for independent verification.
 - 2026-12-12 Indexed the agreements and covered renderer layouts and scenario order. An edit during the first suite build tripped the checkout stamp; reran check then test on the unchanged sources, both passed.
 - 2026-12-12 Review: checked upload inputs step by step and the report producer; read nextest with a test-only TOML reader and checked world membership and viewer's reserved threads.
 - 2026-12-12 Review: indexed beam packing and the script view; tied uniforms to uploads and the palette sampler to its bindings.
+- 2026-12-12 Re-review: walk the Devtools table from creation, retaining both sides of the tools loop. No YAML parser in workspace manifests or lockfile; read upload blocks by relative indentation, ignoring comments and blank lines.
