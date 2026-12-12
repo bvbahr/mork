@@ -841,17 +841,43 @@ mod tests {
 
     #[test]
     fn tops_are_absent_until_load_ticks_after_send_whatever_the_thread_did() {
-        // Pre-populate all chunks via edits? No, let chunks finish first or use enough loads_per_tick
-        // that columns are sent on a known tick, then compare quick vs slow thread.
+        const LOAD_TICKS: u64 = 3;
         let held_at = |slow: bool| {
-            let mut rig = Rig::slow(27, 1, 16, 3);
+            let mut rig = Rig::slow(27, 1, 16, LOAD_TICKS);
+            let table = test_shared().table();
+            let sky = SkyStore::new(SEED, *worldgen(), table, 4);
+            let mut buf = [NO_TOP; AREA];
             rig.residency.centre(0, Some(centre()));
+            let mut dispatched = std::collections::HashMap::<ColumnPos, u64>::new();
             let mut held_cols = Vec::new();
             let mut overruns = 0;
-            let table = test_shared().table();
             thread::scope(|scope| {
                 for tick in 1..=25 {
                     overruns += rig.residency.keep(tick, &rig.store, &rig.loads, &rig.jobs);
+                    for pending in rig.residency.pending.iter().flatten() {
+                        if let LoadTarget::Column(col) = pending.target {
+                            dispatched.entry(col).or_insert_with(|| {
+                                assert_eq!(pending.due, tick + LOAD_TICKS, "column {col:?} due load_ticks after send");
+                                tick
+                            });
+                        }
+                    }
+                    for (&col, &sent) in &dispatched {
+                        let present = rig.residency.column_tops(col, &sky, &mut buf);
+                        if tick < sent + LOAD_TICKS {
+                            assert!(
+                                !present,
+                                "column {col:?} sent at tick {sent} must be absent at tick {tick} (due {})",
+                                sent + LOAD_TICKS
+                            );
+                        } else {
+                            assert!(
+                                present,
+                                "column {col:?} sent at tick {sent} must be present at tick {tick} (due {})",
+                                sent + LOAD_TICKS
+                            );
+                        }
+                    }
                     held_cols.push(rig.residency.held_columns());
                     let (loads, jobs) = (&rig.loads, &rig.jobs);
                     let build = move || {
@@ -867,6 +893,7 @@ mod tests {
                     if slow { drop(scope.spawn(build)) } else { build() }
                 }
             });
+            assert_eq!(dispatched.len(), 9, "all 9 columns dispatched");
             (held_cols, overruns)
         };
         let (quick, quick_overruns) = held_at(false);
