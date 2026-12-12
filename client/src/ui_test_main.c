@@ -265,8 +265,8 @@ static const UiViewModel DEVTOOLS_OPEN = {
         .open = true,
         .tool_count = 2,
         .tools = {
-            { .id = "flight", .words = "Flight", .on = true, .admission = MorkModeAdmission_Admitted },
-            { .id = "hover", .words = "Hover", .admission = MorkModeAdmission_NotGranted },
+            { .id = "flight", .words = "Flight", .key = "F", .on = true, .admission = MorkModeAdmission_Admitted },
+            { .id = "hover", .words = "Hover", .key = "H", .admission = MorkModeAdmission_NotGranted },
         },
     },
 };
@@ -319,8 +319,8 @@ static void test_base_devtools(void)
         }
     }
     check(first >= 0 && second > first && cmds[first].tool == 0 && cmds[second].tool == 1
-              && holds(&rig_list, UI_DRAW_TOGGLE, "Flight") && holds(&rig_list, UI_DRAW_TOGGLE, "Hover"),
-          "the panel has a toggle a tool, in content's order and words");
+              && holds(&rig_list, UI_DRAW_TOGGLE, "[F] Flight") && holds(&rig_list, UI_DRAW_TOGGLE, "[H] Hover"),
+          "the panel has a toggle a tool, in content's order, with each tool's key beside its words");
     check(first >= 0 && second >= 0 && (cmds[first].flags & UI_DRAW_ON) && !(cmds[first].flags & UI_DRAW_DISABLED)
               && !(cmds[second].flags & UI_DRAW_ON) && (cmds[second].flags & UI_DRAW_DISABLED),
           "a tool is on as the player moves in its mode, and pressed off when the server denies it");

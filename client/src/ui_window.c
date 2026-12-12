@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "devtools_keys.h"
 #include "platform.h"
 #include "report.h"
 #include "sokol_gfx.h"
@@ -31,8 +32,9 @@ constexpr uint32_t KEY_STEADY_FRAMES = 3;
 
 /* --- the command line's steps ---------------------------------------------------------------- */
 
-/* The keys a step may press, by name: the devtools key, whichever key content gives it, and the
-   keys that move between a window's controls and press them. */
+/* The keys a step may press, by name: the devtools key, whichever key content gives it, the keys
+   that move between a window's controls and press them, or a single digit 0-9 or capital letter
+   A-Z (STEP_KEY_CODE, e.g. key:F for a tool's key). */
 typedef enum : uint8_t {
     STEP_KEY_NONE,
     STEP_KEY_DEVTOOLS,
@@ -42,6 +44,7 @@ typedef enum : uint8_t {
     STEP_KEY_SPACE,
     STEP_KEY_ENTER,
     STEP_KEY_ESCAPE,
+    STEP_KEY_CODE,
 } StepKey;
 
 constexpr int STEP_KEYS = STEP_KEY_ESCAPE + 1;
@@ -60,6 +63,9 @@ static const struct {
 typedef struct Step {
     UiIntent intent;
     StepKey key;
+    sapp_keycode key_code;
+    const char *key_name;
+    size_t key_name_length;
     size_t length;
 } Step;
 
@@ -74,6 +80,18 @@ static Step next_step(const char *clicks)
             const char *name = STEP_KEY_CODES[i].name;
             if (strlen(name) == length && strncmp(clicks + KEY_STEP_BYTES, name, length) == 0) {
                 step.key = (StepKey)i;
+                step.key_name = name;
+                step.key_name_length = length;
+                return step;
+            }
+        }
+        if (length == 1) {
+            unsigned char ch = (unsigned char)clicks[KEY_STEP_BYTES];
+            if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z')) {
+                step.key = STEP_KEY_CODE;
+                step.key_code = (sapp_keycode)ch;
+                step.key_name = clicks + KEY_STEP_BYTES;
+                step.key_name_length = 1;
             }
         }
         return step;
@@ -93,7 +111,7 @@ static bool clicks_valid(const char *clicks)
         Step step = next_step(at);
         if (step.intent == UI_INTENT_NONE && step.key == STEP_KEY_NONE) {
             fprintf(stderr, "ui: --ui-clicks names '%.*s', which is no button's verb and no key:<up, down, tab,"
-                            " space, enter, escape or devtools>\n",
+                            " space, enter, escape, devtools, 0-9 or A-Z>\n",
                     (int)(step.length < VERB_BYTES ? step.length : VERB_BYTES), at);
             return false;
         }
@@ -142,7 +160,7 @@ static void step_done(UiWindow *ui, Step step)
     ui->step++;
     ui->clicks += step.length + (ui->clicks[step.length] == ',');
     if (step.key != STEP_KEY_NONE) {
-        printf("ui: pressed %s\n", STEP_KEY_CODES[step.key].name);
+        printf("ui: pressed %.*s\n", (int)step.key_name_length, step.key_name);
     } else {
         printf("ui: clicked %s\n", UI_INTENT_VERBS[step.intent]);
     }
@@ -171,9 +189,12 @@ static void press_button(UiWindow *ui, UiIntent intent)
     step_pressed(ui);
 }
 
-static sapp_keycode step_key_code(const UiWindow *ui, StepKey key)
+static sapp_keycode step_key_code(const UiWindow *ui, Step step)
 {
-    return key == STEP_KEY_DEVTOOLS ? (sapp_keycode)ui->devtools_key : STEP_KEY_CODES[key].code;
+    if (step.key == STEP_KEY_DEVTOOLS) {
+        return (sapp_keycode)ui->devtools_key;
+    }
+    return step.key == STEP_KEY_CODE ? step.key_code : STEP_KEY_CODES[step.key].code;
 }
 
 /* A key as the player's keyboard gives it, to the UI's events (ui_window_event): the window's
@@ -210,7 +231,7 @@ static void give_pressed_key(UiWindow *ui)
     }
     Step step = next_step(ui->clicks);
     if (step.key != STEP_KEY_NONE) {
-        give_key(ui, step_key_code(ui, step.key), true);
+        give_key(ui, step_key_code(ui, step), true);
     }
 }
 
@@ -224,7 +245,7 @@ static void take_step(UiWindow *ui)
     Step step = next_step(ui->clicks);
     if (ui->pressing) {
         if (step.key != STEP_KEY_NONE) {
-            give_key(ui, step_key_code(ui, step.key), false);
+            give_key(ui, step_key_code(ui, step), false);
         } else {
             simgui_add_mouse_button_event(0, false);
         }
@@ -243,7 +264,7 @@ void ui_window_shot_name(const UiWindow *ui, char *name, size_t bytes)
     if (step.key == STEP_KEY_NONE) {
         snprintf(name, bytes, "%s", stage);
     } else {
-        snprintf(name, bytes, "%s-%" PRIu32 "-%s", stage, ui->step + 1, STEP_KEY_CODES[step.key].name);
+        snprintf(name, bytes, "%s-%" PRIu32 "-%.*s", stage, ui->step + 1, (int)step.key_name_length, step.key_name);
     }
 }
 
@@ -456,6 +477,7 @@ static UiDevtools devtools_shown(UiWindow *ui, const MorkView *view)
         UiTool *to = &shown.tools[i];
         snprintf(to->id, sizeof to->id, "%s", tool->id);
         snprintf(to->words, sizeof to->words, "%s", tool->words.chars);
+        snprintf(to->key, sizeof to->key, "%s", tool->key_name);
         to->on = view->player.mode == tool->mode;
         to->admission = view->mode_admissions[tool->mode];
     }
@@ -513,6 +535,14 @@ static bool devtools_event(UiWindow *ui, const sapp_event *event)
         }
         return true;
     }
+    bool matched = false;
+    UiAsk asked = devtools_key_ask(ui->devtools, &ui->model.devtools, (uint32_t)event->key_code, &matched);
+    if (matched) {
+        if (pressed && asked.intent != UI_INTENT_NONE) {
+            ui->key_asked = asked;
+        }
+        return true;
+    }
     return false;
 }
 
@@ -561,9 +591,14 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
     ui->rendered_frames = ui->rendered_revision == shown.list->revision ? ui->rendered_frames + 1 : 0;
     ui->rendered_revision = shown.list->revision;
     ui->stopped = shown.disabled;
-    ui->step_asked |= ui->rendered.asked.intent != UI_INTENT_NONE;
     close_unseen_devtools(ui);
     give_pressed_key(ui);
+    UiAsk asked = ui->rendered.asked;
+    if (asked.intent == UI_INTENT_NONE && ui->model.devtools.open) {
+        asked = ui->key_asked;
+    }
+    ui->key_asked = (UiAsk){};
+    ui->step_asked |= asked.intent != UI_INTENT_NONE;
     /* Input the UI stops taking mid-press must not stay held for its next screen. */
     if (held != ui_window_holds_input(ui)) {
         simgui_add_focus_event(ui_window_holds_input(ui));
@@ -571,7 +606,7 @@ UiAsk ui_window_update(UiWindow *ui, MorkCore *core, const Visit *visit, const M
     if (core != nullptr) {
         cpu_scope_end(core, MorkTiming_Ui, scope);
     }
-    return ui->rendered.asked;
+    return asked;
 }
 
 void ui_window_flush(const UiWindow *ui)

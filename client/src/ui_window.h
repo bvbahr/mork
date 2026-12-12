@@ -35,12 +35,13 @@ typedef struct UiWindow {
     const MorkText *start_failure_texts;
     const char *player_folder;
     /* The devtools content offers and the key that opens their panel, from the settings; whether
-       the player is in the world, the last frame seen, and whether they have the panel open: it
-       opens only there. */
+       the player is in the world, the last frame seen, whether they have the panel open (it opens
+       only there), and any tool intent raised by a tool's key while it is open. */
     const MorkDevtools *devtools;
     uint32_t devtools_key;
     bool in_world;
     bool devtools_open;
+    UiAsk key_asked;
     /* The last frame's: where its buttons were, whether the player's input is the UI's and it drew
        a window, the revision of the view model its list showed, for how many frames in a row it has
        shown it, and whether the script was stopped. */
@@ -83,9 +84,10 @@ void ui_window_show_not_started(UiWindow *ui, const HostFailure *failure, const 
    or a stopped script, is closed, so that it never holds the input unseen. */
 bool ui_window_holds_input(const UiWindow *ui);
 
-/* Takes the devtools key, which opens and closes the panel while the player is in the world, and
-   Escape, which closes it, down and up; and gives the UI the rest of the player's input while it
-   holds it. True when it took `event`, which the rest of the client then leaves alone. */
+/* Takes the devtools key, which opens and closes the panel while the player is in the world,
+   Escape, which closes it, and each tool's key while the panel is open, down and up; and gives the
+   UI the rest of the player's input while it holds it. True when it took `event`, which the rest
+   of the client then leaves alone. */
 bool ui_window_event(UiWindow *ui, const sapp_event *event);
 
 /* Shows the visit, and the player in `view`, and begins this frame's Dear ImGui frame with the UI
