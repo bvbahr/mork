@@ -1,12 +1,12 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
   - claude
 created: 2026-12-12
 success_criteria:
-  - The cause of mork-server::world viewer's slow, variable join phase on the CI linux runner (14.5-22.1 s, target 19.8 s) is established from logs or a local reproduction
+  - The cause of mork-server::world viewer's slow, variable time on the CI linux runner (whole test 14.5-22.1 s against its 19.8 s target; join 16.9 and 18.3 s in the two misses) is established from logs or a local reproduction
   - The viewer test fits its target on CI by a fix to the cause, or a split of the join into a sibling test; the target is not moved without the owner
   - mise run check and the measured suite pass; two consecutive CI linux runs meet suite-targets
 ---
@@ -41,3 +41,5 @@ Independent review and integration by the lead.
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 traced the two failed joins in CI's junit; weighted viewer alone in the suite profile, leaving room for one neighbouring test. No test body or target changed.
 - 2026-12-12 verified 4e61856c locally, on the measuring host and in two consecutive green CI runs.
+- 2026-12-12 reviewed (astra: merge; two nits, the criterion's figures corrected)
+- 2026-12-12 phase execute → finalize
