@@ -37,10 +37,10 @@ const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec =
     MorkSessionSpec { resident_chunks: 64, spare_slots: 8, actors: 0, columns: 36, mesh_pages: 256 };
 /// The walk asks for a column of chunks, two by two, at each of the first `SPANS + 2` places along
-/// x, and in each span for the chunk the player stands in and the ones above and below it. It holds
-/// those chunks, and the columns they and the ring around them are lit from.
+/// x, and in each span, for as long as it aims, for the chunk the player stands in and the ones above
+/// and below it. It holds those chunks, and the columns they and the ring around them are lit from.
 const _: () = assert!(
-    (SPANS + 2) * 4 + (SPANS + 1) * 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
+    (SPANS + 2) * 4 + 3 <= SPEC.resident_chunks && (SPANS + 4) * 4 <= SPEC.columns,
     "the walk's session holds what the walk asks for"
 );
 /// Server ticks long enough for the transport's buffers to reach the size steady play keeps them at.
@@ -116,17 +116,19 @@ fn walk_to(client: &mut ScriptedClient, x: i32) {
 /// Asks for the chunk the player stands in and the ones above and below it, if the client does not
 /// hold them, wherever its walk took it, and pumps until they are held: the player's eyes, which
 /// it aims from, and the ground it aims at are in them.
-fn hold_around_player(client: &mut ScriptedClient) {
+fn hold_around_player(client: &mut ScriptedClient) -> Vec<ChunkPos> {
     let [x, y, z] = client.player().position.chunk;
     let held = client.view().world.chunks_resident;
-    let mut asked = 0;
-    for pos in [ChunkPos::new(x, y + 1, z), ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)] {
-        if client.held(pos).is_none() {
-            client.want(pos);
-            asked += 1;
-        }
+    let asked: Vec<_> = [ChunkPos::new(x, y + 1, z), ChunkPos::new(x, y, z), ChunkPos::new(x, y - 1, z)]
+        .into_iter()
+        .filter(|&pos| client.held(pos).is_none())
+        .collect();
+    for &pos in &asked {
+        client.want(pos);
     }
-    client.pump_until("the chunks around the player", |view| view.world.chunks_resident == held + asked);
+    let wanted = held + u32::try_from(asked.len()).expect("three chunks at most");
+    client.pump_until("the chunks around the player", |view| view.world.chunks_resident == wanted);
+    asked
 }
 
 /// Plays a tick as a client does: one input for each tick heard, walking ahead and turning, so that
@@ -167,11 +169,16 @@ fn play_span(server: &Server, clients: &mut [ScriptedClient], steps: &mut [u64],
     // digs or walls itself in over the spans.
     for client in &mut *clients {
         stand_still(server, client);
-        hold_around_player(client);
+        let held = hold_around_player(client);
         let placing = LOOKING_DOWN.iter().find_map(|&look| client.aim(look)?.placing(support::rock()));
         if let Some(placing) = placing {
             build_applied(client, placing);
             build_applied(client, Build::Break { at: placing.at(), look: placing.look() });
+        }
+        // The chunks were for the aim alone. Kept, they and their columns would add up as far as the
+        // walk wanders, which the session was not sized for.
+        for pos in held {
+            client.unwant(pos);
         }
     }
     let from: Vec<_> = clients.iter_mut().map(|client| client.player().position).collect();
