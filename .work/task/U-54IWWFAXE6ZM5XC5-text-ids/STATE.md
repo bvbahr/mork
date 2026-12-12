@@ -52,6 +52,8 @@ Verify the merge with main locally and in CI, then hand the evidence and Harvest
 
 - [Template and guard verification, including branch-tip CI](http://10.11.1.21:8765/_/s/qggl6mxs7g): `mise run check` then `mise run test` passed (unmeasured). `the_shipped_script_keeps_the_display_type_boundary` mutates the complete base script for prose inside and outside `fill`, an `any` annotation, casts to `any`, `unknown` and `Text`, both weaker modes and an untyped or bypassed export. `test_base_mod` places translated text on both sides of the address and checks missing-id display. `test_base_devtools` retains the English labels.
 
+- Merge d8248297: `mise run check` passed; `mise run test` failed only `the_view_model_declares_the_fields_and_types_pushed_by_the_client` (967 of 968 passed). Main's new checkout test expected plain strings for display values.
+
 ## Harvest
 - [ ] decision: `text.json` selects `language` from `languages`, each keyed by `<content pack>:<name>` (`mork.ui` for base). A missing translation displays its id, never another language. The UI script receives the selected table read-only as its top-level argument, so it needs no library, new global or generated code. Cues: `TextContent`, `MorkSettings::from_content`, `install_call`, `content/ui/types.luau`.
 - [ ] decision: Luau's `Text` brand separates display fields from ordinary strings: a control word can be prose in another position, which a vocabulary scan cannot tell. The host passes strings and the read-only pieces of templates split at `{}`. Only `words` for missing ids and `fill` for typed display values assert the brand. `Windows` excludes a tag so a malformed node cannot pass as a list. Rust checks literal lookup ids against English, not the words on screen. Cues: `content/ui/types.luau`, `content/ui/base.luau`, `client/tests/ui-rejects`, `check_script`.
@@ -71,3 +73,4 @@ Verify the merge with main locally and in CI, then hand the evidence and Harvest
 - 2026-12-12 re-review: moved composition into translated templates and guarded the typed boundary, strict checking and export. Local check and unmeasured suite passed.
 - 2026-12-12 Astra review history: initial review and re-reviews 1–3 said fix; re-review 4 said merge, both remaining musts resolved.
 - 2026-12-12 merged origin/main at d05117ef (beam, cone test and checked sizes); kept both pack ids and cleared the borrowed translations pointer alongside the checked bytecode offset.
+- 2026-12-12 taught the checkout test which C sources carry `Text`; it still distinguishes control keys and unions, and refuses unknown sources.
