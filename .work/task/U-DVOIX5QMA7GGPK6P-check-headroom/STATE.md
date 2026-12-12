@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -49,15 +49,17 @@ library a script sources again for each script, which is most of a file's time, 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: scripts/lint-c.sh compiles each client source under gcc -fanalyzer in a serial loop; side by side like
+- [x] backlog: scripts/lint-c.sh compiles each client source under gcc -fanalyzer in a serial loop; side by side like
   lint-shell.sh it would shorten the 12 s step by an amount not measured, as the script also has serial work (the
-  banned-function and header greps, header.sh, deps.sh)
-- [ ] backlog: the two clippy steps run one after the other; they take the same cargo build lock, so the gain is
-  small unless the second reuses the first's artifacts (not measured)
-- [ ] perf: shell analysis 44 s to 11-15 s under load; none left undone in it; the check's other steps are the gaps above
+  banned-function and header greps, header.sh, deps.sh) → B-LBW5FKFYWMGSNLTR
+- [x] backlog: the two clippy steps run one after the other; they take the same cargo build lock, so the gain is
+  small unless the second reuses the first's artifacts (not measured) → B-3OA7FRZQU4YB2RAN
+- [x] perf (closing commit): shell analysis 44 s to 11-15 s under load; none left undone in it; the check's other steps are the gaps above
 
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
 - 2026-12-12 lint-shell.sh lints its files side by side; planted faults prove the strength kept
 - 2026-12-12 two CI runs leave 29 s and 19 s of headroom; merging
+- 2026-12-12 merged (e0dd6526), merge CI 48928789047; harvested
+- 2026-12-12 phase execute → finalize
