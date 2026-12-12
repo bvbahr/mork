@@ -51,6 +51,7 @@ run_check() {
     case $kind in
         cmd) check_command "$spec" ;;
         pc) pkg-config --exists "$spec" 2>/dev/null || check_status=MISSING ;;
+        tool) mise where "$spec" >/dev/null 2>&1 || check_status=MISSING ;;
         target) check_rust_target "$spec" ;;
         file) [[ -e $spec ]] || check_status=MISSING ;;
         *) echo "prerequisites.tsv: unknown check kind '$kind'" >&2; exit 2 ;;
