@@ -37,7 +37,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet: find-the-cost), on the reference machine, counterbalanced as in the first runs: (1) in one session, terrain with the walk compiled in and compiled out, no beam drawn, to settle whether the walk's code costs about 0.5 ms every frame; (2) a leaner walk: fewer values live at once, and a finer middle level so the steps beside surfaces cross 2-voxel blocks. Keep one way of drawing every beam, equal to the sim's, with none drawn through a wall; no own-eyes unwalked beam. Then decide with the numbers: close the gap, or return to the owner with them. Until then the flashlight stays out of the base content and the spawn kit. After: the cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
+Lean closes the gap (Evidence, walk-cost probes): make the lean walk the one walk and remove the MORK_BEAM_WALK switch and the off path, with the middle-level skip tested and a GLSL-to-OpacityBox::walk parity test; then the cone job's input tests, the_flashlight_wielded_is_seen_by_every_client, the flashlight in base and the kit, the never-darker check over beams, the actors' pass, CI.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -110,6 +110,7 @@ One bounded round of probes on the walk (owner, 2026-12-12, beam-measured sheet:
       viewpoints).
     - `frame-players.sh beam` (`default`, `lean`) and `frame-players.sh beam-glow` (`default`, `off`, `lean`) all
       exit 0 with `beams: walk=<mode>` logged; unknown `MORK_BEAM_WALK=bogus` is refused cleanly (exit 1).
+- Walk-cost probes on the reference machine (2026-12-12, logs on the build host at /scratch/agent1/mork/U-5DSCAMANDQYKV3QI-probes/deploys, each run's log shows its beams: walk= mode): gpu-terrain p99 / mean in ms. (1) frame-beam-glow, the walk compiled in (default) and out (off), order A B B A B A A B; run 4 (default) void, deploy.sh refused it with its usage line, cause not found: default 4.80-5.31 / 3.52-3.77 (3 runs), off 4.67-5.31 / 3.64-3.87 (4 runs). The walk's code costs nothing with no beam drawn; the 0.5 ms seen across sessions was between-session noise. (2) frame-beam, default and lean, order A B B A B A A B, all valid: default 6.91-7.30 / 5.28-5.43, lean 5.63-6.59 / 4.38-4.62; whole GPU p99 default 9.73-10.11, lean 8.45-9.34. Lean saves about 0.9 ms of mean and 0.6-1.3 ms at p99 and holds the 7 ms terrain share in every run (0.4 to 1.4 ms under), where default misses it in 3 of 4. Both carry the 2-voxel middle level of ee12ac00; default already ran 0.3-0.6 ms under the first runs' 7.49-7.74.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
