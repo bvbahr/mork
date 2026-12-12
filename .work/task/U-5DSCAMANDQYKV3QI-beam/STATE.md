@@ -37,12 +37,16 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-Push the final review fixes and run branch CI, then hand the evidence and Harvest to the lead.
+Hand the final review fixes, evidence and Harvest to the lead for verification and finalize.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 ### Final review fixes
 
+- [CI 49022812562](https://github.com/bvbahr/mork/actions/runs/49022812562) passed on b364edf0:
+  linux (check 53 s, suite 142 s, 956 Rust passes, 11 skipped, scenarios), windows and windows-run.
+  Crowd 40.1/42.0 s (main 35.6), viewer 11.8/19.8 s (main 9.8). The extended chunk-release test
+  and round validation appear as new names at 0.1 and 0.0 s; no new server tests.
 - `mise run check` passed (28 s), then `mise run test` passed (131 s unmeasured, 956 Rust passes,
   11 skipped, 1,491 C unit checks on Linux and ASan). Rechecked after restoring pre-probe source capacity:
   all stages passed but over time twice (69/66 s), then passed in 52 s. No limit changes.
@@ -913,3 +917,4 @@ happens with eight overlapping beams. The instrumented split need not match ordi
 - 2026-12-12 owner: frame-beams limits 24/27 ms, three of four; revisit on change.
 - 2026-12-12 final review: discard withdrawn requests, prioritize the own beam, add own/coarse evidence,
   retire the count probe and self-comparison, and refuse zero GPU limits.
+- 2026-12-12 b364edf0 passed all three CI jobs (49022812562); no change to GPU traversal or the approved limits.
