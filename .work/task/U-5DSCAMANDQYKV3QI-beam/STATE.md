@@ -263,7 +263,7 @@ misses the 7 ms share (7.10 to 7.36 ms), for the coarse faces lit as the check h
   across a wall is lit by its front side alone, which the never-darker check judges darker than the mesh), each built
   and deployed from its own checkout, `frame-beam` then `frame-beam-glow` a turn, order A B B A B A A B (A 27d3b392,
   B b2cee61d), all sixteen exit 0, other processes 0.0 to 0.7 %; logs in the build host's scratch,
-  `mork-ab-logs/`. gpu-terrain p99 / mean in ms, a run each:
+  `U-5DSCAMANDQYKV3QI-ab-logs/`. gpu-terrain p99 / mean in ms, a run each:
 
   | | frame-beam p99 | frame-beam mean | frame-beam-glow p99 | frame-beam-glow mean |
   |---|---|---|---|---|
@@ -280,6 +280,21 @@ misses the 7 ms share (7.10 to 7.36 ms), for the coarse faces lit as the check h
   side, lit as the mesh and the never-darker check hold it; without it such a face is dimmer than the sim's level
   (the planted break in the coarse-face rule's entry above). Whether that is a
   difference worth 0.9 ms at p99 over the share, or the share is to move, is the owner's to see and call.
+- Front-only against the check and the eye (2026-12-12, software render, `glow-beam-coarse`, e79b1bde with
+  `beam_light`'s back walk switched off, the unchanged check): it passes, 0 darker on both viewpoints, with the same
+  counts as the shipped build (corner 548,339 coarse, 650 coarse-beamed; side 597,006 coarse, 33,395 coarse-beamed; the
+  build with the back walk gave the same, 0 darker). The two builds' side shots look the same: no coarse face on this
+  set's terrain is lit differently by the back walk, so dropping it needs no change of the check, but the set is also
+  no scene that shows what it buys; that is held by the unit tests of the shader's model alone.
+- A cheaper way to the same result, not built: the walk to the back point passes through the front voxel, so one walk to
+  the back point, noting whether the front voxel was open on the way, answers both sides (each side's own strength from
+  its own angle, range and fade) for the price of one walk, where now a coarse face pays two; the 0.9 ms of p99 is that
+  second walk, so the estimate is a saving of most of it (0.5 to 0.8 ms), at the cost of a changed walk to keep in step
+  with `shader_clear` and its pinned text. Moderate confidence: the face lies on a voxel boundary, so the two points
+  are in neighbouring voxels, but the walk's end-of-ray handling would need the test for it. A per-chunk flag of
+  faces whose far side can differ (set in `mesh_coarse`, which already reads the cells on both sides) would skip the
+  walk where it cannot matter, which on this scene is all of them; about a day, near no mesh cost, but its rule must
+  be conservative and would be one more thing the mesh and the shader agree on.
 - The cone bench on the reference machine, with the timed builds held by `black_box` (the final code): 144 / 152 ns a
   point through the box (p50 / p99), 183 / 193 through the world's voxels, the 75,248-byte box built in 2.59 ms at p50
   (2.63 at p99), 30,504 of 200,000 points lit. Before `black_box`: 145 / 153, 183 / 194, 2.72 ms.
