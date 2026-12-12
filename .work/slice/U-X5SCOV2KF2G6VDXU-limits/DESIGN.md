@@ -92,9 +92,9 @@ Per trial, what is held steady and what the limit is:
   the last joins with the client's view distance open and stands at the centre, so rung 1 is the viewer alone.
   The walkers are the worst case for replication, which is what grows with the count (spread walkers measure
   streaming, which the 8-walker scenario already holds). Read as the difference of two `ServerStats`
-  snapshots around the window (`Distribution::since`, new). Judged in the scenario, with the constants the
-  world scenarios already use: tick `busy_cpu` p99 (`tick_p99_limit`) and the steady send rate to the busiest
-  player (`STEADY_KBIT_LIMIT`). `missed_ticks` and `load_overruns` are wall-time bounds that a loaded host
+  snapshots around the window (`Distribution::since`, new). Judged in the scenario, with the budgets the
+  measured world scenario uses: tick `busy_cpu` p99 (`tick_budget`) and the steady send rate to the busiest
+  player (`steady_budget`). `missed_ticks` and `load_overruns` are wall-time bounds that a loaded host
   breaks (D-XZPKTZAKR3B25SHE): a rung that breaks on them alone is **host-bound**, reported, never a limit.
   The scenario prints one verdict line (`trial: holds`, `breaks <kpi> ...`, `host-bound <counter> ...`) after
   its figures, and the join time of the rung's last player (`join_and_open`'s figure). The scripted clients
@@ -144,9 +144,9 @@ these numbers break on this machine".
   `tools/harness/trials.json`, each budget row citing D-CBCY4M2MH23FPM7A; the driver reads it, bundle.sh ships
   it. The view trial's rungs are listed there and nowhere else: the driver's unit test holds that every listed
   view rung has a `trial-view-<m>` content set and every such set is listed.
-- **Server budgets** stay where the world scenarios already hold them, once each: `tick_p99_limit`
-  (server/tests/support/mod.rs) and `STEADY_KBIT_LIMIT` (server/tests/world.rs). The players scenario uses
-  those constants and judges itself, so trials.json holds no server number and no value has two copies.
+- **Server budgets** now share `tools/harness/trials.json` with the client budgets (slice/test-shape,
+  D-APKUHR52VNNUY25O). The players scenario still judges itself, reading the tick and steady rate targets
+  through `server/tests/support/mod.rs`. Missed ticks and load overruns alone still mean host-bound.
 - **The void limits** (`TEST_OTHERS_PERCENT`, `TEST_QUIET_WAIT_SECONDS`) stay in mise.toml as their one home;
   bundle.sh writes the values it was built with into the bundle's `measure.env`, which bundle-run.sh exports,
   so a rung run reads them as a checkout's run does.
@@ -386,8 +386,8 @@ Other open work:
   written to be deleted (C1). The by-hand rung runs of the first unit give the early numbers without it.
 - **A void judged by the driver.** It would be a second home for the void rule beside budget.sh's, and runs
   outside a trial would stay unjudged. The rung run judges, the driver reads its exit.
-- **Budgets copied into trials.json for the server too.** Two copies of the tick's 8 ms; the players scenario
-  judging with the constants the world scenarios already use keeps one.
+- **Separate server targets in test constants and trials.json.** Two copies of the tick's 8 ms could drift;
+  the players scenario and the measured world scenario share one source.
 - **A stamp part `display`.** The render path is already the part that names how frames reach the screen;
   compositing is part of that, so it is extended rather than doubled.
 
