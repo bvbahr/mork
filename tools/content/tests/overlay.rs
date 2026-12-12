@@ -76,9 +76,9 @@ fn an_inherited_key_is_refused() {
 #[test]
 fn undefined_in_an_overlay_is_refused() {
     let direct = overlaid("{ a: { b: undefined } }").expect_err("direct undefined");
-    assert!(direct.contains("undefined"), "{direct}");
+    assert!(direct.contains("the overlay sets /a/b to undefined"), "{direct}");
     let in_added = overlaid("{ a: { d: overlay.added(undefined) } }").expect_err("added undefined");
-    assert!(in_added.contains("undefined"), "{in_added}");
+    assert!(in_added.contains("the overlay sets /a/d to undefined"), "{in_added}");
 }
 
 #[test]

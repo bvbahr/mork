@@ -440,11 +440,13 @@ dependencies = [
 name = "mork-content"
 version = "0.0.0"
 dependencies = [
+ "mork-content",
  "mork-core",
  "mork-test-support",
  "mork-tool-support",
  "rsjsonnet-front",
  "rsjsonnet-lang",
+ "serde",
  "serde_json",
 ]
 

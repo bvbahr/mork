@@ -64,6 +64,7 @@ Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` 
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - perf: evaluator measured on build host at 251 ms median (7 sets) and 809 ms median (45 Workers) under loadavg 14–20; `identity.rs` and `rules.rs` batched into one Node start per test via `overlaid_batch`, dropping `mork-content::identity` from 11.8 s to under 5 s; cold compile and cold mork-content build before/after comparison deferred to `task/ts-port` per PLAN.md.
+- [ ] learning: a Worker with a live timer keeps Node alive after its result is posted, so `evaluate.mjs` terminates each Worker once it has its result; the earlier evidence's "44" failing cases was really 43, and `purity.rs` now holds 51.
 - [ ] learning: Node 26's built-in TypeScript stripper (`amaro`) lazily initializes using `FinalizationRegistry` on the first `.ts` module load in a Worker, so `evaluate.mjs` warms it up via a virtual `.ts` import before installing its purity denials.
 - [ ] learning: `mise where npm:@types/node` places `@types/node` under `node_modules/@types` (when installed via mise's aube backend), which `tsc -p tools/content --typeRoots "$types_root"` reads cleanly with TypeScript 7.0.2 and `checkJs: true`.
 
@@ -75,3 +76,4 @@ Ready for unit review and CI dispatch (linux and windows) before `task/ts-port` 
 - 2026-12-12 wired `mork-content` to `evaluate.mjs` (keeping transitional `.jsonnet` support), removed the 7 ported `.jsonnet` sets, confirmed empty `diff -r` against base, and updated `tools/content` tests to TypeScript
 - 2026-12-12 added `tools/content/tests/purity.rs`, batched `identity.rs` and `rules.rs` via `overlaid_batch`, timed evaluator (7 sets / 45 Workers) and `tools/content` tests, and passed the full suite (894/894 Rust tests + all C/UI/window/ASan steps)
 - 2026-12-12 review fixes (part 1): terminate Workers after collecting results, single-pass own-data-descriptor JSON snapshot, refuse lone UTF-16 surrogates inside Worker, prefix all per-set errors with display name, preserve undefined in `pack.keyed`, isolate/complete locale denial tests in `purity.rs`
+- 2026-12-12 review fixes (part 2): one typed `EvalRequest` and one evaluation path for `compile`, `compile_sets` and the test seams (feature `test-hooks`, not default API); stderr kept on every whole-evaluator failure; `sets.rs` seeds a stale folder and changed later content; `overlay.rs` asserts the overlay's own undefined diagnostics; `check.sh` demands exactly the two missing-name diagnostics

@@ -8,17 +8,31 @@ shopt -s inherit_errexit
 . "$(dirname "$0")/budget.sh"
 cd "$here"
 
-# Standing negative check on content/tsconfig.json: tsc must refuse both `process` and `fetch` so a
-# regression of `types` or `lib` cannot go unseen.
+# Standing negative check on content/tsconfig.json: tsc must emit exactly the two missing-name
+# diagnostics for `process` and `fetch`, with no other errors, so neither a regression of `types`
+# or `lib` nor a broken fixture can pass unseen.
 check_impure_content() {
-    local out
+    local out line count=0 saw_process=0 saw_fetch=0
     if out=$(tsc -p tools/content/impure 2>&1); then
         echo "check: tools/content/impure unexpectedly passed typecheck" >&2
         return 1
     fi
-    if ! grep -Fq "Cannot find name 'process'" <<< "$out" \
-        || ! grep -Fq "Cannot find name 'fetch'" <<< "$out"; then
-        echo "check: tools/content/impure did not refuse both process and fetch:" >&2
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        count=$((count + 1))
+        if grep -Fq "error TS2591: Cannot find name 'process'" <<< "$line" \
+            || grep -Fq "error TS2304: Cannot find name 'process'" <<< "$line"; then
+            saw_process=$((saw_process + 1))
+        elif grep -Fq "error TS2304: Cannot find name 'fetch'" <<< "$line"; then
+            saw_fetch=$((saw_fetch + 1))
+        else
+            echo "check: tools/content/impure produced an unexpected diagnostic:" >&2
+            echo "$out" >&2
+            return 1
+        fi
+    done <<< "$out"
+    if [ "$count" -ne 2 ] || [ "$saw_process" -ne 1 ] || [ "$saw_fetch" -ne 1 ]; then
+        echo "check: tools/content/impure did not produce exactly the two missing-name diagnostics:" >&2
         echo "$out" >&2
         return 1
     fi

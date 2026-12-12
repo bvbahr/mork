@@ -72,22 +72,37 @@ fn a_set_that_fails_to_validate_or_fails_in_its_worker_loses_its_folder_and_leav
     assert!(why.starts_with(&named), "the error names the set's folder: {why}");
     assert_eq!(folders(&out), ["good"], "no folder answers for the set, and none is half-made");
 
-    // A set that throws in its Worker loses its folder and leaves later sets untouched.
-    assert_eq!(compile_sets(&Sets::Given(&[("bad", VALID), ("good", VALID)]), &out), Ok(2));
+    // A set that throws in its Worker loses its folder, leaves later sets with their original
+    // content, and skips pruning of stale folders.
+    let valid_changed = "import test from './test.content.ts'; export default { ...test, 'note.txt': 'changed' };";
+    assert_eq!(compile_sets(&Sets::Given(&[("bad", VALID), ("good", VALID), ("stale", VALID)]), &out), Ok(3));
+    let good_before = held(&out.join("good"));
+    let stale_before = held(&out.join("stale"));
     let throwing = "throw new Error('boom');";
-    let why = compile_sets(&Sets::Given(&[("bad", throwing), ("good", VALID)]), &out)
+    let why = compile_sets(&Sets::Given(&[("bad", throwing), ("good", valid_changed)]), &out)
         .expect_err("a set that throws in its Worker fails the run");
-    assert!(why.contains("content/sets/bad.content.ts (given)"), "stack names the virtual set: {why}");
-    assert_eq!(folders(&out), ["good"], "no folder answers for the failing set");
+    assert!(why.starts_with("content/sets/bad.content.ts (given): "), "error attributed to the failing set: {why}");
+    assert_eq!(folders(&out), ["good", "stale"], "failing set withdrawn, stale folder not pruned");
+    assert_eq!(held(&out.join("good")), good_before, "later set keeps its original folder untouched");
+    assert_eq!(held(&out.join("stale")), stale_before, "stale folder survives unchanged");
 
-    // A set that times out in its Worker is handled the same way.
-    assert_eq!(compile_sets(&Sets::Given(&[("bad", VALID), ("good", VALID)]), &out), Ok(2));
+    // A set that times out in its Worker is handled the same way and attributed to the set.
+    assert_eq!(compile_sets(&Sets::Given(&[("bad", VALID), ("good", VALID), ("stale", VALID)]), &out), Ok(3));
     let hanging = "while (true) {} export default {};";
-    let why =
-        compile_sets_with_node(&Sets::Given(&[("bad", hanging), ("good", VALID)]), &out, Path::new("node"), Some(150))
-            .expect_err("a timed-out Worker fails the run");
-    assert!(why.contains("timed out"), "{why}");
-    assert_eq!(folders(&out), ["good"], "no folder answers for the timed-out set");
+    let why = compile_sets_with_node(
+        &Sets::Given(&[("bad", hanging), ("good", valid_changed)]),
+        &out,
+        Path::new("node"),
+        Some(150),
+    )
+    .expect_err("a timed-out Worker fails the run");
+    assert!(
+        why.starts_with("content/sets/bad.content.ts (given): evaluation timed out"),
+        "timeout error attributed to the failing set: {why}"
+    );
+    assert_eq!(folders(&out), ["good", "stale"], "timed-out set withdrawn, stale folder not pruned");
+    assert_eq!(held(&out.join("good")), good_before, "later set keeps its original folder untouched");
+    assert_eq!(held(&out.join("stale")), stale_before, "stale folder survives unchanged");
 }
 
 #[test]

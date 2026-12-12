@@ -50,9 +50,25 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// One TypeScript set sent to `tools/content/evaluate.mjs` on stdin.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum EvalRequest<'a> {
+    File { path: String },
+    Given { name: &'a str, source: &'a str },
+}
+
+/// One JSON result line returned by `tools/content/evaluate.mjs` on stdout.
+#[derive(serde::Deserialize)]
+struct EvalLine {
+    ok: bool,
+    value: Option<serde_json::Value>,
+    error: Option<String>,
+}
+
 /// Evaluates one set into its files.
 pub fn compile(set: Set<'_>) -> Result<Files, String> {
-    match set {
+    let (name, request) = match set {
         Set::Checkout(name) => {
             let sets_dir = repo_root().join("content/sets");
             let ts_path = sets_dir.join(format!("{name}{TS_SUFFIX}"));
@@ -61,40 +77,27 @@ pub fn compile(set: Set<'_>) -> Result<Files, String> {
                 return Err(format!("set {name} exists in both TypeScript and Jsonnet"));
             }
             if ts_path.is_file() {
-                let rel = format!("content/sets/{name}{TS_SUFFIX}");
-                let request = serde_json::json!({ "kind": "file", "path": rel });
-                let mut results = run_evaluator(Path::new("node"), &[request], None)?;
-                let value = results.pop().ok_or_else(|| "evaluator returned no result".to_string())??;
-                value_to_files(name, value)
+                (name, EvalRequest::File { path: format!("content/sets/{name}{TS_SUFFIX}") })
             } else if jsonnet_path.is_file() {
-                compile_jsonnet(&jsonnet_path)
+                return compile_jsonnet(&jsonnet_path);
             } else {
-                Err(format!("set {name} not found in {}", sets_dir.display()))
+                return Err(format!("set {name} not found in {}", sets_dir.display()));
             }
         }
-        Set::Given { name, source } => {
-            let request = serde_json::json!({ "kind": "given", "name": name, "source": source });
-            let mut results = run_evaluator(Path::new("node"), &[request], None)?;
-            let value = results.pop().ok_or_else(|| "evaluator returned no result".to_string())??;
-            value_to_files(name, value)
-        }
-    }
+        Set::Given { name, source } => (name, EvalRequest::Given { name, source }),
+    };
+    let mut results = evaluate_ts(Path::new("node"), &[(name, request)], None)?;
+    results.pop().ok_or_else(|| "evaluator returned no result".to_string())?
 }
 
 /// Evaluates a batch of test sets in a single evaluator run, returning each set's result in order.
 /// A whole-evaluator failure returns `Err`.
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub fn evaluate_given(sets: &[(&str, &str)]) -> Result<Vec<Result<Files, String>>, String> {
-    let requests: Vec<serde_json::Value> = sets
-        .iter()
-        .map(|(name, source)| serde_json::json!({ "kind": "given", "name": name, "source": source }))
-        .collect();
-    let results = run_evaluator(Path::new("node"), &requests, None)?;
-    Ok(sets
-        .iter()
-        .zip(results)
-        .map(|((name, _), result)| result.and_then(|value| value_to_files(name, value)))
-        .collect())
+    let requests: Vec<(&str, EvalRequest<'_>)> =
+        sets.iter().map(|(name, source)| (*name, EvalRequest::Given { name, source })).collect();
+    evaluate_ts(Path::new("node"), &requests, None)
 }
 
 /// Compiles every set in `sets` into `out/<set>`, puts each in place once it is validated (`place`),
@@ -105,11 +108,12 @@ pub fn evaluate_given(sets: &[(&str, &str)]) -> Result<Vec<Result<Files, String>
 /// nothing. A folder in `out` without the marker is left as it is. The run holds an exclusive lock
 /// on `<out>.lock` throughout (`mork_tool_support::placing`). Answers how many sets it compiled.
 pub fn compile_sets(sets: &Sets<'_>, out: &Path) -> Result<usize, String> {
-    compile_sets_with_node(sets, out, Path::new("node"), None)
+    compile_sets_inner(sets, out, Path::new("node"), None)
 }
 
 /// Internal seam for tests: `compile_sets` with a caller-chosen `node` binary and optional per-Worker
 /// timeout in milliseconds.
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub fn compile_sets_with_node(
     sets: &Sets<'_>,
@@ -117,6 +121,10 @@ pub fn compile_sets_with_node(
     node: &Path,
     timeout_ms: Option<u64>,
 ) -> Result<usize, String> {
+    compile_sets_inner(sets, out, node, timeout_ms)
+}
+
+fn compile_sets_inner(sets: &Sets<'_>, out: &Path, node: &Path, timeout_ms: Option<u64>) -> Result<usize, String> {
     enum Entry<'a> {
         TsFile(String),
         TsGiven(&'a str),
@@ -166,37 +174,24 @@ pub fn compile_sets_with_node(
 
     // Evaluate every TypeScript set up front in one evaluator run. A failure of the evaluator as a
     // whole fails the run before touching any folder.
-    let mut ts_names = Vec::new();
-    let mut requests = Vec::new();
-    for (name, entry) in &entries {
-        match entry {
-            Entry::TsFile(rel) => {
-                ts_names.push(name.clone());
-                requests.push(serde_json::json!({ "kind": "file", "path": rel }));
-            }
-            Entry::TsGiven(source) => {
-                ts_names.push(name.clone());
-                requests.push(serde_json::json!({ "kind": "given", "name": name, "source": source }));
-            }
-            Entry::Jsonnet(_) => {}
-        }
-    }
-
-    let mut ts_results: BTreeMap<String, Result<serde_json::Value, String>> = BTreeMap::new();
-    if !requests.is_empty() {
-        let outcomes = run_evaluator(node, &requests, timeout_ms)?;
-        for (name, outcome) in ts_names.into_iter().zip(outcomes) {
-            ts_results.insert(name, outcome);
-        }
-    }
+    let ts_sets: Vec<(&str, EvalRequest<'_>)> = entries
+        .iter()
+        .filter_map(|(name, entry)| match entry {
+            Entry::TsFile(rel) => Some((name.as_str(), EvalRequest::File { path: rel.clone() })),
+            Entry::TsGiven(source) => Some((name.as_str(), EvalRequest::Given { name: name.as_str(), source })),
+            Entry::Jsonnet(_) => None,
+        })
+        .collect();
+    let ts_outcomes = evaluate_ts(node, &ts_sets, timeout_ms)?;
+    let mut ts_results: BTreeMap<String, Result<Files, String>> =
+        ts_sets.iter().map(|(name, _)| (*name).to_string()).zip(ts_outcomes).collect();
 
     let mut compiled = BTreeSet::new();
     for (name, entry) in &entries {
         let folder = out.join(name);
         let result = match entry {
             Entry::TsFile(_) | Entry::TsGiven(_) => {
-                let value = ts_results.remove(name).ok_or_else(|| format!("missing evaluator result for {name}"))?;
-                value.and_then(|doc| value_to_files(name, doc))
+                ts_results.remove(name).ok_or_else(|| format!("missing evaluator result for {name}"))?
             }
             Entry::Jsonnet(path) => compile_jsonnet(path),
         }
@@ -213,11 +208,32 @@ pub fn compile_sets_with_node(
     Ok(entries.len())
 }
 
+/// Evaluates a batch of TypeScript sets in one `evaluate.mjs` run, converting each succeeding
+/// document into its `Files` map. Returns `Err` only on a whole-evaluator failure; each set's own
+/// error is an inner `Err`.
+fn evaluate_ts(
+    node: &Path,
+    sets: &[(&str, EvalRequest<'_>)],
+    timeout_ms: Option<u64>,
+) -> Result<Vec<Result<Files, String>>, String> {
+    if sets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let requests: Vec<&EvalRequest<'_>> = sets.iter().map(|(_, req)| req).collect();
+    let outcomes = run_evaluator(node, &requests, timeout_ms)?;
+    Ok(sets
+        .iter()
+        .zip(outcomes)
+        .map(|((name, _), outcome)| outcome.and_then(|value| value_to_files(name, value)))
+        .collect())
+}
+
 /// Runs `tools/content/evaluate.mjs` with `requests` on stdin and parses one result line per set.
-/// Returns `Err` only on a failure of the evaluator as a whole; a per-set error is an inner `Err`.
+/// Returns `Err` only on a failure of the evaluator as a whole, always attaching any stderr from
+/// Node; a per-set error is an inner `Err`.
 fn run_evaluator(
     node: &Path,
-    requests: &[serde_json::Value],
+    requests: &[&EvalRequest<'_>],
     timeout_ms: Option<u64>,
 ) -> Result<Vec<Result<serde_json::Value, String>>, String> {
     let repo = repo_root();
@@ -231,56 +247,46 @@ fn run_evaluator(
 
     let mut child = cmd.spawn().map_err(|error| format!("failed to start {}: {error}", node.display()))?;
     let payload = serde_json::to_string(requests).map_err(|error| format!("failed to encode requests: {error}"))?;
-    if let Some(mut stdin) = child.stdin.take()
-        && let Err(error) = stdin.write_all(payload.as_bytes())
-    {
-        let _ = child.wait();
-        return Err(format!("failed to write to evaluator stdin: {error}"));
-    }
+    let write_err = child.stdin.take().and_then(|mut stdin| stdin.write_all(payload.as_bytes()).err());
 
     let output = child.wait_with_output().map_err(|error| format!("failed waiting for evaluator: {error}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() {
+    let with_stderr = |message: String| -> String {
         let detail = stderr.trim();
-        return Err(if detail.is_empty() {
-            format!("content evaluator failed with {}", output.status)
-        } else {
-            format!("content evaluator failed ({}): {detail}", output.status)
-        });
+        if detail.is_empty() { message } else { format!("{message}: {detail}") }
+    };
+
+    if !output.status.success() {
+        return Err(with_stderr(format!("content evaluator failed ({})", output.status)));
+    }
+    if let Some(error) = write_err {
+        return Err(with_stderr(format!("failed to write to evaluator stdin: {error}")));
     }
 
     let stdout = String::from_utf8(output.stdout)
-        .map_err(|error| format!("content evaluator stdout was not valid UTF-8: {error}"))?;
+        .map_err(|error| with_stderr(format!("content evaluator stdout was not valid UTF-8: {error}")))?;
     let lines: Vec<&str> = stdout.lines().collect();
     if lines.len() != requests.len() {
-        return Err(format!(
-            "content evaluator returned {} lines for {} sets{}",
+        return Err(with_stderr(format!(
+            "content evaluator returned {} lines for {} sets",
             lines.len(),
             requests.len(),
-            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) }
-        ));
+        )));
     }
 
     let mut results = Vec::with_capacity(lines.len());
     for (index, line) in lines.into_iter().enumerate() {
-        let parsed: serde_json::Value = serde_json::from_str(line)
-            .map_err(|error| format!("content evaluator line {index} was not valid JSON: {error}"))?;
-        let serde_json::Value::Object(mut obj) = parsed else {
-            return Err(format!("content evaluator line {index} was not a JSON object"));
-        };
-        let ok = obj
-            .get("ok")
-            .and_then(serde_json::Value::as_bool)
-            .ok_or_else(|| format!("content evaluator line {index} missing boolean `ok`"))?;
-        if ok {
-            let value = obj.remove("value").ok_or_else(|| format!("content evaluator line {index} missing `value`"))?;
+        let parsed: EvalLine = serde_json::from_str(line)
+            .map_err(|error| with_stderr(format!("content evaluator line {index} was not valid JSON: {error}")))?;
+        if parsed.ok {
+            let value =
+                parsed.value.ok_or_else(|| with_stderr(format!("content evaluator line {index} missing `value`")))?;
             results.push(Ok(value));
         } else {
-            let error = obj
-                .get("error")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| format!("content evaluator line {index} missing string `error`"))?;
-            results.push(Err(error.to_string()));
+            let error = parsed
+                .error
+                .ok_or_else(|| with_stderr(format!("content evaluator line {index} missing string `error`")))?;
+            results.push(Err(error));
         }
     }
     Ok(results)
@@ -408,4 +414,45 @@ fn write(files: &Files, folder: &Path) -> Result<(), String> {
 /// (`mork_core::content::validate_folder`).
 pub fn validate(folder: &Path) -> Result<(), String> {
     validate_folder(folder).map_err(|error| error.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use mork_test_support::Scratch;
+
+    use super::*;
+
+    fn fake_node(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        path
+    }
+
+    #[test]
+    fn early_exit_during_stdin_write_keeps_stderr() {
+        let scratch = Scratch::new("content-eval-early-exit");
+        let node = fake_node(scratch.path(), "early.sh", "echo 'early-exit-diagnostic' >&2; exit 1");
+        // Larger than a typical pipe buffer so stdin.write_all hits EPIPE when the child exits.
+        let large = " ".repeat(512 * 1024);
+        let req = EvalRequest::Given { name: "big", source: &large };
+        let err = run_evaluator(&node, &[&req], None).expect_err("early exit fails");
+        assert!(err.contains("early-exit-diagnostic"), "stderr lost on early exit: {err}");
+    }
+
+    #[test]
+    fn invalid_protocol_line_keeps_stderr() {
+        let scratch = Scratch::new("content-eval-bad-json");
+        let node = fake_node(
+            scratch.path(),
+            "badjson.sh",
+            "cat > /dev/null; echo 'protocol-stderr-diagnostic' >&2; echo 'not-json'",
+        );
+        let req = EvalRequest::Given { name: "one", source: "export default {};" };
+        let err = run_evaluator(&node, &[&req], None).expect_err("invalid JSON fails");
+        assert!(err.contains("was not valid JSON"), "{err}");
+        assert!(err.contains("protocol-stderr-diagnostic"), "stderr lost on invalid JSON line: {err}");
+    }
 }
