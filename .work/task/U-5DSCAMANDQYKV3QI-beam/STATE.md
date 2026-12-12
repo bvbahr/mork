@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-UPRHFJO5K7EPJW3G
 owner:
   - BR
@@ -37,30 +38,7 @@ reference machine's share (terrain and its shadows 7 ms, GPU 14 ms at p99) retur
 runs go through `mise run deploy`; the reference machine's numbers only (D-RU5OXNOXJ2EKDEIZ).
 
 ## Next
-The owner ruled (beam-round, Log): two walks for the own beam; the lighting contract amended (D-YFHP4XFISQ2KNXGW and
-D-ZS43UVPNS5JBWJAV, done); a cheaper path for others' beams that keeps wall occlusion and never-darker (designed
-first, `DESIGN.md` `## Remote beams`, reviewed before any build); shots of the coarse distance at 48 and 32 first
-(`/opt/coding/share/mork/beam-coarse/`, five daylight viewpoints each, taken; owner keeps 48 m).
-Step 1's unguarded bound rules out 37–49% of remote fine walks in slow frames at the base distance and 45–50%
-with coarse from 8 m; the largest aggregate slow-group CPU rejection ratio is about 2.6% (0.17/6.54), not a
-per-frame maximum. All terrain walks there were fine. Step 2 built the shader skip only.
-
-Walk-all restored: the skip failed both shares in every many-beam run and lost the own-beam terrain pass
-(3/4 to 0/4). Remote-clear puts terrain just under 7 ms, not well over it but without substantial headroom:
-three of four runs leave only 44–89 µs even with free remote visibility. Stop before building an accelerator.
-Investigate candidate processing and the terrain baseline first. Revisit a certified accelerator only with a
-credible allowance for classification, lookup and ambiguous exact walks; independently review that design and
-obtain the owner's amendment of D-ZS43UVPNS5JBWJAV before building. Get a scene that actually walks coarse
-faces before pricing the second walk. Investigate the earlier near-meshed misses; none recurred in either
-round. No merge until the miss is resolved and CI passes.
-
-The acceptance rule, fixed before the round (2026-12-12): a run holds the share when its gpu-terrain p99 is at most
-7 ms (D-CBCY4M2MH23FPM7A, a run's own p99, not a median of runs'), and a case holds it when at least 3 of its 4 runs
-do; the whole GPU's p99 is held to 14 ms the same way, 3 of 4. It is a screening rule, not proof of a repeatable
-pass: one build's p99 spreads about 1.5 ms between runs (6.46 to 7.94 over 16 runs), and a build whose runs pass half
-the time passes 3 of 4 in 31 % of rounds (one that passes four in five, in 82 %, assuming runs independent). Four runs
-a case are what the interleaved order (A B B A B A A B, four a build) gives, within one round on one machine under
-its lock. A run that fails its gate is no acceptance evidence, only a diagnostic.
+Awaiting the owner: which way for many flashlights (sheet /opt/coding/share/mork/beam-many/beam-many.ask.json). Walk-all restored; remote-clear probe leaves under 0.1 ms terrain headroom in 3 of 4 runs.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
