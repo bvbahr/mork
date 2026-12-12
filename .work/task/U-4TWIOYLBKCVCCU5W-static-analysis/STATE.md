@@ -30,7 +30,7 @@ Promoted from backlog: B-6XWLL7VQ4ZOYB7SF Static analysis the foundation left ou
 D-EXHBTKQYWWCHTYMC calls for clang-tidy on the client; D-276Z5EFVMZJ73CIW requires reproducible simulation, so time and unseeded randomness must stay outside the rules.
 
 ## Next
-Finish the post-review suite and branch CI, then return the guard changes for verification.
+Lead verification of the review fixes and their CI evidence before integration.
 
 ## Evidence
 - The workspace leaves the two Clippy lints off outside explicitly guarded modules and functions in core and server. Temporary negative probes rejected core clock and CPU reads, SystemTime, Tokio Instant, HashSet, RandomState, ring SystemRandom and rand 0.10's rng and random. The initial server run also rejected Instant and HashMap; local exceptions cover pacing, synthetic deadlines, worker telemetry and a test oracle only.
@@ -42,6 +42,8 @@ Finish the post-review suite and branch CI, then return the guard changes for ve
 - mise run test passed after check: 941 Rust tests passed, 10 skipped; Linux, window and ASan steps passed. The 167 s suite was unmeasured on the build host, not a budget judgement.
 - [CI 49014237427](https://github.com/bvbahr/mork/actions/runs/49014237427) on fa86c3b9 passed linux (check 46/60 s, C 17 s, suite excluding drawn steps 87/105 s, scenarios passed), windows and windows-run. The known main failure did not recur: mork-server::world viewer took 18.1 s against 19.8 s.
 
+- After the review fixes, `mise run test` passed (941 Rust tests passed, 10 skipped; Linux, window and ASan passed; 101 s unmeasured). [CI 49016230992](https://github.com/bvbahr/mork/actions/runs/49016230992) on 1ebca928 passed linux including check, test and scenarios, windows and windows-run.
+
 ## Harvest
 - perf: no game hot-path changes. Run independent C translation units in parallel to pay for both analyzers; the check's existing budget is the gate. No change to suite steps or targets.
 
@@ -52,3 +54,4 @@ Finish the post-review suite and branch CI, then return the guard changes for ve
 - 2026-12-12 pinned clang-tidy via mise, addressed client findings, and parallelized both C analyzers. The combined check passed warm; launched the suite after it ended.
 - 2026-12-12 pushed fa86c3b9, dispatched CI 49014237427 once, and verified the suite and final check locally. All three CI jobs passed.
 - 2026-12-12 addressed review: banned runtime environment reads and thread IDs, guarded build-position quantization and tick-facing content, and narrowed the actor guard to arena and position. No rule logic changed. Started the suite after check passed.
+- 2026-12-12 pushed 1ebca928 and dispatched CI 49016230992 once. The local suite and all three CI jobs passed.
