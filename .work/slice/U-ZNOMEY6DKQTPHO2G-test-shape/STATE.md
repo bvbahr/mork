@@ -1,5 +1,6 @@
 ---
 phase: execute
+awaiting: owner
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -73,7 +74,7 @@ Bound each test by what it owns, or move its bound to the release run on the ref
 
 
 ## Next
-Step 6: the lead or owner reviews the passing run below and pins it with `scripts/scenarios-store.sh pin 20261212T224335Z-scenarios`. The owner enables the timer; the lead records its first run and checks the comparison against the pin. Step 3 awaits the lead's tick.
+Awaiting the owner: enable mork-scenarios.timer on the build host (systemctl --user enable --now mork-scenarios.timer); the lead then records its first run and its comparison against the anchor 20261212T224335Z-scenarios, pinned by the lead 2026-12-12 after reviewing all 15 budgets in Evidence. Step 3's change-against-main clause and the release world-test from a bundle still await the lead's check.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -178,6 +179,7 @@ The store reported **no references** (no anchor). Direct comparison of the two r
 | gpu-memory (GiB) | unknown | unknown | 1 |
 
 All 15 judged budgets held. GPU memory was unjudged in all three frame visits (B-FOYAMUIRWG6ZJ7LT). The slowest join changed from frame-unsynced to the viewer. Viewer to held barely moved (3.184 → 3.186 s); the separate meshing tail grew from 1.969 to 2.399 s. The old 5.43–5.54 s readings included that tail. No budget change. A passing verdict qualifies for the anchor; DESIGN, The measured run, reserves the pin to the lead or owner.
+- Anchor pinned: scripts/scenarios-store.sh pin 20261212T224335Z-scenarios (the lead, after review: all 15 judged budgets within limit, five stamps valid).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
