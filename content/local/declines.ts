@@ -1,8 +1,10 @@
+import { ids } from '../packs.ts';
+
 export default {
-  protocol_digest: 'mork.ui:protocol_digest',
-  worldgen_version: 'mork.ui:worldgen_version',
-  server_full: 'mork.ui:server_full',
-  asset_pack_missing: 'mork.ui:asset_pack_missing',
-  content_unusable: 'mork.ui:content_unusable',
-  content_mismatch: 'mork.ui:content_mismatch',
+  protocol_digest: `${ids.ui}:protocol_digest`,
+  worldgen_version: `${ids.ui}:worldgen_version`,
+  server_full: `${ids.ui}:server_full`,
+  asset_pack_missing: `${ids.ui}:asset_pack_missing`,
+  content_unusable: `${ids.ui}:content_unusable`,
+  content_mismatch: `${ids.ui}:content_mismatch`,
 };

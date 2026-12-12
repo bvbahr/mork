@@ -135,23 +135,64 @@ mod tests {
         // The base script uses simple double-quoted literals. Account for each, even on a screen
         // no test visits: only the host vocabulary, control ids and punctuation bypass words().
         let ui = ClientUi::load(&base()).expect("base UI");
-        for line in std::str::from_utf8(&ui.script).expect("Luau source").lines() {
+        check_script(std::str::from_utf8(&ui.script).expect("Luau source"), translated).expect("base UI text");
+    }
+
+    #[test]
+    fn inline_words_cannot_hide_behind_a_variable() {
+        let script = r#"local title_id = "Joining a server"
+local TITLE = words(title_id)"#;
+        assert!(check_script(script, |_| {}).is_err());
+        for line in script.lines() {
+            assert!(check_script(line, |_| {}).is_err(), "{line}");
+        }
+    }
+
+    fn check_script(script: &str, translated: impl Fn(&str)) -> Result<(), &str> {
+        let mut next_is_field = false;
+        for line in script.lines() {
             if line.trim_start().starts_with("--") {
                 continue;
             }
             assert!(!line.contains(['\'', '`', '\\']) && !line.contains("[[") && !line.contains("[="), "{line}");
+            // Count calls independently of literals: a variable or a split call has none to check.
+            // tool.words is a field, not a reference to the lookup function.
+            if line.trim() == "local function words(id: string): string" {
+                continue;
+            }
+            let references = line
+                .split('"')
+                .step_by(2)
+                .flat_map(|code| code.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.')))
+                .filter(|token| *token == "words")
+                .count();
+            let mut lookups = 0;
             let mut rest = line;
             while let Some((before, quoted)) = rest.split_once('"') {
                 let (literal, after) = quoted.split_once('"').expect("simple string literal");
                 if before.ends_with("words(") || literal.contains(':') {
-                    assert!(before.ends_with("words(") && after.starts_with(')'), "literal text id expected: {line}");
+                    if !before.ends_with("words(") || !after.starts_with(')') {
+                        return Err(line);
+                    }
+                    lookups += 1;
                     translated(literal);
                 } else if !matches!(literal, "" | "[" | "] " | "@mork/types") {
-                    let syntax = ["tag = ", "id = ", "verb = ", "button(", "vm.stage == ", "["];
-                    assert!(syntax.iter().any(|prefix| before.ends_with(prefix)), "inline UI text: {line}");
+                    let field = before
+                        .rsplit_once(['{', ','])
+                        .map(|(_, name)| name)
+                        .or_else(|| (next_is_field && rest == line).then_some(before));
+                    let field = matches!(field.map(str::trim), Some("tag =" | "id =" | "verb ="));
+                    if !field && !["button(", "vm.stage == ", "["].iter().any(|prefix| before.ends_with(prefix)) {
+                        return Err(line);
+                    }
                 }
                 rest = after;
             }
+            next_is_field = line.trim_end().ends_with(['{', ',']);
+            if references != lookups {
+                return Err(line);
+            }
         }
+        Ok(())
     }
 }

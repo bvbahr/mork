@@ -346,8 +346,18 @@ static void test_base_devtools(void)
               && !(cmds[second].flags & UI_DRAW_ON) && (cmds[second].flags & UI_DRAW_DISABLED),
           "a tool is on as the player moves in its mode, and pressed off when the server denies it");
     check(holds(&rig_list, UI_DRAW_TEXT, "does not grant"), "the panel says the server does not grant a tool");
+
+    /* The settings pass through the id when a translation is missing, up to MAX_KEY_BYTES. */
+    static const char missing[] = "mod:012345678901234567890123456789012345678901234567890123456789";
+    static_assert(sizeof missing - 1 == 64);
+    UiViewModel untranslated = DEVTOOLS_OPEN;
+    untranslated.revision = 2;
+    memcpy(untranslated.devtools.tools[0].words, missing, sizeof missing);
+    check(rig_frame(&untranslated) && holds(&rig_list, UI_DRAW_TOGGLE, missing),
+          "the key prefix leaves room for the entire missing text id");
+
     UiViewModel closed = DEVTOOLS_OPEN;
-    closed.revision = 2;
+    closed.revision = 3;
     closed.devtools = (UiDevtools){};
     check(rig_frame(&closed) && rig_list.cmd_count == 0, "with the panel closed, the base mod shows nothing at play");
 }

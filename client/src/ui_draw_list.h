@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "mork_core.h"
+
 /* One script frame's UI as plain C data: what the script's thread hands the main thread, which
    draws it without touching the script (D-XWZZ4ZLC54CTEBWR). Its size is fixed, so building one is
    bounded whatever the script's tree, and so is drawing it. */
@@ -15,7 +17,8 @@ constexpr int UI_LIST_MAX_WINDOWS = 4;
 /* Text bytes per frame, and the most of it one title, label or line takes. */
 constexpr int UI_LIST_MAX_TEXT = 16 * 1024;
 constexpr int UI_LIST_MAX_TITLE = 64;
-constexpr int UI_LIST_MAX_LABEL = 64;
+/* A toggle keeps the full text (or missing id) after its bracketed key and space. */
+constexpr int UI_LIST_MAX_LABEL = (MORK_KEY_NAME_BYTES - 1) + 3 + (MORK_TEXT_BYTES - 1);
 constexpr int UI_LIST_MAX_LINE = 1024;
 /* The largest size or offset, in pixels, either way. */
 constexpr int UI_LIST_MAX_EXTENT = 4096;
