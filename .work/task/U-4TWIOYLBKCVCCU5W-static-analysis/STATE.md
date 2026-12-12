@@ -30,10 +30,11 @@ Promoted from backlog: B-6XWLL7VQ4ZOYB7SF Static analysis the foundation left ou
 D-EXHBTKQYWWCHTYMC calls for clang-tidy on the client; D-276Z5EFVMZJ73CIW requires reproducible simulation, so time and unseeded randomness must stay outside the rules.
 
 ## Next
-Lead review of the branch and its CI evidence before integration.
+Finish the post-review suite and branch CI, then return the guard changes for verification.
 
 ## Evidence
-- The workspace leaves the two Clippy lints off outside explicitly guarded modules in core/src/lib.rs and server/src/lib.rs. Temporary negative probes rejected core clock and CPU reads, SystemTime, Tokio Instant, HashSet, RandomState, ring SystemRandom and rand 0.10's rng and random. The initial server run also rejected Instant and HashMap; local exceptions cover pacing, synthetic deadlines, worker telemetry and a test oracle only.
+- The workspace leaves the two Clippy lints off outside explicitly guarded modules and functions in core and server. Temporary negative probes rejected core clock and CPU reads, SystemTime, Tokio Instant, HashSet, RandomState, ring SystemRandom and rand 0.10's rng and random. The initial server run also rejected Instant and HashMap; local exceptions cover pacing, synthetic deadlines, worker telemetry and a test oracle only.
+- Review probes: `cargo clippy -p mork-core --lib` rejected all nine temporary calls as disallowed methods. `var` and `var_os` failed in `to_offset_steps` and `offset_of_steps` respectively, `vars` in `MorkHabitus::flight`, `vars_os` in `WieldedLights::of`, and `Thread::id` in `told_position`, both sight and hunt lookups, `Arena::used` and `MorkPosition::voxel`. Removed the probes; `mise run check` passed in 34/60 s (C analysis 11 s).
 - clang-tidy --verify-config passed. scripts/lint-c.sh shares C23 flags between analyzers and only selects client/src translation units; generated and third-party includes are system headers for tidy. Fixed PNG dimension handling, explicit UI null guards (including a case timing out before its first poll), integer sweep counters and an unused assignment. Kept bitwise camera comparisons and the name-guarded enum cast with local reasons. Layout advice and the unavailable Annex K API policy are excluded in .clang-tidy.
 
 - gpc21: mise run check passed warm in 41/60 s (18 s C analysis); after the suite, rechecked the final entropy paths and mode admission coverage in 36/60 s (13 s C analysis). Under parallel host load the uncached baseline already exceeded the budget at 75 s, and the first combined run took 90 s (49 s in Rust format and Clippy alone). No budget or target changed.
@@ -50,3 +51,4 @@ Lead review of the branch and its CI evidence before integration.
 - 2026-12-12 scoped the sim guard and exercised it with negative probes (6cad671c).
 - 2026-12-12 pinned clang-tidy via mise, addressed client findings, and parallelized both C analyzers. The combined check passed warm; launched the suite after it ended.
 - 2026-12-12 pushed fa86c3b9, dispatched CI 49014237427 once, and verified the suite and final check locally. All three CI jobs passed.
+- 2026-12-12 addressed review: banned runtime environment reads and thread IDs, guarded build-position quantization and tick-facing content, and narrowed the actor guard to arena and position. No rule logic changed. Started the suite after check passed.

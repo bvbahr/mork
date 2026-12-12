@@ -7,6 +7,8 @@
 // short names (x, y, z, w, r, t) are kept, since renaming them would hide the correspondence.
 #![allow(clippy::many_single_char_names, clippy::similar_names)]
 
+// World storage and actor coordinates are shared with the sim, unlike the renderer.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod arena;
 pub mod assemble;
 pub mod compose;
@@ -18,6 +20,7 @@ pub mod manifest;
 pub mod math;
 pub mod motion;
 pub mod pose;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod position;
 mod raw;
 pub mod rig;

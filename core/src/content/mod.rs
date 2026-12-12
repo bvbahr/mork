@@ -30,7 +30,9 @@ mod cache;
 mod client;
 mod declines;
 mod dolls;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod habitus;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod items;
 mod keys;
 mod local;

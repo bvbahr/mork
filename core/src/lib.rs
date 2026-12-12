@@ -4,7 +4,6 @@
 //! the C side only pumps (D-WAITJHUJJGGWCIPM).
 
 // D-276Z5EFVMZJ73CIW: shared rules must replay; the surrounding client and network need clocks.
-#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod actors;
 pub mod announcement;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

@@ -19,6 +19,11 @@ disallowed-types = [
 
 # Catch calls even when the result type is inferred or the function imported directly.
 disallowed-methods = [
+    "std::env::var",
+    "std::env::var_os",
+    "std::env::vars",
+    "std::env::vars_os",
+    "std::thread::Thread::id",
     "std::time::Instant::now",
     "std::time::SystemTime::now",
     { path = "tokio::time::Instant::now", allow-invalid = true },
