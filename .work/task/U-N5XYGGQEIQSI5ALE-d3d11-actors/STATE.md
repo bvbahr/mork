@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -51,3 +51,5 @@ The Windows client composes no actors: only the GL backend has actor shaders, so
 ## Log
 - 2026-12-12 initialized
 - 2026-12-12 phase initialize → execute
+- 2026-12-12 Scrapped without code: D3D11 has no world path for actors to join (D-URTLLUTTZOJWYH3K); the Windows world path is B-QIIXAJKYZDVFKWZY, the owner's call.
+- 2026-12-12 phase execute → finalize

@@ -1,0 +1,14 @@
+---
+created: 2026-12-12
+needs: owner
+---
+
+# B-QIIXAJKYZDVFKWZY Windows draws no world: port the world path to D3D11 or run GL on Windows
+
+## Why
+Windows is a target (D-ZUBHZMHMKQ6HQSFA), but its client draws no terrain, sky, carried light or actors. Every world piece is GL-only, and `window_main.c` turns the world off on D3D11. A player on Windows sees nothing of the world.
+
+## Notes
+- **Owner call:** port the world path to D3D11, or run sokol's GL backend on Windows. A D3D11 port means HLSL for each piece, a compute port of terrain, and D3D11 storage-buffer bindings. GL on Windows depends on the driver's GL 4.3 compute support.
+- **If D3D11:** the order is the world target and its blit, sky, carried lights and the light check, then terrain, then actors (D-URTLLUTTZOJWYH3K).
+- **Checking it:** that needs a real Windows host (B-62X67LUUJ2HQHUJN).
