@@ -18,6 +18,7 @@ use mork_core::movement::MoveInput;
 use mork_core::net::LinkConditions;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
+use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{EDGE, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -70,11 +71,11 @@ fn held_volume() -> Vec<ChunkPos> {
     (0..SIDE).flat_map(|x| (0..SIDE).flat_map(move |z| (0..HEIGHT).map(move |y| ChunkPos::new(x, y, z)))).collect()
 }
 
-/// A voxel of the chunk for each salt, none twice for as long as a scenario's salts stay below the
-/// chunk's room for them (the voxels from y = 5 up, less the three before the first).
+/// The opening edits occupy distinct voxels in one row. Retries reuse the first voxel.
 fn voxel_in(pos: ChunkPos, salt: i32) -> VoxelPos {
     let place = usize::try_from(3 + salt).expect("a salt is small");
-    pos.voxel(local_index(place % EDGE, 5 + place / EDGE, 7))
+    assert!(place < EDGE, "the opening edits must fit in one row");
+    pos.voxel(local_index(place, 5, 7))
 }
 
 /// Sets each voxel to a lamp from a thread of its own, so that they are asked for at the same
@@ -163,12 +164,12 @@ impl Scenario {
 
     /// Edits one voxel in each of `count` chunks of the held volume, asked together as a desk's
     /// tick takes them.
-    fn edit_chunks(&mut self, count: usize, salt: i32) -> usize {
+    fn edit_chunks(&mut self, count: usize, salt: i32, block: MorkBlockId) -> usize {
         let chunks: Vec<ChunkPos> =
             held_volume().into_iter().step_by(held_volume().len() / count).take(count).collect();
         let server = &self.server;
         let edits = support::read_together(&chunks, |&pos| {
-            (pos, server.edit(voxel_in(pos, salt), support::lamp()).expect("the edit is allowed"))
+            (pos, server.edit(voxel_in(pos, salt), block).expect("the edit is allowed"))
         });
         let mut applied = 0;
         for (pos, edit) in edits {
@@ -197,20 +198,20 @@ impl Scenario {
     fn run(&mut self, enough: impl Fn(&Measured) -> bool) -> Measured {
         self.join_and_want();
         let streamed_in = self.settle("streaming the held volume");
-        let mut edits = self.edit_chunks(12, 0);
+        let mut edits = self.edit_chunks(12, 0, support::lamp());
         self.settle("the first edits");
         // The same chunks again: each is now at version 1 on every client, so these edits chain.
-        edits += self.edit_chunks(12, 1);
+        edits += self.edit_chunks(12, 1, support::lamp());
         self.settle("the second edits");
         edits += self.edit_chunk_in_one_tick(held_volume()[0], 2);
         self.settle("the edits made within one tick");
         let mut measured = self.measure(edits, streamed_in);
         let guard = HangGuard::start();
-        let mut salt = 2 + EDITS_IN_ONE_TICK;
+        let mut block = support::rock();
         while !enough(&measured) {
-            guard.check("the scenario's edits to be enough");
-            edits += self.edit_chunks(12, salt);
-            salt += 1;
+            guard.check("the lossy link to cause an edit refetch and a differing digest");
+            edits += self.edit_chunks(12, 0, block);
+            block = if block == support::rock() { support::lamp() } else { support::rock() };
             self.settle("the edits made until enough");
             measured = self.measure(edits, streamed_in);
         }

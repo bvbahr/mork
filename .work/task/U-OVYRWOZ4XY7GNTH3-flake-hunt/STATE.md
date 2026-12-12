@@ -14,55 +14,36 @@ success_criteria:
 # task/flake-hunt
 
 ## Purpose
-Find what the three test failures seen on 2026-12-12 under six test-threads are: a real defect or a loaded margin
+Distinguish correctness failures from loaded margins in the three tests that failed on 2026-12-12 at six test threads.
 
 ## Scope
-In: TODO
-Out: TODO
+In: clean-link tick accounting, steady allocation's walk and hunt, and agreement after lossy edits. Other failures seen under load go to Harvest.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
-### Origin
-Promoted from backlog: B-43HEZHLN7VXEVTIQ A flake under six test-threads points first at the allocation steady test, then walk, world, link and night
-
-### Why
-The suite profile runs six tests at once on the measuring host's four cores (`.config/nextest.toml`), so waits overlap and margins that held at one test per core are loaded more. No run failed at six, timing assertions included, but a flake in the suite now points first at the contention, in the review's order: the steady allocation test above all, then walk's same-inputs test, world's pushed-back test, link's join test and night. Per D-XZPKTZAKR3B25SHE a margin that flakes moves to measurement; it does not gain slack, and the thread count is not lowered to hide it.
-
-### Notes
-From task/suite-headroom's harvest (U-IXPNAXXWYP56L62F). Not a defect: a place to look first. B-ZLEIEQYW7GMNR3LV carries the edit scenario's side of it.
-- 2026-12-12, observed: on the loaded build host (load about 44) task/devtools-keys-reserved's suite failed steady_ticks_allocate_nothing_on_the_sim_and_generation_threads twice (SIGABRT at its 60 s wait) and link's a_client_joins_hears_the_ticks_and_leaves_cleanly once; CI run 48975320822 failed world's clients_agree_on_every_chunk_after_edits_on_a_lossy_link ("no edit was lost on a link that loses a fifth", server/tests/world.rs:287). Each passed alone, and the counted run on deb19 passed (141 of 151 s). The change touched only content key validation.
-
+From B-43HEZHLN7VXEVTIQ and task/suite-headroom (U-IXPNAXXWYP56L62F). No wider timer, tolerance or lower thread count (D-XZPKTZAKR3B25SHE). The sim skips overrun periods without renumbering (D-ACRGUUGY43XFEXGW); its storage is fixed at startup (D-PSG42SGCEEZ762OS).
 
 ## Next
-Open: the steady test's hunt stall under load (see Evidence, steady (B)), and the counted suite on deb19.
+Run the reviewed code at six threads with and without 100 spinners and take a new counted suite on the same code commit.
 
 ## Evidence
-Reproduced on gpc21 with 100 CPU spinners and `--test-threads 6`; logs in /scratch/agent1/mork/U-OVYRWOZ4XY7GNTH3-*.log.
+Logs use the prefix /scratch/agent1/mork/U-OVYRWOZ4XY7GNTH3-. The original reproductions below predate the first code commits; uncommitted diagnostics are not results on the final revision.
 
-- world lossy ("no edit was lost"), not a defect. Edits go out as unreliable datagrams and a lost one always ends in a refetch, so `refetches == 0` after agreement only says the link's dice dropped none of the few packets the edits made. 150 runs of the old test: refetches min 2, mean about 11, never 0; CI hit it once. Fixed by making the scenario edit on until a loss and a differing digest are seen (HangGuard-bounded). No deterministic fail-without-fix test exists for a dice outcome.
-- link ("ticks went missing", left 40, right 43): the sim numbers a period it overran and does not run it (D-ACRGUUGY43XFEXGW), counted in `missed_ticks`. Under load the tick numbers run ahead of the datagrams sent: received 40 against 41 to 62 numbered, outbox drops 0, kernel UDP receive errors unchanged. The assertion now allows `span - missed_ticks <= heard <= span`.
-- `Shared::ticks()` read its two counters with two loads, so the pair could tear. A real defect, not the link's cause (the repro still failed with it fixed). Fixed with a mutex over the pair; `the_ticks_counted_and_the_highest_tick_are_read_together` fails on a torn read (left 0, right 9).
-- steady (A), `want` NoRoom at allocation.rs:111: the walk turned by the server's tick number, so skipped periods sent the same walk down another path, to more columns than the session holds. 6 of 6 loaded runs failed on it before. The walk now turns by the inputs each player has sent, counted across the spans, which did not end it: deb19's first suite run failed on NoRoom at 10.7 s, and a loaded stress run did too. What the session fills is the chunks the aim wants (the player's chunk and its neighbours above and below, each span, never let go), whose count and columns follow how far the walk wandered, which the inputs the sim took decide. They are now let go after the build, and the session's columns hold the aim's own column and its ring wherever the walk ended (40, from 36), which the compile-time assertion states.
-- steady (B), the 60 s "hunter sees c0" / "hunter arrives at last_seen" waits: the hunter is spawned by column (`spawn_mob(kind, x, z)`) on the column's surface, and the test assumes that surface is the pad it lays at c0's floor. Where c0's walk ended decides it: with a walk that ended on a hill's foot the hunter stood at chunk y -2 while c0 stood at y -4, the chunks around it were not held (`holds_around`), the mob stalled for good (`mobs_stalled` +1 a tick, perception `NotEvaluated`) and the wait ran out. Seen unloaded (3 of 3) when the walk turned by steps counted per span, and on deb19 in the first suite run of this change (SIGABRT, 77.7 s); not seen with steps counted across the spans. The original failures were the same wait, with a walk that varied with the host's tick numbers. The hunt setup is still not independent of where the walk ends; that is backlog.
-- steady under 100 spinners and six threads still fails 2 of 4: NoRoom once more and `hide_behind_corner`'s "missed perception sample between last Seen tick and Hidden tick" once (a skipped period between samples). Not fixed.
-- doll (a): seen only as SLOW in the other worker's log, no failure text; not analysed.
-- dig "round 1 changed nothing" (b), clean link: `taken.edits_applied > before` fails when every build of a round is ignored or denied, builds being judged where the player stands (L-E6KBK27TNMYCECM4). A different mechanism from the lossy loss; not analysed further.
-- suite-targets viewer 21.9 s over 19.8 s (c), CI run 48979337212: world tests under load; passed on rerun.
-- Under the same load other tests failed too and were not analysed: walk's `the_same_inputs_take_every_seat_to_the_same_place` ("an input missed its tick or was sent too early"), `walk::two_clients_see_each_other_move_and_leave` (SIGTERM).
-- `env -u MORK_OUT mise run check` passes. `mise run suite-measure 2827ddbf` on deb19: 934 of 934 passed, 136 of 151 s, other processes 3.3 %. Two earlier measured runs of this branch failed the steady test (the hunt stall, then NoRoom), which the later commits answer.
+- World: CI 48975320822 saw no edit loss. On the baseline (8f1b9e7e) the same short script saw at least two refetches in 150 runs. The conditioner's dice need not drop any particular datagram. The test now keeps editing until a refetch and differing digest, checking the books, hashes and agreement each round. It alternates rock and lamp on a known voxel, never carrying into another chunk, and the HangGuard names the missing outcome.
+- Link: on the original code (8f1b9e7e) 40 datagrams were heard over 43 periods. Diagnostics found spans up to 62 without outbox drops or new kernel receive errors. Shared::ticks also had a torn read (0 versus 9 in the concurrent regression); c69fa79b fixes it, but the span mismatch remained. The lifetime bound in c59daa71 could excuse unrelated loss. The sim now reports actual completed ticks in (join_tick, last_server_tick] through its desk. The regression distinguishes equal lifetime totals with a skip inside versus outside that interval; expired history fails explicitly.
+- Steady: skipped periods changed the walk, and aim wants accumulated wherever the players ended up. Count inputs across spans, release temporary wants, and budget the full walk rectangle plus independent spawn and aim rings and all their chunks. The test asks for a disjoint aim after the last column. The old hunter spawned on the terrain, not necessarily on the pad: in diagnostics it stood at chunk y = -2 while the player was at -4, mobs_stalled rose every tick and perception stayed NotEvaluated. Fresh characters now enter on fixed seats after the walk. The first and the hunter stand on a raised pad within settled residency, the second is beyond sight. The test checks spawn height and zero stalls, and counts actual ticks for adjacent perception samples and give-up.
+- Historical stress: load7.log, b8cf94a2, 100 spinners and six threads: 2/4 steady runs passed, one NoRoom and one Seen 646 to Hidden 649. This was before the aim release (12f99773) and first sizing change (2827ddbf), not evidence on either.
+- Historical counted suites: e0e5901f timed out waiting for the hunter to see c0; b8cf94a2 and 12f99773 failed NoRoom. At 2827ddbf 934/934 passed in 136/151 s, other processes 3.3%. That run predates review fixes.
 
 ## Harvest
-- [ ] learning: the sim numbers an overrun period without running it (D-ACRGUUGY43XFEXGW), so a test must not read a tick number or a difference of them as a count of ticks run, heard or sent; `stats.missed_ticks` bounds the gap.
-- [ ] learning: a test that asserts an outcome of the link conditioner's dice must keep playing until the outcome comes, bounded by a HangGuard; a fixed scenario only makes it likely.
-- [ ] backlog: the steady allocation test's hunt setup depends on where the walk ended: the hunter spawns on its column's surface, not on the pad, so a hill there leaves it in chunks the sim does not hold and it stalls for good. Spawn it on the pad or pick the column from the ground, make `hide_behind_corner` hold its samples against skipped periods, find the walk's remaining NoRoom, then prove it with loaded runs at six threads.
-- [ ] backlog: `dig::..._on_a_lossy_link` (`refetches + digests_differing > 0`) and the roof lossy test assert a dice outcome as the world lossy test did; give them the edit-until-seen loop.
-- [ ] backlog: walk's `the_same_inputs_take_every_seat_to_the_same_place` ("an input missed its tick or was sent too early") and `two_clients_see_each_other_move_and_leave` fail under load; probably the same skipped-period family.
-- [ ] backlog: dig's "round 1 changed nothing" on a clean link: a round whose builds are all ignored or denied where the player stands.
-- [ ] backlog: doll's `a_watcher_derives_the_walkers_doll_...` failed once under load on gpc21; no cause named.
-- [ ] backlog: world's `viewer` suite target (19.8 s) was exceeded at 21.9 s in CI run 48979337212; the world tests are load sensitive.
+- [ ] learning: tick numbers count periods, not datagrams or sim steps. Count the issued ticks in the same interval; lifetime missed_ticks cannot show which periods were skipped.
+- [ ] learning: a test that needs a link conditioner's dice outcome must play until it occurs, with a HangGuard and bounded reusable inputs.
+- [ ] backlog: dig's lossy edit test and the roof lossy test assert dice outcomes; give them the edit-until-seen loop.
+- [ ] backlog: walk's the_same_inputs_take_every_seat_to_the_same_place (input missed or too early) and two_clients_see_each_other_move_and_leave (SIGTERM) failed under load.
+- [ ] backlog: dig's clean-link “round 1 changed nothing” when all builds were ignored or denied.
+- [ ] backlog: investigate doll's a_watcher_derives_the_walkers_doll under load; the available log says SLOW without a failure reason.
+- [ ] backlog: world's viewer exceeded 19.8 s at 21.9 s in CI 48979337212, passed on rerun.
+- perf: tick history uses fixed sim storage and one write per step; counting scans it only on a desk query. The steady test checks zero sim and generation allocations. No game speed claim or budget change.
 
 ## Log
-- 2026-12-12 initialized
-- 2026-12-12 phase initialize → execute
-- 2026-12-12 causes named for link, world lossy and steady (A); steady (B) open
+- 2026-12-12 initialized, phase initialize → execute
+- 2026-12-12 diagnosed link, world and steady; review replaced the lifetime bound, sized all wants, isolated the hunt from the walk and bounded retry voxels.

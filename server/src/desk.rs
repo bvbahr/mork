@@ -70,6 +70,7 @@ pub struct PerceptionReply {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
+    Ticks { after: u64, through: u64 },
     Edit { at: VoxelPos, block: MorkBlockId },
     EditedState { pos: ChunkPos },
     ColumnState { column: ColumnPos },
@@ -80,6 +81,7 @@ pub(crate) enum Request {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reply {
+    Ticks(Option<u64>),
     Edit(Result<Option<EditEvent>, EditError>),
     EditedState(Option<ChunkState>),
     ColumnState(ColumnState),
@@ -143,6 +145,13 @@ impl Desk {
                 return reply;
             }
             inner = self.wait_for_change(inner);
+        }
+    }
+
+    pub(crate) fn ticks(&self, after: u64, through: u64) -> Option<u64> {
+        match self.call(Request::Ticks { after, through }) {
+            Reply::Ticks(count) => count,
+            _ => unreachable!("the sim answers a tick count with a tick count"),
         }
     }
 
@@ -278,6 +287,7 @@ mod tests {
             let mut guard = self.0.lock();
             while let Some((id, req)) = guard.requests.pop_front() {
                 let reply = match req {
+                    Request::Ticks { .. } => Reply::Ticks(None),
                     Request::Edit { .. } => Reply::Edit(Ok(None)),
                     Request::EditedState { .. } => Reply::EditedState(None),
                     Request::ColumnState { .. } => Reply::ColumnState(mork_core::world::sky::UNTOUCHED),
