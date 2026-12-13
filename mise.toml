@@ -22,6 +22,9 @@ node = "26.12.1"
 # Builds Luau's analyzer, which checks the UI mods against the types the client gives them.
 cmake = "3.31.6"
 
+# Installs clang-tidy's Python package: mise's pipx backend uses uv when it is present, so a host
+# without pipx (the measuring host) installs it too.
+uv = "0.13.1"
 # Static analysis of the client, the scripts and the CI workflow, run by `mise run check`.
 "pipx:clang-tidy" = "23.1.6"
 shellcheck = "0.11.0"
