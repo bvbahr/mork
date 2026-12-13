@@ -287,3 +287,4 @@ All 15 judged budgets held. GPU memory was unjudged in all three frame visits (B
 - 2026-12-12 close-out check at 6bd51c20: step 3 evidenced, suite-stamp judgement located; loaded series failed twice in measurement glue, no full anchor or timer run. No retry or host change.
 - 2026-12-12 resumed step 6 at d626d08a: loaded passes accounted for; previous full run located on the shelf.
 - 2026-12-12 step 6: full run at 32ca1bdb passed; anchor review and first timer run remain.
+- 2026-12-13 uv pinned in mise.toml (adb5d09a): the measuring host has no pipx, so clang-tidy's pipx install failed and the suite's measured run never started; proven by a uv-only install there
