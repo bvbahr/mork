@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -14,14 +14,14 @@ success_criteria:
 # task/power-rule
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A measured run is evidence for a budget only when the machine ran as the budgets assume, so the harness voids a run that did not start at the profile and supply the owner chose (performance, on AC).
 
 ## Scope
-In: TODO
-Out: TODO
+In: the power rule in the harness verdict beside the governor rule, with tests; amending D-V5L3RY3OGNJDL3DT; the measured anchor run at performance once the owner confirms the reference machine is switched.
+Out: switching the reference machine's profile (the owner's); changing any budget's numbers.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The stamp already records the profile and supply and refuses a change during a run (tools/harness/src/stamp.rs); the verdict records them without judging (tools/harness/src/verdict.rs). Budgets' existing evidence was taken at balanced, so the first run under the new rule becomes the comparable anchor.
 
 ### Origin
 Promoted from backlog: B-AHDLGENGYCIIONZC Refuse a measurement that started on another power profile or supply
@@ -50,3 +50,4 @@ Design and implement the power-profile (`performance`) and AC-supply gate in `to
 
 ## Log
 - 2026-12-13 initialized
+- 2026-12-13 phase initialize → execute
