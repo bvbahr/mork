@@ -123,6 +123,10 @@ impl Exchange {
             }
             slot = self.changed.wait(slot).expect("exchange");
         }
+        #[cfg(test)]
+        if let Some(now) = self.control.after_receive {
+            *self.control.now.lock().expect("test clock") = Some(now);
+        }
         Some((slot.file.take().expect("returned"), slot.success))
     }
 
@@ -224,6 +228,10 @@ impl Schedule {
         now < self.deadline()
     }
 
+    fn stop_deadline(&self, drain: Instant) -> Instant {
+        if self.retry { drain.min(self.deadline()) } else { drain }
+    }
+
     fn complete(&mut self, now: Instant, success: bool, drain: Option<Instant>) -> bool {
         if now >= drain.unwrap_or_else(|| self.deadline()) || (!success && self.retry) {
             return false;
@@ -290,10 +298,6 @@ impl<'a> Saves<'a> {
         {
             let game_ms = file.cut().game_ms;
             self.file = Some(file);
-            #[cfg(test)]
-            if let Some(now) = exchange.control.after_receive {
-                *exchange.control.now.lock().expect("test clock") = Some(now);
-            }
             let now = exchange.now();
             self.shared.stats.checkpoint_age(now.saturating_duration_since(self.schedule.confirmed));
             if !self.schedule.complete(now, success, drain) {
@@ -386,19 +390,20 @@ impl<'a> Saves<'a> {
     pub(crate) fn stop(mut self, sim: &mut Sim, tick: u64) -> bool {
         let exchange = &self.shared.saves;
         let drain = exchange.now() + WINDOW;
-        if !exchange.arm(drain) || !self.collect(Some(drain)) {
+        let outstanding = self.schedule.stop_deadline(drain);
+        if !exchange.arm(outstanding) || !self.collect(Some(outstanding)) {
             return false;
         }
         let Ok(stamp) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
             return false;
         };
-        // A final cut replacing a failed periodic attempt is still its one bounded retry.
-        let deadline = if self.schedule.retry { drain.min(self.schedule.deadline()) } else { drain };
-        if !self.capture(sim, tick, Some(stamp.as_secs()), deadline) {
+        // Collection may have resolved a retry or made the final cut the one allowed retry.
+        let deadline = self.schedule.stop_deadline(drain);
+        if !exchange.arm(deadline) || !self.capture(sim, tick, Some(stamp.as_secs()), deadline) {
             return false;
         }
         let (file, success) = exchange.receive(true).expect("drained");
-        let success = success && exchange.now() < drain;
+        let success = success && exchange.now() < deadline;
         if success {
             self.shared.stats.confirm(file.cut().game_ms);
         }

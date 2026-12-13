@@ -88,6 +88,33 @@ fn an_outstanding_success_after_play_expiry_only_counts_during_a_timely_drain() 
 }
 
 #[test]
+fn shutdown_does_not_extend_an_outstanding_or_final_retry() {
+    for outstanding in [true, false] {
+        let dir = Scratch::new("retry-drain");
+        let (file, Block { mut shared, mut sim, .. }, _) = world(&dir);
+        let start = Instant::now(); // wall: synthetic
+        let deadline = start + WINDOW;
+        let before = deadline.checked_sub(Duration::from_secs(1)).expect("before deadline");
+        let control = &mut std::sync::Arc::get_mut(&mut shared).expect("alone").saves.control;
+        control.after_receive = Some(deadline);
+        std::thread::scope(|scope| {
+            scope.spawn(|| shared.saves.write(&shared));
+            let mut saves = Saves::launch(&shared, file, start);
+            *shared.saves.control.now.lock().expect("clock") = Some(before);
+            assert!(saves.schedule.complete(before, false, None));
+            if outstanding {
+                assert!(saves.boundary(&mut sim, 1, before));
+            }
+            let stopped = saves.stop(&mut sim, 2);
+            shared.saves.close();
+            assert!(!stopped, "outstanding: {outstanding}");
+            assert_eq!(shared.saves.watch.lock().expect("watch").deadline, Some(deadline));
+            assert_eq!(shared.stats.confirmed_game_ms(), 0);
+        });
+    }
+}
+
+#[test]
 fn the_playable_block_and_repeated_worker_handoffs_stay_frozen() {
     let dir = Scratch::new("writer-space");
     // Exercise paths long enough that a per-write native conversion needs heap scratch.

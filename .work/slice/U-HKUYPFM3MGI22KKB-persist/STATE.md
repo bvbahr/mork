@@ -46,7 +46,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-Task 2 review fixes passed local gates. Lead: verify fixes independently and inspect branch CI and suite-time comparison before demo/manual and direction review. Next implementation: PLAN task 3, restoration and fault matrix. The measured workload and index still belong to tasks 4–5; this is not slice closure.
+Task 2 re-review: keep terminal failure reporting under supervision and repeat local gates. Lead: verify fixes independently and inspect branch CI and suite-time comparison before demo/manual and direction review. Next implementation: PLAN task 3, restoration and fault matrix. The measured workload and index still belong to tasks 4–5; this is not slice closure.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -67,6 +67,7 @@ Task 2 review fixes passed local gates. Lead: verify fixes independently and ins
 
 - Review: `cargo test -p mork-server --lib -- storage:: sim::restart` passed (13). `periodic_publication_and_blocked_exit` uses real serving threads in library-test children with injected scheduler samples. Late wake began no tick; an overrun at equality began one and completed no boundary. Two refused writes began and completed exactly two ticks with the diagnostic callback unable to return before stop. Each child called the binary's `Server::stop_and_report`, signalled that it returned, exited 1 and left the old cut. These are not launches of the standalone binary.
 - `a_retry_must_fit_at_both_ends_of_capture` sampled equality before and after the copy and inspected the undispatched image. `an_outstanding_success_after_play_expiry_only_counts_during_a_timely_drain` sampled receipt at 61 s: play refused, stop begun at 59 s published a final cut. These are worker/schedule tests, not elapsed-minute runs. Server all-target clippy and `mise run check` passed (20 s for check); `mise run test` passed (111 s unmeasured, 151 s with builds; 987 passed, 11 skipped); `dp check` passed. [Focused tests and gate summaries](http://10.11.1.21:8765/_/s/6w6jssmgvd).
+- Re-review: `shutdown_does_not_extend_an_outstanding_or_final_retry` staged a first failure and sampled successful worker receipt at the original deadline during stop. Both an outstanding retry and a final cut serving as the retry returned failure without advancing confirmed game time; the watch retained the original deadline. Before the fix the outstanding case returned success. All six writer tests passed after the fix.
 
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
@@ -93,3 +94,4 @@ Task 2 review fixes passed local gates. Lead: verify fixes independently and ins
 - 2026-12-13 Task 2 complete locally. The world lock survives the worker join; stop reports failure and last confirmed game time before waiting on a blocked writer. Added capture CPU, writer time, confirmed game time, bytes, failures and periodic result age to server counters.
 - 2026-12-13 Task 2 review: restored interactive play's stable server folder; temporary trial worlds are owned by the calling script's exit cleanup.
 - 2026-12-13 Task 2 review: isolated failure reporting, checked expiry across capture, separated drain from play and exercised terminal scheduling through the server's stop result. Corrected creation and restart comments.
+- 2026-12-13 Task 2 re-review: restricted the drain allowance to ordinary writes, including when a retry crosses into shutdown.
