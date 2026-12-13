@@ -78,7 +78,9 @@ two copies of it that drift apart (owner, 2026-12-08).
   project unit, and a counted merge its count, "drive: <unit> merged, CI <run id>; merge n of 3 since the review at
   <commit>", so a line missing either reads as incomplete; a merge that only fixes an overarching review's findings
   does not count toward the three and logs no count, though the next review's range still covers it; nor
-  does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11
+  does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11; such a merge also owes
+  no CI run and no size line, and its log line says "(records)" (the owner, 2026-12-13): neither reads a records-only
+  diff
 - slots (owner, 2026-12-09, the tandem sheet): one slot is the frontier, one the depth. The frontier slot takes the
   milestone's next unmet criterion whose dependencies are met, in the milestone plan's order, and builds it first as a
   tracer: a narrow increment that runs end to end and can be played. A tracer narrows scope, never quality: no
@@ -94,8 +96,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   this taught about the big picture" goes beside the milestone; then a direction review runs through pi (how far each
   milestone criterion is; what the frontier taught; what in the plan is now wrong; what backlog nothing pulls any
   more). Changes to scope, budgets, slice criteria or settled decisions go to the owner as proposals; the lead updates
-  the plan and records after the ruling. While play feedback is pending the frontier moves to the next approved,
-  independent criterion; unreceived feedback is never approval
+  the plan and records after the ruling. A tracer that changes nothing to see or play owes the note and the direction
+  review only; the demo and the manual change when there is something new to play or read (the owner, 2026-12-13).
+  While play feedback is pending the frontier moves to the next approved, independent criterion; unreceived feedback
+  is never approval
 - one sheet per pass: a pass's owner calls go on one sheet; each direction review lists every open sheet's questions
   together, keeping their ids, gates and unapplied answers
 
