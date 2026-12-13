@@ -1,14 +1,17 @@
 name: ci
 
 on:
-  # Only main is pushed here; a branch is run by dispatch.
+  # Every merge on main owes a CI verdict and a records-only commit owes none; a task branch runs
+  # only when asked (AGENTS.md, Drive).
   push:
     branches: [main]
+    paths-ignore: ['.work/**']
   workflow_dispatch:
 
-# A newer push or dispatch makes an older run of the same branch worthless.
+# Each commit on main keeps its own verdict; on a task branch, or a re-dispatch of the same main
+# commit, a newer run supersedes the older one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
