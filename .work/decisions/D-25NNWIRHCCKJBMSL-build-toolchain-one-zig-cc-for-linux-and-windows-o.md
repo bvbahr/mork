@@ -27,7 +27,7 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 
 ## Decision
 - One C toolchain, zig cc pinned through mise, builds C for Linux and Windows. A thin linker wrapper sits between rustc and zig so that Rust's link lines work.
-- System gcc is used only for ASan builds and the C static analysis (D-4SQBHPR4NLSROU5T).
+- System gcc is used only for ASan builds and the gcc `-fanalyzer` half of C static analysis (`scripts/lint-c.sh` also runs `clang-tidy` pinned through `uv`; D-4SQBHPR4NLSROU5T).
 - Each C binary links exactly one Rust static library.
 - The C header is generated from the core at build time and never committed; the build stamps it and the library with its checksum, `MORK_API_DIGEST`.
 - Linux binaries keep a deliberate glibc floor, set through the zig target and checked on the produced binaries.
@@ -46,6 +46,6 @@ The stack spike built the C client, the Rust core and the server for Linux and W
 - The windows-gnullvm Rust target matches zig's runtime model and may shrink the wrapper (B-7A4RHVOHXHVEHJ5V).
 - The wrapper strips flags by name, so it is brittle against rustc changes and response files; every Linux build and CI's Windows job link the real static library through it, so a rustc change that breaks it fails there.
 - The cargo profiles leave `panic` at unwind: the panic hook aborts before unwinding anyway, and `abort` made test builds compile every dependency twice.
-- Real Windows, not wine, is proven in CI; until then the Windows build is unproven (backlog).
+- Real Windows, not wine, is proven in CI's `windows-run` job (`.github/workflows/ci.yml`), which runs the cross-built Windows tests on a Windows runner.
 - The build host's X11 and GL development headers are listed with the other prerequisites.
 - Where build output and caches live is each host's choice. Repo files name only `MORK_BUILD`, which defaults to the checkout's ignored build folder; a host overrides it in its own user-level mise config, which, unlike a file in one checkout, reaches every worktree. A host path in a repo file breaks every other host.

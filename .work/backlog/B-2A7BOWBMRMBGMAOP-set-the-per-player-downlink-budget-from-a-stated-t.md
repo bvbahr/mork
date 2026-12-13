@@ -12,5 +12,5 @@ Perf: measure steady per-player downlink at 128/48 m for eight players. U-25AUAK
 
 Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. weak home DSL or a mobile hotspot), then a test measures the steady downlink against it and the activity tiers (D-JVZKFAZKHJMQBQBJ) or a per-tick actor cap keep it there. Amend D-CBCY4M2MH23FPM7A when set. Before mobs (B-AKJYSKDQR6PKSYQO).
 - Edit bursts are judged against it too: B-JSYFN2YQEJG2PN7A's per-column batching waits on this figure.
-- Asked on sheet /opt/coding/share/mork/drive-calls/2026-12-13-owner-calls/2026-12-13-owner-calls.ask.json (2026-12-13).
+- Asked on sheet `drive-calls/2026-12-13-owner-calls/2026-12-13-owner-calls.ask.json` on the mork shelf (2026-12-13).
 - Owner, 2026-12-13 (link-1m): the target is a 1 Mbit/s connection, half for the game: steady downlink 500 kbit/s per player, replacing the 256 placeholder of D-CBCY4M2MH23FPM7A (amend at the item's start). It also sets the pending limit on edit bursts. Uplink stays 64 (B-ZE4HUINVRC2FSWMX).

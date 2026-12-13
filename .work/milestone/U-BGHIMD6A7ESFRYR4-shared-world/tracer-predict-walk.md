@@ -1,6 +1,6 @@
 # What predict-walk's tracer taught about the big picture
 
-Slice/predict-walk's tracer (task 1 of U-Z6CGNDOIBQFD2UYB, walk before the echo) merged at 94509a84 and is on the demo server at cdd98eaa. The direction review that followed is on the shelf, http://10.11.1.21:8765/_/s/l5mpivd5iq (`predict-walk/direction-review-predict-walk-t1.md`).
+Slice/predict-walk's tracer (task 1 of U-Z6CGNDOIBQFD2UYB, walk before the echo) merged at 94509a84 and is on the demo server at cdd98eaa. The direction review that followed is on the mork shelf (`/_/s/l5mpivd5iq`, `predict-walk/direction-review-predict-walk-t1.md`).
 
 - **A tracer is proven through the shared scenario.** Prediction's two real bugs passed every module test and surfaced only when the production walk ran against a real server and replica. The first was a base exactly at the horizon treated as overtaken; the second was a chunk being replaced by itself read as not current. Hardening therefore starts from the cases that cross peers, and synthetic traces come after.
 - **A wait added to make a test pass is a bug report, not a fix.** The readiness wait hid the second bug. Finding its cause removed the wait and made the scenario stricter.

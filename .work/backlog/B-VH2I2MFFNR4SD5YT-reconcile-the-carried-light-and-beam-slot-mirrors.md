@@ -11,4 +11,4 @@ The two light paths mirror the same slots separately. carried_upload calls beams
 <!-- Optional. Write one observable outcome per line, starting each with "- ". -->
 
 ## Notes
-From U-5DSCAMANDQYKV3QI. Reconcile the slot mirrors and dependency direction, keep only the pose data needed after upload, and consolidate the third shader stringify pair. Review cone jobs sharing light counters and time, and whether a completion after putting a beam away belongs in jobs_orphaned. Night DESIGN part 4's remaining drift belongs with B-HNIR3OZ6MEFIRBP4.
+From U-5DSCAMANDQYKV3QI. Reconcile the slot mirrors and dependency direction, keep only the pose data needed after upload, and consolidate the third shader stringify pair. Review cone jobs sharing light counters and time, and whether a completion after putting a beam away belongs in jobs_orphaned.

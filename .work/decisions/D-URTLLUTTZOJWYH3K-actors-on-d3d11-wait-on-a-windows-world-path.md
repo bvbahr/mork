@@ -20,7 +20,7 @@ task/d3d11-actors (U-N5XYGGQEIQSI5ALE) is scrapped without code. Actors on Windo
 
 ## Why
 - A port of the actors alone would draw nothing: the D3D11 client turns the world off before actors are asked.
-- Widening the task to the whole world path is a scope call for the owner. That call includes whether Windows runs D3D11 at all, or GL instead.
+- Widening the task to the whole world path was a scope call for the owner, settled on 2026-12-13 (`gl-first`, B-QIIXAJKYZDVFKWZY): run sokol's OpenGL backend on Windows first and port to D3D11 only if supported machines fall short.
 
 ## Consequences
-The Windows client stays without a world until B-QIIXAJKYZDVFKWZY is decided. The windows CI job still only cross-builds.
+The Windows client stays without a world until B-QIIXAJKYZDVFKWZY lands the Windows OpenGL world path; CI's `windows-run` job runs the cross-built headless tests on real Windows.

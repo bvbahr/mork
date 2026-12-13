@@ -19,6 +19,7 @@ frame`), each on a quiet host. The footprint's drop is most likely run-to-run no
 
 ## Why it matters
 Reading, parsing and comparing one small stamp per load costs nothing the marks show, so later steps need not avoid
-the check for speed. What this does not show: Windows' load was not measured (the reference machine is Linux; a
-Windows measurement waits on B-62X67LUUJ2HQHUJN), and two samples a side do not establish how small a difference
+the check for speed. What this does not show: Windows' load was not measured (the reference machine is Linux; CI's
+headless `windows-run` tests the cross-build on Windows without measuring load timings, and Windows world drawing is
+tracked in B-QIIXAJKYZDVFKWZY), and two samples a side do not establish how small a difference
 the marks resolve, so a regression smaller than their spread (about 0.8 ms on content-load after) would not show.

@@ -35,7 +35,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - [Skelly](https://github.com/roobie/skelly) is the reference, not the source. Its pillars (content holds values and code holds mechanisms, typed moddability, zero drift, static analysis) carry over in spirit.
 - Sibling prototypes that also consume skelly-assets inform the stack: td1 (Zig + sokol), arpg2 (Nim + raylib), ahg3 (sim behind a session with snapshots), rog1 (pinned assets, determinism enforcement).
 - The founding riff material (survey reports, synthesis, protocol write-up, answered question sheets) was deleted by task/records-sweep on 2026-12-08, its unrecorded review-1 items backlogged; git keeps it.
-- Reference machine: rob1 (D-RU5OXNOXJ2EKDEIZ), named in AGENTS.md's Drive, measured on through deploy without the owner; its Radeon judges the budgets (D-CBCY4M2MH23FPM7A), and every measured run passes one gate (D-V5L3RY3OGNJDL3DT). Hundreds of actors must be smooth on it. turd1, the owner's Iris Xe laptop, is a second data point.
+- Reference machine (D-RU5OXNOXJ2EKDEIZ), named in AGENTS.md's Drive, measured on through deploy without the owner; its Radeon judges the budgets (D-CBCY4M2MH23FPM7A), and every measured run passes one gate (D-V5L3RY3OGNJDL3DT). Hundreds of actors must be smooth on it. The owner's Iris Xe laptop is a second data point.
 - The owner owns all code and assets, so the licence can change later. Commercial use is possible.
 - Build output and caches go under `MORK_BUILD`, which each host sets in its own config; no repo file names a host path.
 - Process: dev-proc for work; dert for reviews and owner questions.
@@ -448,19 +448,19 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-12 drive: suite-headroom closed: six test-threads put the counted suite at 140 s of 151 (Rust step 57 s against 68); ts-content's content tests fit
 - 2026-12-12 drive: slice/ts-content closed: content is TypeScript, Jsonnet gone; D-AMIDXHPWYNKEHYTE (supersedes D-4YGMDV6C6WHJW46H) and D-VYQSZ5MVJX4GJ46N
 - 2026-12-12 owner's call, from slice/ts-content: the failed CI check took 107 s of its 60 s budget, 74 s of it C analysis and 1 s JavaScript typechecking (both content checks 0 s), so the overrun is not TypeScript's; the 60 s budget is not raised implicitly and is the owner's to judge
-- 2026-12-12 drive: suite-headroom and ts-content merged and closed; merged main 141/151 s on deb19, CI green
+- 2026-12-12 drive: suite-headroom and ts-content merged and closed; merged main 141/151 s on the measuring host, CI green
 - 2026-12-12 drive: beam's full walk misses terrain's 7 ms share (sheet beam-share); limits' settle runs leave the actors' frame limit unsettled (sheet actors-limit); both await the owner
 - 2026-12-12 drive: owner answered five sheets; zombie-hunt (weight), beam (measure first) and limits (pump first) released; D-UHPSJ722ZYLIDYK3 amended; B-AWEQFBBJFWFMBFGA dropped (keep)
 - 2026-12-12 drive: reserved-key list merged (devtools-keys); limits' pump-spike finding under astra review; task/flake-hunt started from B-43HEZHLN7VXEVTIQ
 - 2026-12-12 drive: owner answered pump-spikes (cycles; spawn weight 23) and beam-round (two walks, amend D-YFHP and D-ZS43, walk-all, cheap remote beams, coarse shots first); zombie-hunt merged pending CI
 - 2026-12-12 drive: limits cycles gated on the owner's perf setting; beam fixes reviewed (fix first) and the coarse-look sheet raised; join-split rerun and demo zombie started
 - 2026-12-12 drive: zombie-hunt closed; d3d11-actors scrapped (D-URTLLUTTZOJWYH3K, Windows world path B-QIIXAJKYZDVFKWZY to the owner); demo server runs demo-zombie; join budget sheet raised; delegation now pi-herder astra only (owner)
-- 2026-12-12 drive: windows-ci merged and closed; flake-hunt merged (050cb5cd) after two astra reviews; owner ruled keep-48, keep-5, report-only; join-split and flake-hunt to finalize, harvest delegated; beam skip timing on rob1
+- 2026-12-12 drive: windows-ci merged and closed; flake-hunt merged (050cb5cd) after two astra reviews; owner ruled keep-48, keep-5, report-only; join-split and flake-hunt to finalize, harvest delegated; beam skip timing on the reference machine
 - 2026-12-12 drive: beam skip measured and dropped, walk-all restored; remote-clear probe leaves <0.1 ms headroom; beam gated on the owner sheet beam-many
 - 2026-12-12 drive: owner chose engineer-first for many beams (beam-round started); zombie gated on the owner's in-play look; test-shape close-out evidence started
 - 2026-12-12 drive: limits slice closed (criteria held, 17 harvested); beam bounded round found no fit, compromise sheet raised; bundle-wait and shelf-store merged and closed.
 - 2026-12-12 drive: beam accept-slower applied, limits proposal started; viewer-join started for CI's red linux gate; static-analysis started from B-6XWLL7VQ4ZOYB7SF.
-- 2026-12-12 drive: budgets-rob1 closed and merged (no budget change); viewer-join merged, main CI green; static-analysis merged after review and re-review (D-F7KKKDRXO7MCKKZR); beam encoded the owner's 24/27 ms frame-beams limits, beam-perf measuring the last two figures; started net-heap, agree-tests and text-ids (U-54IWWFAXE6ZM5XC5); B-AHDLGENGYCIIONZC gated on the owner.
+- 2026-12-12 drive: U-25AUAKLX5ZM3LGZ3 (confirmed budgets on the reference machine) closed and merged (no budget change); viewer-join merged, main CI green; static-analysis merged after review and re-review (D-F7KKKDRXO7MCKKZR); beam encoded the owner's 24/27 ms frame-beams limits, beam-perf measuring the last two figures; started net-heap, agree-tests and text-ids (U-54IWWFAXE6ZM5XC5); B-AHDLGENGYCIIONZC gated on the owner.
 - 2026-12-12 drive: merged checked-sizes and net-heap (harvest recorded on main; B-64H7VMQE23TACTO5 waits on the owner's transport call); text-ids passed re-review 4 and is finalizing; night-budget fixing its verification and stamps
 - 2026-12-12 drive: merged text-ids, worker-pool and test-shape step 6 (scenarios anchor pinned by the lead); night slice closed; test-shape awaits the owner's timer; direction review running
 - 2026-12-13 drive: direction review after night; opened slice/persist (11b, criterion 8, next in the owner's frontier order) and started its design; plan-tidy started on the review's lead findings
@@ -478,7 +478,7 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: predict-walk task 1 merged (94509a84): the player walks before the echo; own light stays at the server's pose (accept-tracer)
 - 2026-12-13 drive: demo server redeployed at cdd98eaa (persist + predicted walk), world restored; predict-walk task 2 started
 - 2026-12-13 drive: direction review applied; started predict-build design and zombie task 2; owner sheet refreshed (prediction-latency, +impaired-play)
-- 2026-12-13 drive: predict-build design merged after three Opus review rounds; slice to execute; task 1 server and wire commits go to neon
+- 2026-12-13 drive: predict-build design merged (records) after three Opus review rounds; slice to execute; task 1 server and wire commits go to neon
 - 2026-12-13 drive: owner sheet 2026-12-13 (8 calls) applied: records-only merges and invisible tracers ruled into AGENTS.md; quinn, windows, downlink released with answers; impaired demo server on :7778 (50 ms, 20 permille) beside the clean :7777
 - 2026-12-13 drive: zombie task 2 merged (6b71c473), CI 49169623769 at d1cd4de2 (earlier runs superseded); merge 1 of 3 since review 44 lapsed: review 45 (b712a76b..d1cd4de2) running, suite measured 149 of 151 s on the measuring host. uv pinned (adb5d09a, d1cd4de2) so the measuring host installs clang-tidy without pipx
 - 2026-12-13 drive: review 45 (b712a76b..d1cd4de2) done: 3 Must, 9 Should, 3 Nit; nine decisions raised to structural; record fixes going to a branch; merge 0 of 3 since the review at d1cd4de2

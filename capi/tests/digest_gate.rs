@@ -10,14 +10,16 @@ mod common;
 
 use std::ffi::{CString, c_char, c_void};
 use std::mem::MaybeUninit;
+use std::ptr::{null, null_mut, without_provenance};
 
 use mork_capi::settings::{MORK_UI_SCRIPT_BYTES, MorkSettings, MorkUiSettings};
 use mork_capi::state::{MORK_API_DIGEST, MorkConfig, MorkCore, MorkFootprint, MorkResult};
 use mork_capi::{
-    mork_core_check_digest, mork_core_footprint, mork_core_init, mork_core_load_settings, mork_core_load_ui,
-    mork_position_moved, mork_position_to,
+    mork_core_check_digest, mork_core_check_light, mork_core_footprint, mork_core_init, mork_core_load_settings,
+    mork_core_load_ui, mork_position_moved, mork_position_to,
 };
 use mork_core::actors::position::MorkPosition;
+use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample};
 
 use crate::common::{config, content_folder};
 
@@ -127,14 +129,46 @@ fn assert_running(content: &CString, config: &MorkConfig, when: &str) {
     }
 }
 
+/// `mork_core_check_light` takes a handle and header-laid-out structs, so it must enter the handle
+/// before forming references to `frame` or `samples`: a null handle with misaligned non-null
+/// pointers is refused without dereferencing either, and writes nothing to `out`.
+fn assert_check_light_enters_before_dereferencing(when: &str) {
+    let mut out = untouched::<MorkLightCheck>();
+    // SAFETY: `core` is null, so `mork_core_check_light` must refuse at `enter` without reading
+    // `frame`; `out` is valid for a write.
+    let result = unsafe {
+        mork_core_check_light(null_mut(), without_provenance::<MorkLightFrame>(1), null(), 0, out.as_mut_ptr())
+    };
+    assert_eq!(result, MorkResult::BadArgument, "check_light misaligned frame, {when}");
+    assert!(unwritten(&out), "check_light misaligned frame writes nothing, {when}");
+
+    let frame = MorkLightFrame::default();
+    let mut out = untouched::<MorkLightCheck>();
+    // SAFETY: `core` is null, so `mork_core_check_light` must refuse at `enter` without reading
+    // `samples`; `frame` is valid for a read and `out` is valid for a write.
+    let result = unsafe {
+        mork_core_check_light(
+            null_mut(),
+            &raw const frame,
+            without_provenance::<MorkLightSample>(1),
+            1,
+            out.as_mut_ptr(),
+        )
+    };
+    assert_eq!(result, MorkResult::BadArgument, "check_light misaligned samples, {when}");
+    assert!(unwritten(&out), "check_light misaligned samples writes nothing, {when}");
+}
+
 #[test]
 fn the_calls_without_a_handle_are_refused_until_the_digest_is_agreed() {
     let content = CString::new(content_folder().to_str().expect("a UTF-8 path")).expect("no NUL in a path");
     let config = config();
 
     assert_refused(&content, &config, "before any check");
+    assert_check_light_enters_before_dereferencing("before any check");
     assert_eq!(mork_core_check_digest(MORK_API_DIGEST.wrapping_add(1)), MorkResult::DigestMismatch);
     assert_refused(&content, &config, "after a check that disagreed");
+    assert_check_light_enters_before_dereferencing("after a check that disagreed");
 
     assert_eq!(mork_core_check_digest(MORK_API_DIGEST), MorkResult::Ok);
     assert_running(&content, &config, "once agreed");

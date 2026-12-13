@@ -29,7 +29,7 @@ In (the owner's proposal, 2026-12-11):
 Out:
 - tools past flight and noclip: each is a task or a backlog item of its own when someone needs it (the panel is built so that adding one is an entry and a mechanism, PLAN.md);
 - free flight without a body, for a server's admin (B-POK4PYL5G3AJ7QF2), and a third-person or chase camera (B-VQSGKBTRW4UB5PSD): flight and noclip move the player's own body and keep its first-person eye;
-- prediction of the own player's walk (slice 8): the client still shows what the server steps, flying or not;
+- prediction of the own player's walk (slice 8, in progress): this slice does not own prediction, though predicted walking (94509a84) now steps the player client-side too;
 - single-player's own server (survival-loop builds it, D-B55FU43Y54ZJ5EEM): the grant to the player who owns the server waits for it (PLAN.md, the admins task);
 - a player-facing playtest package (Windows included): the playtest flavour here is a content set a server runs and a bundle can ship;
 - moving the walking keys into content (B-VXMLRC5DXCKQLQL7): the descend key this slice adds is held as the walking keys are, and moves with them;

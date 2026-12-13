@@ -50,7 +50,7 @@ Awaiting the owner: set the reference machine's firmware profile to performance 
 ## Harvest
 - [ ] decision: update D-V5L3RY3OGNJDL3DT for the owner's locked reference power rule; the separate suite host keeps its own policy.
 - [ ] learning: correct L-AHDU7P6UGMQZ33RI: absent mains now voids a locked reference measurement, including an unrecognised USB supply.
-- perf: no game-path change. The gate judges a stamp after measurement. The full scenarios comparison is still owed.
+- [ ] perf: no game-path change. The gate judges a stamp after measurement. The full scenarios comparison is still owed.
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning

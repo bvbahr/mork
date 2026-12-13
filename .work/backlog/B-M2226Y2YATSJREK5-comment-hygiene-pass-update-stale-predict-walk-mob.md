@@ -1,0 +1,20 @@
+---
+created: 2026-12-13
+---
+
+# B-M2226Y2YATSJREK5 Comment hygiene pass: update stale predict-walk, mobs/persist and deleted-unit DESIGN/PLAN comments
+
+## Why
+Overarching review 45 (finding 7) found source and script comments that lag `predict-walk`, `mobs`/`persist`, and finalized units whose `DESIGN.md`/`PLAN.md` files were deleted at close (`PILLARS.md` zero-drift rule).
+
+## Done-when
+<!-- Optional. Write one observable outcome per line, starting each with "- ". -->
+
+## Notes
+- Predicted-walk comment drift (`94509a84`): `capi/src/remotes.rs` (lines 11-12, 55, 97, 226, 363), `capi/src/state.rs` (lines 600, 612-613, 1364-1365), `client/src/walk.h` (lines 40-42).
+- Mobs and persistence comment drift: `server/src/actors.rs` (lines 1-2), `core/src/content/server.rs` (lines 109, 248).
+- Dangling citations to deleted unit `DESIGN.md` / `PLAN.md` files (repoint to harvested `D-*` decisions):
+  - `tools/content/evaluate.mjs` (lines 2, 439), `tools/content/tests/purity.rs` (lines 2, 269), `tools/content/tests/overlay.rs` (line 2);
+  - `tools/harness/src/trial/{mod.rs:1,139,plan.rs:2,logs.rs:1,walk.rs:1,63,rung.rs:5,report.rs:1}`, `scripts/trial.sh:13`, `scripts/bundle-archive.sh:3`;
+  - `server/tests/world.rs:1085`, `server/tests/support/world.rs:609`;
+  - `core/src/content/{cache.rs:1,view.rs:346}`, `core/src/net/client.rs:333`, `core/src/world/mesh.rs:1222`, `capi/src/{actors.rs:111,161,186,279,state.rs:1060}`, `client/src/terrain.c:124`, `server/tests/{scenarios/cache.rs:1,allocation.rs:904}`.

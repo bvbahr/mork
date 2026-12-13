@@ -26,5 +26,5 @@ beside this file until the records sweep of 2026-12-08 deleted it; git keeps it.
 
 ## Risks & open questions
 Skylight, the chunk size, the build tool and the C client's discipline are settled in decision records. Still open:
-- Prediction scope beyond own movement (block placement, held items): decided by a spike and measurement.
+- Prediction scope beyond own movement: block placement is designed and in execute (`slice/predict-build`), while held items remain open.
 - Snapshot rates per actor priority: measured with hundreds of actors (horde).

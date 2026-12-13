@@ -5,7 +5,7 @@ overarching review (review-overarching-2026-12-08b.md beside shared-world: part 
 part 4 C5-C9), checked against main at 5249b9d. Read: the slice STATE, the milestone PLAN, the named decisions,
 `core/src/actors/*`, `core/src/content/{actors,habitus,assets}.rs`, `capi/src/{actors,remotes}.rs`,
 `client/src/{crowd,camera,window_main}.c`, `core/src/{protocol,movement}.rs`, `content/packs/*`,
-`tools/assets/src/content.rs`, skelly-assets at v0.16.0 (the pin), skelly's `presentation/src/render/{playerFigure,
+(plus the then-present `tools/assets/src/content.rs`, since replaced by `core/src/content/assets.rs`), skelly-assets at v0.16.0 (the pin), skelly's `presentation/src/render/{playerFigure,
 ownBodyClip}.ts` and `engine/src/core/playerLookPose.ts` (deadvox's first-person body). Code is cued by path and symbol.
 
 ## Settled and open
@@ -162,12 +162,12 @@ pitch.**
   eye is the bust's anchors, `eye_left`/`eye_right` in `things/player_bust.model.json`: [±0.036, 0.870, 0.102] in the
   bust frame, so standing 0.838 + 0.870 = **1.708 m**, 0.097 m ahead of the head joint. The core reads the midpoint of
   those anchors, seated on the head bone at rest; skelly-assets 499 asks for the eye in the rig export.
-- **Eye height: 1.708 m (owner).** It is in `content/packs/mork.body.libsonnet`, the player kind's
+- **Eye height: 1.708 m (owner).** It is in `content/packs/mork.body.ts`, the player kind's
   `habitus.eye_height`, set from 1.6 by task 2's commit that draws the player kind as the doll (`model:
   'skelly.body/player'`), together with its check. The value is the doll's, and the check holds the two together: a
   number copied from it with nothing holding them is the drift PILLARS forbids. The test set's player
-  (`content/packs/mork.test.libsonnet`) keeps 1.6: it is drawn as the shambler, and tuning the base set moves no
-  pinned test (D-4YGMDV6C6WHJW46H). What follows from the change: the camera (`camera_on_player` with
+  (`content/packs/mork.test.ts`) keeps 1.6: it is drawn as the shambler, and tuning the base set moves no
+  pinned test (D-AMIDXHPWYNKEHYTE). What follows from the change: the camera (`camera_on_player` with
   the player's habitus from the held content, `mork_core_content`), the reach measured from the eyes on both peers (`core/src/build.rs`), the full digest
   (D-2A5WZM4ZFZPHHUAU); `MorkHabitus::validate` still holds (eye under `height` 1.8, reach 5 under 8 − 1.708).
 - **The check is at load, not only a test.** The first-person anchor below needs the camera near the posed eye, so
@@ -189,7 +189,7 @@ pitch.**
   `dolls.json`'s `first_person.hides`, checked at load. The region mask (vertex region, per-row mask; two `u32`,
   GLSL 410 has no 64-bit integers; ≈51 regions per doll make a 64 cap tight) is deferred to dressing, which needs
   regions inside a bone. Hiding belongs to the eye pass, not to every pass, once slice 10's flashlight casts shadows
-  from a light at the eye, inside the head (B-ZOND2E2NNMDZ3CSW).
+  from a light at the eye, inside the head (no light casts a shadow pass yet, D-ZS43UVPNS5JBWJAV).
 - **The camera path.** The pump takes an explicit, **nullable first-person eye** (position, yaw, pitch). Only with it
   does the own row anchor and hide; without it (the camera path and its viewpoints, `place_camera` in
   `client/src/window_main.c`; the frame scenario; shots) the own row draws whole, as any actor, so shots can show the

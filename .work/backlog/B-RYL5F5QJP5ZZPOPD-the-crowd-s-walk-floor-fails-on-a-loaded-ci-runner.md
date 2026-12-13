@@ -9,3 +9,4 @@ The crowd's walk check failed once on main's CI (run 49019799994, Linux, at 26fc
 
 ## Notes
 server/tests/support/world.rs#LEAST_MEAN_WALKED_M. Find what stops a walker at 2 m under load: a late join, a wall reached sooner from a different start, or ticks the walker missed. Then judge the walk on what the sim guarantees, not on the host's timing. In the same hour, net-heap's branch CI (49021189381) had crowd at 42.4 s, over its 42.0 s target, which may be that branch's own change.
+- Overlaps with B-T3QKKNJTFWB4FWHF (reproducible walker paths and falling-walker stalls in `world::crowd`): investigate both together.

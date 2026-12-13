@@ -10,3 +10,4 @@ The harness's trial test `a_trial_reruns_a_void_rung_walks_to_its_limit_and_writ
 ## Notes
 - The fix would be to make the leftover process the test's own: a marker unique to the run (its folder or pid in the argument), or a look only under the run's subtree.
 - Where it came from: the task/poll-subtree merge (U-3WTB5CTBAC2SBPKF); like B-EMEVXT7YPIUHKKVM and B-DK4TGFGXNF4FHYD2, a fault of the loaded build host's shared state, not of the change.
+- Overlaps with B-OR5TBSTDW5PE2OA5 (same `sleep 4243` test under concurrent host load): address both when touching `tools/harness/tests/trial.rs`.

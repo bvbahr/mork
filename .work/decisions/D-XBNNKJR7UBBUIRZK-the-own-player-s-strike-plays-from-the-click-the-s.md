@@ -20,4 +20,4 @@ The own actor's strike starts at the click: sending the input hands the build to
 A strike that lags the click by the round trip reads as input lag, and the strike is presentation, not sim (D-276Z5EFVMZJ73CIW), so playing it early changes nothing the server decides.
 
 ## Consequences
-A build the server refuses still swings on the own screen. Whether a refusal should cut or mark the swing is open.
+A build the server denies, refuses or drops starts swinging at the click and is cut short once the server's word arrives, fading out over the action layer's fade.

@@ -55,7 +55,7 @@ export default {
     redraw_ms: 250,
     profile_shown_ms: 5000,
   },
-  // On until BETA; the server still grants each mechanism or not (server.json's devtools.grant).
+  // On until BETA; the server still grants each mechanism or not (server.ts's devtools.grant).
   devtools: {
     enabled: true,
     tools: [

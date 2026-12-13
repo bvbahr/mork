@@ -14,7 +14,7 @@ refs:
 # D-ZS43UVPNS5JBWJAV Terrain is drawn from paged shared GPU storage in one draw, camera-relative, with every beam occluded by a walk
 
 ## Context
-The chunk-light spike drew a streamed 16³ world with sky and block light on an RTX 3080 Ti, turd1's Iris Xe and rob1's Radeon HD 8890M, all headless.
+The chunk-light spike drew a streamed 16³ world with sky and block light on an RTX 3080 Ti, the owner's Iris Xe laptop and the reference machine's Radeon HD 8890M, all headless.
 
 ## Decision
 - Chunk meshes live in fixed-size pages of one shared GPU buffer; the visible pages are drawn in one draw call (of each, the runs that may face the eye, D-ZNEPML7YU2PGJMU4).
@@ -24,8 +24,8 @@ The chunk-light spike drew a streamed 16³ world with sky and block light on an 
 ## Why
 - Draw calls and buffer binds cost CPU on every driver, and the old GPUs we must run on are the ones that pay most; paging keeps uploads small and the draw count flat however many chunks load.
 - Camera-relative positions keep f32 exact in a horizontally unbounded world.
-- A shadow pass costs a second draw of the visible world (1.1 ms on rob1, measured for the whole view). The walk is the sim's own (the cone's voxel walk), so a beam never lights through a wall the sim sees, coarse terrain included, where a shadow map of the coarse meshes would shadow more than the voxels do. Amended 2026-12-12 on the owner's answer (beam-occlusion = walk-all) from "one shadow-casting flashlight, two draws". It is no budget exception: the walk's cost is still held to the terrain share, and the many-beam case that misses it is open (task/beam).
+- A shadow pass costs a second draw of the visible world (1.1 ms on the reference machine, measured for the whole view). The walk is the sim's own (the cone's voxel walk), so a beam never lights through a wall the sim sees, coarse terrain included, where a shadow map of the coarse meshes would shadow more than the voxels do. Ordinary scenes and the own beam stay held to the terrain share; the many-beam `frame-beams` round carries the owner's scoped exception in D-CBCY4M2MH23FPM7A (`tools/harness/trials.json`).
 
 ## Consequences
 - The page pool is freed by unloading (D-KFVSEX4SLQPSYIIH) and its size derived from the view distance (D-ZNEPML7YU2PGJMU4); a mesh that finds no free page is counted, and made again once pages are given back (`wake_out_of_pages`).
-- On rob1's Radeon the spike's view distance drew about 1.2M quad slots at 28.9 ms, 9.5 ms once culled (L-GD2FKL5WRNUN7H5R; the spike's own 6.4 ms took another GPU), so distant terrain needed reducing before a 60 Hz budget held there; coarse far meshes and runs that face away do it (D-ZNEPML7YU2PGJMU4).
+- On the reference machine's Radeon the spike's view distance drew about 1.2M quad slots at 28.9 ms, 9.5 ms once culled (L-GD2FKL5WRNUN7H5R; the spike's own 6.4 ms took another GPU), so distant terrain needed reducing before a 60 Hz budget held there; coarse far meshes and runs that face away do it (D-ZNEPML7YU2PGJMU4).

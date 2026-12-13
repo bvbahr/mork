@@ -1536,11 +1536,15 @@ pub unsafe extern "C" fn mork_core_check_light(
     if frame.is_null() || out.is_null() || (samples.is_null() && count > 0) {
         return MorkResult::BadArgument;
     }
-    // SAFETY: the caller guarantees `frame` is valid for a read and `samples` for `count`.
-    let (frame, samples) =
-        unsafe { (&*frame, if count == 0 { &[][..] } else { std::slice::from_raw_parts(samples, count as usize) }) };
-    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
-    unsafe { enter(core, |api| deliver(out, api.check_light(frame, samples))) }
+    // SAFETY: the caller guarantees the handle, `frame` valid for a read, `samples` valid for
+    // `count` reads, and `out` valid for a write. `frame` and `samples` are read only once the
+    // handle is checked (the checklist above).
+    unsafe {
+        enter(core, |api| {
+            let samples = if count == 0 { &[][..] } else { std::slice::from_raw_parts(samples, count as usize) };
+            deliver(out, api.check_light(&*frame, samples))
+        })
+    }
 }
 
 /// Counts `nanos` for the timing whose `MorkTiming` code is `timing`. Only the client's own timings

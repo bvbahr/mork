@@ -5,7 +5,7 @@ deepens it. Every slice adds headless scenario tests against the server for what
 against the budgets once task 2 sets them. Brackets name the milestone criteria a slice proves (1 shared world
 streamed, 2 block actions, 3 predicted movement and feel, 4 handshake, 5 composed zombie, 6 zombie perceives
 and chases, 7 night and glowstick, 8 save identity, 9 character across reconnect, 10 scenario tests and frame
-budget on rob1, 11 content holds the values).
+budget on the reference machine, 11 content holds the values).
 
 **Frontier order** (owner, 2026-12-09, the tandem sheet): the remaining slices are taken as 10 night, 12 zombie,
 11b persist, then 8 predict-walk and 9 predict-build, then 13 playable; wave and number below are names, not the
@@ -18,7 +18,7 @@ unchanged and closes it. The glowstick needs 5a and 5b, not 5c.
 A spike, answered by D-AHGQ7ATNXARUGNTS. Chunk and mesh output lands in client-owned slots from the core's
 workers, with per-slot state, variable-size output and cancellation on disconnect. It runs first because
 streaming and meshing in slices 3 and 4 are built on its answer.
-Done when: the pattern is recorded as a decision, with its costs on rob1.
+Done when: the pattern is recorded as a decision, with its costs on the reference machine.
 
 ### 1. foundation — the repo the game grows in
 A Cargo workspace for the core and the server, the C client and the generated header,
@@ -32,16 +32,16 @@ drives a scripted client against a real server, also under loss.
 Done when: CI is green on a clean clone; the scenario test runs in the suite; `mise run check` stays in budget.
 
 ### 2. budgets — decision task
-The owner settles what frame rob1 must hold; the budgets are recorded as a decision:
+The owner settles what frame the reference machine must hold; the budgets are recorded as a decision:
 client frame (CPU, GPU), server tick, memory per process and session, bandwidth per player, startup and join.
 Each names how it is measured, with slice 1's counters.
-Done when: the decision is recorded and the founding spikes' rob1 numbers are placed against it.
+Done when: the decision is recorded and the founding spikes' numbers on the reference machine are placed against it.
 
 ### 3. composer — actors posed in the real core [5]
 The composer moves from spike to core, held to the skelly-assets fixtures (D-BRIC4XEFD4VCJ7SO), with the
 allocation reconcile and the skelly pin. Clients draw posed
 humanoids. Starts once slice 1 lands; independent of the world.
-Done when: conformance holds in CI; a client draws composed humanoids within budget on rob1.
+Done when: conformance holds in CI; a client draws composed humanoids within budget on the reference machine.
 
 ## Wave B — the first playable
 
@@ -55,8 +55,9 @@ Done when: scripted clients agree on every chunk hash after edits, also under lo
 The owner split slices 5, 6 and 11 so each part is judged and budgeted on its own (2026-12-04).
 
 ### 5a. handshake — identity and version before play [4] (parallel with 4)
-The server announces build id, protocol digest, worldgen version, both content identities (D-2SMYAVH65PNJUJ37)
-and list of asset packs on join; a join with skew is declined with a message. Decline reasons
+The server announces build id, protocol digest, worldgen version and both content identities (D-2SMYAVH65PNJUJ37)
+on join; protocol or worldgen skew declines the join with a message (differing content is fetched in 5c, where a
+missing installed asset pack declines during the content stage). Decline reasons
 reach the player through the view. The announcement lands first, so the world drops its stub.
 Done when: scenario tests cover match, each skew and decline with reasons.
 
@@ -80,12 +81,12 @@ holding none of them: their contents are identified by the archives' digests.
 Done when: scenario tests cover refetch and refusal; every peer-shared file lives in the content block and feeds the
 identity through one load; reordering the asset packs changes no identity.
 
-### 6a. terrain — streamed terrain drawn on rob1 [1] (after 4)
+### 6a. terrain — streamed terrain drawn on the reference machine [1] (after 4)
 Clients draw the streamed terrain (D-ZS43UVPNS5JBWJAV), lit and meshed per chunk on workers from its resident
 neighbours (D-F63WDL4UOI764WSK), skylight from the seed's column tops, block light from content keyed by today's
 block names until 5b takes them over. The world draws to a 720p target. Split from one slice when its reading
 showed the light data, interest and full view each depend on work not yet done.
-Done when: the wanted volume is drawn, no main-thread system passes 3 ms while chunks arrive, and rob1 reports
+Done when: the wanted volume is drawn, no main-thread system passes 3 ms while chunks arrive, and the reference machine reports
 terrain's GPU time from the viewpoints the scenario suite flies.
 
 ### 6a2. interest — the view follows the camera (after 6a and reshape)
@@ -111,12 +112,12 @@ Done when: the owner and a second player walk and dig together on the LAN. This 
 
 ## Wave C — deepen what is playable
 
-### 7. fit — the whole view distance fits rob1 (after 6a and 6a2)
+### 7. fit — the whole view distance fits the reference machine (after 6a and 6a2)
 The view reaches 128 m horizontally and 48 m vertically (D-CBCY4M2MH23FPM7A): coarse far meshes without cracks,
 runs of a page drawn only when a face may point at the eye (D-ZNEPML7YU2PGJMU4), and slots and mesh pages derived
 from the view. At full detail the view is about three times the spike's measured 6.4 ms, so this slice is where
 terrain meets 7 ms.
-Done when: the whole view distance holds the terrain budget on rob1 from the viewpoints the scenario suite flies.
+Done when: the whole view distance holds the terrain budget on the reference machine from the viewpoints the scenario suite flies.
 
 ### ui. ui-host — the script UI host and its first screen (after 5a)
 The Luau host (D-XWZZ4ZLC54CTEBWR) enters the real client with one screen: connect, decline and the trust

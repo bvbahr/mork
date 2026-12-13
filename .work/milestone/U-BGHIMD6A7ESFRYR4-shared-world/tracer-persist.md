@@ -1,6 +1,6 @@
 # What persist's tracer taught about the big picture
 
-Slice/persist's tracer (storage and playable, tasks 1–2 of U-HKUYPFM3MGI22KKB) merged at 7697d78e and is on the demo server at ccc26dd1. The direction review that followed is `/opt/coding/share/mork/agent-herder/mork.direction-review-persist.01M9R133RXC32MP89RSW7D5AXM.6.md`.
+Slice/persist's tracer (storage and playable, tasks 1–2 of U-HKUYPFM3MGI22KKB) merged at 7697d78e and is on the demo server at ccc26dd1. The direction review that followed is on the mork shelf (`agent-herder/mork.direction-review-persist.01M9R133RXC32MP89RSW7D5AXM.6.md`).
 
 - **A world's identity is its history, not only its seed.** A matching generated seed no longer says two worlds are the same: edits, characters, surviving mobs and time make the world. Everything that restores later (prediction's rejoin, horde's offline mobs) starts from the saved state, never from regeneration.
 - **Creation and restoration are different moments.** Content mobs are placed when a world is created and never again, so a restart keeps what players changed. Defaults that are re-applied on every start would quietly undo play.

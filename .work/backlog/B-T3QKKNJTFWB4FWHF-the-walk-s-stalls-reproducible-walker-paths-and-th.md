@@ -9,3 +9,4 @@ created: 2026-12-11
 
 ## Notes
 - D-4CXQJOFPTWSCCYRH:24 says eight diverging walkers on the reference machine "were stalled on none of 2400 walking ticks", a past measurement these stalls stand beside; whoever fixes the cause corrects or confirms that sentence. Overarching review 36, finding 8.
+- Overlaps with B-RYL5F5QJP5ZZPOPD (`world::crowd` 2 m walker stall under load): investigate both together when fixing walker reproducibility in `server/tests/support/world.rs`.

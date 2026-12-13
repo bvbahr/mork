@@ -15,5 +15,4 @@ set has posted its result. The evaluator therefore ends each Worker itself once 
 waiting for it to exit.
 
 ## Why it matters
-Content is mod-authored code: the evaluator cannot rely on a set leaving nothing behind. Waiting for Workers to exit
-would hang the content build on such a set. It stops being true only if sets ran somewhere other than Workers.
+Authored content sets and test fixtures run as TypeScript in Node Workers at build time (simulation mods themselves are JSON data, never executable code, D-KLDRXVXUNT5YLWRL). Terminating each Worker once its result arrives is a build-time slip guard so a stray timer in an authored set or fixture cannot hang the content build. It stops being true only if sets ran somewhere other than Workers.

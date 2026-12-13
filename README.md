@@ -5,25 +5,25 @@ them (`PILLARS.md` says why, `AGENTS.md` how the work runs).
 
 ## Playing on a server
 
-A client joins a server whose protocol, worldgen version and content agree with its own; the commit is announced but
-not compared (`core/src/announcement.rs#disagreement`). A join that disagrees is declined, saying what differed, and a
-client whose handshake layout differs cannot connect at all (`core/src/protocol.rs#ALPN`). Building the client from the
-commit the server names is the simplest way to agree.
+A client joins a server whose protocol and worldgen version agree with its own; the commit is announced but
+not compared, and differing content is fetched into the client's cache rather than compared on join
+(`core/src/announcement.rs#disagreement`). A join that disagrees on protocol or worldgen, or lacks an installed asset
+pack, is declined, saying what differed, and a client whose handshake layout differs cannot connect at all
+(`core/src/protocol.rs#ALPN`). Building the client from the commit the server names is the simplest way to agree.
 
 ```sh
 git clone git@github.com:bvbahr/mork.git && cd mork     # or: git fetch
 git checkout <the server's commit>
 mise install && mise run setup      # lists any system packages to install
-mise run build                      # the content sets, then the release: core, server, both clients
+mise run build                      # the content sets, the pinned assets, then the release: core, server, both clients
 O=$(mise exec -- sh -c 'echo $MORK_OUT')
-cargo run --release -p mork-assets -- unpack "$O/content/base" "$O/assets"
 "$O/linux/client-window" --assets "$O/assets" --content "$O/content/base" --player <a folder of your own> <host:port>
 ```
 
 The client's flags and their defaults are in its usage line (`client/src/launch.c`).
 
 - **The server's key.** On the first join you are asked to trust the server's key, which is then pinned in the
-  `--player` folder. A server whose key changed is declined and leads to Known servers, where you can forget it; the
+  `--player` folder. A server whose key changed is untrusted and leads to Known server, where you can forget it; the
   next join asks again.
 - **Keeping a saved world.** Reuse your `--player` folder to return to your saved character (where you stood, your
   kit and what you held), if the server still has it: that folder holds your player key, and an empty folder creates

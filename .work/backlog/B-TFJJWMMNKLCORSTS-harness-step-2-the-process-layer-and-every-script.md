@@ -9,6 +9,6 @@ task/harness-language's step 1 moved the measurement law into tools/harness. Its
 
 ## Notes
 - Its own unit, after step 1 (merged). Read task/harness-language's DESIGN.md first (`dev-proc dig U-TVC5SXMRLGBEEUFG`): Approach, Migration, and the records to repoint under "Records the lead edits", Step 2.
-- Absorbs B-MAD5VM4UTP2MHXDP (one helper starts a server), met by construction.
+- Absorbs B-MAD5VM4UTP2MHXDP: one helper starts a server (met by construction), plus two non-supervision requirements to carry over when moving `client-test`: (1) session-lifecycle scenarios run on `test` (or a `test` overlay, keeping `base` only where a scenario checks the base world and saying why, D-AMIDXHPWYNKEHYTE), and (2) scenario process deadlines come from content or suite limits rather than hardcoded `60` s.
 - The starts return their failure to the gate since task/gate-startup (D-V5L3RY3OGNJDL3DT's Consequences); step 2 keeps that contract.
 - The scenarios are harness subcommands, not nextest tests.

@@ -83,13 +83,13 @@ A wait added to make a test pass is a bug report, not a fix.
   (`scenarios::walk::a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_the_server_says`)
   gains a second client on the same impaired server and a building phase: both break and place,
   a pillar jump (jump and place under oneself, own box and chain), one contested voxel, and settle to
-  the server's chunks with no entry or shown slot left (its servers.txt reason updated: still one
-  server per preset). Also: placement reset with applied entries in flight, fence and fallback with
+  the server's chunks with no entry or shown slot left (its servers.txt reason updated: one
+  impaired server). Also: placement reset with applied entries in flight, fence and fallback with
   entries, a gap under an entry, a remote and a mob near a placed voxel (crowded rule), a full frame,
   another player's edit into a predicted chunk. Footprint and wire ceiling rechecked in the records.
   Done when: those pass on Linux and Windows CI, worst-case overlay and remesh work is bounded and
   recorded, no unbounded path.
-  Measured: both impairment presets, `MorkBuildCounts` per run.
+  Measured: `rtt-100`, `MorkBuildCounts` per run.
 
 - [ ] **4. Measure and play.**
   Run DESIGN's measured acceptance on the reference machine from one commit, `rtt-100`, two

@@ -301,19 +301,37 @@ impl ControlsContent {
         key_code(&self.devtools_key).expect("the content check named only keys")
     }
 
+    /// Every global control key that stays live alongside the devtools panel, by its content field
+    /// name and key name: one source for `validate_keys` and `DevtoolsContent::validate`
+    /// (D-UHPSJ722ZYLIDYK3). Destructuring without `..` forces any new `ControlsContent` field to
+    /// be weighed here.
+    fn global_keys(&self) -> [(&'static str, &str); 3] {
+        let Self {
+            debug_text_key,
+            profile_key,
+            devtools_key,
+            full_turn_ms: _,
+            place_block: _,
+            kit_slot_keys: _,
+            mouse: _,
+        } = self;
+        [
+            ("controls.debug_text_key", debug_text_key.as_str()),
+            ("controls.profile_key", profile_key.as_str()),
+            ("controls.devtools_key", devtools_key.as_str()),
+        ]
+    }
+
     /// Every key is a key, none of these controls shares one and none is one the client holds for the
     /// walk or the pointer (`HELD_KEYS`): no two bindings that can act at the same time share a key
     /// (D-UHPSJ722ZYLIDYK3). A devtools tool's key is the exception, judged by `DevtoolsContent`.
     fn validate_keys(&self) -> Result<(), String> {
         let keys = &self.kit_slot_keys;
         between("the keys of controls.kit_slot_keys", keys.len(), 0, MAX_KIT_SLOTS)?;
-        let slots = keys.iter().enumerate().map(|(slot, name)| (format!("controls.kit_slot_keys[{slot}]"), name));
-        let controls = [
-            ("controls.debug_text_key".to_owned(), &self.debug_text_key),
-            ("controls.profile_key".to_owned(), &self.profile_key),
-            ("controls.devtools_key".to_owned(), &self.devtools_key),
-        ];
-        let named: Vec<(String, &String)> = slots.chain(controls).collect();
+        let slots =
+            keys.iter().enumerate().map(|(slot, name)| (format!("controls.kit_slot_keys[{slot}]"), name.as_str()));
+        let controls = self.global_keys().into_iter().map(|(control, name)| (control.to_owned(), name));
+        let named: Vec<(String, &str)> = slots.chain(controls).collect();
         for (at, (control, name)) in named.iter().enumerate() {
             let Some(code) = key_code(name) else {
                 return Err(format!("{control} {name:?} is no key: a key is {KEY_NAMES}"));
@@ -578,12 +596,12 @@ impl DevtoolsContent {
         // panel, or another tool has them, so a tool bound to one would never be reached or would
         // fight it. Play's keys (the walk, the kit) are not reserved: a tool's key is live only while
         // the open panel takes the press.
-        let mut reserved = vec![
-            ("controls.devtools_key's".to_owned(), controls.devtools_key.as_str()),
-            ("controls.debug_text_key's".to_owned(), controls.debug_text_key.as_str()),
-            ("controls.profile_key's".to_owned(), controls.profile_key.as_str()),
-            (MorkHeldKey::Escape.holder().to_owned(), ESCAPE),
-        ];
+        let mut reserved: Vec<(String, &str)> = controls
+            .global_keys()
+            .into_iter()
+            .map(|(control, name)| (format!("{control}'s"), name))
+            .chain([(MorkHeldKey::Escape.holder().to_owned(), ESCAPE)])
+            .collect();
         for (at, tool) in self.tools.iter().enumerate() {
             let id = &tool.id;
             let id_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
@@ -1002,6 +1020,50 @@ mod tests {
             listed(vec![tool("a", "F"), tool("b", "F")]),
             Err("devtools.tools[1].key \"F\" is devtools.tools[0]'s already".into())
         );
+    }
+
+    #[test]
+    fn every_global_control_key_is_held_by_both_controls_and_devtools() {
+        let base_dir = base();
+        let base = ClientContent::load(&base_dir).expect("the base client content loads");
+        let raw: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(base_dir.join(ClientContent::FILE)).expect("base client.json reads"),
+        )
+        .expect("base client.json parses");
+        let controls_obj = raw["controls"].as_object().expect("controls is an object");
+        let mut json_keys: Vec<(String, String)> = controls_obj
+            .iter()
+            .filter(|(field, _)| field.ends_with("_key"))
+            .map(|(field, value)| (format!("controls.{field}"), value.as_str().expect("a key string").to_owned()))
+            .collect();
+        json_keys.sort();
+        let mut helper_keys: Vec<(String, String)> =
+            base.controls.global_keys().into_iter().map(|(field, key)| (field.to_owned(), key.to_owned())).collect();
+        helper_keys.sort();
+        assert_eq!(helper_keys, json_keys, "ControlsContent::global_keys names every *_key field of controls");
+
+        for (field, key) in &helper_keys {
+            // ControlsContent::validate_keys rejects any kit slot sharing a global control key.
+            let controls = ControlsContent { kit_slot_keys: vec![key.clone()], ..base.controls.clone() };
+            assert_eq!(
+                controls.validate_keys(),
+                Err(format!("{field} {key:?} is controls.kit_slot_keys[0]'s already")),
+                "validate_keys checks {field}"
+            );
+            // DevtoolsContent::validate reserves every global control key against tools.
+            let tool = DevtoolContent {
+                id: "probe".into(),
+                words: "test:probe".into(),
+                key: key.clone(),
+                mechanism: DevtoolMechanism::Fly,
+            };
+            let devtools = DevtoolsContent { tools: vec![tool], ..base.devtools.clone() };
+            assert_eq!(
+                devtools.validate(&base.controls),
+                Err(format!("devtools.tools[0].key {key:?} is {field}'s already")),
+                "DevtoolsContent::validate reserves {field}"
+            );
+        }
     }
 
     #[test]
