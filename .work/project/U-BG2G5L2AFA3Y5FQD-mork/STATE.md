@@ -479,3 +479,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: demo server redeployed at cdd98eaa (persist + predicted walk), world restored; predict-walk task 2 started
 - 2026-12-13 drive: direction review applied; started predict-build design and zombie task 2; owner sheet refreshed (prediction-latency, +impaired-play)
 - 2026-12-13 drive: predict-build design merged after three Opus review rounds; slice to execute; task 1 server and wire commits go to neon
+- 2026-12-13 drive: owner sheet 2026-12-13 (8 calls) applied: records-only merges and invisible tracers ruled into AGENTS.md; quinn, windows, downlink released with answers; impaired demo server on :7778 (50 ms, 20 permille) beside the clean :7777
