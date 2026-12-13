@@ -22,6 +22,7 @@ pub mod net;
 pub mod pages;
 pub mod panic_hook;
 pub mod protocol;
+pub mod publication;
 pub mod replica;
 pub mod ring;
 pub mod session;

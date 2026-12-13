@@ -1,0 +1,224 @@
+//! A locked world and its one reusable checkpoint. The store stays with the sim; only this
+//! object goes to the writer. A failed open gives the caller no handle with which to publish.
+
+use mork_core::publication::Publication;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::path::Path;
+
+use crate::characters::SavedCharacters;
+use mork_core::content::{ServerConfig, SharedContent};
+use mork_core::identity::MorkContentIdentity;
+use mork_core::movement::ActorState;
+use mork_core::world::store::{ChunkStore, SavedChunk};
+
+mod codec;
+#[cfg(test)]
+pub(crate) mod tests;
+pub(crate) mod writer;
+
+#[derive(Clone, Copy)]
+pub struct Seeds {
+    pub terrain: u64,
+    pub secret: u64,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub game_ms: u64,
+    /// Unix seconds at clean stop, never added to game time.
+    pub stopped_at: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    chunks: u32,
+    characters: usize,
+    slots: usize,
+    mobs: usize,
+}
+
+impl Room {
+    pub(crate) fn new(content: &ServerConfig, slots: usize) -> Self {
+        Self {
+            chunks: content.world.max_edited_chunks,
+            characters: content.capacity.characters as usize,
+            slots,
+            mobs: content.capacity.mob_room(),
+        }
+    }
+
+    pub(crate) fn bytes(self) -> usize {
+        self.chunks as usize * SavedChunk::BYTES
+            + SavedCharacters::bytes(self.characters, self.slots)
+            + self.mobs * size_of::<SavedMob>()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SavedMob {
+    pub(crate) kind: u8,
+    pub(crate) state: ActorState,
+}
+
+pub(crate) struct Image {
+    pub(crate) characters: SavedCharacters,
+    pub(crate) mobs: Vec<SavedMob>,
+    structural: u64,
+    seeds: Seeds,
+    cut: Cut,
+    chunks: Box<[SavedChunk]>,
+    used: usize,
+}
+
+impl Image {
+    pub(crate) fn edited(&self) -> &[SavedChunk] {
+        &self.chunks[..self.used]
+    }
+
+    fn new(structural: u64, seeds: Seeds, room: Room) -> Self {
+        Self {
+            characters: SavedCharacters::new(room.characters, room.slots),
+            mobs: Vec::with_capacity(room.mobs),
+            structural,
+            seeds,
+            cut: Cut::default(),
+            chunks: (0..room.chunks).map(|_| SavedChunk::empty()).collect(),
+            used: 0,
+        }
+    }
+}
+
+struct WorldLock(File);
+
+impl Drop for WorldLock {
+    fn drop(&mut self) {
+        // Close alone can leave a concurrent fork holding the lock until exec, even with
+        // close-on-exec. Release explicitly so an immediate reopen need not race that child.
+        let _ = self.0.unlock();
+    }
+}
+
+pub struct WorldFile {
+    _lock: WorldLock,
+    #[cfg(unix)]
+    directory: File,
+    committed: Box<Path>,
+    publication: Publication,
+    pub(crate) image: Image,
+    pub(crate) created: bool,
+    #[cfg(test)]
+    pub(crate) at: fn(&str),
+}
+
+impl WorldFile {
+    /// Only absence calls `create`. The returned store and image must stay paired: unchanged
+    /// slots are already present in both and will not be copied at the next cut.
+    pub fn open(
+        folder: &Path,
+        shared: &SharedContent,
+        room: Room,
+        create: impl FnOnce() -> Seeds,
+    ) -> io::Result<(Self, ChunkStore)> {
+        Self::open_with(folder, shared, room, create, |path| File::open(path))
+    }
+
+    fn open_with(
+        folder: &Path,
+        shared: &SharedContent,
+        room: Room,
+        create: impl FnOnce() -> Seeds,
+        reader: impl FnOnce(&Path) -> io::Result<File>,
+    ) -> io::Result<(Self, ChunkStore)> {
+        // Resolve once, including the verbatim prefix for long Windows paths.
+        let folder = fs::canonicalize(folder)?;
+        let lock =
+            OpenOptions::new().read(true).write(true).create(true).truncate(false).open(folder.join("world.lock"))?;
+        lock.try_lock().map_err(|error| {
+            let error = io::Error::from(error);
+            io::Error::new(
+                error.kind(),
+                format!("Cannot lock {}. Stop any other world owner first: {error}", folder.display()),
+            )
+        })?;
+        let lock = WorldLock(lock);
+        let committed = folder.join("world.save");
+        let structural = MorkContentIdentity::of(shared).structural;
+        let created;
+        let (image, store) = match fs::symlink_metadata(&committed) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                created = true;
+                let seeds = create();
+                let store =
+                    ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, room.chunks as usize);
+                (Image::new(structural, seeds, room), store)
+            }
+            Err(error) => return Err(error),
+            Ok(metadata) => {
+                created = false;
+                if !metadata.is_file() {
+                    return Err(io::Error::other(format!("{} is not a regular save file", committed.display())));
+                }
+                reader(&committed).and_then(|file| codec::read(file, shared, structural, room)).map_err(|error| {
+                    let error = if error.kind() == ErrorKind::UnexpectedEof {
+                        io::Error::new(ErrorKind::InvalidData, "truncated world save")
+                    } else {
+                        error
+                    };
+                    io::Error::new(error.kind(), format!("Cannot load {}: {error}", committed.display()))
+                })?
+            }
+        };
+        let world = Self {
+            _lock: lock,
+            created,
+            #[cfg(unix)]
+            directory: File::open(&folder)?,
+            publication: Publication::new(&folder.join("world.tmp"), &committed)?,
+            committed: committed.into_boxed_path(),
+            image,
+            #[cfg(test)]
+            at: |_| {},
+        };
+        Ok((world, store))
+    }
+
+    pub(crate) fn take_log_path(&mut self) -> Box<Path> {
+        std::mem::replace(&mut self.committed, Box::from(Path::new("")))
+    }
+
+    pub(crate) fn path_bytes(&self) -> usize {
+        self.committed.as_os_str().len() + self.publication.bytes()
+    }
+
+    pub fn seeds(&self) -> Seeds {
+        self.image.seeds
+    }
+
+    pub fn cut(&self) -> Cut {
+        self.image.cut
+    }
+
+    /// Sim boundary only. No disk access, encoding or allocation.
+    pub fn capture(&mut self, store: &mut ChunkStore, cut: Cut) {
+        self.image.used = store.capture(&mut self.image.chunks);
+        self.image.cut = cut;
+    }
+
+    /// Writer only. A directory sync failure is a failure even though the name has changed.
+    pub fn publish(&mut self) -> io::Result<u64> {
+        let mut file = self.publication.create_draft()?;
+        let bytes = codec::write(&mut file, &self.image, || {
+            #[cfg(test)]
+            (self.at)("partial");
+        })?;
+        file.sync_all()?;
+        drop(file);
+        self.publication.replace()?;
+        #[cfg(test)]
+        (self.at)("replaced");
+        #[cfg(unix)]
+        self.directory.sync_all()?;
+        Ok(bytes)
+    }
+}

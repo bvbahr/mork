@@ -40,7 +40,7 @@ server_log=$run_dir/window-play-server.log
 server_start "$server_log" 150 base 2
 log=""
 client_pid=""
-trap 'kill "$server_pid" 2> /dev/null || true; [ -z "$client_pid" ] || pkill -P "$client_pid" 2> /dev/null || true' EXIT
+trap 'on_exit; [ -z "$client_pid" ] || pkill -P "$client_pid" 2> /dev/null || true' EXIT
 fail() {
     echo "FAIL: $1:" >&2
     cat "$log" >&2

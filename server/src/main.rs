@@ -3,9 +3,10 @@
 //! `mork-server [--content DIR] [--data DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
 //!  [--link-loss-permille N] [--link-seed N] [--secret-seed N]`
 //!
-//! The secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED` gives it.
+//! At creation the secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED`
+//! gives it. On restart both seeds come from the saved world.
 //!
-//! The data folder holds what the server keeps across its runs: its key, made on the first run,
+//! The data folder holds the saved world and the server's key, made on the first run,
 //! which players pin the server by (D-PGXHPDFUMPM7NPDX), so it must outlive every restart.
 //!
 //! Prints what it is (its key, build, content and block) as it starts, `listening ADDR` once it
@@ -100,9 +101,10 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
 }
 
 /// The server's key from its data folder, made there on the first run.
-fn server_key(args: &[String]) -> Result<Credential, String> {
+fn server_key(args: &[String]) -> Result<(Credential, PathBuf), String> {
     let data = option::<PathBuf>(args, "--data")?.unwrap_or_else(|| PathBuf::from(DEFAULT_DATA));
-    Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())
+    let key = Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())?;
+    Ok((key, data))
 }
 
 /// The secret seed the environment names, for a server started where arguments are visible to others.
@@ -128,7 +130,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let key = match server_key(&args) {
+    let (key, data) = match server_key(&args) {
         Ok(key) => key,
         Err(why) => {
             eprintln!("mork-server: {why}");
@@ -144,7 +146,7 @@ fn main() -> ExitCode {
         shared.payload().len()
     );
     println!("block {} bytes", mork_server::block_bytes(&options.content, &options.spawn_kit, shared.payload().len()));
-    let server = match Server::start(options, shared.payload(), &mob_spawns, &key) {
+    let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("mork-server: cannot start on {}: {error}", options.listen);
@@ -157,8 +159,7 @@ fn main() -> ExitCode {
     }
     server.stop_on_ctrl_c();
     server.wait();
-    println!("{}", server.stop());
-    ExitCode::SUCCESS
+    server.stop_and_report()
 }
 
 #[cfg(test)]

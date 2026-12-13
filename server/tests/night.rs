@@ -29,9 +29,10 @@ use mork_core::world::day::{Day, LEVEL_THOUSANDTHS, MS_PER_DAY};
 use mork_core::world::light::MAX_LIGHT;
 use mork_core::world::perception::Verdict;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::{ActorHandle, PerceptionState, Server};
+use mork_server::{ActorHandle, PerceptionState};
 use mork_test_support::wall::HANG_GUARD;
 use mork_test_support::{CountingAllocator, thread_allocations};
+use support::Server;
 use support::{Player, ScriptedClient, shared, start_server, start_server_with, wait_for};
 
 #[global_allocator]
@@ -168,16 +169,47 @@ fn choose_hand(client: &mut ScriptedClient, slot: u8) {
 #[test]
 fn a_character_taken_up_again_keeps_its_kit_and_hand() {
     support::choose_content("test-nightfall");
-    let server = start_server(TICK_HZ, None);
+    let data = std::sync::Arc::new(mork_test_support::Scratch::new("kit-restart"));
+    let key = mork_core::net::trust::Credential::generate();
+    let server = support::restartable(TICK_HZ, &key, data.clone());
     let player = Player::new();
     let mut first = entered(&player, server.local_addr());
+    let spawn = first.stepping();
     choose_hand(&mut first, OTHER_LIGHT);
     assert_eq!(first.player().wielded, spawn_item(OTHER_LIGHT));
-    leave(&mut first);
-    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
+    let at = VoxelPos::new(1, 100, -1);
+    let block = support::placed_block();
+    let edit = server.edit(at, block).expect("room").expect("new roof");
+    let yaw = 0x4000;
+    wait_for(
+        "walk away",
+        || {
+            first.walk_once_a_tick(MoveInput { yaw, forward: 127, ..MoveInput::default() });
+            first.player().position
+        },
+        |pos| spawn.position.to(pos).iter().any(|axis| axis.abs() > 0.5),
+    );
+    let stop = first.walk(MoveInput { yaw, ..MoveInput::default() });
+    first.pump_until("at rest", |v| v.player.applied_seq >= stop && v.player.velocity.iter().all(|s| s.abs() < 1e-3));
+    let saved = first.player();
+    assert_eq!(saved.yaw, yaw);
+    server.stop(); // still seated
+    drop(first);
+    let server = support::restartable(TICK_HZ, &key, data);
+    let state = server.chunk_state(at.chunk());
+    assert_eq!((state.version, state.hash), (edit.version, edit.hash));
+    assert_eq!(server.edit(at, block), Ok(None), "same block is already there");
     let mut again = entered(&player, server.local_addr());
+    assert_eq!(again.player().position, saved.position);
+    assert_eq!(again.player().yaw, saved.yaw);
     assert_eq!(again.player().wielded, spawn_item(OTHER_LIGHT), "the hand chosen in the first session");
     assert_eq!(server.stats().characters_replaced, 0, "the character was taken up again, not made anew");
+    leave(&mut again);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
+    let mut stranger = entered(&Player::new(), server.local_addr());
+    assert_eq!(stranger.player().position, spawn.position);
+    assert_eq!(stranger.player().yaw, spawn.yaw);
+    assert_eq!(stranger.player().wielded, spawn_wielded());
     server.stop();
 }
 

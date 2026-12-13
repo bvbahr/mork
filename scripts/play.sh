@@ -51,8 +51,8 @@ if [ -n "$shot" ]; then
     [ "$server_status" -eq 0 ] || { echo "the server ended with status $server_status" >&2; exit "$server_status"; }
     echo "shot saved to $shot"
 else
-    server_start "$run_dir/play-server.log"
-    # The player keeps their key and the servers they trusted from one play to the next.
+    # Keep both the world and the identity the player trusted from one play to the next.
+    server_start "$run_dir/play-server.log" '' base 1 "$run_dir/play-server-data"
     "$(variant_dir linux)/client-window" --content "$(content_dir base)" --assets "$assets_dir" --player "$run_dir/play-player" "$address"
     wait "$server_pid"
 fi

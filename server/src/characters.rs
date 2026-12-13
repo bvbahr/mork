@@ -9,10 +9,12 @@
 //! of the kit table beside it, sized from the items content's slots (D-P4LVRTC4GUFM4IHU), so
 //! that a character stays of one size whatever a kit holds.
 
+mod play;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::SpawnKit;
 use mork_core::movement::ActorState;
 use mork_core::net::trust::Fingerprint;
+pub(crate) use play::Play;
 
 /// What a character has, slot by slot: an item number in each, 0 an empty slot, and the slot it
 /// wields; an empty slot wielded is an empty hand.
@@ -36,8 +38,8 @@ pub(crate) struct Character {
     pub(crate) position: MorkPosition,
     /// Which way the character faces, in 65536ths of a turn.
     pub(crate) yaw: u16,
-    /// Ticks the character has been played, over the sessions that have ended.
-    pub(crate) played: u64,
+    /// Play over ended sessions, plus the active session in a checkpoint only.
+    pub(crate) played: Play,
 }
 
 impl Character {
@@ -107,6 +109,29 @@ impl Kits {
     }
 }
 
+/// Seat-free, dense rows in replacement tie-break order. Only occupied slots travel to disk.
+pub(crate) struct SavedCharacters {
+    pub(crate) rows: Vec<Character>,
+    pub(crate) items: Box<[u8]>,
+    pub(crate) hands: Box<[u8]>,
+    pub(crate) slots: usize,
+}
+
+impl SavedCharacters {
+    pub(crate) fn new(capacity: usize, slots: usize) -> Self {
+        Self {
+            rows: Vec::with_capacity(capacity),
+            items: vec![0; capacity * slots].into(),
+            hands: vec![0; capacity].into(),
+            slots,
+        }
+    }
+
+    pub(crate) const fn bytes(capacity: usize, slots: usize) -> usize {
+        capacity * (size_of::<Character>() + slots + 1)
+    }
+}
+
 pub(crate) struct Characters {
     kept: Vec<Character>,
     /// The seat that plays each character, by the same index, while one does.
@@ -114,18 +139,20 @@ pub(crate) struct Characters {
     kits: Kits,
     /// What a new character's kit is.
     spawn_kit: SpawnKit,
-    /// Ticks of play after which a character is kept for good.
+    /// Whole seconds after which a character is kept for good.
     keep_after: u64,
+    hz: u32,
 }
 
 impl Characters {
-    pub(crate) fn new(capacity: usize, keep_after_ticks: u64, spawn_kit: SpawnKit) -> Self {
+    pub(crate) fn new(capacity: usize, keep_after: u64, hz: u32, spawn_kit: SpawnKit) -> Self {
         Self {
             kept: Vec::with_capacity(capacity),
             seats: Vec::with_capacity(capacity),
             kits: Kits::new(capacity, spawn_kit.slots()),
             spawn_kit,
-            keep_after: keep_after_ticks,
+            keep_after,
+            hz,
         }
     }
 
@@ -144,7 +171,7 @@ impl Characters {
     /// while the table has one, else in the place of the character `replaceable` names, whose kit
     /// goes with it; none when there is none.
     pub(crate) fn create(&mut self, player: Fingerprint, state: &ActorState) -> Option<Placed> {
-        let mut character = Character { player, position: MorkPosition::default(), yaw: 0, played: 0 };
+        let mut character = Character { player, position: MorkPosition::default(), yaw: 0, played: Play::ZERO };
         character.keep(state);
         let placed = if self.kept.len() < self.kept.capacity() {
             self.kept.push(character);
@@ -169,7 +196,7 @@ impl Characters {
             .iter()
             .zip(&self.seats)
             .enumerate()
-            .filter(|(_, (character, seated))| seated.is_none() && character.played < self.keep_after)
+            .filter(|(_, (character, seated))| seated.is_none() && character.played.seconds < self.keep_after)
             .min_by_key(|(_, (character, _))| character.played)
             .map(|(id, _)| id)
     }
@@ -204,12 +231,35 @@ impl Characters {
         self.kept[id].keep(state);
     }
 
+    pub(crate) fn capture(&self, out: &mut SavedCharacters, tick: u64, actor: impl Fn(usize) -> Option<ActorState>) {
+        out.rows.clear();
+        out.rows.extend_from_slice(&self.kept);
+        for (row, seated) in out.rows.iter_mut().zip(&self.seats) {
+            if let Some(seated) = seated {
+                if let Some(state) = actor(seated.seat) {
+                    row.keep(&state);
+                }
+                row.played = row.played.plus(tick.saturating_sub(seated.since), self.hz);
+            }
+        }
+        out.items.copy_from_slice(&self.kits.items);
+        out.hands.copy_from_slice(&self.kits.wielded);
+    }
+
+    pub(crate) fn restore(&mut self, saved: &SavedCharacters) {
+        assert_eq!(self.kept.len(), 0);
+        self.kept.extend_from_slice(&saved.rows);
+        self.seats.resize(self.kept.len(), None);
+        self.kits.items.copy_from_slice(&saved.items);
+        self.kits.wielded.copy_from_slice(&saved.hands);
+    }
+
     /// No seat plays the character any more, as of `tick`: its player may take it up again, and
     /// the session it ends counts to its play.
     pub(crate) fn let_go(&mut self, id: CharacterId, tick: u64) {
         if let Some(seated) = self.seats[id].take() {
             let character = &mut self.kept[id];
-            character.played = character.played.saturating_add(tick.saturating_sub(seated.since));
+            character.played = character.played.plus(tick.saturating_sub(seated.since), self.hz);
         }
     }
 }
@@ -234,7 +284,7 @@ mod tests {
 
     /// A table of `capacity` characters with the test content's spawn kit.
     fn new_table(capacity: usize) -> Characters {
-        Characters::new(capacity, KEEP_AFTER, spawn_kit())
+        Characters::new(capacity, KEEP_AFTER, 1, spawn_kit())
     }
 
     /// Gives the character a kit of its own, unlike the spawn kit, as play will once items can move,
@@ -291,6 +341,38 @@ mod tests {
     }
 
     #[test]
+    fn cuts_project_active_play_once_and_restore_a_non_spawn_kit_unseated() {
+        use crate::block::{test_options, test_shared};
+        use crate::storage::{Cut, Room, Seeds, WorldFile};
+        let options = test_options(|content| content.capacity.characters = 1);
+        let room = Room::new(&options.content, spawn_kit().slots());
+        let folder = mork_test_support::Scratch::new("character-cut");
+        let (mut file, mut store) =
+            WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
+        let mut table = Characters::new(1, KEEP_AFTER, 30, spawn_kit());
+        let id = added(table.create(player(1), &at(1)));
+        table.take_up(id, 0, 7);
+        table.kits.items.swap(0, 1);
+        table.wield(id, 1);
+        assert_ne!(table.kit(id).items, spawn_kit().items());
+        for tick in [8, 24, 36] {
+            table.capture(&mut file.image.characters, tick, |_| Some(at(3)));
+            file.capture(&mut store, Cut::default());
+            file.publish().expect("save");
+        }
+        drop(file);
+        let (file, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
+        let mut loaded = Characters::new(1, KEEP_AFTER, 20, spawn_kit());
+        loaded.restore(&file.image.characters);
+        assert_eq!(loaded.seat(id), None);
+        assert_eq!(loaded.kit(id), table.kit(id));
+        assert_eq!(loaded.get(id).position, at(3).position);
+        assert_eq!(loaded.get(id).played, Play::ZERO.plus(29, 30));
+        table.let_go(id, 36);
+        assert_eq!(table.get(id).played, loaded.get(id).played);
+    }
+
+    #[test]
     fn a_character_is_played_from_one_seat_until_let_go_and_counts_its_play() {
         let mut table = new_table(1);
         let id = added(table.create(player(1), &at(0)));
@@ -301,7 +383,7 @@ mod tests {
         assert_eq!(table.seat(id), None);
         table.take_up(id, 1, 40);
         table.let_go(id, 45);
-        assert_eq!(table.get(id).played, 20, "both sessions count");
+        assert_eq!(table.get(id).played.seconds, 20, "both sessions count");
     }
 
     #[test]
@@ -357,7 +439,7 @@ mod tests {
         assert_eq!(placed, Placed::Replaced(1));
         assert_eq!(table.find(player(2)), None, "the least played character is gone");
         assert_eq!(table.find(player(9)), Some(1));
-        assert_eq!(table.get(1).played, 0, "the new character starts its own play");
+        assert_eq!(table.get(1).played, Play::ZERO, "the new character starts its own play");
         assert_eq!(table.kept.capacity(), 3, "the table never grows");
     }
 

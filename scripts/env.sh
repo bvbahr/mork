@@ -230,7 +230,7 @@ process_stop() {
     wait "$1" 2> /dev/null || true
 }
 
-# server_start <log> [seconds [set [sessions]]]: starts the Linux server on a free local port, logging
+# server_start <log> [seconds [set [sessions [persistent data]]]]: starts the Linux server on a free local port, logging
 # to <log>, and sets server_pid and address; with a time limit (empty for none) it is ended once that
 # has passed, so a hung run cannot hold the machine. It runs on content set <set>, base unless named,
 # and stops once <sessions> sessions have ended, one unless named. It is stopped when the script exits.
@@ -241,7 +241,12 @@ process_stop() {
 server_start() {
     server_pid=""
     log_fresh "$1"
-    server_start_data=$(server_data "$1")
+    if [ -n "${5:-}" ]; then
+        server_start_data=$5
+    else
+        server_start_data=$(server_data "$1") || return 1
+        remove_on_exit "$server_start_data"
+    fi
     server_start_content=$(content_dir "${3:-base}") || return 1
     server_start_sessions=${4:-1}
     if [ -n "${2:-}" ]; then
@@ -276,10 +281,9 @@ server_end() {
     fi
 }
 
-# server_data <log>: the folder the server logging to <log> keeps its key in, beside the log, so that
-# a run writes nothing outside its own folder. A client folder named by player_folder likewise. Every
-# folder a run keeps keys in ends in -data or -player, which deploy.sh leaves on the machine.
-server_data() { echo "${1%.log}-data"; }
+# A trial must not inherit saved play when a log name is reused. The caller removes the temporary
+# folder on exit; the suffix also excludes it from deploy.sh's returned bundle.
+server_data() { mktemp -d "${1%.log}-XXXXXX-data"; }
 player_folder() { echo "${1%.log}-player"; }
 
 # How long a headless player has to join, in seconds.

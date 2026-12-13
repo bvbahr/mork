@@ -32,7 +32,9 @@ rm -rf -- "$shots"
 mkdir -p "$shots"
 
 server_pid=""
-trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
+worlds=$(server_data "$run_dir/window-ui.log")
+trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
+      rm -rf -- "$worlds"' EXIT
 
 # serve <name> <sessions> <address> [content set]: starts a server with a key of its own on
 # <address>, on the base set unless a set says otherwise, logging to server_log. Sets
@@ -40,7 +42,7 @@ trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true' EXIT
 serve() {
     server_log=$run_dir/window-ui-$1-server.log
     log_fresh "$server_log"
-    sessions=$2 listen=$3 data=$(server_data "$server_log") content=$(content_dir "${4:-base}")
+    sessions=$2 listen=$3 data=$worlds/$1 content=$(content_dir "${4:-base}")
     timeout 60 "$(server_binary linux)" --listen "$listen" --sessions "$sessions" --data "$data" \
         --content "$content" > "$server_log" 2>&1 &
     server_pid=$!

@@ -48,8 +48,8 @@ use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::worldgen::block_at;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_server::ServerOptions;
 use mork_server::stats::ServerStats;
-use mork_server::{Server, ServerOptions};
 use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Laps, Stopwatch, Wall};
 use mork_test_support::{Scratch, thread_live_bytes};
 
@@ -1291,6 +1291,38 @@ pub fn tick_budget_broken(stats: &ServerStats, tick_hz: u32) -> Vec<String> {
     broken
 }
 
+/// Keep the isolated world alive through the writer join, including tests that drop the server.
+pub struct Server {
+    live: Option<mork_server::Server>,
+    _data: Arc<Scratch>,
+}
+
+impl std::ops::Deref for Server {
+    type Target = mork_server::Server;
+    fn deref(&self) -> &Self::Target {
+        self.live.as_ref().expect("running")
+    }
+}
+
+impl Server {
+    pub fn stop(mut self) -> ServerStats {
+        self.live.take().expect("running").stop().expect("final checkpoint")
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(server) = self.live.take() {
+            server.stop().expect("final checkpoint");
+        }
+    }
+}
+
+pub fn restartable(tick_hz: u32, key: &Credential, data: Arc<Scratch>) -> Server {
+    let content = ServerContent { tick_hz, ..server_content() };
+    serve(&content, None, shared(), &content_announcement(), key, ANY_PORT, data)
+}
+
 /// A server on a free local port with the given tick rate and link conditions.
 pub fn start_server(tick_hz: u32, link: Option<LinkConditions>) -> Server {
     start_server_with(tick_hz, link, |content| content)
@@ -1492,6 +1524,18 @@ fn start_server_on(
     key: &Credential,
     listen: SocketAddr,
 ) -> Server {
+    serve(content, link, served, announcement, key, listen, Arc::new(Scratch::new("scenario-world")))
+}
+
+fn serve(
+    content: &ServerContent,
+    link: Option<LinkConditions>,
+    served: &SharedContent,
+    announcement: &MorkAnnouncement,
+    key: &Credential,
+    listen: SocketAddr,
+    data: Arc<Scratch>,
+) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
     let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
@@ -1513,7 +1557,8 @@ fn start_server_on(
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    Server::start(options, served.payload(), &spawns, key).expect("the server starts")
+    let live = mork_server::Server::start(options, served, &spawns, key, data.path()).expect("the server starts");
+    Server { live: Some(live), _data: data }
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

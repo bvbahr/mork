@@ -130,7 +130,7 @@ step "prune builds" scripts/prune-builds-test.sh
 step "wall check" scripts/wall-check-test.sh
 # The ledger of the tests that start a server names only tests there are (D-XZPKTZAKR3B25SHE).
 server_ledger() {
-    cargo nextest list --workspace --cargo-quiet -E 'package(mork-server) & kind(test)' --run-ignored all \
+    cargo nextest list --workspace --cargo-quiet -E 'package(mork-server) & (kind(test) | kind(lib))' --run-ignored all \
         --message-format json | harness ledger server/tests/servers.txt
 }
 step "server ledger" server_ledger

@@ -24,12 +24,13 @@ use mork_core::world::block::AIR;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
-use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, Server, threads};
+use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, threads};
 use mork_test_support::wall::{HangGuard, report};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
     thread_allocations,
 };
+use support::Server;
 use support::{Player, ScriptedClient, start_server, start_server_of, start_server_with, wait_for};
 
 #[global_allocator]

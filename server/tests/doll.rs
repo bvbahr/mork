@@ -21,7 +21,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 use mork_core::world::coords::{ChunkPos, VOXEL_METRES};
-use mork_server::Server;
+use support::Server;
 use support::{ScriptedClient, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;

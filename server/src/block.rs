@@ -71,6 +71,7 @@ pub(crate) struct Shared {
     /// The slots the sim's pool of chunks is generated in.
     pub(crate) loads: Loads,
     pub(crate) stats: Counters,
+    pub(crate) saves: crate::storage::writer::Exchange,
     stopping: AtomicBool,
     stopped: Notify,
 }
@@ -94,6 +95,7 @@ impl Shared {
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
             loads: Loads::new(capacity.loads_in_flight as usize),
             stats: Counters::default(),
+            saves: crate::storage::writer::Exchange::default(),
             stopping: AtomicBool::new(false),
             stopped: Notify::new(),
         }
@@ -120,10 +122,15 @@ impl Shared {
         self.stopping.load(Acquire)
     }
 
-    /// Asks every thread and task to end.
-    pub(crate) fn stop(&self) {
+    /// The supervisor must not wait for a generation worker holding the queue lock.
+    pub(crate) fn signal_stop(&self) {
         self.stopping.store(true, Release);
         self.stopped.notify_waiters();
+    }
+
+    /// Asks every thread and task to end.
+    pub(crate) fn stop(&self) {
+        self.signal_stop();
         self.jobs.wake_all();
     }
 
@@ -155,12 +162,34 @@ pub(crate) struct Block {
 impl Block {
     /// Allocates the block for `options`, with the shared content's `payload` and the resolved
     /// `spawns` kept in it.
+    #[cfg(test)]
     pub(crate) fn allocate(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn]) -> Self {
+        let world = &options.content.world;
+        let store = mork_core::world::store::ChunkStore::new(
+            world.terrain_seed,
+            options.worldgen,
+            options.blocks.kinds,
+            world.max_edited_chunks as usize,
+        );
+        Self::from_world(options, payload, spawns, store, None).expect("new world")
+    }
+
+    pub(crate) fn from_world(
+        options: &ServerOptions,
+        payload: &[u8],
+        spawns: &[MobSpawn],
+        store: mork_core::world::store::ChunkStore,
+        saved: Option<&crate::storage::Image>,
+    ) -> std::io::Result<Self> {
         let content = &options.content;
         let shared = Arc::new(Shared::new(options, payload, spawns));
-        let mut sim = Sim::new(content, options.blocks, options.worldgen, options.spawn_kit);
-        sim.spawn_content_mobs(&shared);
-        Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() }
+        let mut sim = Sim::new(content, options.blocks, options.worldgen, options.spawn_kit, store);
+        if let Some(image) = saved {
+            sim.restore(&shared, image)?;
+        } else {
+            sim.spawn_content_mobs(&shared);
+        }
+        Ok(Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() })
     }
 
     /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots and a

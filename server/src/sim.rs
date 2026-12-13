@@ -417,13 +417,14 @@ impl Sim {
         blocks: MorkBlockTable,
         worldgen: MorkWorldgen,
         spawn_kit: SpawnKit,
+        store: ChunkStore,
     ) -> Self {
         let most = Follows::of(content);
         let input_room = input_room(content);
         let world = &content.world;
         let edited = world.max_edited_chunks as usize;
         Self {
-            store: ChunkStore::new(world.terrain_seed, worldgen, blocks.kinds, edited),
+            store,
             sky: SkyStore::new(world.terrain_seed, worldgen, blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
@@ -441,7 +442,8 @@ impl Sim {
             completed: TickHistory::new(),
             characters: Characters::new(
                 content.capacity.characters as usize,
-                content.players.keep_character_after_ticks(content.tick_hz),
+                u64::from(content.players.keep_character_after_s),
+                content.tick_hz,
                 spawn_kit,
             ),
             residency: Residency::new(
@@ -480,28 +482,82 @@ impl Sim {
             )
     }
 
+    pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
+        for chunk in image.edited() {
+            self.sky.restore_column(chunk.pos.column(), &self.store);
+        }
+        self.characters.restore(&image.characters);
+        for mob in &image.mobs {
+            self.register_mob(shared, mob.kind, |_, _| Ok(mob.state)).map_err(|why| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Cannot restore mob kind {}: {why:?}. Check content and actor capacity.", mob.kind),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn capture(&mut self, file: &mut crate::storage::WorldFile, tick: u64, cut: crate::storage::Cut) {
+        file.capture(&mut self.store, cut);
+        self.characters.capture(&mut file.image.characters, tick, |seat| {
+            self.actors.get(self.clients[seat].actor?).map(|actor| actor.state)
+        });
+        file.image.mobs.clear();
+        for (id, _, actor) in self.actors.iter() {
+            if self.mobs.is_mob(id) {
+                file.image.mobs.push(crate::storage::SavedMob { kind: actor.kind, state: actor.state });
+            }
+        }
+    }
+
     /// The sim thread's whole life.
     #[allow(
         clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "pace and measure the tick here; run_tick receives only its number"
     )]
-    pub(crate) fn run(mut self, shared: &Arc<Shared>) {
-        let mut clock = Clock::new(Instant::now(), Duration::from_secs(1) / shared.options.content.tick_hz);
+    pub(crate) fn run(mut self, shared: &Arc<Shared>, file: crate::storage::WorldFile) {
+        let start = Instant::now();
+        let mut clock = Clock::new(start, Duration::from_secs(1) / shared.options.content.tick_hz);
+        let mut saves = crate::storage::writer::Saves::launch(shared, file, start);
+        let mut healthy = true;
         while !shared.is_stopping() {
             let started = Instant::now();
             if !clock.is_due(started) {
                 thread::sleep(clock.until_due(started).min(STOP_POLL));
                 continue;
             }
+            let Some(started) = saves.admit(clock.due) else {
+                healthy = false;
+                break;
+            };
+            if shared.is_stopping() {
+                break;
+            }
             let (tick, lateness) = clock.begin(started);
+            #[cfg(test)]
+            shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
-            let finished = Instant::now();
+            let finished = saves.finished();
+            if !saves.in_time(finished) {
+                healthy = false;
+                break;
+            }
             let missed = clock.end(finished);
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
+            if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {
+                healthy = false;
+                break;
+            }
         }
+        if !healthy || !saves.stop(&mut self, clock.tick) {
+            shared.saves.fail();
+            shared.signal_stop();
+        }
+        shared.saves.close();
     }
 
     /// One tick: the operator's requests, the joins, what each client asked, the chunks held
@@ -681,7 +737,7 @@ impl Sim {
         });
     }
 
-    /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at server start.
+    /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
     pub(crate) fn spawn_content_mobs(&mut self, shared: &Shared) {
         for spawn in shared.mob_spawns.as_slice() {
             let _ = self.spawn_mob(shared, spawn.kind, spawn.x, spawn.z, spawn.heading_deg);
@@ -698,6 +754,21 @@ impl Sim {
         z: i32,
         heading_deg: f32,
     ) -> Result<SpawnedMob, SpawnMobError> {
+        let mut tally = crate::SearchTally::default();
+        let handle = self.register_mob(shared, kind, |habitus, store| {
+            let (state, work) = spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks);
+            tally = work;
+            state.ok_or(SpawnMobError::NoPlace(work))
+        })?;
+        Ok(SpawnedMob { handle, tally })
+    }
+
+    fn register_mob(
+        &mut self,
+        shared: &Shared,
+        kind: u8,
+        place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
+    ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
         let habitus = options.habitus_table.of(kind).ok_or(SpawnMobError::UnknownKind)?;
         let hunt = options.hunt_table.of(kind).ok_or(SpawnMobError::NotAHunter)?;
@@ -705,14 +776,11 @@ impl Sim {
         if !self.mobs.has_room() {
             return Err(SpawnMobError::NoRoom);
         }
-        let (state, tally) = spawn_mob_state(x, z, heading_deg, habitus, &self.store, &options.blocks);
-        let Some(state) = state else {
-            return Err(SpawnMobError::NoPlace(tally));
-        };
+        let state = place(habitus, &self.store)?;
         let id = self.actors.spawn(Actor::new(kind, state)).ok_or(SpawnMobError::NoRoom)?;
         let incarnation = self.actors.incarnation(id).expect("spawned actor has incarnation");
         self.mobs.insert(id, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz));
-        Ok(SpawnedMob { handle: ActorHandle { id, incarnation }, tally })
+        Ok(ActorHandle { id, incarnation })
     }
 
     /// Removes the mob at `(id, incarnation)`, refusing free slots, players and stale incarnations.
@@ -1068,7 +1136,7 @@ impl Sim {
         let judged = judge(habitus, &options.blocks, build, actor, |at| residency.block(at), standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
             Err(denied) => shared.stats.build_denied(denied),
-            Ok(Err(EditError::StoreFull)) => shared.stats.build_unstored(),
+            Ok(Err(EditError::StoreFull | EditError::VersionExhausted)) => shared.stats.build_unstored(),
             // The rules allowed a change of a voxel the sim holds to a block the world has.
             Ok(Ok(Some(_))) => {
                 shared.stats.build_applied(build);
@@ -1432,6 +1500,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     }
     sent
 }
+
+#[cfg(test)]
+mod restart;
 
 #[cfg(test)]
 mod tests {
@@ -2802,6 +2873,59 @@ mod tests {
         );
         assert_eq!(sim.despawn_mob(spawned.handle.id, spawned.handle.incarnation), Ok(()));
         assert_eq!(sim.mobs.count(), 1);
+    }
+
+    #[test]
+    fn a_restart_restores_movement_and_never_replaces_removed_mobs() {
+        use crate::storage::{Cut, Room, Seeds, WorldFile};
+        use mork_test_support::{Scratch, thread_allocations};
+        let folder = Scratch::new("saved-mobs");
+        let options = test_options(|content| {
+            content.capacity.players = 2;
+            content.capacity.actors = 4;
+        });
+        let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
+        let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
+        let first = mork_core::content::MobSpawn { kind, x, z, heading_deg: 90.0 };
+        let spawns = [first, mork_core::content::MobSpawn { x: x + 4, ..first }];
+        let open = || {
+            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
+                terrain: options.content.world.terrain_seed,
+                secret: options.secret_seed,
+            })
+            .expect("open");
+            let block = Block::from_world(&options, &[], &spawns, store, (!file.created).then_some(&file.image))
+                .expect("restore");
+            (file, block)
+        };
+        let (mut file, Block { shared, mut sim, .. }) = open();
+        let actor = sim.actors.get_mut(0).expect("first");
+        actor.state.position = actor.state.position.moved([0.25, 1.0, -0.5]).expect("move");
+        actor.state.velocity = [0.5, 1.25, -2.0];
+        actor.state.grounded = false;
+        actor.state.pitch = -123;
+        let incarnation = sim.actors.incarnation(1).expect("second");
+        sim.despawn_mob(1, incarnation).expect("remove");
+        sim.spawn_mob(&shared, kind, x + 8, z, 45.0).expect("desk addition");
+        let population =
+            |sim: &Sim| sim.actors.iter().map(|(_, _, actor)| (actor.kind, actor.state)).collect::<Vec<_>>();
+        for count in [2, 0] {
+            let expected = population(&sim);
+            let before = thread_allocations();
+            sim.capture(&mut file, 0, Cut::default());
+            assert_eq!(thread_allocations(), before);
+            file.publish().expect("save");
+            drop(file);
+            let (loaded, block) = open();
+            file = loaded;
+            sim = block.sim;
+            assert_eq!(sim.mobs.count(), count);
+            assert_eq!(population(&sim), expected);
+            for id in 0..u16::try_from(count).expect("few") {
+                sim.despawn_mob(id, sim.actors.incarnation(id).expect("live")).expect("remove");
+            }
+        }
     }
 
     #[test]

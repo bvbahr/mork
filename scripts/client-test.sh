@@ -34,9 +34,11 @@ short_view_distance=$(content_dir short-view-distance)
 server_pid=""
 full_pid=""
 killed_pid=""
+worlds=$(server_data "$run_dir/client-test.log")
 trap '[ -z "$server_pid" ] || kill "$server_pid" 2> /dev/null || true
       [ -z "$full_pid" ] || kill "$full_pid" 2> /dev/null || true
-      [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true' EXIT
+      [ -z "$killed_pid" ] || kill "$killed_pid" 2> /dev/null || true
+      rm -rf -- "$worlds"' EXIT
 
 # Each client plays a player of its own, who trusts each new server it meets: a second session of
 # one player would take over the first, not stand beside it. Their folders are named in more than
@@ -59,7 +61,7 @@ logged_key() { tr -d '\r' < "$1" | sed -n 's/^key //p'; }
 start_server() {
     server_log=$run_dir/server-$1.log
     log_fresh "$server_log"
-    server_key=$(server_data "$server_log")
+    server_key=$worlds/$1
     # shellcheck disable=SC2086 # the runner is a command line or empty
     timeout "${5:-60}" $runner "$server" --listen "${4:-127.0.0.1:0}" --sessions "${2:-1}" --content "${3:-$base}" \
         --data "$server_key" > "$server_log" 2>&1 &

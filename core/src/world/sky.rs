@@ -185,6 +185,27 @@ impl SkyStore {
         Some(ColumnEdit { column, version: record.version, index, top, hash: record.hash })
     }
 
+    /// Rebuild against the complete restored store, once per edited chunk column. A new
+    /// session needs no history of the deltas that produced this summary.
+    pub fn restore_column(&mut self, column: ColumnPos, world: &ChunkStore) {
+        if self.index.get(column.key()).is_some() {
+            return;
+        }
+        let slot = self.take(column);
+        let record = &mut self.records[slot];
+        let opaque = |block| self.table.opaque(block);
+        for (index, height) in record.heights.iter_mut().enumerate() {
+            let (x, z) = column.voxel_column(index);
+            let seed = world.seed_top(x, z, opaque);
+            let top = world.topmost_below_seeded(VoxelPos::new(x, MAX_Y, z), seed, opaque);
+            if top != seed {
+                *height = top;
+            }
+        }
+        record.version = 1;
+        record.hash = heights_hash(&record.heights);
+    }
+
     /// A record for a column that has none.
     fn take(&mut self, column: ColumnPos) -> usize {
         let slot = self.used;
