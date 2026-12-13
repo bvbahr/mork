@@ -469,3 +469,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: persist design reviewed and revised; storage tracer (task 1) started; owner sheet 2026-12-13-persist (mob continuity, write failure); demo redeployed with the one-fixed zombie; 13 stale build folders pruned
 - 2026-12-13 drive: persist task 2's second fix round (7570661d, edd3a7c3; CI 49060392561 passed) went to a second re-review; coders from now on are gemini-4-neon through agy, on the owner's order
 - 2026-12-13 drive: persist tasks 1–2 merged (7697d78e); flight descends on C (D-Q444HUINPIEZKE4O) reviewed, merging after CI; task roof-glow opened from the owner's drop; four owner calls drafted for a sheet, in review
+- 2026-12-13 drive: demo redeployed at ccc26dd1 (kept world, C descends); tracer-persist note; predict-walk design, records tidy, roof-glow follow-ups and persist task 3 in flight

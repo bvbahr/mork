@@ -63,7 +63,7 @@ Out:
 - The design is in DESIGN.md and the ordered tasks in PLAN.md.
 
 ## Next
-Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777 runs main 6aba8deb with the one-fixed zombie; build the client from 6aba8deb and load content/sets/demo-zombie so the hash matches. Play does not close tasks 2–4: show the chase stance (the owner's choice; D-WVI7RZ4E2DOVIKAN still needs amendment), wander and climb, and retire the crowd bench's direct actor calls.
+Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777 runs main ccc26dd1 with the one-fixed zombie and a kept world; build the client from ccc26dd1 and load content/sets/demo-zombie so the hash matches. One-fixed is where the zombie is placed when the world is created; a restart keeps where it went, it does not reset it. Play does not close tasks 2–4: show the chase stance (the owner's choice; D-WVI7RZ4E2DOVIKAN still needs amendment), wander and climb, and retire the crowd bench's direct actor calls.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -72,6 +72,7 @@ Awaiting the owner: see the zombie hunt in play. Demo server gpc21:7777 runs mai
 - Three `scenario-world` runs at 544f8ffa on the reference machine passed: [143239Z](http://10.11.1.21:8765/_/s/fzmpexizz3), [143652Z](http://10.11.1.21:8765/_/s/lhp7d2xvzu), [144439Z](http://10.11.1.21:8765/_/s/caywqeb3g2). CPU p99 was 355–379 µs hunting against 299–315 µs standing eight. The desk's CPU p95 was 5,759–5,887 µs of 8,000.
 - Demo server on gpc21:7777 runs content set demo-zombie (main eaf59a45): two zombie_1 at 10 m and 17 m off the spawn; a client join under xvfb counted 3 actors. The client must load the same set (content/sets/demo-zombie) for the hash to match.
 - Demo redeployed on gpc21:7777 at main 6aba8deb with the owner's one-fixed zombie (10 m off the spawn), content 0x16cba2ead0eda687.
+- Demo redeployed on gpc21:7777 at main ccc26dd1 (persist's tracer and flight descending on C), same content 0x16cba2ead0eda687; its data folder now keeps the world (world.save).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
