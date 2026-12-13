@@ -473,16 +473,16 @@ static const struct {
     { MorkHeldKey_A, WALK_LEFT },         { MorkHeldKey_D, WALK_RIGHT },
     { MorkHeldKey_Left, WALK_TURN_LEFT }, { MorkHeldKey_Right, WALK_TURN_RIGHT },
     { MorkHeldKey_Up, WALK_PITCH_UP },    { MorkHeldKey_Down, WALK_PITCH_DOWN },
-    { MorkHeldKey_Space, WALK_JUMP },     { MorkHeldKey_LeftShift, WALK_DESCEND },
+    { MorkHeldKey_Space, WALK_JUMP },     { MorkHeldKey_C, WALK_DESCEND },
 };
 static_assert(sizeof KEYS / sizeof KEYS[0] + 1 == MORK_HELD_KEYS,
               "the walk and the pointer hold every key the core says the client holds");
 static_assert((int)MorkHeldKey_W == SAPP_KEYCODE_W && (int)MorkHeldKey_A == SAPP_KEYCODE_A
                   && (int)MorkHeldKey_S == SAPP_KEYCODE_S && (int)MorkHeldKey_D == SAPP_KEYCODE_D
-                  && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT
-                  && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP
-                  && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE
-                  && (int)MorkHeldKey_LeftShift == SAPP_KEYCODE_LEFT_SHIFT,
+                  && (int)MorkHeldKey_C == SAPP_KEYCODE_C && (int)MorkHeldKey_Space == SAPP_KEYCODE_SPACE
+                  && (int)MorkHeldKey_Left == SAPP_KEYCODE_LEFT && (int)MorkHeldKey_Right == SAPP_KEYCODE_RIGHT
+                  && (int)MorkHeldKey_Up == SAPP_KEYCODE_UP && (int)MorkHeldKey_Down == SAPP_KEYCODE_DOWN
+                  && (int)MorkHeldKey_Escape == SAPP_KEYCODE_ESCAPE,
               "the held keys' codes are sokol's");
 
 static void walk_event(const sapp_event *event)

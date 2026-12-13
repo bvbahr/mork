@@ -876,7 +876,7 @@ mod tests {
             keyed("F3", "F13", &[]),
             Err(format!("controls.profile_key \"F13\" is no key: a key is {KEY_NAMES}"))
         );
-        for walked in ["W", "A", "S", "D"] {
+        for walked in ["W", "A", "S", "D", "C"] {
             assert_eq!(
                 keyed(walked, "F9", &[]),
                 Err(format!("controls.debug_text_key \"{walked}\" is the walk's already")),
@@ -908,6 +908,7 @@ mod tests {
         assert_eq!(keyed("F3"), Err("controls.devtools_key \"F3\" is controls.debug_text_key's already".into()));
         assert_eq!(keyed("Space"), Err(format!("controls.devtools_key \"Space\" is no key: a key is {KEY_NAMES}")));
         assert_eq!(keyed("W"), Err("controls.devtools_key \"W\" is the walk's already".into()));
+        assert_eq!(keyed("C"), Err("controls.devtools_key \"C\" is the walk's already".into()));
     }
 
     #[test]
@@ -970,7 +971,7 @@ mod tests {
             ClientContent { devtools: DevtoolsContent { tools, ..base.devtools.clone() }, ..base.clone() }.validate()
         };
         // Play's bindings (the walk, the kit) may overlap: tool keys are live only while the panel holds input.
-        for key in ["W", "A", "S", "D", "1", "9", "F", "F1"] {
+        for key in ["W", "A", "S", "D", "C", "1", "9", "F", "F1"] {
             assert_eq!(listed(vec![tool("a", key)]), Ok(()), "{key} may bind a devtool");
         }
         for bad in ["", "f", "F13", "Space"] {

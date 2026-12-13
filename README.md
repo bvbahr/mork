@@ -41,7 +41,7 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **The devtools.** F12 opens and closes the devtools panel while you play, and Escape closes it too; while it is open
   the keys are its own. Each tool has its own key shown beside its name (`F` for Flight in the base set), live only
   while the panel is open, and arrows, Tab, Space and Enter navigate it too. Flight lifts you off gravity: Space rises,
-  Left Shift sinks, the walking keys move you across, and blocks still stop you. A server may grant a tool to nobody
+  C sinks, the walking keys move you across, and blocks still stop you. A server may grant a tool to nobody
   (`devtools.grant` in `content/local/server.ts`), and the panel then says so. The key and the tools are content,
   `controls.devtools_key` and `devtools` (`content/local/client.ts`).
 - **Sending a profile back.** Send the file through dert's Drop page, with a note of what you felt and when: the page
