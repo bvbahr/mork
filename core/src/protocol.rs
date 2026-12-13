@@ -50,7 +50,7 @@ use bytes::BufMut;
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Look};
-use crate::content::{MAX_SHARED_CONTENT_BYTES, MAX_TICK_HZ};
+use crate::content::{MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid};
 use crate::world::block::MorkBlockId;
@@ -145,8 +145,24 @@ const _: () = assert!(COLUMN_DIGEST_BYTES <= DIGEST_BYTES, "a full ColumnDigests
 const _: () = assert!(MAX_DIGESTS <= u8::MAX as usize, "a digest count is a byte");
 
 /// The bytes of an `Actors` before its actors: the tag, the tick, what the client's inputs came to
-/// (the last applied and the tick it took, the last refused) and the count.
-const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + 1;
+/// (the last applied and the tick it took, the last refused), the placement and the held intent
+/// (`ActorsHeader`) and the count.
+const ACTORS_HEADER_BYTES: usize = 1 + 8 + 4 + 8 + 4 + PLACEMENT_BYTES + HELD_BYTES + 1;
+
+/// A placement generation: a `u32`.
+const PLACEMENT_BYTES: usize = 4;
+
+/// A held intent: its two axes, and a `u16` of its jump, its descend and the steps it has left.
+const HELD_BYTES: usize = 1 + 1 + 2;
+/// The bits of that `u16`: the jump, the descend, then the steps left, in as many bits as they need.
+const HELD_JUMP_BIT: u16 = 1;
+const HELD_DESCEND_BIT: u16 = 1 << 1;
+const HELD_REMAINING_SHIFT: u32 = 2;
+const HELD_REMAINING_BITS: u32 = 9;
+const _: () = assert!(
+    MAX_STALE_AFTER_TICKS < 1 << HELD_REMAINING_BITS,
+    "the steps a held intent has left fit the bits the wire gives them"
+);
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
 /// fixed point, its facing and its pitch, its last build's kind and age, and the item it wields.
@@ -160,6 +176,8 @@ const _: () = assert!(MAX_ACTORS <= u8::MAX as usize, "an actor count is a byte"
 /// An offset in a chunk is sent in this many steps a metre, a velocity in steps of its own:
 /// finer than a client can show, so a snapshot places an actor within a tenth of a millimetre.
 const OFFSET_STEPS_PER_METRE: f32 = 8192.0;
+/// The finest distance a snapshot tells apart, which a prediction's differences are measured in.
+pub const OFFSET_QUANTUM_METRES: f32 = 1.0 / OFFSET_STEPS_PER_METRE;
 const VELOCITY_STEPS_PER_METRE: f32 = 256.0;
 
 /// Why a connection was closed, as the closer says it: the code travels in the QUIC close frame.
@@ -423,9 +441,11 @@ impl LastBuild {
 
 /// What an `Actors` says before the actors: when, and what became of the client's inputs. An
 /// input that was never applied nor refused is not in it, which tells the client it is yet to be.
+/// The header and the client's own actor in the same datagram are one sample of the player's state
+/// after the tick's step: a client never pairs the one with an older other.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct ActorsHeader {
-    /// The tick the actors are as of.
+    /// The tick the actors are as of: the state after the tick's step.
     pub tick: u64,
     /// The sequence number of the last input of the client's the sim applied, 0 before any.
     pub applied_seq: u32,
@@ -434,6 +454,26 @@ pub struct ActorsHeader {
     pub applied_tick: u64,
     /// The sequence number of the last input the sim refused, 0 before any.
     pub refused_seq: u32,
+    /// Which placement of the client's actor this is: a count the server advances whenever it
+    /// puts the actor somewhere or faces it, which the client echoes in each input so that an
+    /// input made for an earlier placement is not applied to this one. The same, whatever
+    /// datagram is lost.
+    pub placement: u32,
+    /// What the player's actor goes on doing with no input to apply.
+    pub held: HeldIntent,
+}
+
+/// The intent a player's actor keeps while no input applies, as the sim holds it after a tick's
+/// step: the keys, and how many more steps with no input it lasts before it turns neutral, so that
+/// a client that continues the step goes on as the server will. Yaw and pitch are the actor's own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HeldIntent {
+    pub forward: i8,
+    pub strafe: i8,
+    pub jump: bool,
+    pub descend: bool,
+    /// The steps with no input the intent survives; 0 means the next of them turns it neutral.
+    pub remaining_ticks: u16,
 }
 
 // An `Announce` is built once per join and the other messages are small and short-lived, so boxing
@@ -480,6 +520,9 @@ pub enum Message {
         actor: u16,
         /// How many ticks past the server's an input may be stamped.
         input_lead_ticks: u32,
+        /// How many steps with no input an intent lasts before it turns neutral, at most
+        /// `MAX_STALE_AFTER_TICKS`: what a client needs to continue a held intent (`ActorsHeader::held`).
+        stale_after_ticks: u32,
         /// The game time at the sim's tick 0, in game milliseconds since the world began: with the
         /// shared content's day (`world::day`), the time and the sky of every tick.
         game_time_at_start_ms: u64,
@@ -497,9 +540,13 @@ pub enum Message {
     /// begins, which the server makes of the world or ignores. `mode` is the movement mode the
     /// player asks to move in from that tick on, sent only when the player chooses, as the hand is
     /// (D-TKTNTXRXZDPJEZTA); the sim, not the session's reader, takes it or denies it, and a mode
-    /// the wire does not name is malformed.
+    /// the wire does not name is malformed. `placement` is the placement of the player's actor
+    /// (`ActorsHeader::placement`) the input was made for: one made for another is dropped by
+    /// the sim whole, so that an input in flight when the server moved the actor does not move it
+    /// from where it was.
     Input {
         seq: u32,
+        placement: u32,
         tick: u64,
         input: MoveInput,
         hand: Option<u8>,
@@ -654,8 +701,8 @@ impl Tag {
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
             Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
-            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 8 + MOVEMENT_MODES,
-            Self::Input => 4 + 8 + 1 + 1 + 2 + 2 + 1 + 1 + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
+            Self::Welcome => 4 + 8 + 8 + 2 + 4 + 4 + 8 + MOVEMENT_MODES,
+            Self::Input => 4 + PLACEMENT_BYTES + 8 + 1 + 1 + 2 + 2 + 1 + 1 + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
@@ -799,12 +846,29 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A held intent: what the bits that are not its jump, its descend and its steps left hold is zero,
+    /// and the steps left are no more than the content lets an intent last.
+    fn held(&mut self) -> Option<HeldIntent> {
+        let (forward, strafe, bits) = (self.i8()?, self.i8()?, self.u16()?);
+        let remaining = bits >> HELD_REMAINING_SHIFT;
+        let named = HELD_JUMP_BIT | HELD_DESCEND_BIT | ((1 << HELD_REMAINING_BITS) - 1) << HELD_REMAINING_SHIFT;
+        (bits & !named == 0 && u32::from(remaining) <= MAX_STALE_AFTER_TICKS).then_some(HeldIntent {
+            forward,
+            strafe,
+            jump: bits & HELD_JUMP_BIT != 0,
+            descend: bits & HELD_DESCEND_BIT != 0,
+            remaining_ticks: remaining,
+        })
+    }
+
     fn actors_header(&mut self) -> Option<(ActorsHeader, usize)> {
         let header = ActorsHeader {
             tick: self.u64()?,
             applied_seq: self.u32()?,
             applied_tick: self.u64()?,
             refused_seq: self.u32()?,
+            placement: self.u32()?,
+            held: self.held()?,
         };
         let count = usize::from(self.u8()?);
         (count <= MAX_ACTORS).then_some((header, count))
@@ -918,6 +982,21 @@ const fn build_tag(kind: BuildKind) -> u8 {
         BuildKind::Break => BREAK,
         BuildKind::Place => PLACE,
     }
+}
+
+/// An input's keys, facing, mode and hand: what an input says besides when it was made and its build.
+fn put_move_input(out: &mut impl BufMut, input: MoveInput, hand: Option<u8>, mode: Option<MorkMovementMode>) {
+    out.put_i8(input.forward);
+    out.put_i8(input.strafe);
+    out.put_u16_le(input.yaw);
+    out.put_i16_le(input.pitch);
+    out.put_u8(u8::from(input.jump));
+    out.put_u8(u8::from(input.descend));
+    out.put_u8(mode.map_or(NO_MODE, |mode| mode_byte(mode) + 1));
+    // The C API refuses a slot past the content's kit before an input is made, and no
+    // kit has u8::MAX slots: a slot the wire cannot carry is a sender's bug.
+    let byte = |slot: u8| slot.checked_add(1).expect("a sent hand is a kit slot, below MAX_KIT_SLOTS");
+    out.put_u8(hand.map_or(NO_HAND, byte));
 }
 
 fn put_build(out: &mut impl BufMut, build: Option<Build>) {
@@ -1056,6 +1135,13 @@ pub fn encode_actors(out: &mut impl BufMut, header: &ActorsHeader, actors: &[Act
     out.put_u32_le(header.applied_seq);
     out.put_u64_le(header.applied_tick);
     out.put_u32_le(header.refused_seq);
+    out.put_u32_le(header.placement);
+    let held = &header.held;
+    assert!(u32::from(held.remaining_ticks) <= MAX_STALE_AFTER_TICKS, "an intent lasts at most MAX_STALE_AFTER_TICKS");
+    out.put_i8(held.forward);
+    out.put_i8(held.strafe);
+    let keys = if held.jump { HELD_JUMP_BIT } else { 0 } | if held.descend { HELD_DESCEND_BIT } else { 0 };
+    out.put_u16_le(keys | held.remaining_ticks << HELD_REMAINING_SHIFT);
     out.put_u8(u8::try_from(actors.len()).expect("a datagram carries at most MAX_ACTORS"));
     for actor in actors {
         put_actor(out, actor);
@@ -1175,20 +1261,11 @@ impl Message {
                 out.put_i16_le(i16::try_from(edit.top).expect("a height is inside the world"));
                 out.put_u64_le(edit.hash);
             }
-            Self::Input { seq, tick, input, hand, build, mode } => {
+            Self::Input { seq, placement, tick, input, hand, build, mode } => {
                 out.put_u32_le(*seq);
+                out.put_u32_le(*placement);
                 out.put_u64_le(*tick);
-                out.put_i8(input.forward);
-                out.put_i8(input.strafe);
-                out.put_u16_le(input.yaw);
-                out.put_i16_le(input.pitch);
-                out.put_u8(u8::from(input.jump));
-                out.put_u8(u8::from(input.descend));
-                out.put_u8(mode.map_or(NO_MODE, |mode| mode_byte(mode) + 1));
-                // The C API refuses a slot past the content's kit before an input is made, and no
-                // kit has u8::MAX slots: a slot the wire cannot carry is a sender's bug.
-                let byte = |slot: u8| slot.checked_add(1).expect("a sent hand is a kit slot, below MAX_KIT_SLOTS");
-                out.put_u8(hand.map_or(NO_HAND, byte));
+                put_move_input(out, *input, *hand, *mode);
                 put_build(out, *build);
             }
             Self::Announce { announcement } => put_announcement(out, announcement),
@@ -1207,6 +1284,7 @@ impl Message {
                 terrain_seed,
                 actor,
                 input_lead_ticks,
+                stale_after_ticks,
                 game_time_at_start_ms,
                 admissions,
             } => {
@@ -1215,6 +1293,7 @@ impl Message {
                 out.put_u64_le(*terrain_seed);
                 out.put_u16_le(*actor);
                 out.put_u32_le(*input_lead_ticks);
+                out.put_u32_le(*stale_after_ticks);
                 out.put_u64_le(*game_time_at_start_ms);
                 for admission in admissions {
                     out.put_u8(u8::try_from(*admission as u32).expect("an admission's value is a byte"));
@@ -1273,11 +1352,12 @@ impl Message {
                 terrain_seed: reader.u64()?,
                 actor: reader.u16()?,
                 input_lead_ticks: reader.u32()?,
+                stale_after_ticks: Some(reader.u32()?).filter(|ticks| *ticks <= MAX_STALE_AFTER_TICKS)?,
                 game_time_at_start_ms: reader.u64()?,
                 admissions: reader.admissions()?,
             },
             Tag::Input => {
-                let (seq, tick) = (reader.u32()?, reader.u64()?);
+                let (seq, placement, tick) = (reader.u32()?, reader.u32()?, reader.u64()?);
                 let input = MoveInput {
                     forward: reader.i8()?,
                     strafe: reader.i8()?,
@@ -1287,7 +1367,15 @@ impl Message {
                     descend: reader.flag()?,
                 };
                 let mode = reader.mode()?;
-                Self::Input { seq, tick, input, hand: reader.u8()?.checked_sub(1), build: reader.build()?, mode }
+                Self::Input {
+                    seq,
+                    placement,
+                    tick,
+                    input,
+                    hand: reader.u8()?.checked_sub(1),
+                    build: reader.build()?,
+                    mode,
+                }
             }
             Tag::Actors => {
                 let (header, actors) = actors_in(bytes)?;
@@ -1398,7 +1486,20 @@ mod tests {
     }
 
     fn actors_header() -> ActorsHeader {
-        ActorsHeader { tick: u64::MAX, applied_seq: 7, applied_tick: 99, refused_seq: u32::MAX }
+        ActorsHeader {
+            tick: u64::MAX,
+            applied_seq: 7,
+            applied_tick: 99,
+            refused_seq: u32::MAX,
+            placement: u32::MAX,
+            held: HeldIntent {
+                forward: -128,
+                strafe: 127,
+                jump: true,
+                descend: true,
+                remaining_ticks: u16::try_from(MAX_STALE_AFTER_TICKS).expect("a few hundred"),
+            },
+        }
     }
 
     /// An actor whose every number is one the wire holds exactly; its last build is none, a break or a placing, by id.
@@ -1445,11 +1546,13 @@ mod tests {
                 terrain_seed: 7,
                 actor: 3,
                 input_lead_ticks: 15,
+                stale_after_ticks: MAX_STALE_AFTER_TICKS,
                 game_time_at_start_ms: u64::MAX,
                 admissions: [MorkModeAdmission::Admitted, MorkModeAdmission::KindCannot],
             },
             Message::Input {
                 seq: u32::MAX,
+                placement: u32::MAX,
                 tick: u64::MAX,
                 input: MoveInput {
                     forward: -128,
@@ -1467,9 +1570,18 @@ mod tests {
                 }),
                 mode: Some(MorkMovementMode::Fly),
             },
-            Message::Input { seq: 1, tick: 2, input: MoveInput::default(), hand: None, build: None, mode: None },
+            Message::Input {
+                seq: 1,
+                placement: 0,
+                tick: 2,
+                input: MoveInput::default(),
+                hand: None,
+                build: None,
+                mode: None,
+            },
             Message::Input {
                 seq: 3,
+                placement: 5,
                 tick: 4,
                 input: MoveInput::default(),
                 hand: Some(0),
@@ -1653,6 +1765,59 @@ mod tests {
     }
 
     #[test]
+    fn a_full_snapshot_takes_every_byte_of_a_datagram() {
+        let bytes = Message::Actors { header: actors_header(), actors: vec![actor(0); MAX_ACTORS] }.encode();
+        assert_eq!((MAX_ACTORS, bytes.len(), ACTORS_HEADER_BYTES), (31, MAX_DATAGRAM_BYTES, 34));
+        assert_eq!(26 + 8 + MAX_ACTORS * ACTOR_BYTES, 1150, "an actor byte more would take an actor from the most");
+    }
+
+    /// Where in an `Actors` its placement is, and the held intent after it: its two axes, then the u16 of keys and steps left.
+    const PLACEMENT_AT: usize = 1 + 8 + 4 + 8 + 4;
+    const HELD_AT: usize = PLACEMENT_AT + PLACEMENT_BYTES;
+
+    #[test]
+    fn a_header_s_placement_and_held_intent_sit_where_the_layout_says_and_its_unnamed_bits_are_zero() {
+        let held = HeldIntent { forward: -3, strafe: 4, jump: true, descend: false, remaining_ticks: 200 };
+        let header = ActorsHeader { placement: 0x0102_0304, held, ..ActorsHeader::default() };
+        let bytes = Message::Actors { header, actors: Vec::new() }.encode();
+        assert_eq!(bytes[PLACEMENT_AT..PLACEMENT_AT + 4], [4, 3, 2, 1]);
+        assert_eq!(bytes[HELD_AT..HELD_AT + 2], [253, 4]);
+        assert_eq!(
+            bytes[HELD_AT + 2..HELD_AT + 4],
+            [0x21, 0x03],
+            "bit 0 the jump, bit 1 the descend, then 200 in nine bits"
+        );
+        assert_eq!(actors_in(&bytes).expect("a header").0, header);
+        let mut unnamed = bytes.clone();
+        unnamed[HELD_AT + 3] |= 1 << 3;
+        assert!(actors_in(&unnamed).is_none(), "the bits past the steps left are zero");
+        let mut too_long = bytes;
+        too_long[HELD_AT + 2..HELD_AT + 4].copy_from_slice(
+            &(u16::try_from(MAX_STALE_AFTER_TICKS + 1).expect("small") << HELD_REMAINING_SHIFT).to_le_bytes(),
+        );
+        assert!(actors_in(&too_long).is_none(), "no intent lasts longer than a server lets one");
+    }
+
+    #[test]
+    fn a_welcome_that_says_an_intent_outlasts_what_a_server_allows_is_refused() {
+        let welcome = |stale_after_ticks| {
+            Message::Welcome {
+                tick_hz: 30,
+                tick: 0,
+                terrain_seed: 0,
+                actor: 0,
+                input_lead_ticks: 0,
+                stale_after_ticks,
+                game_time_at_start_ms: 0,
+                admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+            }
+            .encode()
+        };
+        assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS)).is_some());
+        assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS + 1)).is_none());
+    }
+
+    #[test]
     fn an_actor_is_placed_within_a_tenth_of_a_millimetre_and_never_past_its_chunk() {
         let wire = |offset: f32, velocity: f32| {
             let mut one = actor(0);
@@ -1683,7 +1848,8 @@ mod tests {
 
     /// An input that chooses nothing.
     fn plain_input() -> Vec<u8> {
-        Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build: None, mode: None }.encode()
+        let input = MoveInput::default();
+        Message::Input { seq: 1, placement: 0, tick: 1, input, hand: None, build: None, mode: None }.encode()
     }
 
     /// Where in an input its mode is: the byte before its hand.
@@ -1761,6 +1927,7 @@ mod tests {
             terrain_seed: 0,
             actor: 0,
             input_lead_ticks: 0,
+            stale_after_ticks: 0,
             game_time_at_start_ms: 0,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }
@@ -1873,7 +2040,8 @@ mod tests {
     #[test]
     fn an_input_that_names_what_its_build_does_not_is_refused() {
         let input = |build| {
-            Message::Input { seq: 1, tick: 1, input: MoveInput::default(), hand: None, build, mode: None }.encode()
+            let input = MoveInput::default();
+            Message::Input { seq: 1, placement: 0, tick: 1, input, hand: None, build, mode: None }.encode()
         };
         let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
         // The last six bytes are the look, the two before them the block, and the four before
@@ -2070,7 +2238,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 6_980_218_170_555_011_872, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 8_110_249_654_115_421_546, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

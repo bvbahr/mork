@@ -41,6 +41,9 @@ typedef struct Walk {
        that; one that comes to set it itself (a teleport, a respawn) needs the walk to take it
        again, or the next input turns the player back. */
     bool facing_heard;
+    /* How many placement changes of the player (view->player.resets) the walk has restarted for: a
+       change leaves what the player was doing in a place it is no longer in (walk_step). */
+    uint32_t resets_seen;
     /* How far above level the player looks, in turns. It moves no one; the server hears of it with
        every input, so that others see the player look up and down. */
     float pitch_turns;
@@ -49,8 +52,6 @@ typedef struct Walk {
     /* How far the movement keys push, as a share of the way: 1 at the keyboard, which pushes them all
        the way; less walks slower, as a scripted player that walks rather than runs is driven. */
     float pace;
-    /* The last server tick an input was sent for. */
-    uint64_t sent_for;
     /* The sequence number of the first input sent, 0 until one is: once the server says it applied
        it, the server steps the player. */
     uint32_t first_seq;
@@ -122,11 +123,18 @@ void walk_hand(Walk *walk, uint8_t slot);
 void walk_mode(Walk *walk, MorkMovementMode mode);
 
 /* Turns the player by `asked`, the turn asked of it since the last step, and by the turn keys held
-   over `dt` seconds, and tells the server what the player wants for the tick after the last one
-   heard, if it has not been told that yet. Nothing until the server has said where the player is. A
+   over `dt` seconds, and offers the core what the player wants (mork_core_walk), which stamps and sends
+   it when the frame has an attempt left, and holds the build, the hand and the mode asked for until an
+   input goes with them. Nothing until the server has said where the player is. A
    choice of hand past the kit of `content`, the joined world's, is dropped, said on stderr: a key, a
    script or a choice made before the join named a slot this world's kit does not have, and the hand
-   stays as it was. False, after saying why on stderr, when the core gives an error. */
+   stays as it was. When the server has put the player somewhere or faced it (the view's player
+   counts a reset), the walk starts over before anything else: the facing and the pitch are the
+   server's, the turn asked since and the build, the hand and the mode waiting are dropped, and a
+   scripted player waits for its first input of the new placement to be applied as it did at its
+   join. While the view's player is barred, a newer placement heard and not yet published, the turn
+   is spent and nothing is sent or gated. False, after saying why on stderr, when the core gives an
+   error. */
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt);
 
 #endif

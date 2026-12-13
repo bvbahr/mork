@@ -187,6 +187,7 @@ pub struct Welcome {
     pub terrain_seed: u64,
     pub actor: u16,
     pub input_lead_ticks: u32,
+    pub stale_after_ticks: u32,
     pub game_time_at_start_ms: u64,
     pub admissions: [MorkModeAdmission; MOVEMENT_MODES],
 }
@@ -262,14 +263,23 @@ impl Session {
 
     /// Welcomes the client to its seat.
     pub async fn welcome(&mut self, welcome: Welcome) -> Result<(), Failure> {
-        let Welcome { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms, admissions } =
-            welcome;
+        let Welcome {
+            tick_hz,
+            tick,
+            terrain_seed,
+            actor,
+            input_lead_ticks,
+            stale_after_ticks,
+            game_time_at_start_ms,
+            admissions,
+        } = welcome;
         let welcome = Message::Welcome {
             tick_hz,
             tick,
             terrain_seed,
             actor,
             input_lead_ticks,
+            stale_after_ticks,
             game_time_at_start_ms,
             admissions,
         };
@@ -368,8 +378,8 @@ impl Inputs {
         };
         read_frame_if(stream, &mut self.frame, |tag| tag == Tag::Input).await?;
         match Message::decode(&self.frame) {
-            Some(Message::Input { seq, tick, input, hand, build, mode }) => {
-                Ok(Input { seq, tick, input, hand, build, mode })
+            Some(Message::Input { seq, placement, tick, input, hand, build, mode }) => {
+                Ok(Input { seq, placement, tick, input, hand, build, mode })
             }
             _ => Err(Failure(MorkFailure::Protocol)),
         }
@@ -382,6 +392,8 @@ impl Inputs {
 pub struct Input {
     /// Counts the client's inputs from 1; the sim applies them in this order.
     pub seq: u32,
+    /// The placement of the player's actor the input was made for (`Message::Input`).
+    pub placement: u32,
     /// The tick the input was made for.
     pub tick: u64,
     pub input: MoveInput,

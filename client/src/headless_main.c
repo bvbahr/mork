@@ -101,6 +101,8 @@ int main(int argc, char **argv)
         stepped_ns = now;
         if ((options.walks || builds) && visit.stage == VISIT_LISTEN) {
             const MorkView *view = mork_core_view(host.core);
+            /* The walk's cost, the core's replay of the player's steps among it, is the actors' script's. */
+            CpuScope walking = cpu_scope_begin();
             if (view->player.tick == 0) {
                 dig_rest(&dig);
             } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {
@@ -109,7 +111,9 @@ int main(int argc, char **argv)
                 break;
             }
             /* No mouse: the keys held are all that turn a scripted player. */
-            if (!walk_step(&walk, host.core, view, host.content, (Turn){}, dt)) {
+            bool stepped = walk_step(&walk, host.core, view, host.content, (Turn){}, dt);
+            cpu_scope_end(host.core, MorkTiming_ActorsScript, walking);
+            if (!stepped) {
                 walked = false;
                 break;
             }

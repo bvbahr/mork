@@ -227,6 +227,7 @@ async fn session(shared: &'static Shared, link: &Link, address: SocketAddr) -> R
     let mut answers = Answers::start(shared, recv);
     let outcome = serve(shared, &connection, &mut send, &mut inputs, &mut answers, &mut scratch).await;
     answers.end(shared).await;
+    shared.clear_rtt();
     shared.emit(outcome?).await;
     Ok(())
 }
@@ -439,11 +440,19 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
             terrain_seed,
             actor,
             input_lead_ticks,
+            stale_after_ticks,
             game_time_at_start_ms,
             admissions,
-        }) => {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms, admissions }
-        }
+        }) => Event::Connected {
+            tick_hz,
+            tick,
+            terrain_seed,
+            actor,
+            input_lead_ticks,
+            stale_after_ticks,
+            game_time_at_start_ms,
+            admissions,
+        },
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason, detail }) => {
             close(&connection, CloseCode::Done);
@@ -454,6 +463,7 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
     };
     // Opened before the player can move, so that every input has it.
     let inputs = connection.open_uni().await?;
+    shared.publish_rtt(connection.rtt());
     shared.emit(connected).await;
     Ok(Some(Joined { connection, send, recv, inputs, scratch }))
 }
@@ -557,7 +567,12 @@ async fn serve(
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
-                Ok(bytes) => on_datagram(shared, &bytes, &mut newest_actors).await?,
+                Ok(bytes) => {
+                    // Before the datagram's events, so that what a frame lets the client do is judged by a
+                    // round trip as new as the frame.
+                    shared.publish_rtt(connection.rtt());
+                    on_datagram(shared, &bytes, &mut newest_actors).await?;
+                }
                 Err(ConnectionError::ApplicationClosed(closed)) => {
                     return match CloseCode::from_code(closed.error_code.into_inner()) {
                         Some(CloseCode::Done) => Ok(Event::Closed),
@@ -594,8 +609,9 @@ async fn serve(
                 Command::UnwantColumn(column) => {
                     write_message(send, &Message::UnwantColumn { column }, scratch).await?;
                 }
-                Command::Input { seq, tick, input, hand, build, mode } => {
-                    write_message(inputs, &Message::Input { seq, tick, input, hand, build, mode }, scratch).await?;
+                Command::Input { seq, placement, tick, input, hand, build, mode } => {
+                    let input = Message::Input { seq, placement, tick, input, hand, build, mode };
+                    write_message(inputs, &input, scratch).await?;
                 }
                 Command::Connect { .. }
                 | Command::Trust(_)

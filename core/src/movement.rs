@@ -1,8 +1,10 @@
 //! How an actor moves: one tick of its motion as a pure function of its state, what it wants this
 //! tick and the voxels around it. Every actor steps with this one function (D-PEN2IMC2LDAPWBO2), and
 //! it lives in the core so that a client can predict its own player with the code that decides it
-//! (slice 8). It is deterministic within a build (D-276Z5EFVMZJ73CIW): plain f32 arithmetic in a
-//! fixed order, with nothing read from the clock or from outside its arguments.
+//! (slice 8). It is deterministic (D-276Z5EFVMZJ73CIW): plain f32 arithmetic in a fixed order, with
+//! nothing read from the clock or from outside its arguments, and with no host trigonometry or
+//! `hypot`, whose results differ between hosts, so that a client's replay lands where the server's
+//! step did on whatever host each runs.
 //!
 //! An actor is a box, `radius` either side and `height` tall, standing on its position. It moves one
 //! axis at a time (x, then z, then y), stopping at the first solid voxel face on that axis, which
@@ -274,11 +276,71 @@ fn approach(value: f32, target: f32, by: f32) -> f32 {
     if value < target { (value + by).min(target) } else { (value - by).max(target) }
 }
 
+/// Yaw steps in a quarter turn: the heading is reduced to one before any conversion to an angle.
+const QUADRANT_STEPS: u16 = 1 << (u16::BITS - 2);
+
+/// Radians in one yaw step, exactly a power of two below pi in `f64`.
+const RADIANS_PER_STEP: f64 = std::f64::consts::PI / (2.0 * QUADRANT_STEPS as f64);
+
+/// The series of `sin x / x` in x squared: reciprocal factorials, alternating in sign, through degree 13 of `sin`.
+/// The first term left out, x^15 / 15!, is below 3e-14 on [0, pi/4], far under half an `f32` ulp.
+const SIN_SERIES: [f64; 7] =
+    [1.0, -1.0 / 6.0, 1.0 / 120.0, -1.0 / 5040.0, 1.0 / 362_880.0, -1.0 / 39_916_800.0, 1.0 / 6_227_020_800.0];
+
+/// The series of `cos x` in x squared, through degree 14. The first term left out, x^16 / 16!, is below 1e-15
+/// on [0, pi/4].
+const COS_SERIES: [f64; 8] = [
+    1.0,
+    -1.0 / 2.0,
+    1.0 / 24.0,
+    -1.0 / 720.0,
+    1.0 / 40_320.0,
+    -1.0 / 3_628_800.0,
+    1.0 / 479_001_600.0,
+    -1.0 / 87_178_291_200.0,
+];
+
+/// A series of x squared by Horner's rule, from its last coefficient to its first, in that fixed order.
+fn horner(series: &[f64], squared: f64) -> f64 {
+    series.iter().rev().fold(0.0, |sum, coefficient| sum * squared + coefficient)
+}
+
+/// The sine and cosine of a heading, the same bits on every host: no host trigonometry (D-276Z5EFVMZJ73CIW).
+/// The yaw is reduced by quadrant and reflection into the first eighth of a turn as integers, the
+/// polynomials run in `f64` and the result is rounded once to `f32`. A zero is positive.
+fn heading_sin_cos(yaw: u16) -> (f32, f32) {
+    let quadrant = yaw / QUADRANT_STEPS;
+    let within = yaw % QUADRANT_STEPS;
+    let reflected = within > QUADRANT_STEPS / 2;
+    let steps = if reflected { QUADRANT_STEPS - within } else { within };
+    let x = f64::from(steps) * RADIANS_PER_STEP;
+    let squared = x * x;
+    let (low, high) = (x * horner(&SIN_SERIES, squared), horner(&COS_SERIES, squared));
+    // Within the quadrant: the sine of the quadrant's angle, then its cosine.
+    let (sin, cos) = if reflected { (high, low) } else { (low, high) };
+    let (sin, cos) = match quadrant {
+        0 => (sin, cos),
+        1 => (cos, -sin),
+        2 => (-sin, -cos),
+        _ => (-cos, sin),
+    };
+    // Rounding to f32 once; adding zero turns a negative zero into the positive one.
+    #[allow(clippy::cast_possible_truncation)] // the rounding
+    ((sin as f32) + 0.0, (cos as f32) + 0.0)
+}
+
+/// How much of the keys' strength a pair of axes is, never below the full strength of one: the diagonal
+/// is held to the same speed as the straight. Square, add and take a correctly rounded square root, in
+/// that order; the axes are bounded, so there is nothing for a general `hypot` to guard against.
+fn key_strength(forward: f32, strafe: f32) -> f32 {
+    (forward * forward + strafe * strafe).sqrt().max(1.0)
+}
+
 /// The horizontal velocity an input asks for at `speed`, in metres a second.
 fn wanted_velocity(speed: f32, input: MoveInput) -> [f32; 2] {
     let (forward, strafe) = (f32::from(input.forward) / 127.0, f32::from(input.strafe) / 127.0);
-    let strength = forward.hypot(strafe).max(1.0);
-    let (sin, cos) = heading_radians(input.yaw).sin_cos();
+    let strength = key_strength(forward, strafe);
+    let (sin, cos) = heading_sin_cos(input.yaw);
     let speed = speed / strength;
     [(sin * forward + cos * strafe) * speed, (cos * forward - sin * strafe) * speed]
 }
@@ -305,6 +367,13 @@ fn flying(flight: &MorkFlight, dt: f32, state: &ActorState, input: MoveInput) ->
     let by = flight.acceleration * dt;
     let [vx, vy, vz] = state.velocity;
     [approach(vx, x, by), approach(vy, climb, by), approach(vz, z, by)]
+}
+
+/// The seconds a step is for a server ticking at `tick_hz`: the `dt` the server's sim and a client's replay of
+/// it step by, one number for both so that they go the same way. A rate past what the content's bounds allow,
+/// or none yet, is the nearest there is.
+pub fn step_seconds(tick_hz: u32) -> f32 {
+    1.0 / f32::from(u16::try_from(tick_hz).unwrap_or(u16::MAX).max(1))
 }
 
 /// One tick of `state`, an actor of `habitus`, under `input`: `dt` seconds in the voxels `solids`
@@ -409,9 +478,17 @@ mod tests {
     use crate::content::tests_support::{base_blocks, base_habitus, base_shared};
     use crate::world::block::MorkBlockTable;
     use crate::world::coords::VoxelPos;
+    use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
     use crate::world::worldgen::{Building, MorkShape, MorkWorldgen, block_at, plot_building};
 
     const DT: f32 = 1.0 / 30.0;
+
+    #[test]
+    fn a_step_is_the_tick_rates_share_of_a_second_and_a_rate_out_of_bounds_the_nearest_there_is() {
+        assert_eq!(step_seconds(30).to_bits(), DT.to_bits());
+        assert_eq!(step_seconds(0), 1.0, "no rate yet");
+        assert_eq!(step_seconds(u32::MAX).to_bits(), (1.0 / f32::from(u16::MAX)).to_bits());
+    }
 
     /// Voxels given as boxes of solid, in world voxel coordinates, inside chunk (0, 0, 0)'s frame
     /// and beyond: a floor, and whatever a test builds on it.
@@ -852,5 +929,146 @@ mod tests {
         assert!(past > VOXEL_METRES + player.radius, "the player's box is wholly past the door's wall: {past} m");
         let low = MorkWorldgen { shape: MorkShape { door_height: 3, ..worldgen.shape }, ..worldgen };
         assert!(walked_through_the_door(low) < 0.0, "while a door of 3 voxels stops it at the wall");
+    }
+
+    /// The headings' bits, which the oracle script audits (`heading-oracle.py` in this unit's folder):
+    /// one line each, the yaw, then the bits of its sine and of its cosine in hex.
+    #[test]
+    #[ignore = "prints the table the oracle script reads"]
+    fn print_every_heading() {
+        for yaw in 0..=u16::MAX {
+            let (sin, cos) = heading_sin_cos(yaw);
+            println!("heading {yaw} {:08x} {:08x}", sin.to_bits(), cos.to_bits());
+        }
+    }
+
+    /// The distance between two finite floats in steps of the format, in order.
+    fn ulps_between(a: f32, b: f32) -> u32 {
+        let ordered = |x: f32| {
+            let bits = i64::from(x.to_bits());
+            if bits >= 1 << 31 { (1_i64 << 31) - bits } else { bits }
+        };
+        u32::try_from((ordered(a) - ordered(b)).abs()).expect("floats this close are a few steps apart")
+    }
+
+    #[test]
+    fn every_heading_is_within_an_ulp_of_the_true_sine_and_cosine_and_exact_at_the_cardinals() {
+        for yaw in 0..=u16::MAX {
+            let (sin, cos) = heading_sin_cos(yaw);
+            // Pi times a fraction of a turn that is a power of two over 32768, to f64's rounding; a host's
+            // trigonometry is far finer than an f32, and it only checks the table here (the pin holds its bits).
+            let angle = std::f64::consts::PI * f64::from(yaw) / 32768.0;
+            #[allow(clippy::cast_possible_truncation)] // the rounding to the format under test
+            let (near_sin, near_cos) = (angle.sin() as f32, angle.cos() as f32);
+            if yaw % QUADRANT_STEPS != 0 {
+                assert!(ulps_between(sin, near_sin) <= 1, "sin of yaw {yaw}: {sin} against {near_sin}");
+                assert!(ulps_between(cos, near_cos) <= 1, "cos of yaw {yaw}: {cos} against {near_cos}");
+            }
+        }
+        let cardinals = [(0, (0.0, 1.0)), (16384, (1.0, 0.0)), (32768, (0.0, -1.0)), (49152, (-1.0, 0.0))];
+        for (yaw, (sin, cos)) in cardinals {
+            let (got_sin, got_cos) = heading_sin_cos(yaw);
+            assert_eq!((got_sin.to_bits(), got_cos.to_bits()), (f32::to_bits(sin), f32::to_bits(cos)), "yaw {yaw}");
+        }
+    }
+
+    #[test]
+    fn the_diagonal_is_held_to_the_straight_speed_and_a_lone_key_is_not_scaled() {
+        assert_eq!(key_strength(1.0, 0.0), 1.0);
+        assert_eq!(key_strength(0.0, -1.0), 1.0);
+        assert_eq!(key_strength(0.0, 0.0), 1.0);
+        assert_eq!(key_strength(1.0, 1.0), 2.0_f32.sqrt());
+        assert_eq!(
+            key_strength(0.5, 0.5).to_bits(),
+            1.0_f32.to_bits(),
+            "half keys, at under full strength, are not scaled up"
+        );
+    }
+
+    /// An explicit habitus, so that no edit to the content's player moves the pin below.
+    fn pinned_habitus() -> MorkHabitus {
+        MorkHabitus {
+            walk_speed: 5.0,
+            ground_acceleration: 60.0,
+            air_acceleration: 20.0,
+            gravity: 28.0,
+            jump_speed: 8.0,
+            terminal_speed: 50.0,
+            step_height: 0.5,
+            radius: 0.3,
+            height: 1.8,
+            eye_height: 1.6,
+            reach: 4.0,
+            flight: MorkFlight::default(),
+        }
+    }
+
+    /// The actor's state after each step of each trajectory, all written out here: a diagonal into a
+    /// wall, then a jump beside it and a stop, and a turn under a strafe in the open.
+    fn pinned_trajectories() -> Vec<Vec<ActorState>> {
+        let habitus = pinned_habitus();
+        let mut walled = floor();
+        walled.solid.push(([-64, 8, 12], [64, 12, 12]));
+        let diagonal = MoveInput { forward: 127, strafe: -127, yaw: 5000, ..FORWARD };
+        let jumping = MoveInput { jump: true, ..diagonal };
+        let around = MoveInput { forward: -90, strafe: 45, yaw: 40_000, pitch: -321, ..FORWARD };
+        let turned = MoveInput { yaw: 41_001, ..around };
+        let walk = |mut state: ActorState, scene: &Scene, stretches: &[(MoveInput, usize)]| -> Vec<ActorState> {
+            stretches
+                .iter()
+                .flat_map(|&(input, ticks)| std::iter::repeat_n(input, ticks))
+                .map(|input| {
+                    state = step(&habitus, DT, &state, input, scene);
+                    state
+                })
+                .collect()
+        };
+        vec![
+            walk(
+                standing_at(4.0, 4.0),
+                &walled,
+                &[(diagonal, 40), (jumping, 3), (diagonal, 40), (MoveInput::default(), 20)],
+            ),
+            walk(standing_at(3.0, 3.0), &floor(), &[(around, 30), (turned, 30)]),
+        ]
+    }
+
+    #[test]
+    fn the_pinned_trajectories_meet_a_wall_and_leave_the_ground() {
+        let [walled, open] = <[_; 2]>::try_from(pinned_trajectories()).expect("two trajectories");
+        assert!(walled.iter().any(|state| state.velocity[Z] == 0.0 && state.grounded), "stopped by the wall, standing");
+        assert!(walled.iter().any(|state| !state.grounded), "the jump leaves the ground");
+        assert!(walled.last().expect("steps").velocity.iter().all(|speed| speed.abs() < 1e-3), "and comes to rest");
+        assert!(open.iter().map(|state| state.yaw).collect::<std::collections::BTreeSet<_>>().len() == 2, "a turn");
+    }
+
+    /// One digest, FNV-1a over the little-endian bytes, of what must come out the same on every host
+    /// (D-276Z5EFVMZJ73CIW): every heading's sine and cosine, the strength of every pair of key axes,
+    /// then every field of the actor after each step of the trajectories. A change that moves it is
+    /// reviewed against those trajectories; the figure is no platform's output.
+    #[test]
+    fn the_step_is_pinned_across_builds() {
+        let mut bytes: Vec<u8> = Vec::new();
+        for yaw in 0..=u16::MAX {
+            let (sin, cos) = heading_sin_cos(yaw);
+            bytes.extend([sin.to_bits(), cos.to_bits()].into_iter().flat_map(u32::to_le_bytes));
+        }
+        for forward in i8::MIN..=i8::MAX {
+            for strafe in i8::MIN..=i8::MAX {
+                let strength = key_strength(f32::from(forward) / 127.0, f32::from(strafe) / 127.0);
+                bytes.extend(strength.to_bits().to_le_bytes());
+            }
+        }
+        for state in pinned_trajectories().into_iter().flatten() {
+            bytes.extend(state.position.chunk.into_iter().flat_map(i32::to_le_bytes));
+            let floats = state.position.offset.into_iter().chain(state.velocity);
+            bytes.extend(floats.flat_map(|float| float.to_bits().to_le_bytes()));
+            bytes.push(u8::from(state.grounded));
+            bytes.extend(state.yaw.to_le_bytes());
+            bytes.extend(state.pitch.to_le_bytes());
+            bytes.extend((state.mode as u32).to_le_bytes());
+        }
+        let digest = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
+        assert_eq!(digest, 1_107_721_702_230_030_142);
     }
 }

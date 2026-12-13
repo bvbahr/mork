@@ -27,15 +27,16 @@ use mork_core::content::{
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{
-    MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
+    ActorState, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
 };
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{Credential, Fingerprint, KEY_TEXT_LEN, KNOWN_SERVERS, Offer, PLAYER_KEY, Pins, Verdict};
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
-use mork_core::protocol::ActorWire;
+use mork_core::predict::{ReplicaTerrain, Sent, Stamp};
 #[cfg(feature = "test-inputs")]
 use mork_core::protocol::MAX_ACTORS;
+use mork_core::protocol::{ActorWire, ActorsHeader};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
@@ -58,11 +59,13 @@ use tokio::runtime::{Builder, Runtime};
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::beams::MorkBeams;
 use crate::lights::MorkLightSlots;
+use crate::own::{Frame, Own};
 use crate::profile::{self, MorkProfileCause, Profiles};
 use crate::remotes::Easing;
 use crate::settings::MorkText;
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
+use crate::walking::{MorkPrediction, Showing, Walking};
 
 /// The most tasks a session has out with the workers at once (`workers::MAX_QUEUED_TASKS`), which the
 /// client prints beside the workers' refusals as the queues' capacity (`MorkWorkerStats`).
@@ -497,6 +500,46 @@ impl From<ChunkView> for MorkChunk {
     }
 }
 
+/// What the player wants for a frame's input, which the core stamps and sends if the frame has an attempt left
+/// (`CoreApi::walk`).
+#[derive(Clone, Copy, Debug)]
+pub struct Controls {
+    pub input: MoveInput,
+    pub hand: Option<u8>,
+    pub build: Option<Build>,
+    pub mode: Option<MorkMovementMode>,
+}
+
+/// What became of a frame's attempt at an input.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MorkWalkOutcome {
+    /// The input is queued for the server, and `seq` and `tick` are its sequence number and the tick it is stamped for.
+    #[default]
+    Sent = 0,
+    /// There is no attempt for this frame, or the world is not held yet: nothing is spent, and the hand, the build and
+    /// the mode asked for wait for the next.
+    Skipped = 1,
+    /// The attempt is spent on a full queue, which is the link's backlog: `tick` is the stamp it was for, and what the
+    /// input would have carried waits for the next, with the facing and the keys of that frame.
+    Full = 2,
+}
+
+/// The result of `mork_core_walk`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkWalked {
+    pub outcome: MorkWalkOutcome,
+    pub seq: u32,
+    pub tick: u64,
+}
+
+impl MorkWalked {
+    const fn skipped() -> Self {
+        Self { outcome: MorkWalkOutcome::Skipped, seq: 0, tick: 0 }
+    }
+}
+
 /// A block the player breaks or places: the voxel, in world voxel coordinates, and the look it was
 /// aimed along, as `MorkAim::look` gives it.
 #[repr(C)]
@@ -560,7 +603,12 @@ impl From<Option<Aim>> for MorkAim {
 pub struct MorkPlayer {
     /// The server tick the state is as of; 0 before the server has said where the player is.
     pub tick: u64,
+    /// Where the player is shown: where the core predicts the server will say it stands by the tick of the input
+    /// last sent, and `told_position` where it cannot (a world not held whole, an input lost). The camera, the
+    /// player's own body and what it aims from are of it. Not an acknowledgement, which the fields below are.
     pub position: MorkPosition,
+    /// Where the server last said the player stands, as of `tick`.
+    pub told_position: MorkPosition,
     /// Metres the player, seen from its eyes, is drawn below `position` while it rises up a step the server lifted
     /// it up at once: the camera's eye is lowered by as much, as its own body is. 0 when it stands where told.
     pub step_lag: f32,
@@ -570,6 +618,19 @@ pub struct MorkPlayer {
     pub grounded: u8,
     /// Which way the player faces, in 65536ths of a turn.
     pub yaw: u16,
+    /// How far above level the player looks, in the same units.
+    pub pitch: i16,
+    /// Which placement of the player's actor this is of: a count the server advances whenever it puts the actor
+    /// somewhere or faces it, which every input the client sends is made for. 0 at the start of a session.
+    pub placement: u32,
+    /// How many times the placement changed in this session, counted when the player's own actor of the new
+    /// placement is published: a change is a reset of whatever the player's controls held (an action, a wish for a
+    /// mode or a hand, a script waiting on its first input) and a fresh facing to take from `yaw` and `pitch`.
+    pub resets: u32,
+    /// 1 from when a header of a newer placement than this is heard until its own actor is: the state here is the
+    /// last published one, no acknowledgement or gate of the newer placement is read from it, and an input is
+    /// refused as a `BadState`, as the server would drop it.
+    pub barred: u8,
     /// The last input of the client's the server applied, by its sequence number from `send_input`,
     /// and the tick it took effect at: later than the one it was stamped for if it came late.
     pub applied_seq: u32,
@@ -614,6 +675,8 @@ pub struct MorkView {
     /// player to move.
     pub mode_admissions: [MorkModeAdmission; MORK_MOVEMENT_MODES],
     pub player: MorkPlayer,
+    /// What the player's own walk came to: the round trip, the lead and what the replays did.
+    pub prediction: MorkPrediction,
     /// What the server announced in its welcome, or before it declined the join; zeroed before.
     /// The session block is sized from it.
     pub announcement: MorkAnnouncement,
@@ -692,9 +755,15 @@ pub struct CoreApi {
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
-    /// The tick of the actors frame being heard, which the player's state is as of once the
-    /// frame's own actor has come too.
-    frame_tick: u64,
+    /// What the actors frames told of the player's own actor and its inputs, staged until its actor is heard.
+    own: Own,
+    /// When the player's inputs are stamped for, and the pose it is shown at.
+    walking: Walking,
+    /// The newest word of the server on the player's own actor heard since the pump began, which the pose it is
+    /// shown at is made from.
+    own_word: Option<(ActorsHeader, ActorState)>,
+    /// Actors of a frame let go (`Frame::Superseded`) that are yet to arrive, and are let go too.
+    skipping: u8,
     /// The actors of the last frame received from the server, for scripted-client tests (zero heap).
     #[cfg(feature = "test-inputs")]
     last_frame_actors: ([ActorWire; MAX_ACTORS], usize, u64),
@@ -863,7 +932,10 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             view: MorkView::idle(0),
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
-            frame_tick: 0,
+            own: Own::default(),
+            walking: Walking::new(),
+            own_word: None,
+            skipping: 0,
             #[cfg(feature = "test-inputs")]
             last_frame_actors: ([EMPTY_WIRE; MAX_ACTORS], 0, 0),
             clock: Clock::default(),
@@ -1207,8 +1279,15 @@ impl CoreApi {
         build: Option<Build>,
         mode: Option<MorkMovementMode>,
     ) -> Result<u32, MorkResult> {
-        // A placing and a hand are judged by the held content, which connect needed and the client may
-        // since have let go.
+        self.check_controls(hand, build)?;
+        self.enqueue(tick, input, hand, build, mode)
+    }
+
+    /// What the player wants for the next input, judged by the held content and the placement, before anything is spent
+    /// on it. A placing and a hand are judged by the held content, which connect needed and the client may since have
+    /// let go. The server drops what is made for a generation before the one it told, and the player's controls are of a
+    /// place it has left, until its own actor of the new generation is heard.
+    fn check_controls(&self, hand: Option<u8>, build: Option<Build>) -> Result<(), MorkResult> {
         let content = self.actors.content().filter(|_| self.view.state == MorkConnState::Connected);
         let content = content.ok_or(MorkResult::BadState)?;
         if let Some(Build::Place { block, .. }) = build
@@ -1219,11 +1298,61 @@ impl CoreApi {
         if hand.is_some_and(|slot| slot >= content.kit_slots) {
             return Err(MorkResult::BadArgument);
         }
+        if self.own.barred() {
+            return Err(MorkResult::BadState);
+        }
+        Ok(())
+    }
+
+    /// The player's walk for this frame: whether an input goes (the core stamps it, one attempt for each tick the
+    /// client hears, and replays what it has sent so that the player is shown where the server will say it stands),
+    /// and which. Not an error while no world is held yet, which nothing is stamped for, nor when the attempt is
+    /// spent: the controls are the caller's to hold and offer with the next.
+    pub fn walk(&mut self, controls: Controls) -> Result<MorkWalked, MorkResult> {
+        let Controls { input, hand, build, mode } = controls;
+        self.check_controls(hand, build)?;
+        if self.view.player.tick == 0 {
+            return Err(MorkResult::BadState);
+        }
+        if self.replica.as_ref().is_none_or(Replica::is_ending) {
+            return Ok(MorkWalked::skipped());
+        }
+        let (clock, allowed, tick_hz) = (self.view.clock_tick, self.view.input_lead_ticks, self.view.server_tick_hz);
+        let Stamp::At(tick) = self.walking.claim(clock, allowed, tick_hz, self.shared.rtt_ns()) else {
+            return Ok(MorkWalked::skipped());
+        };
+        let seq = match self.enqueue(tick, input, hand, build, mode) {
+            Ok(seq) => seq,
+            Err(MorkResult::QueueFull) => return Ok(MorkWalked { outcome: MorkWalkOutcome::Full, seq: 0, tick }),
+            Err(error) => return Err(error),
+        };
+        let content = self.actors.content().expect("a connected player holds its content");
+        let replica = self.replica.as_ref().expect("checked above");
+        let rules = self.walking.rules(&content.habitus, tick_hz);
+        let showing =
+            rules.and_then(|rules| self.walking.extend(tick, &rules, &ReplicaTerrain::new(replica, &content.blocks)));
+        if let Some(showing) = showing {
+            self.show(&showing);
+        }
+        Ok(MorkWalked { outcome: MorkWalkOutcome::Sent, seq, tick })
+    }
+
+    /// Queues the input for the server, its sequence number the next, and the player's own build plays from now.
+    fn enqueue(
+        &mut self,
+        tick: u64,
+        input: MoveInput,
+        hand: Option<u8>,
+        build: Option<Build>,
+        mode: Option<MorkMovementMode>,
+    ) -> Result<u32, MorkResult> {
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build, mode }) {
+        let placement = self.own.placement();
+        if !self.shared.send_command(Command::Input { seq, placement, tick, input, hand, build, mode }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
+        self.walking.record(Sent { seq, stamp: tick, input, builds: build.is_some() });
         // The player's own build plays as it is asked for, not when the server's word on it comes back.
         if let Some(build) = build {
             self.actors.start_own_action(build.kind(), seq, tick);
@@ -1237,7 +1366,8 @@ impl CoreApi {
     pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
         let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
-        if self.view.player.tick == 0 {
+        // Nowhere the server has said, or where it has since put the player somewhere else.
+        if self.view.player.tick == 0 || self.own.barred() {
             return Err(MorkResult::BadState);
         }
         // A session's replica needs the content held, and the content cannot be released under it.
@@ -1620,6 +1750,9 @@ impl CoreApi {
         } else {
             (self.view.settle_epoch, self.view.settled) = (0, 0);
         }
+        // After the replica took what the server sent, which the replay reads.
+        self.show_own_word();
+        self.view.prediction = self.walking.prediction(self.shared.rtt_ns());
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
         self.clock.hear(self.view.last_server_tick);
@@ -1646,6 +1779,66 @@ impl CoreApi {
     fn start_view(&mut self, state: MorkConnState) {
         self.view = MorkView { state, ..MorkView::idle(self.view.pumps) };
         self.clock = Clock::default();
+        self.walking.end_session();
+    }
+
+    /// A frame of `count` actors begins. Its tick is heard and the others it names are framed at once, but what its
+    /// header says of the player's own inputs waits for the own actor (`Own`): a pump may end between the two.
+    fn hear_frame(&mut self, header: ActorsHeader, count: u8) {
+        let frame = self.own.hear_header(header);
+        self.view.player.barred = u8::from(self.own.barred());
+        if frame == Frame::Superseded {
+            self.skipping = count;
+            return;
+        }
+        self.skipping = 0;
+        self.clock.hear(header.tick);
+        self.actors.on_frame(header, count);
+        #[cfg(feature = "test-inputs")]
+        {
+            self.last_frame_actors.1 = 0;
+            self.last_frame_actors.2 = header.tick;
+        }
+        if let Some(replica) = &mut self.replica {
+            replica.light_frame(count, self.view.player_actor);
+        }
+    }
+
+    /// An actor of the frame. The player's own publishes the frame's word on its inputs with it, after the reset a new
+    /// placement makes, so that nothing of the new placement is heard by what the player did in the last.
+    fn hear_actor(&mut self, wire: &ActorWire) {
+        if self.skipping > 0 {
+            self.skipping -= 1;
+            return;
+        }
+        #[cfg(feature = "test-inputs")]
+        if self.last_frame_actors.1 < MAX_ACTORS {
+            self.last_frame_actors.0[self.last_frame_actors.1] = *wire;
+            self.last_frame_actors.1 += 1;
+        }
+        self.light_actor(wire, &wire.state);
+        let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
+        // Only an actor the frame still counts is heard, and the own actor's word with it (`Actors::on_actor`).
+        let commit = if wire.id == own && self.actors.awaits_actor() { self.own.commit() } else { None };
+        if commit.is_some_and(|commit| commit.reset) {
+            self.actors.reset_own();
+            self.walking.restart();
+            self.own_word = None;
+        }
+        let (Some(state), Some(commit)) = (self.actors.on_actor(wire, own), commit) else { return };
+        let (player, header) = (&mut self.view.player, commit.header);
+        (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
+            (header.tick, state.position, state.velocity, u8::from(state.grounded), state.yaw, wire.wielded);
+        player.told_position = state.position;
+        // The pose it is shown at is made once for the pump, from the newest word (`show_own_word`).
+        self.own_word = Some((header, state));
+        self.walking.hear_kind(wire.kind);
+        player.pitch = state.pitch;
+        player.mode = state.mode;
+        (player.applied_seq, player.applied_tick, player.refused_seq) =
+            (header.applied_seq, header.applied_tick, header.refused_seq);
+        (player.placement, player.resets, player.barred) =
+            (self.own.placement(), self.own.resets(), u8::from(self.own.barred()));
     }
 
     fn apply(&mut self, event: Event) {
@@ -1656,9 +1849,11 @@ impl CoreApi {
                 terrain_seed,
                 actor,
                 input_lead_ticks,
+                stale_after_ticks,
                 game_time_at_start_ms,
                 admissions,
             } => {
+                self.walking.begin_session(stale_after_ticks);
                 self.view.server_tick_hz = tick_hz;
                 self.view.mode_admissions = admissions;
                 self.clock = Clock::welcomed(tick);
@@ -1668,8 +1863,10 @@ impl CoreApi {
                 self.view.player_actor = u32::from(actor);
                 self.view.input_lead_ticks = input_lead_ticks;
                 self.view.player = MorkPlayer::default();
+                self.view.prediction = MorkPrediction::default();
                 self.input_seq = 0;
-                self.frame_tick = 0;
+                self.own = Own::default();
+                self.skipping = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
                 if self.view.state != MorkConnState::Closing {
@@ -1695,41 +1892,19 @@ impl CoreApi {
                 self.view.state =
                     if verdict == Verdict::Asked { MorkConnState::Trusting } else { MorkConnState::Untrusted };
             }
-            Event::ActorsFrame { header, count } => {
-                self.frame_tick = header.tick;
-                self.clock.hear(header.tick);
-                self.view.player.applied_seq = header.applied_seq;
-                self.view.player.applied_tick = header.applied_tick;
-                self.view.player.refused_seq = header.refused_seq;
-                self.actors.on_frame(header, count);
-                #[cfg(feature = "test-inputs")]
-                {
-                    self.last_frame_actors.1 = 0;
-                    self.last_frame_actors.2 = header.tick;
-                }
-                if let Some(replica) = &mut self.replica {
-                    replica.light_frame(count, self.view.player_actor);
-                }
+            Event::ActorsFrame { header, count } => self.hear_frame(header, count),
+            Event::Actor(wire) => self.hear_actor(&wire),
+            Event::Closed => {
+                self.walking.end_session();
+                self.view.state = MorkConnState::Closed;
             }
-            Event::Actor(wire) => {
-                #[cfg(feature = "test-inputs")]
-                if self.last_frame_actors.1 < MAX_ACTORS {
-                    self.last_frame_actors.0[self.last_frame_actors.1] = wire;
-                    self.last_frame_actors.1 += 1;
-                }
-                self.light_actor(&wire);
-                let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
-                if let Some(own) = self.actors.on_actor(&wire, own) {
-                    let player = &mut self.view.player;
-                    (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
-                        (self.frame_tick, own.position, own.velocity, u8::from(own.grounded), own.yaw, wire.wielded);
-                    player.mode = own.mode;
-                }
+            Event::Replaced => {
+                self.walking.end_session();
+                self.view.state = MorkConnState::Replaced;
             }
-            Event::Closed => self.view.state = MorkConnState::Closed,
-            Event::Replaced => self.view.state = MorkConnState::Replaced,
             Event::Forgotten => self.view.state = MorkConnState::Forgotten,
             Event::Failed(failure) => {
+                self.walking.end_session();
                 self.view.failure = failure;
                 if failure == MorkFailure::Cache {
                     self.view.decline_detail = self.shared.decline_detail();
@@ -1749,10 +1924,10 @@ impl CoreApi {
 }
 
 impl CoreApi {
-    /// Tells the light slots of an actor of the frame: its body from its kind's habitus, where the
-    /// server says it stands, and the light of what it wields. The client's own is told alike, so its
-    /// light follows the server's positions (the owner's call own-light-lag, 2026-12-10).
-    fn light_actor(&mut self, wire: &ActorWire) {
+    /// Tells the light slots of an actor of the frame: its body from its kind's habitus, standing at `state`, and
+    /// the light of what it wields. A frame tells of each actor once, at the pose the server says: the replica
+    /// counts the actors of the frame down, and one told twice would use up the place of another.
+    fn light_actor(&mut self, wire: &ActorWire, state: &ActorState) {
         let Some(replica) = &mut self.replica else { return };
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
@@ -1760,8 +1935,30 @@ impl CoreApi {
         let lit = content
             .habitus
             .of(wire.kind)
-            .and_then(|habitus| LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, lights.of(wire.wielded)));
+            .and_then(|habitus| LitActor::of(wire.id, wire.incarnation, habitus, state, lights.of(wire.wielded)));
         replica.light_actor(lit);
+    }
+
+    /// Shows the player where the core predicts it by the tick of the inputs it has sent, from the newest word of the
+    /// server on it heard since the last pump: once, however many frames the pump merged.
+    fn show_own_word(&mut self) {
+        let Some((header, told)) = self.own_word.take() else { return };
+        let (Some(content), Some(replica)) = (self.actors.content(), self.replica.as_ref()) else { return };
+        // With no world held, or one being let go, the player is shown where the server says, as heard.
+        let Some(rules) =
+            self.walking.rules(&content.habitus, self.view.server_tick_hz).filter(|_| !replica.is_ending())
+        else {
+            return;
+        };
+        let terrain = ReplicaTerrain::new(replica, &content.blocks);
+        let showing = self.walking.heard(&header, told, &rules, &terrain);
+        self.show(&showing);
+    }
+
+    /// The player is shown at `showing`: by the camera, by its own body and by what it aims from.
+    fn show(&mut self, showing: &Showing) {
+        self.view.player.position = showing.pose.position;
+        self.actors.show_own(&showing.pose, showing.seconds);
     }
 }
 
@@ -1781,6 +1978,7 @@ impl MorkView {
             input_lead_ticks: 0,
             mode_admissions: [MorkModeAdmission::default(); MORK_MOVEMENT_MODES],
             player: MorkPlayer::default(),
+            prediction: MorkPrediction::default(),
             announcement: MorkAnnouncement::default(),
             held_content_matches: 0,
             decline: MorkDecline::None,

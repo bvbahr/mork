@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
-#[cfg(feature = "test-hooks")]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
@@ -55,9 +55,11 @@ pub enum Command {
     Unwant(ChunkPos),
     /// Tell the server a chunk column's heights are let go.
     UnwantColumn(ColumnPos),
-    /// Tell the server what the player wants for a tick.
+    /// Tell the server what the player wants for a tick, made for the placement of its actor the
+    /// client last heard (`Message::Input`).
     Input {
         seq: u32,
+        placement: u32,
         tick: u64,
         input: MoveInput,
         hand: Option<u8>,
@@ -77,6 +79,8 @@ pub enum Event {
         actor: u16,
         /// How many ticks past the server's an input may be stamped.
         input_lead_ticks: u32,
+        /// How many steps with no input an intent lasts (`Message::Welcome`).
+        stale_after_ticks: u32,
         /// The game time at the sim's tick 0 (`Message::Welcome`).
         game_time_at_start_ms: u64,
         /// Whether the server admits each movement mode for the player (`Message::Welcome`).
@@ -165,6 +169,10 @@ pub struct Shared {
     /// How many tick datagrams arrived and the highest tick among them, one value so that a read
     /// never takes the count of one moment and the tick of a later one.
     ticks: Mutex<(u64, u64)>,
+    /// The connection's smoothed round trip in nanoseconds, which the runtime publishes as the session
+    /// runs; zero where there is no sample, as before a welcome and after a session. A round trip is
+    /// never zero, so no sample is not mistaken for a fast one.
+    rtt_ns: AtomicU64,
     /// Whether `Tick` datagrams are dropped as they arrive, so a test loses them alone.
     #[cfg(feature = "test-hooks")]
     ignore_ticks: std::sync::atomic::AtomicBool,
@@ -196,6 +204,7 @@ impl Shared {
             events: Ring::new(),
             wake: Notify::new(),
             ticks: Mutex::new((0, 0)),
+            rtt_ns: AtomicU64::new(0),
             #[cfg(feature = "test-hooks")]
             ignore_ticks: std::sync::atomic::AtomicBool::new(false),
             announcement: Mutex::new(MorkAnnouncement::default()),
@@ -277,6 +286,22 @@ impl Shared {
         *self.ticks.lock().expect("no thread panics while holding the lock") = (0, 0);
     }
 
+    /// Runtime: the connection's smoothed round trip, as the transport has it.
+    pub fn publish_rtt(&self, rtt: Duration) {
+        let nanos = u64::try_from(rtt.as_nanos()).unwrap_or(u64::MAX).max(1);
+        self.rtt_ns.store(nanos, Relaxed);
+    }
+
+    /// Runtime: the session is over, and its round trip with it.
+    pub fn clear_rtt(&self) {
+        self.rtt_ns.store(0, Relaxed);
+    }
+
+    /// API thread: the session's smoothed round trip in nanoseconds, if the transport has a sample.
+    pub fn rtt_ns(&self) -> Option<u64> {
+        Some(self.rtt_ns.load(Relaxed)).filter(|&nanos| nanos > 0)
+    }
+
     /// Runtime: the next command, waiting for one.
     pub async fn next_command(&self) -> Command {
         loop {
@@ -342,6 +367,22 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    /// A round trip is a sample from the first one published to the end of the session, and a quick
+    /// one is not told apart from none.
+    #[test]
+    fn a_round_trip_is_a_sample_until_the_session_ends() {
+        let shared = Shared::new();
+        assert_eq!(shared.rtt_ns(), None, "no sample before the transport has one");
+        shared.publish_rtt(Duration::from_micros(2_500));
+        assert_eq!(shared.rtt_ns(), Some(2_500_000));
+        shared.publish_rtt(Duration::ZERO);
+        assert_eq!(shared.rtt_ns(), Some(1), "a sample of nothing is still a sample");
+        shared.publish_rtt(Duration::MAX);
+        assert_eq!(shared.rtt_ns(), Some(u64::MAX), "one longer than a u64 holds is the longest");
+        shared.clear_rtt();
+        assert_eq!(shared.rtt_ns(), None);
+    }
 
     /// The count and the highest tick are read as one moment: a link that loses no tick has them
     /// equal at every read, however the runtime and the API thread interleave.

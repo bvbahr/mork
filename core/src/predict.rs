@@ -1,0 +1,1085 @@
+//! The player's own steps, taken before the server has said how they came out. The server stays the
+//! authority: it names the player's state after a tick, with the input it applied last and the keys it
+//! goes on with, and the client replays what it has sent and the server has not yet applied over that
+//! state, with the step the server takes (`movement::step`), so that what it shows is where the server
+//! will say the player stands, and the next word of the server corrects a replay that went another
+//! way. Nothing is ever shown that the server's own data could not support: a chunk the client cannot
+//! vouch for, a ring that has overflowed or a base too far behind give the server's pose, not a guess
+//! (D-B55FU43Y54ZJ5EEM, D-276Z5EFVMZJ73CIW).
+//!
+//! The same module stamps the inputs: an input is stamped to arrive before the tick it is for, by a
+//! lead that covers a round trip, once for each clock the client hears.
+
+use std::cell::Cell;
+
+use crate::content::{MAX_INPUT_LEAD_TICKS, MorkHabitus};
+use crate::held::{Held, applied_at};
+use crate::movement::{ActorState, MoveInput, Solids, step};
+use crate::protocol::{OFFSET_QUANTUM_METRES, told_position};
+use crate::replica::{Collision, Replica};
+use crate::world::VoxelPos;
+use crate::world::block::MorkBlockTable;
+
+/// The inputs a client keeps for replay: one longest lead and one longest run of missing actor frames.
+pub const REPLAY_RING_TICKS: u32 = 2 * MAX_INPUT_LEAD_TICKS;
+pub const REPLAY_RING: usize = REPLAY_RING_TICKS as usize;
+
+/// The bins of the histogram of how far a replay was from what was shown: the first through one offset
+/// quantum, each next twice as far as the one before, the last everything beyond. A literal in
+/// `MorkPredictionCounts::distances`, which the header takes it as, and held to it here.
+pub const DISTANCE_BINS: usize = 32;
+const _: () = assert!(DISTANCE_BINS == 32);
+
+/// The lead an input is stamped with, in ticks: the first boundary strictly beyond a round trip, so that
+/// on a link with none an input is one tick ahead, and no more than the server allows. `rtt_ns` is the
+/// transport's smoothed round trip, if it has a sample. The second is whether the allowance clipped it.
+pub fn lead_ticks(allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> (u32, bool) {
+    let allowed = u128::from(allowed.max(1));
+    let round_trip_ticks = u128::from(rtt_ns.unwrap_or(0)) * u128::from(tick_hz) / 1_000_000_000;
+    let wanted = 1 + round_trip_ticks;
+    // At most `allowed`, which is a u32.
+    (u32::try_from(wanted.min(allowed)).expect("an allowance fits"), wanted > allowed)
+}
+
+/// What the schedule says of a clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stamp {
+    /// An input for this tick is made now.
+    At(u64),
+    /// This clock, or a target no later than the last, has had its attempt.
+    Skipped,
+}
+
+/// When inputs are made: one attempt for each clock the client hears, for a tick later than the one
+/// before. A lead that shrinks waits for the clock to catch up, and one that grows leaves gaps; no input is
+/// made twice for a clock or backfilled with the keys held now.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Schedule {
+    /// The clock of the last attempt.
+    clock: Option<u64>,
+    /// The tick the last attempt was for, since the last restart: the send horizon.
+    horizon: Option<u64>,
+    clipped: u64,
+    lead: u32,
+}
+
+impl Schedule {
+    /// A schedule that has made no attempt.
+    pub const fn new() -> Self {
+        Self { clock: None, horizon: None, clipped: 0, lead: 0 }
+    }
+
+    /// The player is placed anew: what was stamped was for a place left, so the send horizon is let go and an
+    /// input may be stamped for a tick before it. The clock stays, and with it the one attempt for each clock.
+    pub fn restart(&mut self) {
+        self.horizon = None;
+    }
+
+    /// The attempt for `clock`, which is spent by being claimed, whether the input that follows is
+    /// queued or not: a full queue is the link's backlog, and the next clock's input goes instead.
+    pub fn claim(&mut self, clock: u64, allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> Stamp {
+        let (lead, clipped) = lead_ticks(allowed, tick_hz, rtt_ns);
+        self.lead = lead;
+        let Some(target) = clock.checked_add(u64::from(lead)) else { return Stamp::Skipped };
+        if self.clock.is_some_and(|last| clock <= last) || self.horizon.is_some_and(|last| target <= last) {
+            return Stamp::Skipped;
+        }
+        (self.clock, self.horizon) = (Some(clock), Some(target));
+        self.clipped = self.clipped.saturating_add(u64::from(clipped));
+        Stamp::At(target)
+    }
+
+    /// The tick the last attempt was for: the horizon the player's pose is shown at.
+    pub fn horizon(&self) -> Option<u64> {
+        self.horizon
+    }
+
+    /// The lead of the last claim, in ticks.
+    pub fn lead(&self) -> u32 {
+        self.lead
+    }
+
+    /// How many stamps the server's allowance cut short.
+    pub fn clipped(&self) -> u64 {
+        self.clipped
+    }
+}
+
+/// Keys that move nothing, at no facing: what the ring holds before it holds an input.
+const NO_INPUT: MoveInput = MoveInput { forward: 0, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false };
+
+/// An input as sent, kept until the server says it applied it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sent {
+    pub seq: u32,
+    pub stamp: u64,
+    pub input: MoveInput,
+    /// Whether it carries a build, which the server applies one to a tick: the inputs behind it wait.
+    pub builds: bool,
+}
+
+/// What the server last said of the player, from which the replay starts.
+#[derive(Clone, Copy, Debug)]
+pub struct Base {
+    /// The tick the state is after.
+    pub tick: u64,
+    pub state: ActorState,
+    /// The intent the player goes on with while no input applies.
+    pub held: Held,
+    pub applied_seq: u32,
+    pub refused_seq: u32,
+}
+
+/// The step's rules, which the content and the server's tick rate make.
+#[derive(Clone, Copy)]
+pub struct Rules<'a> {
+    pub habitus: &'a MorkHabitus,
+    pub step_seconds: f32,
+    pub stale_after_ticks: u32,
+}
+
+/// What the replay may read of the world, and whether it was asked for what it cannot.
+pub trait Terrain: Solids {
+    /// Whether any query since the last `clear_gap` was of data the client cannot vouch for, which was
+    /// answered as solid.
+    fn gap(&self) -> bool;
+    fn clear_gap(&self);
+}
+
+/// The replica's chunks as a replay reads them: what is the server's word, and a gap anywhere else.
+pub struct ReplicaTerrain<'a> {
+    replica: &'a Replica,
+    table: &'a MorkBlockTable,
+    gap: Cell<bool>,
+}
+
+impl<'a> ReplicaTerrain<'a> {
+    pub fn new(replica: &'a Replica, table: &'a MorkBlockTable) -> Self {
+        Self { replica, table, gap: Cell::new(false) }
+    }
+}
+
+impl Solids for ReplicaTerrain<'_> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        match self.replica.collision(VoxelPos::new(voxel[0], voxel[1], voxel[2])) {
+            Collision::Block(block) => self.table.solid(block),
+            // The world's edge stops an actor as it does on the server.
+            Collision::Outside => true,
+            Collision::Unready => {
+                self.gap.set(true);
+                true
+            }
+        }
+    }
+}
+
+impl Terrain for ReplicaTerrain<'_> {
+    fn gap(&self) -> bool {
+        self.gap.get()
+    }
+
+    fn clear_gap(&self) {
+        self.gap.set(false);
+    }
+}
+
+/// Why the server's pose is shown and not a replay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// An input was lost, refused or pushed out of the ring, and the server has yet to apply past it.
+    Fenced,
+    /// The base is further behind the target than the ring holds.
+    TooFar,
+    /// The base is past the tick that would be shown; at it, the server has said all there is to replay and the
+    /// replay of no steps is shown.
+    Overtaken,
+    /// The replay asked for what the client cannot vouch for.
+    Missing,
+}
+
+/// What the player is shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shown {
+    /// The replay's state at the target.
+    Predicted(ActorState),
+    /// The server's own.
+    Authority(Why),
+}
+
+/// What the replays came to: counts, saturating, and no trace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct MorkPredictionCounts {
+    /// Fresh bases chosen for replay, before the replay was tried; seeds and resets are apart.
+    pub eligible: u64,
+    /// Seeds: the first base after a reset or a join, which has nothing shown to compare with.
+    pub seeds: u64,
+    /// Placement changes and joins the predictor was cleared for.
+    pub resets: u64,
+    /// Bases whose replay was compared with what was shown at the same tick.
+    pub comparable: u64,
+    /// Compared replays that differed at all, and those whose difference the wire shows, and those whose
+    /// position matched but whose velocity, grounding or mode did not.
+    pub corrections: u64,
+    pub corrections_on_wire: u64,
+    pub state_corrections: u64,
+    /// Bases with nothing to compare with: none shown, or the base overtook what was.
+    pub unmatched_unshown: u64,
+    pub unmatched_overtaken: u64,
+    /// Replays given up for what the client could not vouch for.
+    pub stalls: u64,
+    /// Entries to and exits from the server's pose, and how many were seen as a jump of what was shown.
+    pub fallbacks_entered: u64,
+    pub fallbacks_exited: u64,
+    pub fallback_jumps: u64,
+    /// Inputs lost to a full ring or a hole in the sequence, and bases refused for them.
+    pub ring_overflows: u64,
+    pub holes: u64,
+    pub fenced: u64,
+    pub too_far: u64,
+    pub refusals: u64,
+    /// Steps replayed, and the most one base took.
+    pub steps: u64,
+    pub steps_high_water: u32,
+    /// The farthest a correction moved the player, in metres, and the sum of them.
+    pub distance_max: f32,
+    pub distance_sum: f64,
+    pub distances: [u32; 32],
+}
+
+impl MorkPredictionCounts {
+    const NONE: Self = Self {
+        eligible: 0,
+        seeds: 0,
+        resets: 0,
+        comparable: 0,
+        corrections: 0,
+        corrections_on_wire: 0,
+        state_corrections: 0,
+        unmatched_unshown: 0,
+        unmatched_overtaken: 0,
+        stalls: 0,
+        fallbacks_entered: 0,
+        fallbacks_exited: 0,
+        fallback_jumps: 0,
+        ring_overflows: 0,
+        holes: 0,
+        fenced: 0,
+        too_far: 0,
+        refusals: 0,
+        steps: 0,
+        steps_high_water: 0,
+        distance_max: 0.0,
+        distance_sum: 0.0,
+        distances: [0; DISTANCE_BINS],
+    };
+
+    /// The smallest bin bound, in offset quanta, that holds `percent` of the corrections; 0 for none.
+    pub fn distance_percentile_quanta(&self, percent: u32) -> u64 {
+        let total: u64 = self.distances.iter().map(|&count| u64::from(count)).sum();
+        let wanted = (total * u64::from(percent)).div_ceil(100);
+        let mut seen = 0;
+        for (bin, &count) in self.distances.iter().enumerate() {
+            seen += u64::from(count);
+            if total > 0 && seen >= wanted {
+                return 1 << bin;
+            }
+        }
+        0
+    }
+}
+
+impl Default for MorkPredictionCounts {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+/// How far a correction of `metres` is, as the bin of the histogram it falls in.
+fn distance_bin(metres: f32) -> usize {
+    let quanta = (metres / OFFSET_QUANTUM_METRES).ceil();
+    if quanta <= 1.0 {
+        return 0;
+    }
+    // A distance of a world is a few hundred million quanta at most, well within a u64.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let quanta = quanta as u64;
+    let bin = (quanta - 1).bit_width() as usize;
+    bin.min(DISTANCE_BINS - 1)
+}
+
+/// Where a replay stands: the state after `tick`, the intent it goes on with, and how many of the inputs
+/// kept it has taken; and the server's pose it began from, which is shown where the replay cannot go on.
+#[derive(Clone, Copy)]
+struct Cursor {
+    tick: u64,
+    state: ActorState,
+    held: Held,
+    taken: usize,
+    base: ActorState,
+}
+
+/// The pose shown last, and the tick it is at.
+#[derive(Clone, Copy)]
+struct Horizon {
+    tick: u64,
+    state: ActorState,
+}
+
+/// The player's own replay: the inputs sent and not yet applied, what is shown, and what the replays
+/// came to. Its storage is its own size, set by the content's bounds: it allocates nothing.
+pub struct Predictor {
+    ring: [Sent; REPLAY_RING],
+    first: usize,
+    len: usize,
+    /// The sequence number last recorded, to see a hole in the sequence.
+    last_seq: u32,
+    /// Until the server has applied this sequence, nothing is replayed.
+    fence: u32,
+    refused_seen: u32,
+    cursor: Option<Cursor>,
+    shown: Option<Horizon>,
+    /// The pose last published, and whether it was the server's.
+    published: Option<(ActorState, bool)>,
+    /// Whether the next base is the first since a reset.
+    seeding: bool,
+    counts: MorkPredictionCounts,
+}
+
+impl Default for Predictor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Predictor {
+    pub const fn new() -> Self {
+        Self {
+            ring: [Sent { seq: 0, stamp: 0, input: NO_INPUT, builds: false }; REPLAY_RING],
+            first: 0,
+            len: 0,
+            last_seq: 0,
+            fence: 0,
+            refused_seen: 0,
+            cursor: None,
+            shown: None,
+            published: None,
+            seeding: true,
+            counts: MorkPredictionCounts::NONE,
+        }
+    }
+
+    pub fn counts(&self) -> &MorkPredictionCounts {
+        &self.counts
+    }
+
+    /// How many inputs wait for the server's word.
+    pub fn pending(&self) -> usize {
+        self.len
+    }
+
+    /// The tick of the pose shown last, if that was a replay: a target never goes back before it.
+    pub fn horizon(&self) -> Option<u64> {
+        self.shown.map(|shown| shown.tick)
+    }
+
+    /// The player is somewhere else, or at a new join: what was sent was of a place left, and what was
+    /// shown is not what comes next, nor is a pose of it a jump from what was published (resets are counted
+    /// apart). The sequence goes on, as the connection's does.
+    pub fn reset(&mut self) {
+        self.first = 0;
+        self.len = 0;
+        self.fence = 0;
+        self.refused_seen = 0;
+        self.cursor = None;
+        self.shown = None;
+        self.published = None;
+        self.seeding = true;
+        self.counts.resets = self.counts.resets.saturating_add(1);
+    }
+
+    /// A new session: nothing of the last is kept, the counts included.
+    pub fn begin_session(&mut self) {
+        *self = Self::new();
+    }
+
+    /// An input the server was sent, in the order it was sent.
+    pub fn record(&mut self, sent: Sent) {
+        let hole = self.last_seq != 0 && sent.seq != self.last_seq.wrapping_add(1);
+        self.last_seq = sent.seq;
+        if hole {
+            self.counts.holes = self.counts.holes.saturating_add(1);
+            self.lose(sent.seq);
+        } else if self.len == REPLAY_RING {
+            self.counts.ring_overflows = self.counts.ring_overflows.saturating_add(1);
+            self.lose(sent.seq);
+        } else {
+            self.ring[(self.first + self.len) % REPLAY_RING] = sent;
+            self.len += 1;
+        }
+    }
+
+    /// Inputs through `seq` cannot be replayed whole: what was kept is let go, and the server's pose is
+    /// shown until it has applied past them. The inputs that follow are still kept.
+    fn lose(&mut self, seq: u32) {
+        self.first = 0;
+        self.len = 0;
+        self.fence = self.fence.max(seq);
+        self.cursor = None;
+    }
+
+    /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
+    /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
+    /// back. Each fresh base is replayed once; `extend` takes a later target on the same base.
+    pub fn rebase<T: Terrain>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+        if base.refused_seq != 0 && base.refused_seq != self.refused_seen {
+            self.refused_seen = base.refused_seq;
+            self.counts.refusals = self.counts.refusals.saturating_add(1);
+            self.fence = self.fence.max(base.refused_seq);
+        }
+        while self.len > 0 && self.ring[self.first].seq <= base.applied_seq {
+            self.first = (self.first + 1) % REPLAY_RING;
+            self.len -= 1;
+        }
+        let seed = std::mem::take(&mut self.seeding);
+        if seed {
+            self.counts.seeds = self.counts.seeds.saturating_add(1);
+        } else {
+            self.counts.eligible = self.counts.eligible.saturating_add(1);
+        }
+        let shown = self.shown.take();
+        self.cursor = None;
+        if self.fence != 0 && base.applied_seq < self.fence {
+            self.counts.fenced = self.counts.fenced.saturating_add(1);
+            return self.authority(base, Why::Fenced);
+        }
+        self.fence = 0;
+        let target = target.max(shown.map_or(0, |shown| shown.tick));
+        if target < base.tick {
+            if shown.is_some() {
+                self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
+            }
+            return self.authority(base, Why::Overtaken);
+        }
+        let steps = target - base.tick;
+        if steps > REPLAY_RING as u64 {
+            self.counts.too_far = self.counts.too_far.saturating_add(1);
+            return self.authority(base, Why::TooFar);
+        }
+        let mut cursor = Cursor { tick: base.tick, state: base.state, held: base.held, taken: 0, base: base.state };
+        let mut stepped = 0u32;
+        // Through what was shown first, to see how the server's word and the replay differ.
+        let matched = match shown {
+            Some(shown) if shown.tick >= base.tick => {
+                let Some(taken) = self.advance(&mut cursor, shown.tick, rules, terrain) else {
+                    return self.missing(base, 0);
+                };
+                stepped = taken;
+                Some((shown, cursor.state))
+            }
+            Some(_) => {
+                self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
+                None
+            }
+            None => {
+                if !seed {
+                    self.counts.unmatched_unshown = self.counts.unmatched_unshown.saturating_add(1);
+                }
+                None
+            }
+        };
+        let Some(more) = self.advance(&mut cursor, target, rules, terrain) else {
+            return self.missing(base, stepped);
+        };
+        self.count_steps(stepped + more);
+        if let Some((shown, replayed)) = matched {
+            self.compare(&shown.state, &replayed);
+        }
+        self.cursor = Some(cursor);
+        self.show(cursor.state, target)
+    }
+
+    /// Takes the same base on to a later `target`, with the inputs sent since; no new base, so nothing
+    /// is compared. `None` for no replay to go on from, whose pose is the server's.
+    pub fn extend<T: Terrain>(&mut self, target: u64, rules: &Rules<'_>, terrain: &T) -> Option<Shown> {
+        let mut cursor = self.cursor.take()?;
+        let shown = self.shown?;
+        if target <= shown.tick {
+            self.cursor = Some(cursor);
+            return Some(Shown::Predicted(shown.state));
+        }
+        let Some(steps) = self.advance(&mut cursor, target, rules, terrain) else {
+            self.shown = None;
+            self.counts.stalls = self.counts.stalls.saturating_add(1);
+            return Some(self.fall_back(cursor.base, Why::Missing));
+        };
+        self.count_steps(steps);
+        self.cursor = Some(cursor);
+        Some(self.show(cursor.state, target))
+    }
+
+    /// Steps `cursor` to `to`, each tick taking the inputs due as the server's pilot does: the newest
+    /// intent up to and including the first that builds, the rest waiting for the next tick. The
+    /// inputs stay kept, for the next base to retire by the server's word. `None` where a step asked
+    /// for what the client cannot vouch for, whose steps are to be thrown away.
+    fn advance<T: Terrain>(&self, cursor: &mut Cursor, to: u64, rules: &Rules<'_>, terrain: &T) -> Option<u32> {
+        let mut steps = 0;
+        while cursor.tick < to {
+            let tick = cursor.tick + 1;
+            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.builds));
+            let taken = applied_at(waiting, tick);
+            if taken > 0 {
+                cursor.held.apply(self.kept(cursor.taken + taken - 1).input);
+                cursor.taken += taken;
+            } else {
+                cursor.held.go_quiet(rules.stale_after_ticks);
+            }
+            terrain.clear_gap();
+            cursor.state = step(rules.habitus, rules.step_seconds, &cursor.state, cursor.held.intent(), terrain);
+            if terrain.gap() {
+                return None;
+            }
+            cursor.tick = tick;
+            steps += 1;
+        }
+        Some(steps)
+    }
+
+    /// The `at`th input kept, the oldest first.
+    fn kept(&self, at: usize) -> &Sent {
+        &self.ring[(self.first + at) % REPLAY_RING]
+    }
+
+    fn count_steps(&mut self, steps: u32) {
+        self.counts.steps = self.counts.steps.saturating_add(u64::from(steps));
+        self.counts.steps_high_water = self.counts.steps_high_water.max(steps);
+    }
+
+    /// Notes how far the replay is from what was shown at its tick.
+    fn compare(&mut self, shown: &ActorState, replayed: &ActorState) {
+        self.counts.comparable = self.counts.comparable.saturating_add(1);
+        if shown.position != replayed.position {
+            let [x, y, z] = shown.position.to(&replayed.position).map(f64::from);
+            // Metres, to a precision far finer than a quantum.
+            #[allow(clippy::cast_possible_truncation)]
+            let metres = (x * x + y * y + z * z).sqrt() as f32;
+            self.counts.corrections = self.counts.corrections.saturating_add(1);
+            self.counts.distance_sum += f64::from(metres);
+            self.counts.distance_max = self.counts.distance_max.max(metres);
+            let bin = distance_bin(metres);
+            self.counts.distances[bin] = self.counts.distances[bin].saturating_add(1);
+            if told_position(&shown.position) != told_position(&replayed.position) {
+                self.counts.corrections_on_wire = self.counts.corrections_on_wire.saturating_add(1);
+            }
+        } else if shown != replayed {
+            self.counts.state_corrections = self.counts.state_corrections.saturating_add(1);
+        }
+    }
+
+    /// Gives up the replay for what could not be vouched for: nothing is kept of it.
+    fn missing(&mut self, base: &Base, steps: u32) -> Shown {
+        self.count_steps(steps);
+        self.counts.stalls = self.counts.stalls.saturating_add(1);
+        self.authority(base, Why::Missing)
+    }
+
+    /// The server's pose, for `why`.
+    fn authority(&mut self, base: &Base, why: Why) -> Shown {
+        self.shown = None;
+        self.cursor = None;
+        self.fall_back(base.state, why)
+    }
+
+    fn fall_back(&mut self, state: ActorState, why: Why) -> Shown {
+        self.publish(state, true);
+        Shown::Authority(why)
+    }
+
+    fn show(&mut self, state: ActorState, tick: u64) -> Shown {
+        self.shown = Some(Horizon { tick, state });
+        self.publish(state, false);
+        Shown::Predicted(state)
+    }
+
+    /// Notes a pose published, and whether it was the server's: a change of kind that moves the pose is
+    /// a jump the player sees.
+    fn publish(&mut self, state: ActorState, authority: bool) {
+        if let Some((last, was)) = self.published
+            && was != authority
+        {
+            let counter =
+                if authority { &mut self.counts.fallbacks_entered } else { &mut self.counts.fallbacks_exited };
+            *counter = counter.saturating_add(1);
+            if last.position != state.position {
+                self.counts.fallback_jumps = self.counts.fallback_jumps.saturating_add(1);
+            }
+        }
+        self.published = Some((state, authority));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actors::position::MorkPosition;
+
+    const DT: f32 = 1.0 / 30.0;
+    const STALE: u32 = 8;
+    /// The first tick a base is after, with room before it for an input stamped long ago.
+    const S: u64 = 100;
+
+    /// A floor whose top face is at 4 m, everywhere, which can be taken away: a world the client has not
+    /// got, where every query is a gap.
+    struct Scene {
+        absent: Cell<bool>,
+        gap: Cell<bool>,
+    }
+
+    impl Scene {
+        fn new() -> Self {
+            Self { absent: Cell::new(false), gap: Cell::new(false) }
+        }
+    }
+
+    impl Solids for Scene {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            if self.absent.get() {
+                self.gap.set(true);
+                return true;
+            }
+            voxel[1] < 8
+        }
+    }
+
+    impl Terrain for Scene {
+        fn gap(&self) -> bool {
+            self.gap.get()
+        }
+
+        fn clear_gap(&self) {
+            self.gap.set(false);
+        }
+    }
+
+    fn standing() -> ActorState {
+        let position = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 4.0, 2.0] };
+        ActorState { position, grounded: true, ..ActorState::default() }
+    }
+
+    const FORWARD: MoveInput = MoveInput { forward: 127, ..NO_INPUT };
+
+    fn sent(seq: u32, stamp: u64, input: MoveInput) -> Sent {
+        Sent { seq, stamp, input, builds: false }
+    }
+
+    fn base(tick: u64, state: ActorState, applied_seq: u32) -> Base {
+        Base { tick, state, held: Held::facing(0, 0), applied_seq, refused_seq: 0 }
+    }
+
+    /// What `ticks` steps of `intents` come to, one a tick, then the last one on.
+    fn stepped(from: ActorState, intents: &[MoveInput], ticks: usize) -> ActorState {
+        let habitus = crate::content::tests_support::test_habitus();
+        let scene = Scene::new();
+        (0..ticks).fold(from, |state, tick| step(&habitus, DT, &state, intents[tick.min(intents.len() - 1)], &scene))
+    }
+
+    fn predicted(shown: Shown) -> ActorState {
+        match shown {
+            Shown::Predicted(state) => state,
+            Shown::Authority(why) => panic!("the server's pose was shown: {why:?}"),
+        }
+    }
+
+    #[test]
+    fn a_lead_covers_a_round_trip_and_no_more_than_the_server_allows() {
+        let ms = |ms: u64| Some(ms * 1_000_000);
+        // (allowed, tick rate, round trip, lead, clipped)
+        let cases = [
+            (8, 30, None, 1, false),
+            (8, 30, ms(1), 1, false),
+            (8, 30, ms(33), 1, false),
+            (8, 30, ms(34), 2, false),
+            (8, 30, ms(100), 4, false),
+            (8, 30, ms(400), 8, true),
+            (15, 30, ms(10_000), 15, true),
+            (8, 30, Some(u64::MAX), 8, true),
+            (0, 30, ms(100), 1, true),
+        ];
+        for (allowed, hz, rtt, lead, clipped) in cases {
+            assert_eq!(lead_ticks(allowed, hz, rtt), (lead, clipped), "{allowed} allowed, {hz} Hz, {rtt:?}");
+        }
+    }
+
+    #[test]
+    fn the_schedule_makes_one_attempt_for_each_clock_and_later_than_the_last() {
+        let mut schedule = Schedule::default();
+        let mut claim = |clock, rtt: Option<u64>| schedule.claim(clock, 8, 30, rtt.map(|ms| ms * 1_000_000));
+        assert_eq!(claim(10, None), Stamp::At(11));
+        assert_eq!(claim(10, None), Stamp::Skipped, "no second input for a clock");
+        assert_eq!(claim(10, Some(200)), Stamp::Skipped, "a round trip that grows is no new clock");
+        assert_eq!(claim(11, None), Stamp::At(12));
+        assert_eq!(claim(12, Some(100)), Stamp::At(16), "a lead that grows leaves a gap");
+        assert_eq!(claim(13, None), Stamp::Skipped, "a lead that shrinks waits");
+        assert_eq!(claim(14, None), Stamp::Skipped, "until the clock reaches past the last target");
+        assert_eq!(claim(15, None), Stamp::Skipped);
+        assert_eq!(claim(16, None), Stamp::At(17));
+        assert_eq!((schedule.horizon(), schedule.lead(), schedule.clipped()), (Some(17), 1, 0));
+        let mut clipping = Schedule::default();
+        assert_eq!(clipping.claim(1, 8, 30, Some(1_000_000_000)), Stamp::At(9));
+        assert_eq!(clipping.clipped(), 1, "a stamp the allowance cut short is counted");
+        assert_eq!(clipping.claim(u64::MAX, 8, 30, None), Stamp::Skipped, "a tick that is no tick");
+    }
+
+    #[test]
+    fn a_restarted_schedule_lets_go_its_horizon_and_keeps_the_one_attempt_for_each_clock() {
+        let mut schedule = Schedule::default();
+        assert_eq!(schedule.claim(10, 8, 30, Some(100_000_000)), Stamp::At(14));
+        schedule.restart();
+        assert_eq!(schedule.horizon(), None, "no input of the place left is the horizon");
+        assert_eq!(schedule.claim(10, 8, 30, None), Stamp::Skipped, "the clock had its attempt");
+        assert_eq!(schedule.claim(9, 8, 30, None), Stamp::Skipped, "and no earlier clock has another");
+        assert_eq!(schedule.claim(11, 8, 30, None), Stamp::At(12), "a tick before the old horizon is stamped");
+        assert_eq!(schedule.horizon(), Some(12));
+    }
+
+    #[test]
+    fn a_replay_takes_the_steps_the_server_takes() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        let shown = predictor.rebase(&base(S, standing(), 0), S + 6, &rules, &scene);
+        assert_eq!(predicted(shown), stepped(standing(), &[FORWARD], 6));
+        assert_ne!(predicted(shown).position, standing().position, "it moved before the server said so");
+        // The intent goes on while nothing applies, and turns neutral after the stale limit.
+        let mut late = Predictor::new();
+        late.record(sent(1, S + 1, FORWARD));
+        let ticks = 1 + STALE as usize + 4;
+        let shown = late.rebase(&base(S, standing(), 0), S + ticks as u64, &rules, &scene);
+        let mut intents = vec![FORWARD; 1 + STALE as usize];
+        intents.push(NO_INPUT);
+        assert_eq!(predicted(shown), stepped(standing(), &intents, ticks));
+    }
+
+    #[test]
+    fn a_replay_applies_what_is_due_as_the_pilot_does_and_a_build_takes_its_tick_alone() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let turned = MoveInput { forward: 127, yaw: 16_384, ..NO_INPUT };
+        let mut predictor = Predictor::new();
+        // Both are due at the first step; the first builds, so the second waits for the next.
+        predictor.record(Sent { builds: true, ..sent(1, S + 1, FORWARD) });
+        predictor.record(sent(2, S + 1, turned));
+        let shown = predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene);
+        assert_eq!(predicted(shown), stepped(standing(), &[FORWARD, turned], 3));
+        // An overdue pair with no build folds to the newest, at the first step.
+        let mut folded = Predictor::new();
+        folded.record(sent(1, S - 9, FORWARD));
+        folded.record(sent(2, S - 3, turned));
+        let shown = folded.rebase(&base(S, standing(), 0), S + 3, &rules, &scene);
+        assert_eq!(predicted(shown), stepped(standing(), &[turned], 3));
+    }
+
+    #[test]
+    fn the_applied_prefix_is_retired_by_sequence_whatever_its_stamp() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        (1..=4).for_each(|seq| predictor.record(sent(seq, S + u64::from(seq), FORWARD)));
+        predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &scene);
+        assert_eq!(predictor.pending(), 4, "replay retires nothing");
+        // Applied through 2, in however many ticks the server took: a late input is still pending.
+        predictor.rebase(&base(S + 1, standing(), 2), S + 4, &rules, &scene);
+        assert_eq!(predictor.pending(), 2);
+        predictor.rebase(&base(S + 2, standing(), 4), S + 4, &rules, &scene);
+        assert_eq!(predictor.pending(), 0);
+    }
+
+    #[test]
+    fn a_lead_that_shrinks_does_not_move_the_player_back() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        let far = predicted(predictor.rebase(&base(S, standing(), 0), S + 8, &rules, &scene));
+        let near = predicted(predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene));
+        assert_eq!(near, far, "the pose shown last is the horizon");
+        assert_eq!(predictor.horizon(), Some(S + 8));
+        assert_eq!(predictor.counts().comparable, 1);
+        assert_eq!(predictor.counts().corrections, 0);
+    }
+
+    #[test]
+    fn a_base_that_overtakes_what_was_shown_has_nothing_to_compare_with() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &scene);
+        let overtaking = predictor.rebase(&base(S + 6, standing(), 1), S + 9, &rules, &scene);
+        assert!(matches!(overtaking, Shown::Predicted(_)), "the target is still ahead");
+        let counts = predictor.counts();
+        assert_eq!((counts.seeds, counts.eligible, counts.comparable, counts.unmatched_overtaken), (1, 1, 0, 1));
+        let behind = predictor.rebase(&base(S + 12, standing(), 1), S + 9, &rules, &scene);
+        assert_eq!(behind, Shown::Authority(Why::Overtaken), "a base past the target is shown as it is");
+    }
+
+    #[test]
+    fn a_base_at_what_was_shown_is_compared_with_it_and_is_what_the_next_input_goes_on_from() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 1, &rules, &scene);
+        // The word of the very tick shown, which applied the input: nothing is left to replay.
+        let after_one = stepped(standing(), &[FORWARD], 1);
+        let mut applied = Held::facing(0, 0);
+        applied.apply(FORWARD);
+        let caught_up = Base { tick: S + 1, state: after_one, held: applied, applied_seq: 1, refused_seq: 0 };
+        let shown = predictor.rebase(&caught_up, S + 1, &rules, &scene);
+        assert_eq!(shown, Shown::Predicted(after_one), "the pose told is the replay of no steps");
+        assert_eq!((predictor.counts().comparable, predictor.counts().corrections), (1, 0));
+        // The next input goes on from it, whatever the server has yet to say.
+        predictor.record(sent(2, S + 2, FORWARD));
+        let next = predictor.extend(S + 2, &rules, &scene).expect("a base to go on from");
+        assert_eq!(next, Shown::Predicted(stepped(standing(), &[FORWARD], 2)));
+        assert_eq!(predictor.counts().fallbacks_entered, 0);
+    }
+
+    #[test]
+    fn a_correction_is_counted_where_the_server_differed_and_a_match_is_not() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 6, &rules, &scene);
+        // The server's next word is what the replay said of tick S + 2, and applied the input.
+        let after_two = stepped(standing(), &[FORWARD], 2);
+        let held = Held::facing(0, 0);
+        let mut applied = held;
+        applied.apply(FORWARD);
+        let agreed = Base { tick: S + 2, state: after_two, held: applied, applied_seq: 1, refused_seq: 0 };
+        predictor.rebase(&agreed, S + 7, &rules, &scene);
+        assert_eq!((predictor.counts().comparable, predictor.counts().corrections), (1, 0), "it went as said");
+        // A server that stalled, and says the player is a hand behind: a correction of that size.
+        let after_three = stepped(standing(), &[FORWARD], 3);
+        let behind = after_three.position.moved([0.0, 0.0, -0.25]).expect("a short move");
+        let stalled = Base { state: ActorState { position: behind, ..after_three }, tick: S + 3, ..agreed };
+        let before = predictor.counts().corrections;
+        predictor.rebase(&stalled, S + 8, &rules, &scene);
+        let counts = predictor.counts();
+        assert_eq!((counts.comparable, counts.corrections), (2, before + 1));
+        assert_eq!(counts.corrections_on_wire, 1, "a quarter of a metre is on the wire");
+        assert!(counts.distance_max > 0.2 && counts.distance_max < 0.3, "{}", counts.distance_max);
+        assert_eq!(counts.distances.iter().map(|&count| u64::from(count)).sum::<u64>(), 1);
+        assert_eq!(counts.distances[distance_bin(counts.distance_max)], 1);
+    }
+
+    #[test]
+    fn a_difference_the_wire_cannot_show_is_counted_apart() {
+        let mut predictor = Predictor::new();
+        let state = standing();
+        let nudged = ActorState {
+            position: state.position.moved([OFFSET_QUANTUM_METRES / 8.0, 0.0, 0.0]).expect("a nudge"),
+            ..state
+        };
+        assert_eq!(told_position(&state.position), told_position(&nudged.position), "below what the wire tells");
+        predictor.compare(&state, &nudged);
+        let flown = ActorState { velocity: [0.0, 1.0, 0.0], ..state };
+        predictor.compare(&state, &flown);
+        let counts = predictor.counts();
+        assert_eq!((counts.comparable, counts.corrections, counts.corrections_on_wire), (2, 1, 0));
+        assert_eq!(counts.state_corrections, 1, "a change of velocity alone is apart");
+        assert_eq!((counts.distances[0], counts.distance_percentile_quanta(95)), (1, 1));
+    }
+
+    #[test]
+    fn distances_fall_in_bins_of_twice_the_one_before() {
+        let q = OFFSET_QUANTUM_METRES;
+        let bins = [
+            (0.0, 0),
+            (q, 0),
+            (q * 1.5, 1),
+            (q * 2.0, 1),
+            (q * 3.0, 2),
+            (q * 4.0, 2),
+            (q * 5.0, 3),
+            (1.0e9, DISTANCE_BINS - 1),
+        ];
+        for (metres, bin) in bins {
+            assert_eq!(distance_bin(metres), bin, "{metres} m");
+        }
+        let mut counts = MorkPredictionCounts::default();
+        counts.distances[0] = 90;
+        counts.distances[3] = 10;
+        assert_eq!((counts.distance_percentile_quanta(50), counts.distance_percentile_quanta(95)), (1, 8));
+    }
+
+    #[test]
+    fn a_full_ring_or_a_hole_in_the_sequence_shows_the_server_until_it_has_caught_up() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        let held = REPLAY_RING_TICKS;
+        (1..=held).for_each(|seq| predictor.record(sent(seq, S + u64::from(seq), FORWARD)));
+        assert_eq!(
+            (predictor.pending(), predictor.counts().ring_overflows),
+            (REPLAY_RING, 0),
+            "the ring holds its size"
+        );
+        predictor.record(sent(held + 1, S + u64::from(held) + 1, FORWARD));
+        assert_eq!((predictor.pending(), predictor.counts().ring_overflows), (0, 1), "one more is a loss");
+        // Newer inputs are kept, and the server's pose is shown until it applied past the loss.
+        predictor.record(sent(held + 2, S + u64::from(held) + 2, FORWARD));
+        assert_eq!(predictor.pending(), 1);
+        let fenced = predictor.rebase(&base(S, standing(), 3), S + 2, &rules, &scene);
+        assert_eq!(fenced, Shown::Authority(Why::Fenced));
+        let covered = predictor.rebase(&base(S + 1, standing(), held + 1), S + 3, &rules, &scene);
+        assert!(matches!(covered, Shown::Predicted(_)), "a sample past the fence is replayed");
+        assert_eq!(predictor.pending(), 1, "only what the server has applied is retired");
+        let counts = predictor.counts();
+        assert_eq!((counts.fenced, counts.fallbacks_entered, counts.fallbacks_exited), (1, 0, 1));
+
+        let mut gapped = Predictor::new();
+        gapped.record(sent(1, S + 1, FORWARD));
+        gapped.record(sent(3, S + 3, FORWARD));
+        assert_eq!((gapped.counts().holes, gapped.pending()), (1, 0));
+        let fenced = gapped.rebase(&base(S, standing(), 2), S + 3, &rules, &scene);
+        assert_eq!(fenced, Shown::Authority(Why::Fenced), "the lost input's number is not passed");
+    }
+
+    #[test]
+    fn a_refusal_suspends_the_replay_through_its_sequence() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        (1..=3).for_each(|seq| predictor.record(sent(seq, S + u64::from(seq), FORWARD)));
+        let refusal = Base { refused_seq: 2, ..base(S + 1, standing(), 1) };
+        assert_eq!(predictor.rebase(&refusal, S + 4, &rules, &scene), Shown::Authority(Why::Fenced));
+        assert_eq!(
+            predictor.rebase(&Base { applied_seq: 2, ..refusal }, S + 4, &rules, &scene),
+            // The one input left applies at its own tick, the third of the base's, after two quiet steps.
+            Shown::Predicted(stepped(standing(), &[NO_INPUT, FORWARD], 3))
+        );
+        assert_eq!(predictor.counts().refusals, 1, "a refusal told again is not a new one");
+        // A later input that applies passes even a refused one.
+        let mut passing = Predictor::new();
+        (1..=3).for_each(|seq| passing.record(sent(seq, S + u64::from(seq), FORWARD)));
+        passing.rebase(&refusal, S + 4, &rules, &scene);
+        let applied = passing.rebase(&Base { applied_seq: 3, ..refusal }, S + 4, &rules, &scene);
+        assert!(matches!(applied, Shown::Predicted(_)));
+    }
+
+    #[test]
+    fn the_work_of_a_replay_is_bounded_by_the_ring() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        let ring = REPLAY_RING as u64;
+        let far = predictor.rebase(&base(S, standing(), 0), S + ring + 1, &rules, &scene);
+        assert_eq!(far, Shown::Authority(Why::TooFar), "no catching up beyond the ring");
+        assert_eq!((predictor.counts().steps, predictor.counts().too_far), (0, 1));
+        let most = predictor.rebase(&base(S, standing(), 0), S + ring, &rules, &scene);
+        assert!(matches!(most, Shown::Predicted(_)));
+        assert_eq!((predictor.counts().steps, predictor.counts().steps_high_water), (ring, REPLAY_RING_TICKS));
+    }
+
+    #[test]
+    fn data_the_client_cannot_vouch_for_is_shown_as_the_server_has_it_until_it_can() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        assert!(matches!(predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene), Shown::Predicted(_)));
+        scene.absent.set(true);
+        let missing = predictor.rebase(&base(S + 1, standing(), 1), S + 4, &rules, &scene);
+        assert_eq!(missing, Shown::Authority(Why::Missing));
+        assert_eq!(predictor.extend(S + 5, &rules, &scene), None, "nothing to go on from");
+        scene.absent.set(false);
+        let back = predictor.rebase(&base(S + 2, standing(), 1), S + 5, &rules, &scene);
+        assert!(matches!(back, Shown::Predicted(_)), "retried from the base on the next sample");
+        let counts = predictor.counts();
+        assert_eq!((counts.stalls, counts.fallbacks_entered, counts.fallbacks_exited), (1, 1, 1));
+        assert_eq!(counts.comparable, 0, "no replay is compared that was not made");
+    }
+
+    #[test]
+    fn a_target_further_on_goes_on_from_the_replay_with_the_inputs_sent_since() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        assert_eq!(predictor.extend(S + 2, &rules, &scene), None, "no replay yet");
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 2, &rules, &scene);
+        let turned = MoveInput { forward: 127, yaw: 8_192, ..NO_INPUT };
+        predictor.record(sent(2, S + 3, turned));
+        let shown = predictor.extend(S + 5, &rules, &scene).expect("a replay to go on from");
+        assert_eq!(predicted(shown), stepped(standing(), &[FORWARD, FORWARD, turned], 5));
+        assert_eq!(predictor.counts().eligible, 0, "going on is not a new base");
+        let same = predictor.extend(S + 4, &rules, &scene).expect("a replay to go on from");
+        assert_eq!(predicted(same), predicted(shown), "never back");
+    }
+
+    #[test]
+    fn a_reset_clears_what_was_sent_and_shown_and_the_next_base_is_a_seed() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene);
+        predictor.reset();
+        assert_eq!(predictor.pending(), 0);
+        predictor.record(sent(2, S + 5, FORWARD));
+        predictor.rebase(&base(S + 4, standing(), 0), S + 6, &rules, &scene);
+        let counts = predictor.counts();
+        assert_eq!((counts.resets, counts.seeds, counts.eligible, counts.unmatched_unshown), (1, 2, 0, 0));
+        assert_eq!(counts.comparable, 0, "what was shown before the reset is no comparison");
+        predictor.begin_session();
+        assert_eq!(*predictor.counts(), MorkPredictionCounts::default());
+    }
+
+    #[test]
+    fn a_reset_is_no_jump_from_what_was_published_before_it() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        assert!(matches!(predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &scene), Shown::Predicted(_)));
+        predictor.reset();
+        // The player stands elsewhere, where the world is not held: the server's pose is shown, and it is a
+        // place, not a fall back from a replay.
+        scene.absent.set(true);
+        let elsewhere =
+            ActorState { position: MorkPosition { chunk: [3, 0, 0], offset: [2.0, 4.0, 2.0] }, ..standing() };
+        let shown = predictor.rebase(&base(S + 9, elsewhere, 0), S + 10, &rules, &scene);
+        assert_eq!(shown, Shown::Authority(Why::Missing));
+        let counts = predictor.counts();
+        assert_eq!((counts.resets, counts.fallbacks_entered, counts.fallback_jumps), (1, 0, 0));
+    }
+
+    #[test]
+    fn a_replay_that_stalls_in_going_on_shows_the_pose_the_server_said_not_how_far_it_got() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        let ahead = predicted(predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene));
+        assert_ne!(ahead, standing(), "the replay went on from the base");
+        scene.absent.set(true);
+        assert_eq!(predictor.extend(S + 6, &rules, &scene), Some(Shown::Authority(Why::Missing)));
+        assert_eq!(predictor.published, Some((standing(), true)), "the server's pose, as it was told");
+        assert_eq!(predictor.counts().stalls, 1);
+    }
+
+    #[test]
+    fn showing_the_server_after_a_replay_is_a_jump_only_where_the_pose_moves() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &scene);
+        let refusal = Base { refused_seq: 1, ..base(S + 1, standing(), 0) };
+        assert_eq!(predictor.rebase(&refusal, S + 4, &rules, &scene), Shown::Authority(Why::Fenced));
+        assert_eq!((predictor.counts().fallbacks_entered, predictor.counts().fallback_jumps), (1, 1));
+    }
+}

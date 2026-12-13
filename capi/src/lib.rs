@@ -7,12 +7,14 @@ pub mod actors;
 pub mod beams;
 mod ffi;
 pub mod lights;
+mod own;
 pub mod profile;
 mod remotes;
 pub mod settings;
 pub mod sky;
 pub mod state;
 pub mod timings;
+pub mod walking;
 
 pub use ffi::*;
 

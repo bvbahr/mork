@@ -100,6 +100,30 @@ static void spend_turn(Walk *walk, Turn turn)
     walk_pitch(walk, walk->pitch_turns + turn.pitch_turns);
 }
 
+/* A scripted player's keys wait, as at a join, for the server to apply an input of its own, which
+   is the first the walk sends from here. */
+static void await_first_input(Walk *walk)
+{
+    walk->first_seq = 0;
+    if (walk->scripted_keys != 0) {
+        memset(walk->held, 0, sizeof walk->held);
+        walk->script_waits = true;
+    }
+}
+
+/* Starts the walk over for the player's new placement: it faces and looks as the server has it, and
+   what it was about to do is of the place it left. */
+static void restart(Walk *walk, const MorkView *view)
+{
+    walk->resets_seen = view->player.resets;
+    walk->turns = (float)view->player.yaw / (float)MORK_YAW_STEPS;
+    walk_pitch(walk, (float)view->player.pitch / (float)MORK_YAW_STEPS);
+    walk->building = false;
+    walk->choosing = false;
+    walk->switching = false;
+    await_first_input(walk);
+}
+
 bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkContent *content, Turn asked, float dt)
 {
     /* A server that has not said where the player is has not put it in the world. */
@@ -108,12 +132,28 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         walk->turns = (float)view->player.yaw / (float)MORK_YAW_STEPS;
         walk->facing_heard = true;
     }
+    /* Before the turn is spent, so that the turn asked in the placement the server left is not spent in the
+       one it put the player in. */
+    if (placed && view->player.resets != walk->resets_seen) {
+        restart(walk, view);
+        asked = (Turn){};
+    }
     spend_turn(walk, turn_add(asked, keys_turn(walk, dt)));
+    /* The server has told of a newer placement than the player's state is of: what the walk would
+       gate on or send is of the old one. */
+    if (placed && view->player.barred != 0) {
+        return true;
+    }
     /* A build or a mode asked for while the player is not placed was asked of a world it is not in,
-       before it joined or after it left, so it is dropped, not carried into the next. */
+       before it joined or after it left, so it is dropped, not carried into the next; and the next
+       join counts its inputs and its ticks afresh, takes the server's facing and has a script wait
+       again. */
     if (!placed) {
         walk->building = false;
         walk->switching = false;
+        walk->facing_heard = false;
+        walk->resets_seen = view->player.resets;
+        await_first_input(walk);
         return true;
     }
     bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;
@@ -122,10 +162,6 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
             walk->held[key] = (walk->scripted_keys & (1u << key)) != 0;
         }
         walk->script_waits = false;
-    }
-    uint64_t tick = view->clock_tick + 1;
-    if (tick <= walk->sent_for) {
-        return true;
     }
     if (walk->choosing && walk->hand >= content->kit_slots) {
         fprintf(stderr, "walk: slot %u is past this world's kit of %u slots: the hand stays\n", (unsigned)walk->hand,
@@ -136,29 +172,28 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
     uint16_t yaw = (uint16_t)(uint32_t)(walk->turns * (float)MORK_YAW_STEPS);
     /* Within the limit, short of straight up or down, so within MORK_MAX_PITCH. */
     int16_t pitch = (int16_t)lrintf(walk->pitch_turns * (float)MORK_YAW_STEPS);
-    uint32_t seq = 0;
     uint32_t mode = (uint32_t)walk->mode;
-    MorkResult sent = mork_core_send_input(
-        core, tick, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
+    MorkWalked walked = {};
+    MorkResult result = mork_core_walk(
+        core, axis(walk->held[WALK_FORWARD], walk->held[WALK_BACK], walk->pace),
         axis(walk->held[WALK_LEFT], walk->held[WALK_RIGHT], walk->pace), yaw, pitch, walk->held[WALK_JUMP] ? 1 : 0,
         walk->held[WALK_DESCEND] ? 1 : 0, walk->choosing ? &walk->hand : nullptr,
-        walk->building ? &walk->build : nullptr, walk->switching ? &mode : nullptr, &seq);
-    /* A full queue is the link's backlog: the input is skipped and the next tick's goes, with the
-       hand, the build and the mode this one would have carried. */
-    if (sent == MorkResult_QueueFull) {
-        walk->sent_for = tick;
+        walk->building ? &walk->build : nullptr, walk->switching ? &mode : nullptr, &walked);
+    if (result != MorkResult_Ok) {
+        fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)result);
+        return false;
+    }
+    /* No attempt this frame, or a full queue, the link's backlog: the input is skipped and a later frame's
+       goes, with the hand, the build and the mode this one would have carried, and the facing and keys of
+       that frame. */
+    if (walked.outcome != MorkWalkOutcome_Sent) {
         return true;
     }
     walk->building = false;
     walk->choosing = false;
     walk->switching = false;
-    if (sent != MorkResult_Ok) {
-        fprintf(stderr, "walk: the core gave an error for an input (result %u)\n", (unsigned)sent);
-        return false;
-    }
-    walk->sent_for = tick;
     if (walk->first_seq == 0) {
-        walk->first_seq = seq;
+        walk->first_seq = walked.seq;
     }
     return true;
 }

@@ -99,8 +99,10 @@ world::roof::a_roof_above_the_interest_volume_darkens_the_client_below_it_and_re
 world::roof::the_roof_is_known_on_a_lossy_link_by_its_digests
 
 ## since 2026-12-10, each with its reason
+night::a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit a client whose pump takes one event of the stream, so that a pump ends between two actors of a frame, which the night scenarios' clients (whole frames, as the C client's pump does) cannot be made to do, and the lights it checks need the night set
 mork_server::sim::restart::periodic_publication_and_blocked_exit the parent must survive killing its server at writer barriers; only the library test build can hold publication and expire the supervisor without shipping fault controls
 world::frame_boundary::bench starts no server, and is ignored, run by name through scripts/world.sh: it times the boundary on a core holding the base content, which outside the C client only the scripted client's start builds
 world::crowd the shared world itself (support/world.rs), its crowd
 world::viewer the shared world itself (support/world.rs), its viewer, a test of its own as one client at the full view distance, since eight of them in one process starve the server (L-2F3F3OPZ7SQ2PKS6)
 world::scenario::world the shared world itself (support/world.rs), measured, then the roof's two worlds (world.rs's `roof`), which need a laying desk and a lossy link no shared world has, and the checkpoint's: the shared server's earlier cuts have already taken the marks of its edits, and filling its store to capacity would refuse the edits of the phases after
+scenarios::walk::a_player_predicted_over_each_impaired_link_walks_to_the_wall_and_settles_where_the_server_says a server and a client each on an impaired link, once for each of the two latency presets (a server on one link serves one preset, so each takes its own); the wall's walk is clean and no shared world has a link of 100 ms or 200 ms round trip, and the shared wall's way is laid and walked here again, not extended, because that walk's checks are the clean link's exact ones

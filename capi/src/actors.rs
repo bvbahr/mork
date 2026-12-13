@@ -527,6 +527,20 @@ impl Actors {
         }
     }
 
+    /// The server put the player's own actor somewhere or faced it (`Remotes::reset_own`).
+    pub fn reset_own(&mut self) {
+        if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
+            remotes.reset_own(table);
+        }
+    }
+
+    /// The player's own actor is shown at `pose`, `seconds` after it was last (`Remotes::show_own`).
+    pub fn show_own(&mut self, pose: &ActorState, seconds: f32) {
+        if let Some(remotes) = &mut self.remotes {
+            remotes.show_own(pose, seconds);
+        }
+    }
+
     /// Metres the player's own actor, seen from its eyes, and the eye with it, lag below where the server has it as
     /// it rises up a step (`Remotes::own_step_lag`); 0 with no table to show it in.
     pub fn own_step_lag(&self) -> f32 {
@@ -545,6 +559,15 @@ impl Actors {
     pub fn on_frame(&mut self, header: ActorsHeader, count: u8) {
         if let (Some(remotes), Some(table)) = (&mut self.remotes, &mut self.table) {
             remotes.begin_frame(table, header, count);
+        }
+    }
+
+    /// Whether the next actor told of is one of the frame (`on_actor` returns the player's own state for it); where
+    /// no table shows the actors, every one is.
+    pub fn awaits_actor(&self) -> bool {
+        match (&self.remotes, &self.table, self.content.as_ref().and_then(|held| held.rigs.as_ref())) {
+            (Some(remotes), Some(_), Some(_)) => remotes.awaits_actor(),
+            _ => true,
         }
     }
 

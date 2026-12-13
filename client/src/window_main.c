@@ -322,6 +322,11 @@ static void draw_state(ScreenText *text, const MorkView *view)
     screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd.count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
+    const MorkPrediction *walk = &view->prediction;
+    screen_text_line(text, "walk       : round trip %" PRIu64 " ms, inputs %" PRIu32 " ticks ahead, %" PRIu64
+                     " replays compared, %" PRIu64 " corrected, the server's pose shown %" PRIu64 " times",
+                     walk->rtt_ns / NANOS_PER_MILLI, walk->lead_ticks, walk->counts.comparable,
+                     walk->counts.corrections, walk->counts.fallbacks_entered);
 }
 
 /* Lines as the cadence last made them. */
@@ -644,9 +649,9 @@ static void dig_event(const sapp_event *event)
     }
 }
 
-/* The player's part of the frame: the build it asked for, then the input that carries it, the walk
+/* The player's controls for the frame: the build it asked for, then the input that carries it, the walk
    having spent the turn the mouse asked for since the last frame, as the turn keys' is spent. */
-static bool play_step(MorkCore *core, const MorkView *view)
+static bool play_controls(MorkCore *core, const MorkView *view)
 {
     if (!playing(view)) {
         dig_rest(&app.dig);
@@ -663,6 +668,16 @@ static bool play_step(MorkCore *core, const MorkView *view)
     Turn turn = app.asked_turn;
     app.asked_turn = (Turn){};
     return walk_step(&app.walk, core, view, app.host.content, turn, (float)sapp_frame_duration());
+}
+
+/* The player's part of the frame. What it costs, the core's replay of the player's steps among it, is
+   charged to the system that drives the player's own actor. */
+static bool play_step(MorkCore *core, const MorkView *view)
+{
+    CpuScope scope = cpu_scope_begin();
+    bool stepped = play_controls(core, view);
+    cpu_scope_end(core, MorkTiming_ActorsScript, scope);
+    return stepped;
 }
 
 /* The world target's width over its height. */

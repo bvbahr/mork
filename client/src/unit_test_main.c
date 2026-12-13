@@ -13,6 +13,7 @@ int main(void)
     devtools_keys_checks();
     figures_checks();
     mouse_checks();
+    walk_checks();
     terrain_cull_checks();
     beam_exposure_checks();
     return check_summary("unit-test", "");
