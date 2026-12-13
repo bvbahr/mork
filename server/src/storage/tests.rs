@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -109,8 +110,8 @@ fn lock_survives_replacement_and_no_draft_is_a_commit() {
     }
     let committed = fs::read(&file.committed).expect("commit");
     file.image.cut = NEW;
-    codec::write(File::create(&file.draft).expect("draft"), &file.image, || {}).expect("complete draft");
-    assert_ne!(fs::read(&file.draft).expect("draft"), committed);
+    codec::write(File::create(folder.join("world.tmp")).expect("draft"), &file.image, || {}).expect("complete draft");
+    assert_ne!(fs::read(folder.join("world.tmp")).expect("draft"), committed);
     drop(file);
     let (file, store) = open(folder);
     assert_eq!(store.edited_chunks(), 0);

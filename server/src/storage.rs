@@ -1,9 +1,10 @@
 //! A locked world and its one reusable checkpoint. The store stays with the sim; only this
 //! object goes to the writer. A failed open gives the caller no handle with which to publish.
 
+use mork_core::publication::Publication;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::characters::SavedCharacters;
 use mork_core::content::{ServerConfig, SharedContent};
@@ -102,8 +103,8 @@ pub struct WorldFile {
     _lock: WorldLock,
     #[cfg(unix)]
     directory: File,
-    committed: PathBuf,
-    draft: PathBuf,
+    committed: Box<Path>,
+    publication: Publication,
     pub(crate) image: Image,
     pub(crate) created: bool,
     #[cfg(test)]
@@ -129,6 +130,8 @@ impl WorldFile {
         create: impl FnOnce() -> Seeds,
         reader: impl FnOnce(&Path) -> io::Result<File>,
     ) -> io::Result<(Self, ChunkStore)> {
+        // Resolve once, including the verbatim prefix for long Windows paths.
+        let folder = fs::canonicalize(folder)?;
         let lock =
             OpenOptions::new().read(true).write(true).create(true).truncate(false).open(folder.join("world.lock"))?;
         lock.try_lock().map_err(|error| {
@@ -170,14 +173,18 @@ impl WorldFile {
             _lock: lock,
             created,
             #[cfg(unix)]
-            directory: File::open(folder)?,
-            committed,
-            draft: folder.join("world.tmp"),
+            directory: File::open(&folder)?,
+            publication: Publication::new(&folder.join("world.tmp"), &committed)?,
+            committed: committed.into_boxed_path(),
             image,
             #[cfg(test)]
             at: |_| {},
         };
         Ok((world, store))
+    }
+
+    pub(crate) fn path_bytes(&self) -> usize {
+        self.committed.as_os_str().len() + self.publication.bytes()
     }
 
     pub fn seeds(&self) -> Seeds {
@@ -196,26 +203,14 @@ impl WorldFile {
 
     /// Writer only. A directory sync failure is a failure even though the name has changed.
     pub fn publish(&mut self) -> io::Result<()> {
-        // Never open a previous draft for writing: it might even name the same file as the save.
-        match fs::remove_file(&self.draft) {
-            Ok(()) => (),
-            Err(error) if error.kind() == ErrorKind::NotFound => (),
-            Err(error) => return Err(error),
-        }
-        let mut options = OpenOptions::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.write(true).create_new(true).open(&self.draft)?;
+        let mut file = self.publication.create_draft()?;
         codec::write(&mut file, &self.image, || {
             #[cfg(test)]
             (self.at)("partial");
         })?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&self.draft, &self.committed)?;
+        self.publication.replace()?;
         #[cfg(test)]
         (self.at)("replaced");
         #[cfg(unix)]

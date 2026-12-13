@@ -46,7 +46,7 @@ For slice 11b (shared-world PLAN.md); all three are server/src/characters.rs. Me
 
 
 ## Next
-PLAN task 2: finish writer allocation accounting and terminal diagnostics, then rerun the gates before handoff.
+PLAN task 2: finish terminal diagnostics, then rerun the gates before handoff.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,6 +59,8 @@ PLAN task 2: finish writer allocation accounting and terminal diagnostics, then 
 
 - Task 2 pre-demo proof: `cargo test -p mork-server --lib -- storage:: sim::restart` passed (10). The child ran the serving threads with a seated actor and the initial request period already elapsed. Kills at partial draft and just after replacement recovered respectively the old and new roof/version, character position, hand and play. Expiring the independent supervisor at a held partial draft, in play and at final stop, exited 1 without a parent kill; each retained the old cut. Synthetic instants covered equality, late wake, overrun and late result. Making the draft name a directory exercised retry success, repeated failure, final failure and the last confirmed cut. First full check and unmeasured test passed before the synthetic grace adjustment (984 passed, 11 skipped).
 
+- Task 2 frozen path: `storage::writer::tests::the_playable_block_and_repeated_worker_handoffs_stay_frozen` measured exact declared block plus native paths and no sim or writer allocations across three synthetic periods and final publication in a long directory. All 11 storage/restart tests passed. Windows GNU `cargo check -p mork-server` passed with the project's Zig wrappers; Windows execution awaits CI.
+
 ## Harvest
 - [ ] decision: Prefer a whole-image rewrite despite extra I/O because independent replacements can restore a character and its terrain from different moments.
 - [ ] decision: Exclude competing world owners because atomic publication alone lets a stale server overwrite newer play or undo an operator removal.
@@ -67,7 +69,8 @@ PLAN task 2: finish writer allocation accounting and terminal diagnostics, then 
 - [ ] decision: Prefer a derived sorted index because waiting takeovers repeat far more often than row changes, and a second saved ordering could disagree with the rows.
 - [ ] learning: Explicit unlock matters even with close-on-exec: a concurrent process launch can inherit the open file description between fork and exec, transiently denying immediate reopen after close (server/src/storage.rs#WorldLock).
 - [ ] decision: Encode the exact fraction with prime-power mixed radices: their product divides time into the required common denominator, long division terminates for every supported tick rate and lexical order is duration order without a heap integer.
-- perf: task 1 checks exact slot bytes and zero heap allocation in capture and encoding. Integrated block and writer accounting (including platform file calls), capture cost, rewrite volume and lookup remain in PLAN.
+- [ ] decision: Prepare native path strings at startup because recurring filesystem path conversions can allocate even when capture and encoding do not (core/src/publication.rs#Publication).
+- perf: task 2 accounts for the complete block and prepared paths, checking repeated capture, handoff and real writer allocation locally. Index churn, capture cost and rewrite volume under the measured world workload remain in PLAN.
 
 ## Log
 - 2026-12-13 initialized
@@ -78,3 +81,4 @@ PLAN task 2: finish writer allocation accounting and terminal diagnostics, then 
 - 2026-12-13 owner (2026-12-13, sheet 2026-12-13-persist): mob-continuity=persist (live mobs survive a restart; content places mobs only in a new world); write-failure=retry-then-exit (one bounded retry inside the durable window, then stop play and exit unsuccessfully).
 - 2026-12-13 Task 2 integrated the full checkpoint: startup before bind, creation-only placement, one writer and supervisor, stop through final publication and isolated scenario worlds.
 - 2026-12-13 Added event-controlled child proof in the server library so controls stay out of shipped builds; the test ledger now includes library tests.
+- 2026-12-13 Kept native publication paths inside the frozen allocation, with the system calls isolated in the core.

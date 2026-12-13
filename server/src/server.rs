@@ -134,6 +134,7 @@ impl Server {
             terrain: options.content.world.terrain_seed,
             secret: options.secret_seed,
         })?;
+        (options.log)(format_args!("checkpoint paths {} bytes in addition to the capacity block", file.path_bytes()));
         if !file.created {
             (options.log)(format_args!(
                 "Restoring world in {}; seed overrides apply only to new worlds.",
