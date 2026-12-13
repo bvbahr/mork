@@ -38,7 +38,7 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-PLAN task 1 is under way on `task/predict-walk`: commit 1 (shared step) is done; commit 2 (restart data) is next. The only open experiment input gates task 3, not implementation:
+PLAN task 1 is under way on `task/predict-walk`: commits 1 (shared step) and 2 (restart data) are done; commit 3 (own publication) is next. The only open experiment input gates task 3, not implementation:
 - [Owner sheet](http://10.11.1.21:8765/_/s/invtepbk4i) `prediction-latency`: is 100 ms round trip or each way? Recommend `rtt-100`, 50 ms added per sender and 2% loss per direction, matching a nearby server. `each-way-100` adds 200 ms round trip. Record the answer before acceptance; the owner judges feel on the measured build.
 
 ## Evidence
@@ -47,12 +47,21 @@ PLAN task 1 is under way on `task/predict-walk`: commit 1 (shared step) is done;
 - `core/src/movement.rs#heading_sin_cos` replaces host `sin_cos` and `hypot` in the step. All 65536 headings were audited by `heading-oracle.py` (this folder; mpmath at 256 bits, sinpi and cospi of yaw/32768 rounded to binary32, ties to even; it imports neither the reduction nor the polynomials): every heading's sine and cosine is the correctly rounded binary32 (0 ulp worst, 65536 of 65536 both exact), cardinals exact with positive zeros. The oracle itself was checked to fail on a table with a cardinal one ulp off. The second reviewer of the script and its worst cases is the unit review.
 - Pin `the_step_is_pinned_across_builds`: one FNV-1a digest of all heading pairs, all i8 axis-pair normalisers and every field after each step of two written-out trajectories (diagonal into a wall, jump, stop; turn under a strafe), with an explicit habitus. `the_pinned_trajectories_meet_a_wall_and_leave_the_ground` holds the trajectories to what they claim.
 - Seen to fail when broken: host `sin_cos` in `heading_sin_cos` moved the pin (to 2614809505504921510) and failed the ulp and cardinal test; `hypot` for the normaliser moved the pin; a sine series cut to degree 7 failed the ulp test (yaw 6843) and the pin.
-- `windows-run` now runs the pin by name and greps its `ok` line.
+- `windows-run` now runs the pin by name and greps its `ok` line. Branch CI run 49143873793 passed, Windows included (12 min 11 s).
+
+### Task 1, commit 2: restart data
+- Wire: every actors header carries the placement generation and the held intent (two axes, jump, descend, and the steps left before it turns neutral); `Welcome` carries `stale_after_ticks`; `Input` carries the placement it was made for. A full snapshot is still one datagram: `a_full_snapshot_takes_every_byte_of_a_datagram` (31 actors, header 34 bytes, 1150 of 1150). `every_message_is_pinned_so_that_a_change_to_the_wire_moves_its_digest` moved to 8110249654115421546.
+- `core::held::Held` is the one rule for what an actor does while no input applies; the server's pilot uses it now and a client's replay will (commit 4). `pilot.rs` has one restart transition behind admission, relocation and reset: it drops waiting inputs and held intent, seeds neutral keys at the given facing, and forgets what it told of applied and refused inputs, keeping the session's sequence high-water. `relocate` advances the generation without reuse; at the last number the pilot is left whole and the caller ends the session. Nothing in production relocates a player yet (first producer: a respawn or teleport), so `relocate` is test-only and the exhausted-session end has no caller to test against.
+- Bug fixed: a returning character lost its restored yaw to the pilot's zero facing at its first step, before any input arrived. Admission now seats the pilot at the entered actor's facing.
+- Tests, each seen to fail with its guarantee broken: `a_returning_player_keeps_the_facing_it_was_left_with_until_it_sends_an_input` (sim; failed at tick 7 with yaw 0 when `seat` was removed from admission); `an_input_in_flight_through_a_relocation_is_dropped_whole_and_the_sequence_goes_on` (failed when the placement comparison was broken); `a_relocated_player_faces_as_placed_and_forgets_inputs_and_what_was_told_of_them` (failed when waiting inputs were kept); `what_the_pilot_holds_is_told_as_the_last_step_left_it` (stall and stale life), `a_session_that_has_used_every_placement_is_left_as_it_was`; protocol tests for the layout, unnamed bits, remaining above the content bound and a welcome that lifts it.
+- The C client echoes the last placement it heard in each input (`capi/src/state.rs`); barrier staging comes in commit 3.
+- `mise run check` 28 s of 60 s; `mise run test` 111 s of 151 s (unmeasured host).
 
 ## Harvest
 - [ ] decision: Why replay needs a post-step held intent and an explicit placement generation rather than acknowledgement age, actor incarnation or a distance threshold.
 - [ ] decision: Why input lead covers the round trip from the heard clock and correction compares the same horizon without smoothing through collision. Revisit L-A7M3MVIYH64DNZCV and D-HR6SQVUPUB32GVK5 on delivery.
 - [ ] learning: A trig-free heading needs no table: reduce the integer yaw by quadrant and reflection into the first eighth, evaluate fixed-order Taylor in f64, round once; at 1e-14 truncation every one of the 65536 headings is correctly rounded to f32, so an oracle at 256 bits agrees bit for bit.
+- [ ] learning: A pilot that zeroed its facing on seating silently overwrote a restored character's yaw at its first step; any state a transition must keep belongs in the one restart that seats, places and faces, not in a reset that forgets everything.
 - [ ] perf: Design bounds replay, session storage and wire growth. No code measured yet; verify frozen footprints, high-water, correction coverage, bandwidth, client frame and server tick in PLAN tasks 1–3.
 
 ## Log

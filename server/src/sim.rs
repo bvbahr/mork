@@ -978,6 +978,7 @@ impl Sim {
         client.seat = Seat::Occupied;
         client.actor = Some(actor);
         client.character = Some(character);
+        client.pilot.seat(state.yaw, state.pitch);
         shared.stats.seat_taken();
         gate.admit(seat, tick - 1, actor);
     }
@@ -1320,7 +1321,7 @@ impl Sim {
             match self.clients[seat].pilot.receive(input, tick, lead) {
                 Received::Refused => shared.stats.input_refused(),
                 Received::Late => shared.stats.input_late(),
-                Received::Waiting | Received::Repeat => {}
+                Received::Waiting | Received::Repeat | Received::Superseded => {}
             }
         }
         if popped {
@@ -1351,6 +1352,8 @@ impl Sim {
                 applied_seq: acknowledged.applied_seq,
                 applied_tick: acknowledged.applied_tick,
                 refused_seq: acknowledged.refused_seq,
+                placement: client.pilot.placement(),
+                held: client.pilot.held(shared.options.content.players.stale_after_ticks),
             };
             queued |= send(lane, shared, &Datagram::of_actors(&header, nearby));
         }
@@ -1595,6 +1598,7 @@ mod tests {
                     MoveInput { forward: 127, strafe: if tick % 40 < 20 { 0 } else { 60 }, ..MoveInput::default() };
                 assert!(shared.lanes[0].inputs.push(Input {
                     seq: u32::try_from(tick).expect("few"),
+                    placement: 0,
                     tick: stamp,
                     input,
                     hand: None,
@@ -1683,7 +1687,8 @@ mod tests {
             let (tick, lanes) = (self.tick, &self.shared.lanes[..self.actors.len()]);
             for lane in lanes {
                 let seq = u32::try_from(tick).expect("few");
-                let input = Input { seq, tick, input: MoveInput::default(), hand: None, build, mode: None };
+                let input =
+                    Input { seq, placement: 0, tick, input: MoveInput::default(), hand: None, build, mode: None };
                 assert!(lane.inputs.push(input));
             }
             self.sim.run_tick(&self.shared, tick);
@@ -1759,6 +1764,33 @@ mod tests {
     /// How many ticks the join below is watched for: past the content's load ticks for every chunk
     /// a step waits for.
     const JOIN_TICKS: u64 = 60;
+
+    /// A returning player's character faces as it was left through every step before its first input,
+    /// and the actors frame tells the placement it entered at and neutral keys.
+    #[test]
+    fn a_returning_player_keeps_the_facing_it_was_left_with_until_it_sends_an_input() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let seed = options.content.world.terrain_seed;
+        let player = Fingerprint([3; 32]);
+        let spawn =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks);
+        let left = ActorState { yaw: 40_000, ..spawn.expect("room to stand") };
+        assert!(sim.characters.create(player, &left).is_some());
+        assert!(shared.gates[0].claim(player));
+        for tick in 1..=JOIN_TICKS {
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &shared.options.blocks);
+            }
+            let actor = sim.clients[0].actor.expect("admitted at the first tick");
+            let state = sim.actors.get(actor).expect("the actor stays").state;
+            assert_eq!(state.yaw, 40_000, "facing as left, at tick {tick}");
+        }
+        assert!(sim_stats(&shared).steps_stalled < JOIN_TICKS, "the actor took steps, so facing was tested");
+        assert_eq!(sim.clients[0].pilot.placement(), 0);
+    }
 
     /// A player who joins over a building, on whose roof an edit has built, stands on what was built
     /// from the tick it is placed: through the ticks it waits for its chunks, and once it steps.

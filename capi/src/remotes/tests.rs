@@ -303,7 +303,8 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         from_its_eyes(&mut remotes, table, 0.0625);
         // The server's echo, some ticks on, is what this client started: it plays on by frame time.
         own.last_build = Some(LastBuild { kind: BuildKind::Break, age: 2 });
-        let applied = |tick, seq| ActorsHeader { tick, applied_seq: seq, applied_tick: tick, refused_seq: 0 };
+        let applied =
+            |tick, seq| ActorsHeader { tick, applied_seq: seq, applied_tick: tick, ..ActorsHeader::default() };
         receive(&mut remotes, rigs, table, &told(applied(4, 1), &[own]));
         from_its_eyes(&mut remotes, table, 0.0625);
         assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.125)), "not started again");

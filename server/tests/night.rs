@@ -239,6 +239,7 @@ fn a_hand_past_the_kit_ends_the_session_with_the_detail_in_the_log() {
         let mut hostile = join_with_inputs(server.local_addr(), &key).await.expect("joined");
         let input = Message::Input {
             seq: 1,
+            placement: 0,
             tick: hostile.joined_tick,
             input: MoveInput::default(),
             hand: Some(slots),

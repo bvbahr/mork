@@ -692,6 +692,8 @@ pub struct CoreApi {
     actors: Actors,
     /// The sequence number of the last input sent, which the server applies in order.
     input_seq: u32,
+    /// The placement of the player's actor the last actors frame told, which each input is made for.
+    placement: u32,
     /// The tick of the actors frame being heard, which the player's state is as of once the
     /// frame's own actor has come too.
     frame_tick: u64,
@@ -863,6 +865,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             view: MorkView::idle(0),
             actors: Actors::new(Easing::new(config.remote_easing)),
             input_seq: 0,
+            placement: 0,
             frame_tick: 0,
             #[cfg(feature = "test-inputs")]
             last_frame_actors: ([EMPTY_WIRE; MAX_ACTORS], 0, 0),
@@ -1220,7 +1223,8 @@ impl CoreApi {
             return Err(MorkResult::BadArgument);
         }
         let seq = self.input_seq.wrapping_add(1).max(1);
-        if !self.shared.send_command(Command::Input { seq, tick, input, hand, build, mode }) {
+        let placement = self.placement;
+        if !self.shared.send_command(Command::Input { seq, placement, tick, input, hand, build, mode }) {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
@@ -1658,6 +1662,7 @@ impl CoreApi {
                 input_lead_ticks,
                 game_time_at_start_ms,
                 admissions,
+                ..
             } => {
                 self.view.server_tick_hz = tick_hz;
                 self.view.mode_admissions = admissions;
@@ -1669,6 +1674,7 @@ impl CoreApi {
                 self.view.input_lead_ticks = input_lead_ticks;
                 self.view.player = MorkPlayer::default();
                 self.input_seq = 0;
+                self.placement = 0;
                 self.frame_tick = 0;
                 self.view.announcement = self.shared.announced();
                 // A join welcomed after the client gave it up is being left.
@@ -1697,6 +1703,7 @@ impl CoreApi {
             }
             Event::ActorsFrame { header, count } => {
                 self.frame_tick = header.tick;
+                self.placement = header.placement;
                 self.clock.hear(header.tick);
                 self.view.player.applied_seq = header.applied_seq;
                 self.view.player.applied_tick = header.applied_tick;

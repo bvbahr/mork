@@ -8,19 +8,28 @@
 //! that any of them chose. A refused input's build and choices are dropped with it: the client
 //! hears the refusal (`Acknowledgement::refused_seq`), and choosing again is the player's, as
 //! building again is.
+//!
+//! An input is made for one placement of the player's actor, a count the pilot advances whenever the
+//! server puts the actor somewhere or faces it (`Pilot::relocate`). The placement drops what was
+//! waiting and what was held, faces the pilot as the actor now does and forgets what it told of
+//! inputs applied, and from then on an input made for an earlier placement is dropped whole, still
+//! counted in the session's sequence, as it was made before its player could see the move.
 
 use mork_core::build::Build;
+use mork_core::held::Held;
 use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::server::Input;
+use mork_core::protocol::HeldIntent;
 
 /// How the sim applies one player's inputs, and what it tells the player of them.
 pub(crate) struct Pilot {
     /// Inputs taken and not yet applied, in the order they were made; the first `len`.
     waiting: Box<[Input]>,
     len: usize,
-    intent: MoveInput,
-    /// Ticks since an input was applied.
-    quiet_ticks: u32,
+    /// What the player does while no input applies, and for how long.
+    held: Held,
+    /// Which placement of the player's actor inputs are made for.
+    placement: u32,
     /// The highest sequence number seen, applied, waiting or refused.
     newest_seq: u32,
     applied_seq: u32,
@@ -37,7 +46,13 @@ pub(crate) enum Received {
     Refused,
     /// Not newer than one already seen.
     Repeat,
+    /// Made for an earlier placement of the player's actor, or for one it has not had.
+    Superseded,
 }
+
+/// The session's placements are used up: the next would reuse a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Exhausted;
 
 /// What a player does at one tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +66,7 @@ pub(crate) struct Due {
 }
 
 /// What a player is told of its inputs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Acknowledgement {
     pub(crate) applied_seq: u32,
     pub(crate) applied_tick: u64,
@@ -64,8 +79,8 @@ impl Pilot {
         Self {
             waiting: vec![Input::default(); room].into_boxed_slice(),
             len: 0,
-            intent: MoveInput::default(),
-            quiet_ticks: 0,
+            held: Held::facing(0, 0),
+            placement: 0,
             newest_seq: 0,
             applied_seq: 0,
             applied_tick: 0,
@@ -79,23 +94,55 @@ impl Pilot {
 
     /// Forgets the player, for the next one to sit here.
     pub(crate) fn reset(&mut self) {
-        self.len = 0;
-        self.intent = MoveInput::default();
-        self.quiet_ticks = 0;
+        self.restart(0, 0);
+        self.placement = 0;
         self.newest_seq = 0;
+    }
+
+    /// Seats a player whose actor enters the world facing as given, so that the first step before any
+    /// input keeps the facing a character was left with.
+    pub(crate) fn seat(&mut self, yaw: u16, pitch: i16) {
+        self.restart(yaw, pitch);
+    }
+
+    /// Moves the player's actor to a new placement, facing as given: the one transition that a
+    /// seating and every later placing or facing by the server go through. A number is never reused in
+    /// a session, so that at the last the pilot is left as it was and the caller ends the session.
+    // The first producer is the server's own respawn or teleport; until it exists, only a test places a player.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn relocate(&mut self, yaw: u16, pitch: i16) -> Result<(), Exhausted> {
+        self.placement = self.placement.checked_add(1).ok_or(Exhausted)?;
+        self.restart(yaw, pitch);
+        Ok(())
+    }
+
+    /// Drops what waits, holds the keys neutral at the facing given and forgets what was told of inputs,
+    /// keeping the session's sequence high-water so that no input is taken twice.
+    fn restart(&mut self, yaw: u16, pitch: i16) {
+        self.len = 0;
+        self.held = Held::facing(yaw, pitch);
         self.applied_seq = 0;
         self.applied_tick = 0;
         self.refused_seq = 0;
     }
 
+    /// Which placement of the player's actor the pilot takes inputs for.
+    pub(crate) fn placement(&self) -> u32 {
+        self.placement
+    }
+
     /// Takes an input that reached the sim as tick `now` begins. One too far ahead, or that finds no
     /// room, is refused and its number told; one that is not newer than what was seen is a
-    /// repeat, which the ordered stream does not make, and is dropped.
+    /// repeat, which the ordered stream does not make, and is dropped, as is one made for another
+    /// placement, whose number still counts.
     pub(crate) fn receive(&mut self, input: Input, now: u64, lead_ticks: u32) -> Received {
         if input.seq <= self.newest_seq {
             return Received::Repeat;
         }
         self.newest_seq = input.seq;
+        if input.placement != self.placement {
+            return Received::Superseded;
+        }
         // Judged as it comes, not as it applies: a stall makes an input wait that was in time.
         let waiting = if input.tick < now { Received::Late } else { Received::Waiting };
         let too_far = input.tick > now.saturating_add(u64::from(lead_ticks));
@@ -140,18 +187,21 @@ impl Pilot {
         let (mut hand, mut build, mut mode) = (None, None, None);
         if taken > 0 {
             let last = folded(&self.waiting[..taken]);
-            (self.intent, hand, build, mode) = (last.input, last.hand, last.build, last.mode);
+            (hand, build, mode) = (last.hand, last.build, last.mode);
+            self.held.apply(last.input);
             (self.applied_seq, self.applied_tick) = (last.seq, tick);
-            self.quiet_ticks = 0;
             self.waiting.copy_within(taken..self.len, 0);
             self.len -= taken;
         } else {
-            self.quiet_ticks = self.quiet_ticks.saturating_add(1);
-            if self.quiet_ticks > stale_after {
-                self.intent = MoveInput { yaw: self.intent.yaw, pitch: self.intent.pitch, ..MoveInput::default() };
-            }
+            self.held.age(stale_after);
         }
-        Due { intent: self.intent, hand, build, mode }
+        Due { intent: self.held.intent(), hand, build, mode }
+    }
+
+    /// What the player does while no input applies, for a client that replays the step from here:
+    /// as the last step left it.
+    pub(crate) fn held(&self, stale_after: u32) -> HeldIntent {
+        self.held.to_wire(stale_after)
     }
 
     /// Waits out a tick without applying: the inputs whose tick has come fold into the newest of
@@ -203,7 +253,7 @@ mod tests {
 
     fn forward(seq: u32, tick: u64) -> Input {
         let input = MoveInput { forward: 127, ..MoveInput::default() };
-        Input { seq, tick, input, hand: None, build: None, mode: None }
+        Input { seq, placement: 0, tick, input, hand: None, build: None, mode: None }
     }
 
     fn flying(seq: u32, tick: u64, mode: MorkMovementMode) -> Input {
@@ -422,6 +472,97 @@ mod tests {
         assert_eq!(pilot.stall(6), 0);
         assert_eq!(pilot.apply_due(7, LEAD).build, Some(build(3)), "one whose tick comes after the stall is kept");
         assert_eq!(pilot.acknowledgement().applied_seq, 3);
+    }
+
+    #[test]
+    fn a_player_seated_facing_a_way_keeps_it_through_the_steps_before_its_first_input() {
+        let mut pilot = Pilot::new(8);
+        pilot.seat(40_000, -321);
+        let facing = MoveInput { yaw: 40_000, pitch: -321, ..MoveInput::default() };
+        for tick in 1..=2 * u64::from(LEAD) {
+            assert_eq!(intent(&mut pilot, tick), facing, "tick {tick}, long past the intent going stale");
+        }
+        assert_eq!(pilot.held(LEAD).remaining_ticks, 0);
+    }
+
+    #[test]
+    fn what_the_pilot_holds_is_told_as_the_last_step_left_it() {
+        let mut pilot = Pilot::new(8);
+        pilot.receive(forward(1, 10), 10, LEAD);
+        assert_eq!(pilot.apply_due(10, LEAD).intent.forward, 127);
+        let held = pilot.held(LEAD);
+        assert_eq!((held.forward, held.strafe, held.jump, held.remaining_ticks), (127, 0, false, 4), "just applied");
+        for tick in 11..=13 {
+            pilot.apply_due(tick, LEAD);
+        }
+        assert_eq!(pilot.held(LEAD).remaining_ticks, 1, "three quiet steps on");
+        pilot.stall(14);
+        assert_eq!(pilot.held(LEAD).remaining_ticks, 1, "a stall does not age it");
+        pilot.apply_due(14, LEAD);
+        pilot.apply_due(15, LEAD);
+        assert_eq!(pilot.held(LEAD), HeldIntent::default(), "neutral, with no steps left to count");
+    }
+
+    #[test]
+    fn a_relocated_player_faces_as_placed_and_forgets_inputs_and_what_was_told_of_them() {
+        let mut pilot = Pilot::new(8);
+        let moving = |seq, tick| Input {
+            input: MoveInput { forward: 127, yaw: 5, pitch: 6, ..MoveInput::default() },
+            ..forward(seq, tick)
+        };
+        pilot.receive(moving(1, 10), 10, LEAD);
+        pilot.receive(moving(2, 12), 10, LEAD);
+        pilot.receive(Input { build: Some(build(3)), ..forward(3, 13) }, 10, LEAD);
+        intent(&mut pilot, 10);
+        assert_eq!(pilot.acknowledgement().applied_seq, 1);
+        assert_eq!(pilot.relocate(777, -9), Ok(()));
+        assert_eq!(pilot.placement(), 1);
+        assert_eq!(pilot.acknowledgement(), Acknowledgement::default(), "nothing is told as applied or refused");
+        assert_eq!(pilot.len, 0, "what waited is dropped, its build with it");
+        assert_eq!(pilot.apply_due(11, LEAD).intent, MoveInput { yaw: 777, pitch: -9, ..MoveInput::default() });
+        assert_eq!(pilot.apply_due(12, LEAD).build, None);
+        assert_eq!(pilot.apply_due(13, LEAD).build, None);
+        assert_eq!(
+            pilot.held(LEAD),
+            HeldIntent { remaining_ticks: 1, ..HeldIntent::default() },
+            "neutral keys, ageing"
+        );
+    }
+
+    #[test]
+    fn an_input_in_flight_through_a_relocation_is_dropped_whole_and_the_sequence_goes_on() {
+        let mut pilot = Pilot::new(8);
+        assert_eq!(pilot.receive(forward(1, 10), 10, LEAD), Received::Waiting);
+        pilot.relocate(777, 0).expect("a placement left");
+        let old = Input { build: Some(build(2)), hand: Some(1), mode: Some(MorkMovementMode::Fly), ..forward(2, 10) };
+        assert_eq!(pilot.receive(old, 10, LEAD), Received::Superseded, "made for the placement before");
+        assert_eq!(pilot.receive(forward(2, 10), 10, LEAD), Received::Repeat, "its number was taken, as it was seen");
+        let future = Input { placement: 2, ..forward(3, 10) };
+        assert_eq!(pilot.receive(future, 10, LEAD), Received::Superseded, "nor one for a placement it has not had");
+        let fresh = Input { placement: 1, ..forward(4, 10) };
+        assert_eq!(pilot.receive(fresh, 10, LEAD), Received::Waiting);
+        let due = pilot.apply_due(10, LEAD);
+        assert_eq!((due.intent.forward, due.build, due.hand, due.mode), (127, None, None, None));
+        assert_eq!(pilot.acknowledgement().applied_seq, 4);
+    }
+
+    #[test]
+    fn a_session_that_has_used_every_placement_is_left_as_it_was() {
+        let mut pilot = Pilot::new(8);
+        pilot.placement = u32::MAX;
+        pilot.receive(Input { placement: u32::MAX, ..forward(1, 10) }, 10, LEAD);
+        assert_eq!(pilot.relocate(9, 9), Err(Exhausted));
+        assert_eq!((pilot.placement(), pilot.len), (u32::MAX, 1), "its inputs and its number stand");
+    }
+
+    #[test]
+    fn a_player_who_leaves_takes_its_placement_and_sequence_with_it() {
+        let mut pilot = Pilot::new(8);
+        pilot.relocate(1, 1).expect("a placement left");
+        pilot.receive(Input { placement: 1, ..forward(5, 10) }, 10, LEAD);
+        pilot.reset();
+        assert_eq!(pilot.placement(), 0);
+        assert_eq!(pilot.receive(forward(1, 10), 10, LEAD), Received::Waiting, "the next player counts from 1");
     }
 
     #[test]

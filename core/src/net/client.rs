@@ -439,11 +439,19 @@ async fn welcome(shared: &Shared, staged: Staged) -> Result<Option<Joined>, Fail
             terrain_seed,
             actor,
             input_lead_ticks,
+            stale_after_ticks,
             game_time_at_start_ms,
             admissions,
-        }) => {
-            Event::Connected { tick_hz, tick, terrain_seed, actor, input_lead_ticks, game_time_at_start_ms, admissions }
-        }
+        }) => Event::Connected {
+            tick_hz,
+            tick,
+            terrain_seed,
+            actor,
+            input_lead_ticks,
+            stale_after_ticks,
+            game_time_at_start_ms,
+            admissions,
+        },
         // A server with no place left says so where it would have welcomed.
         Some(Message::Declined { reason, detail }) => {
             close(&connection, CloseCode::Done);
@@ -594,8 +602,9 @@ async fn serve(
                 Command::UnwantColumn(column) => {
                     write_message(send, &Message::UnwantColumn { column }, scratch).await?;
                 }
-                Command::Input { seq, tick, input, hand, build, mode } => {
-                    write_message(inputs, &Message::Input { seq, tick, input, hand, build, mode }, scratch).await?;
+                Command::Input { seq, placement, tick, input, hand, build, mode } => {
+                    let input = Message::Input { seq, placement, tick, input, hand, build, mode };
+                    write_message(inputs, &input, scratch).await?;
                 }
                 Command::Connect { .. }
                 | Command::Trust(_)

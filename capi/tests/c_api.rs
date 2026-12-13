@@ -377,6 +377,7 @@ impl StubServer {
                             terrain_seed: 1,
                             actor: 0,
                             input_lead_ticks: 8,
+                            stale_after_ticks: 8,
                             game_time_at_start_ms: 0,
                             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                         };

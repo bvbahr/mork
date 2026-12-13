@@ -55,9 +55,11 @@ pub enum Command {
     Unwant(ChunkPos),
     /// Tell the server a chunk column's heights are let go.
     UnwantColumn(ColumnPos),
-    /// Tell the server what the player wants for a tick.
+    /// Tell the server what the player wants for a tick, made for the placement of its actor the
+    /// client last heard (`Message::Input`).
     Input {
         seq: u32,
+        placement: u32,
         tick: u64,
         input: MoveInput,
         hand: Option<u8>,
@@ -77,6 +79,8 @@ pub enum Event {
         actor: u16,
         /// How many ticks past the server's an input may be stamped.
         input_lead_ticks: u32,
+        /// How many steps with no input an intent lasts (`Message::Welcome`).
+        stale_after_ticks: u32,
         /// The game time at the sim's tick 0 (`Message::Welcome`).
         game_time_at_start_ms: u64,
         /// Whether the server admits each movement mode for the player (`Message::Welcome`).

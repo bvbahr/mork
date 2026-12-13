@@ -215,6 +215,7 @@ async fn play(session: &mut Session, shared: &Shared, lane: &Lane, tick: u64, ac
         terrain_seed: content.world.terrain_seed,
         actor,
         input_lead_ticks: content.players.input_lead_ticks,
+        stale_after_ticks: content.players.stale_after_ticks,
         game_time_at_start_ms: options.game_time_at_start_ms,
         admissions: admissions(content.devtools.grant, options.habitus_table.player()),
     });

@@ -12,6 +12,8 @@ pub mod clock;
 pub mod content;
 mod fifo;
 pub mod folders;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+pub mod held;
 pub mod identity;
 mod inbox;
 pub mod machine;
