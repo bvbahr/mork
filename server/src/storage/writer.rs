@@ -167,15 +167,23 @@ impl Exchange {
         self.alarm.notify_all();
     }
 
-    /// Remain armed through shutdown, including runtime cleanup and worker joins.
-    pub(crate) fn finish(&self) -> bool {
+    /// Remain armed through shutdown, including runtime cleanup, worker joins and terminal output.
+    pub(crate) fn finish(&self, report_failure: impl FnOnce()) -> bool {
         // The writer is joined. Release the world outside the mutex, still under supervision.
         let file = self.slot.lock().expect("exchange").file.take();
         drop(file);
         let mut watch = self.watch.lock().expect("watch");
+        if watch.failed || watch.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            // Even a timeout first noticed here must be supervised while reporting it.
+            watch.failed = true;
+            self.alarm.notify_all();
+            drop(watch);
+            report_failure();
+            watch = self.watch.lock().expect("watch");
+        }
         watch.finished = true;
         self.alarm.notify_one();
-        !watch.failed && watch.deadline.is_none_or(|deadline| Instant::now() < deadline)
+        !watch.failed
     }
 
     pub(crate) fn supervise(&self, shared: &Shared) {

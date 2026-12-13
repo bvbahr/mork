@@ -51,6 +51,21 @@ fn state(x: i32) -> ActorState {
     ActorState { position: MorkPosition::of_voxel_centre([x, 100, 8]), yaw: 123, ..ActorState::default() }
 }
 
+// Hold the actual stderr lock while filling the pipe. The parent never reads it before exit.
+fn stall_stderr() {
+    use std::io::Write;
+    std::thread::spawn(|| {
+        let mut output = std::io::stderr().lock();
+        output.write_all(b"full").expect("stderr pipe");
+        LOG.wait();
+        loop {
+            output.write_all(&[0; 1024]).expect("undrained pipe");
+        }
+    });
+    LOG.wait();
+    println!("\nreached:stderr");
+}
+
 fn child(folder: &Path) {
     let (mut file, mut block) = open(folder);
     let phase = child_phase();
@@ -60,7 +75,7 @@ fn child(folder: &Path) {
     control.first_period_elapsed = !stopping;
     control.probe = match phase.as_str() {
         "overrun" => TickProbe::Overrun,
-        "late" => TickProbe::LateWake,
+        "late" | "stderr" => TickProbe::LateWake,
         "repeat" => {
             std::fs::create_dir(folder.join("world.tmp")).expect("refuse both draft writes");
             launch.options.log = delayed_log;
@@ -92,6 +107,11 @@ fn child(folder: &Path) {
     let server = Server::serve(block, file, &Credential::generate()).expect("serve");
     if !stopping {
         server.wait();
+    }
+    if phase == "stderr" {
+        stall_stderr();
+        let _ = server.stop_and_report();
+        std::process::exit(0); // Returning instead of taking the supervised exit fails the parent check.
     }
     if matches!(phase.as_str(), "late" | "overrun" | "repeat") {
         let stats = server.stats();
@@ -134,7 +154,7 @@ fn periodic_publication_and_blocked_exit() {
         block.sim.capture(&mut file, 0, Cut::default());
         file.publish().expect("old cut");
     }
-    for phase in ["late", "overrun", "repeat", "busy", "stop", "partial", "replaced"] {
+    for phase in ["late", "overrun", "repeat", "stderr", "busy", "stop", "partial", "replaced"] {
         run_child(
             folder,
             "sim::restart::periodic_publication_and_blocked_exit",

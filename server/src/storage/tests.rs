@@ -305,6 +305,7 @@ pub(crate) fn run_child(folder: &Path, test: &str, phase: &'static str, kill: bo
         .env(CHILD_PHASE, phase)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(if phase == "stderr" { Stdio::piped() } else { Stdio::inherit() })
         .spawn()
         .expect("writer");
     let output = child.stdout.take().expect("pipe");
@@ -326,6 +327,11 @@ pub(crate) fn run_child(folder: &Path, test: &str, phase: &'static str, kill: bo
     }
     let status = child.wait().expect("reap writer");
     reader.join().expect("reader");
+    if let Some(mut pipe) = child.stderr {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).expect("stderr");
+        assert!(bytes.starts_with(b"full") && bytes.len() > 4);
+    }
     held.expect("child reached its expected barrier or failed stop");
     if kill {
         assert!(!status.success());

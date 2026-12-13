@@ -175,7 +175,7 @@ impl Server {
         if let Err(error) = start_threads(&shared, sim, file, workshops, &mut running) {
             shared.stop();
             shared.saves.close();
-            shared.saves.finish();
+            shared.saves.finish(|| {});
             let _ = supervisor.join();
             for thread in running {
                 drop(thread.join());
@@ -256,20 +256,23 @@ impl Server {
 
     /// The standalone server's shutdown: report the final counters only on a clean stop.
     pub fn stop_and_report(self) -> std::process::ExitCode {
-        match self.stop() {
+        match self.stop_with_report(|error| eprintln!("mork-server: {error}")) {
             Ok(stats) => {
                 println!("{stats}");
                 std::process::ExitCode::SUCCESS
             }
-            Err(error) => {
-                eprintln!("mork-server: {error}");
-                std::process::ExitCode::FAILURE
-            }
+            Err(_) => std::process::ExitCode::FAILURE,
         }
     }
 
     /// Stops accepting, ends the open sessions and the threads, and returns the final counters.
     pub fn stop(self) -> io::Result<ServerStats> {
+        self.stop_with_report(|_| {})
+    }
+
+    fn stop_with_report(self, report: impl FnOnce(&str)) -> io::Result<ServerStats> {
+        const FAILURE: &str =
+            "World checkpoint failed or timed out. Check storage before restarting from the last complete save.";
         let Self { runtime, shared, link, accepting, threads, supervisor, .. } = self;
         shared.stop();
         if !shared.saves.drained() {
@@ -285,12 +288,10 @@ impl Server {
         }
         let stats = snapshot(&shared, &link);
         runtime.shutdown_timeout(STOP_PATIENCE);
-        let success = shared.saves.finish();
+        let success = shared.saves.finish(|| report(FAILURE));
         let _ = supervisor.join();
         if !success {
-            return Err(io::Error::other(
-                "World checkpoint failed or timed out. Check storage before restarting from the last complete save.",
-            ));
+            return Err(io::Error::other(FAILURE));
         }
         Ok(stats)
     }
