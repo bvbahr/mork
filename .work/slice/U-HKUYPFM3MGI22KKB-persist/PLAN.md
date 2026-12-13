@@ -23,7 +23,7 @@ The storage and playable tracers are merged; the rest of the slice builds on the
 
   Done when: tuning loads; seeds, regenerated terrain, light, advancing versions and clock agree. Bad saves stay intact. No admitted play exceeds the minute from the confirmed cut; errors never claim a newer cut or a successful final stop without confirmation. Restart always sees one complete publication.
 
-- [ ] **4. Character-table pressure (offline rewrite uses 2's complete image).** Keep LAN capacity 256 and refusal when no row is replaceable. Add the fixed lookup index and offline operator list/removal by full fingerprint. Exercise repeated flush, leave, takeover, replacement, reload and release at capacity.
+- [x] **4. Character-table pressure (offline rewrite uses 2's complete image).** Keep LAN capacity 256 and refusal when no row is replaceable. Add the fixed lookup index and offline operator list/removal by full fingerprint. Exercise repeated flush, leave, takeover, replacement, reload and release at capacity.
 
   Done when: play counts exactly once; repeatedly round-trip 29 ticks at 30 Hz through 20 Hz and back without loss, add mixed-rate play and check replacement order, ties and just below/at/above threshold. At `MAX_CHARACTERS` lookup agrees with a linear oracle after mutations and reload, with logarithmic comparison counts on waiting probes. A full kept table declines a stranger until removal. Wrong or partial fingerprint and live-world lock refuse without a write. Only the intended row disappears; a newcomer gets a clean kit and play count, surviving keys retain theirs through restart.
 

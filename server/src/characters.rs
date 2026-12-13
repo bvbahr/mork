@@ -50,6 +50,12 @@ impl Character {
         ActorState { position: self.position, yaw: self.yaw, ..ActorState::default() }
     }
 
+    /// Whether the character has been played the `keep_after` whole seconds that keep it for good;
+    /// a character played exactly that long is kept.
+    pub(crate) fn kept_for_good(&self, keep_after: u64) -> bool {
+        self.played.seconds >= keep_after
+    }
+
     fn keep(&mut self, state: &ActorState) {
         self.position = state.position;
         self.yaw = state.yaw;
@@ -130,12 +136,26 @@ impl SavedCharacters {
     pub(crate) const fn bytes(capacity: usize, slots: usize) -> usize {
         capacity * (size_of::<Character>() + slots + 1)
     }
+
+    /// Drops the row at `at`, the others keeping their order, kits and hands.
+    pub(crate) fn remove(&mut self, at: usize) {
+        let (slots, rows) = (self.slots, self.rows.len());
+        self.rows.remove(at);
+        self.items.copy_within((at + 1) * slots..rows * slots, at * slots);
+        self.items[(rows - 1) * slots..rows * slots].fill(0);
+        self.hands.copy_within(at + 1..rows, at);
+        self.hands[rows - 1] = 0;
+    }
 }
 
 pub(crate) struct Characters {
     kept: Vec<Character>,
     /// The seat that plays each character, by the same index, while one does.
     seats: Vec<Option<Seated>>,
+    /// The ids of the characters in the order of their players' fingerprints, so that a player's
+    /// character is found by bisection (D-PSG42SGCEEZ762OS: sized at `new`, never grown). It is
+    /// derived from the rows, so a save keeps none of it and a reload rebuilds it.
+    index: Vec<CharacterId>,
     kits: Kits,
     /// What a new character's kit is.
     spawn_kit: SpawnKit,
@@ -149,6 +169,7 @@ impl Characters {
         Self {
             kept: Vec::with_capacity(capacity),
             seats: Vec::with_capacity(capacity),
+            index: Vec::with_capacity(capacity),
             kits: Kits::new(capacity, spawn_kit.slots()),
             spawn_kit,
             keep_after,
@@ -159,17 +180,26 @@ impl Characters {
     /// The heap of a table made for `capacity` characters whose kits have `kit_slots` slots: each
     /// character's row of the kit table is a byte a slot and its wielded slot's.
     pub(crate) const fn bytes(capacity: usize, kit_slots: usize) -> usize {
-        capacity * (size_of::<Character>() + size_of::<Option<Seated>>() + kit_slots + 1)
+        capacity * (size_of::<Character>() + size_of::<Option<Seated>>() + size_of::<CharacterId>() + kit_slots + 1)
+    }
+
+    /// Where `player`'s character is in the index, or where it would go, bisecting the index and
+    /// calling `compared` for each fingerprint it looks at.
+    fn locate(&self, player: Fingerprint, mut compared: impl FnMut()) -> Result<usize, usize> {
+        self.index.binary_search_by(|&id| {
+            compared();
+            self.kept[id].player.0.cmp(&player.0)
+        })
     }
 
     /// The character of `player`, if it has one here.
     pub(crate) fn find(&self, player: Fingerprint) -> Option<CharacterId> {
-        self.kept.iter().position(|character| character.player == player)
+        self.locate(player, || {}).ok().map(|at| self.index[at])
     }
 
     /// A new character for `player`, entering as `state` with the spawn kit: in a place of its own
     /// while the table has one, else in the place of the character `replaceable` names, whose kit
-    /// goes with it; none when there is none.
+    /// goes with it; none when there is none. `player` has no character here yet (`find`).
     pub(crate) fn create(&mut self, player: Fingerprint, state: &ActorState) -> Option<Placed> {
         let mut character = Character { player, position: MorkPosition::default(), yaw: 0, played: Play::ZERO };
         character.keep(state);
@@ -179,10 +209,14 @@ impl Characters {
             Placed::Added(self.kept.len() - 1)
         } else {
             let id = self.replaceable()?;
+            let gone = self.locate(self.kept[id].player, || {}).expect("a character is in the index");
+            self.index.remove(gone);
             self.kept[id] = character;
             Placed::Replaced(id)
         };
         let (Placed::Added(id) | Placed::Replaced(id)) = placed;
+        let at = self.locate(player, || {}).expect_err("a new character's player has none yet");
+        self.index.insert(at, id);
         self.kits.reset(id, &self.spawn_kit);
         Some(placed)
     }
@@ -196,7 +230,7 @@ impl Characters {
             .iter()
             .zip(&self.seats)
             .enumerate()
-            .filter(|(_, (character, seated))| seated.is_none() && character.played.seconds < self.keep_after)
+            .filter(|(_, (character, seated))| seated.is_none() && !character.kept_for_good(self.keep_after))
             .min_by_key(|(_, (character, _))| character.played)
             .map(|(id, _)| id)
     }
@@ -246,10 +280,18 @@ impl Characters {
         out.hands.copy_from_slice(&self.kits.wielded);
     }
 
+    /// Takes the saved rows, which the codec has judged to hold no player twice, and builds the index.
     pub(crate) fn restore(&mut self, saved: &SavedCharacters) {
         assert_eq!(self.kept.len(), 0);
         self.kept.extend_from_slice(&saved.rows);
         self.seats.resize(self.kept.len(), None);
+        self.index.extend(0..self.kept.len());
+        let kept = &self.kept;
+        self.index.sort_unstable_by_key(|&id| kept[id].player.0);
+        assert!(
+            self.index.windows(2).all(|pair| kept[pair[0]].player != kept[pair[1]].player),
+            "a saved player has one character"
+        );
         self.kits.items.copy_from_slice(&saved.items);
         self.kits.wielded.copy_from_slice(&saved.hands);
     }
@@ -270,7 +312,7 @@ mod tests {
 
     use super::*;
 
-    /// Ticks of play after which the tests' characters are kept.
+    /// Whole seconds of play after which the tests' characters are kept.
     const KEEP_AFTER: u64 = 100;
 
     fn player(byte: u8) -> Fingerprint {
@@ -459,5 +501,191 @@ mod tests {
         table.let_go(1, 2001);
         assert_eq!(table.create(player(9), &at(0)), Some(Placed::Replaced(1)), "the one let go may be");
         assert_eq!(table.seat(0), Some(0), "the one still played is kept");
+    }
+
+    /// A table whose rows hold `plays`, in order, as a restart finds them: unseated, at `hz`.
+    fn restored(hz: u32, plays: &[Play]) -> Characters {
+        let mut saved = SavedCharacters::new(plays.len(), spawn_kit().slots());
+        for (index, &played) in plays.iter().enumerate() {
+            let player = player(u8::try_from(index).expect("few") + 1);
+            saved.rows.push(Character { player, position: MorkPosition::default(), yaw: 0, played });
+        }
+        let mut table = Characters::new(plays.len(), KEEP_AFTER, hz, spawn_kit());
+        table.restore(&saved);
+        table
+    }
+
+    #[test]
+    fn a_flush_projects_play_a_leave_commits_it_and_a_takeover_counts_on_from_there() {
+        let mut table = Characters::new(2, KEEP_AFTER, 30, spawn_kit());
+        let mut flushed = SavedCharacters::new(2, spawn_kit().slots());
+        let id = added(table.create(player(1), &at(0)));
+        table.take_up(id, 0, 10);
+        for tick in [11, 25, 25, 39] {
+            table.capture(&mut flushed, tick, |_| None);
+            assert_eq!(flushed.rows[0].played, Play::ZERO.plus(tick - 10, 30), "flush at {tick}");
+            assert_eq!(table.get(id).played, Play::ZERO, "a flush leaves the live row as it was");
+        }
+        table.let_go(id, 39);
+        let once = Play::ZERO.plus(29, 30);
+        assert_eq!(table.get(id).played, once, "the leave counts the session once");
+        table.let_go(id, 100);
+        table.capture(&mut flushed, 100, |_| None);
+        assert_eq!((table.get(id).played, flushed.rows[0].played), (once, once), "nothing counts while unseated");
+
+        table.take_up(id, 1, 50);
+        table.capture(&mut flushed, 60, |_| None);
+        assert_eq!(flushed.rows[0].played, once.plus(10, 30), "a takeover counts on from the leave");
+        table.let_go(id, 80);
+        assert_eq!(table.get(id).played, Play::ZERO.plus(29 + 30, 30));
+    }
+
+    /// One server's session of `ticks` at `hz`, flushed through a save and a reload: the play the
+    /// character holds afterwards.
+    fn flushed_session(folder: &std::path::Path, hz: u32, ticks: u64) -> Play {
+        use crate::block::{test_options, test_shared};
+        use crate::storage::{Cut, Room, Seeds, WorldFile};
+        let options = test_options(|content| content.capacity.characters = 1);
+        let room = Room::new(&options.content, spawn_kit().slots());
+        let (mut file, mut store) =
+            WorldFile::open(folder, test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("open");
+        let mut table = Characters::new(1, KEEP_AFTER, hz, spawn_kit());
+        if file.image.characters.rows.is_empty() {
+            table.create(player(1), &at(0)).expect("a place");
+        } else {
+            table.restore(&file.image.characters);
+        }
+        table.take_up(0, 0, 0);
+        table.capture(&mut file.image.characters, ticks, |_| None);
+        file.capture(&mut store, Cut::default());
+        file.publish().expect("save");
+        file.image.characters.rows[0].played
+    }
+
+    #[test]
+    fn play_round_trips_between_tick_rates_without_loss() {
+        let folder = mork_test_support::Scratch::new("play-rates");
+        let mut sixtieths = 0;
+        for round in 0..8 {
+            // 29 ticks at 30 Hz are 58/60 of a second; 7 at 20 Hz are 21/60: no rate's whole ticks fall on the other's.
+            for (hz, ticks, weight) in [(30, 29, 58), (20, 7, 21)] {
+                sixtieths += weight;
+                let played = flushed_session(folder.path(), hz, ticks);
+                assert_eq!(played, Play::ZERO.plus(sixtieths, 60), "round {round} at {hz} Hz");
+            }
+        }
+        assert_eq!(sixtieths, 8 * 79);
+    }
+
+    #[test]
+    fn newcomers_replace_the_least_played_in_table_order_and_keep_whoever_reached_the_threshold() {
+        let (below_30, below_60) = (Play::ZERO.plus(100 * 30 - 1, 30), Play::ZERO.plus(100 * 60 - 2, 60));
+        assert_eq!(below_30, below_60, "the same play, made at two rates");
+        let mut table = restored(
+            30,
+            &[
+                Play::ZERO.plus(100 * 30, 30),     // exactly at the threshold: kept
+                below_30,                          // 99 s and 29/30: not yet
+                below_60,                          // a tie with it, later in the table
+                Play::ZERO.plus(100 * 30 + 1, 30), // just above
+                Play::ZERO.plus(40 * 20 + 7, 20),  // far below
+            ],
+        );
+        let mut replaced = Vec::new();
+        for (newcomer, seat) in (10_u8..).zip(0..) {
+            let Some(Placed::Replaced(id)) = table.create(player(newcomer), &at(0)) else { break };
+            table.take_up(id, seat, 0);
+            replaced.push(id);
+        }
+        assert_eq!(replaced, [4, 1, 2], "least played first, a tie to the earlier row");
+        assert_eq!(table.create(player(99), &at(0)), None, "what is left reached the threshold");
+        assert!(table.find(player(1)).is_some() && table.find(player(4)).is_some());
+    }
+
+    /// A fingerprint of no pattern a sorted table could lean on.
+    fn scattered(n: u32) -> Fingerprint {
+        let mut state = u64::from(n).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut bytes = [0; 32];
+        for byte in &mut bytes {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = state.to_le_bytes()[4];
+        }
+        Fingerprint(bytes)
+    }
+
+    /// Every character found where a scan of the rows finds it, for the players of `probes` and
+    /// of every row, and found in at most `most` comparisons.
+    fn assert_agrees_with_a_scan(table: &Characters, probes: impl Iterator<Item = Fingerprint>, most: u32) {
+        assert_eq!(table.index.len(), table.kept.len());
+        assert!(table.index.windows(2).all(|pair| table.kept[pair[0]].player.0 < table.kept[pair[1]].player.0));
+        let rows = table.kept.iter().map(|character| character.player);
+        let mut worst = 0;
+        for probe in rows.chain(probes) {
+            let (mut compared, scanned) = (0, table.kept.iter().position(|character| character.player == probe));
+            let located = table.locate(probe, || compared += 1).ok().map(|at| table.index[at]);
+            assert_eq!(located, scanned, "{probe}");
+            assert_eq!(table.find(probe), scanned);
+            assert!(compared <= most, "{compared} comparisons for a table of {}", table.kept.len());
+            worst = worst.max(compared);
+        }
+        assert!(worst + 1 >= most, "a table of {} rows is bisected, not skipped: worst {worst}", table.kept.len());
+    }
+
+    #[test]
+    fn the_index_agrees_with_a_scan_at_the_most_characters_through_mutations_and_a_reload() {
+        use crate::block::{test_options, test_shared};
+        use crate::storage::{Cut, Room, Seeds, WorldFile};
+        use mork_core::content::MAX_CHARACTERS;
+        let capacity = MAX_CHARACTERS as usize;
+        let most = capacity.ilog2() + 1;
+        let strangers = || (0..300).map(|n| scattered(1_000_000 + n));
+        let mut table = Characters::new(capacity, KEEP_AFTER, 20, spawn_kit());
+        for n in 0..capacity {
+            let id = added(table.create(scattered(u32::try_from(n).expect("few")), &at(0)));
+            let ticks = 20 * (n as u64 % 150); // a third of the table is kept for good
+            table.take_up(id, 0, 0);
+            table.let_go(id, ticks);
+        }
+        assert_eq!(table.create(scattered(u32::MAX), &at(0)), Some(Placed::Replaced(0)), "full, and with a place");
+        assert_agrees_with_a_scan(&table, strangers(), most);
+
+        // Replacements, one seated each, then some released and others replaced in their turn.
+        let mut seats = Vec::new();
+        for (n, stranger) in strangers().enumerate() {
+            let Some(Placed::Replaced(id)) = table.create(stranger, &at(1)) else { panic!("a place for {n}") };
+            table.take_up(id, 0, 0);
+            seats.push(id);
+        }
+        for &id in seats.iter().step_by(2) {
+            table.let_go(id, 5);
+        }
+        table.take_up(seats[0], 1, 5);
+        assert_agrees_with_a_scan(&table, strangers(), most);
+        assert!(strangers().all(|stranger| table.find(stranger).is_some()), "every newcomer is found");
+
+        let options = test_options(|content| content.capacity.characters = MAX_CHARACTERS);
+        let room = Room::new(&options.content, spawn_kit().slots());
+        let folder = mork_test_support::Scratch::new("index-reload");
+        let (mut file, mut store) =
+            WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
+        table.capture(&mut file.image.characters, 7, |_| None);
+        let played = |id: CharacterId| file.image.characters.rows[id].played;
+        assert_eq!(played(seats[0]), Play::ZERO.plus(7, 20), "five ticks let go and two since, each counted once");
+        assert_eq!(played(seats[1]), Play::ZERO.plus(7, 20), "seven ticks seated throughout");
+        file.capture(&mut store, Cut::default());
+        file.publish().expect("save");
+        drop(file);
+        let (file, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
+        let mut loaded = Characters::new(capacity, KEEP_AFTER, 20, spawn_kit());
+        loaded.restore(&file.image.characters);
+        assert_agrees_with_a_scan(&loaded, strangers(), most);
+        for stranger in strangers() {
+            let id = loaded.find(stranger).expect("kept across the reload");
+            assert_eq!(loaded.get(id).player, stranger);
+        }
+        assert!(matches!(loaded.create(scattered(2_000_000), &at(0)), Some(Placed::Replaced(_))));
+        assert_agrees_with_a_scan(&loaded, strangers(), most);
     }
 }

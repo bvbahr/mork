@@ -111,7 +111,22 @@ pub struct WorldFile {
     pub(crate) at: fn(&str) -> io::Result<()>,
 }
 
+/// The committed save's name in the data folder.
+pub(crate) const COMMITTED: &str = "world.save";
+/// The draft a publication writes beside it before it replaces the committed save.
+pub(crate) const DRAFT: &str = "world.tmp";
+
 impl WorldFile {
+    /// Whether `folder` holds a committed save, judged as `open` does and without locking or
+    /// creating anything: a dangling link is something there, for `open` to refuse.
+    pub(crate) fn exists(folder: &Path) -> io::Result<bool> {
+        match fs::symlink_metadata(folder.join(COMMITTED)) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Only absence calls `create`. The returned store and image must stay paired: unchanged
     /// slots are already present in both and will not be copied at the next cut.
     pub fn open(
@@ -142,7 +157,7 @@ impl WorldFile {
             )
         })?;
         let lock = WorldLock(lock);
-        let committed = folder.join("world.save");
+        let committed = folder.join(COMMITTED);
         let structural = MorkContentIdentity::of(shared).structural;
         let created;
         let (image, store) = match fs::symlink_metadata(&committed) {
@@ -174,7 +189,7 @@ impl WorldFile {
             created,
             #[cfg(unix)]
             directory: File::open(&folder)?,
-            publication: Publication::new(&folder.join("world.tmp"), &committed)?,
+            publication: Publication::new(&folder.join(DRAFT), &committed)?,
             committed: committed.into_boxed_path(),
             image,
             #[cfg(test)]
@@ -227,6 +242,6 @@ impl WorldFile {
     #[cfg(test)]
     pub(crate) fn inspect(folder: &Path, shared: &SharedContent, room: Room) -> io::Result<(Image, ChunkStore)> {
         let structural = MorkContentIdentity::of(shared).structural;
-        codec::read(File::open(folder.join("world.save"))?, shared, structural, room)
+        codec::read(File::open(folder.join(COMMITTED))?, shared, structural, room)
     }
 }

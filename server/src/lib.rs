@@ -21,6 +21,7 @@ mod generation;
 mod lane;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod mobs;
+pub mod operator;
 mod pacer;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod pilot;

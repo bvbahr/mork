@@ -80,8 +80,8 @@ pub const MAX_STREAM_KBIT_PER_S: u32 = 1_000_000;
 /// subscriptions in the server's block, so this bounds that block.
 pub const MAX_PLAYERS: u32 = 64;
 
-/// The most characters a server keeps: the table is searched whole at every join, so it stays
-/// small enough for that to cost the sim nothing worth measuring.
+/// The most characters a server keeps: a newcomer to a full table scans it whole for the character
+/// it replaces, so it stays small enough for that to cost the sim nothing worth measuring.
 pub const MAX_CHARACTERS: u32 = 1 << 12;
 
 /// The deepest any one queue of the server's may be: each is allocated whole at start, some once per

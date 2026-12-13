@@ -3,6 +3,11 @@
 //! `mork-server [--content DIR] [--data DIR] [--listen ADDR] [--sessions N] [--link-latency-ms N]
 //!  [--link-loss-permille N] [--link-seed N] [--secret-seed N]`
 //!
+//! `mork-server characters list|remove "FINGERPRINT" [--content DIR] [--data DIR]` lists, or removes
+//! by whole fingerprint (quoted: its text has spaces), the characters of a stopped server's world,
+//! so that a full table of kept characters can take a new player again. It refuses while a server
+//! holds the world.
+//!
 //! At creation the secret seed is drawn at random unless `--secret-seed` or `MORK_SECRET_SEED`
 //! gives it. On restart both seeds come from the saved world.
 //!
@@ -28,6 +33,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{MobSpawn, ServerLocal, SharedContent};
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::Credential;
+use mork_server::operator::{ListedCharacter, list_characters, remove_character};
 use mork_server::{Server, ServerOptions};
 
 const DEFAULT_CONTENT: &str = "content";
@@ -45,6 +51,28 @@ const FLAGS: [&str; 8] = [
     "--secret-seed",
 ];
 const SECRET_SEED_VARIABLE: &str = "MORK_SECRET_SEED";
+/// The flags of `mork-server characters`, which loads content and opens a world and starts nothing.
+const OPERATOR_FLAGS: [&str; 2] = ["--content", "--data"];
+const CHARACTERS_USAGE: &str = "usage: mork-server characters list|remove \"FINGERPRINT\" [--content DIR] [--data DIR]";
+
+/// Why a command did not complete: a command line the program refuses, which exits 2, or a
+/// failure of what it was asked to do, which exits 1.
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    Usage(String),
+    Failed(String),
+}
+
+impl Failure {
+    fn exit(self) -> ExitCode {
+        let (why, code) = match self {
+            Self::Usage(why) => (why, 2),
+            Self::Failed(why) => (why, 1),
+        };
+        eprintln!("mork-server: {why}");
+        ExitCode::from(code)
+    }
+}
 
 /// The value after `flag`, parsed; `None` when the flag is absent.
 fn option<T: FromStr>(args: &[String], flag: &str) -> Result<Option<T>, String> {
@@ -56,19 +84,25 @@ fn option<T: FromStr>(args: &[String], flag: &str) -> Result<Option<T>, String> 
 
 /// Every option takes a value, so the arguments are flag and value pairs; a misspelt flag is an
 /// error rather than a silently ignored one.
-fn reject_unknown(args: &[String]) -> Result<(), String> {
-    match args.chunks(2).find(|pair| !FLAGS.contains(&pair[0].as_str())) {
+fn reject_unknown(args: &[String], flags: &[&str]) -> Result<(), String> {
+    match args.chunks(2).find(|pair| !flags.contains(&pair[0].as_str())) {
         Some(pair) => Err(format!("unknown argument '{}'", pair[0])),
         None => Ok(()),
     }
 }
 
-/// The server's options, shared content, and resolved mob spawns.
-fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpawn>), String> {
-    reject_unknown(args)?;
+/// The content the `--content` folder holds, shared and the server's own.
+fn load_content(args: &[String]) -> Result<(SharedContent, ServerLocal), String> {
     let folder = option::<PathBuf>(args, "--content")?.unwrap_or_else(|| PathBuf::from(DEFAULT_CONTENT));
     let shared = SharedContent::load(&folder).map_err(|error| error.to_string())?;
-    let ServerLocal { server, mob_spawns } = ServerLocal::load(&folder, &shared).map_err(|error| error.to_string())?;
+    let local = ServerLocal::load(&folder, &shared).map_err(|error| error.to_string())?;
+    Ok((shared, local))
+}
+
+/// The server's options, shared content, and resolved mob spawns.
+fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpawn>), String> {
+    reject_unknown(args, &FLAGS)?;
+    let (shared, ServerLocal { server, mob_spawns }) = load_content(args)?;
     let content = server.config();
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));
@@ -100,11 +134,55 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
     Ok((options, shared, mob_spawns))
 }
 
+fn data_folder(args: &[String]) -> Result<PathBuf, String> {
+    Ok(option::<PathBuf>(args, "--data")?.unwrap_or_else(|| PathBuf::from(DEFAULT_DATA)))
+}
+
 /// The server's key from its data folder, made there on the first run.
 fn server_key(args: &[String]) -> Result<(Credential, PathBuf), String> {
-    let data = option::<PathBuf>(args, "--data")?.unwrap_or_else(|| PathBuf::from(DEFAULT_DATA));
+    let data = data_folder(args)?;
     let key = Credential::load_or_create(&data.join(SERVER_KEY)).map_err(|error| error.to_string())?;
     Ok((key, data))
+}
+
+/// `mork-server characters list|remove "FINGERPRINT" [--content DIR] [--data DIR]`: what an operator
+/// does to the characters of a stopped server's world (`mork_server::operator`). `remove` takes the
+/// fingerprint as `list` prints it, in one argument.
+fn characters(args: &[String]) -> Result<(), Failure> {
+    let usage = |why: &str| Failure::Usage(why.to_owned());
+    let (verb, rest) = args.split_first().ok_or_else(|| usage(CHARACTERS_USAGE))?;
+    let (fingerprint, flags) = match (verb.as_str(), rest) {
+        ("list", flags) => (None, flags),
+        ("remove", [fingerprint, flags @ ..]) => (Some(fingerprint), flags),
+        _ => return Err(usage(CHARACTERS_USAGE)),
+    };
+    reject_unknown(flags, &OPERATOR_FLAGS).map_err(Failure::Usage)?;
+    let data = data_folder(flags).map_err(Failure::Usage)?;
+    let (shared, local) = load_content(flags).map_err(Failure::Usage)?;
+    let content = local.server.config();
+    let keep_after = content.players.keep_character_after_s;
+    let failed = |error: std::io::Error| Failure::Failed(error.to_string());
+    let show = |character: &ListedCharacter| {
+        let status = if character.kept_for_good { "kept" } else { "replaceable" };
+        println!("{}  played {} s  {status}", character.player, character.played_s);
+    };
+    match fingerprint {
+        None => {
+            let listed = list_characters(&shared, &content, &data).map_err(failed)?;
+            listed.iter().for_each(show);
+            println!(
+                "{} of {} characters; kept after {keep_after} s played",
+                listed.len(),
+                content.capacity.characters
+            );
+        }
+        Some(fingerprint) => {
+            let removed = remove_character(&shared, &content, &data, fingerprint).map_err(failed)?;
+            print!("removed ");
+            show(&removed);
+        }
+    }
+    Ok(())
 }
 
 /// The secret seed the environment names, for a server started where arguments are visible to others.
@@ -123,6 +201,9 @@ fn random_seed() -> u64 {
 fn main() -> ExitCode {
     mork_core::panic_hook::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((_, operator_args)) = args.split_first().filter(|(first, _)| *first == "characters") {
+        return characters(operator_args).map_or_else(Failure::exit, |()| ExitCode::SUCCESS);
+    }
     let (options, shared, mob_spawns) = match options(&args) {
         Ok(options) => options,
         Err(why) => {
@@ -171,8 +252,37 @@ mod tests {
     }
 
     #[test]
+    fn the_characters_command_wants_a_known_verb_and_removal_a_fingerprint() {
+        let usage = Err(Failure::Usage(CHARACTERS_USAGE.to_owned()));
+        for words in [&[][..], &["purge"], &["remove"]] {
+            assert_eq!(characters(&args(words)), usage, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn the_characters_command_takes_only_the_content_and_the_data_folder() {
+        for words in [&["list", "--listen", "127.0.0.1:0"][..], &["remove", "x", "--secret-seed", "1"]] {
+            let Err(Failure::Usage(why)) = characters(&args(words)) else { panic!("{words:?}") };
+            assert!(why.starts_with("unknown argument"), "{words:?}: {why}");
+        }
+        assert_eq!(
+            characters(&args(&["list", "--data"])),
+            Err(Failure::Usage("--data needs a valid value".to_owned())),
+            "a flag without its value is refused before any content is read"
+        );
+        let missing = ["list", "--content", "/nonexistent-mork-content"];
+        assert!(matches!(characters(&args(&missing)), Err(Failure::Usage(_))), "content that does not load");
+    }
+
+    #[test]
+    fn a_failure_exits_two_for_the_command_line_and_one_for_the_work() {
+        assert_eq!(Failure::Usage(String::new()).exit(), ExitCode::from(2));
+        assert_eq!(Failure::Failed(String::new()).exit(), ExitCode::from(1));
+    }
+
+    #[test]
     fn a_misspelt_flag_is_an_error() {
-        assert!(reject_unknown(&args(&["--sessions", "1", "--link-seed", "3"])).is_ok());
-        assert!(reject_unknown(&args(&["--session", "1"])).is_err());
+        assert!(reject_unknown(&args(&["--sessions", "1", "--link-seed", "3"]), &FLAGS).is_ok());
+        assert!(reject_unknown(&args(&["--session", "1"]), &FLAGS).is_err());
     }
 }
