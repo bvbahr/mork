@@ -13,3 +13,4 @@ Code is logic and content is moddable: which keys move the player and which free
 - The content check refuses a key bound twice and one the client holds (keys.rs#HELD_KEYS, asserted against window_main.c's KEYS and FREE_POINTER_KEY): kit_slot_keys ["W"] no longer loads. Once the walking keys are content, the held list goes and the same check covers every binding (overarching review 32, finding 4).
 - Also the free-pointer key (FREE_POINTER_KEY, Escape, client/src/window_main.c); Escape is taken even while the pointer is free, so a second meaning for it moves the pointer's use with it (task/mouse-look).
 - The spawn, once here too, is B-CK3AN6JPOO6BD5VQ; solidity, once here, is done (the sim reads it from the block table, server/src/residency.rs).
+- The defaults to keep: D-Q444HUINPIEZKE4O (C crouch on tap, prone on hold, descends in flight; Shift sprints).

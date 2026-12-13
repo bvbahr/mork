@@ -99,3 +99,4 @@ Awaiting the owner: judge the panel's position, words, keyboard cursor, return t
 - 2026-12-11 pi review of 109c0b18: 0 Must, 8 Should, 6 Nit; all taken (S7 answered), and the press frame's shot fixed
 - 2026-12-11 client half merged to main (branch CI 48821444785; check and the suite at the merge, 103 s of 151); awaiting the owner's look and feel
 - 2026-12-12 owner (2026-12-12, chat): tried the devtools; they work, but must be fully keyboard driven, each tool with its own key while the panel is open: task/devtools-keys (U-NXHPJVAQTWXE5BMW)
+- 2026-12-13 owner: flight descends on C, not Left Shift; Shift is for sprint (D-Q444HUINPIEZKE4O); branch task/descend-c
