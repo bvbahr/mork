@@ -15,7 +15,11 @@ Replace `wanted_velocity`'s platform calls:
   [0, π/4], alternating reciprocal factorial coefficients, with one fixed radians-per-step constant.
   Swap and sign by octant, canonicalise cardinal zero, round once to f32. No generated table, fused
   operations, fast math or host trig. Bound the Taylor remainder by the next term; check all headings
-  against an independent high-precision reference to within one f32 ulp (absolute at zero).
+  against an independent high-precision reference to within one f32 ulp (exact at cardinal zeros).
+  For that audit use MPFR at 256 bits on the full integer turn fraction (sinpi/cospi of yaw/32768),
+  round directly to binary32 and compare ordered float bits. Have a second reviewer check the oracle
+  script, units, cardinals and worst cases in the evidence. It imports neither the reduction nor the
+  polynomial. The cross-host pin below checks agreement, not accuracy.
 - For the bounded axes, square, add and take IEEE correctly rounded `sqrt` in a fixed order, keeping
   the existing unit floor. No overflow or underflow reason to pay for general `hypot`. Use the same
   helper wherever the **step** asks for a heading; animation and the choice of a mob's input are not
@@ -23,9 +27,8 @@ Replace `wanted_velocity`'s platform calls:
 
 Pin a single digest over ordered little-endian bit patterns, not formatted numbers, padding or wire
 round trips: all yaw pairs, all i8 axis pairs' normalisers, then every field after **each** step in
-fixed trajectories (diagonals, reversals, jump, wall slide, ledge, landing, negative chunk crossing,
-flight and mode transition). Use explicit fixtures, not a platform-generated oracle. Run the same
-core test in Linux and by name in `windows-run` beside the worldgen pin, checking it actually ran.
+fixed trajectories (start with a diagonal into a wall and a jump; expand in PLAN task 2).
+Use explicit fixtures, not a platform-generated oracle. Run the same core test in Linux and by name in `windows-run` beside the worldgen pin, checking it actually ran.
 Review changes to the pin against the trajectories. This strengthens one shared function, not the
 whole sim's guarantee (D-276Z5EFVMZJ73CIW). Wire rounding and different resident voxels remain real.
 
@@ -42,6 +45,7 @@ the trip back. For each new `Clock` value C (newest Tick or Actors, D-GYSU6IRHWR
 
 Use wide arithmetic, checked tick addition and validated nonzero welcome bounds; no sample means one
 tick. The first boundary strictly beyond a round trip preserves one-ahead on a LAN. Count clipping.
+Base settings are 30 Hz with a 15-tick cap (`content/local/server.ts`).
 Neither an RTT change alone nor a frame advances C. Never send twice for C or at/before the previous
 attempted target: a shrinking lead waits, a rising one leaves gaps. Never backfill with today's keys.
 Turn every frame as now. Hold unsent choices across a skipped stamp or QueueFull, mark a full attempt
@@ -57,23 +61,43 @@ pre-step pose, aim, submit, then publish the pose for drawing that frame. Do not
 across a mutating call. Without a placed own actor there is no walk. Script startup still waits for
 real applied input and real ground, not a prediction.
 
+Preserve `dig_step` → `walk_build` semantics. Resolve each valid click **once**, before spending
+that frame's turn, with the click's look and the prepared pre-step origin (on a skipped stamp, the
+reconciled current horizon). A later valid click replaces the pending build. Neither a skipped stamp
+nor QueueFull re-aims it: send the stored target, look and operation with the next successful input,
+whose movement and facing are current. The server checks it from its actual pre-step origin and can
+refuse it. Only a fresh aim uses the new origin; the live reticle is not a pending build.
+
 ## A restartable snapshot
 
 `ActorsHeader.tick` names the **post-step** state, not the tick of the last applied input. Pair the
 header with its own `ActorWire` in the same frame; never combine an acknowledgement with an older pose.
 Only a complete newer own sample replaces the base; coalesce to the newest per pump for replay, while
 still processing ordinary actor events. Keep `applied_seq`, `applied_tick` and `refused_seq` meanings.
+
+`capi/src/state.rs#pump_untimed` can stop after `ActorsFrame`. Hear the clock and begin remote
+framing immediately, but stage all own metadata across pumps. A newer generation header immediately
+blocks input (including prepared plans), script gates and own-action acknowledgement. Hold the last
+publication inert; neither reset nor retire anything from the header alone. If a frame lacks self,
+discard its pending pair at the next header and keep the barrier until a complete current-generation
+pair. Ignore superseded generations. On the matching actor, reset before processing any new-generation
+acknowledgements (including `remotes.rs#hear_own_build`), drop the old pending action and script
+first-sequence marker, and commit pose, generation, held state and acknowledgements together. Expose
+the transition to C before any gates, aim or send; require fresh applied input for a waiting script.
+
 A stalled server can keep a pose through many ticks; elapsed ticks since application do not tell how
 many times the pilot aged. A held jump cannot be recovered from velocity either.
 
-Use the remaining **eight bytes per snapshot**, not per actor, in `core/src/protocol.rs`: a u32
+Use the remaining **eight bytes per datagram**, not per actor, in `core/src/protocol.rs`: a u32
 placement generation, two i8 held axes, and a u16 packing jump, descend and nine bits of remaining
 no-input steps before neutral (other bits zero). Yaw and pitch are already in the actor. Report
 `stale_after_ticks - quiet_ticks` saturating at zero after `apply_due` or `stall`; zero means neutral
 on the **next** empty step. Send the validated stale limit once in Welcome for subsequent applications.
 Share the pilot's held-intent transition with replay. Assert the stale bound fits, reject malformed
 fields, pin the protocol, and prove a full snapshot still fits: 26 + 8 + 31 × 36 = 1150 bytes at
-today's ceiling. Keep the datagram and actor floor, mode flags and incarnation (D-WVI7RZ4E2DOVIKAN).
+today's ceiling. This consumes all snapshot slack. As L-LV4XWVD3MPHJB3NI warns, even before
+this extension one extra byte per actor would need 26 + 31 × 37 = 1173 bytes.
+Keep the datagram and actor floor, mode flags and incarnation (D-WVI7RZ4E2DOVIKAN).
 
 Echo the generation in every reliable Input. At admission seed the pilot's neutral intent from the
 entered actor's yaw **and pitch**: `Pilot::reset`'s zero facing must not overwrite a restored yaw on
@@ -100,9 +124,15 @@ and the last published simulation pose and horizon. For each new base at S:
    or an effect again. With no due input hold then neutralise, preserving facing. Replay is a read-only
    cursor; speculative consumption never retires history. Assume progress, not knowledge of server
    residency or stream delivery. The next sample corrects a different fold, stall or denial.
-3. Use the actual actor kind's loaded habitus and `Replica::block` (including heard edits) with the
-   shared block table, not a mesh or regenerated seed. Match `Residency::solid` at world limits. If
-   in-world data for the starting box or a swept collision query is missing, fail closed: treat the
+3. Use the actual actor kind's loaded habitus and a collision-specific readiness guard around
+   `Replica::block`, with the shared block table, not a mesh or regenerated seed. Leave aim unchanged.
+   Require a verified resident plus a contiguous chain of in-flight and queued edits up to the latest
+   known server version and matching terminal hash. Read those edits immediately. A gap, `needs_full`,
+   failed verification (even if `server` was cleared) or unfinished repair of invalid data disqualifies
+   the chunk. Neither `Entry::head` (includes uninstalled parcels) nor `asked_full` (cleared on reply)
+   proves readiness. Recheck after verified installation or closure of a gap by contiguous edits.
+   Match `Residency::solid` at world limits. If in-world data for the starting box or a swept collision
+   query is missing or invalid, fail closed: treat the
    query as blocked and **discard** speculative movement for the frame, showing authority. Never stand
    on invented ground. Retry from the base on later pumps; no waiting on workers, rollback of terrain
    or retained chunk pointers. A known edit invalidates old guesses; rebuild against the current view.
@@ -137,6 +167,8 @@ Never infer a reset from a normal correction. Session-local counters separate re
 ## Bounds and failure
 
 Let H = twice `MAX_INPUT_LEAD_TICKS`: one maximum lead and one maximum window of missing actor frames.
+At `core/src/content/server.rs`'s current bounds, lead and stale limit are each 256 ticks (remaining
+life 0–256 fits nine bits), so H is 512. Derive capacities from the bounds, not these examples.
 One client session ring of H entries (seq, stamp, `MoveInput`, build bit), one base, one previous
 publication, one pending header, one plan and constant cursor/state scratch suffice. Use the existing
 session block and footprint calculation; no per-actor history, voxel copies, dynamic queues or per-frame
@@ -171,12 +203,22 @@ no trace buffer. Print coverage, movement, RTT, lead, lateness, refusals and act
 these counts. Quantisation alone can move a replay slightly; do not hide that noise or count normal
 forward travel. Synthetic equal-horizon traces must give known zero and nonzero results.
 
+Count each fresh base selected for replay in the measured window as eligible **before** checking
+coverage, except initial seeds and resets (reported separately). Tag by scripted phase, independently
+of prediction success: active travel and manoeuvres through release-to-rest, versus stationary holds.
+For each phase report duration, authoritative path length, eligible and comparable counts, unmatched
+reasons and correction statistics; publish moving totals and comparable/eligible separately from idle.
+Require eligible and comparable samples in every moving phase on both runs. Flag sparse coverage and
+repeat with longer phases rather than generalise from isolated matches or pool in idle time.
+
 Run the same moving script clean and conditioned, then offer the same impaired settings in play.
 `prediction-latency` in STATE is the only pending experiment input. Parameterise the **two sending
 endpoints** (`core/src/net/conditioner.rs`): `rtt-100` adds 50 ms each, `each-way-100` adds 100 ms each;
 both lose 2% independently per direction. Record both seeds, settings, commit, content, rate, actual
 sample window and counts. Pump continuously through warm-up; require own authority current against a
-sampled server tick, ground, local collision data and applied input before counting. Include starts,
-turns, stopping, a ledge, wall and jump; report clean and impaired separately. A stationary, starved
-or fallback-only run proves nothing. Input-to-applied latency is not correction evidence. No invented
-feel threshold: the owner plays the measured build.
+sampled server tick, ground, local collision data and applied input before counting. Require ticked
+server observations, not just scheduled keys: travel, changed yaw and direction, blocked advance
+against the known wall under drive, grounded rise onto the ledge, jump takeoff and landing, and
+applied release followed by rest. Missing a manoeuvre invalidates the run. Report clean and impaired
+separately. A stationary, starved or fallback-only run proves nothing.
+Input-to-applied latency is not correction evidence. No invented feel threshold: the owner plays the measured build.

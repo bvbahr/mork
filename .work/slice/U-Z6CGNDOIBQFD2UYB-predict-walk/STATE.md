@@ -38,7 +38,7 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-Independent design review, then open PLAN task 1, the playable tracer. The only open experiment input gates task 3, not implementation:
+Verify the design revisions independently, then open PLAN task 1 as one playable tracer merge. The only open experiment input gates task 3, not implementation:
 - [Owner sheet](http://10.11.1.21:8765/_/s/invtepbk4i) `prediction-latency`: is 100 ms round trip or each way? Recommend `rtt-100`, 50 ms added per sender and 2% loss per direction, matching a nearby server. `each-way-100` adds 200 ms round trip. Record the answer before acceptance; the owner judges feel on the measured build.
 
 ## Evidence
@@ -53,3 +53,4 @@ Independent design review, then open PLAN task 1, the playable tracer. The only 
 - 2026-12-13 initialized
 - 2026-12-13 phase initialize → execute
 - 2026-12-13 DESIGN and tracer-first PLAN drafted from direction-review-persist recommendation 1; both latency presets specified, acceptance pending the existing sheet.
+- 2026-12-13 Revised DESIGN and PLAN after review: collision readiness, atomic generation change, preserved click targets, portable maths oracle, explicit bounds, six tracer commits, moving coverage and a separate drawn frame-walk measurement. No new owner call.
