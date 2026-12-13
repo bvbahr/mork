@@ -257,8 +257,10 @@ impl Mesher {
     /// hide all of it, whatever that chunk is meshed as. Together they leave no gap between two
     /// chunks meshed at any two levels: where one shows a face, the other is drawn at least as far.
     ///
-    /// A face is as bright as the brightest voxel that light passes in its cell and in front of
-    /// it, the faces it stands for being lit from those.
+    /// A face is as bright as the brightest open voxel in front of it or reached from that face
+    /// into its cell without crossing an opaque block, so a solid roof or wall inside a cell hides
+    /// the light behind it while every exposed face the cell stands for stays at least as bright
+    /// as the sim.
     pub fn mesh_coarse(&mut self, volume: &LightVolume, level: usize, out: &mut Vec<Quad>) {
         assert!((1..=COARSE_LEVELS).contains(&level), "level {level} is not a coarse one");
         out.clear();
@@ -278,7 +280,7 @@ impl Mesher {
         for (axis, ua, va) in AXES {
             for positive in [false, true] {
                 for layer in 0..grid.cells {
-                    self.coarse_slice(grid, (axis, ua, va), positive, layer, out);
+                    self.coarse_slice(volume, grid, (axis, ua, va), positive, layer, out);
                 }
             }
         }
@@ -286,6 +288,7 @@ impl Mesher {
 
     fn coarse_slice(
         &mut self,
+        volume: &LightVolume,
         grid: Grid,
         (axis, ua, va): (usize, usize, usize),
         positive: bool,
@@ -313,7 +316,11 @@ impl Mesher {
                 if own.block == AIR || hidden {
                     continue;
                 }
-                let lit = brighter(own.light, front.light);
+                let mut lit = front.light;
+                if !own.full && brighter(own.light, lit) != lit {
+                    let cell = [c[0] - 1, c[1] - 1, c[2] - 1];
+                    lit = brighter(lit, face_light(volume, grid, cell, (axis, ua, va), positive));
+                }
                 let corner = |(cu, cv): (isize, isize)| {
                     let side_u = self.cells[front_at.wrapping_add_signed(cu * du)];
                     let side_v = self.cells[front_at.wrapping_add_signed(cv * dv)];
@@ -343,6 +350,36 @@ impl Mesher {
 /// The brighter of two lights, sky and block light each on its own.
 fn brighter(a: u8, b: u8) -> u8 {
     (a & 0x0f).max(b & 0x0f) | (a & 0xf0).max(b & 0xf0)
+}
+
+/// The brightest light among the open voxels of the centre chunk's coarse cell `cell` reached from
+/// its face along `(axis, positive)` without crossing an opaque voxel: stops at the first opaque
+/// block in each column so a solid roof or wall inside the cell hides the light behind it.
+fn face_light(
+    volume: &LightVolume,
+    grid: Grid,
+    cell: [usize; 3],
+    (axis, ua, va): (usize, usize, usize),
+    positive: bool,
+) -> u8 {
+    let base = cell.map(|i| CENTRE + i * grid.edge);
+    let mut light = 0;
+    for dv in 0..grid.edge {
+        for du in 0..grid.edge {
+            let mut at = base;
+            at[ua] += du;
+            at[va] += dv;
+            for depth in 0..grid.edge {
+                at[axis] = base[axis] + if positive { grid.edge - 1 - depth } else { depth };
+                let voxel = volume_index(at[0], at[1], at[2]);
+                if volume.opaque(voxel) {
+                    break;
+                }
+                light = brighter(light, volume.light(voxel));
+            }
+        }
+    }
+    light
 }
 
 /// What a chunk is meshed on: its voxels, or cells of several.
@@ -717,13 +754,14 @@ mod tests {
                 let edge = 1 << level;
                 for quad in meshed(&volume, level) {
                     let (axis, ua, va) = AXES[quad.face() / 2];
+                    let positive = quad.face() % 2 == 1;
                     let (w, h) = quad.size();
                     for (u, v) in (0..h).step_by(edge).flat_map(|v| (0..w).step_by(edge).map(move |u| (u, v))) {
                         let mut front = quad.origin().map(|o| o + CENTRE);
                         front[ua] += u;
                         front[va] += v;
                         let mut own = front;
-                        if quad.face() % 2 == 1 {
+                        if positive {
                             own[axis] -= edge;
                         } else {
                             front[axis] -= edge;
@@ -733,7 +771,18 @@ mod tests {
                         let in_front = cell_voxels(front, level).filter(|&voxel| {
                             against.contains(&[voxel % SIDE, voxel / (SIDE * SIDE), voxel / SIDE % SIDE][axis])
                         });
-                        for voxel in cell_voxels(own, level).chain(in_front).filter(|&voxel| !volume.opaque(voxel)) {
+                        // Inside the cell itself, only open voxels not behind an opaque block from
+                        // the face's side: a solid roof or wall inside the cell hides what lies behind it.
+                        let exposed_own = cell_voxels(own, level).filter(|&voxel| {
+                            let at = [voxel % SIDE, voxel / (SIDE * SIDE), voxel / SIDE % SIDE];
+                            let between = if positive { at[axis] + 1..own[axis] + edge } else { own[axis]..at[axis] };
+                            !between.into_iter().any(|along| {
+                                let mut p = at;
+                                p[axis] = along;
+                                volume.opaque(volume_index(p[0], p[1], p[2]))
+                            })
+                        });
+                        for voxel in exposed_own.chain(in_front).filter(|&voxel| !volume.opaque(voxel)) {
                             let sim = volume.light(voxel);
                             for corner in (0..4).map(|k| quad.corner(k)) {
                                 assert!(
@@ -743,6 +792,112 @@ mod tests {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_coarse_face_does_not_leak_light_across_an_opaque_barrier() {
+        let (table, worldgen) = (test_shared().table(), test_shared().worldgen());
+        let (slab, lamp) = (worldgen.slab, worldgen.lamp);
+        let emission = table.emission(lamp);
+        assert!(table.opaque(slab) && !table.opaque(lamp) && emission > 0);
+
+        let lit_volume = |top: i32, fill: &dyn Fn(usize, usize, usize, usize) -> MorkBlockId| {
+            let mut volume = LightVolume::new();
+            let tops = [top; AREA];
+            volume.begin(ChunkPos::new(0, 0, 0), [&tops; NEIGHBOUR_COLUMNS]);
+            for n in 0..NEIGHBOURS {
+                volume.lay(
+                    n,
+                    (0..VOLUME).map(|i| {
+                        let (x, y, z) = local_xyz(i);
+                        fill(n, x, y, z)
+                    }),
+                    &table,
+                );
+            }
+            volume.flood(&table);
+            volume
+        };
+        let centre = neighbour(0, 0, 0);
+
+        // A flat one-voxel-thick opaque roof at y = 5 (shared with y = 4 in both coarse levels)
+        // with a lamp directly underneath at (8, 4, 8): the top of the roof keeps block light 0.
+        let roof = lit_volume(5, &|n, x, y, z| {
+            if neighbour_offset(n)[1] == 0 && y == 5 {
+                slab
+            } else if n == centre && (x, y, z) == (8, 4, 8) {
+                lamp
+            } else {
+                AIR
+            }
+        });
+        assert_eq!(block(roof.light(volume_index(CENTRE + 8, CENTRE + 4, CENTRE + 8))), emission);
+        for level in 1..=COARSE_LEVELS {
+            let top_quads: Vec<_> = meshed(&roof, level).into_iter().filter(|q| q.face() == 3).collect();
+            assert!(!top_quads.is_empty(), "level {level} has roof quads");
+            for quad in top_quads {
+                for corner in (0..4).map(|k| quad.corner(k)) {
+                    assert_eq!(block(corner.light), 0, "level {level} roof leaked lamp light: {quad:?}");
+                    assert_eq!(sky(corner.light), MAX_LIGHT, "level {level} roof lost sky light: {quad:?}");
+                }
+            }
+        }
+
+        // The same roof at y = 6 (inside level 2's y = 4..8 cell with open sky at y = 7 above it)
+        // with a dark unlit room below: the underside must not leak sky light from above the roof.
+        let ceiling = lit_volume(6, &|n, _, y, _| if neighbour_offset(n)[1] == 0 && y == 6 { slab } else { AIR });
+        assert_eq!(sky(ceiling.light(volume_index(CENTRE + 8, CENTRE + 5, CENTRE + 8))), 0);
+        for level in 1..=COARSE_LEVELS {
+            let bottom_quads: Vec<_> = meshed(&ceiling, level).into_iter().filter(|q| q.face() == 2).collect();
+            assert!(!bottom_quads.is_empty(), "level {level} has ceiling quads");
+            for quad in bottom_quads {
+                for corner in (0..4).map(|k| quad.corner(k)) {
+                    assert_eq!(sky(corner.light), 0, "level {level} ceiling leaked sky light: {quad:?}");
+                }
+            }
+        }
+
+        // A lamp on top of the roof (y = 6 above a y = 5 roof, same level-2 cell) still lights the
+        // roof's +y coarse face because no opaque block stands between the lamp and that face.
+        let on_roof = lit_volume(5, &|n, x, y, z| {
+            if n == centre && y == 5 {
+                slab
+            } else if n == centre && (x, y, z) == (8, 6, 8) {
+                lamp
+            } else {
+                AIR
+            }
+        });
+        let brightest = meshed(&on_roof, 2)
+            .into_iter()
+            .filter(|q| q.face() == 3)
+            .flat_map(|q| (0..4).map(move |k| block(q.corner(k).light)))
+            .max()
+            .unwrap_or(0);
+        assert_eq!(brightest, emission, "a lamp on top of the roof still lights its level-2 face");
+
+        // A vertical opaque wall at x = 5 with a lamp behind it at (4, 8, 8): the +x exterior face
+        // shares the cell with x = 4 at both coarse levels and must not leak block light.
+        let wall = lit_volume(NO_TOP, &|n, x, y, z| {
+            if neighbour_offset(n)[0] != 0 {
+                AIR
+            } else if x == 5 {
+                slab
+            } else if n == centre && (x, y, z) == (4, 8, 8) {
+                lamp
+            } else {
+                AIR
+            }
+        });
+        for level in 1..=COARSE_LEVELS {
+            let outside_quads: Vec<_> = meshed(&wall, level).into_iter().filter(|q| q.face() == 1).collect();
+            assert!(!outside_quads.is_empty(), "level {level} has +x wall quads");
+            for quad in outside_quads {
+                for corner in (0..4).map(|k| quad.corner(k)) {
+                    assert_eq!(block(corner.light), 0, "level {level} +x wall leaked lamp light: {quad:?}");
                 }
             }
         }
