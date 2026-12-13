@@ -31,11 +31,11 @@ Every run that measures (scripts/budget.sh#budget_run_measures) is void on load,
 
 ### Notes
 perf. Left: a power rule beside the governor rule (tools/harness/src/verdict.rs, `powersave`, `why_void`, which records the profile and supply without judging them). The stamp already refuses a profile or supply that changed during a run (tools/harness/src/stamp.rs); nothing voids one that started off performance or on battery. Plasma's power daemon can switch the profile by itself. The rule is one judgement in the verdict the gate already calls, so it needs no part of harness step 2 (B-TFJJWMMNKLCORSTS).
-- Answered by the owner (2026-12-13, sheet `drive-calls/2026-12-12-power-rule.ask.json`, recommendation reviewed by astra): `profile=performance` (not the recommended `balanced`: the budgets' evidence taken at `balanced` must be re-established at `performance`), `supply=ac` (on AC, positively reported). No longer gated on the owner (D-V5L3RY3OGNJDL3DT).
+- Answered by the owner (2026-12-13, sheet `drive-calls/2026-12-12-power-rule.ask.json`, answers `2026-12-12-power-rule.answers.jsonl`, recommendation reviewed by astra): `profile=performance` (not the recommended `balanced`: the budgets' evidence taken at `balanced` must be re-established at `performance`), `supply=ac` (on AC, positively reported). Policy answered; implementation unblocked. Nothing yet confirms the reference machine was switched to performance, and D-V5L3RY3OGNJDL3DT still states the old rule, to be amended when the rule lands.
 
 
 ## Next
-Design and implement the power-profile (`performance`) and AC-supply gate in `tools/harness/src/verdict.rs` beside the governor rule with tests for each void reason, then run a full measured `scenarios` pass on the reference machine at `performance` on AC to establish the comparable pinned anchor.
+Design and implement the power-profile (`performance`) and AC-supply gate in `tools/harness/src/verdict.rs` beside the governor rule with tests for each void reason, amend D-V5L3RY3OGNJDL3DT to the new rule; then, once the owner confirms the reference machine runs at `performance` and reports AC, run a full measured `scenarios` pass there to establish the comparable pinned anchor.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
