@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BGHIMD6A7ESFRYR4
 owner:
   - BR
@@ -51,3 +51,4 @@ Design passed its final check (ready to code task 1); merge the design, then PLA
 - 2026-12-13 design revised after review: cover and missed rule, fixed R with spans, tracer through the walk with one drawn slot, occupancy and unready rules, task order around predict-walk task 2
 - 2026-12-13 re-review fixes: entries leave with their chunk, contested phase asserted from the server, drawn invariants instead of a race, outcome ring cleared on reset, span premise, pending-entry outcomes, crowded inputs, `predicted_slots` floor
 - 2026-12-13 final check fixes: C derived from content reach and chunk edge, timing-free drawn invariants, two-slot gaps written down; ready to code task 1
+- 2026-12-13 phase initialize → execute

@@ -478,3 +478,4 @@ starts in shared-world, because the first slice already loads content; moddable 
 - 2026-12-13 drive: predict-walk task 1 merged (94509a84): the player walks before the echo; own light stays at the server's pose (accept-tracer)
 - 2026-12-13 drive: demo server redeployed at cdd98eaa (persist + predicted walk), world restored; predict-walk task 2 started
 - 2026-12-13 drive: direction review applied; started predict-build design and zombie task 2; owner sheet refreshed (prediction-latency, +impaired-play)
+- 2026-12-13 drive: predict-build design merged after three Opus review rounds; slice to execute; task 1 server and wire commits go to neon
