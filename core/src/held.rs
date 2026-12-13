@@ -73,11 +73,48 @@ impl Held {
     }
 }
 
+/// How many of the inputs waiting a step takes at `tick`, each given as the tick it is stamped for and whether it
+/// builds, the oldest first: those stamped for `tick` or before it, through the first that builds, the rest
+/// waiting for the next step, as a player builds once a step. The server's pilot and a client's replay take their
+/// inputs by this one rule. It looks at no input it does not take, nor the one after.
+pub fn applied_at(waiting: impl IntoIterator<Item = (u64, bool)>, tick: u64) -> usize {
+    let mut taken = 0;
+    for (stamp, builds) in waiting {
+        if stamp > tick {
+            break;
+        }
+        taken += 1;
+        if builds {
+            break;
+        }
+    }
+    taken
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const STALE: u32 = 3;
+
+    #[test]
+    fn a_step_takes_the_inputs_due_through_the_first_that_builds_and_no_more() {
+        let waiting = [(4, false), (5, false), (5, true), (5, false), (9, false)];
+        assert_eq!(applied_at(waiting, 3), 0, "none is due yet");
+        assert_eq!(applied_at(waiting, 4), 1);
+        assert_eq!(applied_at(waiting, 5), 3, "through the build, the one behind it waiting");
+        assert_eq!(applied_at(waiting[3..].iter().copied(), 5), 1, "the one behind it next, the later one waiting");
+        assert_eq!(applied_at(waiting, 99), 3, "an overdue input is taken at the first step there is");
+        assert_eq!(applied_at(std::iter::empty(), 5), 0);
+    }
+
+    #[test]
+    fn a_step_looks_at_no_input_it_does_not_take() {
+        let seen = std::cell::Cell::new(0);
+        let waiting = [(1, false), (2, true), (2, false), (3, false)].into_iter().inspect(|_| seen.set(seen.get() + 1));
+        assert_eq!(applied_at(waiting, 2), 2);
+        assert_eq!(seen.get(), 2, "the build is the last one visited");
+    }
 
     fn forward() -> MoveInput {
         MoveInput { forward: 127, yaw: 900, pitch: -5, jump: true, ..MoveInput::default() }

@@ -13,7 +13,7 @@
 use std::cell::Cell;
 
 use crate::content::{MAX_INPUT_LEAD_TICKS, MorkHabitus};
-use crate::held::Held;
+use crate::held::{Held, applied_at};
 use crate::movement::{ActorState, MoveInput, Solids, step};
 use crate::protocol::{OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{Collision, Replica};
@@ -55,7 +55,10 @@ pub enum Stamp {
 /// made twice for a clock or backfilled with the keys held now.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Schedule {
-    last: Option<(u64, u64)>,
+    /// The clock of the last attempt.
+    clock: Option<u64>,
+    /// The tick the last attempt was for, since the last restart: the send horizon.
+    horizon: Option<u64>,
     clipped: u64,
     lead: u32,
 }
@@ -63,7 +66,13 @@ pub struct Schedule {
 impl Schedule {
     /// A schedule that has made no attempt.
     pub const fn new() -> Self {
-        Self { last: None, clipped: 0, lead: 0 }
+        Self { clock: None, horizon: None, clipped: 0, lead: 0 }
+    }
+
+    /// The player is placed anew: what was stamped was for a place left, so the send horizon is let go and an
+    /// input may be stamped for a tick before it. The clock stays, and with it the one attempt for each clock.
+    pub fn restart(&mut self) {
+        self.horizon = None;
     }
 
     /// The attempt for `clock`, which is spent by being claimed, whether the input that follows is
@@ -71,22 +80,18 @@ impl Schedule {
     pub fn claim(&mut self, clock: u64, allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> Stamp {
         let (lead, clipped) = lead_ticks(allowed, tick_hz, rtt_ns);
         self.lead = lead;
-        let target = clock.checked_add(u64::from(lead));
-        match (self.last, target) {
-            (Some((last_clock, _)), _) if clock <= last_clock => Stamp::Skipped,
-            (Some((_, last_target)), Some(target)) if target <= last_target => Stamp::Skipped,
-            (_, None) => Stamp::Skipped,
-            (_, Some(target)) => {
-                self.last = Some((clock, target));
-                self.clipped = self.clipped.saturating_add(u64::from(clipped));
-                Stamp::At(target)
-            }
+        let Some(target) = clock.checked_add(u64::from(lead)) else { return Stamp::Skipped };
+        if self.clock.is_some_and(|last| clock <= last) || self.horizon.is_some_and(|last| target <= last) {
+            return Stamp::Skipped;
         }
+        (self.clock, self.horizon) = (Some(clock), Some(target));
+        self.clipped = self.clipped.saturating_add(u64::from(clipped));
+        Stamp::At(target)
     }
 
     /// The tick the last attempt was for: the horizon the player's pose is shown at.
     pub fn horizon(&self) -> Option<u64> {
-        self.last.map(|(_, target)| target)
+        self.horizon
     }
 
     /// The lead of the last claim, in ticks.
@@ -304,13 +309,14 @@ fn distance_bin(metres: f32) -> usize {
 }
 
 /// Where a replay stands: the state after `tick`, the intent it goes on with, and how many of the inputs
-/// kept it has taken.
+/// kept it has taken; and the server's pose it began from, which is shown where the replay cannot go on.
 #[derive(Clone, Copy)]
 struct Cursor {
     tick: u64,
     state: ActorState,
     held: Held,
     taken: usize,
+    base: ActorState,
 }
 
 /// The pose shown last, and the tick it is at.
@@ -378,7 +384,8 @@ impl Predictor {
     }
 
     /// The player is somewhere else, or at a new join: what was sent was of a place left, and what was
-    /// shown is not what comes next. The sequence goes on, as the connection's does.
+    /// shown is not what comes next, nor is a pose of it a jump from what was published (resets are counted
+    /// apart). The sequence goes on, as the connection's does.
     pub fn reset(&mut self) {
         self.first = 0;
         self.len = 0;
@@ -386,6 +393,7 @@ impl Predictor {
         self.refused_seen = 0;
         self.cursor = None;
         self.shown = None;
+        self.published = None;
         self.seeding = true;
         self.counts.resets = self.counts.resets.saturating_add(1);
     }
@@ -458,7 +466,7 @@ impl Predictor {
             self.counts.too_far = self.counts.too_far.saturating_add(1);
             return self.authority(base, Why::TooFar);
         }
-        let mut cursor = Cursor { tick: base.tick, state: base.state, held: base.held, taken: 0 };
+        let mut cursor = Cursor { tick: base.tick, state: base.state, held: base.held, taken: 0, base: base.state };
         let mut stepped = 0u32;
         // Through what was shown first, to see how the server's word and the replay differ.
         let matched = match shown {
@@ -503,7 +511,7 @@ impl Predictor {
         let Some(steps) = self.advance(&mut cursor, target, rules, terrain) else {
             self.shown = None;
             self.counts.stalls = self.counts.stalls.saturating_add(1);
-            return Some(self.fall_back(cursor.state, Why::Missing));
+            return Some(self.fall_back(cursor.base, Why::Missing));
         };
         self.count_steps(steps);
         self.cursor = Some(cursor);
@@ -518,9 +526,8 @@ impl Predictor {
         let mut steps = 0;
         while cursor.tick < to {
             let tick = cursor.tick + 1;
-            let waiting = self.len - cursor.taken;
-            let due = (0..waiting).take_while(|&at| self.kept(cursor.taken + at).stamp <= tick).count();
-            let taken = (0..due).position(|at| self.kept(cursor.taken + at).builds).map_or(due, |at| at + 1);
+            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.builds));
+            let taken = applied_at(waiting, tick);
             if taken > 0 {
                 cursor.held.apply(self.kept(cursor.taken + taken - 1).input);
                 cursor.taken += taken;
@@ -721,6 +728,18 @@ mod tests {
         assert_eq!(clipping.claim(1, 8, 30, Some(1_000_000_000)), Stamp::At(9));
         assert_eq!(clipping.clipped(), 1, "a stamp the allowance cut short is counted");
         assert_eq!(clipping.claim(u64::MAX, 8, 30, None), Stamp::Skipped, "a tick that is no tick");
+    }
+
+    #[test]
+    fn a_restarted_schedule_lets_go_its_horizon_and_keeps_the_one_attempt_for_each_clock() {
+        let mut schedule = Schedule::default();
+        assert_eq!(schedule.claim(10, 8, 30, Some(100_000_000)), Stamp::At(14));
+        schedule.restart();
+        assert_eq!(schedule.horizon(), None, "no input of the place left is the horizon");
+        assert_eq!(schedule.claim(10, 8, 30, None), Stamp::Skipped, "the clock had its attempt");
+        assert_eq!(schedule.claim(9, 8, 30, None), Stamp::Skipped, "and no earlier clock has another");
+        assert_eq!(schedule.claim(11, 8, 30, None), Stamp::At(12), "a tick before the old horizon is stamped");
+        assert_eq!(schedule.horizon(), Some(12));
     }
 
     #[test]
@@ -1017,6 +1036,39 @@ mod tests {
         assert_eq!(counts.comparable, 0, "what was shown before the reset is no comparison");
         predictor.begin_session();
         assert_eq!(*predictor.counts(), MorkPredictionCounts::default());
+    }
+
+    #[test]
+    fn a_reset_is_no_jump_from_what_was_published_before_it() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        assert!(matches!(predictor.rebase(&base(S, standing(), 0), S + 4, &rules, &scene), Shown::Predicted(_)));
+        predictor.reset();
+        // The player stands elsewhere, where the world is not held: the server's pose is shown, and it is a
+        // place, not a fall back from a replay.
+        scene.absent.set(true);
+        let elsewhere =
+            ActorState { position: MorkPosition { chunk: [3, 0, 0], offset: [2.0, 4.0, 2.0] }, ..standing() };
+        let shown = predictor.rebase(&base(S + 9, elsewhere, 0), S + 10, &rules, &scene);
+        assert_eq!(shown, Shown::Authority(Why::Missing));
+        let counts = predictor.counts();
+        assert_eq!((counts.resets, counts.fallbacks_entered, counts.fallback_jumps), (1, 0, 0));
+    }
+
+    #[test]
+    fn a_replay_that_stalls_in_going_on_shows_the_pose_the_server_said_not_how_far_it_got() {
+        let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let mut predictor = Predictor::new();
+        predictor.record(sent(1, S + 1, FORWARD));
+        let ahead = predicted(predictor.rebase(&base(S, standing(), 0), S + 3, &rules, &scene));
+        assert_ne!(ahead, standing(), "the replay went on from the base");
+        scene.absent.set(true);
+        assert_eq!(predictor.extend(S + 6, &rules, &scene), Some(Shown::Authority(Why::Missing)));
+        assert_eq!(predictor.published, Some((standing(), true)), "the server's pose, as it was told");
+        assert_eq!(predictor.counts().stalls, 1);
     }
 
     #[test]

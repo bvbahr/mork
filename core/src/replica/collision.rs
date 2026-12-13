@@ -24,21 +24,24 @@ impl Entry {
     /// Whether the chunk held is, with the edits that are in flight or queued behind it, exactly the
     /// state the server last told: a verified chunk, then edits that follow it one version at a time,
     /// ending on the version and the hash of the server's word. A gap, a chunk that needs fetching
-    /// whole, a fetched one not yet installed and a job that is not an edit all say it is not.
-    /// `head` would call a chunk ready that only waits for a whole chunk to be installed, and
-    /// `asked_full` is cleared by the reply that is yet to be built, so neither says.
+    /// whole, a fetched one not yet installed and a job that is not an edit all say it is not, unless
+    /// what they bring is what is held: a chunk sent again as it stands (a want made twice) is replaced
+    /// with itself, and what is held is read until it is. `head` would call a chunk ready that only
+    /// waits for a whole chunk to be installed, and `asked_full` is cleared by the reply that is yet to
+    /// be built, so neither says.
     pub(super) fn is_current(&self) -> bool {
         let (Some(server), Some(held)) = (self.server, self.resident) else { return false };
-        if self.needs_full || self.refused.is_some() || self.parcel.is_some() {
+        if self.needs_full || self.refused.is_some() || self.parcel.is_some_and(|(_, sent)| sent != held.state) {
             return false;
         }
         let mut tip = held.state;
         let follows = |tip: ChunkState, next: ChunkState| next.version == tip.version.wrapping_add(1);
         if let Some(job) = self.inflight {
-            if job.edit.is_none() || !follows(tip, job.target) {
-                return false;
+            match job.edit {
+                None if job.target == tip => {}
+                Some(_) if follows(tip, job.target) => tip = job.target,
+                _ => return false,
             }
-            tip = job.target;
         }
         for queued in &self.queued.edits[..self.queued.len] {
             let Some(queued) = queued else { return false };

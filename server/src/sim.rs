@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use mork_core::build::{Build, judge};
 use mork_core::content::{LightContent, LightShape, MAX_PLAYERS, MorkHabitus, ServerConfig, SpawnKit};
-use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, step};
+use mork_core::movement::{ActorState, MorkModeAdmission, MoveInput, step, step_seconds};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorsHeader, ChunkDigest, ColumnDigest, MAX_DIGESTS, Message, Refusal, told_position};
 use mork_core::thread_cpu;
@@ -457,7 +457,7 @@ impl Sim {
                 blocks,
             ),
             interest: Interest::new(),
-            step_seconds: 1.0 / f32::from(u16::try_from(content.tick_hz).expect("content bounds the tick rate")),
+            step_seconds: step_seconds(content.tick_hz),
         }
     }
 

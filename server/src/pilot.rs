@@ -16,7 +16,7 @@
 //! counted in the session's sequence, as it was made before its player could see the move.
 
 use mork_core::build::Build;
-use mork_core::held::Held;
+use mork_core::held::{Held, applied_at};
 use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::server::Input;
 use mork_core::protocol::HeldIntent;
@@ -182,8 +182,7 @@ impl Pilot {
     /// pitch. A player builds once a tick, so that a tick's work is bounded whatever a client
     /// sends: the inputs behind one that builds wait for the next.
     pub(crate) fn apply_due(&mut self, tick: u64, stale_after: u32) -> Due {
-        let due = self.due(tick);
-        let taken = self.waiting[..due].iter().position(|input| input.build.is_some()).map_or(due, |at| at + 1);
+        let taken = applied_at(self.waiting[..self.len].iter().map(|input| (input.tick, input.build.is_some())), tick);
         let (mut hand, mut build, mut mode) = (None, None, None);
         if taken > 0 {
             let last = folded(&self.waiting[..taken]);

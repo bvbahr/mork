@@ -2555,6 +2555,15 @@ mod tests {
             replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state)
         });
         assert_eq!((replica.collision(at), replica.collision(beside)), (Block(was), Block(by)));
+
+        // The chunk sent again as it is held, as a want made twice brings it: what is held is the server's word
+        // already, so it is read through the install that replaces it with itself, and not only before and after.
+        let again = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(again) });
+        assert!(entry(&replica).inflight.is_some(), "the install is under way");
+        assert_eq!((replica.collision(at), replica.collision(beside)), (Block(was), Block(by)));
+        advance_until(&mut replica, "the install of what was held", |replica| entry(replica).inflight.is_none());
+        assert_eq!((replica.collision(at), replica.collision(beside)), (Block(was), Block(by)));
         assert_eq!(replica.stats().chunks_resident, 1, "never unloaded");
 
         pool.stop();

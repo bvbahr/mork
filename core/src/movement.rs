@@ -369,6 +369,13 @@ fn flying(flight: &MorkFlight, dt: f32, state: &ActorState, input: MoveInput) ->
     [approach(vx, x, by), approach(vy, climb, by), approach(vz, z, by)]
 }
 
+/// The seconds a step is for a server ticking at `tick_hz`: the `dt` the server's sim and a client's replay of
+/// it step by, one number for both so that they go the same way. A rate past what the content's bounds allow,
+/// or none yet, is the nearest there is.
+pub fn step_seconds(tick_hz: u32) -> f32 {
+    1.0 / f32::from(u16::try_from(tick_hz).unwrap_or(u16::MAX).max(1))
+}
+
 /// One tick of `state`, an actor of `habitus`, under `input`: `dt` seconds in the voxels `solids`
 /// describes, in the actor's movement mode, which it keeps. A flier of a kind with no flight walks,
 /// as a mode is granted only to a kind that has it. An actor that cannot be placed (a position
@@ -475,6 +482,13 @@ mod tests {
     use crate::world::worldgen::{Building, MorkShape, MorkWorldgen, block_at, plot_building};
 
     const DT: f32 = 1.0 / 30.0;
+
+    #[test]
+    fn a_step_is_the_tick_rates_share_of_a_second_and_a_rate_out_of_bounds_the_nearest_there_is() {
+        assert_eq!(step_seconds(30).to_bits(), DT.to_bits());
+        assert_eq!(step_seconds(0), 1.0, "no rate yet");
+        assert_eq!(step_seconds(u32::MAX).to_bits(), (1.0 / f32::from(u16::MAX)).to_bits());
+    }
 
     /// Voxels given as boxes of solid, in world voxel coordinates, inside chunk (0, 0, 0)'s frame
     /// and beyond: a floor, and whatever a test builds on it.
