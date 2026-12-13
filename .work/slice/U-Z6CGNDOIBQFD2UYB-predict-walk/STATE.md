@@ -38,15 +38,21 @@ Prediction (slice 8) replays the server's step on the client, so the step must g
 
 
 ## Next
-Verify the design revisions independently, then open PLAN task 1 as one playable tracer merge. The only open experiment input gates task 3, not implementation:
+PLAN task 1 is under way on `task/predict-walk`: commit 1 (shared step) is done; commit 2 (restart data) is next. The only open experiment input gates task 3, not implementation:
 - [Owner sheet](http://10.11.1.21:8765/_/s/invtepbk4i) `prediction-latency`: is 100 ms round trip or each way? Recommend `rtt-100`, 50 ms added per sender and 2% loss per direction, matching a nearby server. `each-way-100` adds 200 ms round trip. Record the answer before acceptance; the owner judges feel on the measured build.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+### Task 1, commit 1: shared step
+- `core/src/movement.rs#heading_sin_cos` replaces host `sin_cos` and `hypot` in the step. All 65536 headings were audited by `heading-oracle.py` (this folder; mpmath at 256 bits, sinpi and cospi of yaw/32768 rounded to binary32, ties to even; it imports neither the reduction nor the polynomials): every heading's sine and cosine is the correctly rounded binary32 (0 ulp worst, 65536 of 65536 both exact), cardinals exact with positive zeros. The oracle itself was checked to fail on a table with a cardinal one ulp off. The second reviewer of the script and its worst cases is the unit review.
+- Pin `the_step_is_pinned_across_builds`: one FNV-1a digest of all heading pairs, all i8 axis-pair normalisers and every field after each step of two written-out trajectories (diagonal into a wall, jump, stop; turn under a strafe), with an explicit habitus. `the_pinned_trajectories_meet_a_wall_and_leave_the_ground` holds the trajectories to what they claim.
+- Seen to fail when broken: host `sin_cos` in `heading_sin_cos` moved the pin (to 2614809505504921510) and failed the ulp and cardinal test; `hypot` for the normaliser moved the pin; a sine series cut to degree 7 failed the ulp test (yaw 6843) and the pin.
+- `windows-run` now runs the pin by name and greps its `ok` line.
 
 ## Harvest
 - [ ] decision: Why replay needs a post-step held intent and an explicit placement generation rather than acknowledgement age, actor incarnation or a distance threshold.
 - [ ] decision: Why input lead covers the round trip from the heard clock and correction compares the same horizon without smoothing through collision. Revisit L-A7M3MVIYH64DNZCV and D-HR6SQVUPUB32GVK5 on delivery.
+- [ ] learning: A trig-free heading needs no table: reduce the integer yaw by quadrant and reflection into the first eighth, evaluate fixed-order Taylor in f64, round once; at 1e-14 truncation every one of the 65536 headings is correctly rounded to f32, so an oracle at 256 bits agrees bit for bit.
 - [ ] perf: Design bounds replay, session storage and wire growth. No code measured yet; verify frozen footprints, high-water, correction coverage, bandwidth, client frame and server tick in PLAN tasks 1–3.
 
 ## Log
